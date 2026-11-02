@@ -1,4 +1,21 @@
-//! FMIR image construction and loading (source-built, text, and binary formats).
+//! Bridge prepared package MIR to in-memory images, FMIR wire images, and interpreter execution.
+//!
+//! `driver` supplies a matched `PreparedPackageMir`/`LoweredMirUnit` pair after package linking
+//! and validation. Construction snapshots the merged type table and interner without renumbering
+//! their IDs. Source-built images also carry selected validation side tables in memory; text and
+//! binary wire images do not serialize that metadata. `radix-mir-fmir` owns schemas, codecs,
+//! version/target/toolchain checks, and device-section admission, not package preparation.
+//!
+//! Loading consumes supplied text or bytes and returns an owned `FmirPackageImage`, not a
+//! validation token. Running rebuilds the arenas, binds runtime CLI operands, installs carried
+//! metadata, and validates the patched program before interpreting it. Decode success alone does
+//! not establish type-table integrity, supported runtime requirements, or executable MIR.
+//!
+//! Source identity construction reads package files; encoders return strings/bytes without
+//! writing them, and loaders use paths only for diagnostics. Execution uses the supplied `Host`
+//! and kernel policy, so it can perform host effects or request nonreturning exit/abort. Failures
+//! become file-attributed diagnostics; host panics and termination are not caught. `routes` owns
+//! image file I/O and host/device route selection, including device execution outside this runner.
 
 use super::{
     DefId, Diagnostic, FMIR_TARGET_NAME, FMIR_TEXT_TARGET_NAME, FmirBinaryImageFile,
@@ -14,46 +31,76 @@ use super::{
     source_identity,
 };
 
-/// Struct, variant, and closure validation metadata carried by in-memory package FMIR
-/// images (codex-gap S1 U2 VALUE members).
+/// Owned side tables needed to revalidate and interpret a source-built package image.
 ///
-/// The source-built run path re-validates the merged program inside
-/// [`run_fmir_package_image`] with a fresh [`radix_mir::MirValidationContext`].
-/// Enum-variant constructs require the merged variant surface (parent
-/// metadata, variant lists, variant field types) to validate — an empty
-/// context errors with "enum variant is missing parent metadata". Captured
-/// closures likewise require their environment layouts when the fresh image
-/// context validates and executes an indirect call. The image therefore
-/// carries the maps the merge proved; the decoded-artifact routes (fmir /
-/// fmir-text wire formats) do not serialize this section and keep the previous
-/// empty-metadata behavior for those images.
+/// Definition, function, environment, type, and symbol IDs use the merged program's identity
+/// spaces; this carrier performs no remapping or consistency checks. Keep it with the matching
+/// program, type snapshot, and ordered interner strings. Fields absent from this carrier remain
+/// at a fresh `MirValidationContext`'s defaults when it is applied; it is not a complete context
+/// snapshot or a validation proof.
+///
+/// Source-built images copy these facts from validated lowering. Text/binary FMIR codecs do not
+/// serialize them, so decoded images receive `Default`: empty maps, sets, vectors, and display
+/// attribution. Empty metadata means no facts were carried, not that missing declarations may be
+/// inferred. Programs requiring aggregate, closure, or intrinsic-receiver metadata can therefore
+/// fail revalidation.
 #[derive(Debug, Clone, Default)]
 pub struct FmirValidationMetadata {
+    /// Struct definition to instance-field types, keyed by merged-interner field symbols.
+    /// A missing row supplies no field metadata; an empty row describes no recorded fields.
     pub struct_fields: HashMap<DefId, HashMap<Symbol, MirType>>,
+    /// Struct definition to field symbols in declaration/display order; map iteration has no order.
     pub struct_field_order: HashMap<DefId, Vec<Symbol>>,
+    /// Variant definition to payload symbols in declaration order, with common fields first.
     pub variant_field_order: HashMap<DefId, Vec<Symbol>>,
+    /// Resolved display names for structs and enum variants; no interner lookup is needed.
     pub display_names: HashMap<DefId, String>,
+    /// Deduplicated locale display tokens and merged function attribution; missing attribution
+    /// leaves the runner's default display vocabulary in effect.
     pub display_tokens: radix_mir::MirDisplayTokens,
+    /// Struct definition to generic parameter symbols in binding order for field substitution.
     pub struct_type_params: HashMap<DefId, Vec<Symbol>>,
-    /// Struct → the contracts its `implet` clause names. In-memory like the
-    /// rest of this section: a decoded image does not carry it.
+    /// Struct definition to declared implemented-contract definitions used by assignability checks.
+    /// A missing or empty set carries no contract memberships.
     pub struct_contracts: HashMap<DefId, HashSet<DefId>>,
+    /// Enum definition to generic parameter symbols in binding order for payload substitution.
     pub enum_type_params: HashMap<DefId, Vec<Symbol>>,
+    /// Fields lowering allows to be omitted (optional or default-initialized declarations);
+    /// aggregate validation also accepts an explicit nil for fields in this set.
     pub optional_struct_fields: HashMap<DefId, HashSet<Symbol>>,
+    /// Fields declared `sponte`, recorded as nullable independently of default-based omission.
     pub nullable_struct_fields: HashMap<DefId, HashSet<Symbol>>,
+    /// Nominal struct definitions flagged as opaque runtime carriers by lowering.
     pub opaque_structs: HashSet<DefId>,
+    /// Canonical sermo definition IDs used to revalidate receiver-checked runtime operations.
+    /// Missing IDs disable proof of the matching receiver family; storage release is exempt.
+    pub sermo_def: Option<DefId>,
+    pub meus_def: Option<DefId>,
+    pub tuus_def: Option<DefId>,
+    /// Per-struct field-name overrides for JSON/wire conversion. Absence selects the interned field
+    /// spelling; an explicitly empty string is still an override.
     pub json_struct_field_keys: HashMap<DefId, HashMap<Symbol, String>>,
+    /// Variant definition to its parent enum definition; required for enum aggregate validation.
     pub variant_parents: HashMap<DefId, DefId>,
+    /// Enum definition to variants in declaration/tag order; an empty list carries no variants.
     pub enum_variants: HashMap<DefId, Vec<DefId>>,
+    /// Variant definition to its zero-based position in `enum_variants`; validation-token
+    /// construction rebuilds this index from the enum lists before checking the program.
     pub variant_positions: HashMap<DefId, usize>,
+    /// Variant definition to payload-field types, keyed by merged-interner field symbols.
     pub variant_fields: HashMap<DefId, HashMap<Symbol, MirType>>,
+    /// Closure environment layouts and capture metadata in merged identity spaces. Snapshots sort
+    /// by environment ID; application keys by ID, with a later duplicate replacing an earlier one.
     pub closure_environments: Vec<MirClosureEnvironment>,
-    /// Tier-1 `@ ad` route table (route → handler source `DefId`).
+    /// Exact `@ ad` route string to handler source definition for in-process runner dispatch.
+    /// An empty map registers no handlers.
     pub ad_routes: HashMap<String, DefId>,
 }
 
-/// Snapshot the merged program's struct/variant validation surface from a
-/// validated context (defs are stable across the merged type table).
+/// Clone the selected validation side tables without changing any merged identities.
+/// This does not snapshot function signatures, layouts, external identities, or every context
+/// field. Closure environments are sorted by ID to remove hash-map iteration order from that
+/// vector; callers must also carry the matching type/interner snapshot and program.
 pub(super) fn snapshot_validation_metadata(
     validation: &radix_mir::MirValidationContext<'_>,
 ) -> FmirValidationMetadata {
@@ -107,6 +154,9 @@ pub(super) fn snapshot_validation_metadata(
             .map(|(def, fields)| (*def, fields.iter().copied().collect()))
             .collect(),
         opaque_structs: validation.opaque_structs.iter().copied().collect(),
+        sermo_def: validation.sermo_def,
+        meus_def: validation.meus_def,
+        tuus_def: validation.tuus_def,
         json_struct_field_keys: validation
             .json_struct_field_keys
             .iter()
@@ -148,8 +198,10 @@ pub(super) fn snapshot_validation_metadata(
     }
 }
 
-/// Apply carried struct/variant metadata to a freshly built validation
-/// context before re-validating the merged program.
+/// Replace the context's carried metadata fields, leaving all other context fields unchanged.
+/// Intended for a fresh context backed by the image's matching type table and interner, before
+/// validation or execution. This is replacement, not union: an empty carrier clears these facts.
+/// No identities are remapped or checked, and duplicate closure IDs keep their last vector entry.
 pub(super) fn apply_validation_metadata(
     context: &mut radix_mir::MirValidationContext<'_>,
     metadata: &FmirValidationMetadata,
@@ -197,6 +249,9 @@ pub(super) fn apply_validation_metadata(
         .map(|(def, fields)| (*def, fields.iter().copied().collect()))
         .collect();
     context.opaque_structs = metadata.opaque_structs.iter().copied().collect();
+    context.sermo_def = metadata.sermo_def;
+    context.meus_def = metadata.meus_def;
+    context.tuus_def = metadata.tuus_def;
     context.json_struct_field_keys = metadata
         .json_struct_field_keys
         .iter()
@@ -241,6 +296,14 @@ pub(super) fn apply_validation_metadata(
         .collect();
 }
 
+/// Clone validated lowering into an owned in-memory image, retaining validation side tables.
+/// `prepared` and `lowered` must come from the same package preparation. `format` labels later
+/// diagnostics; this function does not encode bytes. The product seam supplies an optional device
+/// section. Only a present device section triggers source-file reads here, in `source_paths` order;
+/// a reconstructed package with no device section need not have files at its recorded paths.
+///
+/// # Errors
+/// Returns device-builder diagnostics or a source-hash read failure against the entry path.
 pub(super) fn fmir_package_image_from_lowered(
     prepared: &PreparedPackageMir<'_>,
     lowered: &LoweredMirUnit<'_>,
@@ -248,14 +311,10 @@ pub(super) fn fmir_package_image_from_lowered(
     format: FmirPackageImageFormat,
     seams: &MirSeams,
 ) -> Result<FmirPackageImage, Vec<Diagnostic>> {
-    // The device-section construction is a faber-supplied seam (ownership-
-    // freeze §5.1): without `device-runtime` faber's builder returns `None`.
+    // Device policy belongs to the product seam, not to the portable-image constructor.
     let device = (seams.device_section_builder)(prepared, lowered, &diagnostic_path)?;
-    // Source identities ride the image when the package carries a device
-    // payload (the A10 identity's source half): the source-format route has
-    // the real package files on disk. The FHIR-loaded route reconstructs a
-    // package from an envelope and never constructs a device payload, so its
-    // (non-existent on disk) source paths are never read here.
+    // Device identities include source hashes. Ordinary in-memory execution needs only MIR and
+    // arenas, so avoid requiring on-disk files for reconstructed FHIR packages without a payload.
     let source_hashes = if device.is_some() {
         prepared
             .source_paths
@@ -273,6 +332,8 @@ pub(super) fn fmir_package_image_from_lowered(
     };
     let (types, interner) = snapshot_context(lowered);
     Ok(FmirPackageImage {
+        device_mode: prepared.device_mode,
+        device_function_metadata: retained_device_function_metadata(lowered),
         diagnostic_path,
         format,
         entry_function: "run_entry".to_owned(),
@@ -288,6 +349,19 @@ pub(super) fn fmir_package_image_from_lowered(
     })
 }
 
+/// Rebuild and validate an owned image, then run its explicit entry with the supplied host policy.
+/// Runtime CLI binding may read `Host::argumenta` and patch the program/interner before validation.
+/// The serialized entry name selects CLI patching; the runner independently locates its explicit
+/// entry. The device section is not dispatched here; route selection must happen before this call.
+///
+/// A normal integer entry result requests host exit after truncation to `i32`. Otherwise a
+/// successful run applies `image.exit_code` when present; `None` returns normally. No execution
+/// limits or dispatcher are installed here. Host exit/abort can terminate or panic, uncaught.
+///
+/// # Errors
+/// Returns unknown-runtime-requirement, type-snapshot, CLI-binding, validation, or runner
+/// diagnostics. The first four gates run before the entry, but CLI binding can already query host
+/// arguments; runtime diagnostics do not trigger the stored successful-exit fallback.
 pub(super) fn run_fmir_package_image<H: Host + ?Sized>(
     mut image: FmirPackageImage,
     host: &mut H,
@@ -334,13 +408,18 @@ pub(super) fn run_fmir_package_image<H: Host + ?Sized>(
     Ok(())
 }
 
-/// [`run_fmir_package_image`] with the opt-in diagnostic meter armed (RSM
-/// CPU/FMIR stats outcome): pre-execution failures (runtime-requirement
-/// check, type metadata, CLI binding, validation) remain the outer `Err`
-/// without a summary; once the entry frame is pushed, runtime diagnostics
-/// are retained in [`PackageRunStats::result`] beside the collected summary.
-/// The declared exit code applies only to a successful started run, matching
-/// the unmetered route.
+/// Run an image with diagnostic statistics, preserving the distinction between setup and runtime.
+/// Uses the reconstruction, CLI binding, validation, host-effect, and kernel-policy contracts of
+/// `run_fmir_package_image`. Once the runner starts, `PackageRunStats::result` retains runtime
+/// diagnostics beside the summary instead of returning them as the outer error.
+///
+/// On a successful run an integer return requests host exit, truncated to `i32`; other return
+/// values use the stored exit code if present. Failed runs do neither. Host nonreturning calls
+/// and panics still propagate, so not every started execution returns statistics to its caller.
+///
+/// # Errors
+/// Returns requirement, type, CLI, validation, or runner-setup diagnostics without a summary.
+/// Recorded runtime failures instead inhabit the returned statistics carrier.
 pub(super) fn run_fmir_package_image_with_stats<H: Host + ?Sized>(
     mut image: FmirPackageImage,
     host: &mut H,
@@ -385,10 +464,9 @@ pub(super) fn run_fmir_package_image_with_stats<H: Host + ?Sized>(
         .result
         .map_err(|errors| runner_diagnostics(&image.diagnostic_path, errors));
     if result.is_ok() {
-        // Ruling Q-T8: the entry tail lowered by the MIR entry pass evaluates
-        // the exit expression, so a `numerus` return becomes the process
-        // status. The serialized constant stays the fallback for images whose
-        // entry returns vacuum (pre-existing `exit <literal>` artifacts).
+        // Prefer the evaluated entry result over the serialized constant: a computed integer
+        // exit expression is authoritative. Images with a unit-returning entry still need the
+        // stored constant as their successful-exit fallback.
         if let Some(radix_mir_runner::Value::Int(code)) = outcome.return_value {
             #[allow(clippy::cast_possible_truncation)]
             let exit_code = code as i32;
@@ -404,6 +482,7 @@ pub(super) fn run_fmir_package_image_with_stats<H: Host + ?Sized>(
 }
 
 impl FmirPackageImageFormat {
+    /// Stable human-readable format label used in diagnostic messages and structured arguments.
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Source => "source-built FMIR",
@@ -413,8 +492,10 @@ impl FmirPackageImageFormat {
     }
 }
 
-/// Snapshot the validated type table and interner strings carried by FMIR
-/// images (text, binary, and source-built formats share the snapshot shape).
+/// Snapshot type entries and interner strings in their existing ID order for all image formats.
+/// Reconstruct them together: MIR and carried metadata retain numerical type/symbol references.
+/// An absent validation interner produces an empty string vector, not synthesized symbol names;
+/// this helper does not prove that such an image can execute.
 pub(super) fn snapshot_context(lowered: &LoweredMirUnit<'_>) -> (TypeTableSnapshot, Vec<String>) {
     (
         lowered.validated.validation().types.snapshot(),
@@ -428,23 +509,57 @@ pub(super) fn snapshot_context(lowered: &LoweredMirUnit<'_>) -> (TypeTableSnapsh
     )
 }
 
-/// Common FMIR image header section — the fields the text and binary image
-/// formats share verbatim. Each packager fills in only the format-specific
-/// program payload and encode step.
+/// Common wire-image sections shared by text and binary packaging, excluding the MIR payload.
+/// This is not the in-memory validation-metadata carrier. Conversion into either schema moves
+/// the same fields without admission or semantic checks; `fmir_image_header` is the producer.
 pub(super) struct FmirImageHeader {
+    device_function_metadata: Vec<radix_mir_fmir::FmirDeviceFunctionMetadata>,
     version: u32,
+    /// Canonical text/binary format tag, checked by the corresponding decoder.
     target: String,
+    /// Stored relocation root (`.`), not the absolute root used to read source files.
     package_root: String,
+    /// Entry source path relative to the package root where possible, for artifact provenance.
     entry: String,
+    /// Serialized CLI-patching entry name, currently `run_entry`.
     entry_function: String,
+    /// Producer version required to match the expected toolchain when decoding.
     toolchain: FmirTextToolchainSection,
+    /// Declared host/kernel requirement names, checked separately before execution.
     runtime: FmirTextRuntimeSection,
+    /// Source paths and hashes sorted by stored filename, regardless of input traversal order.
     sources: FmirTextSourcesSection,
+    /// Deferred CLI operand schema; `None` leaves the program's entry arguments as prepared.
     cli: Option<FmirTextCliSection>,
+    /// Successful-exit fallback when the entry returns no integer; `None` requests no fallback.
     exit_code: Option<i32>,
+    /// Type arena snapshot retaining MIR's numerical type IDs.
     types: FmirTextTypesSection,
+    /// Strings in symbol-ID order; empty when lowering supplied no interner.
     interner: Vec<String>,
+    /// Product-built device payload; `None` carries no device program or selection.
     device: Option<FmirDeviceSection>,
+}
+
+// Composition borrows provenance alongside generic templates and can remove
+// inlined private variants without mutating that history map. Persist exactly
+// the metadata belonging to functions in the program being serialized.
+fn retained_device_function_metadata(
+    lowered: &LoweredMirUnit<'_>,
+) -> radix_mir::device::MirDeviceFunctionMetadataMap {
+    let retained: HashSet<_> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .map(|function| function.id)
+        .collect();
+    lowered
+        .device_function_metadata
+        .iter()
+        .filter(|(id, _)| retained.contains(id))
+        .map(|(&id, &row)| (id, row))
+        .collect()
 }
 
 pub(super) fn fmir_image_header(
@@ -460,17 +575,29 @@ pub(super) fn fmir_image_header(
         .map(|path| source_identity(path, package_root))
         .collect::<Result<Vec<_>, _>>()?;
     sources.sort_by(|left, right| left.file.cmp(&right.file));
-    // The device-section construction is a faber-supplied seam (ownership-
-    // freeze §5.1): without `device-runtime` faber's builder returns `None`.
+    // Wire images always record source provenance; device payload admission remains the codec's
+    // responsibility on load, after the product has chosen what optional payload to construct.
     let device = (seams.device_section_builder)(prepared, lowered, &prepared.entry_path)?;
     let (types, interner) = snapshot_context(lowered);
+    let mut device_function_metadata: Vec<_> = retained_device_function_metadata(lowered)
+        .into_iter()
+        .map(
+            |(function, metadata)| radix_mir_fmir::FmirDeviceFunctionMetadata {
+                function,
+                metadata,
+            },
+        )
+        .collect();
+    device_function_metadata.sort_by_key(|row| row.function);
     Ok(FmirImageHeader {
+        device_function_metadata,
         version: PACKAGE_MIR_ARTIFACT_VERSION,
         target: target.to_owned(),
         package_root: ".".to_owned(),
         entry: relative_or_display(package_root, &prepared.entry_path),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: prepared.device_mode,
             faber_cli_version: seams.toolchain_version.to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -486,8 +613,10 @@ pub(super) fn fmir_image_header(
 }
 
 impl FmirImageHeader {
+    /// Attach already-serialized MIR JSON without parsing it; the text codec wraps it in TOML.
     fn into_text_image(self, json: String) -> FmirTextImageFile {
         let FmirImageHeader {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -503,6 +632,7 @@ impl FmirImageHeader {
             device,
         } = self;
         FmirTextImageFile {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -520,8 +650,10 @@ impl FmirImageHeader {
         }
     }
 
+    /// Attach owned MIR directly so the binary codec can serialize its structure without JSON.
     fn into_binary_image(self, program: MirProgram) -> FmirBinaryImageFile {
         let FmirImageHeader {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -537,6 +669,7 @@ impl FmirImageHeader {
             device,
         } = self;
         FmirBinaryImageFile {
+            device_function_metadata,
             version,
             target,
             package_root,
@@ -555,6 +688,13 @@ impl FmirImageHeader {
     }
 }
 
+/// Encode a prepared package as TOML containing pretty-printed MIR JSON.
+/// Requires a matched preparation/lowering pair and readable sources under `package_root`.
+/// Includes shared header/type/interner/device sections, but not `FmirValidationMetadata`.
+/// Returns text to the route for writing; encoding does not revalidate the lowered program.
+///
+/// # Errors
+/// Returns MIR JSON serialization, source-read/device-builder, or outer TOML encoding diagnostics.
 pub(super) fn package_fmir_text_image(
     prepared: &PreparedPackageMir<'_>,
     lowered: &LoweredMirUnit<'_>,
@@ -584,6 +724,12 @@ pub(super) fn package_fmir_text_image(
     })
 }
 
+/// Encode a prepared package as postcard bytes carrying the MIR structure directly.
+/// Has the same matching-input, source-read, and metadata-omission contract as text packaging;
+/// the format tag and program encoding differ. Returns bytes without writing an image file.
+///
+/// # Errors
+/// Returns shared-header diagnostics or entry-attributed postcard encoding failures.
 pub(super) fn package_fmir_binary_image(
     prepared: &PreparedPackageMir<'_>,
     lowered: &LoweredMirUnit<'_>,
@@ -600,28 +746,52 @@ pub(super) fn package_fmir_binary_image(
     })
 }
 
-/// Decoded FMIR image payload fields shared by the text and binary loaders;
-/// only the program representation differs (JSON string vs decoded MIR).
+/// Owned execution payload extracted after format decoding/admission, before semantic validation.
+/// Version, target, toolchain, and source filenames are intentionally discarded here. Source hash
+/// strings retain wire order for device identity; their files are not opened or rehashed on load.
+/// Neither conversion supplies the validation side tables absent from the wire schemas.
 pub(super) struct FmirImagePayload {
+    device_mode: radix_types::DeviceMode,
+    device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
     entry_function: String,
+    /// Unchecked runtime requirement declarations; empty means none are declared.
     runtime_requirement: Vec<String>,
+    /// Wire strings in symbol-ID order; reconstruction is deferred until execution.
     interner: Vec<String>,
+    /// Runtime operand binding schema; `None` performs no image-level CLI patching.
     cli: Option<FmirTextCliSection>,
+    /// Successful-exit fallback; `None` requests no fallback host exit.
     exit_code: Option<i32>,
+    /// Wire type entries not yet checked by `TypeTable::from_snapshot`.
     types: TypeTableSnapshot,
+    /// Nested JSON or binary-deserialized MIR, neither execution-validated here.
     program: FmirImageProgram,
+    /// Codec-admitted device section, or `None` when no device payload was recorded.
     device: Option<FmirDeviceSection>,
+    /// Stored hashes in wire source order, not recomputed from the filesystem on load.
     source_hashes: Vec<String>,
 }
 
+/// Format-dependent MIR payload at the boundary between codec admission and image assembly.
+/// Neither variant is a validated execution token.
 pub(super) enum FmirImageProgram {
+    /// Text-image program still requiring JSON decoding into `MirProgram`; `json` holds the raw
+    /// program JSON extracted from the admitted outer TOML envelope.
     Text { json: String },
+    /// MIR already structurally deserialized by the binary codec, not semantically validated.
     Binary(MirProgram),
 }
 
 impl From<FmirTextImageFile> for FmirImagePayload {
+    /// Preserve wire arena order and source hashes while deferring the nested JSON decode.
     fn from(image: FmirTextImageFile) -> Self {
         Self {
+            device_mode: image.toolchain.device_mode,
+            device_function_metadata: image
+                .device_function_metadata
+                .into_iter()
+                .map(|row| (row.function, row.metadata))
+                .collect(),
             entry_function: image.entry_function,
             runtime_requirement: image.runtime.requirement,
             interner: image.interner,
@@ -643,8 +813,15 @@ impl From<FmirTextImageFile> for FmirImagePayload {
 }
 
 impl From<FmirBinaryImageFile> for FmirImagePayload {
+    /// Preserve wire arena order and source hashes with the already-deserialized MIR payload.
     fn from(image: FmirBinaryImageFile) -> Self {
         Self {
+            device_mode: image.toolchain.device_mode,
+            device_function_metadata: image
+                .device_function_metadata
+                .into_iter()
+                .map(|row| (row.function, row.metadata))
+                .collect(),
             entry_function: image.entry_function,
             runtime_requirement: image.runtime.requirement,
             interner: image.interner,
@@ -663,11 +840,15 @@ impl From<FmirBinaryImageFile> for FmirImagePayload {
     }
 }
 
-/// Load an FMIR image (text or binary) into an in-memory package image:
-/// decode → map `FmirImageError` to diagnostics → decode the program payload
-/// → assemble the package image. `decode` supplies the format-specific
-/// decoder and payload conversion; `style` supplies the format-specific
-/// diagnostic wording.
+/// Assemble an owned image after a caller-supplied format decoder performs wire admission.
+/// `decode` must check outer version/target/toolchain/device invariants; this helper only maps
+/// its errors, parses a remaining text MIR payload, and supplies empty validation metadata.
+/// `path` labels diagnostics and the returned image; it is never opened. `format` and `style`
+/// must agree with the decoder, since no cross-check repairs mismatched diagnostic labels.
+///
+/// # Errors
+/// Returns mapped codec/admission diagnostics or malformed nested MIR JSON. Type-snapshot,
+/// runtime-requirement, entry, and semantic MIR checks are deferred until consumption.
 pub(super) fn load_fmir_image_with<D>(
     path: &Path,
     format: FmirPackageImageFormat,
@@ -677,8 +858,12 @@ pub(super) fn load_fmir_image_with<D>(
 where
     D: FnOnce() -> Result<FmirImagePayload, FmirImageError>,
 {
+    // The text codec admits the outer TOML and device sections, not the embedded MIR JSON.
+    // Keep that second decode here so both wire formats converge on the same unvalidated carrier.
     let payload = decode().map_err(|error| fmir_image_decode_error(error, path, style))?;
     let FmirImagePayload {
+        device_function_metadata,
+        device_mode,
         entry_function,
         runtime_requirement,
         interner,
@@ -702,6 +887,8 @@ where
         FmirImageProgram::Binary(program) => program,
     };
     Ok(FmirPackageImage {
+        device_mode,
+        device_function_metadata,
         diagnostic_path: path.to_path_buf(),
         format,
         entry_function,
@@ -725,19 +912,24 @@ pub(super) struct FmirImageErrorStyle {
     label: &'static str,
     /// Parse-arm verb: `parse` (text) vs `decode` (binary).
     parse_verb: &'static str,
-    /// Issue code for the parse arm (text reports an issue; binary reports a
-    /// plain diagnostic).
+    /// Named issue for parse errors; `None` emits a plain diagnostic with only `detail`.
+    /// Text supplies a parse issue while binary currently does not.
     parse_issue: Option<&'static str>,
     /// Issue code for the unsupported-version arm.
     version_issue: &'static str,
 }
 
+/// Convert one codec/admission failure to a one-element, path-attributed diagnostic vector.
+/// Preserve variant-specific named arguments so callers need not parse localized prose. Parse
+/// and outer-version issues come from `style`; device/section issues use fixed names shared by
+/// both formats. This reports failures already found by the codec, not additional admission.
 pub(super) fn fmir_image_decode_error(
     error: FmirImageError,
     path: &Path,
     style: &FmirImageErrorStyle,
 ) -> Vec<Diagnostic> {
     match error {
+        FmirImageError::FunctionMetadataInvalid { detail } => vec![mir_issue_diag(path, "fmir_image_function_metadata_invalid", detail.clone()).with_arg("detail", detail)],
         FmirImageError::Parse(detail) => match style.parse_issue {
             Some(issue) => vec![mir_issue_diag(
                 path,
@@ -856,8 +1048,8 @@ pub(super) fn fmir_image_decode_error(
             ),
         )
         .with_arg("backend", backend)],
-        // DDCP3-U0: artifact admission and selection-resolution failure
-        // classes mapped to focused diagnostics (exact-match clean break).
+        // ABI and reflection versions are separate admission gates. Preserve their own issue
+        // names rather than collapsing them into the outer image-version failure.
         FmirImageError::ArtifactAbiVersionMismatch {
             backend,
             actual,
@@ -956,8 +1148,8 @@ pub(super) fn fmir_image_decode_error(
             format!("invalid executor-plan section in image: {detail}"),
         )
         .with_arg("detail", detail)],
-        // MD2-W1: the distributed execution section is admitted fail-closed
-        // at load; each failure class maps to a focused diagnostic.
+        // Distinguish malformed distributed plans from plans whose claimed identity or
+        // equivalence does not match their delivered contents.
         FmirImageError::DistributedSectionVersionMismatch { actual, expected } => vec![
             mir_issue_diag(
                 path,
@@ -993,9 +1185,8 @@ pub(super) fn fmir_image_decode_error(
         )
         .with_arg("expected", expected)
         .with_arg("recomputed", recomputed)],
-        // GI4-2: the cadence/session section is admitted fail-closed with its
-        // own version ratchet, independently of the device-program wire and
-        // outer image versions.
+        // Session cadence has its own schema version, independent of the outer image and
+        // device-program schemas; report that boundary rather than a generic parse failure.
         FmirImageError::SessionSectionVersionMismatch { actual, expected } => vec![
             mir_issue_diag(
                 path,
@@ -1014,8 +1205,23 @@ pub(super) fn fmir_image_decode_error(
     }
 }
 
+/// Decode supplied FMIR text into an owned, not-yet-execution-validated package image.
+///
+/// `text` is the TOML wire image containing nested MIR JSON, not a human-readable MIR dump.
+/// `toolchain_version` is the expected producer version checked by the codec. `path` is used
+/// only to attribute diagnostics and label the returned image: no file, manifest, or source
+/// identity is read or rehashed. The codec admits outer image and optional device sections,
+/// then this loader parses the nested MIR JSON.
+///
+/// Success preserves wire arena order, CLI/runtime declarations, optional device data, and source
+/// hashes, but carries empty in-memory validation metadata. It does not establish supported
+/// runtime requirements, reconstructible types, a valid entry, or semantically valid MIR; the
+/// execution route must rebuild the context, bind CLI arguments, and validate before running.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns path-attributed diagnostics for malformed TOML or MIR JSON, image version/target/
+/// toolchain mismatch, or device/section admission failures. Named issue and detail arguments
+/// identify the failure where supplied by the mapping; no partial image is returned.
 pub fn load_fmir_text_image(
     text: &str,
     path: &Path,
@@ -1034,8 +1240,22 @@ pub fn load_fmir_text_image(
     )
 }
 
+/// Decode supplied binary FMIR bytes into an owned, not-yet-execution-validated package image.
+///
+/// `bytes` uses the postcard wire schema with MIR stored directly, not JSON. The codec checks a
+/// readable version prefix before structural decode, then checks the full image's version,
+/// target, expected `toolchain_version`, and optional device sections. `path` only attributes
+/// diagnostics and labels the returned image; no file or source hash is read or recomputed.
+///
+/// As with `load_fmir_text_image`, successful decoding preserves wire IDs and execution
+/// declarations but supplies empty validation metadata. Runtime-requirement, type reconstruction,
+/// CLI binding, explicit-entry, and semantic MIR checks remain the consumer's responsibility.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns path-attributed diagnostics for malformed postcard data, image version/target/toolchain
+/// mismatch, or device/section admission failure. A stale readable version prefix reports the
+/// version mismatch even if its older schema would fail structural decoding. No partial image
+/// is returned; parse failures carry `detail` without the text loader's named parse issue.
 pub fn load_fmir_image(
     bytes: &[u8],
     path: &Path,

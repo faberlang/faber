@@ -1,16 +1,25 @@
-//! FHIR **package** build and load (source-independent package reconstruction).
+//! FHIR package assembly, source-independent loading, and device-body sidecar metadata.
 //!
-//! This module is the compiler-side owner of the package envelope contract:
-//! [`build_package`] assembles a [`FhirPackage`] from analyzed units plus
-//! package metadata (the wire types and codec live in `radix-hir-fhir`), and
-//! [`load_package`] reconstructs a [`LoadedHirPackage`] whose units are full
-//! [`AnalyzedModule`]s — re-entering the compiler at the codegen boundary with
-//! no lexer, parser, resolver, semantic-analysis, or lowering pass.
+//! Assembly borrows coherent analyzed modules and combines their snapshots with caller-supplied
+//! module paths, export/import tables, entry metadata, and dependency coordinates. It normalizes
+//! ordering and process-local analysis stamps but does not validate the whole envelope.
+//! Snapshotting locks carried provider units while copying them. The format crate `radix_hir_fhir`
+//! owns schemas, codecs, and decode-time integrity gates; the program layer owns discovery,
+//! dependency acquisition, and file writes.
 //!
-//! [`load_package`] never treats unit-local `DefId`/`HirId`/`TypeId`/`Symbol`
-//! values as package-global; cross-unit references travel as module/export
-//! identities (the module table + serialized file interfaces inside each
-//! unit's resolver snapshot).
+//! Loading accepts the live MessagePack package format, rejects retired postcard envelopes, and
+//! reconstructs each unit through the single-unit artifact adapter without frontend re-entry.
+//! Unit-local definition/node/type/symbol IDs remain local: module paths and portable import
+//! identities, not numeric ID equality, connect units. No merged type arena or linked program is
+//! produced here. Decoder checks establish entry consistency, table ordering/uniqueness, local
+//! links, and embedded-unit integrity before a loaded package is returned.
+//!
+//! Device metadata records roles, launch visibility, constraints, effects, and optional canonical
+//! MIR bytes. Collection creates empty body skeletons from HIR; attachment and body-integrity
+//! checks are separate operations. Its call graph covers recorded direct same-module device calls,
+//! not a complete import-resolved graph. Failures return structured package errors; these APIs
+//! report no diagnostics themselves and open no files or processes. Consumers then select codegen,
+//! MIR lowering/linking, or sidecar persistence under their own target and import gates.
 
 use crate::driver::AnalyzedModule;
 use crate::file_interface::{
@@ -25,60 +34,74 @@ use crate::semantic::format_faber_type;
 use crate::semantic::passes::fragment_definition::{DeviceEffectKind, FragmentEffectTable};
 use handroll::FxHashMap;
 use radix_hir_fhir::{FhirPackageModule, SCHEMA_VERSION};
+use radix_types::DeviceMode;
 use serde::{Deserialize, Serialize};
 
+/// Package wire records, schema constants, and codecs owned by `radix_hir_fhir`.
+/// `encode_package`/`decode_package` are the legacy postcard codec; `load_package` uses
+/// `MessagePack`.
 pub use radix_hir_fhir::{
     DecodedFhirPackage, FhirPackage, FhirPackageError, LEGACY_PACKAGE_SCHEMA_VERSION, LibraryImportWire, LocalLinkWire,
     PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire, decode_package, decode_package_msgpack,
     encode_package, encode_package_msgpack,
 };
 
-/// Compiler version recorded on device body artifacts (radix-module crate).
+/// Compiler crate version used for exact device-body compatibility checks and cache identity.
+///
+/// This is not the FHIR schema version; body readers compare it as a string.
 pub const NUCLEUM_COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// ABI version recorded on device body artifacts and cache keys.
+/// Device-body ABI generation used by compatibility checks and cache keys.
 ///
-/// Matches [`crate::mir::HOST_CALL_ABI_VERSION`] when `mir-core` is on; kept as
-/// a package-crate constant so FHIR-only builds can still serialize metadata.
-/// DFV2-5 adds artifact fields without touching the body ABI this version
-/// describes — no ABI bump.
+/// Currently matches `crate::mir::HOST_CALL_ABI_VERSION`. This constant keeps the metadata contract
+/// explicit at the package boundary, independently of the envelope schema version.
 pub const NUCLEUM_DEVICE_ABI_VERSION: u32 = 8;
 
-/// One analyzed unit input for package assembly.
+/// One analyzed module plus caller-owned portable metadata for package assembly.
 ///
-/// All strings are package-relative or provider-qualified — never absolute
-/// checkout paths (contract gate).
+/// The analysis and all its arenas must come from one successful run. Paths must be canonical and
+/// package-root-relative; imports use provider/package/module coordinates, not checkout paths.
+/// Assembly trusts these inputs, sorts selected tables, and leaves envelope validation to decoding.
 pub struct PackageUnitInput<'a> {
-    /// Package-root-relative canonical path (e.g. `src/main.fab`).
+    /// Canonical path such as `src/main.fab`; also the unit's source-identity path.
     pub relative_path: String,
+    /// Logical namespace segments in source order; copied without deriving them from the path.
+    /// Empty means no namespace segments were supplied; assembly does not infer missing segments.
     pub module_segments: Vec<String>,
+    /// Whether this is the sole entry module; callers must agree with the package entry path.
     pub is_entry: bool,
-    /// Public export names of this module (source-free surface for codegen
-    /// assembly).
+    /// Public export spellings; assembly sorts/deduplicates them. Empty means no public exports.
     pub export_names: Vec<String>,
-    /// Local import links (binding → target module path), the explicit link
-    /// table captured at analysis time.
+    /// Captured local binding-to-module links; empty means none. Sorted by binding, not
+    /// deduplicated.
     pub local_links: Vec<LocalLinkWire>,
-    /// Library imports referenced by this module (binding/package/module).
+    /// External binding/package/module references; empty means none. Assembly sorts these tuples.
     pub library_imports: Vec<LibraryImportWire>,
-    /// SHA-256 hex of the original source bytes — also stored as the unit
-    /// artifact's `SourceIdentity.content_hash` and re-checked on decode.
+    /// Hex SHA-256 of original source bytes, copied into both envelope and unit source identity.
+    /// Decode checks their equality; assembly does not read source or recompute the hash.
     pub content_hash: String,
+    /// Analyzed HIR, presentation, arenas, and companion facts to snapshot without modifying them.
     pub analysis: &'a AnalyzedModule,
 }
 
-/// Assemble a [`FhirPackage`] from analyzed units and package metadata.
+/// Assemble an in-memory FHIR envelope, discarding the separately collected device metadata.
 ///
-/// Deterministic by construction: modules are sorted by canonical relative
-/// path, export names and library imports are sorted, and dependencies are
-/// sorted by name. Each unit is serialized through the existing unit path
-/// (`crate::hir::serialize::from_analyzed` + `radix_hir_fhir::encode`), so
-/// package work never duplicates the unit artifact contract.
+/// Uses [`build_package_with_nucleum`], including its sorting, stamp normalization, and device
+/// checks. `entry_path` must name the sole entry module; `entry_frontmatter` is optional TOML text
+/// copied without parsing (`None` means absent). The caller supplies dependency coordinates; no
+/// dependency is acquired here. Success is not whole-envelope validation: duplicate
+/// paths/dependencies, bad links, and entry inconsistency are deferred to the format decoder.
+/// Snapshotting locks carried provider units while copying them; no files are read or written.
 ///
 /// # Errors
 ///
-/// Returns [`FhirPackageError`] when package identity, module ordering,
-/// dependency metadata, or unit serialization is invalid.
+/// Returns `FhirPackageError::Malformed` on unit postcard encoding failure, or `MalformedUnit` for
+/// signature-only importable device declarations or a cycle in the recorded device call graph.
+///
+/// # Panics
+///
+/// Can panic if analysis-held IDs or symbols do not belong to their supplied arenas. Assembly
+/// assumes the coherent analyzed-module contract rather than checking ownership of each handle.
 pub fn build_package(
     identity: PackageIdentityWire,
     entry_path: &str,
@@ -90,19 +113,28 @@ pub fn build_package(
     Ok(package)
 }
 
-/// Assemble a FHIR envelope together with nucleum program metadata.
+/// Assemble a FHIR envelope and device metadata from the same analyzed modules.
 ///
-/// DFV2-5 v2 contract: every device function (`@ nucleum`, either role) gets
-/// a body artifact carrying its constraints/effect/toolchain identity, and
-/// only `@ nucleum @ publica` items enter
-/// [`NucleumProgramMetadata::dispatch_and_reflection_names`] — visibility is
-/// the launch surface, the role is not. Importable items without any body
-/// fail closed, and the concrete device call graph must be acyclic.
+/// The input contract is the same as `build_package`. Modules sort by relative path, exports sort
+/// and deduplicate, local links sort by binding, library imports sort by binding/package/module,
+/// and dependencies sort by name. Equal-key entries other than exports are not deduplicated;
+/// callers must supply unique identities where the decoder requires them. Normalization resets
+/// each serialized analysis stamp to zero so a live-process counter cannot change package bytes.
+///
+/// Every collected device function gets a body skeleton carrying constraints, effect names, and
+/// compiler/ABI identity, but no canonical MIR bytes. HIR-body presence and the recorded call graph
+/// are checked; canonical-body attachment and verification remain separate. Launch-name queries
+/// include only public items with role `Entry`, never fragments solely because they are public.
+/// This function does not validate the envelope, encode its `MessagePack` form, or perform I/O.
 ///
 /// # Errors
 ///
-/// Returns [`FhirPackageError`] when the envelope is invalid or an importable
-/// device function is signature-only / the device call graph is cyclic.
+/// Returns `FhirPackageError::Malformed` for unit encoding failures and `MalformedUnit` for
+/// signature-only importable devices or recorded call cycles. No partial envelope is returned.
+///
+/// # Panics
+///
+/// Can panic on incoherent analysis arenas or symbols, as with `build_package`.
 pub fn build_package_with_nucleum(
     identity: PackageIdentityWire,
     entry_path: &str,
@@ -117,14 +149,8 @@ pub fn build_package_with_nucleum(
     for input in modules {
         let mut artifact =
             crate::hir::serialize::from_analyzed(input.analysis, &input.content_hash, &input.relative_path);
-        // Package artifacts are deterministic interchange: `analysis_stamp`
-        // is a live-process run counter (monotonic per process), not content.
-        // Reset it so rebuilding the same source yields byte-identical
-        // packages — required for stable package content hashes in the store
-        // and the deterministic-serialization contract gate. Loaded units
-        // reconstruct the stamp via `AnalysisStamp::from_persisted(0)`; the
-        // stamp is only meaningful while fields of one run are assembled
-        // in-process, which package loading does not do.
+        // A live-process run counter is not content identity. Persist zero so identical analyzed
+        // inputs do not acquire different package hashes merely because analysis ran later.
         artifact.analysis_stamp = 0;
         let mut export_names = input.export_names;
         export_names.sort();
@@ -163,48 +189,63 @@ pub fn build_package_with_nucleum(
     ))
 }
 
-/// One module of a loaded package: envelope metadata plus a fully
-/// reconstructed [`AnalyzedModule`].
+/// Envelope metadata paired with one reconstructed analyzed module.
+///
+/// The unit's arenas remain independent of every other module's arenas. These records retain
+/// portable links; loading does not link their HIR or remap numeric IDs into a shared namespace.
 pub struct LoadedHirModule {
+    /// Stored module path; producers are responsible for canonical package-relative spelling.
     pub relative_path: String,
+    /// Logical namespace segments copied in stored order; empty means none were recorded.
     pub module_segments: Vec<String>,
+    /// Entry flag checked against the package entry path by the decoder.
     pub is_entry: bool,
+    /// Stored public export spellings; an empty vector describes no public exports.
     pub export_names: Vec<String>,
+    /// Local import bindings and validated target paths; empty when there are no local links.
     pub local_links: Vec<LocalLinkWire>,
+    /// External library references, not acquired or resolved by this loader; empty when absent.
     pub library_imports: Vec<LibraryImportWire>,
+    /// Owned HIR, presentation, arenas, and carried facts; diagnostics are reconstructed empty.
     pub unit: AnalyzedModule,
 }
 
-/// A source-independently loaded FHIR package.
+/// Decoded package with independent reconstructed units and freshly collected device metadata.
+///
+/// Returned units are in stored path order and exactly one matches the entry path. Dependency
+/// records are coordinates only, not proof that dependency artifacts are available. No canonical
+/// MIR sidecar is read by `load_package`.
 pub struct LoadedHirPackage {
+    /// Package name, version, and edition copied from the envelope.
     pub identity: PackageIdentityWire,
+    /// Stored path of the unique flagged entry module; producer owns canonical spelling.
     pub entry_path: String,
+    /// Stored entry TOML text, unparsed here; `None` means no frontmatter was supplied.
     pub entry_frontmatter: Option<String>,
+    /// Modules sorted uniquely by stored path; valid loaded packages have an entry module.
     pub modules: Vec<LoadedHirModule>,
+    /// Sorted unique dependency coordinates; empty means no dependencies were recorded.
     pub dependencies: Vec<PackageDependencyWire>,
-    /// Nucleum role/body metadata reconstructed from loaded units.
+    /// Device metadata recollected from loaded HIR, with empty canonical body skeletons.
     pub nucleum: NucleumProgramMetadata,
 }
 
-/// Load a FHIR package from `.fhirpkg` bytes.
+/// Load live `.fhirpkg` `MessagePack` bytes without acquiring dependencies or reopening source.
 ///
-/// FPF-5 switch: the live wire is the `MessagePack` envelope (package schema
-/// v2); the format crate's [`decode_package_msgpack`] runs the legacy
-/// postcard rejection (named legacy error, no fallback decode), the package
-/// version gate, the per-unit gates (unit schema version + F3 + U2.3
-/// referential integrity + source-hash consistency), and the package-level
-/// module/dependency checks. This function then re-enters the unit codec for
-/// each module's unit bytes and reconstructs arenas via
-/// [`crate::hir::artifact::reconstruct_unit`] (U2.2), the same path the
-/// single-unit loader uses. Never panics on the load path (F7) and never
-/// invokes frontend phases.
+/// The format decoder checks package/unit schema versions, wire shapes, reference integrity,
+/// source-hash consistency, entry flags, module/dependency ordering, and local link targets. Its
+/// in-memory result contains postcard unit bytes; each is decoded and reconstructed through the
+/// same adapter as the standalone loader. Device metadata is then recollected from loaded HIR;
+/// canonical MIR sidecar bytes are neither read nor verified by this function. No lexer, parser,
+/// name-resolution, HIR-lowering, or typechecking pass runs. Device effect summaries are recomputed
+/// during metadata collection, without reporting that checker's diagnostics.
 ///
 /// # Errors
 ///
-/// Returns [`FhirPackageError`] when package decoding, validation, or unit
-/// reconstruction fails — including
-/// [`FhirPackageError::LegacyPostcardPackage`] for retired v1 postcard
-/// envelopes.
+/// Returns `FhirPackageError` for invalid package/unit data, including `LegacyPostcardPackage` for
+/// retired postcard envelopes; there is no fallback codec. Unit reconstruction failures become
+/// `MalformedUnit` with the module path. Device collection can also return `MalformedUnit` for
+/// missing importable bodies or recorded cycles. Failure returns no partial package.
 pub fn load_package(bytes: &[u8]) -> Result<LoadedHirPackage, FhirPackageError> {
     let pkg = decode_package_msgpack(bytes).map_err(FhirPackageError::from)?;
     let mut modules = Vec::with_capacity(pkg.modules.len());
@@ -238,37 +279,66 @@ pub fn load_package(bytes: &[u8]) -> Result<LoadedHirPackage, FhirPackageError> 
 }
 
 // ---------------------------------------------------------------------------
-// Nucleum device package metadata (NF-8; v2 device bodies DFV2-5)
+// Device package metadata and separately attached canonical bodies
 // ---------------------------------------------------------------------------
 
-/// Structured failure for nucleum package metadata / import checks.
+/// Structured refusal from device metadata collection or canonical-body checks.
+///
+/// Module strings are caller-supplied relative path keys; names are source spellings, not global
+/// export identities. `issue` and `reason` expose stable catalog arguments independently of prose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NucleumPackageError {
+    /// A compiled body belongs to a different compilation policy.
+    IncompatibleBodyMode {
+        name: String,
+        module: String,
+        expected: DeviceMode,
+        found: DeviceMode,
+    },
     /// An importable device function has no body at all (signature-only).
     SignatureOnlyImport { name: String, module: String },
-    /// Concrete device call graph contains a cycle after import resolution.
+    /// A recorded call cycle was found. `cycle` lists source names separated by arrows,
+    /// repeating the first at the end; it omits module paths and need not be uniquely chosen.
     CyclicCallGraph { cycle: String },
-    /// A device function is importable but has no canonical MIR body bytes.
+    /// Canonical artifact or bytes are absent, even if HIR exists.
+    /// `name` is the source spelling; `module` is the supplied module path key.
     MirBodyMissing { name: String, module: String },
     /// The recorded body hash does not match the serialized body bytes.
     BodyHashMismatch {
+        /// Source name of the rejected device function.
         name: String,
+        /// Caller-supplied module path key.
         module: String,
+        /// Recorded digest from the artifact, including any algorithm prefix.
         expected: String,
+        /// Digest recomputed over the supplied body bytes.
         found: String,
     },
     /// The artifact was produced by another compiler/ABI generation.
     IncompatibleBodyVersion {
+        /// Source name of the rejected device function.
         name: String,
+        /// Caller-supplied module path key.
         module: String,
+        /// Producer version string, compared exactly with `NUCLEUM_COMPILER_VERSION`.
         compiler_version: String,
+        /// Producer ABI generation, compared with `NUCLEUM_DEVICE_ABI_VERSION`.
         abi_version: u32,
     },
 }
 
 impl NucleumPackageError {
+    /// Attribute device refusals to a malformed unit; graph-wide cycles use an empty module key.
     fn into_fhir(self) -> FhirPackageError {
         match self {
+            Self::IncompatibleBodyMode { name, module, expected, found } => FhirPackageError::MalformedUnit {
+                module,
+                detail: format!(
+                    "device body `{name}` was compiled in {} mode; requested {}",
+                    found.as_str(),
+                    expected.as_str()
+                ),
+            },
             Self::SignatureOnlyImport { name, module } => FhirPackageError::MalformedUnit {
                 module,
                 detail: format!("signature-only nucleum device function `{name}` cannot be imported"),
@@ -298,11 +368,15 @@ impl NucleumPackageError {
         }
     }
 
-    /// Diagnostic issue identifier (`nucleum_fragment_effect` / `_cycle`).
+    /// Stable diagnostic issue: `nucleum_fragment_cycle` for cycles, `nucleum_fragment_effect`
+    /// otherwise.
+    ///
+    /// Returns catalog identity only; it does not create or report a diagnostic.
     #[must_use]
     pub fn issue(&self) -> &'static str {
         match self {
-            Self::SignatureOnlyImport { .. }
+            Self::IncompatibleBodyMode { .. }
+            | Self::SignatureOnlyImport { .. }
             | Self::MirBodyMissing { .. }
             | Self::BodyHashMismatch { .. }
             | Self::IncompatibleBodyVersion { .. } => "nucleum_fragment_effect",
@@ -310,11 +384,13 @@ impl NucleumPackageError {
         }
     }
 
-    /// Catalog `reason` argument.
+    /// Stable catalog reason distinguishing missing bodies, hash mismatches, stale versions, and
+    /// cycles.
     #[must_use]
     pub fn reason(&self) -> &'static str {
         match self {
             Self::SignatureOnlyImport { .. } | Self::MirBodyMissing { .. } => "missing_body",
+            Self::IncompatibleBodyMode { .. } => "incompatible_body_mode",
             Self::BodyHashMismatch { .. } => "body_hash_mismatch",
             Self::IncompatibleBodyVersion { .. } => "stale_body_version",
             Self::CyclicCallGraph { .. } => "cycle",
@@ -325,6 +401,12 @@ impl NucleumPackageError {
 impl std::fmt::Display for NucleumPackageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::IncompatibleBodyMode { name, module, expected, found } => write!(
+                f,
+                "device body `{name}` in `{module}` was compiled in {} mode; requested {}",
+                found.as_str(),
+                expected.as_str()
+            ),
             Self::SignatureOnlyImport { name, module } => {
                 write!(
                     f,
@@ -353,31 +435,28 @@ impl std::fmt::Display for NucleumPackageError {
 
 impl std::error::Error for NucleumPackageError {}
 
-/// Launch visibility recorded with each nucleum item (v2 DFV2-1/DFV2-5).
+/// Source launch visibility carried independently of device role and body availability.
 ///
-/// Visibility is the launch surface: `@ nucleum @ publica` is the only
-/// dispatch/reflection entry; an unmarked `@ nucleum` function is a
-/// module-internal composable helper. Mirrors the interface transport's
-/// [`InterfaceDeviceVisibility`]; kept as a package-local serde type so the
-/// postcard sidecar stays self-contained.
+/// Mirrors `InterfaceDeviceVisibility` as a self-contained serde record. A public item is only a
+/// launch entry if its role is also `Entry`; visibility does not prove body readiness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NucleumVisibility {
-    /// `@ nucleum @ publica` — dispatch/reflection entry in any consumer.
+    /// Carries `@ publica`; eligible for dispatch/reflection only when the role is `Entry`.
     Public,
-    /// Unmarked `@ nucleum` — composable helper, never a launch entry.
+    /// No `@ publica`; excluded from launch-name queries regardless of role.
     Private,
 }
 
-/// The `@ publica` annotation family: the v2 launch-surface gate.
+/// Canonical `@ publica` family used after locale-aware annotation lowering.
 ///
-/// Mirrors `radix-mir`'s `is_public_entry` (keyword and reader-locale
-/// spellings lower to the same canonical family); duplicated here because
-/// package metadata must stay constructible in FHIR-only builds without the
-/// MIR leaf.
+/// The package layer compares canonical families rather than authored keyword spellings; the
+/// same visibility decision is used by MIR consumers.
 const PUBLICA_FAMILY: &str = "publica";
 
-/// Launch visibility of one HIR device function.
+/// Read canonical public visibility from annotations using their matching interner.
+///
+/// No matching annotation means private; this query does not inspect the device role.
 fn nucleum_visibility(
     annotations: &[radix_hir::HirAnnotation],
     interner: &crate::lexer::Interner,
@@ -395,76 +474,92 @@ fn nucleum_visibility(
 /// One type or shape constraint on a device body artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceBodyConstraint {
+    /// Generic or value parameter name from the exporting unit, not a consumer-local symbol.
     pub param: String,
+    /// Descriptive type/shape constraint: formatted type, `any`, alternatives joined by `|`, or
+    /// contract-definition labels joined by `&`. This string is not itself a checked type handle.
     pub binding: String,
 }
 
 /// One visible device effect recorded on a device body artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceEffectRecord {
+    /// Collected effect category: `argument_read`, `argument_write`, `fragment_call`, or
+    /// `device_intrinsic`. Deserialization does not constrain caller-supplied strings to this set.
     pub kind: String,
 }
 
-/// Canonical specialized-MIR body artifact for a device function (DFV2-5).
+/// Serialized device-function MIR and the metadata collected alongside it.
 ///
-/// Carries the identity contract of design §9: canonical body bytes, the
-/// type/shape constraints the body was checked under, the device-effect
-/// summary, the producing compiler/ABI versions, and the body hash over the
-/// serialized bytes. `mir`/`body_hash` are empty until
-/// [`NucleumProgramMetadata::attach_canonical_mir`] supplies the lowered
-/// body — a pre-attach artifact is build state, never a durable import
-/// subject, and [`NucleumItemMetadata::canonical_template`] rejects it.
+/// HIR collection creates a skeleton with empty `mir` and `body_hash`. With `mir-core`, attachment
+/// can fill these from a lowered function; empty skeletons are not usable imports. The
+/// [`NucleumItemMetadata::canonical_template`] check verifies presence, byte digest, and exact
+/// compiler/ABI identity. It does not deserialize MIR, validate it, or bind the descriptive
+/// constraints/effects into that digest; callers still need the appropriate MIR consumer checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceBodyArtifact {
+    /// Compilation authority under which the canonical MIR was produced.
+    pub device_mode: DeviceMode,
     /// Postcard-encoded [`crate::mir::MirFunction`] for the specialized body.
     pub mir: Vec<u8>,
+    /// Generic type constraints followed by value-parameter types; empty if none were collected.
     pub type_constraints: Vec<DeviceBodyConstraint>,
+    /// Non-type generic constraints in declaration order; empty if there are no size parameters.
     pub shape_constraints: Vec<DeviceBodyConstraint>,
+    /// Effect category rows from the semantic summary; empty also when no summary was available.
     pub effect_summary: Vec<DeviceEffectRecord>,
+    /// Producer version compared exactly at canonical-template access.
     pub compiler_version: String,
+    /// Producer device-body ABI generation.
     pub abi_version: u32,
+    /// `sha256:`-prefixed lowercase hex digest of `mir`, or empty for an unattached skeleton.
     pub body_hash: String,
 }
 
-/// One nucleum item recorded in program metadata.
+/// One device function or method, identified by module key and unit-local definition number.
+///
+/// Collection includes both roles and visibilities. Public mutation/deserialization can create
+/// incomplete records, so consumers must choose the required body and graph checks explicitly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NucleumItemMetadata {
+    /// Bare function or method spelling; not qualified by an enclosing struct.
     pub name: String,
+    /// Caller-supplied package-relative module key, also used for MIR attachment matching.
     pub relative_path: String,
+    /// Raw `DefId` number meaningful only in this module's analyzed/lowered unit.
     pub def_id: u32,
+    /// Entry or composition-fragment role, independent of source visibility.
     pub role: NucleumRole,
-    /// Launch visibility (`@ publica` gate) — the v2 launch surface.
+    /// Source `@ publica` presence; launch queries also require the entry role.
     pub visibility: NucleumVisibility,
-    /// HIR body present in the exporting unit.
+    /// Whether the original HIR function had a body; does not certify attached MIR.
     pub has_hir_body: bool,
-    /// Canonical MIR body artifact; every device function carries one, and
-    /// importable items must have usable bytes (fail closed otherwise).
+    /// `None` means no artifact. Collection uses `Some` with empty MIR bytes until attachment.
     pub body: Option<DeviceBodyArtifact>,
-    /// Direct device callees (names) for the post-import call graph.
+    /// Sorted unique bare names of recorded direct same-module device callees. Empty can mean
+    /// no body or no recorded calls; the collector does not cover every HIR expression form.
     pub device_callees: Vec<String>,
 }
 
 impl NucleumItemMetadata {
-    /// Whether this item is a launchable device entry (`@ nucleum @ publica`).
+    /// Whether role is `Entry` and visibility is public, without checking body readiness.
     ///
-    /// The v2 dispatch/reflection gate: role `Entry` alone is not enough —
-    /// a private `@ nucleum` function is a composable helper with no launch
-    /// ABI, and a `Fragment` is never a dispatch stage.
+    /// Private entries and all fragments are excluded from dispatch/reflection-name queries.
     #[must_use]
     pub fn is_launch_entry(&self) -> bool {
         self.role == NucleumRole::Entry && self.visibility == NucleumVisibility::Public
     }
 
-    /// The canonical body template bytes, verified against the artifact's
-    /// recorded hash and toolchain identity (the DFV2-5 import gate).
+    /// Clone canonical MIR bytes after checking presence, digest, and exact compiler/ABI identity.
+    ///
+    /// Checks run in that order and do not mutate the artifact. Success is not MIR deserialization
+    /// or validation, and does not check the outer program metadata version or HIR-body flag.
     ///
     /// # Errors
     ///
-    /// Returns [`NucleumPackageError::MirBodyMissing`] when the artifact or
-    /// its MIR bytes are absent, [`NucleumPackageError::BodyHashMismatch`]
-    /// when the recorded hash does not match the serialized bytes, and
-    /// [`NucleumPackageError::IncompatibleBodyVersion`] when the artifact was
-    /// produced by another compiler/ABI generation.
+    /// Returns `NucleumPackageError::MirBodyMissing` for `None` or empty bytes, `BodyHashMismatch`
+    /// for a differing byte digest, and `IncompatibleBodyVersion` for a different producer version
+    /// or ABI generation. No signature-only fallback is returned.
     pub fn canonical_template(&self) -> Result<Vec<u8>, NucleumPackageError> {
         let Some(body) = &self.body else {
             return Err(NucleumPackageError::MirBodyMissing {
@@ -498,15 +593,13 @@ impl NucleumItemMetadata {
         Ok(body.mir.clone())
     }
 
-    /// The v2 device contract for this item on the DFV2-3 import transport.
+    /// Build the portable import contract with role, visibility, and a canonical-or-missing body.
     ///
-    /// Produces exactly what [`crate::file_interface::InterfaceCallable`]'s
-    /// `device` channel carries: role, launch visibility, and the body
-    /// channel. The body is [`InterfaceBodyChannel::Canonical`] only when the
-    /// artifact passes [`Self::canonical_template`]; any missing, malformed,
-    /// or stale body degrades to [`InterfaceBodyChannel::Missing`] — the
-    /// transport's single fail-closed state — never to a signature-only
-    /// callable.
+    /// An entry maps to kernel role and a fragment to fragment role. Body bytes are copied only
+    /// after `canonical_template` succeeds; any of its failures becomes
+    /// `InterfaceBodyChannel::Missing`, with its detailed error discarded. This preserves a
+    /// fail-closed import surface but does not validate MIR contents. Call `canonical_template`
+    /// separately when the error detail is required.
     #[must_use]
     pub fn device_contract(&self) -> InterfaceDeviceContract {
         let role = match self.role {
@@ -517,25 +610,36 @@ impl NucleumItemMetadata {
             NucleumVisibility::Public => InterfaceDeviceVisibility::Public,
             NucleumVisibility::Private => InterfaceDeviceVisibility::Private,
         };
-        let body = match self.canonical_template() {
-            Ok(template) => InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(template)),
-            Err(_) => InterfaceBodyChannel::Missing,
+        let body = match (self.canonical_template(), self.body.as_ref()) {
+            (Ok(template), Some(body)) => {
+                InterfaceBodyChannel::Canonical(InterfaceCanonicalBody::new(template, body.device_mode))
+            }
+            _ => InterfaceBodyChannel::Missing,
         };
         InterfaceDeviceContract { role, visibility, body }
     }
 }
 
-/// Serialized program metadata for nucleum roles, launch visibility, and
-/// canonical device bodies.
+/// Serializable device role/body records, separate from the FHIR envelope.
+///
+/// Collection stamps this compiler/ABI version and sorts records; serde alone performs no body or
+/// graph validation. Derived `Default` yields empty version text and ABI zero, unlike `new`, which
+/// is the constructor for current-version metadata.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NucleumProgramMetadata {
+    /// Outer producer version; per-body checks use each artifact's own version, not this field.
     pub compiler_version: String,
+    /// Outer ABI generation; not checked by serde decoding or `merge`.
     pub abi_version: u32,
+    /// Device records, normally sorted by module path/name; empty when no device items exist.
+    /// Caller mutation and serde can supply another order or duplicate records.
     pub items: Vec<NucleumItemMetadata>,
 }
 
 impl NucleumProgramMetadata {
-    /// Empty metadata stamped with this compiler/ABI version.
+    /// Construct empty metadata stamped with the current compiler and device-body ABI.
+    ///
+    /// Prefer this to derived `Default` when creating metadata to persist or merge.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -545,11 +649,10 @@ impl NucleumProgramMetadata {
         }
     }
 
-    /// Names that enter device dispatch and reflection tables.
+    /// Copy bare names of public entry-role items in current item order.
     ///
-    /// DFV2-5 visibility gate: only public `@ nucleum` entries are launch
-    /// rows. Private helpers and `Fragment` composition sugar never enter
-    /// dispatch/reflection metadata.
+    /// Private helpers and every fragment are excluded. No sorting, deduplication, or body check
+    /// occurs; an empty vector means no item passed the role/visibility filter.
     #[must_use]
     pub fn dispatch_and_reflection_names(&self) -> Vec<String> {
         self.items
@@ -559,11 +662,11 @@ impl NucleumProgramMetadata {
             .collect()
     }
 
-    /// Device names omitted from target symbol tables after composition.
+    /// Copy names of non-launch items to omit from standalone target symbol tables.
     ///
-    /// Everything that is not a public entry is composed into its callers
-    /// (DFV2-4) and must not survive as a standalone target symbol: private
-    /// compute helpers and every `Fragment` body.
+    /// This selects private entries and all fragments as composition-only bodies. It does not
+    /// itself compose code or prove that composition has occurred. Preserves item order and
+    /// duplicates; returns empty when every item is a public entry or there are no device items.
     #[must_use]
     pub fn omitted_target_symbol_names(&self) -> Vec<String> {
         self.items
@@ -573,24 +676,27 @@ impl NucleumProgramMetadata {
             .collect()
     }
 
-    /// Merge `other` into this metadata (import resolution).
+    /// Append another metadata set and sort by module path then bare name.
+    ///
+    /// Keeps this set's outer compiler/ABI fields, ignores the other's outer fields, and neither
+    /// checks per-body versions nor deduplicates. Callers own identity coherence; validation
+    /// methods must be called after merging when those guarantees are needed.
     pub fn merge(&mut self, other: Self) {
         self.items.extend(other.items);
         self.items
             .sort_by(|left, right| (&left.relative_path, &left.name).cmp(&(&right.relative_path, &right.name)));
     }
 
-    /// Fail closed when an importable device function is signature-only.
+    /// Require some body representation for every fragment and every public device item.
     ///
-    /// Importable surface (v2): every `Fragment` (composition-only bodies,
-    /// any visibility) plus every public device function (consumer-nameable
-    /// exports). A private compute helper stays module-internal — its body
-    /// is enforced at composition, not here.
+    /// Despite the name, public entries are checked too. Private non-fragment helpers are skipped.
+    /// A HIR-body flag or nonempty MIR bytes suffice; hashes, versions, and MIR contents are not
+    /// checked. This is the collection-time presence gate, not the canonical-import gate.
     ///
     /// # Errors
     ///
-    /// Returns [`NucleumPackageError::SignatureOnlyImport`] when an
-    /// importable item has no HIR body and no MIR artifact.
+    /// Returns the first `NucleumPackageError::SignatureOnlyImport` in item order if an importable
+    /// item has neither a HIR body nor nonempty MIR bytes. Empty metadata succeeds.
     pub fn require_importable_fragment_bodies(&self) -> Result<(), NucleumPackageError> {
         for item in &self.items {
             if !is_importable_device_item(item) {
@@ -608,17 +714,39 @@ impl NucleumProgramMetadata {
         Ok(())
     }
 
-    /// Fail closed when an importable fragment has no canonical MIR bytes.
+    /// Require nonempty MIR bytes for every fragment, regardless of visibility.
     ///
-    /// Fragment-scoped subset (the production attach flow lowers
-    /// fragment-bearing units); the full v2 import gate over every
-    /// importable device body is
-    /// [`Self::verify_importable_device_bodies`].
+    /// Entries are skipped. This fragment-scoped presence check does not verify hashes or versions;
+    /// use [`Self::verify_importable_device_bodies`] for the broader import identity check.
+    ///
+    /// # Errors
+    /// Returns an incompatible-mode error for a nonempty compiled body.
+    pub fn require_compilation_mode(&self, expected: DeviceMode) -> Result<(), NucleumPackageError> {
+        for item in &self.items {
+            let Some(body) = item.body.as_ref().filter(|body| !body.mir.is_empty()) else {
+                continue;
+            };
+            if body.device_mode != expected {
+                return Err(NucleumPackageError::IncompatibleBodyMode {
+                    name: item.name.clone(),
+                    module: item.relative_path.clone(),
+                    expected,
+                    found: body.device_mode,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Require attached canonical MIR for every fragment.
+    ///
+    /// Returns the first `NucleumPackageError::MirBodyMissing` in item order for a fragment with no
+    /// artifact or empty bytes. Metadata containing no fragments succeeds.
     ///
     /// # Errors
     ///
-    /// Returns [`NucleumPackageError::MirBodyMissing`] when a fragment
-    /// artifact is missing postcard MIR.
+    /// Returns `NucleumPackageError::MirBodyMissing` for the first fragment without a nonempty
+    /// canonical MIR body.
     pub fn require_canonical_mir(&self) -> Result<(), NucleumPackageError> {
         for item in &self.items {
             if item.role != NucleumRole::Fragment {
@@ -635,17 +763,16 @@ impl NucleumProgramMetadata {
         Ok(())
     }
 
-    /// Import-side identity gate (DFV2-5): every importable device body must
-    /// be a complete, untampered, version-compatible canonical artifact.
+    /// Check canonical byte identity for every fragment and every public device item.
+    ///
+    /// Runs `NucleumItemMetadata::canonical_template` in item order, skipping private non-fragment
+    /// helpers. Success does not prove MIR validity or outer metadata version compatibility; an
+    /// empty import surface succeeds. No failures degrade to signature-only imports.
     ///
     /// # Errors
     ///
-    /// Returns [`NucleumPackageError::MirBodyMissing`] for absent body bytes,
-    /// [`NucleumPackageError::BodyHashMismatch`] when the recorded hash does
-    /// not match the serialized bytes, and
-    /// [`NucleumPackageError::IncompatibleBodyVersion`] for artifacts from
-    /// another compiler/ABI generation. No failure degrades to a
-    /// signature-only import.
+    /// Returns the first `NucleumPackageError::MirBodyMissing`, `BodyHashMismatch`, or
+    /// `IncompatibleBodyVersion` from a checked item's canonical-template gate.
     pub fn verify_importable_device_bodies(&self) -> Result<(), NucleumPackageError> {
         for item in &self.items {
             if !is_importable_device_item(item) {
@@ -656,11 +783,17 @@ impl NucleumProgramMetadata {
         Ok(())
     }
 
-    /// Fail closed when the concrete device call graph has a cycle.
+    /// Reject cycles in the recorded same-module device call graph across both roles.
+    ///
+    /// Nodes are module-path/bare-name pairs, so equal names in distinct modules remain distinct.
+    /// Calls not collected into `device_callees` cannot be checked here; complete import-resolved
+    /// acyclicity is not verified by this routine. Unknown callee names are treated as leaf nodes.
     ///
     /// # Errors
     ///
-    /// Returns [`NucleumPackageError::CyclicCallGraph`] with the cycle path.
+    /// Returns `NucleumPackageError::CyclicCallGraph` for the first cycle found by hash-map
+    /// traversal; which cycle is chosen is not deterministic when several exist. Empty graphs
+    /// succeed.
     pub fn require_acyclic(&self) -> Result<(), NucleumPackageError> {
         if let Some(cycle) = device_call_cycle(self) {
             return Err(NucleumPackageError::CyclicCallGraph { cycle });
@@ -668,16 +801,24 @@ impl NucleumProgramMetadata {
         Ok(())
     }
 
-    /// Attach postcard MIR bodies from a lowered unit (canonical device MIR).
+    /// Attach serialized functions from a matching lowered unit to existing artifact skeletons.
     ///
-    /// DFV2-5: attaches for every device item of `relative_path` that is
-    /// present in the lowered program — entries, helpers, and fragments
-    /// alike — recomputing the body hash over the serialized bytes. Bodies
-    /// the lowering dropped (e.g. a private helper composed away with no
-    /// remaining reference) keep their pre-attach empty artifact and fail
-    /// the import gate rather than serializing a hollow body.
+    /// `relative_path` must exactly match collection's module key, and `program` must retain the
+    /// same unit-local source `DefId`s. Callers supply suitably lowered/validated MIR; this API
+    /// accepts a bare program and performs no validation. All matching roles are considered. For
+    /// each match, only `mir` and `body_hash` are replaced; constraints, effects, and versions stay
+    /// unchanged.
+    ///
+    /// Unmatched definitions, serialization failures, and items with `body == None` are silently
+    /// left unchanged, including any previously attached bytes. This is not an admission gate:
+    /// callers must run the required presence/integrity check afterwards. No files are written.
     #[cfg(feature = "mir-core")]
-    pub fn attach_canonical_mir(&mut self, program: &crate::mir::MirProgram, relative_path: &str) {
+    pub fn attach_canonical_mir(
+        &mut self,
+        program: &crate::mir::MirProgram,
+        relative_path: &str,
+        device_mode: DeviceMode,
+    ) {
         for item in &mut self.items {
             if item.relative_path != relative_path {
                 continue;
@@ -694,6 +835,7 @@ impl NucleumProgramMetadata {
             };
             let body_hash = content_hash(&mir);
             if let Some(body) = &mut item.body {
+                body.device_mode = device_mode;
                 body.mir = mir;
                 body.body_hash = body_hash;
             }
@@ -710,12 +852,16 @@ fn is_importable_device_item(item: &NucleumItemMetadata) -> bool {
     item.role == NucleumRole::Fragment || item.visibility == NucleumVisibility::Public
 }
 
-/// Deterministic cache key for one specialized device body (design §9).
+/// Hash body/toolchain identity with sorted capability and concrete type/shape binding lists.
 ///
-/// Identity covers the body hash, compiler/ABI version, target capabilities,
-/// and the concrete type/shape bindings. Meaningful for attached artifacts
-/// (non-empty body hash); pre-attach artifacts carry an empty hash and are
-/// build state, not cache subjects.
+/// Returns a `sha256:`-prefixed digest without modifying the artifact or input lists. List order
+/// does not matter, but duplicates remain significant. Each sorted list is comma-joined without
+/// escaping, so callers must supply unambiguous element spellings (comma-containing elements can
+/// alias different lists). Empty lists are encoded as empty strings.
+///
+/// The key trusts `body_hash`; it neither hashes `mir` again nor checks versions or constraints.
+/// Use it only after canonical-template verification with the intended concrete bindings.
+/// This is not a collision-free list encoding for arbitrary caller strings.
 #[must_use]
 pub fn device_body_cache_key(
     artifact: &DeviceBodyArtifact,
@@ -730,6 +876,7 @@ pub fn device_body_cache_key(
     let mut shapes = shape_bindings.to_vec();
     shapes.sort_unstable();
     let mut canonical = Vec::new();
+    push_field(&mut canonical, "device_mode", artifact.device_mode.as_str().as_bytes());
     push_field(&mut canonical, "compiler", artifact.compiler_version.as_bytes());
     push_field(&mut canonical, "abi", &artifact.abi_version.to_le_bytes());
     push_field(&mut canonical, "body", artifact.body_hash.as_bytes());
@@ -739,30 +886,49 @@ pub fn device_body_cache_key(
     content_hash(&canonical)
 }
 
+const NUCLEUM_METADATA_HEADER: &[u8] = b"FNMD\x01";
+
 /// Postcard-encode nucleum program metadata (sidecar next to `.fhirpkg`).
 ///
 /// # Errors
 ///
-/// Returns the postcard codec error when the metadata cannot be encoded.
+/// Returns `postcard::Error` if serialization fails.
 pub fn encode_nucleum_metadata(metadata: &NucleumProgramMetadata) -> Result<Vec<u8>, postcard::Error> {
-    postcard::to_allocvec(metadata)
+    let mut bytes = NUCLEUM_METADATA_HEADER.to_vec();
+    bytes.extend(postcard::to_allocvec(metadata)?);
+    Ok(bytes)
 }
 
-/// Decode nucleum program metadata from postcard bytes.
+/// Deserialize postcard sidecar bytes without validating versions, bodies, or the call graph.
+///
+/// A successfully decoded record may still contain empty or incompatible artifacts. Call the
+/// required `NucleumProgramMetadata` validation methods before using it as import metadata.
+/// This function does not load a FHIR envelope or access files.
 ///
 /// # Errors
 ///
-/// Returns the postcard codec error when the payload is not valid metadata.
+/// Returns `postcard::Error` for payloads that cannot be deserialized as metadata.
 pub fn decode_nucleum_metadata(bytes: &[u8]) -> Result<NucleumProgramMetadata, postcard::Error> {
-    postcard::from_bytes(bytes)
+    let payload = bytes
+        .strip_prefix(NUCLEUM_METADATA_HEADER)
+        .ok_or(postcard::Error::DeserializeBadEncoding)?;
+    postcard::from_bytes(payload)
 }
 
-/// Collect nucleum metadata from analyzed package-unit inputs.
+/// Collect and merge device metadata from coherent analyzed package inputs.
+///
+/// Uses only each input's analysis and relative path. Output sorts by module path/name, with
+/// current compiler/ABI identity and empty body skeletons; no source reads or MIR attachment occur.
+/// An empty input slice returns current-version empty metadata.
 ///
 /// # Errors
 ///
-/// Returns [`NucleumPackageError`] when an importable device function is
-/// signature-only or the combined device call graph is cyclic.
+/// Returns `NucleumPackageError` on the first per-unit or merged body-presence/cycle refusal.
+/// Complete canonical-body or import-resolved graph validation is not performed.
+///
+/// # Panics
+///
+/// Can panic if a visited type ID or symbol is invalid for an input's analysis arenas.
 pub fn nucleum_metadata_from_unit_inputs(
     modules: &[PackageUnitInput<'_>],
 ) -> Result<NucleumProgramMetadata, NucleumPackageError> {
@@ -773,12 +939,18 @@ pub fn nucleum_metadata_from_unit_inputs(
     )
 }
 
-/// Collect nucleum metadata from loaded package modules.
+/// Recollect device metadata from loaded HIR rather than reading a canonical-MIR sidecar.
+///
+/// Uses each module's unit and relative path, sorts the merged result by path/name, and stamps
+/// current versions. Empty input yields empty metadata; collected artifacts have no MIR bytes.
 ///
 /// # Errors
 ///
-/// Returns [`NucleumPackageError`] when an importable device function is
-/// signature-only or the combined device call graph is cyclic.
+/// Returns `NucleumPackageError` on the first per-unit or merged body-presence/cycle refusal.
+///
+/// # Panics
+///
+/// Can panic if callers supply manually assembled modules with incoherent type or symbol arenas.
 pub fn nucleum_metadata_from_loaded_modules(
     modules: &[LoadedHirModule],
 ) -> Result<NucleumProgramMetadata, NucleumPackageError> {
@@ -789,17 +961,10 @@ pub fn nucleum_metadata_from_loaded_modules(
     )
 }
 
-/// Merge per-unit metadata over analyzed units and run the import gates.
+/// Share metadata collection between build inputs and loaded modules.
 ///
-/// Both package entry points (build-side unit inputs, load-side modules)
-/// share this pass; only the source of each `(analysis, relative_path)`
-/// pair differs.
-///
-/// # Errors
-///
-/// Returns [`NucleumPackageError`] when a unit's metadata cannot be
-/// collected, an importable device function is signature-only, or the
-/// combined device call graph is cyclic.
+/// Collection checks each module first; merging then checks the combined recorded graph and body
+/// presence again. It neither resolves cross-module call edges nor verifies canonical body bytes.
 fn merge_nucleum_units<'a>(
     units: impl Iterator<Item = (&'a AnalyzedModule, &'a str)>,
 ) -> Result<NucleumProgramMetadata, NucleumPackageError> {
@@ -812,16 +977,27 @@ fn merge_nucleum_units<'a>(
     Ok(metadata)
 }
 
-/// Collect nucleum role/body metadata from one analyzed unit.
+/// Collect device functions and struct methods from one coherent analyzed module.
 ///
-/// Every device function is recorded with its launch visibility and a body
-/// artifact skeleton; dispatch/reflection filtering happens at read time
-/// ([`NucleumProgramMetadata::dispatch_and_reflection_names`]).
+/// `relative_path` is the portable module key used later for merging and MIR attachment; it is
+/// copied, not canonicalized or checked here. HIR, resolver, types, and interner must belong to the
+/// same analysis. The device-effect checker runs to obtain summaries, but its diagnostics are
+/// not reported here: the supplied module must already have passed semantic analysis.
+///
+/// Records sort by bare name and carry role, visibility, HIR-body presence, constraint/effect
+/// metadata, and empty canonical-body skeletons. The local call scan records only direct `Path`
+/// calls to device definitions in this unit and only in the HIR forms it traverses. It is not a
+/// complete cross-module or all-expression call-graph check. No device declarations yields empty
+/// current-version metadata. The analysis is borrowed without mutation; no I/O occurs.
 ///
 /// # Errors
 ///
-/// Returns [`NucleumPackageError::SignatureOnlyImport`] for an importable
-/// device function without a HIR body or MIR artifact.
+/// Returns `NucleumPackageError::SignatureOnlyImport` for an importable declaration lacking a
+/// body, or `CyclicCallGraph` for a cycle among recorded local calls.
+///
+/// # Panics
+///
+/// Can panic if visited IDs or symbols are invalid for the analysis's companion arenas.
 pub fn collect_nucleum_metadata(
     analysis: &AnalyzedModule,
     relative_path: &str,
@@ -846,7 +1022,7 @@ pub fn collect_nucleum_metadata(
                     analysis,
                     &index,
                     &effects,
-                )? {
+                ) {
                     metadata.items.push(record);
                 }
             }
@@ -860,7 +1036,7 @@ pub fn collect_nucleum_metadata(
                         analysis,
                         &index,
                         &effects,
-                    )? {
+                    ) {
                         metadata.items.push(record);
                     }
                 }
@@ -876,6 +1052,8 @@ pub fn collect_nucleum_metadata(
     Ok(metadata)
 }
 
+/// Record a device function or return `None` for an ordinary callable.
+/// Uses the exporting unit's identities and summary; no MIR bytes are available at this stage.
 fn nucleum_item_from_function(
     def_id: DefId,
     function: &HirFunction,
@@ -884,16 +1062,13 @@ fn nucleum_item_from_function(
     analysis: &AnalyzedModule,
     index: &NucleumIndex,
     effects: &FragmentEffectTable,
-) -> Result<Option<NucleumItemMetadata>, NucleumPackageError> {
-    let Some(role) = function.nucleum_role() else {
-        return Ok(None);
-    };
+) -> Option<NucleumItemMetadata> {
+    let role = function.nucleum_role()?;
     let name = analysis.interner.resolve(function.name).to_owned();
     let visibility = nucleum_visibility(annotations, &analysis.interner);
     let has_hir_body = function.body.is_some();
-    // DFV2-5: every device function carries the v2 body artifact skeleton —
-    // constraints, effect summary, and toolchain identity travel with both
-    // roles; canonical bytes attach from the lowered unit.
+    // Keep both roles in the same body transport. Byte attachment happens only after MIR
+    // lowering, while constraints and effects must come from this analyzed HIR context.
     let body = device_body_from_hir(
         function,
         analysis,
@@ -906,7 +1081,7 @@ fn nucleum_item_from_function(
         .as_ref()
         .map(|block| collect_device_callees(block, index))
         .unwrap_or_default();
-    Ok(Some(NucleumItemMetadata {
+    Some(NucleumItemMetadata {
         name,
         relative_path: relative_path.to_owned(),
         def_id: def_id.0,
@@ -915,9 +1090,11 @@ fn nucleum_item_from_function(
         has_hir_body,
         body: Some(body),
         device_callees,
-    }))
+    })
 }
 
+/// Build a body skeleton from declaration constraints and an optional semantic effect summary.
+/// Missing summaries yield empty effect rows, not a proof of effect-freedom.
 fn device_body_from_hir(
     function: &HirFunction,
     analysis: &AnalyzedModule,
@@ -959,6 +1136,7 @@ fn device_body_from_hir(
         .map(|effect| DeviceEffectRecord { kind: effect_kind_name(effect.kind).to_owned() })
         .collect::<Vec<_>>();
     DeviceBodyArtifact {
+        device_mode: DeviceMode::Explicit,
         // Pre-attach build state: the canonical MIR bytes and their hash are
         // supplied by `attach_canonical_mir`; the import gate rejects the
         // empty artifact instead of trusting a definition fingerprint.
@@ -972,6 +1150,7 @@ fn device_body_from_hir(
     }
 }
 
+/// Format a descriptive constraint in the exporting arenas; unnamed definitions use `def<number>`.
 fn format_constraint_type(ty: crate::semantic::TypeId, analysis: &AnalyzedModule) -> String {
     format_faber_type(ty, &analysis.types, &analysis.interner, &|def_id| {
         analysis.resolver.get_symbol(def_id).map_or_else(
@@ -981,6 +1160,7 @@ fn format_constraint_type(ty: crate::semantic::TypeId, analysis: &AnalyzedModule
     })
 }
 
+/// Use stable effect-category spellings rather than localized diagnostic text.
 fn effect_kind_name(kind: DeviceEffectKind) -> &'static str {
     match kind {
         DeviceEffectKind::ArgumentRead => "argument_read",
@@ -990,11 +1170,14 @@ fn effect_kind_name(kind: DeviceEffectKind) -> &'static str {
     }
 }
 
+/// Per-unit definition lookup used only while collecting device call names.
 struct NucleumIndex {
     roles: FxHashMap<DefId, NucleumRole>,
     names: FxHashMap<DefId, String>,
 }
 
+/// Index free functions and struct methods by local definition ID before examining calls.
+/// Names remain bare, so this does not create globally unique method identities.
 fn collect_nucleum_index(analysis: &AnalyzedModule) -> NucleumIndex {
     let mut index = NucleumIndex { roles: FxHashMap::default(), names: FxHashMap::default() };
     for item in &analysis.hir.items {
@@ -1023,6 +1206,7 @@ fn collect_nucleum_index(analysis: &AnalyzedModule) -> NucleumIndex {
     index
 }
 
+/// Collect recorded direct callees, then sort/deduplicate their bare names for stable metadata.
 fn collect_device_callees(block: &HirBlock, index: &NucleumIndex) -> Vec<String> {
     let mut names = Vec::new();
     walk_block_callees(block, index, &mut names);
@@ -1031,6 +1215,8 @@ fn collect_device_callees(block: &HirBlock, index: &NucleumIndex) -> Vec<String>
     names
 }
 
+/// Inspect supported statement expressions plus the block tail once; bindings themselves add no
+/// edge.
 fn walk_block_callees(block: &HirBlock, index: &NucleumIndex, names: &mut Vec<String>) {
     for stmt in &block.statements {
         match &stmt.kind {
@@ -1063,12 +1249,15 @@ fn walk_block_callees(block: &HirBlock, index: &NucleumIndex, names: &mut Vec<St
     }
 }
 
+/// Record direct `Path` calls and descend through the explicitly handled HIR forms.
+/// The fallback skips all other forms, including their children; method calls visit receiver and
+/// arguments but do not record a method-definition edge. This is not a general HIR visitor.
 fn walk_expr_callees(expr: &HirExpression, index: &NucleumIndex, names: &mut Vec<String>) {
     match &expr.kind {
         HirExpressionKind::Call(callee, _, args, _) => {
             if let HirExpressionKind::Path(def_id) = &callee.kind {
-                // v2: every device-to-device call composes (entry or helper),
-                // so every device callee is a call-graph edge.
+                // Composition applies to both device roles, so edges cannot be restricted to
+                // fragment callees alone.
                 if index.roles.contains_key(def_id)
                     && let Some(name) = index.names.get(def_id)
                 {
@@ -1128,7 +1317,7 @@ fn walk_expr_callees(expr: &HirExpression, index: &NucleumIndex, names: &mut Vec
 /// One device function in the call graph: `(module path, name)`.
 type DeviceNode<'a> = (&'a str, &'a str);
 
-/// Detect a cycle in the concrete device call graph (all device roles).
+/// Detect a cycle in the recorded same-module graph across both device roles.
 ///
 /// A recorded callee is a device function of the caller's own module
 /// (`collect_nucleum_index` is built per unit), so its node is the caller's
@@ -1159,6 +1348,8 @@ fn device_call_cycle(metadata: &NucleumProgramMetadata) -> Option<String> {
     None
 }
 
+/// Track the active DFS stack separately from completed nodes so a back edge yields a cycle path.
+/// Unknown targets have no outgoing edges; the returned text omits module qualifiers.
 fn dfs_cycle<'a>(
     node: DeviceNode<'a>,
     graph: &FxHashMap<DeviceNode<'a>, Vec<DeviceNode<'a>>>,
@@ -1195,6 +1386,8 @@ fn dfs_cycle<'a>(
     None
 }
 
+/// Frame each cache-key field with a name, NUL separator, and little-endian byte length.
+/// Lengths above `u32::MAX` saturate in the prefix; the bytes themselves are not truncated.
 fn push_field(canonical: &mut Vec<u8>, name: &str, value: &[u8]) {
     canonical.extend_from_slice(name.as_bytes());
     canonical.push(0);
@@ -1203,6 +1396,7 @@ fn push_field(canonical: &mut Vec<u8>, name: &str, value: &[u8]) {
     canonical.extend_from_slice(value);
 }
 
+/// Return the algorithm-prefixed digest shared by body identity checks and cache keys.
 fn content_hash(bytes: &[u8]) -> String {
     format!("sha256:{}", handroll::sha256_hex(bytes))
 }

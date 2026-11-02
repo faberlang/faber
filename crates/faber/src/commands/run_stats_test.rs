@@ -232,6 +232,7 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert!(fixture_value.get("device").is_none());
 
     artifact.device = Some(run_stats::DeviceMetadata {
+        cluster: None,
         admit_ns: 11,
         prepare_ns: 12,
         image_build_ns: 13,
@@ -712,6 +713,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     let stats = CpuPartitionStats {
         partitions: 2,
         workers: 4,
+        worker_priorities: Vec::new(),
         memory_model: CpuMemoryModel::SharedStore,
         launch_log_bound: 64,
         logged_launches: 1,
@@ -748,6 +750,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     // The schema mapping itself is field access inside `from_receipt`; this
     // local twin pins the same field names the artifact prints.
     let runtime = run_stats::DeviceCpuPartitionMetadata {
+        worker_priorities: Vec::new(),
         partitions: stats.partitions,
         workers: stats.workers,
         memory_model: stats.memory_model.as_str().to_owned(),
@@ -810,6 +813,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     assert_eq!(decoded, runtime);
     let mut artifact = fixture_artifact();
     artifact.device = Some(run_stats::DeviceMetadata {
+        cluster: None,
         admit_ns: 1,
         prepare_ns: 1,
         image_build_ns: 1,
@@ -1218,4 +1222,60 @@ fn device_span_stats_carry_the_capacity_and_placement_rows() {
     let decoded: run_stats::DeviceSpanMetadata =
         serde_json::from_value(old).expect("pre-slab artifact");
     assert!(decoded.capacity.is_none() && decoded.placement.is_empty());
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
+    use radix_device_core::runtime::{
+        ClusterLaunchStats, ClusterPartitionStats, ClusterStats, ClusterWorkerStats,
+    };
+    let stats = ClusterStats {
+        worker_image_sha256: [9; 32],
+        field_bytes: 960,
+        network_field_bytes: 384,
+        configured_workers: 3,
+        global_partitions: 6,
+        global_threads: 18,
+        completed_logical_calls: 49,
+        workers: vec![ClusterWorkerStats {
+            worker_id: 7,
+            incarnation: [3; 16],
+            process_id: 1234,
+            threads: 6,
+            configured_threads: 6,
+            partitions: vec![ClusterPartitionStats {
+                id: 2,
+                threads: 3,
+                configured_threads: 3,
+                allocated_bytes: 80,
+                completed_launches: 24,
+                ..Default::default()
+            }],
+            launches: vec![ClusterLaunchStats {
+                partition: 2,
+                entry: "advance".to_owned(),
+                logical_call: 11,
+                start: 344,
+                len: 172,
+                completion: 93,
+            }],
+            completed_launches: 24,
+            ..Default::default()
+        }],
+    };
+    let projected = run_stats::DeviceClusterMetadata::from_stats(&stats);
+    let value = serde_json::to_value(&projected).unwrap();
+    assert_eq!(value["workers"][0]["worker_id"], 7);
+    assert_eq!(value["workers"][0]["process_id"], 1234);
+    assert_eq!(value["workers"][0]["threads"], 6);
+    assert_eq!(value["workers"][0]["partitions"][0]["id"], 2);
+    assert_eq!(value["workers"][0]["launches"][0]["start"], 344);
+    assert_eq!(value["workers"][0]["launches"][0]["len"], 172);
+    assert_eq!(value["workers"][0]["launches"][0]["logical_call"], 11);
+    assert_eq!(value["field_bytes"], 960);
+    assert_eq!(value["network_field_bytes"], 384);
+    assert_eq!(value["worker_image_sha256"], "09".repeat(32));
+    let decoded: run_stats::DeviceClusterMetadata = serde_json::from_value(value).unwrap();
+    assert_eq!(decoded, projected);
 }

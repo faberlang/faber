@@ -1,17 +1,21 @@
-//! Shared AIR-lane tensor-method admission policy.
+//! Shared method-name admission for the AIR pure tensor subset.
 //!
-//! Both AIR passes inspect tensor method calls before the purity gate runs. Keep
-//! their admission row set in one place so an intrinsic cannot pass one stage
-//! and decline in the other.
+//! `air_unroll` uses this set while screening loop bodies; `air_purity` reuses it for method
+//! admission and separately requires a typed tensor receiver. `fragment_definition` derives
+//! its narrower device-method set from these rows, and module intrinsic-coverage tests read
+//! the same set through `allowed_tensor_intrinsics` rather than maintaining another mirror.
 //!
-//! The row set is exposed behind a `#[doc(hidden)]` accessor: the radix-module
-//! bijection ratchet derives its direction-3 candidate universe from it, so
-//! allowlist growth here is enforced structurally instead of drifting from a
-//! hand-assembled mirror.
+//! Inputs are canonical, resolved method spellings, not source-locale aliases. Membership is
+//! only name-level permission: typechecking owns receiver/signature/shape validity, callback
+//! lifting owns eligible closure operands, and later consumers may still refuse lowering or
+//! reverse differentiation. Unknown spellings return `false`; there are no diagnostics,
+//! mutations, allocations, or I/O here. The public accessor borrows the immutable static set.
 
+/// Canonical spellings accepted by the shared name gate, not a lowering or derivative registry.
+/// Consumers should test membership; declaration order is not a semantic priority.
 const ALLOWED_TENSOR_INTRINSICS: &[&str] = &[
     "addita",
-    // S6-C2: the bounded bias-broadcast add is an AIR-lane tensor method.
+    // Bounded bias broadcasting shares pure tensor admission with ordinary addition.
     "addita_bias",
     "subtracta",
     "multiplicata",
@@ -21,11 +25,8 @@ const ALLOWED_TENSOR_INTRINSICS: &[&str] = &[
     "media",
     "maxima",
     "minima",
-    // LSR-W0-SEMANTIC: the argmax/argmin twin identities, registered beside
-    // `maxima`/`minima` for the device method family's mechanical adoption.
-    // W0 admits the identities only — no `AirTensorOp` mapping yet (the
-    // unarmed-admission class of `mappata`/`filtrata`: a kernel-lane call
-    // fails closed in AIR lowering today).
+    // Arg-reduction names participate in admission independently of whether a later
+    // consumer has an implementation. The device-fragment set excludes them explicitly.
     "argmaxima",
     "argminima",
     "matmul",
@@ -42,28 +43,33 @@ const ALLOWED_TENSOR_INTRINSICS: &[&str] = &[
     "laminatio",
     "summa_axis",
     "crux_entropia",
-    // CCI-1: the three common-case intrinsic source contracts are AIR-lane
-    // tensor methods (forward-only in v1; reverse AD rejects them upstream via
-    // `reverse_ad_no_vjp_rule`).
+    // Forward admission does not promise a reverse rule for normalization or gather.
     "rms_norm",
     "rope_norm",
     "gather",
-    // ARC-3: higher-order tensor methods admit named AIR combines; closure
-    // combines remain rejected by the purity traversal.
+    // Higher-order callbacks need their own AIR checks; name admission alone cannot
+    // establish that a combine is an AIR function or an eligible capture-free closure.
     "reducta",
     "cumulata",
     "mappata",
     "filtrata",
 ];
 
-/// The AIR-lane tensor-method admission set. Test-support surface: the
-/// radix-module bijection ratchet derives its direction-3 candidates from it.
+/// Borrow the complete static AIR tensor-method name set without copying or allocation.
+///
+/// Used by device-subset derivation and intrinsic-coverage tests to keep their candidate
+/// vocabulary synchronized with AIR admission. Entries use exact canonical spellings;
+/// ordering carries no priority and membership does not certify receiver typing, lowering,
+/// or a reverse differentiation rule. The slice has static lifetime and cannot be mutated
+/// through this API; adding a row changes admission for both AIR consumers.
 #[doc(hidden)]
 #[must_use]
 pub fn allowed_tensor_intrinsics() -> &'static [&'static str] {
     ALLOWED_TENSOR_INTRINSICS
 }
 
+/// Test exact, case-sensitive canonical spelling; unknown names fail closed without diagnostics.
+/// Receiver identity and argument validity must be checked by the caller's semantic phase.
 pub(super) fn is_allowed_tensor_intrinsic(method: &str) -> bool {
     ALLOWED_TENSOR_INTRINSICS.contains(&method)
 }

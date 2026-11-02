@@ -1,4 +1,18 @@
-//! Aggregate shape and closure-value checks.
+//! Aggregate construction, closure values, and optional call-result destination checks.
+//!
+//! Statement and value validation pass a function scope, MIR operands/types, and an enclosing
+//! span. Checks read the context's type arena, struct/variant schemas, generic parameters,
+//! optional-field sets, and closure-environment metadata. Operand/place validity and generic
+//! instantiation come from `value`; assignability and projection come from `type_checks`.
+//! Construct destinations themselves are compared with the aggregate type by `stmt`.
+//!
+//! Producers must keep arena IDs and schemas coherent, positional payloads in declared order,
+//! and value operands within the scope established by the current block. These methods append
+//! errors to the validator rather than repairing MIR or returning a proof; only `validator`
+//! decides whether the complete program passed. Independent checks usually continue, but an
+//! unusable shape/schema can stop a subcheck, and the ordered-variant path tolerates absent
+//! payload metadata. No program code executes and no files or processes are accessed. Destination
+//! checks may extend caller-owned generic/shape bindings; program/context data stays read-only.
 
 use super::{FunctionScope, GenericTypeBindings, Validator};
 use crate::generic::MirShapeBindings;
@@ -13,6 +27,13 @@ use radix_lexer::{Span, Symbol};
 use radix_types::{IndexExpr, Primitive, RuntimeExtentId, Type};
 
 impl Validator<'_, '_> {
+    /// Check an aggregate's declared type, payload form, arity, and applicable element contracts.
+    ///
+    /// `scope` supplies function-local storage/value IDs and the program's function index;
+    /// `span` is used for aggregate and operand failures. Errors accumulate without changing
+    /// the aggregate. Unsupported spreads and kind/payload-form mismatches are rejected, but
+    /// this is not a general collection-capacity or runtime-shape proof. The caller separately
+    /// checks that the construction destination accepts `aggregate.ty`.
     pub(crate) fn validate_aggregate(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -59,6 +80,8 @@ impl Validator<'_, '_> {
                 }
             }
             (MirAggregateKind::Tensor, MirAggregateFields::Ordered(items)) => {
+                // Dense and sparse tensor data operations have separate MIR forms; this
+                // aggregate path admits only an empty construction marker, not an element list.
                 if !items.is_empty() {
                     self.error(
                         span,
@@ -220,6 +243,8 @@ impl Validator<'_, '_> {
                     Type::Primitive(Primitive::Valor)
                         if matches!(aggregate.kind, MirAggregateKind::Array) =>
                     {
+                        // Dynamic array elements have no single expected static type, but
+                        // their operands must still be valid in the current function scope.
                         None
                     }
                     _ => {
@@ -246,7 +271,9 @@ impl Validator<'_, '_> {
                         }
                         MirAggregateItem::Spread(value) => {
                             let value_ty = self.validate_operand(scope, value, span);
-                            if let Some(value_ty) = value_ty {
+                            if matches!(aggregate.kind, MirAggregateKind::Set) {
+                                self.error(span, "set aggregate spread is unsupported");
+                            } else if let Some(value_ty) = value_ty {
                                 // WHY: a literal containing a spread gets no literal
                                 // capacity, so a bounded-array source never matches the
                                 // plain array type whole; its elements are what flow.
@@ -389,8 +416,10 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// The optional third interval operand: a stride, so it is a defined
-    /// numeric operand and never a spread.
+    /// Validate the optional interval stride as a numeric operand, never an element or spread.
+    ///
+    /// A stride need not match the interval element type. This check appends operand/type
+    /// errors but does not prove that a runtime step is nonzero or has the correct direction.
     fn validate_interval_step(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -408,8 +437,11 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// A shared cell holds exactly one positional value of the cell's
-    /// (content) type.
+    /// Require one positional operand assignable to the shared cell's content type.
+    ///
+    /// `cell_ty` describes content, not a separate semantic wrapper. Fitting integer constants
+    /// are accepted by the common assignment helper. A wrong arity or spread reports an error
+    /// and returns before operand checking; this does not analyze sharing or lifetime safety.
     fn validate_shared_cell_aggregate(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -432,6 +464,11 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check a structural record against the field schema embedded in its semantic type.
+    ///
+    /// Every field is required exactly once: duplicates, unknown names, missing fields, and
+    /// nonassignable operand types append errors at `span`. Empty fields/items are valid
+    /// together. Unlike nominal structs, records have no optional-field side table here.
     pub(crate) fn validate_record_aggregate_fields(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -465,6 +502,11 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check named environment fields against the captures of a program-local environment ID.
+    ///
+    /// Every capture is required once with an assignable value type. An unknown ID appends an
+    /// error and stops this subcheck; otherwise invalid operands, duplicates, unknown names,
+    /// type mismatches, and omissions accumulate. Capture source identity is not checked here.
     pub(crate) fn validate_closure_environment_aggregate(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -481,6 +523,8 @@ impl Validator<'_, '_> {
             self.error(span, "closure environment aggregate is missing metadata");
             return;
         };
+        // Remove matches so that any metadata left over identifies an omitted capture. The
+        // separate seen set still detects duplicates after their expected entries are consumed.
         let mut expected = environment
             .captures
             .iter()
@@ -510,6 +554,12 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check a closure's environment identity, target existence, and declared function type.
+    ///
+    /// Metadata must name the same function and exact `MirType` as the closure value. The
+    /// function must exist in `scope`, and the environment operand must be valid; this method
+    /// does not compare that operand's type to a capture schema or check the body's signature.
+    /// Missing metadata reports an error and stops the check; other failures accumulate.
     pub(crate) fn validate_closure_value(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -550,6 +600,13 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check nominal struct or variant fields using a definition-keyed schema.
+    ///
+    /// `is_struct` selects the schema and enables struct omission/`Nil` allowances from
+    /// `optional_struct_fields`; variants require every declared field. `aggregate_ty` supplies
+    /// applied generic arguments when known; `None` uses raw declaration types. Caller checks
+    /// nominal identity/variant parentage. Errors cover invalid operands, duplicate/unknown/
+    /// missing fields, absent metadata, and type mismatches, accepting fitting integer literals.
     pub(crate) fn validate_named_aggregate_fields(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -609,6 +666,8 @@ impl Validator<'_, '_> {
                     .get(&def_id)
                     .is_some_and(|optional| optional.contains(&item.name))
             {
+                // Omission is represented either by no field or an explicit nil placeholder.
+                // Consult construction optionality, not just the field's semantic nullability.
                 continue;
             }
             if let Some(value_ty) = value_ty {
@@ -642,10 +701,12 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// A positional (`Ordered`) variant aggregate carries the variant's
-    /// payload fields in declaration order. Check arity and operand types the
-    /// way the tuple case and the named-variant path do; `variant_fields` is
-    /// unordered, so the declaration order comes from `variant_field_order`.
+    /// Check positional variant payload arity/types against declaration-order field metadata.
+    ///
+    /// The caller validates parentage. Applied enum types substitute payload parameters, and
+    /// fitting integer literals are accepted. Spreads are always refused. If `variant_fields`
+    /// has no entry, only operands/spreads are checked: this path does not report missing
+    /// metadata or establish payload arity. An explicit empty schema instead requires no items.
     fn validate_ordered_variant_payload(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -718,11 +779,12 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Declared payload field types of a variant in declaration order.
+    /// Recover raw payload types in declaration order, or numeric-symbol order as a fallback.
     ///
-    /// `variant_fields` is an unordered map; `variant_field_order` records the
-    /// order the positional form is written in. Without an order record, fall
-    /// back to the same Symbol ordering `enum_representation` uses.
+    /// `variant_field_order` is authoritative when present; a listed name absent from `fields`
+    /// appends an error and returns `None`. The producer must list every field exactly once:
+    /// completeness and duplicate names are not checked here. An absent order uses the same
+    /// symbol ordering as enum representation selection; an empty order yields an empty vector.
     fn variant_payload_field_tys(
         &mut self,
         def_id: DefId,
@@ -749,9 +811,13 @@ impl Validator<'_, '_> {
         Some(entries.into_iter().map(|(_, ty)| *ty).collect())
     }
 
-    /// A generic variant construction's payload field types instantiate at
-    /// the aggregate's applied arguments (`Opt<numerus>` makes `T` a
-    /// `numerus`); the raw metadata still carries the declaration's params.
+    /// Substitute a raw variant field type using a direct applied enum's type arguments.
+    ///
+    /// Non-applied types, non-enum bases, or absent parameter metadata return `raw_field_ty`
+    /// unchanged. Arity mismatch and existing-type instantiation failures append errors and
+    /// return `None`; any size argument also returns `None`, but without a diagnostic here.
+    /// Successful substitution reuses an already-interned type, never extending the arena.
+    /// Shape bindings are empty: this helper does not resolve enum size parameters.
     pub(crate) fn instantiate_variant_field_ty(
         &mut self,
         aggregate_ty: MirType,
@@ -791,15 +857,12 @@ impl Validator<'_, '_> {
             .ok()
     }
 
-    /// A call result whose destination tensor type carries an
-    /// expression-origin runtime axis (`Runtime(ExpressionAxis)`, recorded by
-    /// the checker when the call's extent is not a compile-time constant at
-    /// the store boundary) against a callee result whose extent is concrete,
-    /// for example the monomorphized instance of an affine generic
-    /// (`tensor<f32, [N - 1]>` at `N = 4`). The equality of those two extents
-    /// is the store's runtime shape check, so only the axes the destination
-    /// marks as expression-origin may differ; element type, rank, and every
-    /// other axis must still agree exactly.
+    /// Recognize tensor destination mismatches delegated to an expression-origin store check.
+    ///
+    /// `expected_ty` is the instantiated result; `destination_ty` is the receiving place. Only
+    /// destination `Runtime(ExpressionAxis)` dimensions may differ, with equal element type,
+    /// rank, and every other dimension. At least one dimension must differ to return `true`.
+    /// This recognizes the type marker; it does not locate or prove a runtime check instruction.
     fn destination_defers_to_store_shape_check(
         &self,
         expected_ty: MirType,
@@ -833,6 +896,11 @@ impl Validator<'_, '_> {
         deferred
     }
 
+    /// Validate an optional result destination with fresh, call-local shape bindings.
+    ///
+    /// Generic bindings are extended in place; inferred shapes are discarded after this call.
+    /// `None` for `expected_ty` means no result contract is known, not necessarily a void result.
+    /// See `validate_optional_destination_with_shapes` for destination omission and error rules.
     pub(crate) fn validate_optional_destination(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -852,6 +920,13 @@ impl Validator<'_, '_> {
         );
     }
 
+    /// Validate a call result's place and type while retaining generic and shape witnesses.
+    ///
+    /// Both binding maps are caller-owned and may already contain argument-derived facts;
+    /// result inference must agree with them before assignability is checked. A known result
+    /// with no destination is accepted only for vacuum/never. A destination with no known
+    /// result type is checked as a place only; two `None`s need no check. Type/place failures
+    /// append errors. Expression-origin tensor axes may defer equality to the store boundary.
     pub(crate) fn validate_optional_destination_with_shapes(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -864,6 +939,8 @@ impl Validator<'_, '_> {
         match (destination, expected_ty) {
             (Some(destination), Some(expected_ty)) => {
                 if let Some(destination_ty) = self.validate_place(scope, destination, span) {
+                    // A result place can supply generic witnesses not determined by arguments;
+                    // bind it before instantiating the expected result, sharing argument facts.
                     self.bind_generic_type_witness(
                         expected_ty,
                         destination_ty,

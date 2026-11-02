@@ -1,23 +1,21 @@
-//! Shared test harness for typecheck-level integration tests.
+//! Shared assertions for driver-backed typecheck integration tests.
 //!
-//! Consolidates the three previously-duplicated test backends:
-//! - `convert_test.rs`  (Compiler::compile_str → CompileResult)
-//! - `scalar_numeric_width_test.rs` (Compiler + driver::analyze_source)
-//! - `typecheck_test.rs` (direct typecheck() + structured_issue on SemanticError)
+//! Compile helpers call `Compiler::compile_str` and require target output for
+//! acceptance; analysis helpers call `driver::analyze_source` without emission.
+//! Analysis includes the driver's admission and post-typecheck work, not just
+//! the typechecker. Returned diagnostics flatten success and failure arms;
+//! `analyze_ok` instead preserves the analyzed module and its coherent arenas.
 //!
-//! The module provides two pipeline families:
-//! - **Compile path** — full compiler (parse → lower → typecheck → codegen).
-//!   Use for tests that need to validate codegen success/failure or backend-
-//!   specific diagnostics.
-//! - **Analysis path** — `driver::analyze_source` (parse → lower → typecheck,
-//!   stop before codegen). Use when codegen would reject but the typecheck
-//!   result is the subject under test.
+//! Sources use the default reader policy unless an `_la` helper explicitly
+//! installs Latin. All use `test.fab` as diagnostic identity, not an input file
+//! to load. Configuration may still load locale data. No helper executes emitted
+//! programs or invokes a host target compiler, so compile acceptance is not an
+//! execution proof. Assertions panic on unmet expectations and match structured
+//! issue arguments rather than localized prose; non-error diagnostics are
+//! accepted unless a helper explicitly asks for an issue.
 //!
-//! Every source-taking helper has an `_la` sibling that installs the built-in
-//! Latin reader pack explicitly; Latin test sources call that sibling.
-//!
-//! Some assertion helpers are intentionally provided for future tests;
-//! `#[allow(dead_code)]` avoids noise until callers materialize.
+//! Some helpers are unused in individual test builds; the dead-code allowance
+//! keeps this common assertion vocabulary available across the hosted suites.
 
 #![allow(dead_code)]
 
@@ -31,10 +29,12 @@ use crate::{CompileResult, Compiler, Config};
 /// File name used for diagnostic identity in compile/analyse calls.
 const TEST_NAME: &str = "test.fab";
 
+/// Select a target while retaining the default reader and diagnostic policy.
 fn config_for(target: Target) -> Config {
     Config::default().with_target(target)
 }
 
+/// Explicitly select the Latin reader so fixture meaning is independent of defaults.
 fn latin_config_for(target: Target) -> Config {
     Config::default().with_target(target).with_latin_locale()
 }
@@ -43,41 +43,52 @@ fn latin_config_for(target: Target) -> Config {
 // Compile path (full pipeline: parse → lower → typecheck → codegen)
 // ---------------------------------------------------------------------------
 
+/// Keep the fixture name stable while running analysis and requested target emission.
 fn compile_with_config(config: Config, source: &str) -> CompileResult {
     Compiler::new(config).compile_str(TEST_NAME, source)
 }
 
-/// Run the full compiler pipeline with the default Rust target.
+/// Compile in memory for the Rust target under the default reader policy.
+///
+/// Returns output and all diagnostics without asserting success. An unavailable
+/// target or front-end/emission failure is represented in `CompileResult`.
 #[must_use]
 pub fn compile_and_get_result(source: &str) -> CompileResult {
     compile_with_config(config_for(Target::HirRust), source)
 }
 
-/// [`compile_and_get_result`] reading the source with the Latin reader pack.
+/// Compile for Rust with an explicit Latin reader; otherwise use
+/// `compile_and_get_result`'s result and failure contract.
 #[must_use]
 pub fn compile_and_get_result_la(source: &str) -> CompileResult {
     compile_with_config(latin_config_for(Target::HirRust), source)
 }
 
-/// Run the full compiler pipeline for a specific backend target.
+/// Compile in memory for `target`, returning output and diagnostics even on failure.
+///
+/// Uses the default reader policy and performs no assertion of target availability
+/// or compilation success. No generated program is built or run.
 #[must_use]
 pub fn compile_for_target_and_get_result(source: &str, target: Target) -> CompileResult {
     compile_with_config(config_for(target), source)
 }
 
-/// [`compile_for_target_and_get_result`] reading the source with the Latin pack.
+/// Compile for `target` with an explicit Latin reader, returning the same result
+/// carrier as `compile_for_target_and_get_result` without asserting success.
 #[must_use]
 pub fn compile_for_target_and_get_result_la(source: &str, target: Target) -> CompileResult {
     compile_with_config(latin_config_for(target), source)
 }
 
-/// Run the full compiler pipeline and return raw diagnostics.
+/// Compile for Rust and return only diagnostics, discarding any generated output.
+///
+/// An empty list alone is not an assertion that target output was produced.
 #[must_use]
 pub fn compile_and_get_diagnostics(source: &str) -> Vec<Diagnostic> {
     compile_and_get_result(source).diagnostics
 }
 
-/// [`compile_and_get_diagnostics`] reading the source with the Latin pack.
+/// Return Rust compile diagnostics under an explicit Latin reader, discarding output.
 #[must_use]
 pub fn compile_and_get_diagnostics_la(source: &str) -> Vec<Diagnostic> {
     compile_and_get_result_la(source).diagnostics
@@ -87,6 +98,7 @@ pub fn compile_and_get_diagnostics_la(source: &str) -> Vec<Diagnostic> {
 // Analysis path (parse → lower → typecheck; no codegen)
 // ---------------------------------------------------------------------------
 
+/// Flatten both driver result arms so diagnostic assertions need not unpack a module.
 fn analyze_with_config(config: Config, source: &str) -> Vec<Diagnostic> {
     let session = driver::Session::new(config);
     match driver::analyze_source(&session, TEST_NAME, source, AnalyzeRequest::default()) {
@@ -95,21 +107,24 @@ fn analyze_with_config(config: Config, source: &str) -> Vec<Diagnostic> {
     }
 }
 
-/// Run analysis (typecheck only, no codegen) and return diagnostics.
+/// Run driver analysis, including post-typecheck admission, without code generation.
 ///
 /// Diagnostics are collected from both the `Ok(AnalyzedModule.diagnostics)` and
-/// `Err(Vec<Diagnostic>)` arms so callers always receive a flat list.
+/// `Err(Vec<Diagnostic>)` arms so callers always receive a flat list. Uses the
+/// Rust target's analysis policy; warnings are retained and HIR is discarded.
 #[must_use]
 pub fn analyze_and_get_diagnostics(source: &str) -> Vec<Diagnostic> {
     analyze_with_config(config_for(Target::HirRust), source)
 }
 
-/// [`analyze_and_get_diagnostics`] reading the source with the Latin pack.
+/// Return analysis diagnostics under the Rust policy and an explicit Latin reader;
+/// both success and failure arms are flattened as in `analyze_and_get_diagnostics`.
 #[must_use]
 pub fn analyze_and_get_diagnostics_la(source: &str) -> Vec<Diagnostic> {
     analyze_with_config(latin_config_for(Target::HirRust), source)
 }
 
+/// Require the driver to return a coherent module and no remaining error diagnostics.
 fn analyze_ok_with_config(config: Config, source: &str) -> AnalyzedModule {
     let session = driver::Session::new(config);
     let unit = driver::analyze_source(&session, TEST_NAME, source, AnalyzeRequest::default()).expect("analyze");
@@ -121,17 +136,35 @@ fn analyze_ok_with_config(config: Config, source: &str) -> AnalyzedModule {
     unit
 }
 
-/// Analyze and return the unit when typecheck produced no errors.
+/// Analyze under the Rust policy and return HIR with its matching arenas and facts.
+///
+/// Warnings are permitted; no code is generated.
+///
+/// # Panics
+///
+/// Panics if analysis fails or the returned module carries any error diagnostic.
 pub fn analyze_ok(source: &str) -> AnalyzedModule {
     analyze_ok_with_config(config_for(Target::HirRust), source)
 }
 
-/// [`analyze_ok`] reading the source with the Latin pack.
+/// Return an analyzed module under an explicit Latin reader, allowing warnings.
+///
+/// # Panics
+///
+/// Panics on failed analysis or any error diagnostic, as in `analyze_ok`.
 pub fn analyze_ok_la(source: &str) -> AnalyzedModule {
     analyze_ok_with_config(latin_config_for(Target::HirRust), source)
 }
 
-/// TypeIds of `incipit` locals, in source order.
+/// Return present type IDs of immediate entry-block local statements in order.
+///
+/// Untyped locals and non-local statements are skipped; nested blocks are not
+/// traversed. IDs refer to `unit.types`, not a new or portable type namespace.
+/// An empty list means no typed immediate locals, not necessarily no locals.
+///
+/// # Panics
+///
+/// Panics if the module has no entry block.
 pub fn entry_local_tys(unit: &AnalyzedModule) -> Vec<TypeId> {
     let entry = unit.hir.entry.as_ref().expect("incipit");
     entry
@@ -148,30 +181,48 @@ pub fn entry_local_tys(unit: &AnalyzedModule) -> Vec<TypeId> {
 // Compile-path assertions
 // ---------------------------------------------------------------------------
 
+/// Require both emitted output and no error diagnostics; warnings alone are allowed.
 fn assert_result_accepts(result: &CompileResult) {
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
 }
 
-/// Compile with the default Rust target and assert success (no error diagnostics).
+/// Require Rust compilation to produce output without error diagnostics.
+///
+/// # Panics
+///
+/// Panics when `CompileResult::success` is false; warnings alone are allowed.
 pub fn assert_accepts(source: &str) {
     assert_result_accepts(&compile_and_get_result(source));
 }
 
-/// [`assert_accepts`] reading the source with the Latin pack.
+/// Require Rust compile acceptance with an explicit Latin reader.
+///
+/// # Panics
+///
+/// Panics if compilation produces no output or any error diagnostic.
 pub fn assert_accepts_la(source: &str) {
     assert_result_accepts(&compile_and_get_result_la(source));
 }
 
-/// Compile for a specific target and assert success.
+/// Require compilation for `target` to produce output without error diagnostics.
+///
+/// # Panics
+///
+/// Panics if compilation fails, including when the target is unavailable.
 pub fn assert_accepts_for_target(source: &str, target: Target) {
     assert_result_accepts(&compile_for_target_and_get_result(source, target));
 }
 
-/// [`assert_accepts_for_target`] reading the source with the Latin pack.
+/// Require compile acceptance for `target` with an explicit Latin reader.
+///
+/// # Panics
+///
+/// Panics on missing output or any error diagnostic, including target refusal.
 pub fn assert_accepts_for_target_la(source: &str, target: Target) {
     assert_result_accepts(&compile_for_target_and_get_result_la(source, target));
 }
 
+/// Check failure independently of issue matching, so a warning cannot prove rejection.
 fn assert_rejects_result_with_issue(result: &CompileResult, issue: &str) {
     assert!(!result.success(), "expected failure, got: {:?}", result.diagnostics);
     assert!(
@@ -184,30 +235,48 @@ fn assert_rejects_result_with_issue(result: &CompileResult, issue: &str) {
     );
 }
 
-/// Compile with the default Rust target, assert failure, and assert at least
+/// Compile for the Rust target, assert failure, and assert at least
 /// one ERROR-level diagnostic carries the given issue tag.
 ///
 /// Does **not** match warnings — only diagnostics where `is_error()` is true.
+/// Uses the default reader policy and matches the issue tag exactly.
+///
+/// # Panics
+///
+/// Panics if compilation succeeds or no error carries `issue`.
 pub fn assert_rejects_with_issue(source: &str, issue: &str) {
     assert_rejects_result_with_issue(&compile_and_get_result(source), issue);
 }
 
-/// [`assert_rejects_with_issue`] reading the source with the Latin pack.
+/// Require Rust compile rejection with an error carrying `issue`, reading Latin.
+///
+/// # Panics
+///
+/// Panics on successful compilation or absence of the expected error issue.
 pub fn assert_rejects_with_issue_la(source: &str, issue: &str) {
     assert_rejects_result_with_issue(&compile_and_get_result_la(source), issue);
 }
 
 /// Compile for a specific target, assert failure, and assert an ERROR
 /// diagnostic carries the given issue tag.
+///
+/// # Panics
+///
+/// Panics on successful compilation or absence of an error carrying `issue`.
 pub fn assert_rejects_with_issue_for_target(source: &str, target: Target, issue: &str) {
     assert_rejects_result_with_issue(&compile_for_target_and_get_result(source, target), issue);
 }
 
-/// [`assert_rejects_with_issue_for_target`] reading the source with the Latin pack.
+/// Require rejection for `target` with an error carrying `issue`, reading Latin.
+///
+/// # Panics
+///
+/// Panics on successful compilation or absence of the expected error issue.
 pub fn assert_rejects_with_issue_for_target_la(source: &str, target: Target, issue: &str) {
     assert_rejects_result_with_issue(&compile_for_target_and_get_result_la(source, target), issue);
 }
 
+/// Match any non-error severity; this deliberately does not require compile success.
 fn assert_warns_result_with_issue(result: &CompileResult, issue: &str) {
     assert!(
         result
@@ -219,13 +288,25 @@ fn assert_warns_result_with_issue(result: &CompileResult, issue: &str) {
     );
 }
 
-/// Compile with the default Rust target and assert at least one non-error
-/// (warning) diagnostic carries the given issue tag.
+/// Compile for Rust and require a non-error diagnostic carrying `issue`.
+///
+/// Despite the helper's name, any non-error severity matches, and unrelated
+/// errors or missing output do not fail this assertion.
+///
+/// # Panics
+///
+/// Panics if no non-error diagnostic carries the expected issue.
 pub fn assert_warns_with_issue(source: &str, issue: &str) {
     assert_warns_result_with_issue(&compile_and_get_result(source), issue);
 }
 
-/// [`assert_warns_with_issue`] reading the source with the Latin pack.
+/// Require a non-error compile diagnostic carrying `issue`, reading Latin.
+///
+/// Does not require compile success or exclude unrelated errors.
+///
+/// # Panics
+///
+/// Panics if no non-error diagnostic carries the expected issue.
 pub fn assert_warns_with_issue_la(source: &str, issue: &str) {
     assert_warns_result_with_issue(&compile_and_get_result_la(source), issue);
 }
@@ -234,20 +315,30 @@ pub fn assert_warns_with_issue_la(source: &str, issue: &str) {
 // Analysis-path assertions
 // ---------------------------------------------------------------------------
 
+/// Check severity only; these assertions do not inspect HIR or target output.
 fn assert_diagnostics_accept(diagnostics: &[Diagnostic]) {
     assert!(!diagnostics.iter().any(Diagnostic::is_error), "diagnostics: {diagnostics:?}");
 }
 
-/// Run analysis-only and assert no error diagnostics.
+/// Require analysis diagnostics to contain no errors; warnings and an empty list pass.
+///
+/// # Panics
+///
+/// Panics if any returned diagnostic is an error.
 pub fn assert_analysis_accepts(source: &str) {
     assert_diagnostics_accept(&analyze_and_get_diagnostics(source));
 }
 
-/// [`assert_analysis_accepts`] reading the source with the Latin pack.
+/// Require no analysis error diagnostics with an explicit Latin reader.
+///
+/// # Panics
+///
+/// Panics if any returned diagnostic is an error.
 pub fn assert_analysis_accepts_la(source: &str) {
     assert_diagnostics_accept(&analyze_and_get_diagnostics_la(source));
 }
 
+/// Require the named issue on an error rather than merely any matching diagnostic.
 fn assert_diagnostics_reject_with_issue(diagnostics: &[Diagnostic], issue: &str) {
     assert!(
         diagnostics.iter().any(Diagnostic::is_error),
@@ -263,11 +354,19 @@ fn assert_diagnostics_reject_with_issue(diagnostics: &[Diagnostic], issue: &str)
 
 /// Run analysis-only, assert at least one error diagnostic, and assert an
 /// error diagnostic carries the given issue tag.
+///
+/// # Panics
+///
+/// Panics if there are no errors or no error carries `issue`.
 pub fn assert_analysis_rejects_with_issue(source: &str, issue: &str) {
     assert_diagnostics_reject_with_issue(&analyze_and_get_diagnostics(source), issue);
 }
 
-/// [`assert_analysis_rejects_with_issue`] reading the source with the Latin pack.
+/// Require an analysis error carrying `issue`, reading with an explicit Latin pack.
+///
+/// # Panics
+///
+/// Panics if there are no errors or no error carries the expected issue.
 pub fn assert_analysis_rejects_with_issue_la(source: &str, issue: &str) {
     assert_diagnostics_reject_with_issue(&analyze_and_get_diagnostics_la(source), issue);
 }
@@ -276,11 +375,10 @@ pub fn assert_analysis_rejects_with_issue_la(source: &str, issue: &str) {
 // SemanticError helpers (for direct typecheck() callers)
 // ---------------------------------------------------------------------------
 
-/// Check that a [`SemanticError`] uses structured args (no legacy message) and
-/// carries the given issue tag.
+/// Test whether a semantic diagnostic omits `legacy_message` and carries `issue`.
 ///
-/// This is the canonical replacement for the per-file `structured_issue`
-/// helper that was duplicated in `typecheck_test.rs`.
+/// Matches argument names and values exactly, independently of severity. Returns
+/// false when either condition fails; it does not assert or render the error.
 #[must_use]
 pub fn semantic_error_has_issue(err: &SemanticError, issue: &str) -> bool {
     crate::test_support::args_have_no_legacy_message(&err.args)

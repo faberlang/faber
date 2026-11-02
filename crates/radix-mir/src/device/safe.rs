@@ -1,5 +1,20 @@
-//! Device-safe lowerability gate: rejects host-only MIR shapes before
-//! target-specific emission.
+//! Shared device lowerability classification over validated MIR and explicit device roles.
+//!
+//! The caller supplies a `ValidatedMir` program with its coherent type/layout/struct metadata and a
+//! `MirDeviceContext` in the same ID namespaces. Only functions for which the context supplies a
+//! role are visited. Host functions are outside this gate; an empty role context is therefore
+//! capable without checking their bodies. Role extraction and launch selection live in `roles`,
+//! while MIR well-formedness remains the validator's responsibility.
+//!
+//! For selected functions, this visitor accumulates ABI, layout, and policy gaps instead of
+//! stopping at the first refusal. It recognizes supported structured CFGs, tensor recipes, and
+//! narrowly identified lowering artifacts. Per-function analyses run before declaration/body
+//! traversal so an artifact's declaration and its producer receive consistent treatment.
+//!
+//! `Capable` means only that this shared gate found no gap, not that a target exists, can launch
+//! the function, or implements every admitted recipe. Target-specific planning, ABI resolution, and
+//! emission must still apply their own checks. Classification does not mutate MIR or its companion
+//! tables, render diagnostics, access files, or launch tools; callers report gaps.
 
 mod dead_artifact;
 mod dead_const_copy;
@@ -37,12 +52,13 @@ use handroll::FxHashMap;
 use radix_types::MirMathFunction;
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 
+// Stable gap categories let callers render localized diagnostics without matching prose.
 const SLUG_ABI: &str = "missing-abi-fact";
 const SLUG_LAYOUT: &str = "missing-layout-fact";
 const SLUG_POLICY: &str = "target-policy-rejection";
+// Register vectors and matrices have different limits from packed vector elements in views.
 const DEVICE_VECTOR_MIN_WIDTH: u8 = 2;
 const DEVICE_VECTOR_MAX_WIDTH: u8 = 16;
-/// WGSL register matrices are `matCxR` with C,R in 2..=4; keep the shared device gate aligned.
 const DEVICE_MATRIX_MIN_DIM: u8 = 2;
 const DEVICE_MATRIX_MAX_DIM: u8 = 4;
 
@@ -52,24 +68,17 @@ const SHAPE_DEVICE_NIHIL_VALUE: &str = "device nihil value";
 const SHAPE_KERNEL_AGGREGATE_LAYOUT: &str = "kernel aggregate layout";
 const SHAPE_KERNEL_OPAQUE_LAYOUT: &str = "kernel opaque layout";
 const SHAPE_KERNEL_HOST_TENSOR_STORAGE: &str = "kernel tensor storage/locus requires device handle";
-/// MLC-4: fail-closed sparse admission row — same spelling as the ABI gate.
 const SHAPE_KERNEL_SPARSE_STORAGE: &str = "kernel sparse tensor storage is not admitted";
 const SHAPE_DEVICE_PLACE_PROJECTION: &str = "device place projection";
-/// gpu-reset Q02: a narrow (`f16`, `i8`, `u8`) field value is loaded natively
-/// and converted, never computed on at its own width (math happens in the
-/// ether, the width applies at the store), so arithmetic on one is refused.
+/// Policy shape for arithmetic on field-width `f16`, `i8`, or `u8` values. Narrow
+/// loads/copies/conversions have separate admissions; arithmetic requires widening first.
 pub(crate) const SHAPE_KERNEL_NARROW_ARITHMETIC: &str =
     "kernel narrow scalar arithmetic (convert the f16/i8/u8 field value first)";
-/// C4-6b: genus (struct) kernel-parameter rows.
 const SHAPE_GENUS_PARAM: &str = "device genus parameter";
 const SHAPE_GENUS_PARAM_MUTABLE: &str = "device genus parameter: mutable (read-only only)";
 const SHAPE_GENUS_PARAM_WRITE: &str = "device genus parameter: field write";
 const SHAPE_GENUS_PARAM_PROJECTION: &str =
     "device genus parameter: only a direct scalar or vector field read is admitted";
-/// C4-6b follow-up: a genus (struct) LOCAL or temp of a lane-form kernel,
-/// scalarized by the lane emitters (`<base>_f<field>`) into one target
-/// variable per field. Its fields must each be a value type the lane form
-/// admits; the parameter layout law does not apply to a scalarized value.
 const SHAPE_GENUS_LOCAL_GENERIC: &str = "device genus local: generic";
 const SHAPE_GENUS_LOCAL_OPAQUE: &str = "device genus local: opaque";
 const SHAPE_GENUS_LOCAL_UNKNOWN_FIELDS: &str = "device genus local: unknown fields";
@@ -77,10 +86,8 @@ const SHAPE_GENUS_LOCAL_EMPTY: &str = "device genus local: empty genus";
 const SHAPE_GENUS_LOCAL_NESTED: &str = "device genus local: nested genus field";
 const SHAPE_ASYNC_GENERATOR_DEVICE_FN: &str = "async/generator device function";
 const SHAPE_DEVICE_MULTI_BLOCK_CFG: &str = "device multi-block control flow";
-/// A lane-form kernel (a Lane builtin parameter) uses the region tree produced
-/// by the shared structurizer instead of the single-block / shape-matcher
-/// forms. CFGs the structurizer rejects (an irreducible or multi-level loop,
-/// a switch, ...) keep the multi-block rejection.
+/// Whether a Lane-parameter function has a region tree without duplicated shared tails. A rejected
+/// CFG gains no lane-form allowance; the ordinary shape matchers may still admit it.
 fn is_structurizable_lane_form(function: &MirFunction) -> bool {
     function
         .params
@@ -89,13 +96,8 @@ fn is_structurizable_lane_form(function: &MirFunction) -> bool {
         && crate::structurize::structurize(function).is_ok()
 }
 
-/// A single-lane kernel (no `thread lane` loop, one `mut` tensor — the shared
-/// ABI law [`crate::MirKernelSignature::is_single_lane_form`]) is emitted by
-/// the same lane emitters as one sequential lane, so its control flow and
-/// scalar conversions take the lane-form admissions. Its sequential body
-/// routinely re-joins branch tails inside a loop, which the Metal lane
-/// emitter structurizes by duplicating the tails, so the CFG is judged by
-/// that same structurizer. The genus admissions stay lane-form only.
+/// Whether the shared single-lane ABI predicate and tail-duplicating structurizer both succeed.
+/// This permits sequential lane control flow and scalar casts, but not lane-only struct admissions.
 fn is_structurizable_single_lane(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -104,9 +106,14 @@ fn is_structurizable_single_lane(
         && crate::structurize::structurize_duplicating_tails(function).is_ok()
 }
 
-/// Functions a whole-grid reduction or scan runs inside its lane region: the
-/// term helper and each grouped-key helper. They inherit lane-form admissions
-/// and structured-CFG emission without receiving their own Lane parameter.
+/// Collect term and grouping-helper function IDs referenced by reduction and scan runtime calls.
+///
+/// The operand layouts encode captures followed by function constants. These helpers execute in a
+/// lane region despite lacking a Lane parameter, so a structurizable helper may use lane
+/// allowances. All program bodies are scanned, even ones without a device role; discovery does not
+/// itself add a role. Arithmetic overflow, truncated operand groups, and non-function operands
+/// yield no ID at that position rather than an error. Structural validation and later consumers own
+/// malformed calls.
 fn reduction_term_functions(
     program: &crate::MirProgram,
 ) -> handroll::FxHashSet<crate::MirFunctionId> {
@@ -132,6 +139,8 @@ fn reduction_term_functions(
                 let Some(group_start) = args.len().checked_sub(group_operands) else {
                     continue;
                 };
+                // Grouping operands are a suffix; a reduction term function, when present, precedes
+                // it. Capture counts locate helpers without guessing from symbol names.
                 if filum.term_captures.is_some()
                     && let Some(position) = group_start.checked_sub(1)
                     && let Some(MirOperand::Constant(MirConstant::Function(term))) =
@@ -185,6 +194,7 @@ fn reduction_term_functions(
                 let Ok(term_captures) = usize::try_from(scan.term_captures) else {
                     continue;
                 };
+                // A scan's initial operand and term captures precede its term function constant.
                 let Some(term_position) = 1_usize.checked_add(term_captures) else {
                     continue;
                 };
@@ -220,6 +230,8 @@ fn reduction_term_functions(
     terms
 }
 
+/// Count each reduction key's captures plus its function operand with checked arithmetic. `Some(0)`
+/// means no grouping; `None` means a capture count cannot fit or the sum overflowed.
 fn group_operand_count(filum: &crate::MirFilumReduceOp) -> Option<usize> {
     filum.group.as_ref().map_or(Some(0), |group| {
         group.keys.iter().try_fold(0_usize, |count, key| {
@@ -237,11 +249,8 @@ const SHAPE_KERNEL_TENSOR_VIEW_OP: &str =
 const SHAPE_TRY_CALL: &str = "try_call";
 const SHAPE_RETURN_ERROR_DEVICE_TERMINATOR: &str = "return_error device terminator";
 
-/// EXEC02-PC1: name the collection op that hit the wildcard runtime-call
-/// reject (e.g. `TensorBatchedAttention`). Runtime conversions are outside
-/// the kernel subset and are named `conversio`; other non-collection
-/// intrinsics keep the bare shape where their stable diagnostics identify
-/// the statement.
+/// Name a rejected collection operation, or return `conversio` for conversions. The empty string
+/// means retain the generic runtime-call shape for another intrinsic family.
 fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
     match intrinsic {
         MirIntrinsic::Collection(op) => format!("{op:?}"),
@@ -250,6 +259,13 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
     }
 }
 
+/// Classify selected device bodies using device-resident tensor-view layout requirements.
+///
+/// `device` must describe the same program and ID namespaces as `validated`; the context is not
+/// validated here. All functions with any role, including composition fragments, are checked.
+/// Returns `Lowerability::Capable` if no shared gap is found, otherwise `Lowerability::Rejected`
+/// with gaps in visitor discovery order. Gaps are not deduplicated and have no source-span payload.
+/// This is an in-memory query, not an emission or execution proof; target-specific checks remain.
 #[must_use]
 pub fn classify_device_safe(
     validated: &ValidatedMir<'_>,
@@ -261,6 +277,13 @@ pub fn classify_device_safe(
     classifier.finish()
 }
 
+/// Classify selected bodies while permitting host-owned tensors at a target-entry boundary.
+///
+/// Uses the same role/context contract and gap result as [`classify_device_safe`], but a tensor
+/// view with host-owned storage and host locus bypasses the normal density, rank, and element
+/// checks. This relaxation applies to every such layout checked in selected bodies, not just
+/// parameters; it neither transfers storage nor proves a launch ABI. Sparse views are still refused
+/// first. Callers must enforce the target's entry contract and device materialization requirements.
 #[must_use]
 pub fn classify_device_safe_for_target_entry(
     validated: &ValidatedMir<'_>,
@@ -273,36 +296,38 @@ pub fn classify_device_safe_for_target_entry(
     classifier.finish()
 }
 
+/// Visitor state for one classification run, borrowing validation facts without modifying them.
+/// Per-function caches are rebuilt before walking that function; only the accumulated gaps and
+/// program-wide helper set persist across selected bodies. Function walks do not recurse into
+/// callees.
 struct DeviceSafeClassifier<'a> {
+    /// Validation context and arenas from the same proof token being classified.
     validation: &'a MirValidationContext<'a>,
     types: &'a TypeTable,
     layouts: &'a MirLayoutTable,
+    /// Caller-supplied selection and metadata; not inferred from shader stage or source presence.
     device: &'a MirDeviceContext,
+    /// Whether the current function has any explicit or definition-derived device role.
     in_device_function: bool,
-    /// The function under check is a structurizable lane-form kernel, whose
-    /// `int` coordinate binders are admitted as 64-bit locals (C4-2e).
+    /// A structurizable Lane body or discovered reduction/scan helper with a usable region tree.
+    /// Controls wide scalars, struct values, and lane-specific projection/conversion admissions.
     in_lane_form_function: bool,
-    /// The function under check is a structurizable single-lane kernel: its
-    /// control flow and scalar conversions are admitted like a lane form's.
+    /// A structurizable sequential single-lane body; does not enable lane-only struct handling.
     in_single_lane_function: bool,
-    /// The reduction term functions of the program (see
-    /// [`reduction_term_functions`]).
+    /// Program-wide term and grouping helpers found by `reduction_term_functions`.
     reduction_terms: handroll::FxHashSet<crate::MirFunctionId>,
-    /// C4-6b: the genus (struct) PARAMETERS of the lane-form function under
-    /// visit whose layout resolves, keyed by parameter local. A read of one
-    /// field (`p.f`) is the only admitted use.
+    /// Resolved, non-`MutRef` struct parameters keyed by this function's local IDs. Their layout
+    /// permits direct field reads, not whole-struct reads or writes.
     genus_params: FxHashMap<MirLocalId, MirStructLayout>,
-    /// The lane-form function's record-element device-view PARAMETERS
-    /// (`tensor<Block, [n]>`) whose element record layout resolves, keyed by
-    /// parameter local. Indexing the view and reading fields of the element
-    /// (`blocks[i].f`, `blocks[i].f[j]`, `blocks[i].f.lane`) is the only
-    /// admitted use.
+    /// Non-`MutRef` record-element view parameters with resolved record layouts. Used to admit
+    /// indexed field projections and identify narrow field operands.
     record_view_params: FxHashMap<MirLocalId, MirStructLayout>,
-    /// The narrow (`f16`, `i8`, `u8`) locals and temps of the lane-form
-    /// function under visit: values that may be moved and converted but never
-    /// computed on (see [`DeviceSafeClassifier::check_narrow_arithmetic`]).
+    /// Declared `f16`, `i8`, and `u8` slots, used to refuse unary/binary arithmetic on narrow
+    /// values. This tracks slots and field operands, not a value-ID def-use graph.
     narrow_locals: handroll::FxHashSet<MirLocalId>,
     narrow_temps: handroll::FxHashSet<crate::MirTempId>,
+    // These whole-function shape recognizers authorize specific edge kinds below. Recomputing all
+    // of them per body prevents one function's structured-CFG allowance leaking into another.
     allows_structured_return_branch: bool,
     allows_structured_indexed_write_branch: bool,
     allows_structured_indexed_write_goto: bool,
@@ -321,48 +346,31 @@ struct DeviceSafeClassifier<'a> {
     allows_structured_nested_indexed_write_loop_branch: bool,
     allows_structured_nested_indexed_write_loop_break: bool,
     allows_structured_nested_indexed_write_loop_continue: bool,
+    /// Run-wide layout relaxation selected only by the target-entry classifier.
     allow_host_owned_tensor_entry: bool,
-    /// S5A-U4: the output-set tuple aggregation slots of the function under
-    /// visit — the ONLY tuple-typed local/temp/value the gate admits. The
-    /// fact comes from the decomposition (`kernel_decomposition.rs`): the
-    /// function's own result-tuple return aggregation, plus the kept source
-    /// result-tuple local a decomposed multi-output subchain synthetic
-    /// declares. An unrelated tuple aggregate — live or not — stays
-    /// fail-closed with the aggregate diagnostics.
+    /// Tuple carriers recognized by `kernel_decomposition` as output-set result aggregation. This
+    /// is a per-function slot exception, never a blanket allowance for a source definition.
     result_aggregation_slots: ResultAggregationSlots,
-    /// S5-W-A1: the dead fold-artifact slots of the function under visit —
-    /// the destinations of `Array`/`Tensor` constructs (the static-shape
-    /// fold's shape-list / vacua artifacts) that no statement or terminator
-    /// reads. Both emitters skip exactly these constructs (S5-U2c), so the
-    /// gate admits them: the statement, its aggregate type, and the
-    /// artifact's own local/temp declarations are not device values. A live
-    /// `Array`/`Tensor` construct stays fail-closed with the aggregate
-    /// diagnostics.
+    /// Unread array/tensor declarations from `dead_artifact`; producer checks decide which
+    /// assignments or constructs also bypass value/aggregate traversal.
     dead_fold_artifact_slots: FoldArtifactSlots,
-    /// a0184031: the dead non-kernel-scalar const-copy slots of the function
-    /// under visit — plain destinations of a DEAD const-copy Assign whose
-    /// value is a scalar the kernel surface cannot express (the `LayerNorm`
-    /// lowering's `i64` axis const). The Metal emitter skips exactly these
-    /// statements (26424928f Gap 1) and the NVVM emitter emits them as
-    /// harmless native-i64 slot stores, so the gate admits the local/temp
-    /// declarations and the const-copy statement. A LIVE or merely-difficult
-    /// (non-constant) non-kernel scalar stays fail-closed with the layout
-    /// diagnostics.
+    /// Unread scalar declarations from `dead_const_copy`. An assignment still needs the stricter
+    /// constant-only, unprojected, non-result-slot test before its value check is bypassed.
     dead_const_copy_slots: DeadConstCopySlots,
-    /// Literal-coordinate tensor accesses whose compile-time index carriers,
-    /// optional get carriers, and complete output coverage were proven by the
-    /// shared MIR analysis.
+    /// Proven constant index carriers, get-result carriers, and output coverage for this function.
+    /// `None` means the shared analysis found no complete plan, so ordinary runtime-call refusal
+    /// applies.
     literal_indexed_access: Option<LiteralIndexedAccessPlan>,
-    /// U9-6: the slots holding the constant text of each `ReturnError` of the
-    /// function under visit, when EVERY `ReturnError` is a constant text throw
-    /// of a text-channel function (`Some`); the throw terminators and their
-    /// text slots are then fault sites, not host values. `None` keeps the
-    /// failable shapes closed.
+    /// Slots holding text payloads when `abi::throw_sites` recognizes every throw as constant text.
+    /// `Some`, including an empty vector, permits the text error channel and its throw terminators;
+    /// `None` means no text error channel or an unrecognized throw and grants no such allowance.
     throw_slots: Option<Vec<MirPlaceBase>>,
+    /// Collected refusals in discovery order, without deduplication.
     gaps: Vec<CapabilityGap>,
 }
 
 impl<'a> DeviceSafeClassifier<'a> {
+    /// Start a strict run with no per-function allowances; entry relaxation is opt-in.
     fn new(validation: &'a MirValidationContext<'a>, device: &'a MirDeviceContext) -> Self {
         Self {
             validation,
@@ -405,6 +413,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Consume accumulated gaps; the empty list is the sole condition for shared-gate capability.
     fn finish(self) -> Lowerability {
         if self.gaps.is_empty() {
             Lowerability::Capable
@@ -413,6 +422,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Record a missing or unsupported physical representation fact with the stable layout slug.
     fn record_layout(&mut self, shape: impl Into<String>) {
         self.gaps.push(CapabilityGap::MissingLayoutFact {
             shape: shape.into(),
@@ -420,6 +430,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         });
     }
 
+    /// Record a shape whose call/error convention is outside the shared device ABI.
     fn record_abi(&mut self, shape: impl Into<String>) {
         self.gaps.push(CapabilityGap::MissingAbiFact {
             shape: shape.into(),
@@ -427,6 +438,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         });
     }
 
+    /// Record a recognized MIR shape excluded by shared device policy.
     fn record_policy(&mut self, shape: impl Into<String>) {
         self.gaps.push(CapabilityGap::TargetPolicyRejection {
             shape: shape.into(),
@@ -434,6 +446,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         });
     }
 
+    /// Recognize two-argument numeric minimum/maximum calls for lane-form admission. Checks the
+    /// return's semantic scalar family, leaving argument typing to prior MIR validation.
     fn is_scalar_extremum(&self, call: &MirRuntimeCall) -> bool {
         matches!(
             call.intrinsic,
@@ -446,9 +460,9 @@ impl<'a> DeviceSafeClassifier<'a> {
             )
     }
 
-    /// The implicit store of a `d64` value into a `d64` cell (kernel-wide
-    /// types ruling 2026-10-28): the rounding, range check and fault the lane
-    /// emitters lower.
+    /// Recognize one-argument `d64`-to-`d64` conversions with no recovery or extra parameters.
+    /// These represent the rounding/range-check conversion used for stores. This predicate does not
+    /// require a store-site field; the conversion and target emitter retain that responsibility.
     fn is_d64_store_conversion(&self, call: &MirRuntimeCall) -> bool {
         let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
             return false;
@@ -460,8 +474,9 @@ impl<'a> DeviceSafeClassifier<'a> {
             && crate::is_d64_type(conversion.target_ty, self.types)
     }
 
-    /// Whether `call` is a `Convert` between two numeric scalar types with no
-    /// store site and no recovery operand.
+    /// Recognize numeric scalar conversions with one argument, no store site, recovery, or
+    /// parameters. This enables the shared lane cast path, not a guarantee that a target supports
+    /// the scalar pair.
     fn is_plain_scalar_conversion(&self, call: &MirRuntimeCall) -> bool {
         let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
             return false;
@@ -481,6 +496,9 @@ impl<'a> DeviceSafeClassifier<'a> {
             && is_scalar(conversion.target_ty)
     }
 
+    /// Classify semantic value families before checking their physical layouts. Unresolved types
+    /// produce layout gaps; host-only and unhandled aggregate families produce policy gaps.
+    /// Lane-local structs use field-wise value checks rather than the parameter memory-layout law.
     fn check_device_type(&mut self, ty: MirType) {
         let semantic = self.types.get(ty.semantic_id()).clone();
         match semantic {
@@ -507,9 +525,8 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::SizedNumeric(Primitive::Numerus, _) => {
                 self.check_device_layout(ty);
             }
-            // D11.1: no device clamp lowering yet — fail closed.
-            // N7E-1: the policy-float cell has no device lowering; D6 splits
-            // `trapping` (a language rule) from `saturating` (temporary) in N7E-2.
+            // These runtime families lack a shared device lowering, including policy-bearing
+            // numeric cells. A plausible scalar layout must not silently admit host semantics.
             Type::Primitive(
                 Primitive::Textus
                 | Primitive::Ascii
@@ -532,9 +549,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             Type::Array(inner) if self.is_vector_surrogate_element(inner) => {
                 self.record_policy(SHAPE_DEVICE_VECTOR_SURROGATE);
             }
-            // gpu-reset C4-6b follow-up: a genus LOCAL or temp in a lane-form
-            // kernel is scalarized field-by-field by the lane emitters; only
-            // its fields need value-type admission (no memory layout).
+            // Local structs are scalarized values; ABI parameter layout restrictions do not apply.
             Type::Struct(_) if self.in_lane_form_function => {
                 self.check_genus_local_type(ty);
             }
@@ -574,12 +589,18 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Check an already admitted semantic type against the carried physical representation. Wide
+    /// scalars require a structurizable lane or single-lane form. Narrow scalars require a lane
+    /// body with resolved struct/record-view parameters. Register vectors, matrices, and device
+    /// views have separate bounds; atomic values, aggregates, and opaque layouts remain explicit
+    /// gaps.
     fn check_device_layout(&mut self, ty: MirType) {
         match self.layouts.layout_for_type(ty) {
             Ok(layout) => match layout.kind {
                 MirLayoutKind::Scalar(
                     MirScalarLayout::Bf16
                     | MirScalarLayout::F32
+                    | MirScalarLayout::F64
                     | MirScalarLayout::I32
                     | MirScalarLayout::U32
                     | MirScalarLayout::Bool,
@@ -589,20 +610,15 @@ impl<'a> DeviceSafeClassifier<'a> {
                 MirLayoutKind::Scalar(
                     MirScalarLayout::I64 | MirScalarLayout::U64 | MirScalarLayout::D64,
                 ) if self.in_lane_form_function || self.in_single_lane_function => {}
-                // gpu-reset Q02: a narrow field read in place. A lane-form
-                // kernel that reads a record-element view (or a genus
-                // parameter) loads an `f16`, `i8` or `u8` field at its own
-                // width, natively (MSL `half`, `char`, `uchar`), and widens
-                // it where the source converts; nothing is emulated. The
-                // allowance is tied to such a kernel so no other kernel gains
-                // a narrow value type, and a target without the native load
-                // refuses the kernel by name in its own emitter.
+                // Narrow field loads can be moved and converted, but check_narrow_arithmetic
+                // separately forbids computing at their storage width. Target-native load support
+                // is checked later.
                 MirLayoutKind::Scalar(
                     MirScalarLayout::F16 | MirScalarLayout::I8 | MirScalarLayout::U8,
                 ) if self.in_lane_form_function
                     && (!self.record_view_params.is_empty() || !self.genus_params.is_empty()) => {}
-                // Every other scalar is rejected by name — including `Magnus`
-                // (the unbounded `inf`, ruling 39(d)): "kernel scalar layout magnus".
+                // Name every unhandled scalar, including arbitrary-precision values, rather than
+                // guessing an emulated representation.
                 MirLayoutKind::Scalar(scalar) => {
                     self.record_layout(format!("kernel scalar layout {}", scalar.spelling()));
                 }
@@ -656,9 +672,13 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Check storage/locus before the dense rank-one device-view representation. Host-owned entry
+    /// relaxation returns before rank, density, or element checks. Device handles require zero
+    /// offset, contiguous row-major rank one; `f64` remains excluded from view storage, and record
+    /// elements use the struct resolver.
     fn check_device_view(&mut self, view: crate::MirDeviceViewLayout) {
-        // MLC-4: sparse storage is rejected by name, fail-closed,
-        // before the host-owned entry and generic storage rows.
+        // Sparse storage must not pass through either host-entry relaxation or generic handle
+        // checks.
         if view.storage == MirTensorStorageLayout::Sparse {
             self.record_policy(SHAPE_KERNEL_SPARSE_STORAGE);
             return;
@@ -703,12 +723,14 @@ impl<'a> DeviceSafeClassifier<'a> {
             && let Err(refusal) =
                 resolve_struct_layout(MirType::semantic(record_ty), self.validation)
         {
-            // WHY: a resolved record element is admitted here; a refused one
-            // is reported by the layout resolver's own reason.
+            // Preserve the struct resolver's reason instead of replacing it with an opaque element
+            // error.
             self.record_layout(format!("kernel device view element: {}", refusal.reason()));
         }
     }
 
+    /// Whether layout resolution identifies an `f16`, `i8`, or `u8` scalar; lookup failure is
+    /// false.
     fn is_narrow_ty(&self, ty: MirType) -> bool {
         matches!(
             self.layouts.layout_for_type(ty).map(|layout| layout.kind),
@@ -718,9 +740,9 @@ impl<'a> DeviceSafeClassifier<'a> {
         )
     }
 
-    /// Whether an operand reads a narrow value: a narrow local or temp, or a
-    /// field read of a record-element view or genus parameter whose field
-    /// scalar is narrow.
+    /// Recognize narrow slots or narrow fields of resolved parameter layouts. Constants and
+    /// value-ID operands return false: this is not a general provenance analysis. The result type
+    /// check in `check_narrow_arithmetic` catches narrow-typed computations independently.
     fn is_narrow_operand(&self, operand: &MirOperand) -> bool {
         match operand {
             MirOperand::Temp(temp) => self.narrow_temps.contains(temp),
@@ -757,9 +779,9 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// Arithmetic on a narrow value is refused: the kernel loads and converts
-    /// it (`half` widening to f32 is exact, `char` to an integer is exact),
-    /// and does not compute at the narrow width.
+    /// Refuse unary/binary computations with a recognized narrow operand or narrow result type.
+    /// Plain copies are intentionally left alone so storage-width values can reach explicit
+    /// conversions.
     fn check_narrow_arithmetic(&mut self, value: &MirValue) {
         let narrow = match &value.kind {
             MirValueKind::Unary { operand, .. } => self.is_narrow_operand(operand),
@@ -773,6 +795,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Identify arrays of `f32` for a specific refusal asking for an explicit vector fact. An
+    /// array's element type alone cannot establish register-vector width or representation.
     fn is_vector_surrogate_element(&self, inner: TypeId) -> bool {
         matches!(
             self.types.get(inner),
@@ -780,11 +804,14 @@ impl<'a> DeviceSafeClassifier<'a> {
         )
     }
 
+    /// Whether the semantic node is directly a struct; this does not normalize aliases.
     fn is_genus_type(&self, ty: MirType) -> bool {
         matches!(self.types.get(ty.semantic_id()), Type::Struct(_))
     }
 
-    /// The lane-form function's genus parameters whose layout resolves.
+    /// Cache lane-form struct parameters except `MutRef` when their layouts resolve. Empty outside
+    /// lane form. Failed resolutions stay out of this cache and are reported separately by
+    /// `check_genus_param`, so a missing cache row is not proof of layout validity.
     fn resolved_genus_params(
         &self,
         function: &MirFunction,
@@ -805,8 +832,8 @@ impl<'a> DeviceSafeClassifier<'a> {
             .collect()
     }
 
-    /// The lane-form function's record-element device-view parameters whose
-    /// element record layout resolves.
+    /// Cache lane-form, non-`MutRef` view parameters whose record elements resolve structurally.
+    /// Missing view or record layouts leave no row; this helper itself records no gap.
     fn resolved_record_view_params(
         &self,
         function: &MirFunction,
@@ -833,8 +860,8 @@ impl<'a> DeviceSafeClassifier<'a> {
             .collect()
     }
 
-    /// Whether the place base is one of the function's record-element device
-    /// view parameters.
+    /// Borrow a cached record-element parameter layout; temporary bases and absent rows yield
+    /// `None`.
     fn record_view_base(&self, place: &MirPlace) -> Option<&MirStructLayout> {
         match place.base {
             MirPlaceBase::Local(local) => self.record_view_params.get(&local),
@@ -842,8 +869,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// C4-6b: a genus parameter is admitted by value and read-only when its
-    /// layout resolves; a refusal surfaces by the resolver's name.
+    /// Require read-only struct parameters and a usable memory layout. Mutable references produce a
+    /// policy gap; other resolver failures retain the layout refusal reason.
     fn check_genus_param(&mut self, param: &MirParam) {
         if param.mode == crate::MirParamMode::MutRef {
             self.record_policy(SHAPE_GENUS_PARAM_MUTABLE);
@@ -852,13 +879,10 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// C4-6b follow-up: a genus (struct) LOCAL or temp of a lane-form kernel
-    /// is scalarized by the lane emitters into one target variable per field
-    /// (`<base>_f<field>`), so it needs no memory layout and is admitted when
-    /// every declared field type is itself a value type the lane form admits
-    /// — `resolve_struct_layout` is not used here because a scalarized value
-    /// has no layout and A2's `Geo` (`vector<f32, size 3>` fields) would be refused
-    /// by the parameter layout law.
+    /// Check fields of a scalarized local struct without requiring a packed parameter layout.
+    /// Generic, opaque, empty, unknown-field, and nested-struct forms are refused. Other fields
+    /// recurse through ordinary value-type checks, so a vector field can use register-vector
+    /// admission even when its packed parameter representation would be unsuitable.
     fn check_genus_local_type(&mut self, ty: MirType) {
         let Type::Struct(def_id) = self.types.get(ty.semantic_id()).clone() else {
             return;
@@ -899,7 +923,9 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// A write whose destination is rooted at a genus parameter is refused.
+    /// Refuse every statement destination rooted at a cached struct parameter, including field
+    /// writes. Parameter field-read admission must not accidentally authorize writes via the
+    /// generic place walk.
     fn check_genus_write(&mut self, stmt: &MirStatement) {
         let destination = match &stmt.kind {
             MirStatementKind::Assign { place, .. } => Some(place),
@@ -912,6 +938,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Borrow a cached struct-parameter layout by local base; `None` grants no special handling.
     fn genus_param_base(&self, place: &MirPlace) -> Option<&MirStructLayout> {
         match place.base {
             MirPlaceBase::Local(local) => self.genus_params.get(&local),
@@ -919,6 +946,11 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Apply parameter-specific projection rules before the generic device projection set. Cached
+    /// structs permit a direct named field; record views permit an index plus field and optional
+    /// index/lane suffix. Lane field places also have a scalarization allowance. Otherwise only
+    /// index, proven index, vector lane, and matrix cell projections pass. Prior validation owns
+    /// projection typing.
     fn check_place(&mut self, place: &MirPlace) {
         if let Some(layout) = self.genus_param_base(place) {
             let admitted = matches!(
@@ -930,10 +962,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             }
             return;
         }
-        // A record-element device view: the only admitted projections are one
-        // index into the view followed by a read of one declared field
-        // (`blocks[i].f`), a fixed-array element of that field
-        // (`blocks[i].f[j]`), or a lane of that field (`blocks[i].f.lane`).
+        // Record elements are accessed through a view index; whole-record loads are not this path.
         if let Some(layout) = self.record_view_base(place) {
             let field_read =
                 |name: &radix_lexer::Symbol| layout.fields.iter().any(|field| field.name == *name);
@@ -956,10 +985,8 @@ impl<'a> DeviceSafeClassifier<'a> {
             }
             return;
         }
-        // C4-6b follow-up: a scalarized genus local's field place (and a lane
-        // of a vector field) is exactly what the lane emitters' operand
-        // lowering handles (`<base>_f<field>[.lane]`); no other projection
-        // shape is admitted.
+        // Scalarized local fields use a direct field place or one vector-lane suffix. This is a
+        // shape allowance; the validator, not this branch, establishes the base and field types.
         if self.in_lane_form_function
             && matches!(
                 place.projections.as_slice(),
@@ -981,43 +1008,22 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// Whether a place base is one of the function's output-set tuple
-    /// aggregation slots (S5A-U4): the ONLY tuple-typed local/temp/value the
-    /// gate admits. The fact is the decomposition's explicit result-
-    /// aggregation record (`kernel_decomposition.rs`), not a source-wide
-    /// `DefId` allowance — an unrelated tuple aggregate inside a
-    /// tuple-returning source stays fail-closed.
+    /// Whether a base is an output-set carrier recognized for this function, not its whole source.
     fn is_result_aggregation_slot(&self, base: &MirPlaceBase) -> bool {
         self.result_aggregation_slots.contains(base)
     }
 
-    /// U9-6: whether `base` holds the constant text of a throw site.
+    /// Whether a base holds a recognized constant throw payload; no throw analysis means false.
     fn is_throw_slot(&self, base: &MirPlaceBase) -> bool {
         self.throw_slots
             .as_ref()
             .is_some_and(|slots| slots.contains(base))
     }
 
-    /// Whether the statement is a DEAD non-kernel-scalar const-copy Assign
-    /// (need — mirroring the Metal emitter-side skip, 26424928f Gap
-    /// 1): the CTO council constraints (5f1b1348) all hold structurally —
-    ///
-    /// 1. the destination is unread by statements AND terminators (the
-    ///    precomputed dead slot set uses `function_read_locals`, which
-    ///    counts terminator reads);
-    /// 2. the destination is an UNPROJECTED plain slot (a projected store —
-    ///    including the kernel `output[i] = <result>` write — is never
-    ///    skipped), is not a function parameter (params are side effects and
-    ///    resource-visible), and is not a result-aggregation slot;
-    /// 3. the RHS is a pure `MirOperand::Constant` copy — no runtime call,
-    ///    no expression, no side effect (the emitters' dead-skip admits only
-    ///    constants);
-    /// 4. the value is a scalar the kernel surface cannot express, so the
-    ///    statement is exactly the one every affected emitter discards
-    ///    before target-specific type emission (Metal skips it; NVVM emits a
-    ///    harmless native-i64 slot store);
-    /// 5. a LIVE or merely-difficult (non-constant) non-kernel scalar is not
-    ///    a dead const-copy slot and keeps the layout diagnostics.
+    /// Whether an unread candidate can bypass assignment value classification. Requires an
+    /// unprojected destination, no result-aggregation slot, a pure constant operand, and a value
+    /// layout outside the baseline scalar set. A dead slot alone does not authorize expressions,
+    /// place copies, runtime calls, or projected writes; those retain normal checks.
     fn is_dead_non_kernel_scalar_const_copy(&self, place: &MirPlace, value: &MirValue) -> bool {
         place.projections.is_empty()
             && !self.is_result_aggregation_slot(&place.base)
@@ -1028,12 +1034,10 @@ impl<'a> DeviceSafeClassifier<'a> {
 }
 
 impl MirVisitor for DeviceSafeClassifier<'_> {
-    /// WHY no per-function save/restore: `crate::visit::walk_function`
-    /// visits only the current function's params, locals, temps and blocks,
-    /// so this method never re-enters. `classify_structured_allowances` and
-    /// `classify_device_function_slots` overwrite every per-function field
-    /// before the walk, and every reader is guarded by
-    /// `in_device_function`.
+    /// Select bodies by role and rebuild every function-local allowance before visiting
+    /// declarations. No save/restore is needed: `walk_function` never descends into another
+    /// function, and subsequent selected bodies overwrite the caches. Unselected bodies are skipped
+    /// completely.
     fn visit_function(&mut self, function: &MirFunction) {
         self.in_device_function = self.device.role_for_function(function).is_some();
 
@@ -1044,6 +1048,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Apply struct-parameter memory rules only in lane form; other parameters use value-type
+    /// rules.
     fn visit_param(&mut self, param: &MirParam) {
         if self.in_device_function {
             if self.is_genus_type(param.ty) && self.in_lane_form_function {
@@ -1054,6 +1060,9 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Check runtime locals, excluding cached struct parameters and recognized non-runtime
+    /// carriers. Producer statements are still checked separately; skipping a declaration is not
+    /// dead-code removal.
     fn visit_local(&mut self, local: &MirLocal) {
         if self.in_device_function
             && !self.genus_params.contains_key(&local.id)
@@ -1072,6 +1081,7 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Apply the same declaration exceptions to function-local temporary IDs.
     fn visit_temp(&mut self, temp: &MirTemp) {
         if self.in_device_function
             && !self
@@ -1089,6 +1099,10 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Check writes first, then dispatch supported runtime families or restrict artifact traversal.
+    /// Ordinary calls and unsupported runtime calls record a gap without walking children; admitted
+    /// runtime calls normally walk destinations and operands. This is not an exhaustive error
+    /// listing.
     fn visit_stmt(&mut self, stmt: &MirStatement) {
         if !self.in_device_function {
             return;
@@ -1121,6 +1135,14 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             MirStatementKind::RuntimeCall {
                 call:
                     MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                        ..
+                    },
+                ..
+            } => crate::visit::walk_stmt(self, stmt),
+            MirStatementKind::RuntimeCall {
+                call:
+                    MirRuntimeCall {
                         intrinsic: MirIntrinsic::Atomic(op),
                         ..
                     },
@@ -1134,43 +1156,9 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                     },
                 ..
             } => self.record_policy(SHAPE_KERNEL_TENSOR_VIEW_OP),
-            // S3-A5: the elementwise tensor set is device-safe — the
-            // Metal emitter lowers each op to a per-element tensor
-            // expression (the companion's missing mul/div/fill arms, plus
-            // the pointwise family; TensorAdd/TensorRelu predate S3-A5).
-            // The WGSL emitter keeps its per-op fail-closed emit gate.
-            //
-            // S5-U2: rank-2 `TensorTranspose` is a recipe op — the plan pass
-            // admits it (`CollectionKernelPlan::Transpose`, kernel_plan.rs),
-            // the ABI resolves its dispatch contract (workgroup 64, dispatch
-            // M·N), and the Metal emitter lowers the column-major remap
-            // body. The device-safe gate admits the statement the same way
-            // it admits the other recipe ops (the operand layouts are still
-            // walked and checked).
-            //
-            // S6-P2: the transformer recipe ops (`TensorSumAxis` /
-            // `TensorSoftmax` / `TensorLayerNorm`) are device-materialization
-            // admissions — the S6-P1 plan surface resolves each to a single
-            // `CollectionKernelPlan` recipe (`AxisReduction` / `RowSoftmax`
-            // / `LayerNormalization`, kernel_plan/build.rs
-            // `from_transformer_op`; the authoritative closed set is
-            // `is_transformer_recipe_op`, device_program_plans.rs) and the
-            // emitters lower the recipe bodies (the S6-P2 Metal arms). The
-            // GI3-1 inference recipes (`TensorRmsNorm` / `TensorRope` /
-            // `TensorGather` / `TensorCausalMaskedSoftmax`) follow the same
-            // `from_transformer_op`-sibling admission path (gi3-contract.md
-            // §1 — `RmsNormalization` / `Rope` / `Gather` /
-            // `CausalMaskedSoftmax`, all members of the same
-            // `is_transformer_recipe_op` closed set) and the GI3-4 NVVM /
-            // GI3-3 Metal emitter arms lower the recipe bodies. The gate
-            // admits the statements the same way it admits the other
-            // recipe ops; the operand layouts are still walked and checked.
-            //
-            // SFR-7: a `FilumSum` declaration is the author-stated recipe
-            // (SFR-5 plan entry) — the emitters lower it in place (the
-            // Metal native simdgroup arm, the NVVM warp collective). The
-            // gate admits the statement the same way it admits the other
-            // recipe ops; the operand layouts are still walked and checked.
+            // These tensor operations and reduction/scan forms have shared recipe-planning paths.
+            // Admission here checks their children, not whether every target implements the recipe.
+            // The target's planner/emitter must still refuse unsupported operations or shapes.
             MirStatementKind::RuntimeCall {
                 call:
                     MirRuntimeCall {
@@ -1182,24 +1170,9 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                     | MirCollectionOp::TensorMin
                                     | MirCollectionOp::TensorMatMul
                                     | MirCollectionOp::TensorQuantizedMatMul
-                                    // EXEC02-PS3: `TensorSsmConv1d` is a recipe
-                                    // op (`CollectionKernelPlan::SsmConv1d`) with
-                                    // an NVVM body emitter; other targets keep
-                                    // their own per-op fail-closed emit gates.
                                     | MirCollectionOp::TensorSsmConv1d
-                                    // EXEC02-PC1: `TensorSsmScan` and
-                                    // `TensorGroupedMatMul` follow the same
-                                    // recipe admission (`nvvm/ssm_scan.rs` /
-                                    // `nvvm/grouped_matmul.rs` body emitters);
-                                    // other targets keep their own per-op
-                                    // fail-closed emit gates. Ops with no NVVM
-                                    // body (e.g. a malformed attention shape)
-                                    // stay fail-closed in their NVVM emitter.
                                     | MirCollectionOp::TensorSsmScan
                                     | MirCollectionOp::TensorGroupedMatMul
-                                    // EXEC02-PC1 split: batched attention now has
-                                    // a real NVVM body (`nvvm/batched_attention.rs`)
-                                    // and follows the same target-local admission.
                                     | MirCollectionOp::TensorBatchedAttention
                                     | MirCollectionOp::TensorTranspose
                                     | MirCollectionOp::TensorSumAxis
@@ -1219,35 +1192,23 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                     | MirCollectionOp::TensorExpand
                                     | MirCollectionOp::TensorRelu
                                     | MirCollectionOp::TensorGelu
-                                    // The math functions the Metal elementwise
-                                    // lane lowers per element (`t.sqrt()` /
-                                    // `t.exp()`); the other `MirMathFunction`
-                                    // members keep the named reject below.
                                     | MirCollectionOp::TensorMath(
                                         MirMathFunction::Sqrt | MirMathFunction::Exp,
                                     ),
                             )
                             | MirIntrinsic::FilumReduce(_)
                             | MirIntrinsic::Scan(_)
-                            // gpu-reset rule 15 K4 / need item 4: the
-                            // pointwise tensor lifts (add/sub/mul/neg) are
-                            // device-safe elementwise expressions — targets that
-                            // lower the `Collection` pointwise set lower these
-                            // through the same tensor-expr model. Every other
-                            // `MirLiftOp` keeps the wildcard rejection below, and
-                            // a target that has no lift lowering still fails
-                            // closed in its own emit gate.
+                            // Pointwise lifts share the tensor-expression path. Operators outside
+                            // this closed set keep the runtime-call refusal instead of being
+                            // approximated.
                             | MirIntrinsic::TensorLift(
                                 MirLiftOp::Add
                                 | MirLiftOp::Sub
                                 | MirLiftOp::Mul
                                 | MirLiftOp::Neg
-                                // The float division lifts lower through the
-                                // same tensor-expr model (the TensorDiv arm's
-                                // semantics); the comparison and Mod lifts
-                                // keep the wildcard rejection below.
                                 | MirLiftOp::Div
-                                | MirLiftOp::TrueDiv,
+                                | MirLiftOp::TrueDiv
+                                | MirLiftOp::Select,
                             ),
                         ..
                     },
@@ -1255,12 +1216,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             } => {
                 crate::visit::walk_stmt(self, stmt);
             }
-            // A lane-form kernel's plain numeric scalar conversion (no
-            // implicit-store site, no recovery) is a per-lane cast the lane
-            // emitters lower (`lane conversion`); the operand layouts are
-            // still walked and checked. Every other conversion stays a named
-            // reject below, and a lane emitter that has no cast for the
-            // pair fails closed in its own emit gate.
+            // Scalar casts and d64 store conversions require structured lane control flow; the
+            // target still checks the conversion pair and fault behavior.
             MirStatementKind::RuntimeCall { call, .. }
                 if (self.in_lane_form_function || self.in_single_lane_function)
                     && (self.is_plain_scalar_conversion(call)
@@ -1268,18 +1225,13 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             {
                 crate::visit::walk_stmt(self, stmt);
             }
-            // A lane-form kernel's scalar `⤓` / `⤒` (and the clamps a shift
-            // view resolves to) is a per-lane `min` / `max` the lane emitters
-            // lower; the operand layouts are still walked and checked.
             MirStatementKind::RuntimeCall { call, .. }
                 if (self.in_lane_form_function || self.in_single_lane_function)
                     && self.is_scalar_extremum(call) =>
             {
                 crate::visit::walk_stmt(self, stmt);
             }
-            // EXEC02-PC1: the wildcard runtime-call reject names the
-            // offending collection op — the first CUDA dense run died
-            // unnamed; a diagnostic must not be vaguer than the fact.
+            // Keep rejected collection names visible so the caller can identify the unsupported op.
             MirStatementKind::RuntimeCall { call, .. } => {
                 reject_runtime_call(self, call);
             }
@@ -1292,6 +1244,10 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Admit edge kinds only when a whole-function recognizer or structurizer supplies a lowering.
+    /// Constant-text errors are fault sites rather than host text values. Unsupported edges record
+    /// a policy gap and still walk operands, while unsupported call/error conventions record ABI
+    /// gaps.
     fn visit_terminator(&mut self, terminator: &MirTerminator) {
         if !self.in_device_function {
             return;
@@ -1300,12 +1256,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnThread => {
                 crate::visit::walk_terminator(self, terminator);
             }
-            // Structurizable lane-form and single-lane kernels express
-            // Goto/Branch edges, including supported loops, in their region tree.
-            //
-            // A structurizable kernel has no reachable `Unreachable`
-            // terminator (the structurizer refuses one), so any it carries
-            // sits on a dead block the region tree never visits.
+            // The region tree represents reachable lane edges. The structurizer refuses a reachable
+            // Unreachable terminator, so any remaining one in these forms is in a dead block.
             MirTerminatorKind::Goto(_)
             | MirTerminatorKind::Branch { .. }
             | MirTerminatorKind::Unreachable
@@ -1375,13 +1327,12 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Check computed value types except recognized output tuples, literal-get aliases, and tensor
+    /// unaries with a recipe path. Still check narrow arithmetic and walk all child operands.
     fn visit_value(&mut self, value: &MirValue) {
         if self.in_device_function {
-            // S5A-U4: a tuple-typed value is admitted only when its operand
-            // base is one of the decomposition's output-set tuple aggregation
-            // slots (the explicit result aggregation the ABI flattens). A
-            // tuple-typed value whose base is an unrelated aggregate — or a
-            // tuple computed by an expression — stays fail-closed.
+            // Only operand copies from known output-set carriers bypass the tuple value check;
+            // returning tuples elsewhere must not grant every computation the same exception.
             let is_result_aggregation = match &value.kind {
                 MirValueKind::Operand(MirOperand::Place(place)) => {
                     self.is_result_aggregation_slot(&place.base)
@@ -1401,16 +1352,9 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                 }
                 _ => false,
             };
-            // S6-P2: an admitted TENSOR unary assign (`MirUnOp::Exp` /
-            // `Sqrt` — the softmax exp and the LayerNorm sqrt lanes, plus
-            // the pre-existing Tanh/Relu/Gelu) skips the value-type check
-            // the same way the elementwise tensor ops do: the P1 seam
-            // (`is_admitted_tensor_unary`, device_program_plans.rs) is
-            // exactly the set the elementwise emitters dispatch per-element,
-            // and the unary's tensor operand layouts are still walked and
-            // checked below. A unary on a non-tensor value, or an op outside
-            // the admitted set, stays fail-closed with the value-type
-            // diagnostics.
+            // The shared unary set is constrained to tensor results. Scalar unaries still need
+            // their ordinary type admission; this exception is not a general math-function
+            // capability flag.
             let admitted_tensor_unary = is_admitted_tensor_unary_value(self.types, value);
             if !is_result_aggregation && !is_literal_get_alias && !admitted_tensor_unary {
                 self.check_device_type(value.ty);
@@ -1420,6 +1364,7 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Check projection shape and then visit index operands; no storage or type facts are mutated.
     fn visit_place(&mut self, place: &MirPlace) {
         if self.in_device_function {
             self.check_place(place);
@@ -1427,13 +1372,11 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
+    /// Bypass the container type of tuple constructs, which can represent flattened output sets.
+    /// Slot and assigned-value checks separately restrict tuple carriers to recognized output sets.
+    /// Other aggregates keep their own type check as well as the field operand walk.
     fn visit_aggregate(&mut self, aggregate: &MirAggregate) {
         if self.in_device_function {
-            // S3-A1: a Tuple aggregate is the multi-output result contract —
-            // its element types (checked through the field walk) are the
-            // DISTINCT device output resources; the tuple container itself is
-            // not a device value. Other aggregates (record/map/… containers)
-            // stay reject-as-aggregate.
             if !matches!(aggregate.kind, MirAggregateKind::Tuple) {
                 self.check_device_type(aggregate.ty);
             }
@@ -1442,65 +1385,45 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
     }
 }
 
+/// Bypass artifact value traversal only through the relevant per-function exception. Destination
+/// places are always checked, even when an artifact or constant payload is not a runtime device
+/// value. Other assignments receive the complete standard statement walk.
 fn classify_assign_statement(
     classifier: &mut DeviceSafeClassifier<'_>,
     stmt: &MirStatement,
     place: &MirPlace,
     value: &MirValue,
 ) {
-    // S5-W-A1: a dead fold-artifact store — a shape-list/vacua
-    // value written into a dead fold-artifact slot (the fold's
-    // temp→local forward, `Local(l) ← Temp(t)`, whose local
-    // nothing reads). The emitters skip the dead store (S5-U2c),
-    // so the gate walks only the destination place, not the
-    // artifact value (whose Array/Tensor type would otherwise
-    // record the aggregate diagnostic).
+    // Fold artifacts include the temp-to-local copies left after shape folding. Avoid classifying
+    // an unread artifact as a runtime aggregate, while retaining the destination projection check.
     if is_fold_artifact_type(classifier.types, value.ty)
         && classifier.dead_fold_artifact_slots.contains(&place.base)
     {
         classifier.visit_place(place);
     } else if place.projections.is_empty() && classifier.is_throw_slot(&place.base) {
-        // U9-6: the constant text of a throw site; the device never
-        // materializes it, the fault site names it.
+        // Constant text is named by the fault site instead of materialized as a host value.
         classifier.visit_place(place);
     } else if classifier.is_dead_non_kernel_scalar_const_copy(place, value) {
-        // a0184031: a DEAD const-copy whose value is a scalar the
-        // kernel surface cannot express (the LayerNorm lowering's
-        // i64 axis const — the recipe call carries the axis
-        // directly, so the const local is never read) fails the
-        // layout gate before any use. The Metal emitter skips
-        // exactly this statement (26424928f Gap 1) and the NVVM
-        // emitter emits it as a harmless native-i64 slot store,
-        // so the gate walks only the destination place, not the
-        // non-kernel-scalar value. The skip is format/legality-
-        // only: the CTO council constraints (5f1b1348) are all
-        // proven structurally (see `is_dead_non_kernel_scalar_
-        // const_copy`) — a LIVE or merely-difficult i64 stays
-        // fail-closed with the layout diagnostics.
+        // The stricter predicate excludes projected writes and nonconstant computation. Skipping
+        // only this value check cannot authorize an arbitrary dead scalar producer.
         classifier.visit_place(place);
     } else {
         crate::visit::walk_stmt(classifier, stmt);
     }
 }
 
+/// Classify construction while separating literal indices, dead arrays/tensors, and runtime values.
+/// A proven index carrier needs only a destination walk. Dead fold constructs skip aggregate and
+/// field traversal; lane structs, vectors, matrices, and tuples use the normal aggregate walk.
+/// Other live constructs record a policy gap before their children are examined.
 fn classify_construct_statement(
     classifier: &mut DeviceSafeClassifier<'_>,
     stmt: &MirStatement,
     aggregate: &MirAggregate,
     destination: &MirPlace,
 ) {
-    // S3-A1: a Tuple construct is the multi-output result
-    // aggregation — the ABI lowers it to DISTINCT output
-    // resources; the container is not a device value.
-    //
-    // S5-W-A1: a DEAD fold-artifact Array/Tensor construct —
-    // the static-shape fold's shape-list (`Array`) / vacua
-    // (`Tensor`) artifacts, written to a destination nothing
-    // reads — is skipped by both emitters (S5-U2c) and must
-    // pass the gate; a LIVE Array/Tensor construct is a true
-    // unplannable kernel aggregate and stays fail-closed with
-    // the aggregate diagnostics (the statement and its
-    // aggregate type are both skipped from classification).
+    // Compile-time coordinate carriers are already proven by the literal-access plan and need not
+    // be representable as device arrays. Do not apply that exception without a complete plan.
     let literal_index = classifier
         .literal_indexed_access
         .as_ref()
@@ -1516,9 +1439,7 @@ fn classify_construct_statement(
             aggregate.kind,
             MirAggregateKind::Array | MirAggregateKind::Tensor
         );
-    // C4-6b follow-up: a lane-form genus local construct is the scalarized
-    // per-field initialization the lane emitters emit; the aggregate's type
-    // is still classified through `visit_aggregate` -> `check_device_type`.
+    // Lane-local structs are field-wise values; visit_aggregate still checks their declared fields.
     let lane_form_struct =
         matches!(aggregate.kind, MirAggregateKind::Struct(_)) && classifier.in_lane_form_function;
     if !dead_fold_artifact
@@ -1530,17 +1451,19 @@ fn classify_construct_statement(
     {
         classifier.record_policy(SHAPE_KERNEL_AGGREGATE_CONSTRUCT);
     }
+    // The entire unread array/tensor construct is an artifact, but its destination remains subject
+    // to place checks. Live aggregates never take this branch.
     if dead_fold_artifact {
-        // The destination place is still walked (a write to a
-        // plain slot); the aggregate — and its non-scalar type —
-        // is not classified, matching the emitters' whole-
-        // construct skip.
         classifier.visit_place(destination);
     } else {
         crate::visit::walk_stmt(classifier, stmt);
     }
 }
 
+/// Walk the runtime receiver, optional destination, and set value, omitting the proven index
+/// carrier. Only called for TensorGet/TensorSet when the shared plan exists; prior validation
+/// establishes operand arity, and the plan accounts for compile-time coordinates and get-result
+/// carriers.
 fn classify_literal_indexed_access(
     classifier: &mut DeviceSafeClassifier<'_>,
     destination: &Option<MirPlace>,
@@ -1557,6 +1480,7 @@ fn classify_literal_indexed_access(
     }
 }
 
+/// Record one generic or operation-named policy gap without descending into the rejected call.
 fn reject_runtime_call(classifier: &mut DeviceSafeClassifier<'_>, call: &MirRuntimeCall) {
     let op_name = runtime_call_op_name(&call.intrinsic);
     let shape = if op_name.is_empty() {
@@ -1567,6 +1491,10 @@ fn reject_runtime_call(classifier: &mut DeviceSafeClassifier<'_>, call: &MirRunt
     classifier.record_policy(shape);
 }
 
+/// Rebuild CFG and parameter-layout allowances for a selected function before walking it. Helper
+/// discovery alone is insufficient: reduction/scan helpers must also structurize. Parameter maps
+/// depend on that decision, and narrow-slot sets must be ready before arithmetic is visited.
+/// Async/generator posture and unrecognized multi-block shapes record policy gaps independently.
 fn classify_structured_allowances(
     classifier: &mut DeviceSafeClassifier<'_>,
     function: &MirFunction,
@@ -1647,6 +1575,10 @@ fn classify_structured_allowances(
     }
 }
 
+/// Classify return/error channels and compute per-function non-runtime carrier exceptions. Every
+/// throw must be recognized before text slots can be exempted. Tuple returns check each output type
+/// separately because the ABI flattens the result container; struct returns are not scalarized. Run
+/// this before declaration/body traversal so producer and slot exceptions use the same facts.
 fn classify_device_function_slots(
     classifier: &mut DeviceSafeClassifier<'_>,
     function: &MirFunction,
@@ -1660,20 +1592,12 @@ fn classify_device_function_slots(
     if function.error_ty.is_some() && classifier.throw_slots.is_none() {
         classifier.record_abi(SHAPE_FAILABLE_DEVICE_FN);
     }
-    // S3-A1: a result-tuple return is the multi-output kernel contract —
-    // the tuple elements are DISTINCT device output resources (the ABI
-    // lowers them via `multi_output_return_kernel`). Classify each
-    // element instead of the aggregate tuple, which would otherwise
-    // record a "device aggregate value type" gap on a valid contract.
     match classifier.types.get(function.return_ty.semantic_id()) {
         Type::Tuple(elements) if !elements.is_empty() => {
             for element in elements {
                 classifier.check_device_type(MirType::semantic(*element));
             }
         }
-        // A genus RETURN is never a scalarizable local: the lane emitters
-        // scalarize locals, not returns, so it keeps the aggregate refusal
-        // even in lane form.
         Type::Struct(_) => classifier.record_policy(format!(
             "device aggregate value type {:?}",
             classifier.types.get(function.return_ty.semantic_id())
@@ -1685,26 +1609,13 @@ fn classify_device_function_slots(
     {
         classifier.check_device_type(error_ty);
     }
-    // S5-W-A1: the dead fold-artifact slots (shape-list / vacua
-    // `Array`/`Tensor` slots nothing reads) are precomputed so the
-    // local, temp, and construct checks admit them exactly as the
-    // emitters' S5-U2c skip does.
+    // Declaration exceptions must be available before walk_function reaches locals and temps. The
+    // statement classifiers then constrain which producers may bypass value traversal.
     classifier.dead_fold_artifact_slots = dead_fold_artifact_slots(function, classifier.types);
-    // a0184031: the dead non-kernel-scalar const-copy slots (i64
-    // axis-const locals/temps nothing reads) are precomputed so the
-    // local/temp declarations and the const-copy statement checks
-    // admit them exactly as the emitters' dead-skip does (Metal
-    // 26424928f Gap 1; NVVM emits the harmless native-i64 store).
     classifier.dead_const_copy_slots =
         dead_non_kernel_scalar_const_slots(function, classifier.layouts);
     classifier.literal_indexed_access =
         LiteralIndexedAccessPlan::for_function(function, classifier.types);
-    // S5A-U4: the output-set tuple aggregation slots of this function
-    // (its own result-tuple return aggregation plus a decomposed
-    // multi-output source's kept result-tuple local) — the ONLY
-    // tuple-typed slots the gate admits. Computed per function from
-    // the decomposition's explicit fact; no source-wide `DefId`
-    // allowance.
     classifier.result_aggregation_slots =
         crate::kernel_decomposition::multi_output_result_aggregation_slots(
             function,
@@ -1712,12 +1623,14 @@ fn classify_device_function_slots(
         );
 }
 
-/// Packed vector widths a device view admits: the widths whose size equals
-/// their alignment (2 and 4). Width 3 stays fail-closed (operator ruling #3).
+/// Packed view elements admit widths two and four, whose packed size matches their alignment. Width
+/// three remains excluded here even though register vectors can admit it.
 fn is_device_view_vector(width: u8) -> bool {
     matches!(width, 2 | 4)
 }
 
+/// Scalar element set for explicit register vectors, distinct from standalone scalar admission.
+/// Narrow integer lanes may be represented here without granting standalone narrow arithmetic.
 fn is_device_vector_element(element: MirScalarLayout) -> bool {
     matches!(
         element,
@@ -1732,14 +1645,8 @@ fn is_device_vector_element(element: MirScalarLayout) -> bool {
     )
 }
 
-/// Whether a value is an admitted TENSOR unary assign (S6-P2): a
-/// `MirValueKind::Unary` whose op is in the P1-admitted unary set
-/// (`is_admitted_tensor_unary`, `device_program_plans.rs` — `Exp`/`Sqrt` are
-/// the S6-P1 transformer additions, the softmax exp and the `LayerNorm` sqrt
-/// lanes) applied to a TENSOR-typed result. The tensor restriction mirrors
-/// the elementwise emitters' tensor-expr surface: a scalar (or otherwise
-/// non-tensor) unary is not admitted by this seam and keeps its value-type
-/// diagnostics.
+/// Whether a unary has a tensor result and an operation admitted by `device_program_plans`. This
+/// ties the type-check exception to the shared tensor-expression set, not scalar unary support.
 fn is_admitted_tensor_unary_value(types: &TypeTable, value: &MirValue) -> bool {
     let MirValueKind::Unary { op, .. } = &value.kind else {
         return false;
@@ -1748,7 +1655,7 @@ fn is_admitted_tensor_unary_value(types: &TypeTable, value: &MirValue) -> bool {
         && matches!(types.get(value.ty.semantic_id()), Type::Tensor(_, _))
 }
 
-/// WGSL `matCxR` is f32/f16 only; Stage1 admits f32 register matrices.
+/// Only `f32` register-matrix elements pass the shared gate, regardless of broader target types.
 fn is_device_matrix_element(element: MirScalarLayout) -> bool {
     matches!(element, MirScalarLayout::F32)
 }

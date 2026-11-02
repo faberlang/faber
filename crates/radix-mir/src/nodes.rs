@@ -49,6 +49,10 @@ pub struct MirSyntheticFunctionIdentity {
 pub enum MirFunctionOrigin {
     Source,
     SyntheticKernelClosure,
+    /// A separately proven scalar helper variant; never a launch entry.
+    InferredKernelHelper,
+    /// A compiled ordinary-function variant selected only under permission.
+    InferredKernelEntry,
 }
 
 /// Visibility fact for a lowered device function.
@@ -212,6 +216,7 @@ impl MirType {
     }
 
     #[must_use]
+    #[inline]
     pub fn semantic_id(self) -> TypeId {
         self.semantic
     }
@@ -1079,6 +1084,14 @@ pub enum MirDeviceBlockOp {
     Deliver { sync: bool },
 }
 
+/// Execution-local permission for selecting proved device variants of host calls.
+/// Zero arguments and unit result; independent of handled/failable blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MirEligibilityScopeOp {
+    Enter,
+    Exit,
+}
+
 /// Compiler-runtime operations that are not ordinary user calls.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirIntrinsic {
@@ -1184,6 +1197,9 @@ pub enum MirIntrinsic {
     /// the width is a literal. No executor or backend ever sees it: a
     /// `VectorOp` that survives to validation is rejected by name.
     VectorOp(MirVectorOp),
+    /// Active-execution permission. Appended to preserve the intrinsic tags
+    /// carried by existing canonical device bodies.
+    EligibilityScope(MirEligibilityScopeOp),
 }
 
 /// The scalar operator a lane-wise [`MirVectorOp`] applies per lane.
@@ -1695,12 +1711,27 @@ pub enum MirSermoOp {
         frame: DefId,
     },
     DrainCursor,
+    /// Release one lexical storage slot without explicitly closing the
+    /// conversation. The runtime drops its handle reference; aliases that
+    /// escaped the scope keep the conversation alive. This is emitted by
+    /// lexical-scope cleanup for resource-bearing locals.
+    ReleaseStorage,
+    /// Recover an authenticated native resource id from a retained channel.
+    ResourceId,
+    /// Whether the previous resource-id lookup failed.
+    ResourceIdFailed,
+    /// Take the previous resource-id lookup failure message.
+    ResourceIdError,
 }
 
 impl MirSermoOp {
     #[must_use]
     pub fn spelling(&self) -> &'static str {
         match self {
+            Self::ReleaseStorage => "release_storage",
+            Self::ResourceId => "resource_id",
+            Self::ResourceIdFailed => "resource_id_failed",
+            Self::ResourceIdError => "resource_id_error",
             Self::ViewMeus => "view_meus",
             Self::ViewTuus => "view_tuus",
             Self::Send => "send",

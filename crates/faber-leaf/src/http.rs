@@ -1,7 +1,21 @@
-//! Blocking HTTP/1.1 client and server. Serves `http:*` routes.
+//! Blocking HTTP/1.1 effects, plus a byte-preserving one-shot download API.
 //!
-//! rustls is TLS (A2 / Q4). httparse is the request/response parser.
-//! No async runtime. Handles live here; Norma carries only ids.
+//! Route callers supply positional `Arg` values and receive owned `Reply` values or `LeafError`.
+//! Integer handles index process-global agents, listeners, readers, writers, and sent requests;
+//! accepted server requests instead use string ids in a separate table. No HIR/MIR or compiler
+//! side tables enter this layer. The runtime adapters own frame delivery and scheduling; this
+//! module owns sockets, HTTP framing with httparse, and TLS streams/configuration with rustls.
+//!
+//! Callers must serialize operations on a handle and reset only between executions. Stream I/O
+//! happens after removing or cloning a resource out of its mutex-protected table; in-flight work
+//! is not cancelled by clearing that table. Client calls open fresh connections and ask the peer
+//! to close them. Socket timeouts cover reads/writes, not DNS resolution, TCP connect, or accept.
+//!
+//! Failures return structured errors rather than diagnostics; effects are not rolled back.
+//! Parsing has header/chunk bounds and body-length checks, but streaming reads are not a total
+//! download quota. Calls can block, bind ports, contact remote hosts, read PEM files, and install
+//! a process-wide TLS provider. HTTP status failures remain successful responses. See
+//! `crate::serve` for routing and `crate::websocket` for ownership transfer of upgrade requests.
 
 #[cfg(test)]
 #[path = "http_test.rs"]
@@ -18,26 +32,37 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Default buffered-body ceiling, also used for declared lengths when opening a reader (1 MiB).
 const DEFAULT_MAX_BODY: usize = 1_048_576;
+/// Default socket read/write timeout; not a connection or whole-operation deadline.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
-/// Longest chunk-size line either direction accepts; a longer one is hostile.
+/// Buffering bound used for incoming chunk-size lines, not a chunk-payload limit.
 const MAX_CHUNK_LINE: usize = 64;
 
+// Allocation counters survive reset; ids are process-local, not persistent resource identities.
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
 static NEXT_CONN: AtomicI64 = AtomicI64::new(1);
+// None means the table has not been allocated yet, not that the transport is unavailable.
 static HANDLES: Mutex<Option<HashMap<i64, Handle>>> = Mutex::new(None);
 static REQUESTS: Mutex<Option<HashMap<String, RequestSlot>>> = Mutex::new(None);
 
+/// Resources sharing the integer-id namespace; variant checks prevent using the wrong kind.
+/// Active streams are temporarily removed during I/O, so another call can observe them as closed.
 enum Handle {
+    /// Reusable timeout/CA-path settings, not a connection pool. None adds no custom roots.
     Agent {
         timeout: Duration,
         ca_path: Option<String>,
     },
+    /// Bound socket and per-request body ceiling; None means plaintext, not deferred TLS setup.
     Listener {
         listener: TcpListener,
         max_body: usize,
         tls: Option<Arc<ServerConfig>>,
     },
+    /// Incremental response body. `leftover` is buffered wire data; `remaining` counts undelivered
+    /// Content-Length bytes, or is None for no usable length. Chunked framing uses its own end
+    /// marker. A `done` reader stays registered until explicitly stopped or reset.
     Reader {
         stream: IoStream,
         leftover: Vec<u8>,
@@ -45,22 +70,32 @@ enum Handle {
         chunked: bool,
         done: bool,
     },
+    /// Accepted server stream after emitting a chunked response head.
     Writer {
+        /// Stream whose response head has already announced chunked transfer encoding.
         stream: IoStream,
     },
+    /// Client request already sent; no response head has been consumed yet.
     ClientPending {
+        /// Stream retained between `request_send` and the consuming `request_head` call.
         stream: IoStream,
     },
 }
 
+/// Accepted request awaiting exactly one response or upgrade; headers accompany the upgrade.
 struct RequestSlot {
     stream: IoStream,
     headers: Vec<(String, String)>,
 }
 
+/// Owned transport shared with WebSocket framing; Read/Write delegate to TCP or rustls.
+/// TLS handshakes progress during I/O, so constructing a wrapper alone proves no handshake.
 pub(crate) enum IoStream {
+    /// Plain TCP; Drop additionally attempts a bidirectional shutdown.
     Plain(TcpStream),
+    /// Client-side TLS connection that verifies the server using the configured trust roots.
     TlsClient(rustls::StreamOwned<ClientConnection, TcpStream>),
+    /// Server TLS connection without client-certificate authentication.
     TlsServer(rustls::StreamOwned<ServerConnection, TcpStream>),
 }
 
@@ -92,6 +127,8 @@ impl Write for IoStream {
     }
 }
 
+/// Lazily initialize and exclusively borrow the handle table, recovering poisoned state.
+/// The callback must not re-enter this table or perform blocking socket I/O while holding it.
 fn with_handles<T>(f: impl FnOnce(&mut HashMap<i64, Handle>) -> T) -> T {
     let mut guard = match HANDLES.lock() {
         Ok(guard) => guard,
@@ -100,6 +137,8 @@ fn with_handles<T>(f: impl FnOnce(&mut HashMap<i64, Handle>) -> T) -> T {
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+/// Borrow the separate accepted-request table with the same poison-recovery policy as handles.
+/// The callback must not re-enter this table or perform blocking socket I/O while holding it.
 fn with_requests<T>(f: impl FnOnce(&mut HashMap<String, RequestSlot>) -> T) -> T {
     let mut guard = match REQUESTS.lock() {
         Ok(guard) => guard,
@@ -108,6 +147,8 @@ fn with_requests<T>(f: impl FnOnce(&mut HashMap<String, RequestSlot>) -> T) -> T
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+/// Allocate a process-local integer id; relaxed ordering is enough because the mutex publishes
+/// the resource itself. This counter is not restarted by reset.
 fn insert_handle(handle: Handle) -> i64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     with_handles(|map| {
@@ -116,13 +157,21 @@ fn insert_handle(handle: Handle) -> i64 {
     id
 }
 
-/// Drop listeners, agents, and pending HTTP state.
+/// Drop all registered HTTP resources and unclaimed accepted requests.
+///
+/// This closes owned sockets without sending application-level responses, and discards agent
+/// settings. Allocation counters and the installed TLS provider are unchanged. Calls using
+/// removed/cloned resources can still finish or register new state, so callers must quiesce HTTP
+/// work before resetting at an execution boundary. Streams already transferred to WebSocket
+/// belong to that leaf and are not reset here.
 pub fn reset_handles() {
     with_handles(HashMap::clear);
     with_requests(HashMap::clear);
 }
 
-/// Take a pending request so the WebSocket leaf can upgrade it.
+/// Consume an accepted request for WebSocket upgrade, transferring its stream and header rows.
+/// A missing/already-consumed id returns `Closed` on `websocket:accept`; no HTTP response is sent.
+/// The upgrade implementation owns handshake validation after this one-way transfer.
 pub(crate) fn take_upgrade(
     request_id: &str,
 ) -> Result<(IoStream, Vec<(String, String)>), LeafError> {
@@ -156,13 +205,67 @@ pub(crate) const ROUTES: &[&str] = &[
     "http:port",
 ];
 
-/// Whether `route` belongs to this leaf. Pure name lookup; opens no handle.
+/// Test exact registered route membership without opening sockets or validating arguments.
+///
+/// An unregistered `http:` name returns `false`; the Rust-only [`fetch`] API is not a route.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
-/// Answer an `http:*` route. `None` means the route is not this leaf.
+/// Execute one registered `http:*` operation synchronously, with process-global resource state.
+///
+/// `None` means an unknown route and has no effects. `Some(Ok(reply))` owns the result;
+/// `Some(Err(error))` means a recognized route failed, not that another leaf should retry it.
+/// Positional forms below omit the `http:` prefix. Extra arguments are generally ignored.
+///
+/// # Client calls
+///
+/// - `agent(timeout_ms?, ca_path?)` returns an integer settings handle. Missing, mistyped, or
+///   nonpositive timeouts use 60 seconds; the optional PEM path is read only for HTTPS requests.
+/// - `get`/`delete` take `[agent?, url, headers?]`; `post`/`put`/`patch` accept
+///   `[agent?, url, headers?, body?]` or `[agent?, url, body]`. A leading integer is an agent id;
+///   unknown or wrong-kind agent ids silently select default settings.
+/// - `request`/`request_open`/`request_send` take `[agent?, method, url, headers?, body?]`.
+///   Ordinary requests return a map with integer `status`, header rows, and lossy UTF-8 `body`.
+///   They do not follow redirects. `request_open` returns `reader`, `status`, and `headers` after
+///   the response head; `request_send` instead returns a pending integer id before reading it.
+/// - `request_head(pending_id)` consumes that pending id and returns the same reader map.
+///   `read(reader, max?)` returns binary `bytes` and boolean `done`; absent/nonpositive limits
+///   default to 65,536 bytes. Chunked reads consume whole chunks and refuse an individual chunk
+///   above that limit, rather than splitting it; combining whole chunks can exceed the requested
+///   result size. Finished readers remain readable with `done`.
+///
+/// # Server calls and ownership
+///
+/// - `listen(port, host?, max_body?)` accepts host strings and body limits in either trailing
+///   slot; defaults are `0.0.0.0` and 1 MiB. `listen_tls(port, cert, key, host?, max_body?)` uses
+///   PEM file paths in fixed slots. Ports must fit `0..=65535`; zero asks the OS to choose one.
+/// - `port(listener)` returns the bound port. `accept(listener)` blocks for one parsed request,
+///   returning string `id`, integer `connection`, `method`, `path`, header rows, and lossy UTF-8
+///   `body`. Retain the string id for a response or WebSocket upgrade; it is not a listener id.
+/// - `respond(id, status, headers?, body?)` consumes that request. `respond_open(id, status,
+///   headers?)` consumes it and returns an integer chunked writer. `respond_chunk(writer, body)`
+///   writes a whole chunk; an empty body emits the terminator. `respond_finish(writer)` consumes
+///   the writer, emits the terminator, flushes, and closes the response. Failed response setup also
+///   consumes the accepted request. Status values outside `u16` fall back to 200.
+/// - `stop(integer_id)` drops any integer handle, succeeding even if absent. It does not remove
+///   pending string-id requests; response, upgrade, or [`reset_handles`] consumes those.
+///
+/// Headers accept a string-pair map or a list of maps with string `name`/`value` fields; incomplete
+/// list rows are skipped. `Nil`, string lists, or an absent headers slot mean no headers. Bodies
+/// accept text or bytes; other/missing values become empty bytes. Header replies are lists of
+/// `name`/`value` maps in parsed order. Callers must supply trusted methods and header text: this
+/// layer does not escape them or reconcile user framing headers with generated ones.
+///
+/// # Errors
+///
+/// `Some(Err(error))` reports missing/mistyped required arguments, unsupported URL schemes,
+/// invalid ports/framing, body-limit checks, TLS setup failures, or host I/O failures. Missing or
+/// consumed resource ids return `Closed`; wrong resource kinds usually return `InvalidArgument`.
+/// Helper failures may name a canonical route such as `http:request` rather than the alias used.
+/// Network effects are not rolled back; a failed reader operation can consume its handle.
+/// Non-2xx status codes are ordinary successful response data, not leaf errors.
 #[must_use]
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
@@ -191,6 +294,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     Some(result)
 }
 
+/// Require a signed integer slot; handle identity and port bounds are checked by each operation.
 fn expect_int(
     route: &'static str,
     args: &[Arg],
@@ -210,6 +314,7 @@ fn expect_int(
     }
 }
 
+/// Borrow a required positional string without coercion, distinguishing missing and wrong types.
 fn expect_str<'a>(
     route: &'static str,
     args: &'a [Arg],
@@ -229,6 +334,9 @@ fn expect_str<'a>(
     }
 }
 
+/// Normalize supported header carriers, preserving row order and duplicates.
+/// Nil/string lists represent no headers; malformed rows in a recursive list are ignored.
+/// Unsupported top-level types fail on the canonical `http:request` route, even for server calls.
 fn headers_from_arg(arg: &Arg) -> Result<Vec<(String, String)>, LeafError> {
     match arg {
         Arg::Nil | Arg::Strs(_) => Ok(Vec::new()),
@@ -268,6 +376,7 @@ fn optional_headers(args: &[Arg], index: usize) -> Result<Vec<(String, String)>,
     }
 }
 
+/// Copy text as UTF-8 or raw bytes; all other argument kinds deliberately mean an empty body.
 fn body_from_arg(arg: &Arg) -> Vec<u8> {
     match arg {
         Arg::Str(text) => text.as_bytes().to_vec(),
@@ -276,6 +385,7 @@ fn body_from_arg(arg: &Arg) -> Vec<u8> {
     }
 }
 
+/// Preserve header order and duplicates as nested `name`/`value` reply maps.
 fn headers_reply(headers: &[(String, String)]) -> Reply {
     Reply::List(
         headers
@@ -290,6 +400,7 @@ fn headers_reply(headers: &[(String, String)]) -> Reply {
     )
 }
 
+/// Store timeout and optional CA-file settings without opening a connection or reading the file.
 fn agent(args: &[Arg]) -> Reply {
     let timeout = match args.first() {
         Some(Arg::Int(ms)) if *ms > 0 => {
@@ -304,6 +415,7 @@ fn agent(args: &[Arg]) -> Reply {
     Reply::Int(insert_handle(Handle::Agent { timeout, ca_path }))
 }
 
+/// Resolve an agent's settings, treating missing and wrong-kind ids as default settings.
 fn lookup_agent(id: i64) -> (Duration, Option<String>) {
     with_handles(|map| match map.get(&id) {
         Some(Handle::Agent { timeout, ca_path }) => (*timeout, ca_path.clone()),
@@ -311,6 +423,8 @@ fn lookup_agent(id: i64) -> (Duration, Option<String>) {
     })
 }
 
+/// Owned normalized request input; None uses default client settings, and empty headers/body
+/// mean no caller additions/payload. Methods, targets, and header text are not sanitized here.
 struct ClientOpener {
     agent: Option<i64>,
     method: String,
@@ -319,11 +433,13 @@ struct ClientOpener {
     body: Vec<u8>,
 }
 
+/// Execute a fixed-method convenience call as one buffered response, without redirect handling.
 fn client_call(method: &str, args: &[Arg], has_body: bool) -> Result<Reply, LeafError> {
     let opener = parse_client_args(method, args, has_body)?;
     exchange(&opener, false)
 }
 
+/// Parse method/URL/header/body slots, shifted by one when a leading agent id is present.
 fn opener_from_args(args: &[Arg]) -> Result<ClientOpener, LeafError> {
     let (offset, agent) = match args.first() {
         Some(Arg::Int(id)) => (1, Some(*id)),
@@ -342,10 +458,13 @@ fn opener_from_args(args: &[Arg]) -> Result<ClientOpener, LeafError> {
     })
 }
 
+/// Share request normalization between the buffered and response-head-only generic calls.
 fn generic(args: &[Arg], open: bool) -> Result<Reply, LeafError> {
     exchange(&opener_from_args(args)?, open)
 }
 
+/// Normalize convenience-call arguments; body methods allow either a header container followed
+/// by a body or a body directly after the URL. Nil is a body in this positional shorthand.
 fn parse_client_args(
     method: &str,
     args: &[Arg],
@@ -357,8 +476,8 @@ fn parse_client_args(
     };
     let url = expect_str("http:request", args, offset, "url")?.to_owned();
     if has_body {
-        // Body calls are `[url, headers?, body?]`; a non-header second slot is
-        // the body itself, so the positional body shifts one slot later.
+        // Header containers disambiguate `[url, headers, body]` from `[url, body]`.
+        // A non-header second slot is already the body; no later slot is consulted.
         let (headers, body) = match args.get(offset + 1) {
             Some(arg @ (Arg::List(_) | Arg::Map(_) | Arg::Strs(_))) => (
                 headers_from_arg(arg)?,
@@ -385,6 +504,7 @@ fn parse_client_args(
     })
 }
 
+/// Minimal URL pieces for socket addressing and the HTTP request line, not a general URL model.
 struct UrlParts {
     https: bool,
     host: String,
@@ -392,8 +512,9 @@ struct UrlParts {
     target: String,
 }
 
-/// Split an `http` or `https` URL into its parts; the host keeps IPv6 brackets
-/// and the port defaults from the scheme.
+/// Split a lowercase `http`/`https` URL, keeping IPv6 brackets and defaulting the scheme's port.
+/// Missing paths become `/`; query-only targets are retained verbatim. Explicit ports must fit
+/// `u16`, but authority syntax, userinfo, fragments, and percent escapes are not validated here.
 fn split_url(url: &str) -> Result<UrlParts, LeafError> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| {
         LeafError::invalid_argument("http:request", format!("invalid URL `{url}`"))
@@ -436,6 +557,10 @@ fn split_url(url: &str) -> Result<UrlParts, LeafError> {
     })
 }
 
+/// Open a fresh TCP/TLS stream and flush an HTTP/1.1 request with `Connection: close`.
+/// Add Content-Length only for a nonempty body, then append caller headers verbatim; callers
+/// must avoid conflicting framing/Host headers. Timeouts are installed only after TCP connect.
+/// TLS uses bundled roots plus optional agent PEM roots and performs no client authentication.
 fn send_request(opener: &ClientOpener) -> Result<IoStream, LeafError> {
     let (timeout, ca_path) = opener.agent.map_or((DEFAULT_TIMEOUT, None), lookup_agent);
     let url = split_url(&opener.url)?;
@@ -483,6 +608,8 @@ fn send_request(opener: &ClientOpener) -> Result<IoStream, LeafError> {
     Ok(stream)
 }
 
+/// Transfer the stream and over-read body bytes into a reader handle and expose the parsed head.
+/// Content-Length starts as the full length because no body bytes have been delivered yet.
 fn reader_reply(parsed: ParsedMessage, stream: IoStream) -> Reply {
     let remaining = parsed.content_length;
     let id = insert_handle(Handle::Reader {
@@ -499,6 +626,8 @@ fn reader_reply(parsed: ParsedMessage, stream: IoStream) -> Reply {
     ])
 }
 
+/// Send once, then either drain the response as lossy text or register an incremental reader.
+/// Both modes check a declared Content-Length against the default body ceiling when parsing.
 fn exchange(opener: &ClientOpener, open: bool) -> Result<Reply, LeafError> {
     let mut stream = send_request(opener)?;
     let parsed = read_http_message(&mut stream, DEFAULT_MAX_BODY, true, !open)?;
@@ -515,30 +644,49 @@ fn exchange(opener: &ClientOpener, open: bool) -> Result<Reply, LeafError> {
     ]))
 }
 
-/// One completed one-shot response from [`fetch`].
+/// Owned final response from [`fetch`], including non-2xx statuses without treating them as errors.
+///
+/// The fetch operation registers no handle. Body framing has been removed, but no text decoding
+/// or content-encoding decompression is performed; headers can still describe those wire encodings.
 #[derive(Debug)]
 pub struct Fetched {
-    /// HTTP status code.
+    /// Parsed final HTTP status code; redirect responses followed by `fetch` are not returned.
     pub status: u16,
-    /// Response header rows in arrival order.
+    /// Header names and lossy UTF-8 values in parsed arrival order, preserving duplicates.
+    /// An empty vector means the final response had no headers.
     pub headers: Vec<(String, String)>,
-    /// Raw body bytes, binary-safe: this is exactly what the server sent.
+    /// Binary payload after transfer framing is removed, without UTF-8 conversion or decompression.
+    /// Empty bodies are valid; HTTP chunk-size lines are not part of this vector.
     pub body: Vec<u8>,
 }
 
-/// Longest redirect chain [`fetch`] follows before refusing.
+/// Maximum redirect hops [`fetch`] follows; the initial GET is additional to these five hops.
+/// A redirect received on the last permitted request exhausts the chain and returns an error.
 pub const MAX_REDIRECTS: usize = 5;
 
-/// One-shot `GET` returning the raw body bytes, following up to
-/// [`MAX_REDIRECTS`] redirects. Unlike the `http:*` route surface this is
-/// binary-safe: `body` holds the exact bytes the server sent, so archives
-/// and other opaque payloads survive. An `Authorization` header is dropped
-/// when a redirect hop leaves the original host.
+/// Perform a blocking GET and return an owned binary response, following limited redirects.
+///
+/// `url` must use lowercase `http://` or `https://`. Headers are appended verbatim to each request;
+/// callers must supply trusted, nonconflicting header text. Each hop opens a fresh connection,
+/// uses the default 60-second read/write timeout and bundled TLS roots, and drains its response.
+/// No agent, custom CA path, connection pool, or registered reader is used.
+///
+/// Statuses 301, 302, 303, 307, and 308 follow the first case-insensitive `Location` header, up to
+/// [`MAX_REDIRECTS`] hops. Absolute URLs and leading-slash paths are supported, not ordinary
+/// relative paths. Leading `//` is treated as a path, not a new authority. Authorization headers
+/// are removed once a destination's literal `host[:port]` differs from the initial authority;
+/// comparisons are case-sensitive, ignore the scheme, and removal is not reversed on later hops.
+/// Other headers are retained. Other statuses, including HTTP errors, return a [`Fetched`] value.
+///
+/// `max_body` is passed to the parser for every hop independently, not as a total download quota.
+/// It checks declared lengths and growing buffered bodies; it is not a preallocation size.
+/// Payloads remain bytes after transfer framing, so archives need no lossy text round trip.
 ///
 /// # Errors
-/// [`LeafError`] on connect, TLS, parse, or body-limit failure; when a
-/// redirect carries no usable `Location`; or when the chain exceeds
-/// [`MAX_REDIRECTS`].
+///
+/// Returns [`LeafError`] on URL/port rejection, connect, TLS, parse, checked body-limit, or I/O
+/// failure; an unusable/missing redirect `Location`; or exhaustion of [`MAX_REDIRECTS`]. Helpers
+/// can identify `http:request` rather than `http:fetch`. Earlier network requests are not undone.
 pub fn fetch(
     url: &str,
     headers: &[(String, String)],
@@ -589,7 +737,9 @@ pub fn fetch(
     ))
 }
 
-/// The `host[:port]` authority of an `http`/`https` URL.
+/// Extract a nonempty literal authority before `/` or `?`; None means missing separator/authority.
+/// This helper does not validate the scheme or normalize case/default ports; `split_url` owns
+/// scheme/port rejection when a request is sent.
 #[must_use]
 fn authority_of(url: &str) -> Option<String> {
     let (_scheme, rest) = url.split_once("://")?;
@@ -601,9 +751,9 @@ fn authority_of(url: &str) -> Option<String> {
     }
 }
 
-/// Join a `Location` value against the URL that produced it. Absolute URLs
-/// and absolute paths are supported; a relative reference is refused (the
-/// redirect sources this client targets do not emit them).
+/// Resolve an absolute URL or leading-slash path; reject ordinary relative references with None.
+/// This is deliberately not full URL resolution: it performs no dot-segment normalization and
+/// treats a network-path reference (`//host/path`) as a path on the current authority.
 #[must_use]
 fn resolve_location(current: &str, location: &str) -> Option<String> {
     if location.contains("://") {
@@ -615,7 +765,8 @@ fn resolve_location(current: &str, location: &str) -> Option<String> {
     Some(format!("{scheme}://{authority}/{path}"))
 }
 
-/// Write the request and pend the stream without reading the response head.
+/// Send and register a pending client stream without waiting for its response head.
+/// A successful reply is an integer handle for exactly one later `http:request_head` call.
 fn request_send(args: &[Arg]) -> Result<Reply, LeafError> {
     let opener = opener_from_args(args)?;
     let stream = send_request(&opener)?;
@@ -623,7 +774,8 @@ fn request_send(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(id))
 }
 
-/// Read the response head for a request pended by `http:request_send`.
+/// Consume a pending client stream and register a reader after parsing its response head.
+/// Wrong-kind handles are restored; parse/I/O failure after taking a pending stream closes it.
 fn request_head(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:request_head";
     let id = expect_int(ROUTE, args, 0, "request")?;
@@ -642,6 +794,9 @@ fn request_head(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(reader_reply(parsed, stream))
 }
 
+/// Temporarily take a reader, deliver buffered/streamed bytes, and restore it even when done.
+/// Errors after taking it drop the stream instead of restoring the id. Nonpositive/missing read
+/// limits use 64 KiB; this is a call/chunk limit, not a cumulative response-body limit.
 fn read_chunk(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:read";
     let id = expect_int(ROUTE, args, 0, "reader")?;
@@ -704,6 +859,8 @@ fn read_chunk(args: &[Arg]) -> Result<Reply, LeafError> {
     ]))
 }
 
+/// Deliver up to `max` buffered bytes and saturating-subtract them from a known remaining length.
+/// The caller supplies the delivery bound; this helper does not clamp to Content-Length.
 fn take_leftover(
     leftover: &mut Vec<u8>,
     remaining: Option<&mut u64>,
@@ -721,6 +878,10 @@ fn take_leftover(
     }
 }
 
+/// Fill one read result until its bound is reached or transport/framing signals completion.
+/// EOF/reset count as completion even with a nonzero remaining length. Whole chunked reads use
+/// `max` per chunk, so concatenating chunks can overshoot the result bound. Nonchunked reads
+/// decrement a declared remaining length as bytes are delivered.
 fn fill_reader(
     stream: &mut IoStream,
     leftover: &mut Vec<u8>,
@@ -780,6 +941,8 @@ fn is_conn_reset(err: &std::io::Error) -> bool {
     )
 }
 
+/// Recognize chunk-reader peer closure by rendered error text rather than structured kind.
+/// This intentionally shares the streaming policy that a closed peer ends the reader.
 fn is_peer_closed(err: &LeafError) -> bool {
     let text = err.to_string();
     text.contains("UnexpectedEof")
@@ -788,6 +951,8 @@ fn is_peer_closed(err: &LeafError) -> bool {
         || text.contains("peer closed")
 }
 
+/// Prefer a buffered byte so header/body over-read data is never lost before reading the socket.
+/// EOF and recognized connection-close errors return None; other I/O failures remain errors.
 fn read_byte(stream: &mut IoStream, pending: &mut Vec<u8>) -> Result<Option<u8>, LeafError> {
     if !pending.is_empty() {
         return Ok(Some(pending.remove(0)));
@@ -801,6 +966,8 @@ fn read_byte(stream: &mut IoStream, pending: &mut Vec<u8>) -> Result<Option<u8>,
     }
 }
 
+/// Consume exactly `want` buffered/socket bytes, rejecting EOF before the requested count.
+/// Growth follows received data rather than trusting a peer-supplied allocation size.
 fn read_exact_pending(
     stream: &mut IoStream,
     pending: &mut Vec<u8>,
@@ -827,6 +994,9 @@ fn read_exact_pending(
     Ok(out)
 }
 
+/// Decode one entire chunk bounded by `max`, ignoring extensions after the size's semicolon.
+/// None means EOF before a size line; an empty vector means a zero chunk. Payloads are not split
+/// across calls. Consume two trailing bytes without validating CRLF; trailers are not parsed.
 fn read_next_chunk(
     stream: &mut IoStream,
     pending: &mut Vec<u8>,
@@ -877,6 +1047,9 @@ fn read_next_chunk(
     Ok(Some(data))
 }
 
+/// Bind a blocking plaintext/TLS listener and store its per-request body bound.
+/// TLS configuration reads certificate/key files after binding; any failure drops that listener.
+/// A zero port selects an ephemeral port, and negative/unrepresentable body limits use defaults.
 fn listen(args: &[Arg], tls: bool) -> Result<Reply, LeafError> {
     let route = if tls {
         "http:listen_tls"
@@ -927,6 +1100,9 @@ fn listen(args: &[Arg], tls: bool) -> Result<Reply, LeafError> {
     })))
 }
 
+/// Clone a listener out of the table, accept/read one request, then register its stream separately.
+/// The integer connection number is also rendered as the string request id consumed by response
+/// or upgrade. Request bodies are returned as lossy text; no keep-alive request loop is installed.
 fn accept(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:accept";
     let id = expect_int(ROUTE, args, 0, "handle")?;
@@ -980,6 +1156,7 @@ fn accept(args: &[Arg]) -> Result<Reply, LeafError> {
     ]))
 }
 
+/// Remove a request slot permanently; response and upgrade paths compete for this ownership.
 fn take_request(id: &str, route: &'static str) -> Result<RequestSlot, LeafError> {
     with_requests(|map| match map.remove(id) {
         Some(slot) => Ok(slot),
@@ -987,6 +1164,7 @@ fn take_request(id: &str, route: &'static str) -> Result<RequestSlot, LeafError>
     })
 }
 
+/// Consume a server request and write a single length-framed response; failure still closes it.
 fn respond(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:respond";
     let id = expect_str(ROUTE, args, 0, "id")?;
@@ -998,6 +1176,7 @@ fn respond(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Unit)
 }
 
+/// Consume a request, emit a chunked response head, and register a writer only on success.
 fn respond_open(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:respond_open";
     let id = expect_str(ROUTE, args, 0, "id")?;
@@ -1009,6 +1188,8 @@ fn respond_open(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(insert_handle(Handle::Writer { stream })))
 }
 
+/// Write one chunk, restoring the writer even after I/O failure so the caller can stop it.
+/// An empty or unsupported body becomes a zero chunk and therefore terminates HTTP framing.
 fn respond_chunk(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:respond_chunk";
     let id = expect_int(ROUTE, args, 0, "writer")?;
@@ -1019,6 +1200,7 @@ fn respond_chunk(args: &[Arg]) -> Result<Reply, LeafError> {
     result.map(|()| Reply::Unit)
 }
 
+/// Consume a writer, emit the zero chunk, and close it whether writing/flushing succeeds or fails.
 fn respond_finish(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:respond_finish";
     let id = expect_int(ROUTE, args, 0, "writer")?;
@@ -1031,6 +1213,7 @@ fn respond_finish(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Unit)
 }
 
+/// Temporarily remove only a writer; preserve unrelated kinds under the same id on type error.
 fn take_writer(id: i64, route: &'static str) -> Result<IoStream, LeafError> {
     with_handles(|map| match map.remove(&id) {
         Some(Handle::Writer { stream }) => Ok(stream),
@@ -1042,12 +1225,14 @@ fn take_writer(id: i64, route: &'static str) -> Result<IoStream, LeafError> {
     })
 }
 
+/// Restore a temporarily taken writer after an operation that leaves ownership with the caller.
 fn put_writer(id: i64, stream: IoStream) {
     with_handles(|map| {
         map.insert(id, Handle::Writer { stream });
     });
 }
 
+/// Emit and flush one hexadecimal-size chunk; empty data writes the protocol terminator.
 fn write_chunk(stream: &mut IoStream, data: &[u8]) -> Result<(), LeafError> {
     let header = format!("{:x}\r\n", data.len());
     stream
@@ -1058,6 +1243,9 @@ fn write_chunk(stream: &mut IoStream, data: &[u8]) -> Result<(), LeafError> {
         .map_err(|err| LeafError::from_io("http:respond_chunk", "", &err))
 }
 
+/// Emit a response head plus an optional nonchunked body; None leaves the body unwritten.
+/// Generated framing precedes unvalidated caller headers, so duplicate/conflicting fields remain
+/// possible. Unrepresentable status integers select 200; unknown `u16` codes have an empty reason.
 fn write_response(
     stream: &mut IoStream,
     status: i64,
@@ -1091,6 +1279,7 @@ fn write_response(
         .map_err(|err| LeafError::from_io("http:respond", "", &err))
 }
 
+/// Idempotently remove any integer handle; accepted string-id request slots are a separate table.
 fn stop(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:stop";
     let id = expect_int(ROUTE, args, 0, "handle")?;
@@ -1100,6 +1289,7 @@ fn stop(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Unit)
 }
 
+/// Query only listener handles for their actual bound port, including an OS-selected port.
 fn port(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:port";
     let id = expect_int(ROUTE, args, 0, "handle")?;
@@ -1113,6 +1303,9 @@ fn port(args: &[Arg]) -> Result<Reply, LeafError> {
     })
 }
 
+/// Parsed head plus either drained payload or raw over-read bytes, depending on `drain_body`.
+/// Response-only fields are status (zero for requests); method/target are empty for responses.
+/// None for Content-Length means no successfully parsed length, not necessarily no body.
 struct ParsedMessage {
     status: u16,
     method: String,
@@ -1123,6 +1316,11 @@ struct ParsedMessage {
     chunked: bool,
 }
 
+/// Parse one request/response head, optionally draining its body according to framing.
+/// Header parsing has 64 slots and a 64 KiB incomplete-head guard. The first parseable length is
+/// checked even for head-only reads; chunked framing takes precedence for draining. Without
+/// framing, requests keep only bytes already read, while responses read through connection EOF.
+/// A head-only result retains wire bytes for a reader and makes no total streaming-size promise.
 fn read_http_message(
     stream: &mut IoStream,
     max_body: usize,
@@ -1219,6 +1417,7 @@ fn read_http_message(
     })
 }
 
+/// Copy parser-borrowed header rows, retaining duplicates/order and replacing invalid UTF-8 values.
 fn collect_headers(headers: &[httparse::Header<'_>]) -> Vec<(String, String)> {
     headers
         .iter()
@@ -1231,12 +1430,16 @@ fn collect_headers(headers: &[httparse::Header<'_>]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Return the position just after the first complete CRLF head terminator, or None if incomplete.
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4)
         .position(|window| window == b"\r\n\r\n")
         .map(|index| index + 4)
 }
 
+/// With a declared length, retain exactly that many bytes and error on a short socket read.
+/// Without one, append through EOF and check the ceiling after each new socket read. Initial
+/// over-read bytes are already buffered; this function does not separately check their size.
 fn read_length_body(
     stream: &mut IoStream,
     leftover: Vec<u8>,
@@ -1277,6 +1480,10 @@ fn read_length_body(
     Ok(body)
 }
 
+/// Drain chunked payloads under a cumulative decoded-byte bound, ignoring size extensions.
+/// Size lines are bounded before further buffering; payload EOF is an error. EOF while waiting
+/// for a new size line currently returns the accumulated body. Zero chunks end parsing without
+/// consuming trailers, and two bytes after nonzero payloads are skipped without CRLF validation.
 fn read_chunked_body(
     stream: &mut IoStream,
     leftover: Vec<u8>,
@@ -1348,6 +1555,8 @@ fn read_chunked_body(
     Ok(body)
 }
 
+/// Install socket read/write timeouts after connect/accept; DNS and those operations are unbounded
+/// by this duration. Failure leaves socket ownership with the caller for cleanup.
 fn configure_stream(
     stream: &TcpStream,
     addr: &str,
@@ -1362,12 +1571,17 @@ fn configure_stream(
         .map_err(|err| LeafError::from_io(route, addr, &err))
 }
 
+/// Attempt process-wide provider installation, keeping an already-installed provider unchanged.
 fn install_ring() {
     // WHY: installing the process-wide crypto provider is idempotent; an error
     // only means another caller installed one first.
     drop(rustls::crypto::ring::default_provider().install_default());
 }
 
+/// Build a server-verifying TLS client stream with bundled roots plus optional PEM certificates.
+/// Custom roots extend rather than replace bundled trust. File I/O, PEM/root validation, and
+/// server-name validation can return errors. Strip URL IPv6 brackets for rustls server names;
+/// the actual handshake occurs during I/O.
 fn wrap_tls_client(
     stream: TcpStream,
     host: &str,
@@ -1404,6 +1618,8 @@ fn wrap_tls_client(
     Ok(IoStream::TlsClient(rustls::StreamOwned::new(conn, stream)))
 }
 
+/// Read a PEM chain and first supported private key, rejecting an absent key or invalid TLS config.
+/// The server does not request client certificates; handshake failures can occur later on I/O.
 fn server_config(cert_path: &str, key_path: &str) -> Result<Arc<ServerConfig>, LeafError> {
     const ROUTE: &str = "http:listen_tls";
     install_ring();
@@ -1424,6 +1640,7 @@ fn server_config(cert_path: &str, key_path: &str) -> Result<Arc<ServerConfig>, L
         .map_err(|err| LeafError::unavailable(ROUTE, format!("tls server config: {err}")))
 }
 
+/// Supply the small set of reason phrases used here; unknown codes keep a valid empty phrase.
 fn reason(status: u16) -> &'static str {
     match status {
         101 => "Switching Protocols",
@@ -1448,5 +1665,5 @@ impl Drop for IoStream {
     }
 }
 
-/// Shared stream type for the WebSocket upgrade path.
+/// Transport alias for the WebSocket leaf; ownership moves rather than duplicating TLS state.
 pub(crate) use IoStream as HttpStream;

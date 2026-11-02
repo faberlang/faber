@@ -1,7 +1,15 @@
-//! Compiler-owned contract marker and the experimental field-free EVM profile.
+//! Validate the compiler-owned contract marker and the experimental field-free EVM profile.
 //!
-//! The marker retains normal HIR annotations. Profile restrictions are explicit
-//! refusals, so admitting the marker does not promise object or storage support.
+//! `annotation_contract` calls `validate_syntax` on parsed syntax independently of user annotation
+//! schemas. After typechecking, the semantic coordinator calls `validate_hir` with HIR, its type
+//! arena, and its interner; that call also runs when typechecking has reported errors. Both
+//! validators accumulate structured `AnnotationInvalid` diagnostics without mutating their inputs.
+//!
+//! Successful syntax validation establishes marker placement and payload shape, not executable
+//! support. HIR validation limits the selected class's signatures and rejects its construction;
+//! it neither validates method bodies for EVM lowering nor promises storage or object support.
+//! The module driver's contract gate owns target compatibility and later metadata adaptation.
+//! This module performs no I/O, launches no tools, and retains ordinary HIR annotations.
 
 use crate::{Primitive, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
 use radix_hir::visit::{HirVisitor, walk_expr};
@@ -12,7 +20,14 @@ use radix_syntax::{
     StmtKind,
 };
 
-/// Whether an annotation names the locale-invariant compiler contract family.
+/// Test whether a braced or statement annotation has the exact family spelling `contract`.
+///
+/// `interner` must own the syntax's symbols. This is recognition only: placement, payload, and
+/// target validity are deliberately left to [`validate_syntax`]. Other annotation forms return
+/// `false`.
+///
+/// # Panics
+/// Panics if a family symbol is out of bounds in `interner`.
 #[must_use]
 pub fn is_contract_annotation(annotation: &Annotation, interner: &Interner) -> bool {
     match &annotation.kind {
@@ -22,13 +37,26 @@ pub fn is_contract_annotation(annotation: &Annotation, interner: &Interner) -> b
     }
 }
 
+/// Keep profile refusals in the annotation diagnostic category with machine-readable reasons.
 fn error(span: Span, issue: &str, reason: &str) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span)
         .with_arg("issue", issue)
         .with_arg("reason", reason)
 }
 
-/// Validate the compiler-owned marker independently of user annotation schemas.
+/// Check marker placement and EVM payload on the top-level statements of a parsed program.
+///
+/// Requires the program's own interner. A class marker must be braced with exactly one `target`
+/// field containing the string literal `evm`. Each marked class annotation counts toward the
+/// single-contract limit, even if its payload is invalid. Function annotations and class member
+/// annotations are also checked so they cannot select a contract environment.
+///
+/// Returns all discovered `AnnotationInvalid` diagnostics with `issue` and `reason` arguments;
+/// an empty vector means no violation was found, including when no marker exists. The scan does
+/// not recursively validate nested statement bodies and does not change the syntax tree.
+///
+/// # Panics
+/// Panics if a symbol inspected by this scan is out of bounds in `interner`.
 #[must_use]
 pub fn validate_syntax(program: &Program, interner: &Interner) -> Vec<SemanticError> {
     let mut errors = Vec::new();
@@ -104,7 +132,15 @@ pub fn validate_syntax(program: &Program, interner: &Interner) -> Vec<SemanticEr
     errors
 }
 
-/// Exact selected class identity, retained through the ordinary HIR pipeline.
+/// Borrow the first HIR item carrying the compiler-owned `contract` annotation family.
+///
+/// Only annotations whose `contract_id` is `None` match: user-schema annotations do not select
+/// this environment. `None` means no item matched. This lookup checks neither the payload nor
+/// item kind nor uniqueness; callers needing a class must establish prior syntax validation.
+/// The returned item's `def_id` is its identity in this HIR module.
+///
+/// # Panics
+/// Panics if an inspected annotation-family symbol is out of bounds in `interner`.
 #[must_use]
 pub fn selected<'a>(hir: &'a HirModule, interner: &Interner) -> Option<&'a HirItem> {
     hir.items.iter().find(|item| {
@@ -114,7 +150,24 @@ pub fn selected<'a>(hir: &'a HirModule, interner: &Interner) -> Option<&'a HirIt
     })
 }
 
-/// Refuse unsupported profile shapes after signature types have been resolved.
+/// Collect field-free profile refusals using resolved class and method signature types.
+///
+/// HIR, `types`, and `interner` must come from the same analysis, with acyclic type-alias chains.
+/// No selected item, or a selected item that is not a struct, returns an empty vector; this is
+/// not a replacement for syntax validation. Only the first item selected by [`selected`] is
+/// examined as the contract class.
+///
+/// Rejects fields, class generics, conformance, duplicate method names, generic/async/generator
+/// methods, error channels, missing bodies, and unsupported parameter or return shapes. Every
+/// parameter must be owned, required, default-free, and scalar; returns must be scalar or
+/// `vacuum`. At least one method must carry a `publica` family annotation. Construction checks
+/// then walk the entire module, including code outside the selected class.
+///
+/// Returns `AnnotationInvalid` diagnostics with issue `evm_contract_unsupported` and named reasons.
+/// Empty results prove only these profile checks, not ABI compatibility or method-body lowering.
+///
+/// # Panics
+/// Panics if an inspected type ID or symbol is out of bounds in its companion arena.
 #[must_use]
 pub fn validate_hir(hir: &HirModule, types: &TypeTable, interner: &Interner) -> Vec<SemanticError> {
     let Some(item) = selected(hir, interner) else {
@@ -186,6 +239,7 @@ pub fn validate_hir(hir: &HirModule, types: &TypeTable, interner: &Interner) -> 
     errors
 }
 
+/// Detect explicit construction of the selected class by definition identity, not spelling.
 struct Constructions<'a> {
     class: radix_hir::DefId,
     types: &'a TypeTable,
@@ -193,6 +247,7 @@ struct Constructions<'a> {
 }
 
 impl HirVisitor for Constructions<'_> {
+    // Descend after a refusal too, so nested constructions retain their own source diagnostics.
     fn visit_expr(&mut self, expr: &HirExpression) {
         let constructs = match &expr.kind {
             HirExpressionKind::Struct(class, _) => *class == self.class,
@@ -213,6 +268,11 @@ impl HirVisitor for Constructions<'_> {
     }
 }
 
+/// Recognize booleans and integer scalar families, recursively peeling aliases.
+///
+/// Width-specific integers, modular words, and saturating words are limited to signed/unsigned
+/// 8-, 16-, 32-, and 64-bit widths. There is no inference fallback: unresolved and other types
+/// return `false`. Alias chains must be finite and acyclic; this predicate does not detect cycles.
 fn scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Primitive(Primitive::Numerus | Primitive::Bivalens) => true,

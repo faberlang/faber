@@ -1,17 +1,26 @@
 //! The per-lane scalar rule of a lifted register operator.
 //!
 //! A `vector` or `matrix` operator against a scalar or a same-shape peer is
-//! the scalar operator applied to each lane (gpu-reset rule 15.1). This module
-//! is the single home of that rule: [`LaneOp::apply`] emits one lane's
-//! statements through a [`LaneSink`], so the vector expander (deferred until
-//! the width is a literal) and the matrix lowerer (literal shape at lowering)
-//! build identical lanes.
+//! the scalar operator applied to each lane. This module is the single home
+//! of that rule: [`LaneOp::apply`] emits one lane's statements through a
+//! [`LaneSink`], so the vector expander of this crate (`vector_expand`, which
+//! runs once the width is a literal) and the matrix register lift of
+//! `radix-mir-lower` (literal shape already known at lowering) build
+//! identical lanes for the same operator.
+//!
+//! Boundary: [`LaneOp::apply`] only emits statements through the sink and
+//! reads the caller's type table to classify operand lanes; it never inspects
+//! the function under construction, allocates program state, or reports
+//! diagnostics. Both sinks and the table are supplied by the caller, and no
+//! path here can panic on the values it is handed.
 //!
 //! INVARIANTS
 //! ==========
 //! - A lane is computed exact: the operator never clamps, wraps, or traps
-//!   per operation. A width limit applies once, at the store of the lane into
-//!   the result element (`checked`, the integer store node of ruling 19(g)).
+//!   per operation. A width limit applies once, at the store of the lane
+//!   into the result element: when `checked` is set, [`stored_lane`] emits
+//!   the same checked `Convert` store node an integer slot store uses, so an
+//!   exact lane outside the element's range traps there and only there.
 //! - `÷` converts integer lanes to the result float first and traps an
 //!   integer zero divisor through a discarded `1 / divisor`, exactly as the
 //!   scalar `÷` lowers; float lanes divide as `/` does.
@@ -26,6 +35,12 @@ use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_types::{Primitive, Type, TypeTable};
 
 /// Where one lane's statements go.
+///
+/// The two implementations are the vector expander (`vector_expand::Lanes`)
+/// and the matrix register lift (`radix-mir-lower`'s `MatrixLanes`). The
+/// contract: every method appends the lane's statements to the sink's own
+/// output and returns a *fresh* operand naming the result; nothing is
+/// evaluated at compile time, and no method traps.
 pub trait LaneSink {
     /// `lhs op rhs` as a fresh temp of type `ty`.
     fn lane_binary(
@@ -63,10 +78,23 @@ pub trait LaneSink {
 /// is stored under `element` with the integer trap, the operand lane types
 /// (left, right) and the result element type.
 pub struct LaneOp<'t> {
+    /// The operator applied to each lane. `TrueDiv` and the extrema are
+    /// lowered specially here; every other operator is its plain
+    /// [`MirBinOp`] (`MirLaneOp::bin_op`).
     pub op: MirLaneOp,
+    /// Whether [`stored_lane`] stores the computed lane under `element` with
+    /// the integer store trap; `false` keeps the exact computed lane.
     pub checked: bool,
+    /// Declared types of the left and right operand lanes. They drive the
+    /// `÷` integer classification and the extrema's widening conversions,
+    /// and may differ from `element` (an `i8` lane widened into an `i32`
+    /// element).
     pub lane_tys: (MirType, MirType),
+    /// The result element type every lane is computed and stored under; also
+    /// the type of the temps the sink mints for this lane.
     pub element: MirType,
+    /// Semantic type table used to classify operand lane types, borrowed for
+    /// the lifetime of the operator.
     pub types: &'t TypeTable,
 }
 
@@ -91,7 +119,10 @@ pub fn stored_lane<S: LaneSink>(
     sink.lane_convert(value, element, element, Some(store))
 }
 
-/// Whether a lane type is an integer (a `wrapping`/`saturating` word counts).
+/// Whether a lane type classifies as an integer for the `÷` rule:
+/// `numerus` in any form (bare, any sized width — which includes the `inf`
+/// bignum and the `d64` decimal cell — a `modulus` word, a saturating word,
+/// or a ranged integer). Float lanes never classify as integers.
 fn is_integer_lane(types: &TypeTable, ty: MirType) -> bool {
     matches!(
         types.get(types.peel_access_marker(ty.semantic_id()).1),
@@ -115,6 +146,11 @@ impl LaneOp<'_> {
         stored_lane(sink, value, self.element, self.checked)
     }
 
+    /// `÷` on one lane. Float lanes (either side) divide as plain `/`.
+    /// Integer lanes are converted to the result element first, and the
+    /// divisor must be proven non-zero before that divide: evaluating the
+    /// discarded `1 / divisor` traps an integer zero divisor, which is the
+    /// trap the scalar `÷` produces for the same operands.
     fn true_div<S: LaneSink>(&self, sink: &mut S, lhs: MirOperand, rhs: MirOperand) -> MirOperand {
         let (lhs_ty, rhs_ty) = self.lane_tys;
         if !(is_integer_lane(self.types, lhs_ty) && is_integer_lane(self.types, rhs_ty)) {
@@ -131,6 +167,12 @@ impl LaneOp<'_> {
         sink.lane_binary(MirBinOp::Div, dividend, divisor, self.element)
     }
 
+    /// `⤒`/`⤓` on one lane: widen both lanes to the element type (a lane
+    /// already of the element type is only read into a temp, not converted),
+    /// then take the larger or smaller value through the same
+    /// `maximus`/`minimus` collection call the scalar extrema use — the
+    /// element may be wider than either lane, so a plain `MirBinOp` on the
+    /// unwidened lanes could not produce it.
     fn extremum<S: LaneSink>(&self, sink: &mut S, lhs: MirOperand, rhs: MirOperand) -> MirOperand {
         let (lhs_ty, rhs_ty) = self.lane_tys;
         let element = self.element;

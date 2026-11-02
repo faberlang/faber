@@ -1,6 +1,6 @@
 [package]
 name = "faber"
-version = "1.18.0"
+version = "1.18.1"
 edition = "2024"
 description = "Faber project and package tool"
 license = "MIT OR Apache-2.0"
@@ -53,6 +53,10 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Embedded reader-locale packs: gzip via flate2 (already in the workspace lock
 # through zip's deflate backend). Build-time compressor + runtime decoder.
 flate2 = "1"
+# The TS product wrapper scans emitted declaration names with the lexer's own
+# identifier continuation class (XID), so a Hindi or Thai name carrying
+# combining marks is never truncated at the mark.
+unicode-ident = "1"
 
 # `faber update`: public release lookup, verified archive download, and the
 # versioned install layout. HTTP(S) rides the shared `faber-leaf` client
@@ -84,9 +88,10 @@ tempfile = "3"
 [features]
 default = ["full-targets", "hir-c"]
 prebuilt-llvm-runtime = []
+prebuilt-clif-runtime = []
 full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
-hir-c = ["radix/hir-c"]
+hir-c = ["radix/hir-c", "runner"]
 hir-fhir = ["radix/hir-fhir"]
 mir-fmir = ["radix/mir-fmir"]
 mir-clif = ["radix/mir-clif", "dep:faber-host-clif"]

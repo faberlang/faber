@@ -1,132 +1,178 @@
-//! Neutral compilation-target identity for Radix.
+//! Target identity and static admission policy shared across the compiler pipeline.
 //!
-//! Owns the [`Target`] enum, the variant universe ([`Target::ALL`]), its
-//! CLI spelling ([`fmt::Display`]), the availability-gate spelling table
-//! ([`Target::availability_spellings`]), the feature-gate mapping
-//! ([`Target::required_feature`] / [`Target::is_available`]), and the
-//! [`OutputMode`] switch. Target identity is a std-only contract shared by
-//! semantic policy, the driver, services, and tests; it must not depend on
-//! HIR, MIR, codegen, diagnostics, or any backend leaf.
+//! Owns [`Target`], canonical and availability spellings, Cargo feature markers, package-route
+//! selectors, and narrow capability predicates. [`Leaf`] owns native effect-family identity;
+//! [`OutputMode`] carries source-emission intent. This crate depends only on the standard library:
+//! no HIR/MIR nodes, type arenas, interners, diagnostics, or backend implementations enter here.
 //!
-//! Consumers forward their own `hir-*` / `mir-*` Cargo features here 1:1 so
-//! [`Target::is_available`] reflects the consumer's build, not this crate's.
+//! Callers supply target values or borrowed words/routes and receive identity data, static tables,
+//! or policy answers. Parsing never filters out unavailable or undiscoverable variants. Likewise,
+//! a positive capability predicate does not prove that analysis succeeded, that a backend is
+//! compiled in, or that a particular program can be emitted. Consumers must make those checks
+//! separately; no operation here reports diagnostics, accesses files, or launches tools.
+//!
+//! Consumers forward their backend Cargo features to this crate's same-named marker features.
+//! [`Target::is_available`] observes the features enabled for this crate in the dependency graph,
+//! including Cargo feature unification, not an independently detected backend registry. Additional
+//! product gates can still apply, such as `runner` for package MIR artifacts.
+//!
+//! Semantic qualification consumes these policies in `radix-semantic`; analyzed HIR dispatch and
+//! HIR-to-MIR routing live in `radix-module/src/codegen/mod.rs` and
+//! `radix-module/src/driver/mod.rs`. Command-specific check/build/run/package support is a separate
+//! table in `radix-module/src/services/targets.rs`; `faber` owns writing, linking, and execution.
 
 use std::fmt;
 
 mod leaf;
+/// Native effect-family vocabulary and route classification, defined in the `leaf` module.
 pub use leaf::Leaf;
 
-/// Compilation target selected after analysis and before backend dispatch.
+/// Compiler target identity used during analysis, qualification, and output routing.
 ///
-/// This enum is the public routing surface for drivers. Each variant commits to
-/// a concrete backend module and a matching `Output` payload in `radix-module`.
+/// All variants exist in every build, including targets whose Cargo features are absent. `Hir`
+/// and `Mir` prefixes identify representation families, not proof that a value has been analyzed
+/// or lowered. This is not a backend registry: interpreter, source-emission, serialization, and
+/// product-only routes share this vocabulary, and not every variant has a module `Output` payload.
+///
+/// Use [`Target::as_str`] and [`Target::from_spelling`] for canonical labels,
+/// [`Target::is_available`] for this crate's feature markers, and the module service capability
+/// table for command support. Native-import words and availability annotations have their own
+/// spelling contracts. Static capability answers remain the same when a feature is disabled;
+/// a caller must still enforce availability and the backend's program-specific subset checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
-    /// Core MIR interpreter target. This is the minimum executable compiler
-    /// route, not an external source-code emission backend.
+    /// Core MIR interpreter identity (`stepper`), ungated in this crate.
+    /// Execution goes through the runner; module codegen emission refuses this target.
     MirStepper,
 
-    /// Native Rust source, used for package builds and executable output.
+    /// Rust source from analyzed HIR (`rust`), also used by product package builds.
+    /// Selecting this identity does not compile the generated source into an executable.
     HirRust,
 
-    /// TypeScript source for JavaScript ecosystem targets.
+    /// TypeScript source from analyzed HIR (`ts`), with application and library emission paths.
     HirTypeScript,
 
-    /// Go source for experiments in a second systems/runtime target.
+    /// Go source from analyzed HIR (`go`).
     HirGo,
 
-    /// Swift source for the Apple ecosystem target.
+    /// Swift source from analyzed HIR (`swift`), with entry/visibility policy from [`OutputMode`].
     HirSwift,
 
-    /// Python source for the ordinary host Python target.
+    /// Python source from analyzed HIR (`python`).
     HirPython,
 
-    /// Haskell source emitted from checked HIR.
+    /// Haskell source from analyzed HIR (`haskell`).
     HirHaskell,
 
-    /// Novelty Free Pascal source emitted from checked HIR (scalar subset).
-    /// Default-off; fails closed outside the subset.
+    /// Free Pascal source from analyzed HIR (`pascal`).
+    /// The `hir-pascal` feature is outside the consumer `full-targets` sets.
     HirPascal,
-    /// Novelty `GnuCOBOL` 3.2 free-format source emitted from checked HIR.
-    /// Default-off; scalar programs only.
+    /// `GnuCOBOL` free-format source from analyzed HIR (`cobol`).
+    /// The `hir-cobol` feature is outside the consumer `full-targets` sets.
     HirCobol,
-    /// Novelty Fortran 2008 source emitted from checked HIR (scalar subset and
-    /// rank-1 fixed-shape tensors). Default-off; fails closed outside the subset.
+    /// Fortran 2008 source from analyzed HIR (`fortran`).
+    /// The `hir-fortran` feature is outside the consumer `full-targets` sets.
     HirFortran,
-    /// Novelty Odin source emitted from checked HIR (scalar-and-print
-    /// registration spike). Default-off; fails closed outside the subset.
+    /// Odin source from analyzed HIR (`odin`).
+    /// The `hir-odin` feature is outside the consumer `full-targets` sets.
     HirOdin,
-    /// Novelty C source emitted from checked HIR (integer-and-text spike
-    /// with exact arithmetic). Default-off; fails closed outside the subset.
+    /// C translation unit from analyzed HIR (`c`), with unsupported constructs rejected by name.
+    /// The `hir-c` feature is outside `full-targets`, but enabled by default in `faber`.
     HirC,
 
-    /// Faber source re-emitted from analyzed HIR: the surface behind
-    /// `faber format` and `faber convert`.
+    /// Faber source re-emitted from analyzed HIR and its presentation sidecar (`faber`).
+    /// Formatting and locale conversion use this path rather than executing the program.
     HirFaber,
 
-    /// Portable analyzed HIR artifact (postcard binary); serialized in emit
-    /// workflow, not codegen.
+    /// Portable analyzed-HIR artifact (`fhir`), encoded as postcard binary by the emit workflow.
+    /// Ordinary module codegen refuses it because serialization has a separate assembly boundary.
     HirFhir,
 
-    /// Supported-with-limitations `MIR`-backed WebAssembly text target.
-    /// Emits `.wat` text only; binary conversion is an external-tool step
-    /// (`wat2wasm` / `wasm-tools parse`).
+    /// WebAssembly text from lowered MIR (`wasm-text`), for a supported subset.
+    /// The artifact is WAT, not a Wasm binary; binary conversion needs a separate tool step.
     MirWasm,
 
-    /// Supported-with-limitations `MIR`-backed LLVM text staging target.
+    /// LLVM IR text from lowered MIR (`llvm-text`), for a supported subset.
+    /// Emission alone neither links nor executes the program.
     MirLlvm,
 
-    /// Native host executable product target (`faber build/run --target
-    /// llvm-host`). Distinct from `llvm-text`: Faber owns build/run
-    /// orchestration. Driver generation uses the same MIR-to-LLVM emitter.
+    /// Native host product route (`llvm-host`), sharing module LLVM text generation with
+    /// the `llvm-text` target. Product build/run orchestration supplies the executable.
     MirLlvmHost,
 
-    /// Public Cranelift native-object target (`faber build --target clif`).
-    /// Emits a relocatable object for the host triple; Faber owns the link
-    /// step against the `runtime/clif` archive.
+    /// Cranelift host-native output (`clif`), including object and JIT driver paths.
+    /// Object output is relocatable; the product links it against the `runtime/clif` archive.
     MirClif,
 
-    /// AMD GPU via the AMDGPU/HIP LLVM emitter family.
+    /// AMD GPU policy identity (`amd`), omitted from target discovery rows.
     ///
-    /// Internal variant on the `mir-llvm` emit surface — not a discoverable
-    /// `radix targets` row until the leaf proves a truthful baseline. The
-    /// immediate artifact is AMDGPU LLVM IR for the explicit `gfx942` row.
-    /// Without `mir-amd` the target is unavailable and the fail-closed
-    /// diagnostic names the missing feature.
+    /// The module driver refuses dispatch even with `mir-amd` enabled, reporting
+    /// `amdgpu_emit_lane_not_wired`; without it, the refusal is `target_unavailable`.
+    /// Thus [`Target::is_available`] can be true without a working module emission route.
     MirAmd,
 
-    /// Supported-with-limitations `MIR`-backed Metal Shading Language source target.
+    /// Metal Shading Language source from lowered MIR (`metal-text`), subject to kernel admission.
     MirMetal,
 
-    /// Supported-with-limitations `MIR`-backed WGSL compute-shader source target.
+    /// WGSL compute-shader source from lowered MIR (`wgsl-text`), subject to kernel admission.
     MirWgsl,
 
-    /// Supported-with-limitations `MIR`-backed Racket validation target.
+    /// Racket source from lowered MIR (`sexp`), used as a validation target for a supported subset.
     MirSexp,
 
-    /// Novelty `MIR`-backed classic line-numbered BASIC target (Commodore 64
-    /// BASIC V2 compatible subset). Default-off; scalar programs only.
+    /// Classic line-numbered BASIC listing from lowered MIR (`basic`).
+    /// The `mir-basic` feature is outside the consumer `full-targets` sets.
     MirBasic,
 
-    /// Experimental Shanghai EVM deployment bytecode; emit only, default-off.
+    /// Experimental Shanghai EVM deployment bytecode (`evm`), available through single-file emit.
+    /// The `mir-evm` feature is opt-in; product build/check workflows refuse this route.
     MirEvm,
 
-    /// `MIR` package artifact executed by the `scena` runtime.
+    /// Legacy source-backed package artifact (`scena`), ungated in this crate.
+    /// Its builder prepares package MIR, but stores source metadata and recompiles when run;
+    /// ordinary module codegen refuses this package-only route.
     MirScena,
 
-    /// Source-independent package `MIR` text image consumed by the runner.
+    /// Portable package MIR text image (`fmir-text`), ungated in this crate.
+    /// Package assembly writes a TOML envelope; loading reconstructs and validates runner state.
+    /// Ordinary module codegen refuses this package-only route.
     MirFmir,
 
-    /// Source-independent package `MIR` binary image consumed by the runner.
+    /// Portable package MIR binary image (`fmir`), ungated in this crate.
+    /// Shares preparation with [`Target::MirFmir`], but encodes a postcard envelope.
+    /// Ordinary module codegen refuses this package-only route.
     MirFmirBinary,
 }
 
-/// Output mode controlling access modifiers and entry-point emission.
+/// Package MIR preparation policy selected for runner-artifact checks.
+///
+/// [`Target::package_mir_artifact_route`] returns this selector so product checking uses the same
+/// preparation gates as the corresponding builder, rather than the generic artifact planner.
+/// The selector does not prepare MIR, write artifacts, or certify runner admission. Text and
+/// binary FMIR share preparation, so the route does not distinguish their output encodings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageMirArtifactRoute {
+    /// Prepare `scena` with immediate parsed CLI planning, using the supplied arguments.
+    /// The product check route supplies empty arguments, which can reject required operands.
+    Scena,
+    /// Prepare both `fmir-text` and `fmir` with deferred runtime CLI operand binding.
+    /// The historical variant name identifies preparation policy, not a text-only artifact.
+    FmirText,
+}
+
+/// Source-emission intent for entry points and exported declarations.
+///
+/// Module dispatch passes this to Swift and uses it to choose TypeScript's module path; other
+/// target paths may ignore it. It does not add an entry block to HIR, validate exports, or select
+/// whether the product writes a binary. Callers choose the mode explicitly; this type has no
+/// `Default` implementation, though module dispatch defaults to application emission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputMode {
-    /// Emit a runnable application with `@main` entry point (default).
+    /// Request application emission with the target's ordinary entry-point policy.
+    /// Swift may emit `@main` when an entry exists; TypeScript uses its application path.
     Application,
-    /// Emit a library module with `public` declarations and no `@main`.
+    /// Request library emission: Swift exports public declarations and suppresses `@main`,
+    /// while TypeScript uses its module entry path with named exports and a namespace aggregate.
     Library,
 }
 
@@ -137,7 +183,10 @@ impl fmt::Display for Target {
 }
 
 impl Target {
-    /// Canonical target spelling, shared by display and compiler services.
+    /// Return the canonical lowercase label shared by display and compiler services.
+    ///
+    /// Every variant has a nonempty static spelling, including unavailable and hidden targets.
+    /// This is a target label, not necessarily a filename extension or a CLI-selectable route.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -171,29 +220,28 @@ impl Target {
         }
     }
 
-    /// Parse a canonical target spelling into a [`Target`].
+    /// Parse an exact canonical label into a [`Target`], without checking availability.
     ///
-    /// Exact inverse of [`fmt::Display`]: every canonical spelling
-    /// round-trips, and nothing else is accepted. Caller-surface aliases
-    /// (`typescript` for `ts`, `wasm` for `wasm-text`, …) are CLI
-    /// conveniences owned by the caller, not canonical spellings.
+    /// Every [`Target::as_str`] / [`std::fmt::Display`] spelling round-trips. `None` means no exact
+    /// match: empty input, case differences, surrounding whitespace, and aliases are rejected.
+    /// Caller-surface aliases such as `typescript` for `ts` or `wasm` for `wasm-text` belong to the
+    /// caller; this parser also accepts hidden identities that a CLI may not expose.
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
-        // WHY: derive from `Self::ALL` + `Self::as_str` so the spelling table
-        // lives once; `all_is_exactly_the_variant_set` keeps `ALL` exhaustive
-        // over the variant domain.
+        // Keep the inverse tied to the canonical table rather than maintaining a second parser.
+        // The companion exhaustive-domain test checks that ALL still covers the variant set.
         Self::ALL
             .iter()
             .copied()
             .find(|target| target.as_str() == spelling)
     }
 
-    /// Resolve the target word of a target-native import (`import python
-    /// "math" m`) to its [`Target`].
+    /// Resolve a native import's target word, such as `python` in `import python "math" m`.
     ///
-    /// The word is a target CLI name: the canonical [`Self::as_str`] spelling
-    /// or one of [`Self::availability_spellings`]. Target names are proper
-    /// nouns and are never translated, so there is no locale hop here.
+    /// Only targets in [`Target::is_source_language`] participate. For those, both the canonical
+    /// label and availability aliases match exactly, without case folding, trimming, locale
+    /// translation, or a feature check. `None` means the word does not name an eligible source
+    /// target, including known non-source targets such as `faber`, `fhir`, or `stepper`.
     #[must_use]
     pub fn from_import_word(word: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|target| {
@@ -202,9 +250,11 @@ impl Target {
         })
     }
 
-    /// Whether the target emits a programming language whose modules a
-    /// target-native import can name (not Faber itself, an IR, the runner,
-    /// or a MIR text/device target).
+    /// Whether this target belongs to the source-language set allowed in native imports.
+    ///
+    /// This is an import-policy classification, not a general test for textual source output.
+    /// It excludes Faber re-emission, HIR/MIR artifacts, the interpreter, and MIR text/device
+    /// targets, even where their output is a programming language. Features do not affect it.
     #[must_use]
     pub fn is_source_language(self) -> bool {
         matches!(
@@ -223,7 +273,12 @@ impl Target {
         )
     }
 
-    /// Every spelling [`Self::from_import_word`] accepts, canonical first.
+    /// Iterate all words accepted by [`Target::from_import_word`], including unavailable targets.
+    ///
+    /// Targets follow [`Target::ALL`] order after filtering to source languages. Each contributes
+    /// its canonical spelling, then its availability aliases in table order. Duplicates are
+    /// retained when a canonical word is also an alias; this is not a unique-word set. The order
+    /// also breaks equal-distance ties in [`Target::nearest_import_word`].
     pub fn import_words() -> impl Iterator<Item = &'static str> {
         Self::ALL
             .iter()
@@ -234,13 +289,19 @@ impl Target {
             })
     }
 
-    /// The accepted import word nearest to a misspelled one, for a
-    /// did-you-mean. `None` when nothing is within two edits.
+    /// Suggest the nearest accepted import word within two Levenshtein edits.
+    ///
+    /// Distance counts Unicode scalar insertions, deletions, and substitutions, case-sensitively;
+    /// a transposition is not a single edit. Exact matches can return themselves. Equal-distance
+    /// ties keep the first candidate in [`Target::import_words`] order, including aliases rather
+    /// than forcing a canonical label. `None` means every candidate is farther than two edits.
+    /// Uses temporary scratch vectors but performs no locale or feature lookup.
     #[must_use]
     pub fn nearest_import_word(word: &str) -> Option<&'static str> {
         let mut best: Option<(usize, &'static str)> = None;
         for candidate in Self::import_words() {
             let distance = edit_distance(word, candidate);
+            // A strict improvement preserves the vocabulary's deterministic first-match tie break.
             if distance <= 2 && best.is_none_or(|(d, _)| distance < d) {
                 best = Some((distance, candidate));
             }
@@ -248,12 +309,13 @@ impl Target {
         best.map(|(_, candidate)| candidate)
     }
 
-    /// Spellings an availability gate (`@ nondum` / `@ unstable(target)`)
-    /// may use to name this backend.
+    /// Return the nonempty alias table used to match target-qualified availability annotations.
     ///
-    /// A backend describes itself here; the semantic checker must not keep
-    /// a second hand-typed table. `MirLlvm` and `MirLlvmHost` deliberately
-    /// share the LLVM spellings.
+    /// Semantic checks compare annotation words exactly against this slice, without locale,
+    /// case, or feature conversion. Source targets also expose these aliases to native imports.
+    /// This table is not the canonical parser or a universal CLI alias list; order need not put
+    /// the canonical word first. The LLVM text and host targets intentionally share all LLVM
+    /// aliases so the same annotation applies to both routes.
     #[must_use]
     pub fn availability_spellings(self) -> &'static [&'static str] {
         match self {
@@ -286,16 +348,13 @@ impl Target {
         }
     }
 
-    /// Every variant of this enum, in declaration order — the single owned
-    /// source of the target universe (defect-audit P6-3).
+    /// Every variant once, in declaration order, without feature or discovery filtering.
     ///
-    /// Any surface that must enumerate targets (report rows, completeness
-    /// tests, discovery lists) starts from this list instead of keeping a
-    /// second hand-typed copy. The list cannot silently drift from the
-    /// enum: `all_is_exactly_the_variant_set` walks the variant domain
-    /// through an exhaustive match with no wildcard arm, so adding or
-    /// removing a variant fails that test's compilation and the assertion
-    /// then fails until `ALL` matches the domain exactly.
+    /// Enumeration consumers start here and apply their own surface policy rather than inventing
+    /// another target universe. The companion test `all_is_exactly_the_variant_set` uses an
+    /// exhaustive variant match and compares ordered spellings, checking coverage, duplicates,
+    /// ordering, and agreement with display. This slice itself does not make hidden or unavailable
+    /// targets selectable by a product command.
     pub const ALL: &'static [Self] = &[
         Target::MirStepper,
         Target::HirRust,
@@ -326,54 +385,115 @@ impl Target {
         Target::MirFmirBinary,
     ];
 
-    /// The current device backends, in report order.
+    /// Device policy targets in kernel-requirement report order: AMD, Metal, WGSL.
     ///
-    /// Kernel requirement reports are indexed by this list, so the order
-    /// (AMD, Metal, WGSL) is load-bearing and must not change.
+    /// Semantic reports use this order to align per-target rows. Reordering requires coordinated
+    /// report-consumer changes; entries remain present even without their backend features.
+    /// Membership does not establish a working emitter or a device available for execution.
     pub const DEVICE_TARGETS: [Self; 3] = [Self::MirAmd, Self::MirMetal, Self::MirWgsl];
 
-    /// Whether this target is one of the portable device backends
-    /// ([`Self::DEVICE_TARGETS`]).
+    /// Whether this identity belongs to [`Target::DEVICE_TARGETS`], independent of build features.
+    ///
+    /// This classifies kernel-report targets; it does not probe hardware or permit a launch.
     #[must_use]
     pub fn is_device_target(self) -> bool {
         Self::DEVICE_TARGETS.contains(&self)
     }
 
-    /// Whether this target lowers wrapping kernel integers. Metal and WGSL
-    /// support wrapping 32-bit integers in kernels; AMD does not.
+    /// Whether kernel admission allows wrapping integer policies for this target.
+    ///
+    /// True only for Metal and WGSL. The semantic kernel-requirement pass combines this policy
+    /// flag with separate width checks; it is not permission for every width or proof that an
+    /// individual kernel can be emitted. The answer does not depend on compiled-in availability.
     #[must_use]
     pub fn supports_wrapping_kernel_integers(self) -> bool {
         matches!(self, Self::MirMetal | Self::MirWgsl)
     }
 
-    /// Whether this target's kernel emitter carries 64-bit integer and 128-bit
-    /// `d64` values (operator ruling 2026-10-28). Metal lowers them with MSL
-    /// `long`/`ulong`; WGSL and AMD refuse them by name until their emitters
-    /// emulate 64-bit lanes.
+    /// Whether kernel admission permits wide integer lanes and the 128-bit `d64` carrier.
+    ///
+    /// True only for Metal. The semantic kernel-requirement pass uses this flag for exact 64-bit
+    /// integers, `d64`, and native wide intermediates. Other width, policy, and range obligations
+    /// still apply; this does not admit floating-point `f64` or check backend availability.
     #[must_use]
     pub fn supports_wide_kernel_values(self) -> bool {
         matches!(self, Self::MirMetal)
     }
 
-    /// Whether this target applies a ranged store policy
-    /// (`saturating|trapping|wrapping<W, lo‥hi>`, need) at the store.
-    /// Every other target would read the cell as its bare width and silently
-    /// drop the range, so it is refused by name before an emitter runs.
+    /// Whether package checking must use the merged-consumer compilation route.
+    ///
+    /// True only for Metal: the generic artifact planner has no `metal-text` plan, and its
+    /// package route merges imported concrete device registrations before emission. Product
+    /// checks use this selector to follow the builder's route. False does not imply that a
+    /// target has a supported generic package plan; runner artifacts have another selector.
+    #[must_use]
+    pub fn compiles_package_through_merged_consumer(self) -> bool {
+        matches!(self, Self::MirMetal)
+    }
+
+    /// Select package MIR preparation for runner-artifact checks, if applicable.
+    ///
+    /// Returns the immediate-CLI route for `scena` and the deferred-runtime-CLI route for both
+    /// FMIR encodings. `None` means no runner-artifact override, not proof of generic package
+    /// support: Metal and unsupported package targets also return `None`. This lookup neither
+    /// prepares a package nor checks product features such as `runner`.
+    #[must_use]
+    pub fn package_mir_artifact_route(self) -> Option<PackageMirArtifactRoute> {
+        match self {
+            Self::MirScena => Some(PackageMirArtifactRoute::Scena),
+            Self::MirFmir | Self::MirFmirBinary => Some(PackageMirArtifactRoute::FmirText),
+            _ => None,
+        }
+    }
+
+    /// Shared policy group for Faber-preserving output and host-owned runtime execution.
+    ///
+    /// Faber re-emission preserves refinements for a later run; Rust and the interpreter consume
+    /// the host runtime values. Keeping this group shared aligns ranged-value and resource gates
+    /// without claiming that the re-emitter itself executes any effect.
+    fn is_faber_execution_target(self) -> bool {
+        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+    }
+
+    /// Whether semantic checking admits the conversation `resource_id` operation.
+    ///
+    /// Admitted on the Faber/Rust/interpreter group and on FHIR/FMIR preservation paths. Other
+    /// targets receive `sermo_resource_target_unsupported` from typechecking. A positive answer
+    /// does not authenticate a resource kind, retained lease, or live host handle.
+    #[must_use]
+    pub fn supports_resource_identity(self) -> bool {
+        self.is_faber_execution_target()
+            || matches!(self, Self::HirFhir | Self::MirFmir | Self::MirFmirBinary)
+    }
+
+    /// Whether shared emission gates admit ranged integer store policies for this target.
+    ///
+    /// True for Faber re-emission, Rust, and the interpreter: the first preserves the refinement,
+    /// while execution paths apply it at stores. Other targets are refused by the shared type
+    /// gate so a range cannot silently become a bare integer width. This flag does not inspect
+    /// a type table or validate bounds, stores, or compiled-in availability.
     #[must_use]
     pub fn lowers_ranged_int(self) -> bool {
-        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+        self.is_faber_execution_target()
     }
 
-    /// Whether this target applies a list length range (`list<T, size lo‥hi>`,
-    /// need) where the list grows, shrinks and is built. Every other
-    /// target would read the cell as a plain list and silently drop the
-    /// range, so it is refused by name before an emitter runs.
+    /// Whether shared emission gates admit list length refinements for this target.
+    ///
+    /// Uses the same Faber/Rust/interpreter policy group as [`Target::lowers_ranged_int`]. Length
+    /// refinements belong at construction and mutation boundaries; unsupported targets are gated
+    /// to prevent erasing the range into a plain list. This lookup does not check a concrete
+    /// length or guarantee that a given list operation can be emitted.
     #[must_use]
     pub fn lowers_ranged_list(self) -> bool {
-        matches!(self, Self::HirFaber | Self::HirRust | Self::MirStepper)
+        self.is_faber_execution_target()
     }
 
-    /// Feature that enables this target when it is feature-gated.
+    /// Return this crate's Cargo marker feature for a gated target.
+    ///
+    /// `Some(name)` names the required marker whether or not it is enabled. LLVM text and host
+    /// share `mir-llvm`. `None` means ungated here: the interpreter and three runner-artifact
+    /// identities. It does not mean no product feature is required; package artifacts can still
+    /// require `runner` in the product. This method does not test features or load a backend.
     #[must_use]
     pub fn required_feature(self) -> Option<&'static str> {
         match self {
@@ -405,7 +525,13 @@ impl Target {
         }
     }
 
-    /// Whether this target is available in the current Radix build.
+    /// Whether this crate's compiled Cargo feature markers enable the target.
+    ///
+    /// Ungated identities always return true. Gated identities use `cfg!` for the feature named
+    /// by [`Target::required_feature`]; consumers must forward their backend features consistently.
+    /// Cargo's unified feature set applies, so the answer is not isolated per consumer. True
+    /// proves neither product command support nor external tool/runtime availability, and AMD
+    /// remains unwired in module dispatch even when its marker is enabled.
     #[must_use]
     pub fn is_available(self) -> bool {
         match self {
@@ -437,11 +563,12 @@ impl Target {
         }
     }
 
-    /// Whether this target's driver arm lowers a CLI entry program.
+    /// Whether the module driver admits this target for a CLI entry program.
     ///
-    /// A target that returns `false` is refused by name with `CODEGEN002`
-    /// (`cli_codegen_rust_only`) before any emitter runs. Exhaustive, no
-    /// wildcard: a future variant must declare its answer here.
+    /// When an analyzed module carries a CLI program, false causes `CODEGEN002` with issue
+    /// `cli_codegen_rust_only` before emission. True is only a route-level capability: feature
+    /// availability and target-specific CLI shape checks can still refuse it. The exhaustive
+    /// match forces every new variant to declare a policy instead of inheriting permission.
     #[must_use]
     pub fn lowers_cli_entry(self) -> bool {
         match self {
@@ -475,16 +602,17 @@ impl Target {
         }
     }
 
-    /// Leaves this target declares.
+    /// Return whole native effect families declared for target admission.
     ///
-    /// A leaf is declared whole or not at all: partial coverage is never
-    /// declared as a whole leaf, so any leaf missing here fails closed
-    /// (`leaf_unsupported_on_target`). Rust, the runner family
-    /// (`MirStepper`, `MirFmir*`), and Faber/FHIR share `faber-leaf` or
-    /// preserve its calls and declare every leaf. Go declares every leaf: each
-    /// has a standard-library port in the Go runtime. Clif's clock is served by
-    /// the native runtime's `faber-leaf` conversations; every other leaf
-    /// fails closed there.
+    /// Empty means no families in the [`Leaf`] vocabulary are declared. [`Leaf::ALL`] means the
+    /// complete vocabulary, not all runtime routes. Faber/FHIR preserve calls and FMIR carries
+    /// them for later execution; declaring support need not mean this target executes effects.
+    /// These declarations are static and are not filtered by [`Target::is_available`].
+    ///
+    /// The shared leaf gate rejects a collected route with `leaf_unsupported_on_target` when
+    /// [`Leaf::from_route`] recognizes a family absent here. Callers must supply all relevant
+    /// routes, including imports. Unknown prefixes and builtins are skipped, so passing that gate
+    /// is not route validation, a runtime-registry completeness proof, or a host permission check.
     #[must_use]
     pub fn supported_leaves(self) -> &'static [Leaf] {
         match self {
@@ -493,10 +621,10 @@ impl Target {
             | Target::MirFmir
             | Target::MirFmirBinary
             | Target::HirFaber
-            | Target::HirFhir
-            | Target::HirGo => Leaf::ALL,
+            | Target::HirFhir => Leaf::ALL,
+            Target::HirGo => Leaf::ALL,
             Target::MirWasm => &[Leaf::Stdio],
-            Target::MirClif => &[Leaf::Clock],
+            Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
             Target::HirTypeScript
             | Target::HirSwift
             | Target::HirPython
@@ -518,7 +646,11 @@ impl Target {
         }
     }
 
-    /// Whether this target declares `leaf`.
+    /// Whether `leaf` belongs to [`Target::supported_leaves`].
+    ///
+    /// False causes refusal when the shared gate sees a route classified as this family. True
+    /// is only a static declaration; it does not test features, validate a route, or open a host
+    /// resource. There is no partial-family representation in this API.
     #[must_use]
     pub fn supports_leaf(self, leaf: Leaf) -> bool {
         self.supported_leaves().contains(&leaf)
@@ -529,11 +661,16 @@ impl Target {
 #[path = "lib_test.rs"]
 mod tests;
 
-/// Levenshtein distance over chars; the target-word did-you-mean is the only
-/// caller, and the word sets are tiny.
+/// Unit-cost Levenshtein distance over Unicode scalar values, not bytes or grapheme clusters.
+///
+/// Empty inputs cost the other input's scalar count. The tiny import vocabulary is the only
+/// caller, so the full distance is computed even when it exceeds the suggestion threshold.
+/// Two rolling rows avoid storing the whole matrix; scratch space is linear in input lengths.
 fn edit_distance(left: &str, right: &str) -> usize {
     let left: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
+    // Boundary cells account for an empty prefix. Every current-row cell is overwritten before
+    // it is used again, so swapping rows needs no clearing or second matrix allocation.
     let mut previous: Vec<usize> = (0..=right.len()).collect();
     let mut current = vec![0; right.len() + 1];
     for (i, l) in left.iter().enumerate() {

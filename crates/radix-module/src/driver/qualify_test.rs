@@ -152,3 +152,72 @@ fn direct_analysis_for_another_target_still_refuses_the_import() {
         );
     }
 }
+
+#[test]
+fn imported_compiled_device_mode_is_checked_before_any_target_output() {
+    use radix_hir_fhir::{
+        DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire, FileInterfaceSnapshot,
+    };
+    use radix_types::DeviceMode;
+
+    for producer in [DeviceMode::Explicit, DeviceMode::Eligible] {
+        let mut unit = analyze(Target::HirFhir, SOURCE).expect("neutral source");
+        let namespace = unit.interner.intern("math");
+        let member = unit.interner.intern("twice");
+        let mut snapshot = unit.resolver.to_snapshot();
+        snapshot.file_interfaces.push((
+            namespace,
+            FileInterfaceSnapshot {
+                identity: None,
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                exports: Vec::new(),
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                eligibility_contracts: Vec::new(),
+                device_contracts: vec![(
+                    member,
+                    DeviceContractWire {
+                        role: DeviceRoleWire::Fragment,
+                        visibility: DeviceVisibilityWire::Private,
+                        // This isolates the policy gate: it must run before any
+                        // compiled-body decoding or target-specific emit work.
+                        body: DeviceBodyChannelWire::Canonical { template: vec![], device_mode: producer },
+                    },
+                )],
+            },
+        ));
+        unit.resolver = crate::semantic::Resolver::from_snapshot(snapshot);
+        for consumer in [DeviceMode::Explicit, DeviceMode::Eligible] {
+            let config = config(Target::HirFhir).with_device_mode(consumer);
+            let result = qualify_for_target(&mut unit.clone(), &config, "qualify.fab", SOURCE);
+            if producer == consumer {
+                assert!(result.is_ok(), "matching profile: {result:?}");
+            } else {
+                let errors = result.expect_err("neutral output cannot launder a compiled mode");
+                assert_eq!(errors.len(), 1);
+                let error = &errors[0];
+                assert_eq!(error.code, Some("SEM008"));
+                assert_eq!(error.issue(), Some("nucleum_fragment_effect"));
+                assert!(
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "reason" && arg.value == "incompatible_body_mode")
+                );
+                assert!(
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "expected_mode" && arg.value == consumer.as_str())
+                );
+                assert!(
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "found_mode" && arg.value == producer.as_str())
+                );
+            }
+        }
+    }
+}

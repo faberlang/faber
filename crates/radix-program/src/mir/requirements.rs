@@ -1,4 +1,13 @@
-//! FMIR runtime-requirement checks and collection.
+//! Declare and recognize runtime requirements for package FMIR images.
+//!
+//! Collection reads a validated lowered program, its optional symbol interner, and the CLI plan;
+//! it emits sorted, deduplicated `host:`/`kernel:` names for image metadata. Only top-level block
+//! `RuntimeCall` statements are scanned, not nested intrinsic bodies or a transitive host-effect
+//! analysis. Image admission checks declarations against known names before execution in `image`.
+//!
+//! Recognition proves that a requirement is named by the runtime catalog, not that a supplied
+//! `Host` grants it. Unknown declarations fail closed with one diagnostic each; missing
+//! declarations are not inferred during admission. These helpers do no I/O or capability probes.
 
 use super::{
     BTreeSet, CliPackagePlan, Diagnostic, FmirPackageImage, Interner, LoweredMirUnit,
@@ -6,6 +15,11 @@ use super::{
     is_known_host_requirement, mir_issue_diag,
 };
 
+/// Reject all unknown declared requirements, preserving declaration order and duplicates.
+///
+/// An empty list succeeds. Does not inspect the program or ask the host whether a recognized
+/// capability is available. Failures carry `fmir_runtime_requirement_unsupported`, the format,
+/// and the unsupported name, attributed to the image's diagnostic path.
 pub(super) fn check_fmir_runtime_requirements(
     image: &FmirPackageImage,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -35,10 +49,17 @@ pub(super) fn check_fmir_runtime_requirements(
         .collect())
 }
 
+/// Recognize a catalogued host capability or a supported `kernel:<module>.<verb>` requirement.
+///
+/// Exact string matching is used; no whitespace trimming or fallback capabilities are added.
 pub(super) fn is_known_fmir_runtime_requirement(requirement: &str) -> bool {
     is_known_host_requirement(requirement) || is_known_fmir_kernel_requirement(requirement)
 }
 
+/// Recognize a kernel requirement only when both module resolution and verb lookup succeed.
+///
+/// Missing prefix/separator, unknown module, or unsupported verb returns `false`. This checks
+/// the compiler's kernel catalog, not the selected host's implementation.
 pub(super) fn is_known_fmir_kernel_requirement(requirement: &str) -> bool {
     let Some(rest) = requirement.strip_prefix("kernel:") else {
         return false;
@@ -52,6 +73,11 @@ pub(super) fn is_known_fmir_kernel_requirement(requirement: &str) -> bool {
     radix_module::kernel::kernel_module_supports_verb(module, verb)
 }
 
+/// Collect stable requirement names from CLI planning and block-level runtime calls.
+///
+/// CLI runtime use adds `host:argv`; a recorded exit status, including zero, adds `host:exit`.
+/// Scans all functions, not just entry-reachable ones. Returns lexically sorted unique names;
+/// an empty vector means this scan found none, not proof that the program is effect-free.
 pub(super) fn collect_package_runtime_requirements(
     lowered: &LoweredMirUnit<'_>,
     cli_plan: &CliPackagePlan,
@@ -77,6 +103,13 @@ pub(super) fn collect_package_runtime_requirements(
     requirements.into_iter().collect()
 }
 
+/// Add declarations implied by one runtime call without clearing the existing set.
+///
+/// Kernel providers normally add a module/verb name plus mapped host capabilities; raw process
+/// argv is host-only. Non-kernel providers add nothing. With no interner, the verb is `#<number>`,
+/// which cannot normally pass kernel-name admission. A supplied interner must own provider
+/// symbols; an out-of-range symbol panics through resolution. Embedded intrinsic MIR is not
+/// scanned for additional calls.
 pub(super) fn collect_runtime_call_requirement(
     call: &MirRuntimeCall,
     interner: Option<&Interner>,
@@ -119,6 +152,7 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::Sermo(_)
         | MirIntrinsic::Cede
         | MirIntrinsic::DeviceBlock(_)
+        | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::GpuBuiltin(_)
         | MirIntrinsic::Gradient(_)
         | MirIntrinsic::TypeCheck(_)
@@ -138,6 +172,11 @@ pub(super) fn collect_runtime_call_requirement(
     }
 }
 
+/// Add the host capabilities mapped to a kernel module/verb pair.
+///
+/// Filesystem and random modules add their capability regardless of the verb; process/console
+/// modules use specific verb matches. Unmatched verbs add nothing and are checked elsewhere.
+/// JSON/TOML operations are in-process and add no host capability in this mapping.
 pub(super) fn collect_kernel_host_requirements(
     module: radix_module::kernel::KernelModule,
     verb: &str,

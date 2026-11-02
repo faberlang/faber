@@ -116,7 +116,7 @@ fn wire_program_fixture() -> WireDeviceProgram {
                         binding: 0,
                     },
                     access: WireResourceAccess::Read,
-                    generation: 1,
+                    generation: 0,
                     initialization: WireInitializationPolicy::HostProvided,
                 },
                 WireDeviceResource {
@@ -127,7 +127,7 @@ fn wire_program_fixture() -> WireDeviceProgram {
                         binding: 1,
                     },
                     access: WireResourceAccess::Read,
-                    generation: 1,
+                    generation: 0,
                     initialization: WireInitializationPolicy::HostProvided,
                 },
                 WireDeviceResource {
@@ -262,6 +262,7 @@ fn session_image_round_trips_through_the_binary_codec() {
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: "0.79.0".to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -279,6 +280,7 @@ fn session_image_round_trips_through_the_binary_codec() {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device: Some(device_section_with_session(Some(honest_session_section()))),
     };
@@ -588,20 +590,21 @@ fn stale_session_section_version_fails_closed() {
 }
 
 // ---------------------------------------------------------------------------
-// The versioned ratchet + the accepted wire versions stay untouched
+// The session ratchet remains independent from the accepted device wire
 // ---------------------------------------------------------------------------
 
 #[test]
 fn session_section_version_ratchet_is_declared() {
     // The session surface carries its OWN version ratchet (the MD2-W1
-    // sibling-field precedent): the v2 semantic carrier is explicit and
-    // the accepted wire versions are untouched.
+    // sibling-field precedent): the v2 semantic carrier is explicit. Its
+    // ratchet is independent from the nested device-program and outer image
+    // versions.
     assert_eq!(WIRE_SESSION_SECTION_VERSION, 2);
     assert_eq!(WIRE_KV_CACHE_SEMANTIC_CONTRACT_VERSION, 2);
     assert_eq!(EXECUTOR_PLAN_SECTION_VERSION, 2);
     assert_eq!(EXECUTOR_PLAN_V2_VERSION, 2);
     assert_eq!(LEGACY_EXECUTOR_PLAN_SECTION_VERSION, 1);
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 14);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 8);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 11);
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
 }

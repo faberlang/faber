@@ -279,324 +279,326 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [134] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
 # [135] itera_stmt
-itera_stmt ::= 'كرر' ('من' expression (',' expression)* | 'عن' expression | 'نطاق' expression (',' expression)*) apud_clause? filum_clause? ('ليكن' | 'متغير') itera_binding (block_stmt | ergo_joint statement) cape_clause?
-# [136] itera_binding
+itera_stmt ::= 'كرر' (itera_clause ((',' | 'و') itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('ليكن' | 'متغير') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+# [136] itera_clause
+itera_clause ::= ('من' | 'نطاق') expression
+# [137] itera_binding
 itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
-# [137] apud_clause
+# [138] apud_clause
 apud_clause ::= 'عند' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [138] elige_stmt
+# [139] elige_stmt
 elige_stmt ::= 'اختر' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [139] casu_elige_clause
+# [140] casu_elige_clause
 casu_elige_clause ::= 'حالة' expression (block_stmt | ergo_joint statement)
-# [140] ceterum_clause
+# [141] ceterum_clause
 ceterum_clause ::= 'افتراضي' (block_stmt | ergo_joint statement)
-# [141] discerne_stmt
+# [142] discerne_stmt
 discerne_stmt ::= 'طابق' 'الكل'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [142] discriminants
+# [143] discriminants
 discriminants ::= subject_path ('و' subject_path)*
-# [143] subject_path
+# [144] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [144] casu_variant_clause
+# [145] casu_variant_clause
 casu_variant_clause ::= 'حالة' patterns (block_stmt | ergo_joint statement)
-# [145] patterns
+# [146] patterns
 patterns ::= pattern ('و' pattern)*
-# [146] pattern
+# [147] pattern
 pattern ::= pattern_atom ('أو' pattern_atom)*
-# [147] pattern_atom
+# [148] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [148] negated_number
+# [149] negated_number
 negated_number ::= '-' NUMBER
-# [149] type_pattern
+# [150] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [150] ut_pattern
+# [151] ut_pattern
 ut_pattern ::= ('كـ' IDENTIFIER) | (('ليكن' | 'متغير') pattern_binding (',' pattern_binding)*)
-# [151] pattern_binding
+# [152] pattern_binding
 pattern_binding ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [152] custodi_stmt
+# [153] custodi_stmt
 custodi_stmt ::= 'احرس' '{' si_guard_clause+ '}'
-# [153] si_guard_clause
+# [154] si_guard_clause
 si_guard_clause ::= 'إذا' expression (block_stmt | ergo_joint statement)
-# [154] ex_stmt
+# [155] ex_stmt
 ex_stmt ::= 'من' expression ('ليكن' | 'متغير') extract_fields
-# [155] extract_fields
+# [156] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [156] extract_field
+# [157] extract_field
 extract_field ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [157] ceteri_field
+# [158] ceteri_field
 ceteri_field ::= 'باقي' IDENTIFIER
-# [158] redde_stmt
+# [159] redde_stmt
 redde_stmt ::= 'أعد' ('خيط' expression? | expression?)
-# [159] reddet_stmt
+# [160] reddet_stmt
 reddet_stmt ::= 'أعد_منتظرا' expression
-# [160] tacebit_stmt
+# [161] tacebit_stmt
 tacebit_stmt ::= 'انتظر' expression
-# [161] cede_stmt
+# [162] cede_stmt
 cede_stmt ::= 'سلم' expression
-# [162] rumpe_stmt
+# [163] rumpe_stmt
 rumpe_stmt ::= 'اكسر'
-# [163] perge_stmt
+# [164] perge_stmt
 perge_stmt ::= 'تابع'
-# [164] tacet_stmt
+# [165] tacet_stmt
 tacet_stmt ::= 'صمت'
-# [165] iace_stmt
+# [166] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [166] iace_expr
+# [167] iace_expr
 iace_expr ::= ('ارم' | 'انهر') expression
-# [167] iace_guarded_expr
+# [168] iace_guarded_expr
 iace_guarded_expr ::= ('ارم' | 'انهر') expression NO_NEWLINE 'إذا' expression
-# [168] cape_clause
+# [169] cape_clause
 cape_clause ::= 'التقط' IDENTIFIER block_stmt
-# [169] adfirma_stmt
+# [170] adfirma_stmt
 adfirma_stmt ::= 'أكد' expression ('انهر' expression)?
-# [170] requirit_stmt
+# [171] requirit_stmt
 requirit_stmt ::= 'يتطلب' expression 'ارم' expression
-# [171] reice_stmt
+# [172] reice_stmt
 reice_stmt ::= 'ارفض' expression 'ارم' expression
-# [172] expression
+# [173] expression
 expression ::= assignment
-# [173] transfer
+# [174] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [174] sink_into
+# [175] sink_into
 sink_into ::= transfer ('⇜' ternary)?
-# [175] value_marker
+# [176] value_marker
 value_marker ::= 'ملك' | 'نسخة'
-# [176] assignment
+# [177] assignment
 assignment ::= sink_into ('←' 'نسخة'? assignment | '↤' assignment via_clause? inline_default?)?
-# [177] inc_dec_stmt
+# [178] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [178] place
+# [179] place
 place ::= call_expr
-# [179] ternary
+# [180] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [180] aut_expr
+# [181] aut_expr
 aut_expr ::= et_expr (('أو') et_expr)*
-# [181] et_expr
+# [182] et_expr
 et_expr ::= equality (('و') equality)*
-# [182] equality
+# [183] equality
 equality ::= comparison equality_tail*
-# [183] equality_tail
+# [184] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('هو' | 'ليس' 'هو') type_annotation
-# [184] comparison
+# [185] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [185] format_expr
+# [186] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [186] bitwise_or_expr
+# [187] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [187] bitwise_xor_expr
+# [188] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [188] bitwise_and_expr
+# [189] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [189] shift_expr
+# [190] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [190] range_expr
+# [191] range_expr
 range_expr ::= additive_expr range_tail?
-# [191] range_tail
+# [192] range_tail
 range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') additive_expr ('كل' additive_expr)?
-# [192] additive_expr
+# [193] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [193] multiplicative_expr
+# [194] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [194] vel_expr
+# [195] vel_expr
 vel_expr ::= unary_expr ('عوض' vel_rhs)*
-# [195] vel_rhs
+# [196] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [196] vel_range_tail
+# [197] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') unary_expr ('كل' unary_expr)?
-# [197] unary_expr
+# [198] unary_expr
 unary_expr ::= ('-' | '¬' | 'ليس' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
-# [198] rounding_expr
+# [199] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [199] gradient_expr
+# [200] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [200] gradient_selection
+# [201] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [201] gradient_place
+# [202] gradient_place
 gradient_place ::= expression
-# [202] cast_expr
+# [203] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [203] conversio_expr
+# [204] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [204] interval_target
+# [205] interval_target
 interval_target ::= range_expr
-# [205] via_clause
+# [206] via_clause
 via_clause ::= 'عبر' IDENTIFIER
-# [206] inline_default
+# [207] inline_default
 inline_default ::= '⊥' unary_expr
-# [207] call_expr
+# [208] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [208] call_suffix
+# [209] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [209] member_suffix
+# [210] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [210] transpose_suffix
+# [211] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [211] optional_suffix
+# [212] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [212] non_null_suffix
+# [213] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [213] argument_list
+# [214] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [214] argument
+# [215] argument
 argument ::= template_argument | (call_marker | 'محور')? 'انشر'? expression
-# [215] call_marker
+# [216] call_marker
 call_marker ::= 'عن' | 'متغير' | 'ملك' | 'نسخة'
-# [216] template_argument
+# [217] template_argument
 template_argument ::= 'انشر'? IDENTIFIER ':' expression
-# [217] literal
+# [218] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'صواب' | 'خطأ' | 'غائب' | '∞' | 'nan'
-# [218] regex_literal
+# [219] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [219] primary
+# [220] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'ذات' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [220] ad_expr
+# [221] ad_expr
 ad_expr ::= 'اتصل' ASCII_STRING ad_opener?
-# [221] ad_opener
+# [222] ad_opener
 ad_opener ::= '(' expression ')'
-# [222] array_literal
+# [223] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [223] array_element_list
+# [224] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [224] array_element
+# [225] array_element
 array_element ::= argument | '_'
-# [225] iuncta_expr
+# [226] iuncta_expr
 iuncta_expr ::= 'توبل' type_arguments '[' argument_list? ']'
-# [226] json_literal
+# [227] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [227] json_member
+# [228] json_member
 json_member ::= STRING ':' json_value
-# [228] typed_constructor
+# [229] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [229] field_list
+# [230] field_list
 field_list ::= field_init (',' field_init)*
-# [230] field_init
+# [231] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [231] field_key
+# [232] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [232] construction_source
+# [233] construction_source
 construction_source ::= 'من' call_expr
-# [233] json_value
+# [234] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [234] json_object
+# [235] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [235] json_array
+# [236] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [236] json_string
+# [237] json_string
 json_string ::= STRING
-# [237] json_number
+# [238] json_number
 json_number ::= NUMBER
-# [238] finge_expr
+# [239] finge_expr
 finge_expr ::= 'أنشئ' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [239] qualified_ident
+# [240] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [240] praefixum_expr
+# [241] praefixum_expr
 praefixum_expr ::= 'بادئة' block_stmt
-# [241] scriptum_expr
+# [242] scriptum_expr
 scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
-# [242] lege_expr
+# [243] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
-# [243] reducta_expr
+# [244] reducta_expr
 reducta_expr ::= 'اختزل' 'عبر' reducta_op 'من' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
-# [244] reducta_op
+# [245] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
-# [245] reducta_group
+# [246] reducta_group
 reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
-# [246] group_key
+# [247] group_key
 group_key ::= unary_expr
-# [247] reducta_body
+# [248] reducta_body
 reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [248] reducta_identity
+# [249] reducta_identity
 reducta_identity ::= 'عوض' expression
-# [249] scan_expr
+# [250] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER block_stmt
-# [250] scan_op
+# [251] scan_op
 scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'الكل' | 'أي' | 'العدّ'
-# [251] scan_group
+# [252] scan_group
 scan_group ::= 'حسب' expression
-# [252] scan_order_clause
+# [253] scan_order_clause
 scan_order_clause ::= 'order' ('تصاعدي' | 'تنازلي')
-# [253] sort_expr
+# [254] sort_expr
 sort_expr ::= 'رتب' 'عبر' sort_direction ('من' | 'عن') expression sort_body?
-# [254] sort_direction
+# [255] sort_direction
 sort_direction ::= 'تصاعدي' | 'تنازلي'
-# [255] sort_body
+# [256] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [256] filum_clause
+# [257] filum_clause
 filum_clause ::= 'خيط' IDENTIFIER
-# [257] capta_expr
+# [258] capta_expr
 capta_expr ::= 'فخ' block_stmt
-# [258] object_pattern
+# [259] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [259] pattern_property
+# [260] pattern_property
 pattern_property ::= 'باقي'? IDENTIFIER ('كـ' IDENTIFIER)?
-# [260] array_pattern
+# [261] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [261] array_pattern_element
+# [262] array_pattern_element
 array_pattern_element ::= '_' | 'باقي'? IDENTIFIER
-# [262] nota_stmt
+# [263] nota_stmt
 nota_stmt ::= ('اعرض' | 'شاهد' | 'نبه' | 'اكتب') expression (',' expression)*
-# [263] entry_header
+# [264] entry_header
 entry_header ::= ('وسائط' IDENTIFIER)? ('مخرج' expression)?
-# [264] incipit_stmt
+# [265] incipit_stmt
 incipit_stmt ::= 'بداية' entry_header block_stmt
-# [265] incipiet_stmt
+# [266] incipiet_stmt
 incipiet_stmt ::= 'استهلال' entry_header block_stmt
-# [266] probandum_decl
+# [267] probandum_decl
 probandum_decl ::= 'مختبر' STRING proba_modifier* '{' probandum_body '}'
-# [267] probandum_body
+# [268] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [268] proba_stmt
+# [269] proba_stmt
 proba_stmt ::= 'اختبر' STRING proba_modifier* block_stmt
-# [269] proba_modifier
+# [270] proba_modifier
 proba_modifier ::= 'توقع_الفشل' | 'أهمل' STRING | 'مستقبلي' STRING | 'فقط' | 'وسم' STRING | 'زمني' NATURAL | 'قس' | 'معاد' NATURAL | 'هش' NATURAL | 'حصري' STRING
-# [270] praepara_block
+# [271] praepara_block
 praepara_block ::= ('جهز' | 'سيهيئ' | 'لاحق' | 'سيلحق') 'الكل'? block_stmt
-# [271] fac_stmt
+# [272] fac_stmt
 fac_stmt ::= 'افعل' fac_modifier? block_stmt cape_clause? ('طالما' expression)?
-# [272] fac_modifier
-fac_modifier ::= 'الكل' | 'جهاز'
-# [273] IDENTIFIER
+# [273] fac_modifier
+fac_modifier ::= 'الكل' | 'جهاز' | 'مؤهل'
+# [274] IDENTIFIER
 IDENTIFIER ::=
-# [274] NUMBER
+# [275] NUMBER
 NUMBER ::=
-# [275] NATURAL
+# [276] NATURAL
 NATURAL ::=
-# [276] STRING
+# [277] STRING
 STRING ::=
-# [277] ASCII_STRING
+# [278] ASCII_STRING
 ASCII_STRING ::=
-# [278] BACKTICK_STRING
+# [279] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [279] OCTETI_STRING
+# [280] OCTETI_STRING
 OCTETI_STRING ::=
-# [280] REGEX_TYPE_WORD
+# [281] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [281] REGEX_BODY
+# [282] REGEX_BODY
 REGEX_BODY ::=
-# [282] NEWLINE
+# [283] NEWLINE
 NEWLINE ::=
-# [283] WIDTH_MARKER
+# [284] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [284] LISTA_WIDTH_SUGAR
+# [285] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [285] TENSOR_WIDTH_SUGAR
+# [286] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [286] SPARSA_WIDTH_SUGAR
+# [287] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [287] VECTOR_WIDTH_SUGAR
+# [288] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [288] MATRIX_WIDTH_SUGAR
+# [289] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [289] FRONTMATTER_DELIMITER
+# [290] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [290] TOML_LINES
+# [291] TOML_LINES
 TOML_LINES ::=
-# [291] ANNOTATION_NAME
+# [292] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [292] ANNOTATION_FIELD_NAME
+# [293] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [293] NON_NEWLINE_TOKEN
+# [294] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [294] NO_NEWLINE
+# [295] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -761,6 +763,7 @@ NO_NEWLINE ::=
 | [`else_arm`](#else-arm) | `#else-arm` | live |
 | [`dum_stmt`](#dum-stmt) | `#طالما-stmt` | live |
 | [`itera_stmt`](#itera-stmt) | `#كرر-stmt` | live |
+| [`itera_clause`](#itera-clause) | `#كرر-clause` | live |
 | [`itera_binding`](#itera-binding) | `#كرر-binding` | live |
 | [`apud_clause`](#apud-clause) | `#عند-clause` | live |
 | [`elige_stmt`](#elige-stmt) | `#اختر-stmt` | live |
@@ -991,6 +994,7 @@ productions. It is not a second keyword authority.
 | Declarations | `صنف` | class |
 | Error | `ارم` | throw |
 | Error | `يرمي` | throws marker |
+| Control | `مؤهل` | device-eligibility modifier after `افعل` (en `eligible`); contextual |
 | Params | `ثابتة` | immutable modifier |
 | Declarations | `عقد` | interface contract |
 | Genus | `حقق` | implements |
@@ -1715,13 +1719,8 @@ width marker and not a language-wide default. `_` in that slot (`ascii<_>`,
 bounded, and `N` is inferred from a same-family bounded witness. Bare
 `ascii` is not a hole.
 
-Capacities and extents are buffer bounds, so a capacity or extent value may arrive at compile time or at run time (`حجم` means one
-thing everywhere; gpu-reset rule 11). **Admitted, scheduled (FLD K14), not shipped:** today every capacity and extent must be a
-compile-time value or inferred from a witness. Under K14 the same syntax accepts a run-time-origin size, a `_` in a capacity or extent
-position means inferred if possible and otherwise bound at run time, and a size relation that cannot be proven statically is checked at
-the call boundary as a recoverable error, never a silent reshape. Type parameters, element types, numeric widths, tensor rank and
-layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at
-compile time.
+Capacities and extents are buffer bounds, so their values may arrive at compile time or at run time (`حجم` means one
+thing everywhere; gpu-reset rule 11). Binding-time support depends on the type and target; see the type descriptions here and the target capability matrix rather than treating run-time bounds as universally unavailable. For dense tensor shapes, an explicit `size` lift can bind an extent at run time, and the extent is checked at the store that observes it. Type parameters, element types, numeric widths, tensor rank and layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at compile time.
 
 **A byte string is `lista<b8>`**: the list of raw
 bytes; it is not a list of numbers, so `lista<b8>` converts to `lista<u8>`
@@ -2184,19 +2183,19 @@ matrix and the numeric model; this file states only the language.
 | `copia<T>`     | set      |
 | `promissum<T>` | promise  |
 | `cursor<T>`    | iterator |
-| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static, and each extent is a size that is a compile-time value today (shipped) and may be bound at run time once K14 lands (admitted, scheduled, not shipped); numeric methods require numeric element types |
+| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static; each extent is a compile-time size or an explicitly lifted run-time size (`size n`), checked at its store; numeric methods require numeric element types |
 | `vector<T, حجم N>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). The long form writes its lane count after the `حجم` marker, as a list writes its count: a bare `vector<T, 4>` or `vector<T, N>` is retired by name (`SEM008 vector_width_needs_size`, a clean break with no alias). The `vf32[4]` shorthand, a bracketed `vector<T, [4]>` and the `_` hole are unchanged: the brackets already mark an extent |
 | `matrix<T, [R, C]>` | register-class numeric matrix with exactly two static dimensions (not buffer-backed and not a tensor alias) |
 | `atomic<T>` | storage-sensitive atomic cell; v1 accepts `i32` / `u32` elements only and access must go through atomic methods |
-| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type and rank static; extents compile-time today, run-time-bindable once K14 lands — admitted, scheduled, not shipped); omitted coordinates equal zero; numeric methods require numeric element types |
+| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type, rank, and extents are compile-time); omitted coordinates equal zero; numeric methods require numeric element types |
 | `trapped<R, T>` | built-in discriminated union of a `فخ` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `طابق` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `التقط` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape. A spelled lift marks a run-time extent: `size N` (la `حجم N`) takes a name, a natural, or a parenthesized figura term (`size (n - 1)`); the extent binds at run time and its value is checked at the store that observes it.
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+
+A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
 An expression shape list can contain `_`, as in `row.expanded([_, 64])`. These structural holes are valid in tensor shape arguments only. A shape witness or the expected tensor type must supply their extents; they do not introduce a scalar placeholder value.
-
-Extents follow the same binding-time rule as capacities (see the capacity paragraph above): an unmarked extent is a compile-time value and a `_` extent infers from a witness; a spelled lift (`size N`, the `spelled_lift` rule) marks a run-time extent, bound at run time and checked at its store. Rank and layout stay static.
 
 `vacua` is the default empty instance of the declared type on the left, whatever that type is. A list, map, or set gets the empty collection. A dense `tensor<T, Figura>`, `vector<T, حجم N>`, or `matrix<T, [R, C]>` gets its zero, so `tf32[2, 3] blank ← vacua` means exactly `tf32[2, 3] blank ← tf32[2, 3] {}`: the shape is the declared shape and every element is zero. That holds wherever the type is known (a declaration, an assignment target, a parameter, a return). Every extent must be resolved, as for the typed zero: a `_` extent, a non-literal vector width or matrix extent, or an affine extent (`[N+1]`) leaves nothing to build and is refused with `SEM011 vacua_requires_resolved_extents`. `vacua` for `tensor<T, []>` produces a rank-0 tensor (one default-initialized element slot, its zero). `vacua` for `sparsa<T, Figura>` (any shape) produces an all-zero sparse tensor with no stored entries.
 `matrix<T, Figura>` requires exactly two dimensions; bare `matrix<T>` and one- or three-axis matrix shapes are rejected.
@@ -2284,9 +2283,7 @@ prefer sugar. Choose per module or file.
 
 
 - `طالما` = while
-- `كرر من...ليكن`/`كرر من...متغير` = for-of (values)
-- `كرر عن...ليكن`/`كرر عن...متغير` = for-in (keys)
-- `كرر نطاق range ليكن/متغير i` = range iteration (e.g. `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`; `كل` belongs to the range expression)
+- `كرر` has explicit source clauses: every clause starts with `من` or `نطاق`; comma-separated clauses mean nested loops, while `و` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `كرر نطاق r1, نطاق r2 ليكن i, j { … }` is nested range iteration, while `كرر من a و من b ليكن x, y { … }` walks both sources together. `كرر عن …` remains unary key iteration. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
 - In an `كرر ... خيط` lane body, `أعد خيط` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `أعد` stays forbidden there; `أعد خيط` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `تابع` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `كل`).** The bounds alone pick the
@@ -3284,10 +3281,11 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `افعل { ... }` is the explicit `do` block and executes its body once.
 - `افعل { ... } طالما condition` is the post-test loop form; postfix `طالما` attaches only to `افعل`, not arbitrary preceding blocks.
 - `التقط` is an attachment shared by several structured forms, not a semantic mode owned by `افعل`. A plain `افعل` is often used when an otherwise unattached block needs a local handler: `افعل { ... } التقط err { ... }`.
-- The modifier slot directly after `افعل` holds `الكل` (en `do all`) or `جهاز` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant`. Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
+- The modifier slot directly after `افعل` holds at most one of `الكل` (en `do all`), `جهاز` (en `do device`), or `مؤهل` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- `افعل مؤهل` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `افعل` fault timing and restores surrounding permission on exit. In a trailing-`طالما` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `افعل مؤهل` activates permission when executed.
 - In runner/device execution, `افعل الكل { ... } التقط err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `طالما` tail, delivery occurs per iteration. Because the `التقط` on `افعل الكل { ... } التقط ... طالما condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `طالما` loop can instead let the outer loop continue.
-- `افعل جهاز { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `افعل الكل` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `طالما` / `كرر نطاق` loops are unchanged. Captures are classified by writes (a captured `في` scalar or genus is device state). The block's own `التقط` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `طالما` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `افعل جهاز` (`fac_machina_nested`), a `أعد` / `اكسر` / `تابع` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `خيط` loop or `اختزل` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `افعل الكل`, so every device route is unchanged.
+- `افعل جهاز { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `افعل الكل` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `طالما` / `كرر نطاق` loops are unchanged. A `طالما` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `في` scalar or genus is device state). The block's own `التقط` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `طالما` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `افعل جهاز` (`fac_machina_nested`), a `أعد` / `اكسر` / `تابع` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `خيط` loop or `اختزل` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `طالما` condition (`nucleum_region_device_read_not_built`), or a device-dependent `طالما` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `افعل الكل`, so every device route is unchanged.
 
 ---
 
@@ -3301,7 +3299,7 @@ typing, and lowering work is complete; each row records that state.
 | --------- | ----- |
 | Superscript powers `x²`, `r⁻¹` | planned goal; the lexer rejects the superscript digits (`LEX004`) |
 | Multi-subject `طابق` lowering | parses and is coverage-checked; lowered only by the Rust emitter |
-| Run-time capacities and extents (`[H, W]`, `_`) | admitted (FLD K14); today every extent and capacity is a compile-time value |
+| Run-time capacities for bounded strings and collections | target-dependent; consult the target capability matrix for support |
 
 ---
 

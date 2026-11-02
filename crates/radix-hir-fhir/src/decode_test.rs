@@ -165,7 +165,8 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
     // file-interface `Struct` export referencing such a def must load,
     // not fail with a false `DanglingIndex`.
     use crate::artifact::{
-        FileExportSnapshot, FileInterfaceSnapshot, NominalKind, ResolverSnapshot,
+        FileExportSnapshot, FileInterfaceSnapshot, InterfaceLibraryIdentityWire, NominalKind,
+        ResolverSnapshot,
     };
     use radix_lexer::Symbol;
     use radix_types::{DefId, Type, TypeTable, USER_DEF_ID_BASE};
@@ -181,6 +182,8 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Struct {
@@ -194,6 +197,13 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: Some(InterfaceLibraryIdentityWire {
+                    provider: "norma".to_owned(),
+                    package: Some("faber-standard-library".to_owned()),
+                    module_path: vec!["collections".to_owned(), "map".to_owned()],
+                }),
             },
         )],
         used_namespaces: vec![Symbol(0)],
@@ -235,6 +245,8 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Struct {
@@ -262,6 +274,9 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         used_namespaces: vec![Symbol(0)],
@@ -444,4 +459,18 @@ fn policy_float_cells_round_trip_through_the_artifact_codec() {
         restored.get(saturating),
         &Type::PolicyFloat(FloatPolicy::Saturating, NumericWidth::F64)
     );
+}
+
+#[test]
+fn decode_rejects_schema_v65_without_ordinary_eligibility_contracts() {
+    let mut artifact = stub_artifact();
+    artifact.schema_version = 65;
+    let bytes = encode(&artifact).expect("encode old schema header");
+    assert!(matches!(
+        decode(&bytes),
+        Err(HirArtifactError::UnsupportedSchemaVersion {
+            found: 65,
+            expected: SCHEMA_VERSION,
+        })
+    ));
 }

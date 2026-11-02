@@ -127,6 +127,8 @@ main {
 
 - `scan via` is the ordered prefix scan: `scan via sum total exclusive from xs at [i] order desc thread lane let value { return value }`. Mirror `scan_expr` in `grammar/EBNF.md`; it lowers to the runner, Metal and CUDA.
 - `do all { … } catch e { … }` defers kernel fault delivery to the block exit; `do device { … } catch e { … }` also checks the body as a device-resident region (host effects, allocations and control flow reading device values are refused by name) and runs exactly as `do all` in 1.17 (`corpus/kernel/region.fab`).
+- `do eligible { … }` (la `fac idonea`) is the contextual eligibility modifier. Its syntax and HIR markers are implemented; runtime integration is in progress. The contract grants permission during execution of the body and synchronous callees, restores surrounding permission on exit, and captures no permission when creating a closure. It keeps regular `do` fault timing. A trailing `while` condition uses surrounding permission; only each loop body enters the authored permission. Each `do` accepts at most one modifier (`all`, `device`, or `eligible`); compose through nested blocks, never combined or repeated words. `corpus/fac/eligible.fab` teaches the language/control surface and does not prove GPU placement.
+
 - Reduction and search: `reduce via first from xs let x { return x ≻ 2.0 }` picks the first matching tensor or matrix element in row-major order (always optional; the predicate runs for every element; the old `primus_quem` / `ubi` form is gone). A list has `xs.find(pred)` (stops at the first match; `none` or the element, never nested) and `xs.extend(ys)` (appends in place; the receiver must be an unbounded `mut list<T>`).
 
 ```fab
@@ -167,6 +169,11 @@ faber explain --list                 # glyph / keyword / grammar-term reference
 faber explain fn                     # a term in the reader's locale (`faber explain --locale la functio`)
 faber format <path> --width 100      # opt-in wrapping (`[format] width = N`); unwrapped without either
 ```
+
+`faber format <path>` is report-only: it writes nothing and exits `1` when
+formatted output differs. `--check` explicitly selects the same drift check;
+use `--write` to apply changes or `--stdout` to print the formatted output
+(for exactly one input file).
 
 Run routes beyond the runner (all take program arguments after `--`, and pass standard streams and the program's own exit status through):
 
@@ -350,6 +357,7 @@ locale pack.
 - There is no `@ externa` / `@ subsidia` (`SEM018`); native routes are `call 'mod:op' (args) ↦ T` (la `ad`), and library source (Norma and the sibling libraries) uses none of them.
 - Every `class` field needs `let`/`mut`/`const` (la `sit`/`varia`/`fixum`): `let T x` and `mut T x` are per-instance, `const T X = e` is the type-level compile-time constant (`static`/`generis` is retired); a module constant is `const T X = e`.
 - Capacities carry `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (bare counts there are `SEM008`; bracket extents `vf32[4]` and `_` holes are unchanged). Explicit generic call sizes carry it too: `mk<int, size 4>(xs)`, `construct<int, size [2, 3]>(xs)`; a missing marker is `SEM057 size_marker_required`. `list<T, size N>` is at most N elements (`size 0 … N`), not exactly N; `size lo ‥ hi` is a half-open length range and `size lo … hi` includes `hi`. Growth past the maximum or removal below the minimum reports on `⇥`; a minimum of one or more makes `first()` and `last()` non-optional. A fresh short list literal takes its destination's capacity (also in class fields and across imports); an over-long literal is refused.
+- `size` is the exact naturals, including zero; `int` can be negative. Lift a run-time integer explicitly at the checked store (`const size N ← n`, or `size n` for a run-time tensor extent); a negative value reports a recoverable error. A bare value name is never an implicit lift, and an `int` parameter does not become a size by inference: spell `size` where the run-time value is supplied. Reading a size as a value safely widens to read-only `int` (`N + 1`). Compile-time sizes use `const size N = 2`; see `corpus/tensor/size-law.fab`.
 - Sized numerics are bare width markers (`i32`, `u8`, `f32`, `d64`, `inf`); wrapped `int<W>` forms (la `numerus<W>`) are `PARSE040`. Policy words keep their argument (`trapping<W>`, `wrapping<W>`, `saturating<W>`).
 - A newline ends a bare `return`: the value must start on the `return` line.
 - Type arguments are invariant: a named `list<u8>` is not a `list<int>` (write `↦ list<int>` or build a fresh destination; same for tuples, references, function types). A generic class method keeps its type parameter rigid, so `T ∪ none` cannot be stored into `T` unhandled. Guards, loop bounds and lengths can prove a list or text `at` / `slice` safe, so no handler is needed (mutation invalidates the proof). A function or module value may share a type word such as `list` or `tensor`.

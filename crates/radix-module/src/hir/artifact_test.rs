@@ -151,6 +151,16 @@ fn minimal_test_artifact() -> HirArtifact {
         shape_obligations: radix_hir_fhir::ShapeObligationTableWire::default(),
         contract_roles: radix_hir_fhir::ContractRolesWire::default(),
         kernel_requirements: radix_hir_fhir::KernelRequirementsWire::default(),
+        kernel_eligibility: radix_hir_fhir::KernelEligibilityWire {
+            functions: vec![(
+                radix_types::DefId(0),
+                radix_hir_fhir::FunctionEligibilityWire {
+                    status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                    reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingBody],
+                    dependencies: Vec::new(),
+                },
+            )],
+        },
         tensor_edge_policies: radix_hir_fhir::TensorEdgePolicyTableWire::default(),
         display_tokens: DisplayTokensWire {
             true_: "true".to_string(),
@@ -192,6 +202,7 @@ fn empty_presentation() -> radix_hir::HirPresentation {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     }
@@ -1357,6 +1368,21 @@ fn user_range_def_id_loads_ok() {
     };
 
     artifact.hir.items = vec![item0, item1];
+    artifact.kernel_eligibility.functions = artifact
+        .hir
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.def_id,
+                radix_hir_fhir::FunctionEligibilityWire {
+                    status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                    reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingAnalysis],
+                    dependencies: Vec::new(),
+                },
+            )
+        })
+        .collect();
     // Ensure interner has enough entries for all symbols used.
     artifact.interner = vec!["func0".to_string(), "x".to_string(), "func1".to_string()];
 
@@ -1463,6 +1489,7 @@ fn serialize_load_roundtrip_ok() {
         "local".to_string(),
     ];
 
+    artifact.kernel_eligibility.functions[0].0 = artifact.hir.items[0].def_id;
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -1633,6 +1660,7 @@ fn presentation_dangling_attachment_anchor() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -1678,6 +1706,7 @@ fn presentation_dangling_entry_anchor() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -1725,6 +1754,7 @@ fn presentation_duplicate_owner_anchor() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -1772,6 +1802,7 @@ fn presentation_duplicate_attachment_owner() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -1822,6 +1853,7 @@ fn presentation_dangling_comment_symbol() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -1872,6 +1904,7 @@ fn presentation_dangling_def_backref() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -2028,6 +2061,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         shape_obligations: crate::hir::serialize::from_analyzed(unit, "x", "x").shape_obligations,
         contract_roles: crate::hir::serialize::from_analyzed(unit, "x", "x").contract_roles,
         kernel_requirements: crate::hir::serialize::from_analyzed(unit, "x", "x").kernel_requirements,
+        kernel_eligibility: crate::hir::serialize::from_analyzed(unit, "x", "x").kernel_eligibility,
         tensor_edge_policies: crate::hir::serialize::from_analyzed(unit, "x", "x").tensor_edge_policies,
         display_tokens: crate::hir::serialize::from_analyzed(unit, "x", "x").display_tokens,
         conversation_constructor: crate::hir::serialize::from_analyzed(unit, "x", "x").conversation_constructor,
@@ -2116,7 +2150,17 @@ fn struct_field_type_sites_remap_to_struct_owner_once() {
     );
 }
 
-#[cfg(all(feature = "hir-rust", feature = "hir-ts", feature = "hir-go", feature = "hir-swift"))]
+// Each leg selects itself by its own feature below, so a build with any one
+// of them keeps the probe and its available legs: the Faber leg does not
+// need the four private backends. With none of them the probe has nothing
+// to prove and compiles out.
+#[cfg(any(
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "hir-go",
+    feature = "hir-swift",
+    feature = "hir-faber"
+))]
 #[test]
 fn hir_artifact_round_trip_acceptance() {
     // Source matching the hello-world fixture.
@@ -2131,13 +2175,21 @@ fn hir_artifact_round_trip_acceptance() {
 
     use crate::codegen::{Target, generate_from_analyzed};
 
-    let targets: &[(Target, &str)] = &[
+    let targets: Vec<(Target, &str)> = [
+        #[cfg(feature = "hir-rust")]
         (Target::HirRust, "Rust"),
+        #[cfg(feature = "hir-ts")]
         (Target::HirTypeScript, "TypeScript"),
+        #[cfg(feature = "hir-go")]
         (Target::HirGo, "Go"),
+        #[cfg(feature = "hir-swift")]
         (Target::HirSwift, "Swift"),
+        #[cfg(feature = "hir-faber")]
         (Target::HirFaber, "Faber"),
-    ];
+    ]
+    .into_iter()
+    .collect();
+    assert!(!targets.is_empty(), "at least one HIR target feature must be enabled");
 
     // Phase 1: run codegen on the original unit, capture outputs.
     let original_outputs: Vec<_> = targets
@@ -2582,12 +2634,11 @@ fn output_code(output: &crate::Output) -> &str {
     }
 }
 
-/// Need: an `ordo` comparison orders by declared discriminant, and a
-/// loaded unit must carry the order rows that say so. Without them it lowered
-/// the comparison as a plain operator and gave wrong results on every target.
+/// An `ordo` comparison orders by declared discriminant, and a loaded unit
+/// must carry the order rows that say so. Without them it lowered the
+/// comparison as a plain operator and gave wrong results on every target.
 #[test]
 fn ordo_order_rows_survive_the_fhir_round_trip() {
-    use crate::codegen::{Target, generate_from_analyzed};
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
@@ -2597,53 +2648,82 @@ fn ordo_order_rows_survive_the_fhir_round_trip() {
         "enum Status {\n    pending = 10,\n    active,\n    done = -3\n}\n\n",
         "main {\n    print Status.done ≺ Status.pending\n}\n",
     );
-    let latin = crate::locale::latin_locale_pack();
-    let surface = crate::locale::KeywordSurface::new(&latin);
-    let targets = [
-        #[cfg(feature = "hir-rust")]
-        Target::HirRust,
-        #[cfg(feature = "hir-ts")]
-        Target::HirTypeScript,
-        #[cfg(feature = "hir-go")]
-        Target::HirGo,
-        #[cfg(feature = "hir-swift")]
-        Target::HirSwift,
-        #[cfg(feature = "hir-python")]
-        Target::HirPython,
-    ];
-    assert!(!targets.is_empty(), "at least one HIR target feature must be enabled");
+    let session = Session::new(Config::default().with_latin_locale());
+    let direct = analyze_source(&session, "ordo-order.fab", source, AnalyzeRequest::default())
+        .expect("ordo comparison fixture analyzes");
+    let direct_rows = &direct.tensor_edge_policies.ordo_order;
+    assert_eq!(
+        direct_rows.comparisons.len(),
+        1,
+        "analysis records the order rows of the one comparison"
+    );
 
-    for target in targets {
-        let session = Session::new(
-            Config::default()
-                .with_latin_locale()
-                .with_dev_locale_root()
-                .with_target(target),
-        );
-        let direct = analyze_source(&session, "ordo-order.fab", source, AnalyzeRequest::default())
-            .expect("ordo comparison fixture analyzes");
-        let direct_rows = &direct.tensor_edge_policies.ordo_order;
-        assert_eq!(
-            direct_rows.comparisons.len(),
-            1,
-            "analysis records the order rows of the one comparison for {target:?}"
-        );
+    let artifact = from_analyzed(&direct, "ordo-order", "ordo-order.fab");
+    let bytes = postcard::to_allocvec(&artifact).expect("serialize ordo artifact");
+    let loaded = load_fhir(&bytes).expect("ordo artifact must load");
 
-        let artifact = from_analyzed(&direct, "ordo-order", "ordo-order.fab");
-        let bytes = postcard::to_allocvec(&artifact).expect("serialize ordo artifact");
-        let loaded = load_fhir(&bytes).expect("ordo artifact must load");
+    assert_eq!(
+        &loaded.tensor_edge_policies.ordo_order, direct_rows,
+        "the loaded unit must carry the direct unit's order rows"
+    );
 
-        assert_eq!(
-            &loaded.tensor_edge_policies.ordo_order, direct_rows,
-            "the loaded unit must carry the direct unit's order rows for {target:?}"
-        );
-        let direct_output = generate_from_analyzed(target, &direct, &surface).expect("direct ordo codegen");
-        let loaded_output = generate_from_analyzed(target, &loaded, &surface).expect("loaded ordo codegen");
-        assert_eq!(
-            output_code(&direct_output),
-            output_code(&loaded_output),
-            "the loaded unit must compare ordo values by declared discriminant like the direct unit for {target:?}"
-        );
+    // Optional HIR backends also prove that loading the rows leaves emitted
+    // comparison semantics unchanged. The target-independent assertions above
+    // keep the artifact boundary covered in builds without those backends.
+    #[cfg(any(
+        feature = "hir-rust",
+        feature = "hir-ts",
+        feature = "hir-go",
+        feature = "hir-swift",
+        feature = "hir-python"
+    ))]
+    {
+        use crate::codegen::{Target, generate_from_analyzed};
+
+        let latin = crate::locale::latin_locale_pack();
+        let surface = crate::locale::KeywordSurface::new(&latin);
+        let targets = [
+            #[cfg(feature = "hir-rust")]
+            Target::HirRust,
+            #[cfg(feature = "hir-ts")]
+            Target::HirTypeScript,
+            #[cfg(feature = "hir-go")]
+            Target::HirGo,
+            #[cfg(feature = "hir-swift")]
+            Target::HirSwift,
+            #[cfg(feature = "hir-python")]
+            Target::HirPython,
+        ];
+        for target in targets {
+            let session = Session::new(
+                Config::default()
+                    .with_latin_locale()
+                    .with_dev_locale_root()
+                    .with_target(target),
+            );
+            let direct = analyze_source(&session, "ordo-order.fab", source, AnalyzeRequest::default())
+                .expect("ordo comparison fixture analyzes");
+            let direct_rows = &direct.tensor_edge_policies.ordo_order;
+            assert_eq!(
+                direct_rows.comparisons.len(),
+                1,
+                "analysis records the order rows for {target:?}"
+            );
+            let artifact = from_analyzed(&direct, "ordo-order", "ordo-order.fab");
+            let bytes = postcard::to_allocvec(&artifact).expect("serialize ordo artifact");
+            let loaded = load_fhir(&bytes).expect("ordo artifact must load");
+            assert_eq!(
+                &loaded.tensor_edge_policies.ordo_order, direct_rows,
+                "the loaded unit must carry the direct unit's order rows for {target:?}"
+            );
+            let direct_output = generate_from_analyzed(target, &direct, &surface).expect("direct ordo codegen");
+            let loaded_output = generate_from_analyzed(target, &loaded, &surface).expect("loaded ordo codegen");
+            assert_eq!(
+                output_code(&direct_output),
+                output_code(&loaded_output),
+                "the loaded unit must compare ordo values by declared discriminant like the direct unit for {target:?}"
+            );
+        }
     }
 }
 
@@ -3163,4 +3243,55 @@ fn tensor_sum(tf32[4] x) → f32 {
         load_en_unit_for(source, target)
             .unwrap_or_else(|err| panic!("{target:?}: AIR-unrolled unit must load: {err:?}"));
     }
+}
+
+#[test]
+fn kernel_eligibility_facts_survive_fhir_round_trip() {
+    use crate::codegen::Target;
+    use crate::driver::{Config, Session, analyze_source};
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_target(Target::HirRust),
+    );
+    let source = "functio leaf(f32 x) → f32 { redde x * x }
+functio generic<T>(f32 x) → f32 { redde x }
+functio noisy(f32 x) → f32 { scribe x redde x }";
+    let direct =
+        analyze_source(&session, "eligibility.fab", source, AnalyzeRequest::default()).expect("fixture analyzes");
+    let artifact = crate::hir::serialize::from_analyzed(&direct, "eligibility", "eligibility.fab");
+    assert!(artifact.kernel_eligibility.functions.iter().any(|(_, row)| row.reasons.iter().any(|reason| matches!(reason, radix_hir_fhir::EligibilityReasonWire::Legality(error) if error.issue.is_some()))));
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode facts");
+    let loaded = load_fhir(&bytes).expect("load facts");
+    assert_eq!(direct.kernel_eligibility, loaded.kernel_eligibility);
+    assert_eq!(
+        direct.application_view().kernel_eligibility,
+        loaded.application_view().kernel_eligibility
+    );
+}
+
+#[test]
+fn fhir_missing_eligibility_fact_fails_closed() {
+    let mut artifact = minimal_test_artifact();
+    artifact.kernel_eligibility.functions.clear();
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode malformed facts");
+    assert!(matches!(
+        load_fhir(&bytes),
+        Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
+    ));
+}
+
+#[test]
+fn fhir_proven_eligibility_with_missing_callee_fails_closed() {
+    let mut artifact = minimal_test_artifact();
+    let row = &mut artifact.kernel_eligibility.functions[0].1;
+    row.status = radix_hir_fhir::EligibilityStatusWire::Proven;
+    row.reasons.clear();
+    row.dependencies.push(radix_types::DefId(999_999));
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode malformed facts");
+    assert!(matches!(
+        load_fhir(&bytes),
+        Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
+    ));
 }

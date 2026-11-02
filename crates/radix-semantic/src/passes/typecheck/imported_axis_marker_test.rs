@@ -53,6 +53,7 @@ fn rows_callable() -> InterfaceCallable {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     }
 }

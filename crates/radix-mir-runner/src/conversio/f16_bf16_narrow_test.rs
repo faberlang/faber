@@ -71,7 +71,7 @@ fn f16_bf16_narrow_rounds_each_source_at_target_width() {
         Value::Float(9_077_567_998_918_656.0),
     );
     assert_eq!(
-        convert(Value::Str("0.1".to_owned()), NumericWidth::F16).expect("text to f16"),
+        convert(Value::Str("0.1".into()), NumericWidth::F16).expect("text to f16"),
         Value::Float(0.099_975_585_937_5),
     );
     assert_eq!(

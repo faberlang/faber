@@ -32,6 +32,45 @@ fn test_seams() -> EmissionSeams {
         emit_go: never_exercised_go_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        #[cfg(feature = "hir-python")]
+        emit_python: never_exercised_python_emission,
+    }
+}
+
+/// Never-exercised Python emission: these tests only run the Rust path, and
+/// the python dispatch probe only proves the seam is reached.
+#[cfg(feature = "hir-python")]
+fn never_exercised_python_emission(
+    _package: &AnalyzedProgram,
+    _input: &Path,
+) -> PackageModuleEmission {
+    PackageModuleEmission {
+        compile_result: radix_module::CompileResult {
+            output: Some(radix_module::Output::Python(radix_module::PythonOutput {
+                code: String::new(),
+            })),
+            diagnostics: Vec::new(),
+        },
+        modules: Vec::new(),
+    }
+}
+
+/// Python emission with one sibling module: proves the single-stream emit
+/// path refuses a sibling collection by name without linking a real Python
+/// assembly (the real assembly is faber-side and proven there).
+#[cfg(feature = "hir-python")]
+fn python_emission_with_one_sibling(
+    _package: &AnalyzedProgram,
+    _input: &Path,
+) -> PackageModuleEmission {
+    PackageModuleEmission {
+        compile_result: radix_module::CompileResult {
+            output: Some(radix_module::Output::Python(radix_module::PythonOutput {
+                code: String::new(),
+            })),
+            diagnostics: Vec::new(),
+        },
+        modules: vec![("planum.py".to_owned(), String::new())],
     }
 }
 
@@ -80,6 +119,63 @@ fn never_exercised_ts_emission(
     unreachable!("ts emission is a faber-side seam; radix-program tests only run the Rust path")
 }
 
+/// Dispatch-completing stand-ins for the plan-gate sweep: the Go and
+/// TypeScript product emitters are faber-side seams, so the sweep replaces
+/// them with trivial successes to prove those targets dispatch to assembly
+/// (and never report the removed pending issue) without linking the product
+/// codegen.
+#[cfg(any(feature = "hir-go", feature = "hir-ts"))]
+fn dispatch_probe_seams() -> EmissionSeams {
+    #[cfg(feature = "hir-go")]
+    fn stub_go_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
+        PackageCompileResult {
+            compile_result: radix_module::CompileResult {
+                output: Some(Output::Go(radix_module::GoOutput {
+                    code: String::new(),
+                })),
+                diagnostics: Vec::new(),
+            },
+            go_modules: Vec::new(),
+            python_modules: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "hir-ts")]
+    fn stub_ts_emission(_package: &AnalyzedProgram, _input: &Path) -> radix_module::CompileResult {
+        radix_module::CompileResult {
+            output: Some(radix_module::Output::TypeScript(
+                radix_module::TypeScriptOutput {
+                    code: String::new(),
+                },
+            )),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "hir-python")]
+    fn stub_python_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageModuleEmission {
+        PackageModuleEmission {
+            compile_result: radix_module::CompileResult {
+                output: Some(radix_module::Output::Python(radix_module::PythonOutput {
+                    code: String::new(),
+                })),
+                diagnostics: Vec::new(),
+            },
+            modules: Vec::new(),
+        }
+    }
+
+    EmissionSeams {
+        analysis: test_analysis_seams(),
+        #[cfg(feature = "hir-go")]
+        emit_go: stub_go_emission,
+        #[cfg(feature = "hir-ts")]
+        emit_ts: stub_ts_emission,
+        #[cfg(feature = "hir-python")]
+        emit_python: stub_python_emission,
+    }
+}
+
 /// Real Go emission seam for the single-stream merge test: one full Go file
 /// per unit, the raw shape `radix-module` emits before product assembly wraps
 /// (or drops) the sibling files.
@@ -107,7 +203,6 @@ fn go_package_test_emission(package: &AnalyzedProgram, _input: &Path) -> Package
             diagnostics: package.diagnostics.clone(),
         },
         go_modules,
-        #[cfg(feature = "hir-python")]
         python_modules: Vec::new(),
     }
 }
@@ -211,7 +306,8 @@ fn compile_package_rust_targets_plan_go_and_python() {
     // Target-neutral planning parity: the Rust emission entry must reject
     // non-HIR package targets through the same plan gates the dispatcher
     // applies (unsupported targets are rejected; Go and TypeScript dispatch to
-    // product seams, while python exercises the assembly-pending branch).
+    // product seams, python assembles compiler-side, and haskell declines by
+    // name through the plan gate, proven by its own test below).
     let dir = temp_dir("plan-gates");
     fs::create_dir_all(dir.join("src")).expect("create src");
     fs::write(
@@ -248,21 +344,127 @@ entry = "main.fab"
 
     #[cfg(feature = "hir-python")]
     {
-        let pending = compile_package(
+        // The python target dispatches to the product assembly seam: a
+        // single-unit package reaches Python output, and no target reports
+        // the old assembly-pending issue anymore.
+        let compiled = compile_package_result(
             &Config::default().with_target(Target::HirPython),
             &dir,
             &test_seams(),
         );
         assert!(
-            pending
+            compiled.compile_result.success(),
+            "expected python package assembly to compile, got {:?}",
+            compiled
+                .compile_result
+                .diagnostics
+                .iter()
+                .map(|diag| (diag.code, diag.issue()))
+                .collect::<Vec<_>>()
+        );
+        assert!(matches!(
+            compiled.compile_result.output,
+            Some(radix_module::Output::Python(_))
+        ));
+        assert_eq!(compiled.python_modules, [] as [(String, String); 0]);
+    }
+}
+
+#[cfg(feature = "hir-haskell")]
+#[test]
+fn compile_package_haskell_declines_by_name() {
+    // The haskell target declines a package by name, like swift, sexp,
+    // llvm and c: imports are rejected by name today
+    // (`haskell_target_import_identity_missing`), so sibling units cannot
+    // assemble. The plan-gate rejection names the target and that cause —
+    // never the removed `package_target_assembly_pending`.
+    let dir = temp_dir("haskell-declines");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "haskell-declines"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+
+    let declined = compile_package(
+        &Config::default().with_target(Target::HirHaskell),
+        &dir,
+        &test_seams(),
+    );
+    assert!(
+        declined.diagnostics.iter().any(|diag| {
+            diag.code == Some("PKG001")
+                && diag.issue() == Some("package_target_unsupported")
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "target" && arg.value == "haskell")
+        }),
+        "expected haskell to decline by name through the plan gate, got {:?}",
+        declined
+            .diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue(), &diag.args))
+            .collect::<Vec<_>>()
+    );
+}
+
+// The sweep needs the dispatch-completing stand-ins above, which exist only
+// where the Go / TypeScript seam fields do.
+#[cfg(any(feature = "hir-go", feature = "hir-ts"))]
+#[test]
+fn no_target_reports_package_target_assembly_pending() {
+    // The pending branch is gone: every non-Rust target either dispatches to
+    // its assembly or declines through the plan gate.
+    let dir = temp_dir("pending-gone");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "pending-gone"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+    let targets = [
+        Target::HirGo,
+        Target::HirTypeScript,
+        Target::HirHaskell,
+        Target::HirC,
+        Target::HirSwift,
+        Target::MirLlvm,
+        Target::MirSexp,
+        Target::MirWgsl,
+    ];
+    for target in targets {
+        let result = compile_package(
+            &Config::default().with_target(target),
+            &dir,
+            &dispatch_probe_seams(),
+        );
+        assert!(
+            !result
                 .diagnostics
                 .iter()
                 .any(|diag| diag.issue() == Some("package_target_assembly_pending")),
-            "expected package_target_assembly_pending, got {:?}",
-            pending
+            "{target} must not report package_target_assembly_pending, got {:?}",
+            result
                 .diagnostics
                 .iter()
-                .map(|diag| diag.issue())
+                .map(|diag| (diag.code, diag.issue()))
                 .collect::<Vec<_>>()
         );
     }
@@ -448,6 +650,8 @@ class Circle implements Figurable {
         emit_go: go_package_test_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        #[cfg(feature = "hir-python")]
+        emit_python: never_exercised_python_emission,
     };
     let result = compile_package(
         &Config::default().with_target(Target::HirGo),
@@ -485,6 +689,95 @@ class Circle implements Figurable {
         !output.code.contains("/* unresolved_def */"),
         "no unresolved placeholder may reach emitted Go:\n{}",
         output.code
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "hir-python")]
+#[test]
+fn compile_package_python_single_stream_refuses_sibling_modules() {
+    // The single-stream emit path has no Python fold (every unit is its own
+    // module namespace), so a collection with siblings is refused by name
+    // instead of silently emitting only the entry. The envelope path keeps
+    // the module set for the product writer. The collection comes from a
+    // stub seam: the refusal is dispatch-side, and the real assembly is
+    // faber-side (proven there).
+    let dir = temp_dir("python-single-stream");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-single-stream"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(
+        dir.join("src/planum.fab"),
+        r#"
+module geometry
+
+@ public
+fn area(int width, int height) → int {
+    return width * height
+}
+"#,
+    )
+    .expect("write sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./planum"
+
+main {
+    print geometry.area(3, 4)
+}
+"#,
+    )
+    .expect("write entry");
+
+    let mut envelope_seams = test_seams();
+    envelope_seams.emit_python = python_emission_with_one_sibling;
+    let envelope = compile_package_result(
+        &Config::default().with_target(Target::HirPython),
+        &dir,
+        &envelope_seams,
+    );
+    assert!(
+        envelope.compile_result.success(),
+        "the envelope path must keep the module set, got {:?}",
+        envelope
+            .compile_result
+            .diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(envelope.python_modules.len(), 1);
+
+    let mut single_stream_seams = test_seams();
+    single_stream_seams.emit_python = python_emission_with_one_sibling;
+    let single_stream = compile_package(
+        &Config::default().with_target(Target::HirPython),
+        &dir,
+        &single_stream_seams,
+    );
+    assert!(single_stream.output.is_none());
+    assert!(
+        single_stream
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("package_python_single_stream_unsupported")),
+        "expected the named single-stream refusal, got {:?}",
+        single_stream
+            .diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue()))
+            .collect::<Vec<_>>()
     );
     let _ = fs::remove_dir_all(&dir);
 }

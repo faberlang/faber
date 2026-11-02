@@ -1,30 +1,30 @@
-//! Reader-locale pack schema and registry projection.
+//! Reader-locale pack loading, validation, and compiler-identity projection.
 //!
-//! Reader packs bind human-facing source spellings and diagnostic templates onto
-//! the fixed compiler core: [`TokenKind`](radix_lexer::TokenKind), semantic
-//! primitive and collection identities, receiver intrinsic method identities,
-//! and stable diagnostic codes. This module owns the TOML-facing schema,
-//! validation layer, and keyword lookup used by explicit pack-aware lexer
-//! activation. Product locale selection remains a separate phase.
+//! TOML rows bind source spellings and diagnostic templates to existing keyword,
+//! type, intrinsic, and diagnostic registries; they do not introduce compiler
+//! identities. This module produces owned `LocalePack` values and their derived
+//! lookup tables. Product locale selection belongs to `faber` and the module
+//! driver, not to this schema. Pack-aware lexing consumes `radix_lexer::KeywordPack`;
+//! semantic resolution/typechecking consume type and member projections, and
+//! HIR-to-Faber emission consumes `KeywordSurface`. No HIR or type arena is owned here.
 //!
-//! INVARIANTS
-//! ==========
-//! - Pack rows map onto existing compiler ids; they do not create new tokens,
-//!   type identities, or diagnostic codes.
-//! - Latin fallback is explicit pack data.
-//! - Diagnostic templates use named placeholders only. Positional placeholders
-//!   such as `{0}` are rejected before a renderer sees them. Optional fragments
-//!   may be gated by a named placeholder with `{?name|prefix|suffix}`. A doubled
-//!   open brace `{{` renders one literal `{` (there is no `}}` form, and a lone
-//!   `}` stays literal).
+//! Text loading validates only the supplied document. File loading additionally
+//! checks local exemplar files and merges non-Latin parents before validating the
+//! result. `inherits = "la"` declares fallback, without loading Latin rows. Validation
+//! checks known identities, keyword-group closure, spelling collisions, template
+//! syntax, and required LLM artifacts; it is not a complete registry-coverage check.
+//! Library-member fragments use a narrower metadata/member validation boundary.
 //!
-//!   WHY: diagnostics must be able to quote the language's own braced syntax —
-//!   LEX003's `u{...}` hex escape, SEM016's `_ { … }` — without the renderer
-//!   reading those braces as placeholders.
-//! - A library may ship member-only packs at `<lib>/locale/<id>/pack.toml`.
-//!   Those files are not reader packs: they carry `[pack]` + `[[library_members]]`
-//!   and are merged into the consumer reader pack before projection. A missing
-//!   library pack or missing row keeps the canonical source name.
+//! Constructors finalize lookup caches before returning; callers must keep public
+//! spelling rows unchanged to retain that coherence. Lookup misses do not implicitly
+//! accept Latin input: emit-side Latin fallback and source acceptance are distinct.
+//! Templates use named placeholders, optional `{?name|prefix|suffix}` fragments,
+//! and `{{` for a literal `{`; a lone `}` is literal, not a second escape form.
+//!
+//! Loaders return structured errors rather than emitting diagnostics. Path loaders
+//! read pack text and may query exemplar metadata; string loading/rendering do no file I/O.
+//! Suggestion lookup shares synchronized, bounded-per-table process-wide memos.
+//! No path here writes files, launches processes, or executes source programs.
 
 use crate::all_diagnostic_specs;
 use crate::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
@@ -45,33 +45,58 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-/// Reader pack schema version accepted by this implementation.
+/// Reader-pack schema version required by metadata validation.
+///
+/// Omitted TOML `schema_version` fields default to this value; other values
+/// produce `LocalePackIssue::UnsupportedSchemaVersion` rather than migration.
 pub const LOCALE_PACK_SCHEMA_VERSION: u32 = 1;
 
-/// Validated reader-locale pack data.
+/// Reader spellings, member projections, diagnostic templates, and derived lookups.
+///
+/// Full reader-pack constructors validate against the current registries; the
+/// member-fragment constructor deliberately validates only metadata and member
+/// rows. `latin_locale_pack` builds a registry scaffold without loading files.
+///
+/// Treat `keywords`, `types`, and `intrinsics` as immutable after construction:
+/// their public mutability does not refresh private caches, and validation does
+/// not repair caches. Map keys must agree with each binding's `key`. Cloning
+/// copies rows and caches but shares the suggestion memo for the same spelling
+/// table; equality ignores memo contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalePack {
+    /// Pack identity, schema version, and explicitly declared fallback policy.
     pub metadata: LocalePackMetadata,
+    /// Registry keyword key to canonical reader spelling and accepted aliases.
+    /// Changing rows after construction leaves keyword lookup caches stale.
     pub keywords: BTreeMap<String, KeywordBinding>,
+    /// Registry type key to reader spellings and semantic family identity.
+    /// Changing rows after construction leaves type lookup caches stale.
     pub types: BTreeMap<String, TypeBinding>,
     /// Scoped public library-member projections keyed by stable module identity.
     ///
     /// The value is the primary surface used for HIR/codegen projection. A
     /// canonical member may have additional explicitly declared surfaces in
     /// `library_member_surfaces` (for example, an English surface plus an
-    /// identity row for a provider's existing public spelling).
+    /// identity row for a provider's existing public spelling). Use
+    /// `merge_library_members_from` to keep both views aligned; direct map edits
+    /// can leave the private alias/reverse-lookup table stale.
     pub library_members: BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, String>>,
     /// All explicitly declared surfaces for each canonical library member.
     ///
-    /// This preserves duplicate canonical rows in a pack so an identity row
-    /// can authorize the canonical spelling without discarding a distinct
-    /// localized surface used for projection.
+    /// Distinct surfaces retain declaration order even if a later translated
+    /// row replaces an identity row as the primary emission spelling. Repeated
+    /// identical surfaces for the same key are deduplicated during projection.
     library_member_surfaces:
         BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, Vec<String>>>,
-    /// Intrinsic-name projection: canonical registry name → localized surface
-    /// spelling. A missing row means canonical-only spelling (identity).
+    /// Canonical intrinsic registry name to reader spellings, shared across all
+    /// receiver families owning that name. Emit lookup keeps an absent name
+    /// unchanged; reverse lookup requires an explicit row. Mutation leaves
+    /// intrinsic lookup caches stale.
     pub intrinsics: BTreeMap<String, IntrinsicBinding>,
+    /// Stable diagnostic code to message/help templates and issue-specific rows.
+    /// Missing codes are allowed and cause rendering to return `Ok(None)`.
     pub diagnostics: BTreeMap<String, DiagnosticTemplate>,
+    /// Prompt and exemplar references carried for source-generation consumers.
     pub llm: LlmArtifacts,
 
     // Reverse-lookup surface caches for the HIR→Faber emit direction.
@@ -125,13 +150,17 @@ pub struct LocalePack {
 }
 
 impl LocalePack {
-    /// Build a validated pack from TOML text.
+    /// Build and validate only the rows in TOML text, without filesystem access.
+    ///
+    /// `inherits` is retained as metadata, not resolved, and exemplar paths are
+    /// not checked for existence. Missing registry rows are permitted except
+    /// when a partially declared keyword group requires its remaining members.
     ///
     /// # Errors
     ///
-    /// Returns [`LocalePackLoadError::Toml`] when the source is not valid TOML,
-    /// or [`LocalePackLoadError::Validation`] when the pack data fails semantic
-    /// validation.
+    /// Returns [`LocalePackLoadError::Toml`] for invalid TOML or incompatible
+    /// schema field shapes, or [`LocalePackLoadError::Validation`] when the
+    /// projected pack data fails semantic validation.
     pub fn from_toml_str(source: &str) -> Result<Self, LocalePackLoadError> {
         let document: ReaderPackToml = toml::from_str(source).map_err(LocalePackLoadError::Toml)?;
         let pack = document.into_pack();
@@ -143,7 +172,14 @@ impl LocalePack {
         }
     }
 
-    /// Load and validate a reader pack from a TOML file.
+    /// Read a UTF-8 TOML pack, resolve inheritance, and validate the merged rows.
+    ///
+    /// Every document's exemplar paths are checked relative to its own file
+    /// before inheritance. Non-`la` parents load recursively from sibling pack
+    /// directories for `pack.toml`, or sibling `<parent>.toml` files otherwise.
+    /// Child rows replace parent rows by key, not by individual alias or issue;
+    /// metadata and LLM artifacts remain the child's. Latin inheritance only
+    /// declares fallback and does not read or merge a Latin parent.
     ///
     /// # Errors
     ///
@@ -154,6 +190,11 @@ impl LocalePack {
         Self::from_toml_path_inner(path.as_ref(), &mut BTreeSet::new())
     }
 
+    /// Track the active inheritance chain, then validate each completed pack.
+    ///
+    /// Path canonicalization joins equivalent existing paths for cycle detection.
+    /// The set is local to one top-level load, so an error discards the entire chain;
+    /// only successful recursive loads need remove their active-path entry.
     fn from_toml_path_inner(
         path: &Path,
         loading: &mut BTreeSet<PathBuf>,
@@ -168,6 +209,10 @@ impl LocalePack {
         validate_loaded_locale_pack(pack)
     }
 
+    /// Deserialize and project local rows before checking their exemplar paths.
+    ///
+    /// Checking before inheritance preserves the declaring file as each exemplar's
+    /// base directory; parent and child may use identical relative names.
     fn load_local_toml_pack(path: &Path) -> Result<Self, LocalePackLoadError> {
         let document = read_locale_pack_toml(path)?;
         let pack = document.into_pack();
@@ -175,6 +220,10 @@ impl LocalePack {
         Ok(pack)
     }
 
+    /// Load a non-Latin parent recursively before applying child row overrides.
+    ///
+    /// The parent must independently validate before its rows can be inherited;
+    /// a child cannot repair an invalid parent by replacing the offending rows.
     fn apply_inherited_pack(
         path: &Path,
         pack: LocalePack,
@@ -198,9 +247,11 @@ impl LocalePack {
 
     /// Return the token kind bound to an exact localized keyword spelling.
     ///
-    /// Pack-aware lexing intentionally uses only spellings declared in the pack
-    /// row. It does not add implicit Latin fallback; fallback needs a diagnostic
-    /// path before mixed-locale source can be accepted safely.
+    /// Supply NFKC-normalized text, as the lexer does: cached canonical/alias
+    /// keys are normalized during construction, but this method does not
+    /// normalize its argument. Returns `None` for an absent spelling or a
+    /// contextual keyword with no token kind. Use `keyword_latin_key` to
+    /// distinguish the latter. No implicit Latin spelling is accepted.
     #[must_use]
     pub fn keyword_token_kind(&self, text: &str) -> Option<TokenKind> {
         let key = self.keyword_latin_key_by_spelling.get(text)?;
@@ -212,7 +263,8 @@ impl LocalePack {
     /// Unlike [`Self::keyword_token_kind`], this also resolves contextual
     /// keywords whose `token_kind` is `None` (recognized by spelling in
     /// parser-owned grammar slots). Returns the Latin registry key, or `None`
-    /// when the spelling is not a declared keyword in this pack.
+    /// when the spelling is not a declared keyword in this pack. Input must
+    /// already be NFKC-normalized; the result borrows this pack, not the registry.
     #[must_use]
     pub fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         self.keyword_latin_key_by_spelling
@@ -220,16 +272,19 @@ impl LocalePack {
             .map(String::as_str)
     }
 
-    /// Return a canonical keyword spelling near unaccepted source text.
+    /// Suggest an owned canonical reader keyword spelling for arbitrary text.
     ///
-    /// Exact accent/width-equivalent spellings win first. Edit-distance
-    /// candidates are suggestions only; they do not make the spelling valid
-    /// source.
+    /// Exact accent/width-folded matches win in registry-key/alias order, even
+    /// for already accepted spellings. Otherwise Levenshtein distance is at
+    /// most one for spellings of four Unicode scalar values or fewer, two for
+    /// longer spellings; ties prefer the lexicographically smaller canonical.
+    /// These are suggestions only and do not authorize source acceptance.
     ///
-    /// The edit-distance phase is gated by a pack-level length pre-check and a
-    /// per-spelling length check. Inputs that cannot match any keyword under
-    /// the distance threshold return `None` without Levenshtein work.
-    /// Suggestion results are unchanged for inputs that remain eligible.
+    /// Returns `None` for the reserved `inf` marker, for a non-exact folded
+    /// input of length at most one, or when no candidate meets the threshold.
+    /// Pack-level and per-spelling length bounds avoid impossible distance
+    /// work. Results, including misses, are memoized by original text in a
+    /// synchronized process-wide memo shared by identical spelling tables.
     #[must_use]
     pub fn keyword_suggestion(&self, text: &str) -> Option<String> {
         self.suggestion_memo
@@ -278,14 +333,20 @@ impl LocalePack {
             .map(|candidate| candidate.canonical)
     }
 
-    /// Return the semantic type identity bound to an exact localized type
-    /// spelling in this pack.
+    /// Return the type family bound to a declared canonical or alias spelling.
+    ///
+    /// Supply NFKC-normalized text; only cache keys are normalized here. `None`
+    /// means no declared spelling, with no implicit Latin fallback. The result
+    /// is a registry family identity, not an instantiated arena `TypeId`.
     #[must_use]
     pub fn type_binding_kind(&self, text: &str) -> Option<TypeBindingKind> {
         self.type_binding_by_spelling.get(text).copied()
     }
 
-    /// Resolve a surface spelling to its Latin type registry identity.
+    /// Resolve an NFKC-normalized declared type spelling to its Latin identity.
+    ///
+    /// Returns a static registry spelling, or `None` on the same misses as
+    /// `type_binding_kind`; does not instantiate parameterized types.
     #[must_use]
     pub fn type_latin_key(&self, text: &str) -> Option<&'static str> {
         self.type_binding_kind(text).map(latin_type_surface)
@@ -293,9 +354,9 @@ impl LocalePack {
 
     /// Whether this pack explicitly permits canonical Latin fallback.
     ///
-    /// `inherits = "la"` is retained as a compatibility form for packs that
-    /// still use the pre-materialized schema; current packs express the same
-    /// policy with `fallback = ["la"]`.
+    /// True for either `inherits = "la"` or an explicit `"la"` fallback entry.
+    /// This reports policy only: it neither merges Latin rows nor expands
+    /// exact keyword/type lookups. The parser uses it for type-spelling policy.
     #[must_use]
     pub fn has_latin_fallback(&self) -> bool {
         self.metadata.inherits.as_deref() == Some("la")
@@ -323,7 +384,10 @@ impl LocalePack {
         )
     }
 
-    /// Return the localized surface spelling for a contextual keyword identity.
+    /// Return a contextual keyword's canonical reader spelling, or `latin_key`.
+    ///
+    /// Callers normally supply a static keyword registry key. An unrecognized
+    /// key is returned unchanged; no registry-membership check is performed.
     #[must_use]
     pub fn contextual_keyword_surface(&self, latin_key: &'static str) -> &str {
         self.keyword_surfaces
@@ -333,7 +397,9 @@ impl LocalePack {
 
     /// Pack aliases for a contextual keyword identity.
     ///
-    /// Empty for identity rows (Latin, packs with no transition alias).
+    /// Returns the declared alias slice in row order, or an empty slice if the
+    /// row is absent or has no aliases. The canonical spelling is not included;
+    /// aliases need not exist merely because a row translates its key.
     #[must_use]
     pub fn contextual_keyword_aliases(&self, latin_key: &'static str) -> &[String] {
         self.keywords
@@ -341,11 +407,12 @@ impl LocalePack {
             .map_or(&[], |binding| binding.aliases.as_slice())
     }
 
-    /// Return the localized surface spelling for a primitive or collection type.
+    /// Return the canonical reader spelling for any supported type family.
     ///
-    /// Every [`TypeBindingKind`] has exactly one canonical Latin spelling in the
-    /// static type registry, so this is infallible: it returns the localized
-    /// surface when the pack declares one, otherwise the Latin fallback.
+    /// Returns a cached declared spelling when present, otherwise the family’s
+    /// Latin spelling. A missing primitive/collection/tensor registry entry
+    /// defensively yields `ignotum`. This emit-side fallback does not authorize
+    /// Latin source input.
     #[must_use]
     pub fn type_surface(&self, kind: TypeBindingKind) -> &str {
         self.type_surfaces
@@ -353,22 +420,31 @@ impl LocalePack {
             .map_or_else(|| latin_type_surface(kind), String::as_str)
     }
 
-    /// Latin spellings of keyword kinds this pack has no localized row for.
+    /// Keyword registry keys absent from this pack, in registry declaration order.
     ///
-    /// Built once at construction. The pack carries the data for callers that
-    /// need the gap inventory.
+    /// Includes contextual keywords. An empty slice means all keyword keys
+    /// have rows; it does not establish any other section's completeness or
+    /// authorize input fallback. The inventory is cached at construction.
     #[must_use]
     pub fn keyword_fallbacks(&self) -> &[&'static str] {
         &self.keyword_fallbacks
     }
 
-    /// Type identities this pack has no localized row for.
+    /// Missing type families in primitive, collection, tensor, word, then edge-policy order.
+    ///
+    /// This cached inventory omits relational, record, error, trap-result, and
+    /// conversation families. An empty slice is therefore not full type coverage.
     #[must_use]
     pub fn type_fallbacks(&self) -> &[TypeBindingKind] {
         &self.type_fallbacks
     }
 
-    /// Return the localized surface spelling for one canonical library member.
+    /// Return the primary declared emission spelling for one library member.
+    ///
+    /// `identity` supplies provider/package/module scope, `owner` is `None`
+    /// for a module-level member or the canonical containing type name, and
+    /// `kind` distinguishes member categories. Returns `None` if that exact
+    /// key is absent; this accessor does not apply canonical fallback.
     #[must_use]
     pub fn library_member_surface(
         &self,
@@ -390,9 +466,11 @@ impl LocalePack {
 
     /// Return every explicitly declared surface for one canonical member.
     ///
-    /// The first row is the primary projection surface. Additional rows are
-    /// explicit aliases, commonly an identity row that keeps a provider's
-    /// existing public spelling usable under a translated consumer pack.
+    /// Uses the same exact scope as `library_member_surface`. Distinct surfaces
+    /// retain TOML declaration order, which need not put the primary emission
+    /// spelling first: a later translation supersedes an initial identity row
+    /// for emission. Returns a new vector borrowing this pack, or an empty
+    /// vector when no row exists; canonical fallback remains the caller's policy.
     #[must_use]
     pub fn library_member_surfaces(
         &self,
@@ -422,9 +500,9 @@ impl LocalePack {
     /// Whether this pack declares any member rows for `identity`.
     ///
     /// A non-`la` pack that defines an identity is total for that library:
-    /// unmapped members are not installed and canonical aliases are not
-    /// accepted. A pack with no rows for the identity leaves the library on
-    /// the identity surface (names as written).
+    /// unmapped members are not installed and undeclared canonical aliases
+    /// are not accepted. A pack with no rows for the identity leaves the library
+    /// on the identity surface (names as written).
     #[must_use]
     pub fn defines_library_identity(&self, identity: &InterfaceLibraryIdentity) -> bool {
         self.library_members
@@ -432,7 +510,11 @@ impl LocalePack {
             .is_some_and(|members| !members.is_empty())
     }
 
-    /// Resolve one localized library-member surface spelling to its canonical name.
+    /// Resolve an exact declared library-member spelling to its canonical name.
+    ///
+    /// `identity`, `owner`, and `kind` must match the original row; `None` owner
+    /// means module scope. Searches all declared surfaces before primary rows,
+    /// returning a borrow into this pack, or `None` without canonical fallback.
     #[must_use]
     pub fn library_member_canonical(
         &self,
@@ -464,9 +546,10 @@ impl LocalePack {
 
     /// Load a library-owned member fragment (`<lib>/locale/<id>/pack.toml`).
     ///
-    /// Unlike [`Self::from_toml_path`], this does not require keyword, type,
-    /// diagnostic, or LLM completeness. A library pack is only `[pack]` plus
-    /// `[[library_members]]`.
+    /// Unlike [`Self::from_toml_path`], this validates only metadata and member
+    /// rows. Intended input is `[pack]` plus `[[library_members]]`. Other TOML
+    /// sections may deserialize but are not checked by this narrower validation.
+    /// Inheritance and exemplar existence are not resolved or checked.
     ///
     /// # Errors
     ///
@@ -487,7 +570,10 @@ impl LocalePack {
     /// Overlay `fragment` library-member rows onto this pack.
     ///
     /// Existing consumer-pack rows for the same identity and member key are
-    /// replaced. Other libraries and reader-pack surfaces are left intact.
+    /// replaced, including each key's full declared alias set. Other libraries
+    /// and reader-pack surfaces are left intact. No I/O or revalidation occurs;
+    /// the caller must provide a suitable fragment. Cross-fragment surface
+    /// collisions are not checked here.
     pub fn merge_library_members_from(&mut self, fragment: &Self) {
         for (identity, members) in &fragment.library_members {
             self.library_members
@@ -534,8 +620,11 @@ impl LocalePack {
     /// Resolve one localized view-method spelling to its canonical name on a
     /// directional sermo view (`t.get()` → `accipe` on a `tuus`).
     ///
-    /// `None` when this pack has no row for the surface on that view; the
-    /// canonical Latin spelling is then a miss under a non-`la` pack.
+    /// Matching is exact and view-scoped, without normalization or implicit
+    /// canonical fallback. `None` means there is no explicit row for that
+    /// surface on the view; typechecking decides whether that miss is a
+    /// wrong-locale canonical spelling. View-local collisions are not rejected
+    /// by pack validation; the first registry entry wins in this reverse cache.
     #[must_use]
     pub fn sermo_view_method_canonical(&self, view: SermoViewKind, surface: &str) -> Option<&str> {
         self.sermo_view_canonical_by_surface
@@ -544,18 +633,22 @@ impl LocalePack {
             .map(String::as_str)
     }
 
-    /// Total count of keyword and type kinds falling back to Latin.
+    /// Sum of the cached `keyword_fallbacks` and `type_fallbacks` inventories.
+    ///
+    /// Zero does not prove full registry coverage: the type inventory covers
+    /// only the families described by `type_fallbacks`, and other sections
+    /// are not counted.
     #[must_use]
     pub fn fallback_count(&self) -> usize {
         self.keyword_fallbacks.len() + self.type_fallbacks.len()
     }
 
-    /// Rebuild the reverse-lookup surface caches from the current keyword/type
-    /// rows joined to the static registries.
+    /// Derive keyword, type, intrinsic, suggestion, and fallback caches together.
     ///
-    /// WHY: caches are derived data; the only consistent way to populate them is
-    /// from the finalized `keywords`/`types` maps. Called once at every pack
-    /// construction site (`latin_locale_pack`, `into_pack`, `merge_inherited_pack`).
+    /// Construction and inheritance call this only after finalizing their row
+    /// maps so emit and parse directions see the same surfaces. This rebuilds
+    /// derived data without validating it; public row mutation alone is not a
+    /// supported way to update a pack's lookup behavior.
     fn rebuild_surfaces(&mut self) {
         self.keyword_surfaces = build_keyword_surfaces(&self.keywords);
         self.keyword_fallbacks = build_keyword_fallbacks(&self.keywords);
@@ -578,6 +671,18 @@ impl LocalePack {
     /// Render localized message/help text for a normalized diagnostic when this
     /// pack contains a template row for the diagnostic code.
     ///
+    /// `Ok(None)` means the diagnostic has no code or the pack has no code row.
+    /// The first `issue` argument selects a direct issue child when present;
+    /// a missing issue row uses the base template and appends a visible missing-row
+    /// note to the message. Selected issue rows replace both message and help,
+    /// without inheriting absent help from the base row.
+    ///
+    /// Required placeholders resolve from the first named diagnostic argument,
+    /// then keyword rows, type rows, then registered intrinsic spellings.
+    /// Optional fragments omit prefix, value, and suffix together when unresolved;
+    /// an empty but present argument still counts as present. No diagnostics are
+    /// emitted and the supplied diagnostic is not mutated.
+    ///
     /// # Errors
     ///
     /// Returns [`DiagnosticTemplateRenderError`] if a template contains unclosed
@@ -593,8 +698,8 @@ impl LocalePack {
         let Some(template) = self.diagnostics.get(code) else {
             return Ok(None);
         };
-        // A missing issue row must stay observable: silently rendering the
-        // base row is how the LEX004 homoglyph prose was lost (DEF S14-1).
+        // Keep missing issue-specific wording observable rather than silently
+        // substituting a less specific base message that can hide the cause.
         let (template, missing_issue) = match issue_arg(&diagnostic.args) {
             Some(issue) => match template.issues.get(issue) {
                 Some(row) => (row, None),
@@ -662,6 +767,10 @@ impl LocalePack {
         Ok(rendered)
     }
 
+    /// Append a resolved placeholder or its optional fragment to the output.
+    ///
+    /// Required misses are structured errors. Optional misses append nothing,
+    /// including neither affix, so callers need not preassemble conditional prose.
     fn render_template_placeholder(
         &self,
         code: &str,
@@ -698,6 +807,11 @@ impl LocalePack {
         Ok(())
     }
 
+    /// Resolve a name with explicit arguments taking precedence over pack words.
+    ///
+    /// The first duplicate argument wins, including an empty value. Keyword/type
+    /// fallbacks use row keys, not aliases; only intrinsic fallback can return an
+    /// undeclared canonical spelling from the static registry.
     fn placeholder_value(&self, args: &[DiagnosticArg], placeholder: &str) -> Option<String> {
         args.iter()
             .find(|arg| arg.name == placeholder)
@@ -758,9 +872,11 @@ fn build_keyword_fallbacks(keywords: &BTreeMap<String, KeywordBinding>) -> Vec<&
         .collect()
 }
 
-/// Build the `TypeBindingKind` → localized-canonical type cache from pack rows.
-/// Last-write-wins on duplicate kinds; pack validation rejects duplicate
-/// spellings, so collisions are pack bugs surfaced elsewhere.
+/// Build the family-to-emission cache from rows in map-key order.
+///
+/// Different registry keys can denote the same family. The last row for that
+/// kind wins here; validation checks key/kind agreement and duplicate spellings,
+/// not uniqueness of family identities.
 fn build_type_surfaces(types: &BTreeMap<String, TypeBinding>) -> HashMap<TypeBindingKind, String> {
     types
         .values()
@@ -815,7 +931,7 @@ fn build_type_binding_by_spelling(
 /// Build the canonical intrinsic name → localized surface cache.
 ///
 /// Keys borrow the static intrinsic registry (`&'static str` from
-/// `INTRINSICS`), mirroring [`build_keyword_surfaces`]. Pack rows whose
+/// `INTRINSICS`), mirroring `build_keyword_surfaces`. Pack rows whose
 /// canonical key the registry does not own are skipped here and reported as
 /// [`LocalePackIssue::UnknownIntrinsic`] at validation. Repeated registry rows
 /// for one canonical name (same family, different arity, e.g. `laminatio`)
@@ -926,8 +1042,8 @@ fn build_type_fallbacks(type_surfaces: &HashMap<TypeBindingKind, String>) -> Vec
 ///
 /// The visible fallback when a pack has no localized row. Every canonical
 /// primitive, collection, and tensor-family kind has exactly one registry
-/// spelling, so the `ignotum` arm is unreachable defense against an incomplete
-/// registry.
+/// spelling. If a primitive/collection/tensor registry entry is missing,
+/// returns `ignotum` defensively rather than failing during emission.
 fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
     match kind {
         TypeBindingKind::Primitive(primitive) => primitive_type_specs()
@@ -964,12 +1080,13 @@ fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
     }
 }
 
-/// Narrow borrowed view over a reader pack for HIR→Faber surface emission.
+/// Borrowed keyword, type, and intrinsic projection for HIR-to-Faber emission.
 ///
-/// WHY: keeps `codegen::faber` decoupled from the full pack type (diagnostics,
-/// LLM artifacts, validation state). The emitter only needs kind→surface
-/// spelling for keyword tokens and type identities. Construct once from a pack
-/// reference; Latin is the default when callers have no pack selected.
+/// Adapters in `radix-module::codegen::faber` expose this view to the emitter
+/// without handing it diagnostics, LLM artifacts, or loading policy. Returned
+/// spellings borrow the pack or static registries. The view always requires an
+/// explicit pack; callers wanting Latin can supply `latin_locale_pack`.
+/// Neither constructor validates rows or mutates the borrowed pack.
 #[derive(Debug, Clone, Copy)]
 pub struct KeywordSurface<'a> {
     pack: &'a LocalePack,
@@ -983,9 +1100,9 @@ impl<'a> KeywordSurface<'a> {
     /// Borrow a reader pack for surface emission.
     ///
     /// This mode expands glyph sugar: template application `"…"(args)` becomes
-    /// `scriptum("…", …)`. Historically the "canonical" surface.
-    /// `faber format --locale <X>` uses [`Self::locale`]; this mode remains
-    /// for `radix emit -t faber` and older callers.
+    /// `scriptum("…", …)`. This selects the canonical-emission sugar policy,
+    /// not a different locale: spellings still come from `pack`. Use
+    /// [`Self::locale`] to retain the postfix template-application form.
     #[must_use]
     pub fn new(pack: &'a LocalePack) -> Self {
         Self {
@@ -1024,21 +1141,28 @@ impl<'a> KeywordSurface<'a> {
         self.pack.keyword_surface(kind).unwrap_or("")
     }
 
-    /// Localized surface spelling for a contextual keyword identity.
+    /// Canonical reader spelling for a static contextual keyword registry key.
+    ///
+    /// Returns the key unchanged if it has no row, including unknown keys;
+    /// this is emission fallback, not a source-acceptance check.
     #[must_use]
     pub fn contextual_keyword(&self, latin_key: &'static str) -> &'a str {
         self.pack.contextual_keyword_surface(latin_key)
     }
 
-    /// Pack aliases for a contextual keyword identity.
+    /// Declared aliases for a contextual registry key, excluding its canonical.
+    ///
+    /// The slice borrows the pack and is empty when the row is missing or has
+    /// no aliases; alias declaration order is retained.
     #[must_use]
     pub fn contextual_keyword_aliases(&self, latin_key: &'static str) -> &'a [String] {
         self.pack.contextual_keyword_aliases(latin_key)
     }
 
-    /// Localized surface spelling for a primitive or collection type, with
-    /// Latin fallback. Infallible: every type identity has a canonical Latin
-    /// spelling in the registry.
+    /// Canonical reader spelling for a type family, with Latin emission fallback.
+    ///
+    /// Delegates to `LocalePack::type_surface`, including its defensive
+    /// `ignotum` sentinel for a missing registry entry. Never instantiates a type.
     #[must_use]
     pub fn type_surface(&self, kind: TypeBindingKind) -> &'a str {
         self.pack.type_surface(kind)
@@ -1047,8 +1171,9 @@ impl<'a> KeywordSurface<'a> {
     /// Localized (or canonical identity) surface spelling for one intrinsic
     /// method name.
     ///
-    /// Packs with no row use the canonical spelling. The higher-level
-    /// no-pack surface adapter may still represent absence as `None`.
+    /// Always returns `Some`, borrowing a declared surface or the supplied
+    /// canonical spelling when no row exists. The optional return shape is for
+    /// surface adapters that can also represent the absence of a pack.
     #[must_use]
     pub fn intrinsic_surface<'b>(&'b self, canonical: &'b str) -> Option<&'b str> {
         Some(self.pack.intrinsic_surface(canonical))
@@ -1058,26 +1183,45 @@ impl<'a> KeywordSurface<'a> {
 /// Pack identity and fallback policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalePackMetadata {
+    /// Reader identifier used for diagnostics and library-fragment discovery.
+    /// Validation rejects whitespace-only IDs but does not validate path syntax.
     pub id: String,
+    /// Required schema revision; must equal `LOCALE_PACK_SCHEMA_VERSION`.
     pub schema_version: u32,
+    /// Optional parent identifier. `None` means no inheritance; `Some("la")`
+    /// declares Latin fallback only. Other parents merge during path loading,
+    /// not string loading. Self-inheritance is invalid.
     pub inherits: Option<String>,
+    /// Explicit fallback identifiers; empty means none declared. Only `"la"`
+    /// affects `has_latin_fallback` here. Entries do not trigger file loading;
+    /// validation rejects the pack's own ID but does not resolve other IDs.
     pub fallback: Vec<String>,
 }
 
-/// Source spelling rows for one keyword token.
+/// Reader spellings for a token-shaped or contextual keyword registry identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeywordBinding {
+    /// Keyword registry key, also required as the containing map's key.
     pub key: String,
+    /// Preferred reader spelling for emission and suggestions.
     pub canonical: String,
+    /// Additional accepted spellings, in declaration order; empty means none.
+    /// Lookup keys are NFKC-normalized when caches are constructed.
     pub aliases: Vec<String>,
 }
 
-/// Source spelling rows for one primitive or collection type identity.
+/// Reader spellings and family identity for a known type registry key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeBinding {
+    /// Type registry key, also required as the containing map's key.
     pub key: String,
+    /// Preferred reader spelling used in source emission.
     pub canonical: String,
+    /// Additional accepted spellings, in declaration order; empty means none.
+    /// Canonical and alias lookup keys are NFKC-normalized during construction.
     pub aliases: Vec<String>,
+    /// Compiler family denoted by `key`; validation rejects a mismatched kind.
+    /// Parameterized families do not identify an instantiated arena type.
     pub kind: TypeBindingKind,
 }
 
@@ -1089,35 +1233,50 @@ pub struct TypeBinding {
 /// family that owns the canonical name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntrinsicBinding {
+    /// Canonical registry name, also required as the containing map's key.
     pub key: String,
+    /// Preferred reader method spelling used in emission.
     pub canonical: String,
+    /// Additional exact accepted method spellings; empty means none. Unlike
+    /// keyword/type reverse keys, these are cached without normalization.
     pub aliases: Vec<String>,
 }
 
 /// Canonical identity of one public library member within a module interface.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct LibraryMemberKey {
+    /// Canonical containing type name for methods/fields, or `None` for a
+    /// module-level member. Whitespace-only owner names are invalid.
     pub owner: Option<String>,
+    /// Interface declaration category, part of exact member lookup identity.
     pub kind: InterfaceMemberKind,
+    /// Nonempty source/interface name before reader-locale projection.
     pub canonical: String,
 }
 
+/// Compiler-owned identity behind a pack's type row, independent of spelling.
+///
+/// This selects a primitive or parameterized family; it does not allocate a
+/// `TypeId`, carry generic arguments, or describe target layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypeBindingKind {
+    /// Primitive identity from the semantic primitive registry.
     Primitive(Primitive),
+    /// Parameterized collection family from the collection registry.
     Collection(CollectionKind),
+    /// Tensor/container family from the tensor type registry.
     TensorFamily(TensorFamilyKind),
+    /// Wrapping integer family `modulus<W>`; the width argument is supplied elsewhere.
     ModularWord,
-    /// `saturatus<W>` (en `saturating<W>`): the clamping integer family (D11.1).
+    /// Clamping integer family `saturatus<W>` (English `saturating<W>`).
     SaturatingWord,
-    /// `exactus<W>` (en `trapping<W>`): the trapping policy word (D11.8). It
+    /// `exactus<W>` (English `trapping<W>`): the trapping policy word. It
     /// names the default overflow policy outright, so `exactus<u8>` is the
     /// very type the bare marker `u8` denotes.
     TrappingWord,
     /// Compiler-owned, type-only selectors for `limes<Policy>()`.
     TensorEdgePolicy(BuiltinTensorEdgePolicy),
-    /// Census relational type names (`relational-views.md` §7): the inert
-    /// plan type, the admitted row type, and the finite result type.
+    /// Relational plan, admitted-row, or finite-result family identity.
     Relational(RelationalTypeKind),
     /// Labeled ad-hoc aggregate (`ratio<label: T, …>` → `Type::Record`).
     Ratio,
@@ -1129,7 +1288,7 @@ pub enum TypeBindingKind {
     Trapped,
     /// Compiler-owned conversation family (`sermo`, `scrinium`, and the
     /// `meus`/`tuus` directional views). The view rows also spell the sermo
-    /// view methods `s.meus<T>()` / `s.tuus<T>()` (DECISIONS D6.16).
+    /// view methods `s.meus<T>()` / `s.tuus<T>()`.
     Frame(FrameTypeKind),
 }
 
@@ -1137,9 +1296,13 @@ pub enum TypeBindingKind {
 /// [`TypeBindingKind::Frame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FrameTypeKind {
+    /// Conversation carrier, canonically named `sermo`.
     Sermo,
+    /// Mailbox carrier, canonically named `scrinium`.
     Scrinium,
+    /// Directional `meus` conversation view.
     Meus,
+    /// Directional `tuus` conversation view.
     Tuus,
 }
 
@@ -1158,7 +1321,9 @@ impl FrameTypeKind {
         }
     }
 
-    /// Identity for a canonical Latin spelling.
+    /// Identity for an exact canonical Latin spelling, or `None` if unknown.
+    ///
+    /// Does not accept localized spellings or normalize the supplied text.
     #[must_use]
     pub fn from_latin(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.latin() == text)
@@ -1169,127 +1334,217 @@ impl FrameTypeKind {
 /// [`TypeBindingKind::Relational`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RelationalTypeKind {
+    /// Inert relational plan family `filtrum`.
     Filtrum,
+    /// Admitted row family `series`.
     Series,
+    /// Finite result family `census`.
     Census,
 }
 
 /// Message/help template row keyed by a stable diagnostic code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagnosticTemplate {
+    /// Message template using named placeholders and optional fragments.
+    /// An empty message is allowed by validation.
     pub message: String,
+    /// Optional help template. `None` means no help for this row; it does not
+    /// inherit a parent row's help. `Some("")` renders an empty help string.
     pub help: Option<String>,
+    /// Issue argument value to replacement row; empty means only the base row.
+    /// Validation walks recursively, but rendering selects only one direct
+    /// child from the code's base row, not a nested issue path.
     pub issues: BTreeMap<String, DiagnosticTemplate>,
 }
 
 /// Localized text produced from one pack template row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedDiagnosticText {
+    /// Substituted message, including any missing-issue-row note.
     pub message: String,
+    /// Substituted help from the selected row, or `None` if that row has none.
     pub help: Option<String>,
 }
 
-/// LLM injection artifacts required by reference packs.
+/// Prompt material carried by packs for source-generation consumers.
+///
+/// Full validation requires a nonblank snippet and at least one exemplar;
+/// member-fragment validation permits the empty default. This module carries
+/// references only: it never reads exemplar contents or invokes a model.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LlmArtifacts {
+    /// Reader-specific source-generation guidance; whitespace-only is invalid
+    /// for full reader packs.
     pub system_prompt_snippet: String,
+    /// Exemplar file references, resolved relative to the declaring pack file
+    /// during full path loading. String loading checks only that the list is
+    /// nonempty; fragments do not require exemplars.
     pub exemplars: Vec<String>,
 }
 
-/// Structured pack validation issue.
+/// One accumulated pack-data defect, separate from TOML and I/O failures.
+///
+/// Validators can report multiple issues per row and do not attach source
+/// spans. Template fields identify message/help but not a nested issue path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalePackIssue {
+    /// The pack ID is empty or whitespace-only.
     EmptyPackId,
+    /// The declared schema revision differs from the supported revision.
     UnsupportedSchemaVersion {
+        /// Schema revision supplied by the pack.
         found: u32,
+        /// Schema revision this implementation accepts.
         expected: u32,
     },
+    /// The pack names itself as its parent.
     SelfInherits {
+        /// Pack ID participating in the invalid self-reference.
         id: String,
     },
+    /// The fallback list contains the pack's own ID.
     SelfFallback {
+        /// Pack ID participating in the invalid self-reference.
         id: String,
     },
+    /// A keyword binding key is absent from the keyword registry.
     UnknownKeyword {
+        /// Offending canonical registry key, not a reader surface.
         key: String,
     },
+    /// A partially declared keyword group lacks a required member.
     MissingKeywordGroupMember {
+        /// Keyword-group registry identifier.
         group: String,
+        /// Registry key of the missing group member.
         keyword: String,
     },
+    /// A type key is unknown or its binding kind disagrees with the registry.
     UnknownType {
+        /// Offending canonical registry key, not a reader surface.
         key: String,
     },
+    /// An intrinsic map key belongs to neither receiver nor view-method registries.
     UnknownIntrinsic {
+        /// Offending canonical registry key, not a reader surface.
         key: String,
     },
+    /// A diagnostic row uses a code absent from the live diagnostic catalog.
     UnknownDiagnosticCode {
+        /// Stable diagnostic code being checked.
         code: String,
     },
+    /// A raw spelling repeats within the keyword or type section.
     DuplicateSpelling {
+        /// Repeated canonical or alias text, before Unicode normalization.
         spelling: String,
     },
+    /// An identity or member row has an empty required name/component.
     InvalidLibraryMemberMapping {
+        /// Display key of the provider/package/module identity.
         interface: String,
+        /// Empty metadata/member component, such as `provider` or `surface`.
         field: String,
     },
+    /// A raw member surface repeats within one interface/owner scope, regardless of kind.
     DuplicateLibraryMemberSurface {
+        /// Display key of the provider/package/module identity.
         interface: String,
+        /// Canonical owner name, or `None` for module-level members.
         owner: Option<String>,
+        /// Reader spelling that collided within the indicated scope.
         surface: String,
     },
+    /// Different intrinsic canonicals share a raw surface in one receiver family.
     DuplicateIntrinsicSurface {
+        /// Receiver family in which two canonicals collide.
         receiver: IntrinsicReceiver,
+        /// Reader spelling that collided within the indicated scope.
         surface: String,
     },
+    /// The full reader pack has no nonblank prompt snippet.
     EmptyLlmPromptSnippet,
+    /// The full reader pack has no exemplar references.
     EmptyLlmExemplars,
+    /// An exemplar reference did not resolve to a file during path loading.
     MissingLlmExemplar {
+        /// Resolved exemplar path displayed as text.
         path: String,
     },
+    /// A placeholder name consists entirely of ASCII digits.
     PositionalTemplatePlaceholder {
+        /// Stable diagnostic code being checked.
         code: String,
+        /// Message or help field containing the invalid placeholder.
         field: TemplateField,
+        /// Rejected placeholder name, excluding braces and optional affixes.
         placeholder: String,
     },
+    /// A nonescaped opening brace has no following closing brace.
     UnclosedTemplatePlaceholder {
+        /// Stable diagnostic code being checked.
         code: String,
+        /// Message or help field containing the invalid placeholder.
         field: TemplateField,
     },
+    /// A required or optional placeholder has an empty name.
     EmptyTemplatePlaceholder {
+        /// Stable diagnostic code being checked.
         code: String,
+        /// Message or help field containing the invalid placeholder.
         field: TemplateField,
     },
 }
 
+/// Which text field of a diagnostic row owns a template error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplateField {
+    /// Primary diagnostic message.
     Message,
+    /// Optional diagnostic help text.
     Help,
 }
 
-/// Error while rendering a validated diagnostic template.
+/// Rendering failure, without fallback text or mutation of the diagnostic.
+///
+/// Full pack loading rejects syntax defects, but public template rows can be
+/// mutated afterward. A missing runtime argument can occur even for a validated
+/// template because validation checks syntax, not call-site argument coverage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiagnosticTemplateRenderError {
+    /// A required name has no argument or keyword/type/intrinsic fallback.
     MissingPlaceholder {
+        /// Diagnostic code whose template failed.
         code: String,
+        /// Message or help field being rendered.
         field: TemplateField,
+        /// Unresolved or rejected placeholder name, without braces.
         placeholder: String,
     },
 
+    /// A nonescaped opening brace has no following closing brace.
     UnclosedPlaceholder {
+        /// Diagnostic code whose template failed.
         code: String,
+        /// Message or help field being rendered.
         field: TemplateField,
     },
 
+    /// A required or optional placeholder has an empty name.
     EmptyPlaceholder {
+        /// Diagnostic code whose template failed.
         code: String,
+        /// Message or help field being rendered.
         field: TemplateField,
     },
 
+    /// A placeholder name consists entirely of ASCII digits.
     PositionalPlaceholder {
+        /// Diagnostic code whose template failed.
         code: String,
+        /// Message or help field being rendered.
         field: TemplateField,
+        /// Unresolved or rejected placeholder name, without braces.
         placeholder: String,
     },
 }
@@ -1307,25 +1562,39 @@ impl std::fmt::Display for DiagnosticTemplateRenderError {
 
 impl std::error::Error for DiagnosticTemplateRenderError {}
 
-/// Load failure from TOML parsing or semantic validation.
+/// Failure to read, deserialize, inherit, or validate a pack.
+///
+/// Loading returns no partial pack. `Display` summarizes validation without
+/// enumerating issues; use `format_locale_pack_load_error` for those details.
+/// Only `Read` and `Toml` expose a chained error source.
 #[derive(Debug)]
 pub enum LocalePackLoadError {
+    /// A pack file could not be read as UTF-8 text.
     Read {
+        /// File whose read failed.
         path: PathBuf,
+        /// Underlying filesystem or UTF-8 decoding error.
         source: std::io::Error,
     },
 
+    /// Recursive inheritance revisited a path already being loaded.
     InheritanceCycle {
+        /// Revisited path, canonicalized when the filesystem allows it.
         path: PathBuf,
     },
 
+    /// The computed non-Latin parent path is not a file.
     InheritedPackNotFound {
+        /// Child pack that requested the missing parent.
         path: PathBuf,
+        /// Parent identifier from the child's metadata, not the computed path.
         parent: String,
     },
 
+    /// TOML syntax or schema deserialization failed before pack validation.
     Toml(toml::de::Error),
 
+    /// Accumulated validation defects; loaders produce a nonempty list.
     Validation(Vec<LocalePackIssue>),
 }
 
@@ -1365,15 +1634,19 @@ impl std::error::Error for LocalePackLoadError {
     }
 }
 
-/// Assemble the built-in Latin reader pack from the live compiler registries.
+/// Assemble a Latin reader scaffold and its lookups from the live compiler registries.
+///
+/// Does no file I/O and does not load the installed `la` pack. Keyword/type
+/// rows include spelling disambiguations; library and intrinsic sections are
+/// empty, and diagnostic messages are stable codes rather than translations.
+/// LLM exemplar references are carried without existence checks. Construction
+/// rebuilds caches but does not call pack validation.
 #[must_use]
 pub fn latin_locale_pack() -> LocalePack {
-    // Registry keys whose Latin spelling differs from the registry text. The
-    // installed `la` pack is authoritative for these (ruling 2026-09-30): the
-    // registry keeps the English `own` / `copy` identity text while the Latin
-    // reader surface spells them `penes` / `exemplum`. The mut parameter
-    // marker `in` shares the writable-cell word `varia`. Scan terms are shared
-    // source spellings in every pack under the authorized scan surface.
+    // Registry identity is not always a Latin source spelling: `own` / `copy`
+    // project to `penes` / `exemplum`, and the writable parameter marker `in`
+    // shares `varia` with writable locals. Scan keys likewise need their
+    // reader spellings rather than the registry's `scan_` prefixes.
     const LATIN_KEYWORD_SPELLINGS: &[(&str, &str)] = &[
         ("own", "penes"),
         ("copy", "exemplum"),
@@ -1443,19 +1716,20 @@ pub fn latin_locale_pack() -> LocalePack {
     pack
 }
 
+/// Build primitive, collection, and tensor rows without collapsing registry aliases.
+///
+/// Rows remain keyed by registry text even when multiple keys denote one kind;
+/// `build_type_surfaces` later selects the emission spelling for that kind.
 fn latin_spec_type_bindings() -> BTreeMap<String, TypeBinding> {
     let mut types = BTreeMap::new();
     for spec in primitive_type_specs() {
-        // Disambiguate type spellings that collide with keyword spellings.
-        // The keyword registry and type registry share the semantic namespace
-        // for Latin, but pack validation requires unique surface spellings
-        // across all sections. The roundtrip re-parse must use this same pack
-        // (see `codegen::faber::reemit_faber`), so the emitted `_t` spellings are
-        // registered type names on the parse side.
+        // Retain the scaffold's `_t` disambiguation for `modulus` so emission
+        // and reparsing with this same pack use a registered type spelling.
+        // Keyword/type validation is separate and does not itself require
+        // cross-section uniqueness.
         let canonical = match spec.text {
-            // `nihil` needs no disambiguating suffix: D23.2 makes the null
-            // *type* the only `nihil`, while the null *value* literal is
-            // `nulla`. (`modulus` still collides with its keyword spelling.)
+            // The null type `nihil` stays unsuffixed; the null value's
+            // canonical keyword spelling is `nulla`.
             "modulus" => "modulus_t".to_owned(),
             text => text.to_owned(),
         };
@@ -1496,10 +1770,14 @@ fn latin_spec_type_bindings() -> BTreeMap<String, TypeBinding> {
     types
 }
 
+/// Extend the scaffold with compiler-owned families outside the base registries.
+///
+/// The modular family intentionally supersedes a primitive row at `modulus`.
+/// Other special families supply stable keys used by pack coverage consumers.
 fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
-    // All four word families are single-spelling rows. `modulus` needs the
-    // disambiguated canonical for the same reason as the primitive scan above
-    // (its spelling collides with the keyword); the other three are identity.
+    // These rows select parameterized word families rather than primitive
+    // IDs. In particular `modulus` replaces the earlier primitive row at the
+    // same key while retaining its scaffold spelling disambiguation.
     for (key, canonical, kind) in [
         ("modulus", "modulus_t", TypeBindingKind::ModularWord),
         ("saturatus", "saturatus", TypeBindingKind::SaturatingWord),
@@ -1573,7 +1851,14 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
     }
 }
 
-/// Validate a pack against live compiler registries and schema invariants.
+/// Accumulate full reader-pack defects against the live registries.
+///
+/// Returns an empty vector when metadata, declared identities, keyword-group
+/// closure, member/intrinsic scopes, template syntax, LLM presence, and raw
+/// keyword/type spelling uniqueness pass. Missing whole sections or unmentioned
+/// registry keys are not coverage errors, except for LLM requirements and
+/// partially declared keyword groups. Paths and placeholder argument coverage
+/// are not checked, caches are not rebuilt, and the pack is not mutated.
 #[must_use]
 pub fn validate_locale_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     let mut issues = Vec::new();
@@ -1590,7 +1875,11 @@ pub fn validate_locale_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     issues
 }
 
-/// Validate a library-owned member fragment (not a full reader pack).
+/// Accumulate only metadata and library-member defects for a fragment.
+///
+/// An empty vector means those checks pass, not that the value is a valid full
+/// reader pack. Other sections, inheritance files, and LLM artifacts are not
+/// checked; this operation performs no I/O and does not rebuild caches.
 #[must_use]
 pub fn validate_library_member_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     let mut issues = Vec::new();
@@ -1599,23 +1888,30 @@ pub fn validate_library_member_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     issues
 }
 
-/// Workspace language-pack root (`radix/locale`), relative to this crate.
+/// Compile-time workspace `locale` directory, relative to this crate's manifest.
 ///
-/// Baked from `CARGO_MANIFEST_DIR` of `radix-semantic` so every caller
-/// (tests, driver discovery, embed byte-match) shares one path. Installed
-/// binaries still check [`workspace_locale_root`]`.is_dir()` before using it.
+/// Constructs a path without filesystem access, normalization, or an existence
+/// guarantee. Installed binaries may no longer have this source checkout, so
+/// discovery callers must check availability before selecting it.
 #[must_use]
 pub fn workspace_locale_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../locale")
 }
 
-/// `{workspace_locale_root}/{locale_id}/pack.toml`.
+/// Construct `workspace_locale_root()/locale_id/pack.toml` without reading it.
+///
+/// `locale_id` is joined as a path component without validation or containment
+/// checks; callers needing a locale identifier rather than an arbitrary path
+/// must establish that policy before calling.
 #[must_use]
 pub fn workspace_locale_pack_path(locale_id: &str) -> PathBuf {
     workspace_locale_root().join(locale_id).join("pack.toml")
 }
 
-/// `{package_root}/locale/{locale_id}/pack.toml`.
+/// Construct `package_root/locale/locale_id/pack.toml` without reading it.
+///
+/// Neither argument is canonicalized, checked for existence, or confined to
+/// the package root. Callers must supply an appropriate locale identifier.
 #[must_use]
 pub fn library_locale_pack_path(package_root: impl AsRef<Path>, locale_id: &str) -> PathBuf {
     package_root
@@ -1630,8 +1926,10 @@ pub fn library_locale_pack_path(package_root: impl AsRef<Path>, locale_id: &str)
 /// # Errors
 ///
 /// Returns [`LocalePackLoadError`] when the file exists but cannot be loaded
-/// as a member fragment. A missing file is `Ok(None)` — libraries without
-/// packs keep canonical member names.
+/// as a member fragment. Any path for which `Path::is_file` is false is
+/// `Ok(None)`, including absent files, directories, and metadata-query failures.
+/// Callers can keep canonical names for libraries without a fragment; this
+/// loader does not decide import fallback policy.
 pub fn load_library_locale_pack(
     package_root: impl AsRef<Path>,
     locale_id: &str,
@@ -1645,12 +1943,16 @@ pub fn load_library_locale_pack(
 
 /// Merge every present library-owned pack for `pack.metadata.id` into `pack`.
 ///
-/// Duplicate roots are ignored. A missing fragment is skipped. A present but
-/// invalid fragment fails closed.
+/// Roots are deduplicated by canonical path when possible, otherwise by their
+/// supplied path. Missing/non-file fragments are skipped. In iteration order,
+/// later fragments replace earlier rows for the same identity/member key.
+/// Metadata and reader keyword/type/intrinsic rows are not changed, and merged
+/// member scopes are not revalidated for cross-fragment collisions.
 ///
 /// # Errors
 ///
-/// Returns the first [`LocalePackLoadError`] from a present fragment.
+/// Returns the first [`LocalePackLoadError`] from a present fragment. Already
+/// merged fragments remain installed on error: this operation is not atomic.
 pub fn merge_library_locale_packs(
     pack: &mut LocalePack,
     package_roots: impl IntoIterator<Item = impl AsRef<Path>>,
@@ -1687,11 +1989,13 @@ pub fn format_locale_pack_load_error(err: &LocalePackLoadError) -> String {
     }
 }
 
-/// Fold a spelling for suggestion matching: NFKC, then strip combining marks.
+/// Fold suggestion text by NFKC, canonical decomposition, then removing marks.
 ///
 /// Two spellings with the same key are accent/width-equivalent, which is the
 /// phase-1 match of [`LocalePack::keyword_suggestion`]. Diagnostics layers use
 /// the same fold to tell that match apart from an edit-distance suggestion.
+/// Case is preserved; this is suggestion matching, not exact-source acceptance.
+/// Empty input returns an empty owned string.
 #[must_use]
 pub fn suggestion_key(text: &str) -> String {
     text.nfkc()
@@ -1717,6 +2021,11 @@ struct SuggestionMemo {
 }
 
 impl SuggestionMemo {
+    /// Cache hits and misses without holding the mutex during distance work.
+    ///
+    /// Poisoned locks retain their inner data rather than turning a performance
+    /// cache into a compiler failure. At capacity, existing hits remain usable
+    /// and new texts compute normally without retention; there is no eviction.
     fn get_or_compute(
         &self,
         text: &str,
@@ -1765,6 +2074,9 @@ impl Eq for SuggestionMemoHandle {}
 
 /// The shared memo for a folded spelling table: one per distinct
 /// `(canonical, folded)` sequence in the process.
+///
+/// Tables and their memos remain registered for the process lifetime; only the
+/// number of text entries within each memo is bounded, not the number of tables.
 fn suggestion_memo_for(spellings: &[KeywordFoldedSpelling]) -> SuggestionMemoHandle {
     type TableKey = Vec<(String, String)>;
     static MEMOS: OnceLock<Mutex<HashMap<TableKey, Arc<SuggestionMemo>>>> = OnceLock::new();
@@ -1790,6 +2102,7 @@ struct KeywordFoldedSpelling {
     folded_char_len: usize,
 }
 
+/// Owned suggestion plus its scalar-value edit distance, used for deterministic ranking.
 struct KeywordSuggestionCandidate {
     canonical: String,
     distance: usize,
@@ -1848,10 +2161,17 @@ fn keyword_suggestion_candidate(
     })
 }
 
+/// Allow one edit for short keywords and two for longer spellings.
+///
+/// Lengths are Unicode scalar counts after folding, not UTF-8 bytes or graphemes.
 fn suggestion_distance_threshold(folded_char_len: usize) -> usize {
     if folded_char_len <= 4 { 1 } else { 2 }
 }
 
+/// Levenshtein distance over Unicode scalar values using two reusable rows.
+///
+/// Insertion, deletion, and substitution cost one; transposition is not a
+/// separate operation. Empty strings work through the initialized boundary row.
 fn edit_distance(left: &str, right: &str) -> usize {
     let left: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
@@ -1872,10 +2192,17 @@ fn edit_distance(left: &str, right: &str) -> usize {
     previous[right.len()]
 }
 
+/// Use filesystem identity when available, otherwise retain the caller's path.
+///
+/// This best-effort canonicalization supports inheritance-cycle and duplicate-root
+/// checks without converting an absent path into a separate normalization error.
 fn normalize_locale_pack_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Reject a path already on the current recursive inheritance stack.
+///
+/// This is an active-chain set, not a cache of all packs ever loaded.
 fn begin_locale_pack_load(
     path: &Path,
     loading: &mut BTreeSet<PathBuf>,
@@ -1889,6 +2216,10 @@ fn begin_locale_pack_load(
     }
 }
 
+/// Read one UTF-8 document and deserialize it without semantic validation.
+///
+/// Only read failures retain the path in their structured error; TOML errors
+/// retain the deserializer's details instead.
 fn read_locale_pack_toml(path: &Path) -> Result<ReaderPackToml, LocalePackLoadError> {
     let source = std::fs::read_to_string(path).map_err(|source| LocalePackLoadError::Read {
         path: path.to_path_buf(),
@@ -1897,6 +2228,7 @@ fn read_locale_pack_toml(path: &Path) -> Result<ReaderPackToml, LocalePackLoadEr
     toml::from_str(&source).map_err(LocalePackLoadError::Toml)
 }
 
+/// Reject unresolved exemplar files relative to this document, before inheritance.
 fn validate_local_exemplar_paths(
     path: &Path,
     pack: &LocalePack,
@@ -1910,6 +2242,7 @@ fn validate_local_exemplar_paths(
     }
 }
 
+/// Extract a file-loading parent; Latin inheritance is policy, not a parent read.
 fn inherited_parent_id(pack: &LocalePack) -> Option<&str> {
     match pack.metadata.inherits.as_deref() {
         Some("la") | None => None,
@@ -1917,6 +2250,10 @@ fn inherited_parent_id(pack: &LocalePack) -> Option<&str> {
     }
 }
 
+/// Resolve a parent using the directory layout of the requesting pack.
+///
+/// `<root>/<id>/pack.toml` selects a sibling `<parent>/pack.toml`; other filenames
+/// select `<parent>.toml` beside the child. Parent text is not path-sanitized.
 fn inherited_pack_path(path: &Path, parent_id: &str) -> PathBuf {
     let Some(dir) = path.parent() else {
         return PathBuf::from(parent_id);
@@ -1931,6 +2268,11 @@ fn inherited_pack_path(path: &Path, parent_id: &str) -> PathBuf {
     dir.join(format!("{parent_id}.toml"))
 }
 
+/// Overlay whole child rows on parent maps, preserving child metadata and LLM data.
+///
+/// Member maps merge within each library identity. Diagnostic replacement is
+/// at code-row granularity, so a child code row does not inherit parent issue
+/// children or help. Rebuild caches only after all inherited rows are finalized.
 fn merge_inherited_pack(parent: LocalePack, mut child: LocalePack) -> LocalePack {
     let mut keywords = parent.keywords;
     keywords.extend(child.keywords);
@@ -1969,6 +2311,7 @@ fn merge_inherited_pack(parent: LocalePack, mut child: LocalePack) -> LocalePack
     child
 }
 
+/// Return ownership only if full validation passes; do not expose a partial pack.
 fn validate_loaded_locale_pack(pack: LocalePack) -> Result<LocalePack, LocalePackLoadError> {
     let issues = validate_locale_pack(&pack);
     if issues.is_empty() {
@@ -1978,6 +2321,9 @@ fn validate_loaded_locale_pack(pack: LocalePack) -> Result<LocalePack, LocalePac
     }
 }
 
+/// Check nonblank identity, exact schema revision, and direct self-references.
+///
+/// Other fallback identifiers and path syntax are not resolved or constrained.
 fn validate_metadata(metadata: &LocalePackMetadata, issues: &mut Vec<LocalePackIssue>) {
     if metadata.id.trim().is_empty() {
         issues.push(LocalePackIssue::EmptyPackId);
@@ -2004,11 +2350,16 @@ fn validate_metadata(metadata: &LocalePackMetadata, issues: &mut Vec<LocalePackI
     }
 }
 
+/// Check declared keyword identities, then close every partially localized group.
 fn validate_keywords(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     let localized_tokens = localized_keyword_tokens(pack, issues);
     validate_keyword_groups(&localized_tokens, issues);
 }
 
+/// Collect known keyword identities while retaining unknown-key issues.
+///
+/// The set uses token identities, not spellings, so registry synonyms can satisfy
+/// the same group's token-shaped member.
 fn localized_keyword_tokens(
     pack: &LocalePack,
     issues: &mut Vec<LocalePackIssue>,
@@ -2019,6 +2370,7 @@ fn localized_keyword_tokens(
         .collect()
 }
 
+/// Map a known registry key to its group-completeness identity, or record a miss.
 fn validate_keyword_binding(
     binding: &KeywordBinding,
     issues: &mut Vec<LocalePackIssue>,
@@ -2043,12 +2395,16 @@ fn keyword_localized_name(spec: &KeywordSpec) -> String {
         .map_or_else(|| format!("__ctx__{}", spec.text), keyword_token_name)
 }
 
+/// Check each registry group's all-or-none localization requirement.
 fn validate_keyword_groups(localized_tokens: &BTreeSet<String>, issues: &mut Vec<LocalePackIssue>) {
     for group in keyword_group_specs() {
         validate_keyword_group(group, localized_tokens, issues);
     }
 }
 
+/// Require the remaining members only when at least one group identity is present.
+///
+/// Entirely absent groups are legal partial packs; this is not a coverage gate.
 fn validate_keyword_group(
     group: &KeywordGroupSpec,
     localized_tokens: &BTreeSet<String>,
@@ -2082,16 +2438,19 @@ fn validate_keyword_group(
     }
 }
 
+/// Use token debug names as internal set keys, never as reader source spellings.
 fn keyword_token_name(token_kind: &TokenKind) -> String {
     format!("{token_kind:?}")
 }
 
+/// Validate every row's key/kind agreement without requiring full type coverage.
 fn validate_types(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     for binding in pack.types.values() {
         validate_type_binding(binding, issues);
     }
 }
 
+/// Reject unknown keys and known keys paired with a different semantic family.
 fn validate_type_binding(binding: &TypeBinding, issues: &mut Vec<LocalePackIssue>) {
     match (type_binding_kind_for_key(&binding.key), binding.kind) {
         (Some(expected), found) if expected == found => {}
@@ -2101,6 +2460,11 @@ fn validate_type_binding(binding: &TypeBinding, issues: &mut Vec<LocalePackIssue
     }
 }
 
+/// Check required identity/member names and raw surfaces within each owner scope.
+///
+/// Kind is part of lookup identity but deliberately absent from the collision
+/// scope: fields and methods on one owner cannot reuse a surface. Distinct owners
+/// or module identities can. No provider interface is loaded to verify membership.
 fn validate_library_members(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     for (identity, members) in &pack.library_members {
         if identity.provider.trim().is_empty() {
@@ -2166,6 +2530,11 @@ fn validate_library_members(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>
     }
 }
 
+/// Check known canonical keys and collisions among receiver-family surfaces.
+///
+/// One canonical can have several registry rows, so repeated spellings for that
+/// same canonical are allowed. View-method keys count as known, but their separate
+/// view-scoped reverse cache is not collision-checked here.
 fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     let mut surfaces_by_family: HashMap<IntrinsicReceiver, BTreeMap<String, String>> =
         HashMap::new();
@@ -2197,6 +2566,7 @@ fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     }
 }
 
+/// Validate supplied diagnostic code rows against a snapshot of the live catalog.
 fn validate_diagnostics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     let codes = known_diagnostic_codes();
     for (code, template) in &pack.diagnostics {
@@ -2204,13 +2574,17 @@ fn validate_diagnostics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     }
 }
 
+/// Check a code's existence and template syntax independently to accumulate both defects.
 fn validate_diagnostic_row(
     code: &str,
     template: &DiagnosticTemplate,
     known_codes: &BTreeSet<String>,
     issues: &mut Vec<LocalePackIssue>,
 ) {
-    if !known_codes.contains(code) {
+    // CODEGEN001 is an intentionally uncatalogued backend envelope. Reader
+    // packs may localize its structured issue rows without making the
+    // envelope a selectable warning-policy code.
+    if !known_codes.contains(code) && code != "CODEGEN001" {
         issues.push(LocalePackIssue::UnknownDiagnosticCode {
             code: code.to_string(),
         });
@@ -2218,6 +2592,10 @@ fn validate_diagnostic_row(
     validate_diagnostic_template(code, template, issues);
 }
 
+/// Validate message/help syntax recursively, without checking available arguments.
+///
+/// Nested issue rows deserialize and validate even though rendering only selects
+/// one direct child of a base diagnostic row.
 fn validate_diagnostic_template(
     code: &str,
     template: &DiagnosticTemplate,
@@ -2232,6 +2610,7 @@ fn validate_diagnostic_template(
     }
 }
 
+/// Require prompt text and a nonempty exemplar list, without filesystem access.
 fn validate_llm(llm: &LlmArtifacts, issues: &mut Vec<LocalePackIssue>) {
     if llm.system_prompt_snippet.trim().is_empty() {
         issues.push(LocalePackIssue::EmptyLlmPromptSnippet);
@@ -2241,6 +2620,10 @@ fn validate_llm(llm: &LlmArtifacts, issues: &mut Vec<LocalePackIssue>) {
     }
 }
 
+/// Report each exemplar whose joined path is not a file, without reading its contents.
+///
+/// Paths may be absolute or escape the base directory; this check is existence,
+/// not containment or content validation.
 fn validate_exemplar_paths(base_dir: &Path, llm: &LlmArtifacts) -> Vec<LocalePackIssue> {
     llm.exemplars
         .iter()
@@ -2257,12 +2640,14 @@ fn validate_exemplar_paths(base_dir: &Path, llm: &LlmArtifacts) -> Vec<LocalePac
         .collect()
 }
 
+/// Accumulate raw spelling duplicates separately for keywords and types.
+///
+/// The shared writable-cell keyword exception below skips the entire `in` row,
+/// including aliases, when its canonical equals the `varia` canonical.
 fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
-    // D23.2: a word may legitimately name both a keyword row and a type row —
-    // Latin `nihil` is the null *type* and the transitional null-*value*
-    // alias. Uniqueness is therefore per block: a duplicate within
-    // `[keywords]` or within `[types]` is still a pack bug, but the same
-    // spelling in both blocks is not.
+    // Keyword and type contexts may legitimately share a spelling, so
+    // uniqueness is per section, not across the whole pack. These checks use
+    // raw row text, unlike the NFKC-normalized keyword/type lookup caches.
     let mut keyword_spellings = BTreeSet::new();
     // `varia` (writable local) and `in` (writable parameter) are one binding
     // cell: a pack spells both with one word, so the shared spelling is the
@@ -2292,6 +2677,7 @@ fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue
     }
 }
 
+/// Keep checking after a raw spelling repeats so validation can report all collisions.
 fn insert_spelling(seen: &mut BTreeSet<String>, spelling: &str, issues: &mut Vec<LocalePackIssue>) {
     if !seen.insert(spelling.to_string()) {
         issues.push(LocalePackIssue::DuplicateSpelling {
@@ -2300,12 +2686,16 @@ fn insert_spelling(seen: &mut BTreeSet<String>, spelling: &str, issues: &mut Vec
     }
 }
 
+/// Use the first `issue` argument exactly as supplied, including an empty value.
 fn issue_arg(args: &[DiagnosticArg]) -> Option<&str> {
     args.iter()
         .find(|arg| arg.name == "issue")
         .map(|arg| arg.value.as_str())
 }
 
+/// Borrowed parsed placeholder, sharing syntax between validation and rendering.
+///
+/// Optional affixes are literal slices, not recursively parsed templates.
 enum TemplatePlaceholder<'a> {
     Required(&'a str),
     Optional {
@@ -2315,12 +2705,14 @@ enum TemplatePlaceholder<'a> {
     },
 }
 
+/// Syntax defects shared by pack validation and runtime template rendering.
 enum TemplatePlaceholderIssue<'a> {
     Empty,
     Positional { placeholder: &'a str },
 }
 
 impl TemplatePlaceholderIssue<'_> {
+    /// Attach runtime diagnostic context to a shared placeholder syntax defect.
     fn into_render_error(self, code: &str, field: TemplateField) -> DiagnosticTemplateRenderError {
         match self {
             Self::Empty => DiagnosticTemplateRenderError::EmptyPlaceholder {
@@ -2337,6 +2729,7 @@ impl TemplatePlaceholderIssue<'_> {
         }
     }
 
+    /// Attach validation context and accumulate a shared placeholder syntax defect.
     fn push_locale_pack_issue(
         self,
         code: &str,
@@ -2359,6 +2752,11 @@ impl TemplatePlaceholderIssue<'_> {
     }
 }
 
+/// Split required names or `?name|prefix|suffix` optional fragments.
+///
+/// Missing affixes are empty. Only the first two separators split fields; further
+/// `|` characters belong to the suffix. Names are checked by the same rule in
+/// validation and rendering, and affixes are inserted literally.
 fn parse_template_placeholder(
     placeholder: &str,
 ) -> Result<TemplatePlaceholder<'_>, TemplatePlaceholderIssue<'_>> {
@@ -2377,6 +2775,7 @@ fn parse_template_placeholder(
     })
 }
 
+/// Reject empty and all-ASCII-digit names; other text is accepted without trimming.
 fn validate_template_placeholder_name(name: &str) -> Result<(), TemplatePlaceholderIssue<'_>> {
     if name.is_empty() {
         return Err(TemplatePlaceholderIssue::Empty);
@@ -2387,6 +2786,11 @@ fn validate_template_placeholder_name(name: &str) -> Result<(), TemplatePlacehol
     Ok(())
 }
 
+/// Scan braces with the rendering escape rules and accumulate placeholder defects.
+///
+/// An unclosed placeholder stops this field's scan because no later boundary can
+/// be identified. Name defects can recover at the next closing brace. This checks
+/// syntax only; it cannot know which arguments a future diagnostic will supply.
 fn validate_template(
     code: &str,
     field: TemplateField,
@@ -2418,6 +2822,7 @@ fn validate_template(
     }
 }
 
+/// Snapshot stable code identities from every catalog included by the semantic crate.
 fn known_diagnostic_codes() -> BTreeSet<String> {
     all_diagnostic_specs()
         .into_iter()
@@ -2425,8 +2830,11 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
         .collect()
 }
 
+/// Build safe code-only messages plus catalog help, not translated Latin prose.
+///
+/// Issue overrides remain empty so missing specialized wording stays observable.
 fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
-    all_diagnostic_specs()
+    let mut templates: BTreeMap<_, _> = all_diagnostic_specs()
         .into_iter()
         .map(|spec| {
             (
@@ -2438,9 +2846,26 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
                 },
             )
         })
-        .collect()
+        .collect();
+
+    // CODEGEN001 is an intentionally uncatalogued backend envelope. Include
+    // its stable code-only parent so the scaffold matches the installed Latin
+    // pack without claiming the envelope belongs to the general catalog.
+    templates.insert(
+        "CODEGEN001".to_string(),
+        DiagnosticTemplate {
+            message: "CODEGEN001".to_string(),
+            help: None,
+            issues: BTreeMap::new(),
+        },
+    );
+    templates
 }
 
+/// Deserialization schema shared by full reader packs and member fragments.
+///
+/// Most sections default to empty so fragments and partial reader packs can share
+/// one loader. Projection and validation, not Serde, establish registry contracts.
 #[derive(Debug, Deserialize)]
 struct ReaderPackToml {
     pack: PackHeaderToml,
@@ -2461,6 +2886,7 @@ struct ReaderPackToml {
     llm: Option<LlmToml>,
 }
 
+/// One explicitly scoped member surface; repeated canonical keys may declare aliases.
 #[derive(Debug, Deserialize)]
 struct LibraryMemberToml {
     provider: String,
@@ -2475,6 +2901,12 @@ struct LibraryMemberToml {
 }
 
 impl ReaderPackToml {
+    /// Project TOML surface forms into owned rows and coherent caches, without validation.
+    ///
+    /// Unknown type keys temporarily carry `Primitive::Ignotum`; full validation
+    /// still rejects the unknown key, so the sentinel cannot legitimize that row.
+    /// Missing LLM data defaults empty for fragment loading and is invalid in a
+    /// full reader pack.
     fn into_pack(self) -> LocalePack {
         let keyword_keys = surface_keys(&self.keywords, &self.keyword_aliases);
         let keywords = keyword_keys
@@ -2572,6 +3004,11 @@ impl ReaderPackToml {
 /// Interface-library identity to its members, keyed by member key.
 type LibraryMemberMap<V> = BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, V>>;
 
+/// Build primary emission rows and all accepted surfaces from ordered member declarations.
+///
+/// The first distinct surface normally stays primary; a later nonidentity surface
+/// replaces an initial canonical identity spelling. Accepted surfaces retain their
+/// original order and deduplicate identical declarations for the same member.
 fn project_library_members(
     members: Vec<LibraryMemberToml>,
 ) -> (LibraryMemberMap<String>, LibraryMemberMap<Vec<String>>) {
@@ -2614,6 +3051,9 @@ fn project_library_members(
     (library_members, library_member_surfaces)
 }
 
+/// Union canonical-row and separate-alias-table keys before projecting either section.
+///
+/// An alias-only key is retained as `None` so it can still form a complete binding.
 fn surface_keys<'a>(
     rows: &'a BTreeMap<String, SurfaceToml>,
     aliases: &'a BTreeMap<String, Vec<String>>,
@@ -2628,6 +3068,10 @@ fn surface_keys<'a>(
     keys
 }
 
+/// Prefer an explicit row's canonical and concatenate inline then table aliases.
+///
+/// For alias-only rows, the first alias becomes canonical; absent/empty data uses
+/// the registry key. Duplicates are preserved here for later validation.
 fn canonical_and_aliases(
     row: Option<&SurfaceToml>,
     table_aliases: Option<&Vec<String>>,
@@ -2650,6 +3094,10 @@ fn canonical_and_aliases(
     }
 }
 
+/// Resolve a registry key, including compiler-owned families, without reader spelling lookup.
+///
+/// Special families take precedence over base registry entries at the same key;
+/// unknown text returns `None` for the caller to reject during validation.
 fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
     if key == "modulus" {
         return Some(TypeBindingKind::ModularWord);
@@ -2663,9 +3111,8 @@ fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
     if let Some(policy) = BuiltinTensorEdgePolicy::from_latin(key) {
         return Some(TypeBindingKind::TensorEdgePolicy(policy));
     }
-    // Census relational-view type names (`relational-views.md` §7). The keys
-    // must be known identities so pack `[types]` rows loader-validate
-    // (`UnknownType` otherwise).
+    // These compiler-owned families have no primitive/collection registry
+    // row, but still need stable keys for pack loading and validation.
     match key {
         "filtrum" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Filtrum)),
         "series" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Series)),
@@ -2697,6 +3144,7 @@ fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
         })
 }
 
+/// Required pack identity with optional inheritance/fallback and default schema revision.
 #[derive(Debug, Deserialize)]
 struct PackHeaderToml {
     id: String,
@@ -2707,10 +3155,12 @@ struct PackHeaderToml {
     fallback: Vec<String>,
 }
 
+/// Treat omitted revisions as the current schema; explicit revisions still validate exactly.
 fn default_schema_version() -> u32 {
     LOCALE_PACK_SCHEMA_VERSION
 }
 
+/// Accept either a canonical string or a row with canonical text and inline aliases.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum SurfaceToml {
@@ -2723,6 +3173,7 @@ enum SurfaceToml {
 }
 
 impl SurfaceToml {
+    /// Own the canonical spelling from either supported TOML surface shape.
     fn canonical(&self) -> String {
         match self {
             Self::Canonical(value) => value.clone(),
@@ -2730,6 +3181,7 @@ impl SurfaceToml {
         }
     }
 
+    /// Borrow inline aliases; a string-only surface has none.
     fn aliases(&self) -> &[String] {
         match self {
             Self::Canonical(_) => &[],
@@ -2738,8 +3190,12 @@ impl SurfaceToml {
     }
 }
 
+/// Recursive TOML message/help rows, projected without requiring issue-name registration.
 #[derive(Debug, Deserialize)]
 struct DiagnosticTemplateToml {
+    /// A code group may be an implicit TOML parent for issue-specific rows only.
+    /// Empty messages are valid, so an omitted parent message has the same representation.
+    #[serde(default)]
     message: String,
     help: Option<String>,
     #[serde(default)]
@@ -2747,6 +3203,7 @@ struct DiagnosticTemplateToml {
 }
 
 impl DiagnosticTemplateToml {
+    /// Preserve the issue tree while converting TOML-only carriers to public templates.
     fn into_template(self) -> DiagnosticTemplate {
         DiagnosticTemplate {
             message: self.message,
@@ -2760,6 +3217,7 @@ impl DiagnosticTemplateToml {
     }
 }
 
+/// TOML prompt payload; an omitted exemplar list becomes empty for validation to classify.
 #[derive(Debug, Deserialize)]
 struct LlmToml {
     system_prompt_snippet: String,
@@ -2768,6 +3226,7 @@ struct LlmToml {
 }
 
 impl LlmToml {
+    /// Carry prompt and path strings unchanged; path checks belong to full file loading.
     fn into_artifacts(self) -> LlmArtifacts {
         LlmArtifacts {
             system_prompt_snippet: self.system_prompt_snippet,
@@ -2776,6 +3235,9 @@ impl LlmToml {
     }
 }
 
+// The lexer consumes only this trait, keeping pack loading and semantic type
+// registries downstream of lexing. Exact lookups expose declared rows, not the
+// broader Latin fallbacks used when emitting source.
 impl radix_lexer::KeywordPack for LocalePack {
     fn pack_id(&self) -> &str {
         self.metadata.id.as_str()
@@ -2789,6 +3251,7 @@ impl radix_lexer::KeywordPack for LocalePack {
         LocalePack::keyword_latin_key(self, text)
     }
 
+    /// Return only a declared surface; unlike emit lookup, an absent row stays `None`.
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
         self.keyword_surfaces.get(latin_key).map(String::as_str)
     }
@@ -2797,6 +3260,10 @@ impl radix_lexer::KeywordPack for LocalePack {
         LocalePack::type_latin_key(self, text)
     }
 
+    /// Enumerate cached canonical surfaces, not aliases, for lexer-side locale diagnostics.
+    ///
+    /// Hash-map iteration order is unspecified; consumers must treat this as a row
+    /// set rather than declaration order.
     fn type_surfaces(&self) -> Vec<(String, String)> {
         // The reverse view of `type_latin_key`: the lexer has no type registry
         // to enumerate, so the pack supplies `(latin identity, surface)` pairs
@@ -2819,3 +3286,7 @@ impl radix_lexer::KeywordPack for LocalePack {
 #[cfg(test)]
 #[path = "locale_suggestion_test.rs"]
 mod suggestion_tests;
+
+#[cfg(test)]
+#[path = "locale_diagnostics_test.rs"]
+mod diagnostic_tests;

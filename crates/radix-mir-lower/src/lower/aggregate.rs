@@ -1,33 +1,51 @@
-//! Aggregate construction lowering for typed HIR expressions.
+//! Aggregate values and scalar ascription from analyzed HIR to MIR operands.
 //!
-//! This module owns the bridge from high-level aggregate syntax to MIR
-//! `Construct` statements. It handles tuple, array, set, map, struct, and enum
-//! variant construction only when semantic lowering has already provided the
-//! target type and a supported source shape. Missing type information is treated
-//! as an upstream semantic bug and unsupported object forms fail closed with a
-//! `MirError`.
+//! Owns literal construction, interval construction/clamping, object-to-aggregate
+//! `verte`, struct defaults and copy-with-changes, and embedded JSON values.
+//! `expr.rs` dispatches expressions here; `runtime.rs` owns runtime conversions
+//! and `lower.rs` supplies storage allocation, variant payloads, and type zeros.
 //!
-//! INVARIANTS
-//! ==========
-//! - Every aggregate construction writes through a fresh MIR temp.
-//! - Struct and map object literals preserve their distinct named/keyed field
-//!   contracts.
-//! - Enum variant payloads use named fields only when the HIR context proves
-//!   the variant field names and arity match the lowered operands.
+//! Expression types, definition IDs, and field symbols must belong to the
+//! builder's type table, interner, and context maps. Local struct declarations,
+//! imported defaults, field-type maps, variant metadata, and `creo` hooks supply
+//! facts that cannot be recovered from literal syntax. Field completeness and
+//! duplicate-name legality are not rechecked here: analyzed HIR must establish
+//! them, and final MIR validation checks the constructed representation.
+//!
+//! Aggregate constructors write fresh temps, preserving ordered, named, or keyed
+//! fields as appropriate. Helpers append statements, calls, and diagnostics to
+//! the builder; they perform no file I/O or process execution. `None` stops that
+//! lowering path, usually after a missing-type or unsupported-shape diagnostic;
+//! earlier builder mutations are not rolled back. `Some` is an operand, not a
+//! validation proof: even recovered variant payloads can leave diagnostics.
+//! Whole-program assembly and validation live in `lower.rs`, with aggregate
+//! checks in `radix-mir/src/validate/aggregate.rs`.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 
 /// Policy for filling struct fields omitted from an explicit literal/object list.
+///
+/// Explicit values always win. This policy only selects how metadata supplies
+/// the remaining fields; it does not check that every required field is present.
 pub(super) enum StructFieldFill {
-    /// Apply static `init` expressions and `sponte` type-zero fills for missing fields.
+    /// Use local `init` expressions, then nil for omitted `sponte` fields, or imported defaults.
     Construction,
-    /// Zero every declared field regardless of `init`/`sponte` metadata.
+    /// Use type zeros for omitted known fields, ignoring their `init`/`sponte` metadata.
     AllZero,
 }
 
 impl FunctionBuilder<'_> {
+    /// Construct an interval with ordered start, end, and optional step operands.
+    ///
+    /// Bounds are lowered before the step. `None` for `step` omits the third field;
+    /// `kind` controls inclusivity, not bound ordering or stride validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` if a child fails to lower or `expr` lacks its analyzed type.
+    /// Stride checks belong to the consumer of the interval, not this constructor.
     pub(super) fn lower_interval_expr(
         &mut self,
         start: &HirExpression,
@@ -55,6 +73,14 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Emit interval intersection/clamping through the collection runtime intrinsic.
+    ///
+    /// With no recovery, evaluates source before target and uses `expr`'s type.
+    ///
+    /// # Errors
+    ///
+    /// A supplied recovery is unsupported and diagnosed before either operand is
+    /// lowered. Child or result-type failures also return `None`.
     pub(super) fn lower_interval_clamp(
         &mut self,
         source: &HirExpression,
@@ -80,8 +106,15 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Lower `vacua` into the empty aggregate form selected by its typed
-    /// collection context.
+    /// Construct the empty representation selected by `vacua`'s analyzed type.
+    ///
+    /// Array/queue/stack families share array storage; maps/ledgers, sets,
+    /// tensors, and sparse tensors select their own kinds. Empty fields denote
+    /// an empty value, not missing initialization. No contextual type is inferred.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` with a diagnostic for a missing or non-collection type.
     pub(super) fn lower_vacua(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         let Some(type_id) = expr.ty else {
             self.errors
@@ -132,11 +165,14 @@ impl FunctionBuilder<'_> {
 
     /// Lower a tuple literal into an ordered MIR aggregate temp.
     ///
-    /// A numeric literal element takes its positional member's sized carrier.
-    /// Semantic analysis types an integer literal `numerus`, so a bare `Int`
-    /// constant reads as plain `numerus` at the validator and a `u8`/`i16`
-    /// member is rejected; the typed temp is the same fix `lower_call_arg_value`
-    /// applies to call arguments (d11-6 ruling 12a).
+    /// Elements are evaluated in order. Numeric literals for sized member
+    /// slots are materialized through typed temps: a bare `Int` constant has
+    /// the default integer type at validation, not its destination's width.
+    /// Tuple arity and member compatibility remain analysis/validation duties.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing expression types or child-lowering failures.
     pub(super) fn lower_tuple(&mut self, items: &[HirExpression], expr: &HirExpression) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         let member_tys: Vec<TypeId> = match self.normalized_type(ty.semantic_id()) {
@@ -161,7 +197,14 @@ impl FunctionBuilder<'_> {
     ///
     /// The same ordered-field path is used for arrays and set casts from array
     /// syntax; the caller decides which MIR aggregate kind the target type
-    /// requires.
+    /// requires. Spreads remain spread operands rather than being expanded here.
+    /// An empty input constructs an empty value.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for child failures, unresolved shape holes, or a missing
+    /// expression type. `construct_ordered` selects the collection carrier when
+    /// the analyzed destination type is optional or a union.
     pub(super) fn lower_array(
         &mut self,
         elements: &[HirArrayElement],
@@ -174,6 +217,13 @@ impl FunctionBuilder<'_> {
 
     /// Build the list a folded imported list constant stands for, from its
     /// already lowered element operands.
+    ///
+    /// Operands must be valid in the current function and available at this
+    /// construction point. Their order is retained; empty means an empty array.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` with a diagnostic if `expr` has no analyzed type.
     pub(super) fn construct_array_from_operands(
         &mut self,
         operands: Vec<MirOperand>,
@@ -186,6 +236,11 @@ impl FunctionBuilder<'_> {
         self.construct_ordered(MirAggregateKind::Array, fields, expr)
     }
 
+    /// Construct using the collection carrier inside a contextual optional/union.
+    ///
+    /// Leaving the aggregate typed as the whole destination would make an array
+    /// construction claim to construct an option or union. The surrounding store
+    /// owns widening; ambiguous carrier choices are left for validation to reject.
     fn construct_ordered(
         &mut self,
         kind: MirAggregateKind,
@@ -202,7 +257,8 @@ impl FunctionBuilder<'_> {
     /// so a literal stored into `list<T> ∪ none` (or a union with one
     /// collection member) carries the optional/union type; the aggregate
     /// itself is the single collection member, and the surrounding store
-    /// widens it into the slot.
+    /// widens it into the slot. If there is no unique ordered member, returns
+    /// the original type unchanged rather than choosing an arbitrary branch.
     fn ordered_literal_carrier(&self, ty: TypeId) -> TypeId {
         let is_ordered = |ty: TypeId| {
             matches!(
@@ -233,6 +289,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Lower elements in written order without flattening spreads.
+    ///
+    /// An inference hole is an upstream shape fact still unresolved, not an empty
+    /// slot: diagnose it and return `None` rather than dropping an element.
     fn lower_array_items(&mut self, elements: &[HirArrayElement]) -> Option<Vec<MirAggregateItem>> {
         let mut fields = Vec::with_capacity(elements.len());
         for element in elements {
@@ -255,7 +315,16 @@ impl FunctionBuilder<'_> {
         Some(fields)
     }
 
-    /// Lower a struct literal whose target definition is already known.
+    /// Construct a known struct, merge omitted fields, then invoke its `creo` hook.
+    ///
+    /// `def_id`, symbols, and `expr`'s type must describe the same analyzed
+    /// struct in the builder's context. Explicit fields evaluate in input order
+    /// before defaults. The returned operand names the fresh constructed temp.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for failed field/default lowering or a missing result type;
+    /// completeness is left to analysis and final aggregate validation.
     pub(super) fn lower_struct_literal(
         &mut self,
         def_id: DefId,
@@ -277,7 +346,9 @@ impl FunctionBuilder<'_> {
 
     /// Run the genus's `creo` post-construction hook on a freshly constructed
     /// aggregate, after field defaults and overrides are merged. A genus
-    /// without a `creo` method constructs unchanged.
+    /// without a `creo` method constructs unchanged. The context map selects
+    /// the definition; this emits a destination-less call and does not check
+    /// the hook's signature or alternate-exit behavior locally.
     fn call_creo_hook(&mut self, def_id: DefId, constructed: &MirOperand, span: Span) {
         let Some(hook) = self.context.creo_hooks.get(&def_id).copied() else {
             return;
@@ -292,12 +363,24 @@ impl FunctionBuilder<'_> {
         });
     }
 
-    /// Lower a `verte` aggregate conversion.
+    /// Lower `verte` construction or scalar ascription to `target`.
     ///
-    /// This is not a general cast path. It accepts only the HIR source shapes
-    /// that can be represented as aggregate construction: object entries for
-    /// structs/maps, array syntax for arrays/sets, and direct variant calls for
-    /// enum payloads.
+    /// `target` is an analyzed type in this builder's arena. `entries: Some`
+    /// supplies object syntax (even when empty); `None` uses `source` syntax.
+    /// Structs/records require entries; maps also accept literal JSON objects;
+    /// arrays/vectors/sets require array syntax; enums require a direct path to
+    /// a known variant call. Applied struct targets retain their arguments.
+    ///
+    /// Other targets without entries lower the source and materialize it at
+    /// the target type, except boolean-to-integer ascription, which emits a
+    /// conversion. This is not the runtime conversion dispatcher in `runtime.rs`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for unsupported target/source shapes, absent required
+    /// entries, failed child lowering, or required missing type facts. Variant
+    /// payload recovery may return `Some` while recording an error; callers
+    /// must still reject the builder's diagnostics before accepting MIR.
     pub fn lower_verte(
         &mut self,
         source: &HirExpression,
@@ -453,6 +536,11 @@ impl FunctionBuilder<'_> {
 
     /// Lower a struct construction whose cast target is the struct (or the
     /// struct applied to type/size arguments) to a struct aggregate.
+    ///
+    /// Requires object entries. A matching applied expression type overrides a
+    /// bare target so later specialization sees inferred arguments. Missing
+    /// expression typing is diagnosed even if the target supplies a fallback.
+    /// Field merging precedes construction and the optional `creo` call.
     fn lower_verte_struct(
         &mut self,
         def_id: DefId,
@@ -496,10 +584,11 @@ impl FunctionBuilder<'_> {
     /// The `∷` ascription cast for a `bivalens` source into a `numerus`
     /// target, or `None` for every other pair.
     ///
-    /// WHY: `∷` states only what the compiler can prove (D1.11), so typecheck
-    /// rejects every float-to-integer ascription (`SEM016`); the lossy
-    /// conversion is `↦`. A boolean is the one cross-family fact left, and the
-    /// runner must store it as the 0/1 integer rather than the raw bool.
+    /// Missing source typing also yields `None`. For a supported pair, the
+    /// conversion has no store, parameters, recovery, or struct defaults: its
+    /// purpose is to give the runner a 0/1 integer rather than a raw boolean.
+    /// Other pairs use the caller's target-typed assignment path; this helper
+    /// does not establish their semantic legality.
     fn scalar_ascription_cast(&self, source: Option<TypeId>, target: TypeId) -> Option<MirConversion> {
         let source = source?;
         if !matches!(
@@ -522,6 +611,11 @@ impl FunctionBuilder<'_> {
         })
     }
 
+    /// Partition object entries into explicit fields and an optional update source.
+    ///
+    /// Identifier and string keys name fields. Computed keys and absent values are
+    /// errors. Spread entries supply the update source; if several reach this helper,
+    /// the last is retained. Analysis must enforce the permitted source shape.
     fn lower_struct_object_fields(
         &mut self,
         def_id: DefId,
@@ -555,9 +649,11 @@ impl FunctionBuilder<'_> {
     }
 
     /// Labelled record literal entries, in written order (the runner renders a
-    /// record in that order). A record has no defaults, spread or computed
-    /// keys: every label is written once with its value. A numeric literal
-    /// entry takes its field's sized carrier, exactly as a tuple element does.
+    /// record in that order). Records have no default-filling path here;
+    /// spreads, computed keys, and missing values are rejected. Analysis must
+    /// establish unique labels and completeness against `field_tys`.
+    /// Numeric literal entries take their field's sized carrier when present
+    /// in that map, exactly as tuple elements do.
     fn lower_record_object_fields(
         &mut self,
         entries: &[HirObjectField],
@@ -589,14 +685,16 @@ impl FunctionBuilder<'_> {
         Some(fields)
     }
 
-    /// Lower copy-with-changes (`Genus { … } ex source`, D15.1–D15.3).
+    /// Lower copy-with-changes (`Genus { … } ex source`).
     ///
-    /// Evaluation follows source order: the braced overrides first, then the
-    /// source. Every instance field the braces omit is read from the source
-    /// place. `from` takes VALUES (need, rule 5): an omitted
-    /// collection or object field is duplicated (`copy` on the field), so the
-    /// new value shares nothing with the source. Field defaults never apply:
-    /// the source supplies every omitted field.
+    /// Overrides evaluate first, then the source is lowered to a projectable
+    /// place. Omitted fields come from that place, never from defaults. Fields
+    /// classified by `field_needs_value_copy` pass through `Duplicate` rather
+    /// than directly reusing the field operand.
+    ///
+    /// Local declarations provide field order; imported field-type metadata
+    /// falls back to symbol-ID order. Missing metadata or failed child/place
+    /// lowering returns `None`.
     fn lower_struct_update_fields(
         &mut self,
         def_id: DefId,
@@ -659,7 +757,23 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Merge explicit struct fields with static defaults and omitted `sponte` fields.
+    /// Merge explicit struct fields with the omitted-field policy in `fill`.
+    ///
+    /// Explicit values evaluate first in input order, without deduplication.
+    /// Local declaration order then selects absent defaults: construction uses
+    /// `init`, otherwise nil for `sponte`, otherwise leaves the field absent;
+    /// all-zero uses `type_zero_operand` instead. With no local declaration,
+    /// construction uses imported defaults and all-zero uses field-type maps.
+    /// No available metadata means no extra fields, not an error here.
+    ///
+    /// `def_id` and field symbols must use this context's identity namespace.
+    /// Empty output is legitimate for a fieldless struct but does not prove
+    /// completeness. This helper neither constructs a value nor calls `creo`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` when an explicit/default expression or type zero fails
+    /// to lower. Earlier emitted statements and diagnostics remain in place.
     pub(super) fn materialize_struct_fields(
         &mut self,
         def_id: DefId,
@@ -710,7 +824,7 @@ impl FunctionBuilder<'_> {
             // validation metadata (an imported file-interface struct): the
             // local `context.structs` map carries no entry for it, so fill
             // every field with its type zero instead of producing a hollow
-            // aggregate (FMIR e2e-hardening CTO-1).
+            // aggregate that would fail field-completeness validation.
             if let Some(field_types) = self.context.struct_field_types.get(&def_id).cloned() {
                 for (name, ty) in field_types {
                     if supplied.contains(&name) {
@@ -725,6 +839,10 @@ impl FunctionBuilder<'_> {
         Some(fields)
     }
 
+    /// Lower key/value pairs in written order, evaluating computed keys first.
+    ///
+    /// Bare identifier and string keys become string constants; no name lookup is
+    /// performed. Map spreads and missing values are diagnosed and return `None`.
     fn lower_map_object_fields(&mut self, entries: &[HirObjectField], span: Span) -> Option<Vec<MirKeyValueOperand>> {
         let mut fields = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -745,8 +863,18 @@ impl FunctionBuilder<'_> {
         Some(fields)
     }
 
-    /// Lower a compile-time JSON valor literal into map/array aggregates when
-    /// semantic typing already fixed the target collection shape.
+    /// Lower an embedded JSON literal at its analyzed collection/document type.
+    ///
+    /// Maps/ledgers and `json` require an object, and arrays require an array.
+    /// `valor` accepts objects, arrays, and scalars. Nested containers always
+    /// use `valor` carriers; scalar leaves become MIR constants. The literal's
+    /// symbols must belong to the builder's interner, and `span` is shared by
+    /// synthesized nested values. No JSON parser runs here.
+    ///
+    /// # Errors
+    ///
+    /// `ty: None`, a mismatched JSON shape, or an unsupported target type is
+    /// diagnosed and returns `None`; nested lowering failures propagate.
     pub(super) fn lower_json_valor_literal(
         &mut self,
         value: &radix_syntax::JsonValue,
@@ -820,6 +948,9 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Preserve JSON member order and symbol keys while recursively lowering values.
+    ///
+    /// An empty member list represents an empty map, not missing object syntax.
     fn lower_json_map_members(
         &mut self,
         members: &[radix_syntax::JsonMember],
@@ -834,6 +965,7 @@ impl FunctionBuilder<'_> {
         Some(fields)
     }
 
+    /// Retain JSON array order, recursively constructing any nested containers.
     fn lower_json_array_items(
         &mut self,
         items: &[radix_syntax::JsonValue],
@@ -846,6 +978,10 @@ impl FunctionBuilder<'_> {
         Some(fields)
     }
 
+    /// Use constants for JSON scalars and `valor`-typed temps for nested containers.
+    ///
+    /// The enclosing literal's span is reused because these embedded values do not
+    /// carry separate HIR expression spans.
     fn lower_json_value(&mut self, value: &radix_syntax::JsonValue, span: Span) -> Option<MirOperand> {
         match value {
             radix_syntax::JsonValue::String(sym) => Some(MirOperand::Constant(MirConstant::String(*sym))),
@@ -866,6 +1002,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Borrow an entry value or diagnose unsupported valueless object syntax.
+    ///
+    /// The caller's aggregate span is used for the diagnostic. This is not shorthand
+    /// field resolution: analysis must already have supplied an expression.
     fn required_object_value<'a>(
         &mut self,
         entry: &'a HirObjectField,
@@ -885,10 +1025,12 @@ impl FunctionBuilder<'_> {
 
     /// Whether an aggregate member slot requires a numeric literal at its own
     /// sized carrier: a sized numeric (signed/unsigned/decimal), a float
-    /// width, or a wrapping/saturating word (whose store reduces at the temp).
+    /// width, a ranged integer, or a wrapping/saturating word (whose store
+    /// reduces at the temp).
     ///
-    /// Mirrors the classification `lower_call_arg_value` uses for call
-    /// arguments (d11-6 ruling 12a).
+    /// Access markers and normalized aliases do not change this decision.
+    /// `lower_call_arg_value` uses the corresponding classification at call
+    /// boundaries; no literal range check is performed by this predicate.
     fn takes_sized_member_type(&self, member_ty: TypeId) -> bool {
         match self.normalized_type(self.types.peel_access_marker(member_ty).1) {
             Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some() || width.is_decimal(),

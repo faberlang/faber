@@ -228,3 +228,47 @@ fn format_faber_type_spells_a_bounded_capacity_after_size() {
         "ascii<size 1>"
     );
 }
+
+/// The spaced-glyph ruling: a list length range in a diagnostic prints the
+/// glyph space-padded, and an open high end prints `∞`.
+#[test]
+fn format_faber_type_pads_the_list_length_range_glyph() {
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let ranged = types.ranged_array(numerus, 1, Some(8));
+    let open = types.ranged_array(numerus, 2, None);
+
+    let name = |_| "unused".to_owned();
+    assert_eq!(
+        format_faber_type(ranged, &types, &interner, &name),
+        "lista<numerus, 1 … 8>"
+    );
+    assert_eq!(
+        format_faber_type(open, &types, &interner, &name),
+        "lista<numerus, 2 … ∞>"
+    );
+}
+
+/// The spaced-glyph ruling: a ranged store policy cell in a diagnostic prints
+/// the glyph space-padded around the inclusive ends it stores. The wrapping
+/// cell spells the `modulus` word, the trapping cell the `exactus` word.
+#[test]
+fn format_faber_type_pads_the_ranged_policy_glyph() {
+    use radix_types::IntPolicy;
+
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let wrapping = types.ranged_int(IntPolicy::Wrapping, NumericWidth::U32, 0, 5);
+    let trapping = types.ranged_int(IntPolicy::Trapping, NumericWidth::I32, -2, 2);
+
+    let name = |_| "unused".to_owned();
+    assert_eq!(
+        format_faber_type(wrapping, &types, &interner, &name),
+        "modulus<u32, 0 … 5>"
+    );
+    assert_eq!(
+        format_faber_type(trapping, &types, &interner, &name),
+        "exactus<i32, -2 … 2>"
+    );
+}

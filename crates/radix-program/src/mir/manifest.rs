@@ -1,18 +1,33 @@
-//! Package-MIR artifact root, manifest writing, and manifest helpers.
+//! Filesystem layout and lightweight metadata for source-backed package MIR artifacts.
+//!
+//! The route layer supplies prepared package paths and runtime requirements. This module
+//! discovers the build root, creates output directories, and writes bytes; FMIR encoding and
+//! decoding belong to `image`. Writes replace existing files and are not atomic. I/O failures
+//! become diagnostics attributed to the supplied path; earlier writes are not rolled back.
+//!
+//! The scena manifest is a line-oriented record, not a parsed execution image. Admission checks
+//! only required metadata markers. `routes::run_package_mir_artifact` then recompiles the stored
+//! entry path; it does not execute MIR from this manifest or verify its source list.
 
 use super::{
     Diagnostic, PACKAGE_MIR_ARTIFACT_DIR, PACKAGE_MIR_ARTIFACT_VERSION, PACKAGE_MIR_TARGET_NAME,
     Path, PathBuf, PreparedPackageMir, fs, mir_diag, mir_issue_diag,
 };
 
+/// Discover the package root using the same input interpretation as other build routes.
+///
+/// Reads package layout metadata through discovery; returns its diagnostic on failure.
 pub(super) fn package_artifact_root(input: &Path) -> Result<PathBuf, Vec<Diagnostic>> {
     crate::discovery::discover_build_layout(input)
         .map(|layout| layout.package_root)
         .map_err(|diagnostic| vec![*diagnostic])
 }
 
-/// `<package_root>/target/<faber-mir>/[<subdir>]` artifact directory for a
-/// package build, created on demand.
+/// Create and return `<package_root>/target/faber-mir/<subdir>`.
+///
+/// An empty `subdir` selects the common artifact directory. Callers supply a trusted relative
+/// subdirectory: this helper neither sanitizes it nor enforces containment within the root.
+/// Directory-creation failures are reported against `diagnostic_path`.
 pub(super) fn package_artifact_dir(
     package_root: &Path,
     diagnostic_path: &Path,
@@ -27,8 +42,11 @@ pub(super) fn package_artifact_dir(
     Ok(artifact_root)
 }
 
-/// Write a package FMIR image artifact under `artifact_root` and return its
-/// path.
+/// Replace `artifact_root.join(file)` with the supplied bytes and return that path.
+///
+/// Also used for the scena manifest, not just FMIR images. The directory must already exist;
+/// callers supply a trusted filename. Write failures become diagnostics at `diagnostic_path`;
+/// a failed write can leave a partial file.
 pub(super) fn write_package_image(
     artifact_root: &Path,
     diagnostic_path: &Path,
@@ -41,6 +59,11 @@ pub(super) fn write_package_image(
     Ok(image_path)
 }
 
+/// Render scena metadata without performing I/O or validating the prepared package again.
+///
+/// Uses a fixed `run_entry` name, preserves requirement order, and sorts displayed source paths
+/// for stable output. Repeated `requirement` and `file` lines are records, not TOML arrays;
+/// consumers here only test metadata markers rather than parsing this as a TOML document.
 pub(super) fn package_mir_manifest(
     prepared: &PreparedPackageMir<'_>,
     package_root: &Path,
@@ -69,6 +92,11 @@ pub(super) fn package_mir_manifest(
     manifest
 }
 
+/// Display `path` relative to `root` when it has that lexical prefix, otherwise display it whole.
+///
+/// Does not canonicalize, access the filesystem, or normalize `..`. Uses the platform path
+/// display conversion, which can replace non-Unicode bytes; an equal root and path yields an
+/// empty string. The result is for metadata and diagnostics, not a portable path identity.
 #[must_use]
 pub fn relative_or_display(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
@@ -77,17 +105,26 @@ pub fn relative_or_display(root: &Path, path: &Path) -> String {
         .to_string()
 }
 
-/// TOML basic-string escaping (backslash + double quote), shared by the
-/// manifest-value and path writers.
+/// Escape backslashes and double quotes for the manifest's quoted values.
+///
+/// Returns only the escaped contents, without surrounding quotes. Other characters, including
+/// newlines and control characters, pass through unchanged; this is not a complete TOML
+/// basic-string encoder for arbitrary input.
 #[must_use]
 pub fn escape_toml_basic_string(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Keep manifest values and public path writers on the same limited escaping policy.
 pub(super) fn escape_manifest_value(value: &str) -> String {
     escape_toml_basic_string(value)
 }
 
+/// Admit a source-backed artifact when its required line markers are present.
+///
+/// Requires exact trimmed version and target lines, an entry-line prefix, and `[runtime]`.
+/// Does not parse quoted values, enforce section placement, or verify entry/source contents.
+/// Missing markers return `package_mir_artifact_manifest_metadata_missing` at `path`.
 pub(super) fn validate_package_mir_manifest(
     manifest: &str,
     path: &Path,

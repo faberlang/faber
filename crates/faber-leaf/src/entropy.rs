@@ -1,11 +1,16 @@
-//! Blocking entropy leaf. Serves Latin `aleator:*` routes.
+//! Seedable scalar randomness and byte/UUID generation for `aleator:*` routes.
 //!
-//! Seedable draws (`fractum`, `sortire`) use `xoshiro256**` seeded through
-//! `SplitMix64`, producing the same stream as `handroll`'s generator. The seed
-//! is process-global because it has to survive across leaf calls within one
-//! execution; [`reset_seed`] clears it at the boundary so a later execution
-//! starts unseeded. `octetos` and `uuid` read OS entropy and ignore `semina`.
-//! `n ≤ 0` on `semina` returns seedable draws to unseeded OS entropy.
+//! `Arg` positions become scalar, byte-vector, string, or unit replies. Positive `semina` values
+//! install a process-global xoshiro256** stream expanded by SplitMix64; nonpositive values and
+//! `reset_seed` clear it. The mutex serializes draws, but concurrent callers share the same stream
+//! rather than independent execution state. Execution-boundary reset belongs to the crate facade.
+//!
+//! Unseeded scalar calls create a temporary generator from entropy, with a degraded time/address/
+//! process seed if entropy fails or yields all zeroes. Bytes and UUIDs bypass the seedable stream:
+//! Unix reads `/dev/urandom` and reports failures as `Unavailable`; non-Unix uses the degraded seed
+//! and does not report entropy-source failure. These fallbacks are not cryptographic guarantees.
+//! Negative byte lengths and inverted ranges fail before drawing; allocations are not size-capped.
+//! The sibling WebSocket leaf also uses `fill_random`, whose failure policy allows a PRNG fallback.
 
 #[cfg(test)]
 #[path = "entropy_test.rs"]
@@ -16,13 +21,18 @@ use crate::value::{Arg, Reply};
 use std::io;
 use std::sync::{Mutex, MutexGuard};
 
+// `None` means unseeded; temporary entropy-backed generators are never stored here.
 static RNG_STATE: Mutex<Option<Rng>> = Mutex::new(None);
 
-/// Clear the deterministic seed at an execution boundary.
+/// Clear the shared deterministic stream so later scalar draws initialize from entropy.
+///
+/// Waits for any in-progress scalar draw and recovers a poisoned mutex. This affects every caller
+/// in the process, so execution owners must coordinate resets; byte and UUID routes are unaffected.
 pub fn reset_seed() {
     *rng_state() = None;
 }
 
+/// Recover a poisoned mutex so later executions can still reset or replace the stream.
 fn rng_state() -> MutexGuard<'static, Option<Rng>> {
     match RNG_STATE.lock() {
         Ok(guard) => guard,
@@ -30,6 +40,7 @@ fn rng_state() -> MutexGuard<'static, Option<Rng>> {
     }
 }
 
+/// Hold the mutex through a draw; unseeded draws use a fresh, unstored generator each time.
 fn with_rng<R>(f: impl FnOnce(&mut Rng) -> R) -> R {
     let mut guard = rng_state();
     if let Some(rng) = guard.as_mut() {
@@ -55,7 +66,24 @@ pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
-/// Answer an `aleator:*` route. `None` means the route is not this leaf.
+/// Dispatch randomness requests, returning `None` only for an unrecognized route.
+///
+/// `fractum` takes no arguments and returns a float in `[0, 1)`; `sortire` reads integer minimum
+/// and maximum positions and returns an integer in that inclusive interval. `octetos` reads a
+/// nonnegative length and returns bytes, including an empty vector for zero. `uuid` takes no
+/// arguments and returns a lowercase, hyphenated version-4 UUID string. `semina` reads an integer
+/// seed and returns unit. Routes reading positions ignore trailing arguments.
+///
+/// # Errors
+///
+/// The inner result is `InvalidArgument` for wrong or missing argument types, unexpected arguments
+/// on zero-arity routes, inverted bounds, or a byte length that is negative or cannot fit `usize`.
+/// Unix byte and UUID entropy failures return `Unavailable`; scalar entropy failures fall back.
+///
+/// # Panics
+///
+/// An unbounded byte request can panic on a vector capacity overflow. Allocation failure follows
+/// the allocator's policy rather than becoming a `LeafError`.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "aleator:fractum" => random_float(args),
@@ -68,6 +96,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     Some(result)
 }
 
+/// Enforce exact zero arity for scalar-float and UUID requests.
 fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), LeafError> {
     if args.is_empty() {
         Ok(())
@@ -76,6 +105,7 @@ fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), LeafError> {
     }
 }
 
+/// Read a required integer position without imposing a total argument count.
 fn expect_int(
     route: &'static str,
     args: &[Arg],
@@ -95,12 +125,14 @@ fn expect_int(
     }
 }
 
+/// Reject arguments before advancing the shared stream; emit one half-open unit draw.
 fn random_float(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "aleator:fractum";
     empty_ok(ROUTE, args)?;
     Ok(Reply::Float(with_rng(Rng::gen_f64)))
 }
 
+/// Validate inclusive signed bounds before sampling, including the full `i64` interval.
 fn random_int(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "aleator:sortire";
     let min = expect_int(ROUTE, args, 0, "min")?;
@@ -111,6 +143,7 @@ fn random_int(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(with_rng(|rng| rng.gen_i64_inclusive(min, max))))
 }
 
+/// Allocate the requested byte count and bypass deterministic seeding; zero needs no I/O.
 fn random_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "aleator:octetos";
     let n = expect_int(ROUTE, args, 0, "n")?;
@@ -126,6 +159,7 @@ fn random_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Bytes(bytes))
 }
 
+/// Return an OS-backed UUID on Unix; the platform entropy policy determines failures.
 fn uuid(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "aleator:uuid";
     empty_ok(ROUTE, args)?;
@@ -134,6 +168,7 @@ fn uuid(args: &[Arg]) -> Result<Reply, LeafError> {
         .map_err(|err| LeafError::unavailable(ROUTE, err.to_string()))
 }
 
+/// Replace the shared stream atomically; zero and negative inputs mean unseeded, not seed zero.
 fn seed(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "aleator:semina";
     let n = expect_int(ROUTE, args, 0, "n")?;
@@ -146,12 +181,15 @@ fn seed(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Unit)
 }
 
-/// xoshiro256** — same generator the retired aleator kernel used via handroll.
+/// Four-word xoshiro256** state; reproducible for a given seed and sequence of draw operations.
+///
+/// This is a scalar sampling PRNG, not a cryptographic random source.
 struct Rng {
     state: [u64; 4],
 }
 
 impl Rng {
+    /// Expand the seed with four `SplitMix64` outputs; the caller chooses seed acceptance policy.
     fn seed_from_u64(seed: u64) -> Self {
         let mut sm = seed;
         let mut state = [0_u64; 4];
@@ -161,6 +199,7 @@ impl Rng {
         Self { state }
     }
 
+    /// Prefer a 256-bit entropy state; avoid the absorbing all-zero state even on source failure.
     fn from_entropy() -> Self {
         let mut seed = [0_u8; 32];
         let mut state = [0_u64; 4];
@@ -178,6 +217,7 @@ impl Rng {
         }
     }
 
+    /// Advance one xoshiro256** step using explicit wrapping arithmetic.
     fn next_u64(&mut self) -> u64 {
         let state = &mut self.state;
         let result = state[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);
@@ -191,6 +231,7 @@ impl Rng {
         result
     }
 
+    /// Use 52 random mantissa bits to sample `[0, 1)` without rounding up to one.
     fn gen_f64(&mut self) -> f64 {
         // Bit pattern of 1.0 from the exponent alone; OR-ing in 52 random
         // mantissa bits lands in [1.0, 2.0), so subtracting 1.0 gives [0, 1).
@@ -198,6 +239,7 @@ impl Rng {
         f64::from_bits(ONE_HALF_OPEN | (self.next_u64() >> 12)) - 1.0
     }
 
+    /// Sample the closed interval; requires `lo <= hi`, already checked at the route boundary.
     fn gen_i64_inclusive(&mut self, lo: i64, hi: i64) -> i64 {
         // Outcome count mod 2^64: the full i64 span wraps to 0, handled by
         // drawing a raw word and reinterpreting its bits.
@@ -212,6 +254,7 @@ impl Rng {
         }
     }
 
+    /// Sample `[0, range)` without modulo bias; requires a nonzero range.
     #[allow(clippy::cast_possible_truncation)]
     // Both casts take one half of the 128-bit product: `low` is the low 64
     // bits, and the high 64 bits are < 2^64 by construction.
@@ -219,6 +262,8 @@ impl Rng {
         let mut x = self.next_u64();
         let mut product = u128::from(x) * u128::from(range);
         let mut low = product as u64;
+        // Multiplication maps into a range-sized grid. Reject the short low-product region so
+        // every output bucket has the same number of source words, unlike a simple remainder.
         if low < range {
             let threshold = range.wrapping_neg() % range;
             while low < threshold {
@@ -231,6 +276,7 @@ impl Rng {
     }
 }
 
+/// Advance and mix one seed word to expand a scalar seed into generator state.
 fn splitmix64(seed: &mut u64) -> u64 {
     *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = *seed;
@@ -239,8 +285,11 @@ fn splitmix64(seed: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Fill `buf` from OS entropy, falling back to the seedable generator when the
-/// OS source fails.
+/// Fill all of `buf`, preferring platform entropy and overwriting it with PRNG bytes on failure.
+///
+/// The fallback advances the shared deterministic stream if seeded, otherwise a temporary stream.
+/// No error is returned and partial failed reads are not retained. An empty buffer is accepted.
+/// This best-effort source must not be treated as guaranteed cryptographic entropy.
 pub(crate) fn fill_random(buf: &mut [u8]) {
     if os_entropy(buf).is_err() {
         with_rng(|rng| {
@@ -252,12 +301,14 @@ pub(crate) fn fill_random(buf: &mut [u8]) {
     }
 }
 
+/// Read exactly the requested bytes from `/dev/urandom`; I/O errors retain their host identity.
 #[cfg(unix)]
 fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")?.read_exact(buf)
 }
 
+/// Non-Unix fallback: always succeed with SplitMix64 bytes from a degraded seed, not OS entropy.
 #[cfg(not(unix))]
 fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     let mut sm = degraded_seed();
@@ -268,6 +319,7 @@ fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Mix time, a stack address, and process identity when stronger entropy is unavailable.
 fn degraded_seed() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -284,6 +336,7 @@ fn degraded_seed() -> u64 {
     nanos_lo ^ nanos_hi ^ stack ^ u64::from(std::process::id()).rotate_left(17)
 }
 
+/// Set UUID version and variant bits after filling 16 bytes, then format lowercase hex.
 fn uuid_v4() -> io::Result<String> {
     let mut bytes = [0_u8; 16];
     os_entropy(&mut bytes)?;

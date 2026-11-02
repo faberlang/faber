@@ -58,7 +58,7 @@ pub(super) fn eval_collection(
 fn index(text: &str, at: i64, return_ty: impl FnOnce(&mut TypeTable) -> TypeId) -> Value {
     eval_collection(
         MirCollectionOp::Index,
-        vec![Value::Str(text.to_owned()), Value::Int(at)],
+        vec![Value::Str(text.to_owned().into()), Value::Int(at)],
         return_ty,
     )
     .expect("text index")
@@ -76,19 +76,19 @@ fn optional_textus(types: &mut TypeTable) -> TypeId {
 fn contains(haystack: &str, needle: Value) -> Result<Value, RunnerError> {
     eval_collection(
         MirCollectionOp::Contains,
-        vec![Value::Str(haystack.to_owned()), needle],
+        vec![Value::Str(haystack.to_owned().into()), needle],
         textus,
     )
 }
 
 #[test]
 fn textus_index_declared_textus_is_a_str() {
-    assert_eq!(index("12", 0, textus), Value::Str("1".to_owned()));
+    assert_eq!(index("12", 0, textus), Value::Str("1".into()));
 }
 
 #[test]
 fn textus_get_declared_optional_textus_is_a_str_or_nil() {
-    assert_eq!(index("12", 1, optional_textus), Value::Str("2".to_owned()));
+    assert_eq!(index("12", 1, optional_textus), Value::Str("2".into()));
     assert_eq!(index("12", 5, optional_textus), Value::Nil);
 }
 
@@ -110,7 +110,7 @@ fn contains_accepts_the_text_index_result() {
 #[test]
 fn contains_with_a_str_needle_is_unchanged() {
     assert_eq!(
-        contains("0123456789", Value::Str("1".to_owned())).expect("contains"),
+        contains("0123456789", Value::Str("1".into())).expect("contains"),
         Value::Bool(true)
     );
 }
@@ -137,7 +137,7 @@ fn text_range(text: &str, lo: i64, hi: i64) -> Result<Value, RunnerError> {
     eval_collection(
         MirCollectionOp::Index,
         vec![
-            Value::Str(text.to_owned()),
+            Value::Str(text.to_owned().into()),
             Value::Tuple(vec![Value::Int(lo), Value::Int(hi), Value::Bool(false)]),
         ],
         textus,
@@ -175,7 +175,7 @@ fn text_range_reversed_dies() {
 fn text_range_inside_is_the_substring() {
     assert_eq!(
         text_range("abcdef", 0, 3).expect("in-range text window"),
-        Value::Str("abc".to_owned())
+        Value::Str("abc".into())
     );
 }
 
@@ -183,22 +183,19 @@ fn text_range_inside_is_the_substring() {
 fn text_range_empty_at_the_end_is_the_empty_string() {
     assert_eq!(
         text_range("abcdef", 6, 6).expect("empty range at the end"),
-        Value::Str(String::new())
+        Value::Str(String::new().into())
     );
 }
 
 #[test]
 fn textus_get_non_ascii_is_the_ith_character_or_nil() {
-    assert_eq!(
-        index("Grüße", 2, optional_textus),
-        Value::Str("ü".to_owned())
-    );
+    assert_eq!(index("Grüße", 2, optional_textus), Value::Str("ü".into()));
     assert_eq!(index("Grüße", 9, optional_textus), Value::Nil);
 }
 
 #[test]
 fn text_get_negative_index_is_nil() {
-    assert_eq!(index("hé", 1, optional_textus), Value::Str("é".to_owned()));
+    assert_eq!(index("hé", 1, optional_textus), Value::Str("é".into()));
     assert_eq!(index("hé", -1, optional_textus), Value::Nil);
 }
 
@@ -207,7 +204,7 @@ fn stepped_text_range(text: &str, lo: i64, hi: i64, step: i64) -> Result<Value, 
     eval_collection(
         MirCollectionOp::Index,
         vec![
-            Value::Str(text.to_owned()),
+            Value::Str(text.to_owned().into()),
             Value::Tuple(vec![
                 Value::Int(lo),
                 Value::Int(hi),
@@ -223,11 +220,11 @@ fn stepped_text_range(text: &str, lo: i64, hi: i64, step: i64) -> Result<Value, 
 fn stepped_text_range_takes_every_nth_scalar() {
     assert_eq!(
         stepped_text_range("abcdef", 0, 6, 2).expect("stepped window"),
-        Value::Str("ace".to_owned())
+        Value::Str("ace".into())
     );
     assert_eq!(
         stepped_text_range("héllo", 1, 5, 3).expect("stepped non-ASCII window"),
-        Value::Str("éo".to_owned())
+        Value::Str("éo".into())
     );
 }
 

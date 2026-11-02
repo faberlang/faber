@@ -4,9 +4,15 @@
 //! The print locale is the code locale, so English code prints
 //! `true`/`false`/`none`/`tuple` and Latin code prints
 //! `verum`/`falsum`/`nihil`/`iuncta`. This crate has no locale-pack
-//! dependency; `radix-module` builds a value from a pack row set.
+//! dependency; `radix-module` builds a value from a pack row set
+//! (`display_tokens_from_pack`), falling back to `DisplayTokens::latin`
+//! for a missing row.
 
 /// The four output tokens of one locale.
+///
+/// The strings are display text only: they never participate in parsing,
+/// equality, or diagnostics. Two values with different tokens print
+/// differently but compare by the same rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayTokens {
     /// Printed for a true `bivalens`.
@@ -20,7 +26,8 @@ pub struct DisplayTokens {
 }
 
 impl DisplayTokens {
-    /// The Latin tokens (`verum`, `falsum`, `nihil`, `iuncta`).
+    /// The Latin tokens (`verum`, `falsum`, `nihil`, `iuncta`) — the canonical
+    /// language and the fallback when a locale pack has no row for a token.
     #[must_use]
     pub fn latin() -> Self {
         Self {

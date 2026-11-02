@@ -1,0 +1,34 @@
++++
+locale = "en"
++++
+import from "./checks" checks
+
+fn forward() → int ⇥ checks.Failure {
+    return checks.check(true)
+}
+
+main {
+    do {
+        print checks.check(false)
+        print checks.check(true)
+        print "unreachable"
+    }
+    catch err {
+        print err.reason
+        print err.code
+        print err.nuntius
+        print checks.describe(err)
+    }
+    do {
+        print forward()
+    }
+    catch err {
+        print err.reason
+    }
+    do {
+        throw checks.Failure { reason = "direct", code = 3, nuntius = "local" }
+    }
+    catch err {
+        print err.reason
+    }
+}
