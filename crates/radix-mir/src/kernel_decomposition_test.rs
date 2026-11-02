@@ -544,6 +544,68 @@ fn mlp_loss_gelu_function(types: &mut TypeTable) -> MirFunction {
     function
 }
 
+/// A device-function loop currently cannot be split into recipe subchains. The refusal names
+/// iteration and points callers at the lane-form kernel path instead of reporting only generic
+/// control flow.
+#[test]
+fn device_function_range_control_flow_decomposes() {
+    let mut types = TypeTable::new();
+    let return_ty = f32_ty(&mut types);
+    let span = test_span();
+    let mut function = device_function(&[], Vec::new(), None, return_ty);
+    function.blocks = vec![
+        MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                span,
+            },
+            span,
+        },
+        MirBlock {
+            id: MirBlockId(1),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Branch {
+                    condition: MirOperand::Constant(MirConstant::Bool(true)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(3),
+                },
+                span,
+            },
+            span,
+        },
+        MirBlock {
+            id: MirBlockId(2),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                span,
+            },
+            span,
+        },
+        MirBlock {
+            id: MirBlockId(3),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        },
+    ];
+
+    let error = decompose_kernel_function(&function, &MirValidationContext::new(&types))
+        .expect_err("a range-loop-shaped CFG is not decomposable yet");
+    assert!(error.message.contains("range loop"), "{}", error.message);
+    assert!(
+        error.message.contains("lane-form kernel"),
+        "{}",
+        error.message
+    );
+}
+
 // -----------------------------------------------------------------------
 // The staged MLP body decomposes into fork/join subchains — Gate and Up
 // are independent roots, the activation join is its own elementwise child,

@@ -1,6 +1,27 @@
-//! Index inference integration on [`TypeChecker`].
+//! Typechecker integration for index inference and retained shape obligations.
 //!
-//! Constraint hooks for tensor shape inference during typechecking.
+//! The core `crate::index_infer` and `crate::index_unify` modules own index
+//! substitutions and strict/broadcast solving. This module connects those engines
+//! to HIR call, function-entry, return, and store boundaries. Known contradictions
+//! become diagnostics; equality of dynamic dimensions can instead become rows in
+//! `ShapeObligationTable` for MIR lowering. No runtime check is executed here.
+//!
+//! Inputs are types/indices in this checker's `TypeTable`, binding and nominal-field
+//! metadata from collection, and the active boundary context installed by `call.rs`,
+//! `item.rs`, expression checking, or stores. IDs, symbols, and field paths must all
+//! belong to that analysis. Call rows need `current_shape_call`; entry/return rows
+//! need `current_function_def`; store rows need `current_store_expr`. Recording with
+//! no owning key is a no-op. Call-argument context takes precedence over return,
+//! then store context when choosing runtime axis sources.
+//!
+//! Solving mutates substitutions and may allocate arena terms, even on failure;
+//! there is no transactional rollback. Shape rank is never guessed from a root
+//! hole: callers must fall back to ordinary unification where indicated. Dynamic
+//! sources retain HIR/binding identities separately from generic instance keys.
+//! `generic.rs` uses the size witnesses; `shape_obligations.rs` defines their
+//! carrier, consumed by `radix-mir-lower`. This module appends semantic diagnostics
+//! but does no file I/O or process execution. Invalid arena IDs can panic; resolving
+//! also assumes the index arena count fits `u32`, as required by the core unifier.
 
 use crate::index::IndexExpr;
 use crate::index::IndexId;
@@ -11,19 +32,22 @@ use radix_lexer::Span;
 // parent module provides shared imports for typechecking
 use super::*;
 
+/// Issue for strict/broadcast contradictions and incompatible boundary shapes.
 pub(super) const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
 
-/// Size-type Z3: a value parameter's name in a signature param/return figura
-/// is a remote binding — the evidence crosses through the value slot, which
-/// the reader cannot see from the signature. The did-you-mean points at the
-/// size-typed generic slot (`<size N>`) or a spelled `size` lift.
+/// Issue for signature extents that name a value parameter without a size lift.
+/// The diagnostic names the value parameter so the caller can express a size
+/// parameter or an explicit lift instead of an implicit value-to-size dependency.
 pub(super) const ISSUE_SIGNATURE_EXTENT_BARE_VALUE_NAME: &str = "signature_extent_bare_value_name";
 
 impl TypeChecker<'_> {
-    /// Whether an index term is a value shape: a whole-figura `list<int>`
-    /// value name (`tensor<f32, shape>` where `shape` binds a list), lowered
-    /// as `Runtime(ScalarBinding)` exactly like a scalar extent. Only the
-    /// binding's list type distinguishes the two readings.
+    /// Recognize a whole-shape value binding rather than a scalar extent.
+    ///
+    /// Unwraps one singleton tuple and accepts a `Runtime(ScalarBinding)` only
+    /// when its live binding has an integer-index-vector type after type
+    /// inference resolution. Missing bindings and other index forms return
+    /// `false`. Does not chase index substitutions; callers pass a resolved
+    /// term. The distinction prevents treating a whole shape as a scalar read.
     pub(crate) fn extent_binding_is_value_shape(&self, index: IndexId) -> bool {
         let index = match self.types.get_index(index) {
             IndexExpr::Tuple(dims) => match dims.as_slice() {
@@ -45,7 +69,13 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Record a relation at the currently active shape boundary.
+    /// Retain an equality under the owner selected by `boundary`.
+    ///
+    /// Both indices and `span` belong to this analysis. Call boundaries use
+    /// `current_shape_call`, entry/return use `current_function_def`, and stores
+    /// use `current_store_expr`. A missing owner silently drops the relation.
+    /// Exact duplicate rows (including span and boundary) are not appended;
+    /// no equality solving or diagnostic is performed here.
     pub(crate) fn record_shape_relation(
         &mut self,
         left: IndexId,
@@ -78,9 +108,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Intern a runtime source for one tensor axis at the active call or
-    /// return boundary. Call-argument ordinals ensure expression-created
-    /// carriers are evaluated once and then queried through their value.
+    /// Allocate a runtime-axis term for the active call, return, or store.
+    ///
+    /// `axis` is zero-based. Call arguments win over returns, which win over
+    /// stores; `None` means none is active. Argument/return terms include
+    /// `current_shape_fields`; store terms refer to the initializer expression
+    /// without a field path. Does not verify rank or record an obligation.
+    /// Call terms use value-argument ordinals so lowering can query an already
+    /// evaluated carrier instead of evaluating the argument again.
     pub(crate) fn runtime_boundary_axis(
         &mut self,
         axis: u32,
@@ -125,8 +160,13 @@ impl TypeChecker<'_> {
         ))
     }
 
-    /// Intern an extent read from an expression-produced tensor carrier.
-    /// Used by view intrinsics whose shape result copies axes from the receiver.
+    /// Allocate an extent read from an expression-produced tensor carrier.
+    ///
+    /// View intrinsics use this when result axes come from their receiver.
+    /// `expression` is a HIR identity in this analysis, `fields` is an ordered
+    /// field-projection path (empty for the expression itself), and `axis` is
+    /// zero-based. Does not validate the expression's type/rank, evaluate it,
+    /// or add a relation; lowering must preserve the expression as the source.
     pub(crate) fn runtime_expression_axis(
         &mut self,
         expression: HirId,
@@ -148,10 +188,20 @@ impl TypeChecker<'_> {
         self.types.intern_index(IndexExpr::Runtime(source))
     }
 
-    /// Use a runtime-aware shape equation when checking a call argument or a
-    /// return value. `None` means the caller should keep the ordinary strict
-    /// index-unification path; `Some(Err(()))` means this path emitted the
-    /// usual incompatible-index diagnostic.
+    /// Unify tensor shapes using the active call, return, or store boundary.
+    ///
+    /// Both IDs must be in this checker's index arena. `None` requests the
+    /// ordinary strict path: no boundary is active, a whole-shape hole needs
+    /// ordinary binding, or the terms cannot be split into dimensions here.
+    /// `Some(Ok(id))` gives the unified shape, potentially supported by retained
+    /// runtime equalities rather than static equality. The actual shape's
+    /// tuple/scalar representation is preserved.
+    ///
+    /// `Some(Err(()))` means a diagnostic was emitted: unknown/unspecified rank
+    /// requires an annotation, while rank, arithmetic, or concrete extent
+    /// contradictions are incompatible indices. Failure or fallback may follow
+    /// partial substitution/obligation changes; neither rolls them back.
+    /// Boundary owner keys must be installed to retain runtime relations.
     pub(crate) fn unify_shape_at_boundary(
         &mut self,
         actual_shape: IndexId,
@@ -225,9 +275,13 @@ impl TypeChecker<'_> {
         );
     }
 
-    /// Unify a boundary call's or return's shape one axis at a time, retaining
-    /// recoverable runtime relations and rejecting concrete contradictions.
-    /// `None` means no runtime boundary was active for an axis read.
+    /// Unify equally ranked boundary shapes without discarding runtime evidence.
+    ///
+    /// The caller checks equal vector lengths; `zip` would otherwise truncate.
+    /// An axis must fit `u32`. Rigid equal dimensions remain symbolic; dynamic
+    /// actuals are rebased to the carrier and unresolved equalities are retained.
+    /// `None` means an axis source was unavailable; `Some(Err(()))` diagnoses a
+    /// contradiction. All outcomes retain any earlier mutations.
     fn unify_shape_dimensions(
         &mut self,
         boundary: ShapeRelationBoundary,
@@ -339,6 +393,10 @@ impl TypeChecker<'_> {
         Some(Ok(unified_dims))
     }
 
+    /// Split a known rank into dimensions without resolving substitutions.
+    /// Tuples retain their rank (including rank zero for an empty tuple);
+    /// scalar dimension forms become rank one. Root holes/unspecified shapes
+    /// return `None`, because interpreting them as scalars would invent a rank.
     fn shape_dimensions(shape: IndexId, types: &TypeTable) -> Option<Vec<IndexId>> {
         match types.get_index(shape) {
             IndexExpr::Tuple(dims) => Some(dims.clone()),
@@ -353,6 +411,14 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Replace size parameters with witnesses from the active function context.
+    ///
+    /// At an active call, use binding-based call sources rather than formal
+    /// argument ordinals, which would refer to the callee's arguments there.
+    /// Otherwise use function-formal sources. Descends only through affine and
+    /// exact-division terms, not tuples; absent symbols and other terms retain
+    /// their ID. Folding failure returns the original enclosing term without a
+    /// diagnostic. May allocate arithmetic terms but does not solve holes.
     pub(super) fn runtime_substitute_shape_params(&mut self, index: IndexId) -> IndexId {
         match self.types.get_index(index).clone() {
             IndexExpr::Param(symbol) => {
@@ -378,8 +444,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Size-type Z3: refuse the value-parameter names a signature's
-    /// param/return figuras bind remotely, with a did-you-mean naming each.
+    /// Diagnose bare value-parameter names in a declared signature's extents.
+    ///
+    /// `value_param_names` must match the declaration's value-parameter order.
+    /// Collects distinct `ScalarParameter` ordinals in the handled type forms
+    /// and emits a named diagnostic for each in-range ordinal at `span`.
+    /// Missing ordinals are skipped; without an interner the name is `n`.
+    /// Does not rewrite the signature or include explicit size parameters.
     pub(crate) fn reject_signature_value_name_extents(
         &mut self,
         ty: TypeId,
@@ -410,14 +481,22 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Install the size witnesses carried by a function's formal tensor axes,
-    /// then retain repeated-symbol/affine consistency checks at entry.
+    /// Install function-formal size witnesses and dynamic entry equalities.
     ///
-    /// Entry checks are only for host-callable functions whose extents are not
-    /// statically known. A statically known extent is a compile-time fact
-    /// proven at every typed call site, and a device function (kernel or
-    /// nucleum fragment) has no runtime shape-check call to emit: its extents
-    /// are checked at the typed call site and the host launch boundary.
+    /// `type_params` and `params` must be the active function's declarations,
+    /// with parameter bindings/nominal metadata already installed. The caller
+    /// sets `current_function_def`, resets the two shape-source maps, and sets
+    /// `current_device_function` before entry; `item.rs` restores them later.
+    /// Parameter and axis ordinals are zero-based; generic ordinals count both
+    /// sorts. Oversized parameter ordinals use `u32::MAX`, while oversized axes
+    /// diagnose an incompatible index and stop this installation.
+    ///
+    /// Registers witnesses, rebinds anonymous holes, and records first-witness
+    /// size bindings before checking repeated/affine dimensions. Only dynamic
+    /// host entry equations are retained: static extents rely on typed calls,
+    /// device functions have no entry-check emission here, and whole-shape
+    /// values/non-scalar size terms have no per-axis equation. Errors leave
+    /// earlier mutations in place; missing metadata can yield no shapes.
     pub(crate) fn install_function_shape_sources(
         &mut self,
         type_params: &[radix_hir::HirTypeParam],
@@ -437,9 +516,9 @@ impl TypeChecker<'_> {
             );
         }
 
-        // A direct dimension `N` is a usable witness for the generic symbol N.
-        // Derived dimensions such as `N - 1` constrain an axis but cannot by
-        // themselves recover N.
+        // Witnesses must be installed before repeated dimensions are compared.
+        // A direct N or invertible N + offset can supply N; later axes then
+        // constrain that same witness instead of creating independent sizes.
         self.install_shape_symbol_witnesses(type_params, params, &shapes);
 
         for (parameter, fields, shape, span) in shapes {
@@ -482,8 +561,18 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Install the generic-size witnesses a signature's formal tensor axes
-    /// carry, so each call records its own relation against the callee's axis.
+    /// Choose the first usable axis witness for each declared size symbol.
+    ///
+    /// Accepts direct parameters or a single affine offset that can be inverted;
+    /// failed inversion is skipped. Anonymous root holes rebind to formal axes.
+    /// Stores formal-ordinal witnesses for the body/entry and binding-based
+    /// witnesses for nested calls, preventing the two argument spaces from
+    /// being confused. `shapes` must come from these same `params`.
+    ///
+    /// # Panics
+    ///
+    /// A recovered generic witness indexes `params` directly by its recorded
+    /// parameter ordinal; an out-of-range ordinal panics.
     fn install_shape_symbol_witnesses(
         &mut self,
         type_params: &[radix_hir::HirTypeParam],
@@ -499,11 +588,9 @@ impl TypeChecker<'_> {
                     self.incompatible_tensor_index(*span);
                     return;
                 };
-                // Size-type Z3 (Q3): a `_` extent parameter is an anonymous
-                // size chosen per call. At entry the hole falls through to
-                // the carrier: the formal axis is the witness the body reads
-                // (runtime-tensors L3), and each call records its own
-                // relation against it.
+                // Anonymous sizes come from the carrier at function entry.
+                // Rebinding makes the body's reads use that formal axis rather
+                // than a witness left by an earlier call's inference.
                 let resolved = self.resolve_index(dim);
                 if let IndexExpr::Infer(var) = self.types.get_index(resolved) {
                     let var = *var;
@@ -568,6 +655,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Retain the first witness for a generic ordinal in the current function.
+    /// A missing function owner is a no-op. `parameter` counts the full generic
+    /// descriptor list; repeated occurrences must be checked by shape relations,
+    /// not by replacing the already recorded witness.
     fn record_function_size_binding(&mut self, parameter: u32, witness: IndexId, span: Span) {
         let Some(def_id) = self.current_function_def else {
             return;
@@ -587,8 +678,18 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Preserve caller-provided runtime dimensions without placing their
-    /// source identities in a generic instance key.
+    /// Capture runtime size witnesses separately from generic instance keys.
+    ///
+    /// `params` is the complete ordered descriptor list, and `shape_vars` maps
+    /// size symbols to this call's index witnesses. Records only size-sorted
+    /// entries containing runtime leaves after root resolution. Each row uses
+    /// its ordinal in the full list (overflow maps to `u32::MAX`); an existing
+    /// row for that ordinal is kept rather than replaced.
+    ///
+    /// Returns the runtime-origin symbols for `generic.rs` to normalize in the
+    /// instance key. With no active call, returns an empty set and records
+    /// nothing. Empty also means no qualifying witness. May compress index
+    /// substitutions, but emits no diagnostic and performs no runtime check.
     pub(crate) fn capture_runtime_call_size_bindings(
         &mut self,
         params: &[radix_types::GenericParamDescriptor],
@@ -628,8 +729,15 @@ impl TypeChecker<'_> {
         runtime_symbols
     }
 
-    /// Whether a dimension expression contains a runtime-origin leaf.
+    /// Whether a raw index tree contains a runtime-origin leaf.
+    ///
+    /// Traverses affine, division, and tuple children with cycle protection,
+    /// but does not chase inference substitutions. Resolve the root first when
+    /// querying an inference witness. `false` does not prove the term is static:
+    /// it may still contain parameters or unresolved holes. No mutation occurs.
     pub(crate) fn index_has_runtime_extent(&self, index: IndexId) -> bool {
+        // This is provenance inspection, not solving: revisiting a shared node
+        // adds no new evidence and must not loop on a malformed recursive tree.
         fn visit(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexId>) -> bool {
             if !seen.insert(index) {
                 return false;
@@ -645,6 +753,13 @@ impl TypeChecker<'_> {
         visit(index, self.types, &mut FxHashSet::default())
     }
 
+    /// Gather formal tensor-like carriers with parameter ordinal and field path.
+    ///
+    /// Descends records, applied structs with substituted field types, aliases,
+    /// and references; other forms contribute nothing. `seen` tracks only the
+    /// active recursion path, so repeated field types still produce distinct
+    /// paths. The caller supplies a valid parameter ordinal and output vector;
+    /// `fields` is restored after each branch. May allocate substituted types.
     fn collect_tensor_shapes(
         &mut self,
         parameter: u32,
@@ -698,9 +813,13 @@ impl TypeChecker<'_> {
             }
             _ => {}
         }
+        // A sibling field with this same type is a different runtime carrier.
         seen.remove(&ty);
     }
 
+    /// Whether a dimension uses a live immutable integer scalar binding.
+    /// Single affine/division chains preserve that witness; tuples, parameters,
+    /// and other runtime sources do not. No index substitutions are chased.
     fn index_has_immutable_scalar_witness(&self, index: IndexId) -> bool {
         match self.types.get_index(index) {
             IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(def_id)) => {
@@ -720,30 +839,72 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Allocate and register a fresh index inference variable in this arena.
+    ///
+    /// The result has unknown rank until constrained and is local to this
+    /// checker/type-table run; it is not an unspecified-shape sentinel.
+    ///
+    /// # Panics
+    ///
+    /// Debug builds panic if the arena's `u32` inference-variable counter overflows.
     pub fn fresh_index_hole(&mut self) -> IndexId {
         self.index_infer.fresh_hole(self.types)
     }
 
+    /// Chase root index-hole substitutions, compressing the substitution path.
+    ///
+    /// `id` must belong to this checker's arena. Nested tuple/arithmetic holes
+    /// are not rebuilt; use `canonicalize_index` when those must be reflected.
+    /// An unbound root hole or a non-hole returns its own ID, not an error.
+    ///
+    /// # Panics
+    ///
+    /// Panics for invalid arena IDs or an index count that does not fit `u32`.
     pub fn resolve_index(&mut self, id: IndexId) -> IndexId {
         self.index_infer.resolve(self.types, id)
     }
 
+    /// Rebuild an index tree with current substitutions at every child.
+    ///
+    /// Uses `resolve_index`'s arena requirements and panic conditions. May
+    /// allocate tuple/arithmetic terms and fold arithmetic; invalid folding
+    /// retains a term for later validation rather than reporting an error.
+    /// Remaining holes are allowed, so this is not index finalization.
     pub fn canonicalize_index(&mut self, id: IndexId) -> IndexId {
         self.index_infer.canonicalize(self.types, id)
     }
 
+    /// Test whether root resolution still yields an inference hole.
+    /// Uses `resolve_index`'s arena/panic contract and path-compression effects.
+    /// Does not inspect compound children; an unspecified shape is not a hole.
     pub fn is_unresolved_index_hole(&mut self, id: IndexId) -> bool {
         self.index_infer.is_unresolved_hole(self.types, id)
     }
 
+    /// Test for unbound inference holes anywhere in an index tree.
+    /// Resolves each visited term and descends tuples, affine terms, and exact
+    /// division, with `resolve_index`'s arena/panic contract. Unspecified shapes,
+    /// rigid parameters, and runtime extents alone return `false`.
     pub fn index_contains_unresolved_hole(&mut self, id: IndexId) -> bool {
         self.index_infer.contains_unresolved_hole(self.types, id)
     }
 
+    /// Apply strict or broadcast constraints in slice order without diagnostics.
+    ///
+    /// All terms must use this checker's arena and satisfy `resolve_index`'s
+    /// requirements. Returns `true` for an empty slice or if every constraint
+    /// succeeds. On failure, continues attempting later constraints and returns
+    /// `false`; substitutions and arena allocations are not rolled back.
     pub fn solve_index_constraints(&mut self, constraints: &[IndexConstraint]) -> bool {
         self.index_infer.solve_constraints(self.types, constraints)
     }
 
+    /// Require strict shape equality and diagnose failure at `span`.
+    ///
+    /// Inputs follow `solve_index_constraints`'s arena/panic contract. Equal
+    /// ranks and compatible dimensions are required; no broadcasting or runtime
+    /// obligation is introduced. Failure appends one incompatible-index
+    /// diagnostic and retains any partial inference changes.
     pub fn constrain_index_equal(&mut self, a: IndexId, b: IndexId, span: Span) {
         if !self.solve_index_constraints(&[IndexConstraint::Equal(a, b)]) {
             self.error_issue(
@@ -754,6 +915,12 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Unify shapes by trailing-axis alignment and size-one stretching.
+    ///
+    /// Inputs use this checker's arena and `resolve_index`'s requirements.
+    /// Returns the broadcast index on success; `None` appends one
+    /// incompatible-index diagnostic at `span`. Inference changes and arena
+    /// allocations survive failure. No runtime shape relation is recorded.
     pub fn constrain_index_broadcast(
         &mut self,
         a: IndexId,
@@ -773,6 +940,14 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Test selected tensor/collection shape slots for missing index evidence.
+    ///
+    /// Resolves the type root, then handles `Tensor`, bounded text/ASCII/bytes,
+    /// and bounded arrays only. Root `Unspecified` also counts as unresolved;
+    /// otherwise nested inference holes decide the result. Other types return
+    /// `false`, including vector/matrix/sparse forms and bounded queues/stacks.
+    /// This is not a general recursive type-completeness check. `ty` must use
+    /// this arena; inspected indices follow `resolve_index`'s panic contract.
     pub fn tensor_shape_has_unresolved_hole(&mut self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         let capacity = match self.types.get(resolved) {
@@ -791,6 +966,9 @@ impl TypeChecker<'_> {
     }
 }
 
+/// Construct a zero-based formal-parameter axis source with an optional field
+/// path. An empty path names the parameter itself. Does not allocate an index
+/// or validate the ordinals; consumers interpret them in the owning signature.
 fn runtime_formal_axis(parameter: u32, fields: &[Symbol], axis: u32) -> RuntimeExtentId {
     if fields.is_empty() {
         RuntimeExtentId::FunctionParameterAxis { parameter, axis }
@@ -803,11 +981,11 @@ fn runtime_formal_axis(parameter: u32, fields: &[Symbol], axis: u32) -> RuntimeE
     }
 }
 
-/// Collect the value-parameter ordinals named by a declared signature type's
-/// extent terms. `Runtime(ScalarParameter { parameter })` leaves exist only
-/// where the signature's own lowering recorded a value parameter's name
-/// (generic size params lower as `Param`, declared sizes as `ScalarBinding`),
-/// so every hit is a remote value→size crossing (size-type Z3).
+/// Gather value-parameter ordinals from a signature type's handled extents.
+/// `ScalarParameter` denotes a signature value name; generic sizes use `Param`
+/// and declared size bindings use `ScalarBinding`, which are not collected.
+/// Nominal definitions and unmatched type forms are not expanded. The visited
+/// sets prevent repeated arena traversal and `out` deduplicates ordinals.
 fn collect_value_parameter_extents(
     ty: TypeId,
     types: &TypeTable,
@@ -901,6 +1079,10 @@ fn collect_value_parameter_extents(
     }
 }
 
+/// Collect `ScalarParameter` leaves through tuple/affine/division terms.
+/// `seen_indices` and `out` are shared by the enclosing type traversal; scalar
+/// binding and tensor-axis runtime sources deliberately do not name signature
+/// value-parameter dependencies for this diagnostic.
 fn collect_value_parameter_extents_in_index(
     id: IndexId,
     types: &TypeTable,

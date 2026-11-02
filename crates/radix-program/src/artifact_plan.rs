@@ -1,16 +1,23 @@
-//! Target-neutral package artifact planning (HIR v1 G4).
+//! Inspectable package artifact plans derived from an analyzed source graph.
 //!
-//! Package discovery and analysis run once into [`crate::analyze::AnalyzedProgram`].
-//! Target planners select artifacts and bindings from that graph without reloading
-//! source or scanning generated text for dependency policy.
+//! `analyze` owns source loading and coherent per-module analysis; this module
+//! describes source, generated-file, runtime, and dependency identities without
+//! emitting code. It also reads manifests and lockfiles for package identity and
+//! Rust native-library selection. Paths are descriptive: no directories or files
+//! are created, and no target toolchain is invoked.
 //!
-//! TARGET: Inspectable debug/test surface for artifact DAGs — not a public ABI.
-//! WHY: Product deliveries (Go CLI, browser, `SQLite`) share one analysis graph.
+//! `plan_package` expects module segments and entry flags from
+//! [`crate::analyze::AnalyzedProgram`].
+//! It deduplicates nodes by ID and sorts nodes and edges for inspection, not for
+//! build execution. Edges may name external packages absent from the node list;
+//! this is not a validated, closed build DAG. A supported plan does not prove
+//! that a backend feature is enabled or that `emit` has an assembly route.
 //!
-//! RP4: moved from `crates/faber/src/package/artifact_plan.rs`; target-neutral
-//! artifact planning is compiler-owned. The radix-side duplicate planner
-//! (`crates/radix/src/semantic/artifact_plan.rs`) was deleted in the same unit
-//! — never bridged.
+//! Unsupported targets retain source/dependency metadata and a rejection reason.
+//! Advisory metadata lookups suppress read errors; `native_library_deps` instead
+//! returns diagnostics for lock/version and selected-library validation failures.
+//! [`crate::emit`], the separate target builders, and package MIR consumers own
+//! actual artifact assembly.
 
 #![allow(dead_code)]
 
@@ -26,25 +33,36 @@ use crate::discovery::{PackageSpec, sanitize_crate_name};
 use crate::lockfile::{LockedPackage, lock_index, read_lock};
 use crate::manifest::{FaberManifest, read_manifest};
 
-/// Qualified package identity (provider/package name + version when known).
+/// Package name and optional version used to qualify module identities.
+///
+/// This is a planning/analysis key, not a content hash or globally unique store ID.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct PackageId {
+    /// Manifest package name, or a directory-derived fallback when metadata is unavailable.
     pub name: String,
+    /// Manifest version when the manifest was readable; `None` for fallback identities.
     pub version: Option<String>,
 }
 
-/// Package-relative module identity (path segments under the package source root).
+/// Package-qualified source-module key shared by analysis and artifact planning.
 ///
-/// This is the one `ModuleId` in the program crate: the [`crate::analyze::AnalyzedProgram`]
-/// map key and the artifact-plan identity. Do not mint a second `ModuleId`.
+/// Analysis derives segments from source paths or frontmatter groups in
+/// `modules`. This type itself does not validate or sanitize them, and they are
+/// not filesystem paths or guaranteed identifiers for every target. Unit-local
+/// HIR/type/symbol IDs remain in the unit's analysis.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct ModuleId {
+    /// Package whose source root gives the segments their meaning.
     pub package: PackageId,
+    /// Ordered derived module segments; empty denotes the source-root module.
     pub segments: Vec<String>,
 }
 
 impl ModuleId {
-    /// Identity for `segments` inside the package named by `spec`.
+    /// Qualify the supplied segments with the current identity of `spec`.
+    ///
+    /// Reads the manifest through `package_id_from_spec`; unreadable metadata
+    /// uses its directory-name fallback. Segments are retained without validation.
     #[must_use]
     pub fn for_spec(spec: &PackageSpec, segments: Vec<String>) -> Self {
         Self {
@@ -57,80 +75,130 @@ impl ModuleId {
 /// Export within a module (function, type, etc.).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub(crate) struct ExportId {
+    /// Module that declares the export.
     pub module: ModuleId,
+    /// Export spelling within that module, not a backend-mangled symbol.
     pub name: String,
 }
 
 /// Binding identity for a native-target declaration.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub(crate) struct BindingId {
+    /// Package that owns the native declaration.
     pub package: PackageId,
+    /// Declaration key within that package's binding metadata.
     pub key: String,
 }
 
-/// Package dependency vs source-import edge kinds stay distinct (G4 invariant).
+/// Reason for a dependency edge, keeping declared packages distinct from imports.
+///
+/// These categories describe policy rather than imposing a traversal order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum DependencyKind {
+    /// Manifest dependency or a link to a separately generated library package.
     PackageDependency,
+    /// An analyzed library import or a generated artifact's source-unit dependency.
     SourceImport,
+    /// Native-declaration dependency category, reserved by the model here.
     NativeBinding,
+    /// Runtime-crate dependency category; runtime nodes currently need no such edge.
     RuntimeCrate,
 }
 
-/// Edge connecting package or module identities.
+/// Directed descriptive dependency: `from` requires `to`.
+///
+/// Endpoints use planner ID strings and may refer to external package identities
+/// without corresponding artifact nodes. No endpoint or cycle validation is done.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DependencyEdge {
+    /// Dependent artifact or package ID.
     pub from: String,
+    /// Required artifact or external package ID.
     pub to: String,
+    /// Why the dependency exists; not inferred from endpoint spellings.
     pub kind: DependencyKind,
 }
 
-/// Kind of node in the artifact DAG.
+/// Role of an artifact node in the descriptive plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum ArtifactKind {
+    /// Original analyzed source file, shared by target-specific planning.
     SourceUnit,
+    /// Generated sibling module or package-initialization file.
     GeneratedModule,
+    /// Generated entry source or the native object containing the package entry.
     GeneratedEntry,
+    /// Separately generated library crate for a native-binding dependency.
     GeneratedLibrary,
+    /// Native wrapper artifact category, not currently produced here.
     NativeShim,
+    /// Named runtime requirement; its path may be a symbolic crate name.
     RuntimeDependency,
+    /// Target-toolchain dependency category, not currently produced here.
     TargetDependency,
+    /// Descriptive-only artifact category, not currently produced here.
     PlanOnly,
 }
 
-/// One deterministic artifact node.
+/// One source, generated output, or symbolic dependency in a plan.
+///
+/// Planner insertion retains the first node for each ID. Distinct IDs are not
+/// checked for path collisions; callers must not treat this model as validation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactNode {
+    /// Planner-local key used for deduplication and dependency references.
     pub id: String,
+    /// Artifact role, which determines how to interpret its path.
     pub kind: ArtifactKind,
+    /// Planner target label, or `None` for target-neutral source units.
     pub target: Option<&'static str>,
+    /// Proposed output/source path, or a symbolic runtime name; need not exist.
     pub path: PathBuf,
+    /// Required IDs, including external packages; empty means no recorded requirements.
     pub depends_on: Vec<String>,
 }
 
-/// Inspectable target-specific artifact plan (debug/test surface, not public ABI).
+/// Target-specific artifact description for diagnostics, tests, and tooling.
+///
+/// `plan_package` sorts nodes by ID and edges by endpoints and kind. That order
+/// is deterministic for fixed input and filesystem metadata, not topological.
+/// The serialized representation is an inspection surface, not a stable ABI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactPlan {
+    /// Root package identity used to qualify artifact IDs.
     pub package: PackageId,
+    /// Canonical requested target spelling, independent of backend availability.
     pub target: &'static str,
+    /// Whether this planner describes the target; does not promise an emission route.
     pub supported: bool,
+    /// Planner refusal reason; `None` for supported plans, even without an entry.
     pub rejection: Option<String>,
+    /// Unique-by-ID artifacts, including source units even on target rejection.
     pub nodes: Vec<ArtifactNode>,
+    /// Recorded dependencies, which can reference packages outside `nodes`.
     pub edges: Vec<DependencyEdge>,
+    /// First generated-entry ID, or `None` for rejection or a graph without an entry.
     pub entry_artifact: Option<String>,
-    /// Provider → generated Cargo crate name for native-binding library deps.
+    /// Provider → generated Cargo crate name for detected native-binding libraries.
+    /// Empty also covers unavailable or invalid advisory manifest/lock metadata.
     pub linked_library_crates: BTreeMap<String, String>,
 }
 
 impl ArtifactPlan {
-    /// Stable pretty JSON for tests and tooling.
+    /// Serialize the current plan as pretty JSON without reading or writing files.
+    ///
+    /// Preserves vector order; this does not sort a manually constructed plan or
+    /// validate its graph. The inspection schema is not a persistence contract.
+    ///
     /// # Errors
-    /// Returns an error when the input or persisted artifact is invalid.
+    /// Returns the serializer's message if JSON serialization fails.
     pub fn to_debug_json(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self).map_err(|err| err.to_string())
     }
 
-    /// Whether the plan includes a named runtime dependency node (e.g. `rust:runtime:tokio`).
+    /// Test for an exact ID with kind `RuntimeDependency`, such as `rust:runtime:tokio`.
+    ///
+    /// This checks recorded requirements only, not whether the runtime is installed.
     #[must_use]
     pub fn has_runtime_dependency(&self, id: &str) -> bool {
         self.nodes
@@ -139,7 +207,14 @@ impl ArtifactPlan {
     }
 }
 
-/// Build an artifact plan from a shared analyzed package for one target.
+/// Describe artifacts for one target without reanalyzing modules or generating code.
+///
+/// The caller supplies coherent analyzed units, module segments, and entry flags.
+/// Manifest/lock metadata is reread on a best-effort basis; changes to those files
+/// can change the plan even if `package` is unchanged. Returned nodes and edges
+/// are sorted, and unsupported targets return `supported = false` with a reason
+/// rather than an error. Admission is independent of assembly routes, but may depend
+/// on features required to compute a target's artifact layout.
 #[must_use]
 pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
     let package_id = package_id_from_spec(&package.spec);
@@ -172,13 +247,30 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
             plan_ts_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
         }
+        Target::HirC => {
+            plan_c_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
+            (true, None, generated_entry_id(&nodes))
+        }
+        #[cfg(feature = "hir-python")]
         Target::HirPython => {
+            #[cfg(feature = "hir-python")]
             plan_python_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
         }
+        #[cfg(not(feature = "hir-python"))]
+        Target::HirPython => (
+            false,
+            Some("package artifact planning requires the `hir-python` feature".to_owned()),
+            None,
+        ),
         Target::HirHaskell => {
-            plan_haskell_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
-            (true, None, generated_entry_id(&nodes))
+            // A path layout alone cannot make sibling imports link. Reject
+            // here because this target's import-identity support is missing.
+            (
+                false,
+                Some("the haskell target has no package assembly: haskell codegen rejects imports by name (haskell_target_import_identity_missing), so sibling units cannot link".to_owned()),
+                None,
+            )
         }
         Target::HirFaber => (
             false,
@@ -220,14 +312,20 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
 
 /// Export names that remain in target symbol tables after composition.
 ///
-/// Nucleum fragment bodies are omitted; `Entry` kernels and ordinary exports stay.
+/// Returns sorted, deduplicated spellings across modules, not qualified symbols.
+/// On successful metadata collection, fragment spellings are removed across all
+/// modules; `Entry` kernels and ordinary exports remain unless they share an
+/// omitted spelling. Metadata failure keeps all exports. This is not a validation gate.
 #[cfg(feature = "hir-fhir")]
 #[must_use]
 pub fn target_symbol_exports(package: &AnalyzedProgram) -> Vec<String> {
     crate::nucleum::target_symbol_exports(package)
 }
 
-/// Fail closed when the plan is unsupported for the selected target.
+/// Convert planner rejection into a package diagnostic naming the target.
+///
+/// A successful result proves only planner support, not backend availability or
+/// existence of an assembly route. No artifact files are written.
 pub(crate) fn plan_or_reject(
     package: &AnalyzedProgram,
     target: Target,
@@ -246,7 +344,13 @@ pub(crate) fn plan_or_reject(
     Ok(plan)
 }
 
-/// Map provider names to Cargo crate names for native-binding library deps.
+/// Read advisory provider → generated Cargo-name mappings for Rust native libraries.
+///
+/// Only declared dependencies with lock records and readable library manifests
+/// containing Rust binding metadata are included. Missing/invalid root manifests,
+/// locks, or lock indexes yield an empty map; missing dependency metadata skips
+/// that dependency. No versions or backend capabilities are certified here. Use
+/// `native_library_deps` when lock/version failures must become diagnostics.
 #[must_use]
 pub fn linked_library_crate_map(app_root: &Path) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
@@ -270,9 +374,21 @@ pub fn linked_library_crate_map(app_root: &Path) -> BTreeMap<String, String> {
     map
 }
 
-/// Locked packages that must be emitted as generated library crates for Rust.
+/// Select declared native-binding libraries for separate generated Rust crates.
+///
+/// Reads the application manifest, lockfile, and selected library manifests.
+/// Tuples contain the dependency name, a cloned lock record with package and
+/// interface roots resolved against `package_root`, and its library manifest.
+/// Supply an absolute root to obtain absolute paths independent of process CWD.
+/// Results follow manifest dependency-key order; no manifest or no dependencies
+/// yields an empty vector. Missing/unreadable library metadata is skipped by the
+/// initial native-binding predicate, rather than returned as a selection error.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Reports application manifest/lock errors, missing locks or dependency records,
+/// version mismatches, and selected libraries that cannot be read or do not
+/// declare library kind and Rust support. Per-dependency failures accumulate;
+/// any failure discards the successful subset. No crates or files are emitted.
 pub fn native_library_deps(
     package_root: &Path,
 ) -> Result<Vec<(String, LockedPackage, FaberManifest)>, Vec<Diagnostic>> {
@@ -375,6 +491,8 @@ pub fn native_library_deps(
     }
 }
 
+/// Advisory predicate: a readable library manifest must contain Rust bindings.
+/// Missing directories and unreadable manifests are treated as non-native.
 fn library_needs_native_crate(app_package_root: &Path, locked: &LockedPackage) -> bool {
     let root = locked.package_root_path(app_package_root);
     if !root.is_dir() {
@@ -393,8 +511,11 @@ fn library_needs_native_crate(app_package_root: &Path, locked: &LockedPackage) -
         .is_some()
 }
 
-/// Qualified package identity from a live [`PackageSpec`] (manifest name/version
-/// when present, otherwise the package-root directory name).
+/// Read the package identity at `spec.package_root`, even for manifestless specs.
+///
+/// A readable manifest supplies its name/version. Any read or parse failure uses
+/// the UTF-8 root directory name (or `"package"`) with no version. This is a live
+/// filesystem lookup, not a cached or validated identity from discovery.
 #[must_use]
 pub fn package_id_from_spec(spec: &PackageSpec) -> PackageId {
     let manifest = read_manifest(&spec.package_root.join(crate::MANIFEST_FILE)).ok();
@@ -412,10 +533,13 @@ pub fn package_id_from_spec(spec: &PackageSpec) -> PackageId {
     PackageId { name, version }
 }
 
+/// Best-effort manifest lookup for descriptive planning, suppressing diagnostics.
 fn package_manifest(package_root: &Path) -> Option<FaberManifest> {
     read_manifest(&package_root.join(crate::MANIFEST_FILE)).ok()
 }
 
+/// Render an inspection key without version or target-specific name sanitization.
+/// The structured `ModuleId` remains the analysis key; this string is not its codec.
 fn module_key(module: &ModuleId) -> String {
     if module.segments.is_empty() {
         module.package.name.clone()
@@ -424,6 +548,7 @@ fn module_key(module: &ModuleId) -> String {
     }
 }
 
+/// Canonical public target spelling used in plan headers and rejection diagnostics.
 pub(crate) fn target_name(target: Target) -> &'static str {
     target.as_str()
 }
@@ -436,6 +561,7 @@ fn generated_entry_id(nodes: &[ArtifactNode]) -> Option<String> {
         .map(|node| node.id.clone())
 }
 
+/// Retain the first node for an ID; planners share `seen` across all artifact kinds.
 fn push_unique_node(
     nodes: &mut Vec<ArtifactNode>,
     seen: &mut BTreeSet<String>,
@@ -446,6 +572,8 @@ fn push_unique_node(
     }
 }
 
+/// Add neutral source nodes and recorded library-import package edges.
+/// Local source traversal remains in the analyzed import graph, not these edges.
 fn push_source_units(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -481,6 +609,8 @@ fn push_source_units(
     }
 }
 
+/// Record declared dependencies separately from imports, even when unused in HIR.
+/// An unreadable manifest leaves these advisory edges absent.
 fn push_package_dependency_edges(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -498,6 +628,8 @@ fn push_package_dependency_edges(
     }
 }
 
+/// Describe nested Rust source paths, runtime requirements, and separate libraries.
+/// Async runtime selection reads HIR facts, so it does not depend on emitted spelling.
 fn plan_rust_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -554,8 +686,9 @@ fn plan_rust_artifacts(
 
     push_rust_runtime_node(nodes, seen);
 
-    // Tokio is selected from HIR async facts (same rule as RustRuntimePlan), not
-    // from scanning generated text for `tokio::` or the `block_on` spelling.
+    // Tokio is selected from HIR async facts, not from generated `tokio::` or
+    // `block_on` spellings that can change without changing runtime requirements.
+    // This scan covers the entry and top-level function flags, not method bodies.
     let needs_tokio = package.nodes.values().any(|unit| {
         unit.analysis.hir.entry_is_async
             || unit.analysis.hir.items.iter().any(|item| {
@@ -607,6 +740,7 @@ fn plan_rust_artifacts(
     }
 }
 
+/// Every Rust plan records the base runtime requirement, including empty graphs.
 fn push_rust_runtime_node(nodes: &mut Vec<ArtifactNode>, seen: &mut BTreeSet<String>) {
     push_unique_node(
         nodes,
@@ -621,6 +755,8 @@ fn push_rust_runtime_node(nodes: &mut Vec<ArtifactNode>, seen: &mut BTreeSet<Str
     );
 }
 
+/// Describe Go units in one output directory, flattening sibling segments with `_`.
+/// IDs keep the unflattened identity; filename collision detection is not done here.
 fn plan_go_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -675,6 +811,8 @@ fn plan_go_artifacts(
     }
 }
 
+/// Describe TypeScript unit paths with nested directories and a fixed entry name.
+/// These inspection nodes do not require the product's emitter to return separate files.
 fn plan_ts_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -729,6 +867,65 @@ fn plan_ts_artifacts(
     }
 }
 
+/// Describe one C translation unit per module under `target/faber/c`.
+/// The separate `c` builder owns emission; nested sibling segments flatten with `_`.
+fn plan_c_artifacts(
+    package: &AnalyzedProgram,
+    package_id: &PackageId,
+    nodes: &mut Vec<ArtifactNode>,
+    edges: &mut Vec<DependencyEdge>,
+    seen: &mut BTreeSet<String>,
+) {
+    let gen_root = package
+        .spec
+        .package_root
+        .join("target")
+        .join("faber")
+        .join("c");
+    for unit in package.nodes.values() {
+        let module = ModuleId {
+            package: package_id.clone(),
+            segments: unit.module_segments.clone(),
+        };
+        let source_id = format!("source:{}", module_key(&module));
+        let gen_id = if unit.is_entry {
+            format!("c:entry:{}", package_id.name)
+        } else {
+            format!("c:module:{}", module_key(&module))
+        };
+        let file = if unit.is_entry {
+            PathBuf::from("main.c")
+        } else if unit.module_segments.is_empty() {
+            PathBuf::from("lib.c")
+        } else {
+            PathBuf::from(format!("{}.c", unit.module_segments.join("_")))
+        };
+        push_unique_node(
+            nodes,
+            seen,
+            ArtifactNode {
+                id: gen_id.clone(),
+                kind: if unit.is_entry {
+                    ArtifactKind::GeneratedEntry
+                } else {
+                    ArtifactKind::GeneratedModule
+                },
+                target: Some("c"),
+                path: gen_root.join(file),
+                depends_on: vec![source_id.clone()],
+            },
+        );
+        edges.push(DependencyEdge {
+            from: gen_id,
+            to: source_id,
+            kind: DependencyKind::SourceImport,
+        });
+    }
+}
+
+/// Describe nested Python units and deduplicated parent `__init__.py` artifacts.
+/// These paths use source segments directly; the emitter owns identifier sanitization.
+#[cfg(feature = "hir-python")]
 fn plan_python_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -755,19 +952,11 @@ fn plan_python_artifacts(
         };
         let file = if unit.is_entry {
             PathBuf::from("main.py")
-        } else if unit.module_segments.is_empty() {
-            PathBuf::from("__init__.py")
         } else {
-            let mut path = PathBuf::new();
-            let last = unit.module_segments.len() - 1;
-            for (idx, segment) in unit.module_segments.iter().enumerate() {
-                if idx == last {
-                    path.push(format!("{segment}.py"));
-                } else {
-                    path.push(segment);
-                }
-            }
-            path
+            PathBuf::from(radix_module::codegen::python::package_module_file(
+                &unit.module_segments,
+                &unit.path,
+            ))
         };
         push_unique_node(
             nodes,
@@ -810,30 +999,9 @@ fn plan_python_artifacts(
     }
 }
 
-fn plan_haskell_artifacts(
-    package: &AnalyzedProgram,
-    package_id: &PackageId,
-    nodes: &mut Vec<ArtifactNode>,
-    edges: &mut Vec<DependencyEdge>,
-    seen: &mut BTreeSet<String>,
-) {
-    for unit in package.nodes.values() {
-        push_haskell_unit(
-            &package.spec.package_root,
-            package_id,
-            &unit.module_segments,
-            unit.is_entry,
-            nodes,
-            edges,
-            seen,
-        );
-    }
-}
-
-/// HS-MOD path and identity for one analyzed unit.
-///
-/// Segment capitalization stays aligned with
-/// `radix_hir_haskell::names::sanitize_module_segment`.
+/// Describe the Haskell layout independently of target admission.
+/// This helper is exercised by layout tests; `plan_package` currently rejects
+/// Haskell instead of using it because package import identities cannot link.
 fn push_haskell_unit(
     package_root: &Path,
     package_id: &PackageId,
@@ -883,6 +1051,8 @@ fn push_haskell_unit(
     });
 }
 
+/// Keep the entry's `Main` name distinct from nested source modules named `Main`.
+/// An empty segment list uses the package name as the final file component.
 fn haskell_module_rel_path(package_name: &str, segments: &[String]) -> PathBuf {
     let mut parts = vec![
         "src".to_owned(),
@@ -910,6 +1080,8 @@ fn haskell_module_rel_path(package_name: &str, segments: &[String]) -> PathBuf {
     PathBuf::from_iter(parts)
 }
 
+/// Capitalize separator-delimited pieces, using `Module` for separator-only input.
+/// This is a path-spelling helper, not full Haskell identifier validation.
 fn haskell_pascal_segment(raw: &str) -> String {
     let pieces: Vec<String> = raw
         .split(['-', '_', '.', '/'])
@@ -934,6 +1106,8 @@ fn haskell_pascal_segment(raw: &str) -> String {
     }
 }
 
+/// Describe one indexed text module per unit in analyzed-map iteration order.
+/// The package-root directory supplies the product label when available.
 fn plan_wasm_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -996,6 +1170,9 @@ fn plan_wasm_artifacts(
     }
 }
 
+/// Describe one package object if an entry exists; no entry produces no object node.
+/// The object represents merged package MIR, though this plan records only the
+/// entry source as its direct dependency rather than enumerating the MIR closure.
 fn plan_clif_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,

@@ -1,10 +1,21 @@
-//! Advisory AIR-lane compatibility report for `faber check --air`.
+//! Single-source AIR compatibility advice for `faber check --air`.
 //!
-//! Re-runs the live gate (`air_unroll` + `air_purity`) over a synthetic lane
-//! map — every unannotated top-level function overlaid with
-//! `RadixLane::Air`, real annotations preserved — on cloned artifacts so the
-//! mutating unroll pass never touches the real pipeline result. Report-only:
-//! verdicts never change exit status or diagnostics.
+//! `advisory_rows` peels frontmatter, lexes, parses, checks CLI annotations, and runs semantic
+//! analysis with Rust-target pass defaults. It retains that run's coherent HIR, type table,
+//! interner, presentation, and lane metadata; definition identities never cross source units.
+//! Unannotated top-level functions receive a hypothetical AIR mapping, while real lane mappings
+//! are preserved. Unroll and purity gates run on clones because they can rewrite HIR and symbols.
+//!
+//! Rows retain source order. Numeric/tensor signatures are classified using local and reachable
+//! callee reasons; calls outside the unit are not assigned invented callee blockers. These are
+//! advisory rows, not analyzed-module or validated-MIR proof tokens: the presence of semantic HIR
+//! is sufficient here even when the semantic result contains errors. Front-end failures suppress
+//! the report without producing diagnostics of their own.
+//!
+//! `commands/mod.rs` owns the ordinary semantic check, JSON Lines adaptation, stdout/stderr, and
+//! exit policy. Report verdicts do not change that check's success, though output I/O can fail.
+//! This module does not execute user code or write artifacts. Locale loading can read pack data;
+//! it uses source frontmatter or the default pack, not the ordinary check's manifest/CLI config.
 
 use radix::module::hir::visit::{HirVisitor, walk_expr};
 use radix::module::hir::{
@@ -21,15 +32,21 @@ use std::collections::{HashMap, HashSet};
 /// Verdict for one top-level function under a synthetic AIR-lane mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AirVerdict {
+    /// A numeric/tensor signature has no reported reasons under this synthetic mapping.
+    /// This is not a promise of successful compilation, differentiation, or execution.
     Admissible,
+    /// A numeric/tensor signature has at least one reported reason: a local gate refusal,
+    /// a reachable callee blocker, or an unresolved-callee boundary note.
     WouldReject,
+    /// No parameter or return type is numeric or tensor typed. This classification takes
+    /// precedence even when the gate produced reasons retained on the row.
     NotATarget,
 }
 
 impl AirVerdict {
-    /// Census tier label for one row: the verdict plus the row's annotation
-    /// state split the admissible tier into kernel entry vs one annotation
-    /// away; the other verdicts are annotation-independent.
+    /// Census label derived from verdict and real lane-mapping presence. The admissible labels
+    /// distinguish an existing annotation from a hypothetical one; `ADMISSIBLE-KERNEL` is a
+    /// report label, not independent proof of kernel metadata or device admission.
     pub(crate) fn census_label(self, annotated: bool) -> &'static str {
         match (self, annotated) {
             (Self::Admissible, true) => "ADMISSIBLE-KERNEL",
@@ -41,27 +58,47 @@ impl AirVerdict {
 }
 
 /// One rejection reason with its rule id, source location, and attribution.
-///
-/// `line` is the 1-based human-table location; `start`/`end` are the exact
-/// byte span of the offending construct for machine rows. `via_callee`
-/// marks reasons attributed through a callee closure rather than the row's
-/// own body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirReason {
+    /// Gate rule identifier: the diagnostic's `issue` argument, with the
+    /// decline `causa` folded in for `itera_loop` (`itera_loop:<causa>`).
+    /// Callee-closure reasons instead carry the phrase "blocked by callee"
+    /// followed by the callee's name and its rule. `callee-unresolved` denotes a `non_air_call`
+    /// boundary note, not a known cause inside the callee; an absent `issue` becomes `air`.
     pub rule: String,
+    /// One plus the newline count before `start` in the supplied raw source; an out-of-bounds
+    /// start yields 1. Gate spans are body-relative and no frontmatter offset is added here,
+    /// so this is not a reliable raw-file line number when frontmatter is present.
     pub line: usize,
+    /// Inclusive byte offset from the parsed body, not a character index. Frontmatter bytes
+    /// are not added back for machine rows.
     pub start: u32,
+    /// Exclusive byte offset in the same body-relative coordinate space as `start`.
     pub end: u32,
+    /// Whether the reason is attributed through a callee's blocker rather
+    /// than the row function's own body.
     pub via_callee: bool,
 }
 
-/// One report row.
+/// One report row: a function, its verdict, and its reasons. Rendered as one
+/// text line by `render_report` and as one JSON object by the `--json`
+/// writer in the command module. Rows contain owned display data, not references into HIR arenas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirRow {
+    /// Source-level function name.
     pub name: String,
+    /// Gate verdict under the synthetic mapping.
     pub verdict: AirVerdict,
+    /// Whether any real lane mapping exists for this definition, not necessarily AIR.
+    /// `false` means the report inserted the hypothetical mapping.
     pub annotated: bool,
+    /// Local reasons first, ranked by refusal category; then deduplicated, separately ranked
+    /// callee-closure reasons; then unresolved boundary notes in gate order. Empty means no
+    /// reported reasons, not necessarily that this signature is an AIR target.
     pub reasons: Vec<AirReason>,
+    /// Non-blocking context for the row (for example the `itera ab` unroll
+    /// budget on an admissible row); `None` when the verdict needs no
+    /// qualifier.
     pub note: Option<String>,
 }
 
@@ -71,41 +108,74 @@ pub struct AirRow {
 /// with an inferred blocker.
 #[derive(Debug, Clone)]
 struct FunctionRecord {
+    /// Identity in this unit's HIR; joins the map used for callee
+    /// attribution.
     def_id: DefId,
+    /// Source name for display.
     name: String,
+    /// Whether any parameter or the return type is numeric or tensor typed;
+    /// non-numeric functions are `NotATarget` rows.
     numeric: bool,
+    /// Whether a real lane annotation was present (the synthetic overlay
+    /// does not count).
     annotated: bool,
+    /// Whether the body contains an `itera ab` loop, which the AIR lane
+    /// would unroll within `air_unroll::UNROLL_BUDGET`.
     has_itera_ab: bool,
+    /// Gate reasons contained by the enclosing item's span, including its signature and body.
     own_reasons: Vec<AirReason>,
+    /// Boundary notes raised by `non_air_call` gate errors: the callee is
+    /// not AIR-mapped in this report, so no blocker can be attributed —
+    /// kept as a note rather than an invented blocker.
     unresolved_reasons: Vec<AirReason>,
+    /// Definition identities of directly called functions (path callees;
+    /// method calls are gate refusals, not attribution edges).
     calls: Vec<DefId>,
 }
 
+/// The single blocker chosen to represent a callee closure: the callee's
+/// name plus the reason that ranked first among its own and transitive
+/// blockers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RootBlocker {
+    /// Display name of the function whose local reason is the root cause.
     name: String,
+    /// Unwrapped gate rule, before adding the caller-facing attribution phrase.
     rule: String,
+    /// Line calculation copied from the original local reason.
     line: usize,
+    /// Body-relative start byte of the original reason, not the call site.
     start: u32,
+    /// Exclusive end byte paired with `start`.
     end: u32,
 }
 
-/// Advisory AIR report is single-file only for now (pattern of the package
-/// check message).
+/// Usage refusal printed by the command dispatcher for package-shaped AIR requests.
+/// The advisory implementation accepts one source string, not a package graph.
 pub const PACKAGE_AIR_MESSAGE: &str = "error: `faber check --air` package mode is not supported yet; use `faber check --air <single-file.fab>`";
 
-/// Header shown above the table. Snapshot honesty: the report reflects the
-/// live gate, so verdicts legitimately change when gate rulings change.
+/// Header written even for an empty text report. Verdicts follow the current gate implementation,
+/// so the table is an observation rather than a fixed target-support guarantee.
 pub const AIR_REPORT_HEADER: &str =
     "air lane advisory report — reflects the live gate; verdicts track gate changes";
 
-/// Compute the advisory report for one source file.
+/// Compute owned advisory rows for top-level functions in one raw UTF-8 source document.
 ///
-/// Returns `None` when the file does not reach semantic analysis cleanly
-/// (lex/parse/CLI errors) — the plain check pipeline already reported those,
-/// and a report over a broken module would be noise.
+/// `name` labels source-preparation errors; it does not load a file or provide package import
+/// contracts. Frontmatter selects an embedded reader pack; without it the driver default pack
+/// applies. `device_mode` controls helper inference in this separate semantic run, not execution.
+///
+/// `None` means frontmatter/pack preparation, lexing, parsing, CLI analysis, or semantic HIR
+/// production failed. Failures are not rendered here. Semantic diagnostics are not checked once
+/// HIR exists, so `Some` does not certify a clean check. `Some(empty)` means no top-level function
+/// items were found. Successful rows preserve HIR item order and carry only owned display facts.
+/// Gate errors become reasons rather than an error return; no user code is run.
 #[must_use]
-pub fn advisory_rows(name: &str, source: &str) -> Option<Vec<AirRow>> {
+pub fn advisory_rows(
+    name: &str,
+    source: &str,
+    device_mode: radix::module::driver::DeviceMode,
+) -> Option<Vec<AirRow>> {
     // The source's own `+++ locale = "…" +++` declaration wins; a source with
     // no declared locale reads the no-locale default (`en`). A pack that fails
     // to load yields no report.
@@ -133,13 +203,16 @@ pub fn advisory_rows(name: &str, source: &str) -> Option<Vec<AirRow>> {
     if !cli_analysis.errors.is_empty() {
         return None;
     }
-    let config = PassConfig::for_target(radix::module::codegen::Target::HirRust);
+    let mut config = PassConfig::for_target(radix::module::codegen::Target::HirRust);
+    config.infer_kernel_helpers = device_mode == radix::module::driver::DeviceMode::Eligible;
     let result = radix::module::semantic::analyze_with_cli(
         &program,
         &config,
         &mut interner,
         cli_analysis.program.as_ref(),
     );
+    // Keep one coherent semantic run for the gate inputs; mere HIR availability is the report's
+    // continuation condition, not the ordinary compiler's success predicate.
     let hir = result.hir?;
 
     // Synthetic lane map: real annotations preserved, every unannotated
@@ -193,6 +266,8 @@ pub fn advisory_rows(name: &str, source: &str) -> Option<Vec<AirRow>> {
 
         let mut own_reasons = Vec::new();
         let mut unresolved_reasons = Vec::new();
+        // Gates can reject a signature as well as its body. Attribute against the whole item
+        // span so those reasons do not disappear from the advisory view.
         for err in gate_errors
             .iter()
             .filter(|err| span_contains(span, err.span))
@@ -256,8 +331,8 @@ pub fn advisory_rows(name: &str, source: &str) -> Option<Vec<AirRow>> {
         dedupe_reasons(&mut closure_reasons);
         rank_reasons(&mut closure_reasons);
         reasons.extend(closure_reasons);
-        // Boundary notes are intentionally last: they carry no claim about a
-        // callee's body and must not outrank an actionable local blocker.
+        // Boundary notes carry no claim about a callee's body, so keep them behind actionable
+        // blockers. They still make this reason list nonempty for verdict selection below.
         reasons.extend(record.unresolved_reasons.clone());
 
         let (verdict, note) = if !record.numeric {
@@ -284,6 +359,8 @@ pub fn advisory_rows(name: &str, source: &str) -> Option<Vec<AirRow>> {
     Some(rows)
 }
 
+/// HIR visitor collecting the definition identities of directly called
+/// functions, so blocker attribution can close over the unit's call graph.
 #[derive(Default)]
 struct CallFinder(Vec<DefId>);
 
@@ -298,6 +375,13 @@ impl HirVisitor for CallFinder {
     }
 }
 
+/// Depth-first search for one best-ranked local reason reachable from `def_id`.
+///
+/// Missing records and non-numeric signatures yield `None`. `visiting` is the active recursion
+/// path: a cycle-closing edge contributes nothing, but other reasons in the recursive component
+/// can still be found. Removing an identity on return lets independent paths inspect shared
+/// callees. Category ties keep discovery order, with this function's own reasons considered first;
+/// the caller requests one root cause per direct callee rather than every transitive reason.
 fn first_blocker_for(
     def_id: DefId,
     records: &HashMap<DefId, FunctionRecord>,
@@ -334,6 +418,8 @@ fn first_blocker_for(
     candidates.into_iter().next()
 }
 
+/// Remove duplicate closure reasons: several call sites of one callee each
+/// surface the same root blocker, and the row keeps the first occurrence.
 fn dedupe_reasons(reasons: &mut Vec<AirReason>) {
     let mut unique = Vec::with_capacity(reasons.len());
     for reason in reasons.drain(..) {
@@ -344,13 +430,17 @@ fn dedupe_reasons(reasons: &mut Vec<AirReason>) {
     *reasons = unique;
 }
 
-/// Order the live gate's reasons by the settled ruling tiers. The final
-/// fallback is deliberate: a newly named reason must remain visible, but it
-/// must not outrank a reason whose bucket is known.
+/// Stable-sort reasons by diagnostic category, retaining gate order within each category. The
+/// fallback is deliberate: a newly named reason must remain visible but must not outrank a known
+/// category. An empty slice is unchanged; local and callee lists are ranked separately.
 pub(crate) fn rank_reasons(reasons: &mut [AirReason]) {
     reasons.sort_by_key(|reason| reason_bucket(&reason.rule));
 }
 
+/// Display tier of one rule id: 0 effect refusals (no local spelling change
+/// can fix them), 1 structural boundaries, 2 syntax/transform rules a source
+/// edit can address, 3 anything unrecognized. The tiers order the report;
+/// they are not a gate input.
 fn reason_bucket(rule: &str) -> u8 {
     let base = rule.split(':').next().unwrap_or(rule);
     match base {
@@ -398,7 +488,16 @@ fn reason_bucket(rule: &str) -> u8 {
     }
 }
 
-/// Render the report table to `out` (one line per row, `name VERDICT [annotated] reasons/note`).
+/// Render the text header and each supplied row in order, without reclassifying or sorting it.
+///
+/// The padding width is the longest name's UTF-8 byte length, not display-column width. Annotated
+/// rows carry a marker; reasons show their recorded line, followed by the optional note. An empty
+/// slice still writes the header. The caller chooses the sink; this does not flush it.
+///
+/// # Errors
+///
+/// Propagates the first sink write error. Output is not atomic: a header, earlier rows, or part of
+/// the current row may already have been written when an error is returned.
 pub fn render_report(out: &mut dyn std::io::Write, rows: &[AirRow]) -> std::io::Result<()> {
     writeln!(out, "{AIR_REPORT_HEADER}")?;
     let width = rows.iter().map(|row| row.name.len()).max().unwrap_or(0);
@@ -433,6 +532,9 @@ fn signature_is_numeric_or_tensor(function: &HirFunction, types: &TypeTable) -> 
         .any(|ty| is_numeric_or_tensor(ty, types))
 }
 
+/// Whether `ty` is a tensor or a numeric scalar or word shape, following
+/// aliases to their underlying type. `ty` must belong to this run's `types` table; this is a
+/// signature classifier, not a proof of differentiability or an examination of the function body.
 fn is_numeric_or_tensor(ty: TypeId, types: &TypeTable) -> bool {
     if is_tensor_type(ty, types) {
         return true;
@@ -463,6 +565,9 @@ fn error_rule(err: &SemanticError) -> String {
     issue
 }
 
+/// 1-based line of `span` in `source`, counted from the newlines before the
+/// span start. A span past the end of the source clamps to line 1 instead
+/// of panicking.
 fn line_of(source: &str, span: Span) -> usize {
     1 + source
         .as_bytes()
@@ -471,10 +576,14 @@ fn line_of(source: &str, span: Span) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether `inner` lies within `outer`: both are half-open byte spans,
+/// compared by their start and end offsets.
 fn span_contains(outer: Span, inner: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
+/// Whether any `itera ab` occurs in the original body, before synthetic-gate unrolling.
+/// An absent body produces no unroll note, and traversal includes nested expression blocks.
 fn contains_itera_ab(body: Option<&HirBlock>) -> bool {
     let Some(body) = body else {
         return false;
@@ -484,6 +593,8 @@ fn contains_itera_ab(body: Option<&HirBlock>) -> bool {
     finder.0
 }
 
+/// HIR visitor that flags the presence of any `itera ab` loop, which feeds
+/// the admissible row's unroll note.
 struct IteraAbFinder(bool);
 
 impl HirVisitor for IteraAbFinder {

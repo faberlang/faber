@@ -66,9 +66,9 @@ fn none_is_a_set_element() {
 fn none_is_a_map_key() {
     let map = Rc::new(RefCell::new(FxHashMap::default()));
     map.borrow_mut()
-        .insert(MapKey::Unit, Value::Str("none".to_owned()));
+        .insert(MapKey::Unit, Value::Str("none".into()));
     map.borrow_mut()
-        .insert(MapKey::UInt(5), Value::Str("five".to_owned()));
+        .insert(MapKey::UInt(5), Value::Str("five".into()));
     let receiver = || Value::Map(map.clone());
     assert_eq!(
         run(MirCollectionOp::Length, vec![receiver()]),

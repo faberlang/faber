@@ -29,6 +29,12 @@
       "phase": "build",
       "diagnostic_contains": "faber_external_product_norma_module_tensor_func_construct",
       "reason": "The linked program references `faber_external_product_norma_module_tensor_func_construct`, which neither the emitted modules nor the runtime archive define, so the clang link fails."
+    },
+    "python": {
+      "outcome": "known-fail",
+      "phase": "emit",
+      "diagnostic_contains": "package_python_codegen_failed",
+      "reason": "The Python emitter does not lower the runtime conversion from array to tensor values, so package codegen fails closed on the conversion (python_target_unsupported)."
     }
   }
 }

@@ -1,31 +1,30 @@
-//! Built-in conformance to the ordering contract (DECISIONS D1.4).
+//! Classification of compiler-supplied and declaration-backed ordering witnesses.
 //!
-//! `numerus`, `fractus`, `textus` and `instans` conform to norma's
-//! `Orderable<T>` without user code, and so does every tuple whose elements
-//! all conform. Their `compare` is supplied by the compiler:
+//! Inputs are a type ID with its arena and caller callbacks for nominal/generic conformance.
+//! The output describes how `compare` is supplied, or `None` for an unsupported type. Aliases
+//! and one access wrapper are peeled at each recursive tuple element. This module does not
+//! resolve declarations, validate method signatures, compare values, or emit diagnostics.
 //!
-//! - integers compare by value;
-//! - `fractus` compares by IEEE 754 totalOrder (operator default F2):
-//!   −NaN < −∞ < … < −0 < +0 < … < +∞ < NaN;
-//! - `textus` compares by Unicode code point (D1.6);
-//! - `instans` compares by point in time;
-//! - tuples compare lexicographically, element by element.
-//!
-//! This module classifies types; the semantic pass and every backend read the
-//! same answer so they cannot disagree about what conforms.
+//! Integer/bits ordering is numeric (bits read unsigned), floating ordering uses IEEE total
+//! order, text uses code-point order, instants use time order, and tuples are lexicographic.
+//! The accepted representation subset is explicit below: notably decimal and half-precision
+//! float types are not classified. Semantic ordering checks provide declaration facts;
+//! MIR lowering also uses the built-in-only query. No files or processes are touched.
 
 use crate::numeric_width::NumericWidth;
 use crate::{DefId, Primitive, Type, TypeId, TypeTable};
 
-/// The one method of the ordering contract (D1.4; name from D1.5).
+/// Canonical method name required by the ordering contract, independent of reader locale.
 pub const ORDERING_METHOD: &str = "compare";
 
 /// How the compiler supplies `compare` for one conforming type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrderingKind {
-    /// Signed or unsigned integer, any width.
+    /// Bare or non-decimal sized `numerus`, including `inf`, or a raw-bits value.
+    /// Bits use their unsigned pattern value; integer policy wrappers are not classified.
     Integer,
-    /// `f32`/`f64`: IEEE 754 totalOrder.
+    /// Bare `fractus`, `f32`, or `f64`, compared with IEEE 754 total order.
+    /// Signed zeros and NaNs therefore have an ordering rather than making it partial.
     Float,
     /// `textus`: Unicode code-point order.
     Text,
@@ -34,17 +33,30 @@ pub enum OrderingKind {
     /// A user `genus` whose `implet` clause names the ordering contract with
     /// itself as the argument; `compare` is the genus's own method.
     Genus(DefId),
-    /// A type parameter; the witness decides after instantiation.
+    /// A type parameter whose ordering bound was confirmed by the caller.
+    /// The concrete comparison witness is selected after instantiation.
     Param,
-    /// Lexicographic over the element kinds.
+    /// Nonempty tuple's comparison witnesses, in positional order.
+    /// Every element has already been classified; comparison is lexicographic.
     Tuple(Vec<OrderingKind>),
 }
 
 /// Classify `ty` for ordering.
 ///
-/// `genus_conforms` answers whether a genus declares the ordering contract
-/// over itself; `param_conforms` whether a type parameter is bounded by it.
-/// Returns `None` when `ty` does not conform.
+/// `genus_conforms` answers whether a genus declares the ordering contract over itself;
+/// `param_conforms` answers whether a type parameter has that bound. IDs and symbols passed
+/// to these callbacks must be interpreted in the same analysis as `types`. The callbacks
+/// supply trusted facts: this function does not inspect declarations or method signatures.
+///
+/// Returns `None` for any unhandled carrier, the empty tuple, or a tuple with an unhandled
+/// element. Successful classification does not itself prove an ordering contract was declared
+/// in the program or that every backend implements the comparison. Inputs must have valid,
+/// acyclic alias/wrapper chains; recursive tuples have no cycle guard. Callback effects and
+/// panics are not intercepted.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`.
 #[allow(clippy::match_same_arms)] // WHY: `Type::Bits` is ruling B2 and must stay its own arm, not merge into `numerus`.
 pub fn ordering_kind(
     types: &TypeTable,
@@ -58,7 +70,7 @@ pub fn ordering_kind(
         Type::SizedNumeric(Primitive::Numerus, width) if !width.is_decimal() => {
             Some(OrderingKind::Integer)
         }
-        // Bits order by bit pattern read as unsigned (ruling B2).
+        // Raw bits have no numeric widening, but their unsigned pattern still has total order.
         Type::Bits(_) => Some(OrderingKind::Integer),
         Type::Primitive(Primitive::Fractus) => Some(OrderingKind::Float),
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64) => {
@@ -77,9 +89,15 @@ pub fn ordering_kind(
     }
 }
 
-/// Classify `ty` against the contracts recorded in the type table alone:
-/// built-ins and tuples of built-ins. Genus and parameter conformance need
-/// declaration facts and are answered by the caller's closures.
+/// Classify only built-in ordering carriers and nonempty tuples of those carriers.
+///
+/// Uses [`ordering_kind`] with both declaration callbacks returning `false`; genus and type
+/// parameter cases therefore return `None`, even if external declaration facts would admit
+/// them. Alias/access peeling and unsupported-type behavior are the same as that function.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`.
 #[must_use]
 pub fn builtin_ordering_kind(types: &TypeTable, ty: TypeId) -> Option<OrderingKind> {
     ordering_kind(types, ty, &|_| false, &|_| false)

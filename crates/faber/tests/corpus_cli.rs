@@ -437,6 +437,11 @@ fn corpus_rust_pilot_builds_once_and_checks_generated_binaries() {
     assert_eq!(rows.len(), 7);
     assert_eq!(rows[6]["passed"], 6);
     assert_eq!(rows[6]["build"]["cargo_invocations"], 1);
+    assert_eq!(rows[6]["build"]["finished"], true);
+    assert_eq!(rows[6]["build"]["timed_out"], false);
+    assert_eq!(rows[6]["build"]["unbuilt_cases"], serde_json::json!([]));
+    assert_eq!(rows[6]["build"]["command"]["argv"][4], "--jobs");
+    assert_eq!(rows[6]["build"]["command"]["argv"][5], "8");
     assert!(rows[6]["timing_ms"]["build"].is_number());
     let rejection = rows
         .iter()
@@ -1041,10 +1046,16 @@ fn probe_suite(suite_extra: &str, case_extra: &str) -> tempfile::TempDir {
         format!("version = 1\ninput = \"main.fab\"\n{case_extra}"),
     )
     .expect("write case manifest");
-    // A stand-in runtime crate: these suites never reach a Cargo build, so only its
-    // manifest has to exist for the recipe to validate.
+    // A stand-in runtime crate: these suites never reach a Cargo build, but
+    // keep its manifest valid so suite loading reaches the selected target.
     fs::create_dir(temp.path().join("runtime")).expect("create stand-in runtime");
-    fs::write(temp.path().join("runtime/Cargo.toml"), "").expect("write stand-in runtime");
+    fs::create_dir(temp.path().join("runtime/src")).expect("create runtime source directory");
+    fs::write(
+        temp.path().join("runtime/Cargo.toml"),
+        "[package]\nname = \"corpus-test-runtime\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .expect("write stand-in runtime manifest");
+    fs::write(temp.path().join("runtime/src/lib.rs"), "").expect("write runtime source");
     temp
 }
 
@@ -1541,12 +1552,12 @@ fn exit_class_suite() -> tempfile::TempDir {
     check_only_case(temp.path(), "alpha");
     fs::write(
         temp.path().join("cases/alpha/case.toml"),
-        "version = 1\nid = \"alpha\"\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.runner]\noutcome = \"pass\"\n\n[targets.go]\noutcome = \"pass\"\n",
+        "version = 1\nid = \"alpha\"\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.runner]\noutcome = \"pass\"\n\n[targets.go]\noutcome = \"pass\"\n\n[targets.fab]\noutcome = \"pass\"\n",
     )
     .expect("write case manifest");
     fs::write(
         temp.path().join("corpus.toml"),
-        "version = 1\ncases_dir = \"cases\"\n\n[targets.go]\nemit = \"go\"\nextension = \"go\"\nrun = [\"sh\", \"-c\", \"exit 0\"]\n",
+        "version = 1\ncases_dir = \"cases\"\n\n[targets.go]\nemit = \"go\"\nextension = \"go\"\nrun = [\"sh\", \"-c\", \"exit 0\"]\n\n[targets.fab]\nemit = \"faber\"\nextension = \"fab\"\nrun = [\"sh\", \"-c\", \"exit 0\"]\n",
     )
     .expect("write suite manifest");
     temp
@@ -1582,8 +1593,16 @@ fn corpus_invocation_and_config_exit_classes() {
     assert_eq!(code, Some(USAGE));
     let (code, _) = corpus_exit(&["--filter", "alpha"], &smoke_case());
     assert_eq!(code, Some(USAGE));
-    let (code, _) = corpus_exit(&["--target", "go"], suite.path());
+    // A valid suite and target still exit 0. The `go` recipe needs the go
+    // leaf, so builds without it (the public cut) prove the same exit class
+    // with the `fab` recipe, whose `emit = "faber"` every build serves.
+    let (code, _) = corpus_exit(&["--target", "fab"], suite.path());
     assert_eq!(code, Some(0), "a valid suite and target still exit 0");
+    #[cfg(feature = "hir-go")]
+    {
+        let (code, _) = corpus_exit(&["--target", "go"], suite.path());
+        assert_eq!(code, Some(0), "a valid suite and target still exit 0");
+    }
 
     // A failed expectation is an outcome, not a configuration error: still 1.
     let failing = tempfile::tempdir().expect("temporary suite");
@@ -1651,7 +1670,12 @@ fn corpus_invocation_and_config_exit_classes() {
 #[cfg(not(feature = "hir-rust"))]
 #[test]
 fn corpus_target_missing_from_the_build_exits_69() {
-    let suite = exit_class_suite();
+    // The valid Rust recipe ensures the suite loads before the build's target
+    // gate refuses execution.
+    let suite = probe_suite(
+        &runtime_recipe("rust"),
+        "[expect]\ncheck_only = true\n\n[targets.rust]\noutcome = \"pass\"\n",
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(suite.path())

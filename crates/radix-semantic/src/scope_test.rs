@@ -681,17 +681,27 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
             (
                 LexSymbol(8),
                 FileInterfaceSnapshot {
+                    eligibility_contracts: Vec::new(),
+                    device_contracts: Vec::new(),
                     exports: Vec::new(),
                     unavailable: Vec::new(),
                     const_values: Vec::new(),
+                    const_members: Vec::new(),
+                    canonical_exports: Vec::new(),
+                    identity: None,
                 },
             ),
             (
                 LexSymbol(3),
                 FileInterfaceSnapshot {
+                    eligibility_contracts: Vec::new(),
+                    device_contracts: Vec::new(),
                     exports: Vec::new(),
                     unavailable: Vec::new(),
                     const_values: Vec::new(),
+                    const_members: Vec::new(),
+                    canonical_exports: Vec::new(),
+                    identity: None,
                 },
             ),
         ];
@@ -736,6 +746,8 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
         file_interfaces: vec![(
             LexSymbol(0),
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     LexSymbol(1),
                     FileExportSnapshot::Struct {
@@ -749,6 +761,9 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -796,6 +811,8 @@ fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![
                     (function, FileExportSnapshot::Function(sig.clone())),
                     (
@@ -819,6 +836,9 @@ fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
                 ],
                 unavailable: vec![(function, gate())],
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -893,6 +913,8 @@ fn resolver_snapshot_round_trips_const_values() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: members
                     .iter()
                     .map(|&member| {
@@ -907,6 +929,9 @@ fn resolver_snapshot_round_trips_const_values() {
                     .collect(),
                 unavailable: Vec::new(),
                 const_values: values.clone(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -927,6 +952,86 @@ fn resolver_snapshot_round_trips_const_values() {
     assert_eq!(
         resolver.to_snapshot().file_interfaces[0].1.const_values,
         values
+    );
+}
+
+/// A restored interface must keep two facts the FHIR wire snapshot started
+/// carrying in schema v63: which exports are constants (a const export rides
+/// a `Type` payload, so the set is the only const/type discriminator), and
+/// the canonical-to-projected export key map a locale-projected library
+/// interface resolves canonical member names through. Both are what the Go
+/// selective-import seam reads (`namespace_file_const`, canonical function
+/// lookup); losing either misclassifies or drops the binding.
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
+    use radix_hir_fhir::artifact::{FileExportSnapshot, FileInterfaceSnapshot, ResolverSnapshot};
+    use radix_types::{FuncSig, TypeId};
+
+    let namespace = LexSymbol(0);
+    let base = LexSymbol(1); // canonical const member, exported under its own name
+    let write_partial = LexSymbol(2); // canonical function member
+    let scribe = LexSymbol(3); // projected (surface) spelling of `write_partial`
+    let sig = FuncSig {
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret: TypeId(8),
+        err: None,
+        is_async: false,
+        is_generator: false,
+    };
+    let snapshot = ResolverSnapshot {
+        file_interfaces: vec![(
+            namespace,
+            FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
+                exports: vec![
+                    (
+                        base,
+                        FileExportSnapshot::Type {
+                            ty: TypeId(8),
+                            def_id: None,
+                        },
+                    ),
+                    (scribe, FileExportSnapshot::Function(sig)),
+                ],
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                const_members: vec![base],
+                canonical_exports: vec![(write_partial, scribe)],
+                identity: None,
+            },
+        )],
+        ..Resolver::new().to_snapshot()
+    };
+    let resolver = Resolver::from_snapshot(snapshot);
+
+    // The const member resolves as a const, not as a bare type export.
+    assert_eq!(
+        resolver.namespace_file_const(namespace, base),
+        Some(TypeId(8))
+    );
+    assert_eq!(resolver.namespace_file_const(namespace, scribe), None);
+    // The canonical function name resolves through its projected export key.
+    assert!(
+        resolver
+            .namespace_file_function(namespace, write_partial)
+            .is_some(),
+        "canonical member must resolve through the projected export key"
+    );
+    assert!(
+        resolver
+            .namespace_file_function(namespace, scribe)
+            .is_some()
+    );
+
+    // And the facts re-serialize: a second-generation artifact carries them too.
+    let again = resolver.to_snapshot();
+    assert_eq!(again.file_interfaces[0].1.const_members, vec![base]);
+    assert_eq!(
+        again.file_interfaces[0].1.canonical_exports,
+        vec![(write_partial, scribe)]
     );
 }
 
@@ -952,6 +1057,8 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     genus,
                     FileExportSnapshot::Struct {
@@ -973,6 +1080,9 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         ..Resolver::new().to_snapshot()
@@ -1257,6 +1367,7 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     };
 
@@ -1311,4 +1422,147 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
         vec![true],
         "imported method axis flags stay on the imported method record"
     );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn resolver_snapshot_round_trips_complete_library_identity() {
+    use radix_hir_fhir::{FileInterfaceSnapshot, InterfaceLibraryIdentityWire};
+    let namespace = LexSymbol(2);
+    let identity = InterfaceLibraryIdentityWire {
+        provider: "norma".to_owned(),
+        package: Some("faber-standard-library".to_owned()),
+        module_path: vec!["collections".to_owned(), "map".to_owned()],
+    };
+    let mut snapshot = Resolver::new().to_snapshot();
+    snapshot.file_interfaces.push((
+        namespace,
+        FileInterfaceSnapshot {
+            eligibility_contracts: Vec::new(),
+            device_contracts: Vec::new(),
+            exports: Vec::new(),
+            unavailable: Vec::new(),
+            const_values: Vec::new(),
+            const_members: Vec::new(),
+            canonical_exports: Vec::new(),
+            identity: Some(identity.clone()),
+        },
+    ));
+
+    let restored = Resolver::from_snapshot(snapshot);
+    let got = restored
+        .namespace_file_identity(namespace)
+        .expect("restored module keeps its library identity");
+    assert_eq!(got.provider, identity.provider);
+    assert_eq!(got.package, identity.package);
+    assert_eq!(got.module_path, identity.module_path);
+    assert_eq!(
+        restored
+            .to_snapshot()
+            .file_interfaces
+            .into_iter()
+            .find(|(path, _)| *path == namespace)
+            .and_then(|(_, interface)| interface.identity),
+        Some(identity)
+    );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
+    use radix_hir_fhir::{
+        DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
+        FileInterfaceSnapshot,
+    };
+    use radix_types::DeviceMode;
+    for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
+        let mut snapshot = Resolver::new().to_snapshot();
+        snapshot.file_interfaces.push((
+            LexSymbol(2),
+            FileInterfaceSnapshot {
+                identity: None,
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                exports: Vec::new(),
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                eligibility_contracts: Vec::new(),
+                device_contracts: vec![
+                    (
+                        LexSymbol(4),
+                        DeviceContractWire {
+                            role: DeviceRoleWire::Fragment,
+                            visibility: DeviceVisibilityWire::Private,
+                            body: DeviceBodyChannelWire::Canonical {
+                                template: vec![1, 2, 3],
+                                device_mode: mode,
+                            },
+                        },
+                    ),
+                    (
+                        LexSymbol(3),
+                        DeviceContractWire {
+                            role: DeviceRoleWire::Kernel,
+                            visibility: DeviceVisibilityWire::Public,
+                            body: DeviceBodyChannelWire::Source,
+                        },
+                    ),
+                ],
+            },
+        ));
+        let resolver = Resolver::from_snapshot(snapshot);
+        assert!(resolver.incompatible_device_body_modes(mode).is_empty());
+        let other = if mode == DeviceMode::Explicit {
+            DeviceMode::Eligible
+        } else {
+            DeviceMode::Explicit
+        };
+        assert_eq!(
+            resolver.incompatible_device_body_modes(other),
+            vec![(LexSymbol(2), LexSymbol(4), mode)]
+        );
+        let restored = Resolver::from_snapshot(resolver.to_snapshot());
+        assert_eq!(
+            restored.incompatible_device_body_modes(other),
+            vec![(LexSymbol(2), LexSymbol(4), mode)]
+        );
+        assert_eq!(restored.to_snapshot(), resolver.to_snapshot());
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn ordinary_eligibility_contract_survives_resolver_snapshot() {
+    use radix_hir_fhir::{
+        DeviceBodyChannelWire, EligibilityContractWire, EligibilityProofWire, FileInterfaceSnapshot,
+    };
+    let mut snapshot = Resolver::new().to_snapshot();
+    snapshot.file_interfaces.push((
+        LexSymbol(2),
+        FileInterfaceSnapshot {
+            identity: None,
+            const_members: Vec::new(),
+            canonical_exports: Vec::new(),
+            exports: Vec::new(),
+            unavailable: Vec::new(),
+            const_values: Vec::new(),
+            device_contracts: Vec::new(),
+            eligibility_contracts: vec![(
+                LexSymbol(3),
+                EligibilityContractWire {
+                    proof: EligibilityProofWire::ScalarF32V1,
+                    body: DeviceBodyChannelWire::Source,
+                },
+            )],
+        },
+    ));
+    let resolver = Resolver::from_snapshot(snapshot);
+    let roundtrip = resolver.to_snapshot();
+    assert_eq!(
+        roundtrip.file_interfaces[0].1.eligibility_contracts[0]
+            .1
+            .proof,
+        EligibilityProofWire::ScalarF32V1
+    );
+    assert!(roundtrip.file_interfaces[0].1.device_contracts.is_empty());
 }

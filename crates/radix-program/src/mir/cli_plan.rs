@@ -1,6 +1,25 @@
-//! Package CLI planning (root entry, argument parsing, subcommands) and the
-//! semantic-type import surface used when rehoming types between analysis
-//! `TypeTable`s (source → target with canonical nominal identity).
+//! Plan package CLI records and dispatch before MIR lowering, and import semantic types between
+//! analysis arenas during package merging. CLI metadata comes from semantic analysis; this module
+//! does not discover declarations or execute command bodies. Scalar and aggregate value conversion
+//! lives in `cli_values`, runtime image rebinding in `cli_bind`, and MIR construction in `lower`.
+//!
+//! The `driver` supplies a qualified, error-free analyzed program and a planning mode: parse
+//! supplied arguments, build check-only placeholders, or describe the narrower FMIR-text runtime
+//! CLI surface. Results contain record fields keyed by source path and analysis-local `TypeId`,
+//! optional command dispatch/type rewrites, an optional constant exit code, and optional image CLI
+//! metadata. Field symbols and types belong to the owning analysis until the package lowerer remaps
+//! them.
+//!
+//! Cross-analysis imports require matching source type/resolver/interner data and target-owned
+//! remap destinations. Build nominal maps before source lowering mutates that analysis. Import
+//! caches are specific to one source/target pair and mapping context; importing is not semantic
+//! validation.
+//!
+//! Planning appends diagnostics for unsupported CLI surfaces and returns them to the driver rather
+//! than running a fallback. Missing entry/CLI metadata can produce an empty plan; several internal
+//! lookups return `None` without a diagnostic, so callers must supply coherent analyzed state.
+//! Interners and type tables may grow even on failure; there is no rollback. This module performs
+//! no file I/O, process launch, argument acquisition, or diagnostic rendering.
 
 use super::cli_values::plan_cli_command_records_check;
 use super::{
@@ -25,9 +44,11 @@ use radix_module::file_interface::{FileExportKind, FileInterface};
 #[path = "cli_plan_test.rs"]
 mod tests;
 
-/// Names of the nominal exports (struct/enum/interface) declared by a source
-/// unit's own file interface — the identity-bearing nominals whose canonical
-/// home-module key is the source module's own identity.
+/// Collect nominal export names for the source-module identity fallback.
+///
+/// Only struct, enum, and interface exports participate; aliases, functions, and constants do not.
+/// The sorted, deduplicated names do not themselves prove that an export is declared in this file:
+/// callers combine them with the resolver's per-nominal home identity.
 pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<String> {
     interface
         .exports
@@ -43,6 +64,10 @@ pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<Stri
         .collect()
 }
 
+/// Select the declared package entry, or the first node marked as an entry.
+///
+/// Returns `None` when neither exists. A declared ID is not checked for node membership here;
+/// callers that need its analysis must look it up in the same program.
 fn program_entry_id(package: &AnalyzedProgram) -> Option<ModuleId> {
     package.entry.clone().or_else(|| {
         package
@@ -53,6 +78,21 @@ fn program_entry_id(package: &AnalyzedProgram) -> Option<ModuleId> {
     })
 }
 
+/// Build the CLI inputs that package lowering will consume, without executing the program.
+///
+/// `package` must have passed analysis diagnostics and target qualification in `driver`.
+/// `argumenta` is already acquired by the caller and is used only in parsed mode. Check mode
+/// creates typed stand-ins without choosing a subcommand; FMIR-text runtime mode accepts only a
+/// root entry and returns metadata for later rebinding. No entry or no entry CLI metadata yields a
+/// default plan.
+///
+/// Record types and symbols remain local to their path's analysis; cross-module dispatch also
+/// carries rewrites into the entry analysis. Interners/types may be extended even on failure.
+///
+/// # Errors
+/// Returns accumulated diagnostics for unsupported surfaces, argument/default conversion failures,
+/// and unmatched or unresolved commands. Missing internal lookup data can instead leave plan
+/// components absent without diagnostics; coherent analyzed input is a caller obligation.
 pub(super) fn plan_cli_package(
     package: &mut AnalyzedProgram,
     argumenta: &[String],
@@ -136,6 +176,16 @@ pub(super) fn plan_cli_package(
     }
 }
 
+/// Describe a root CLI for image-time argument binding and construct its placeholder record.
+///
+/// Rejects subcommands, all options, defaults, and operands beyond required scalars and a final
+/// text list. The returned section names the args binding and fields in declaration order; an empty
+/// record name with no operands means no args binding is needed. Record keys belong to
+/// `unit.analysis.types`, and a missing record type is accepted only when there are no fields.
+///
+/// Returns `None` on refusal, appending diagnostics for surface/record checks. Extends the unit's
+/// interner/type table for placeholders. The optional exit code is only a proven `i32` constant;
+/// its absence is not an exit-expression error.
 pub(super) fn plan_fmir_text_runtime_cli_root_entry(
     unit: &mut AnalyzedProgramNode,
     cli_program: &CliProgram,
@@ -238,6 +288,10 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
     ))
 }
 
+/// Map a CLI type to the FMIR-text CLI schema, without checking operand position or defaults.
+///
+/// `Ignotum` uses text; bytes and numeric lists return `None` because the schema has no matching
+/// value kind. A text list is representable here but must separately pass final-operand checks.
 pub(super) fn fmir_text_cli_value_type(ty: &CliType) -> Option<FmirTextCliValueType> {
     match ty {
         CliType::Textus | CliType::Ignotum => Some(FmirTextCliValueType::Textus),
@@ -249,8 +303,11 @@ pub(super) fn fmir_text_cli_value_type(ty: &CliType) -> Option<FmirTextCliValueT
     }
 }
 
-/// Image-runtime operand type: a final rest `textus` list is `ListaTextus`,
-/// not a scalar `Textus` placeholder.
+/// Select an image-runtime value kind, treating rest text as a list rather than a scalar.
+///
+/// Rest text/unknown/text-list operands map to `ListaTextus`; other rest types return `None`.
+/// Non-rest values use `fmir_text_cli_value_type`. Position and defaults are not checked here;
+/// `is_fmir_text_runtime_supported_operand` is the admission predicate.
 pub(super) fn fmir_text_runtime_cli_value_type(
     operand: &radix_module::cli::CliOperand,
 ) -> Option<FmirTextCliValueType> {
@@ -264,6 +321,11 @@ pub(super) fn fmir_text_runtime_cli_value_type(
     fmir_text_cli_value_type(&operand.ty)
 }
 
+/// Test the narrower operand subset that FMIR-text runtime rebinding can supply.
+///
+/// No defaults are accepted. Scalar text/unknown, integer, float, and boolean operands are allowed;
+/// a text list or text-shaped rest operand is allowed only when `is_final` is true. This predicate
+/// does not emit diagnostics or check the corresponding HIR record binding.
 pub(super) fn is_fmir_text_runtime_supported_operand(
     operand: &radix_module::cli::CliOperand,
     is_final: bool,
@@ -291,6 +353,11 @@ pub(super) fn is_fmir_text_runtime_supported_operand(
     )
 }
 
+/// Create a scalar stand-in in the unit's interner for later image-runtime replacement.
+///
+/// Text, including a directly requested list kind, uses `__fmir_runtime_arg__`; numbers use zero
+/// and booleans use false. The record-value wrapper handles actual lists as empty typed arrays.
+/// These constants are scaffolding, not authored defaults or evidence that argv was parsed.
 pub(super) fn fmir_text_cli_placeholder_value(
     unit: &mut AnalyzedProgramNode,
     ty: &FmirTextCliValueType,
@@ -306,6 +373,11 @@ pub(super) fn fmir_text_cli_placeholder_value(
     MirOperand::Constant(constant)
 }
 
+/// Build a typed empty text-list placeholder or a scalar image-runtime stand-in.
+///
+/// The caller must pass a schema kind compatible with `operand`. List types are allocated in the
+/// unit's type table; scalar text is interned there. The current implementation always returns
+/// `Some`, including for empty lists; the optional return composes with the planning helpers.
 pub(super) fn fmir_text_cli_placeholder_record_value(
     unit: &mut AnalyzedProgramNode,
     operand: &radix_module::cli::CliOperand,
@@ -323,6 +395,12 @@ pub(super) fn fmir_text_cli_placeholder_record_value(
     ))
 }
 
+/// Plan one root entry from supplied argv, checking supported declarations before parsing.
+///
+/// Global options precede root-local options in the resulting fields, followed by global and local
+/// operands. Argument order is preserved for positionals. Returns analysis-local record fields and
+/// an optional constant exit code, or `None` with diagnostics for a declaration, parse, value, or
+/// record-binding refusal. Interning and type allocation are not rolled back on failure.
 pub(super) fn plan_cli_root_entry(
     unit: &mut AnalyzedProgramNode,
     cli_program: &CliProgram,
@@ -383,10 +461,11 @@ pub(super) fn plan_cli_root_entry(
 
 /// `faber check --lower` planning for a single-command root entry.
 ///
-/// The argv is a runtime question, so this path keeps every surface rejection
-/// of [`plan_cli_root_entry`] but never parses arguments: options take their
-/// declared defaults and operands take their `vel` default or a typed
-/// placeholder for the value the runner will supply.
+/// The argv is a runtime question, so this path uses the same declaration gate as
+/// `plan_cli_root_entry` but never parses arguments: options take defaults, false, or `Nil`, and
+/// operands take their declared default or a typed placeholder. Returns analysis-local records and
+/// an optional constant exit, or `None` with diagnostics for an unsupported declaration/default or
+/// missing required record type. Allocation/interner changes remain on failure.
 pub(super) fn plan_cli_root_entry_check(
     unit: &mut AnalyzedProgramNode,
     cli_program: &CliProgram,
@@ -446,6 +525,11 @@ pub(super) fn plan_cli_root_entry_check(
     finish_cli_root_entry(unit, cli_program, fields, diagnostics)
 }
 
+/// Attach completed root fields to the analyzed args-local type and inspect a constant exit.
+///
+/// A missing record type is acceptable only for empty fields, yielding an empty map. Otherwise it
+/// appends a record-surface diagnostic and returns `None`. A present type is used as-is, even for
+/// empty fields; the optional exit code distinguishes a known constant from a runtime result.
 fn finish_cli_root_entry(
     unit: &mut AnalyzedProgramNode,
     cli_program: &CliProgram,
@@ -475,12 +559,26 @@ fn finish_cli_root_entry(
     Some((HashMap::from([(record_ty, fields)]), exit_code))
 }
 
+/// Option field values plus positional tokens left for operand or command planning.
+///
+/// Fields use the destination unit's symbols; positional strings are owned copies of argv tokens.
+/// This is parser output, not proof that positional arity or command routing is valid.
 pub(super) struct ParsedCliArguments {
+    /// One value per declared option in declaration order, including defaults or `Nil` for absence.
     pub(super) option_fields: Vec<MirRuntimeRecordField>,
+    /// Full-mode positional tokens, or the unparsed suffix in leading mode; excludes the delimiter
+    /// when `--` caused parsing to stop. Empty means no positional tokens remain.
     pub(super) positionals: Vec<String>,
+    /// Original argv prefix length for destination-analysis reparsing. Full mode reports all
+    /// tokens; leading mode excludes a stopping `--`, and reports zero when there are no declared
+    /// options.
     pub(super) consumed: usize,
 }
 
+/// Pair option declarations with owned binding text from their source interner, in input order.
+///
+/// The interner must own each `binding_symbol`. Owning the spelling lets another analysis re-intern
+/// it without interpreting a source-local symbol in the wrong arena; declarations stay borrowed.
 pub(super) fn planned_cli_options<'a>(
     interner: &Interner,
     options: impl Iterator<Item = &'a CliOption>,
@@ -493,6 +591,10 @@ pub(super) fn planned_cli_options<'a>(
         .collect()
 }
 
+/// Pair operand declarations with owned binding text from their source interner, in input order.
+///
+/// The interner must own each `binding_symbol`. The owned spelling can cross analysis boundaries;
+/// the borrowed declaration still supplies CLI type, default, and rest posture.
 pub(super) fn planned_cli_operands<'a>(
     interner: &Interner,
     operands: impl Iterator<Item = &'a CliOperand>,
@@ -505,6 +607,12 @@ pub(super) fn planned_cli_operands<'a>(
         .collect()
 }
 
+/// Parse options throughout argv and retain positional tokens in their original order.
+///
+/// Requires supported declarations and binding names prepared from the owning source interner.
+/// Unknown options, missing option values, unsupported defaults, or invalid values append a
+/// diagnostic and return `None`. Successful values use the destination unit's interner/type table.
+/// With no declared options, dash-leading tokens are positionals; one `--` delimiter is removed.
 pub(super) fn parse_cli_arguments(
     unit: &mut AnalyzedProgramNode,
     options: &[PlannedCliOption<'_>],
@@ -514,6 +622,11 @@ pub(super) fn parse_cli_arguments(
     parse_cli_arguments_with_mode(unit, options, argumenta, diagnostics, false)
 }
 
+/// Parse only the global option prefix, leaving the command route and its arguments as a suffix.
+///
+/// Uses the same conversions and diagnostic failures as `parse_cli_arguments`. The first positional
+/// or `--` ends prefix parsing. `consumed` locates the original argv prefix to reparse in a mounted
+/// command's analysis; the delimiter itself is excluded from that count.
 pub(super) fn parse_leading_cli_options(
     unit: &mut AnalyzedProgramNode,
     options: &[PlannedCliOption<'_>],
@@ -523,6 +636,18 @@ pub(super) fn parse_leading_cli_options(
     parse_cli_arguments_with_mode(unit, options, argumenta, diagnostics, true)
 }
 
+/// Parse supported long/short option spellings into declaration-ordered record fields.
+///
+/// `stop_at_first_positional` selects prefix parsing for subcommand dispatch; otherwise options may
+/// appear between positionals. Long values accept `--name=value` or a following token; short values
+/// use a following token and short names are matched whole, not expanded as flag bundles. Repeated
+/// options overwrite the same field, so the last occurrence wins. Flags become true on presence,
+/// even when a long spelling includes an inline payload.
+///
+/// Defaults are constructed before parsing, allowing invalid defaults to refuse even an explicitly
+/// supplied option. `--` ends option recognition. With no options, tokens are copied as positionals
+/// and only the first applicable delimiter is removed. Returns `None` with a diagnostic for option
+/// match/value/default failures; previously interned values remain in the unit.
 pub(super) fn parse_cli_arguments_with_mode(
     unit: &mut AnalyzedProgramNode,
     options: &[PlannedCliOption<'_>],
@@ -550,6 +675,8 @@ pub(super) fn parse_cli_arguments_with_mode(
         });
     }
 
+    // Keep a slot for every declared option, including absent nullable values, so repeated options
+    // replace values without changing the record's field order.
     let mut option_fields = options
         .iter()
         .map(|option| cli_option_default_field(unit, option, diagnostics))
@@ -559,8 +686,8 @@ pub(super) fn parse_cli_arguments_with_mode(
     let mut argument_index = 0;
     while argument_index < argumenta.len() {
         let argument = &argumenta[argument_index];
-        // WHY: the generated Rust parser and `runtime/llvm` both read a bare
-        // `--` as end-of-options, so a dash-leading operand stays passable.
+        // Preserve dash-leading operands after the explicit end-of-options marker instead of
+        // trying to reinterpret them as option names.
         if argument == "--" {
             positionals.extend(argumenta[argument_index + 1..].iter().cloned());
             return Some(ParsedCliArguments {
@@ -650,6 +777,12 @@ pub(super) fn parse_cli_arguments_with_mode(
     })
 }
 
+/// Construct an absent option's field in the destination analysis.
+///
+/// Flags use their boolean default, or false for any other/missing default. A non-flag with no
+/// default becomes `Nil`, representing a nullable field rather than a missing record field.
+/// Other defaults use the supported scalar conversion, returning `None` with an option-default
+/// diagnostic on mismatch. The field name and any text payload are interned in `unit`.
 pub(super) fn cli_option_default_field(
     unit: &mut AnalyzedProgramNode,
     option: &PlannedCliOption<'_>,
@@ -679,6 +812,10 @@ pub(super) fn cli_option_default_field(
     })
 }
 
+/// Append a file-scoped refusal for an unrecognized option token.
+///
+/// Uses issue `package_mir_cli_surface_unsupported` and surface `CLI option match`. The token is
+/// included in the message, not a named argument; no source span or rendering is added.
 pub(super) fn push_cli_option_match_diagnostic(
     unit: &AnalyzedProgramNode,
     option: &str,
@@ -694,6 +831,10 @@ pub(super) fn push_cli_option_match_diagnostic(
     );
 }
 
+/// Append a file-scoped refusal for an option lacking its following value.
+///
+/// Uses issue `package_mir_cli_surface_unsupported` and surface `CLI option value`. The option
+/// spelling is included in the message only; the caller stops parsing after appending it.
 pub(super) fn push_cli_option_missing_value_diagnostic(
     unit: &AnalyzedProgramNode,
     option: &str,
@@ -709,6 +850,17 @@ pub(super) fn push_cli_option_missing_value_diagnostic(
     );
 }
 
+/// Choose a command from argv and build root/command records plus a lowering dispatch target.
+///
+/// Checks the shared supported surface, parses global options only before the route, and chooses
+/// the longest matching command path or alias. Global positional operands precede command operands
+/// in the post-route arguments. Mounted commands reparse the global option prefix in their own
+/// analysis, so all field symbols and text payloads use the destination interner.
+///
+/// Updates `entry_records` with analysis-local record types and returns an optional rewrite for a
+/// mounted command's record into the entry arena. Returns `None` on diagnosed surface/argument/
+/// command failures or silently on missing internal entry/node data. Mutations to records, type
+/// tables, and interners are not transactional; callers must discard the plan on diagnostics.
 pub(super) fn plan_cli_subcommand(
     package: &mut AnalyzedProgram,
     cli_program: &CliProgram,
@@ -730,6 +882,8 @@ pub(super) fn plan_cli_subcommand(
         &package.nodes.get(&entry_id)?.analysis.interner,
         cli_program.global_operands.iter(),
     );
+    // Only the leading prefix belongs to the root parser; scanning the whole argv here would
+    // mistake command-local option names for undeclared global options.
     let parsed_globals = parse_leading_cli_options(
         package.nodes.get_mut(&entry_id)?,
         &global_options,
@@ -805,6 +959,8 @@ pub(super) fn plan_cli_subcommand(
         &global_operands,
         diagnostics,
     )?;
+    // Runtime aggregate values carry their own types in addition to the record's field types.
+    // Import those as well, or byte/rest-list construction would retain command-local arena IDs.
     if let (Some(rewrite), Some(fields)) = (&mut record_type_rewrite, &record_fields) {
         add_cli_runtime_field_type_rewrites(package, &unit_id, &entry_id, rewrite, fields);
     }
@@ -824,12 +980,14 @@ pub(super) fn plan_cli_subcommand(
 
 /// `faber check --lower` planning for a subcommand root entry.
 ///
-/// The argv is a runtime question, so this path keeps every surface rejection
-/// of [`plan_cli_subcommand`] but never parses arguments or matches a command:
-/// global options take their declared defaults, operands take their `vel`
-/// default or a typed placeholder, and each command that declares an args
-/// binding plans its own record. No dispatch entry is installed; the root body
-/// is required to be empty, so nothing needs one.
+/// Uses the same declaration gate as `plan_cli_subcommand` but never parses argv or matches a
+/// command. Global options use defaults, false, or `Nil`; operands use defaults/placeholders. Each
+/// command declaring an args binding gets its own analysis-local record. No dispatch is installed:
+/// semantic CLI analysis requires the subcommand root body to be empty.
+///
+/// Returns `None` on diagnosed surface/default/record failures or missing internal node lookups;
+/// returns a possibly empty path/type-keyed record map otherwise. Unlike parsed dispatch, this path
+/// does not create the selected-command type rewrite. Interner/type changes remain on failure.
 pub(super) fn plan_cli_subcommand_check(
     package: &mut AnalyzedProgram,
     cli_program: &CliProgram,
@@ -927,6 +1085,8 @@ fn subcommand_cli_surface_supported(
             "CLI global options beyond boolean flags and scalar values",
         ));
     }
+    // Dispatch invokes a command rather than the root body, so root-local fields and a root exit
+    // cannot be supplied by this command-record path.
     if !cli_program.options.is_empty() {
         diagnostics.push(unsupported_cli_diagnostic(
             entry_path,
@@ -971,6 +1131,11 @@ fn subcommand_cli_surface_supported(
     diagnostics.len() == diagnostic_count
 }
 
+/// Count the available positional prefix consumed by an operand declaration list.
+///
+/// Each scalar consumes at most one supplied token; a rest/list operand consumes the entire
+/// remaining slice. Defaults and missing-required diagnostics are deliberately left to value
+/// planning. The returned count never exceeds `argumenta.len()`.
 pub(super) fn cli_operand_consumed_len(
     operands: &[PlannedCliOperand<'_>],
     argumenta: &[String],
@@ -987,6 +1152,14 @@ pub(super) fn cli_operand_consumed_len(
     consumed
 }
 
+/// Build a mounted command's complete CLI record shape in the entry analysis.
+///
+/// The source record type comes from the command's HIR function. Field types are constructed in
+/// global-option, command-option, global-operand, command-operand order; the resulting record type
+/// is name-keyed, not an ordered field vector. Nullable non-flag options are wrapped in an option
+/// type. Field names are re-interned into the entry, and field/record types allocated there.
+/// Returns `None` for same-analysis dispatch or missing entry, command node, or args type, without
+/// diagnostics. A rewrite pair uses a command-local source ID and an entry-local destination ID.
 pub(super) fn selected_command_record_type_rewrite(
     package: &mut AnalyzedProgram,
     unit_id: &ModuleId,
@@ -1056,6 +1229,11 @@ pub(super) fn selected_command_record_type_rewrite(
     })
 }
 
+/// Extend a mounted command's rewrite with aggregate types carried by its runtime field values.
+///
+/// Imports from `unit_id` into `entry_id`, using fields whose type IDs belong to the source unit.
+/// Same-unit dispatch and missing nodes are no-ops. The source node is temporarily removed to
+/// permit disjoint borrows, then restored on all normal return paths; target types may grow.
 pub(super) fn add_cli_runtime_field_type_rewrites(
     package: &mut AnalyzedProgram,
     unit_id: &ModuleId,
@@ -1087,6 +1265,12 @@ pub(super) fn add_cli_runtime_field_type_rewrites(
     package.nodes.insert(unit_id.clone(), source);
 }
 
+/// Import explicit array/row value types and append nontrivial source-to-target rewrites.
+///
+/// `fields_by_type` and cache keys use `source_types`; cache values and rewrite destinations use
+/// `target_types`. Scalar operands carry no explicit type here and need no entry. Record keys are
+/// visited in numerical order to keep target allocation independent of hash iteration. Reuse the
+/// cache only for this source/target pair; invalid source IDs panic through the type-table lookup.
 pub(super) fn add_runtime_field_type_rewrites(
     source_types: &TypeTable,
     target_types: &mut TypeTable,
@@ -1111,6 +1295,10 @@ pub(super) fn add_runtime_field_type_rewrites(
     }
 }
 
+/// Append a rewrite only when its numeric IDs differ and its source is not already present.
+///
+/// The first mapping for a source wins, even if a later destination differs. This helper compares
+/// IDs only: callers establish their arena meanings and apply any separate package import remap.
 pub(super) fn push_type_rewrite(
     rewrites: &mut Vec<(TypeId, TypeId)>,
     source: TypeId,
@@ -1122,6 +1310,15 @@ pub(super) fn push_type_rewrite(
     rewrites.push((source, target));
 }
 
+/// Import a type into another arena without nominal or interner remapping.
+///
+/// Uses `import_semantic_type_with_nominal` with no context. Source symbols and definition IDs are
+/// retained, so callers must already have compatible identities or use the context-aware importer.
+/// The cache belongs exclusively to this source/target pair and is populated for recursively
+/// imported types. The target may grow; no diagnostic or validation is produced.
+///
+/// # Panics
+/// Panics for out-of-bounds source types or visited indices, including nested references.
 pub(crate) fn import_semantic_type(
     source: &TypeTable,
     target: &mut TypeTable,
@@ -1131,20 +1328,17 @@ pub(crate) fn import_semantic_type(
     import_semantic_type_with_nominal(source, target, ty, imported, None)
 }
 
-/// Context for mapping source-analysis nominal `DefId`s through the canonical
-/// module-qualified nominal-identity key into the entry analysis (codex-gap
-/// S1 U2 nominal identity).
+/// Cross-analysis identity and symbol maps used while importing into the entry type table.
 ///
-/// The same nominal referenced from a library analysis (`Type::Struct(lib
-/// def)`) and from the consumer analysis (`Type::Struct(consumer def)`) must
-/// unify to ONE semantic type in the merged package MIR program. `nominal_map`
-/// is the prebuilt source nominal def → unified entry `TypeId` mapping,
-/// computed from the source resolver + module identity against the entry's
-/// canonical imported-nominal table before lowering mutates the source.
+/// A source nominal and the consumer's imported view should share one target semantic type. Build
+/// `nominal_map` from the coherent source resolver and module identity before source lowering
+/// mutates them. All destination types belong to the target table, and all destination symbols to
+/// its companion interner. Missing map entries retain the individual import arm's fallback; this
+/// carrier does not validate map completeness or identity consistency.
 pub(super) struct NominalImportContext<'a> {
     /// Source nominal `DefId` → unified entry `TypeId`.
     pub nominal_map: &'a HashMap<DefId, TypeId>,
-    /// Source struct/enum/variant `DefId` → merged dest, so interned types
+    /// Source nominal/variant `DefId` → merged destination, so interned nominal types
     /// carry the same `DefId` as remapped aggregates and projections.
     pub def_remap: &'a HashMap<DefId, DefId>,
     /// Source nominal `DefId` → (kind, export name). Intern falls back to
@@ -1169,8 +1363,12 @@ pub(super) struct NominalImportContext<'a> {
 }
 
 /// Pre-intern every `Type::Param` and `IndexExpr::Param` symbol of a source
-/// type table into the merged interner. A `Symbol` always means text in its
-/// named interner (ARCH2-2), so the re-intern is unconditional.
+/// type table into the merged interner. Symbols are local to their interner,
+/// so even numerically equal source and target symbols require text lookup.
+///
+/// The source table and interner must come from the same analysis. Returns source-to-target
+/// symbols; an empty map means neither arena contained parameters. Only the target interner is
+/// mutated.
 pub(super) fn intern_param_symbols(
     source_types: &TypeTable,
     source_interner: &Interner,
@@ -1204,6 +1402,10 @@ pub(super) fn intern_param_symbols(
 /// into the merged interner; the import's `Type::Record` arm then re-interns
 /// field names through this map so imported records validate against the
 /// text-remapped merged program.
+///
+/// Source symbols must belong to `source_interner`. Returns a source-to-target symbol map (empty
+/// for no records), mutating only the target interner; repeated field names share one target
+/// symbol.
 pub(super) fn intern_record_field_symbols(
     source_types: &TypeTable,
     source_interner: &Interner,
@@ -1223,21 +1425,19 @@ pub(super) fn intern_record_field_symbols(
     map
 }
 
-/// Build the canonical nominal remap for one source unit (sibling or linked
-/// library) into the entry analysis.
+/// Build source nominal `DefId` to entry `TypeId` mappings before source lowering.
 ///
-/// Every nominal type id in the source type table is resolved to its canonical
-/// key (kind + home-module identity + export name) and looked up in the
-/// entry's canonical imported-nominal table. The home-module identity is the
-/// nominal's own module identity (mirror of the snapshot side); for the source
-/// unit's own exported nominals that is the source module identity.
+/// Inputs must describe one source analysis; `source_identity == None` means no module identity is
+/// available. Resolver-owned home identities take precedence over the source identity, which is
+/// used only for names in `source_exports`. Lookup tries the canonical imported key, the name
+/// fallback, then `shared_nominals`. Missing source symbols and unmatched unknown-module nominals
+/// are omitted, leaving later importing to use its definition remap or unchanged-definition
+/// fallback. The entry interner is cloned for lookup, so neither analysis is mutated.
 ///
-/// Fail-closed (council-11 `correct_before_next_phase)`: an identity-bearing
-/// nominal of a module the entry analysis knows must never silently keep its
-/// source-local identity — a canonical-table miss for such a nominal returns
-/// an unknown-identity error. Modules the entry never imported, identity-less
-/// legacy sources, and private source-local nominals keep the legacy
-/// source-local fallback (the def is interned as-is).
+/// # Errors
+/// Returns a message if all lookups fail for a nominal whose home identity the entry resolver
+/// knows. `lower` turns this into a `package_mir_nominal_identity_unknown` diagnostic. A successful
+/// map may be partial; it does not prove that every nominal resolved by a canonical key.
 pub(super) fn build_nominal_remap(
     source_types: &TypeTable,
     source_interner: &Interner,
@@ -1297,21 +1497,18 @@ pub(super) fn build_nominal_remap(
     Ok(map)
 }
 
-/// Build the canonical enum-variant remap for one source unit into the entry
-/// analysis (codex-gap S1 U2 VALUE members): source variant `DefId` → consumer
-/// variant `DefId`.
+/// Build source-to-entry enum-variant `DefId` mappings through their parent enums.
 ///
-/// Each source variant resolves through its parent enum (source resolver
-/// `variant_parents`) to the canonical enum key (Enum + home-module identity +
-/// enum export name), which maps to the consumer enum `DefId`; the consumer
-/// variant then resolves by name through `variant_child`.
+/// Resolve each parent by module identity and export name, then by the nominal name/shared
+/// fallback; resolve its child in the entry resolver by variant name. Source symbols and resolver
+/// must agree, and shared type IDs must belong to `entry.types`. Missing symbols or unmatched enums
+/// with unknown home identities are omitted. Lookups clone the entry interner and do not mutate
+/// either analysis.
 ///
-/// Fail-closed (council-11 `correct_before_next_phase)`: an identity-bearing
-/// variant of an enum whose module the entry analysis knows must never
-/// silently retain its source-local identity — an unresolved consumer variant
-/// returns an unknown-identity error. Enums of modules the entry never
-/// imported, identity-less legacy sources, and private enums keep their
-/// source-local defs, as before.
+/// # Errors
+/// Returns a message when a known home identity cannot resolve the parent enum or its named child.
+/// `lower` reports it as `package_mir_variant_identity_unknown`; success may still be a partial
+/// map.
 pub(super) fn build_variant_remap(
     source_interner: &Interner,
     source_resolver: &Resolver,
@@ -1391,10 +1588,12 @@ pub(super) fn build_variant_remap(
     Ok(map)
 }
 
-/// Nested sibling/library nominals (gradus `dtype.DType` on `tensor.Tensor`)
-/// often live on the consumer only as a field/error type, not as a directly
-/// imported module identity. Fall back to the unique name-keyed imported
-/// nominal, then to a unique same-kind type-table entry with that name.
+/// Find a target nominal when nested field/error types lack a directly imported module identity.
+///
+/// `name` is a lookup symbol from the entry interner or its extended lookup clone; `name_text` is
+/// used for the type-table scan. Prefer an unambiguous name-keyed imported nominal, otherwise
+/// accept exactly one same-kind type-table entry whose resolver symbol has that text. `None` means
+/// absent or ambiguous, not a canonical match.
 fn fallback_entry_nominal_type(
     entry: &AnalyzedModule,
     kind: InterfaceNominalKind,
@@ -1439,10 +1638,11 @@ fn fallback_entry_nominal_type(
     found
 }
 
-/// Remember interned sibling/library nominals by (kind, name) so a later unit
-/// that imports the same nested type (self-provider `dtype.DType` from
-/// `tensor.fab`) unifies onto the first intern instead of minting a second
-/// `Enum(DefId)`.
+/// Remember imported nominal types by kind and name for later source analyses.
+///
+/// `source_names` and `source_types` describe the same source; rewrite destinations belong to the
+/// shared target table. Only nominals with both a name and a rewrite are recorded. Existing entries
+/// win, so this is a first-import fallback rather than a module-qualified identity check.
 pub(super) fn record_shared_nominals(
     source_names: &HashMap<DefId, (InterfaceNominalKind, String)>,
     source_types: &TypeTable,
@@ -1465,6 +1665,11 @@ pub(super) fn record_shared_nominals(
     }
 }
 
+/// Collect source nominal definitions with their type kind and resolver-owned name for lookup.
+///
+/// All three inputs must belong to one analysis. Only struct, enum, and interface rows participate;
+/// rows without resolver symbols are skipped. The first row for each definition wins, and an
+/// empty map means no named nominal rows were found. Neither arena is mutated.
 pub(super) fn source_nominal_names(
     source_types: &TypeTable,
     source_interner: &Interner,
@@ -1489,6 +1694,25 @@ pub(super) fn source_nominal_names(
     names
 }
 
+/// Rebuild a source type in the target arena, memoizing each completed source type import.
+///
+/// `ty` and nested handles must belong to `source`; `imported` must contain only mappings for this
+/// source/target pair under the same nominal context. Cached destinations are trusted without
+/// inspection. The context maps nominal definitions and parameter/record-field symbols into the
+/// target; missing entries retain source identities. Without a context those remaps are absent.
+///
+/// Containers, function parameter/result types, applied arguments, and compound members recurse.
+/// Nominals prefer the canonical/shared map, then `def_remap`. Alias definition IDs, other function
+/// signature metadata, and inference/error carriers are retained, not reanalyzed. Interval bounds
+/// recurse but the step is rebuilt as the target's default step of one. Index arguments use the
+/// limited recursion of `import_index_expr_with_nominal`.
+///
+/// This extends `target` and the cache, not either interner, and returns a target-local type ID;
+/// it does not prove semantic validity or complete identity remapping. The source graph must be
+/// acyclic along recursively visited type edges: caching happens after the children are imported.
+///
+/// # Panics
+/// Panics for invalid visited source type/index IDs. A cyclic type graph can exhaust the stack.
 pub(super) fn import_semantic_type_with_nominal(
     source: &TypeTable,
     target: &mut TypeTable,
@@ -1746,12 +1970,10 @@ pub(super) fn import_semantic_type_with_nominal(
     imported_ty
 }
 
-/// Map one source-analysis nominal through the canonical nominal-identity
-/// remap into the entry type table (codex-gap S1 U2).
+/// Look up a source nominal first in the canonical remap, then in the shared kind/name fallback.
 ///
-/// Returns `None` when the source def has no canonical entry mapping — the
-/// caller falls back to interning through `def_remap` so leftover unions
-/// and structs do not keep colliding source-local `DefId`s.
+/// `None` means no context, a non-nominal input, or no mapping. The caller then interns through
+/// `def_remap`, retaining the original definition if that map also lacks an entry.
 fn import_nominal_by_canonical_key(
     ty: &Type,
     nominal: Option<&NominalImportContext<'_>>,
@@ -1768,6 +1990,14 @@ fn import_nominal_by_canonical_key(
     ctx.shared_nominals.get(&(*kind, name.clone())).copied()
 }
 
+/// Import a shape/index term without a parameter-symbol remapping context.
+///
+/// Source index IDs must belong to `source`. Tuples recurse; parameter symbols and all other
+/// variants are retained as described by `import_index_expr_with_nominal`. Mutates only the target
+/// index arena and does not validate the expression or remap runtime-extent identities.
+///
+/// # Panics
+/// Panics for an out-of-bounds source index encountered during tuple traversal.
 pub(crate) fn import_index_expr(
     source: &TypeTable,
     target: &mut TypeTable,
@@ -1776,11 +2006,16 @@ pub(crate) fn import_index_expr(
     import_index_expr_with_nominal(source, target, index, None)
 }
 
-/// Index-param symbols are interner-local exactly like [`Type::Param`]
-/// symbols: a shape `tensor<f32, [D, Q]>` imported with the source unit's
-/// raw symbol ids aliases unrelated merged strings (garbage dims after
-/// instantiation). Re-intern `Param` dims by name through the import
-/// context's precomputed map.
+/// Import an index expression, recursively rebuilding tuples and optionally remapping parameters.
+///
+/// `index` and every tuple child must belong to `source`; destinations in `param_symbols` must use
+/// the target interner. Missing context or symbols leave parameter symbols unchanged. Other
+/// variants are copied as-is, including the child IDs of affine and divide expressions; this is not
+/// a general recursive remapper for index arithmetic. Each visit allocates a target index; there is
+/// no cache.
+///
+/// # Panics
+/// Panics if a visited source index is out of bounds.
 pub(super) fn import_index_expr_with_nominal(
     source: &TypeTable,
     target: &mut TypeTable,
@@ -1808,6 +2043,9 @@ pub(super) fn import_index_expr_with_nominal(
 /// Record type of the root `incipit argumenta` local, read from the HIR entry
 /// block's runtime-provided args local — the same identity the entry record
 /// aggregate lowers with.
+///
+/// Returns an analysis-local type, or `None` when the binding name, entry block, matching local, or
+/// local type is absent. Only top-level entry statements are searched; no type is synthesized.
 pub(super) fn entry_cli_args_type(unit: &AnalyzedProgramNode) -> Option<TypeId> {
     let name = unit.analysis.hir.entry_args_name?;
     let entry = unit.analysis.hir.entry.as_ref()?;
@@ -1821,6 +2059,11 @@ pub(super) fn entry_cli_args_type(unit: &AnalyzedProgramNode) -> Option<TypeId> 
     })
 }
 
+/// Find the args-record type of the HIR function named by a command's function symbol.
+///
+/// The command symbol must belong to the unit's interner. Searches top-level function items only
+/// and returns their analysis-local `cli_args` type, or `None` if no matching args parameter is
+/// found. This is a lookup, not an allocation or validation of the record shape.
 pub(super) fn command_cli_args_type(
     unit: &AnalyzedProgramNode,
     command: &CliCommand,

@@ -96,12 +96,12 @@ fn octeti_valor_extracts_empty_and_boundary_byte_lists() {
 fn octeti_valor_rejects_non_bytes_and_bad_lists_atomically() {
     for invalid in [
         Value::Nil,
-        Value::Str("abc".to_owned()),
+        Value::Str("abc".into()),
         Value::Bool(true),
         lista(vec![Value::Int(0), Value::Int(-1)]),
         lista(vec![Value::Int(0), Value::Int(256)]),
         lista(vec![Value::Int(0), Value::Float(1.0)]),
-        lista(vec![Value::Int(0), Value::Str("1".to_owned())]),
+        lista(vec![Value::Int(0), Value::Str("1".into())]),
         lista(vec![Value::Int(0), Value::Bool(true)]),
     ] {
         let err = extract(invalid, None).expect_err("not a byte carrier");

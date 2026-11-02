@@ -1,17 +1,23 @@
-//! Final HIR type annotation pass for typechecking.
+//! Write inferred types back to checked HIR and authored-type presentation witnesses.
 //!
-//! Checking can leave HIR nodes with aliases or inference variables while
-//! constraints are still being gathered. Finalization is the cleanup pass that
-//! walks the already-checked HIR, resolves checker-local substitutions and
-//! semantic aliases, and writes the stable table-local `TypeId`s back onto nodes.
+//! `check_program` in `mod.rs` runs this visitor after checking items and the entry block.
+//! The HIR, resolver, type/index arenas, substitutions, and accumulated union-hole members must
+//! belong to the same checker run. Canonicalization follows aliases and substitutions, rebuilds
+//! the compound types handled below, and interns results in that same type table. Index-hole
+//! solving is owned by `index_infer`; local bounded-list literals may supply a final capacity
+//! constraint here. Authored forms are finalized separately and never drive semantic decisions.
 //!
-//! RESPONSIBILITY BOUNDARY
-//! =======================
-//! Finalization does not introduce language behavior. It does not make
-//! `ignotum` concrete, infer missing public contracts by policy, or reinterpret
-//! `nihil` as optional. If an inference variable cannot be resolved by the
-//! constraints already discovered, finalization reports a missing annotation and
-//! leaves the erroneous state visible to the caller through diagnostics.
+//! This is writeback and diagnosis, not a new constraint-gathering pass for missing contracts.
+//! Unresolved inference produces missing-annotation errors at the relevant visitor sites; hole
+//! shape warnings are collected before writeback erases the source hole identity. Declaration
+//! slots retain their canonical result even on error, whereas expression slots keep their prior
+//! annotation when unresolved inference is reported. Absent optional slots are left absent.
+//! Parameters and handler metadata are normalized without a new unresolved-inference diagnostic.
+//!
+//! The pass mutates HIR/presentation, type/index arenas, checker caches, and diagnostics; it also
+//! resets a thread-local warning deduplication set per HIR traversal. It performs no file or
+//! process I/O. A traversed module is not a success certificate: the semantic coordinator must
+//! reject error-bearing analysis before output consumers or HIR-to-MIR lowering use it.
 
 use crate::{WarningKind, format_faber_type};
 use radix_hir::HirField;
@@ -24,32 +30,39 @@ use radix_lexer::Span;
 // parent module provides shared imports for typechecking
 use super::*;
 
-// Per-`InferVar` guard against double WARN016/WARN017 emission across the
-// decl + init HIR nodes that share one hole (THU-U-05). Finalize is the
-// single solve seam, so each hole variable is classified exactly once per
-// program; cleared at the start of every `finalize_hir` run.
+// A declaration and its initializer can share one hole. Deduplicate warnings by variable,
+// not node, and reset at `finalize_hir` entry so independent analyses on one thread do not
+// suppress one another. Direct warning-collection calls share this thread-local set.
 thread_local! {
     static WARNED_HOLE_VARS: RefCell<std::collections::HashSet<InferVar>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
 impl TypeChecker<'_> {
-    /// Resolve all type annotations on the checked HIR.
+    /// Normalize the visited type slots of an already-checked module in place.
+    ///
+    /// Call after checking the whole module with this checker and its companion arenas. Resets
+    /// hole-warning deduplication, then visits declarations, expressions, and handler bindings.
+    /// Missing constraints append diagnostics to `errors` rather than aborting traversal; this
+    /// method does not promise that every type is resolved or that every optional slot is filled.
     pub fn finalize_hir(&mut self, hir: &mut HirModule) {
         WARNED_HOLE_VARS.with(|cell| cell.borrow_mut().clear());
         self.visit_program_mut(hir);
     }
 
-    /// Canonicalize the semantic witnesses of recorded authored type forms
-    /// after inference, so the sidecar never depends on checker-local
-    /// substitution state. This writes only the witness `TypeId`s inside form
-    /// records; semantic decisions never consult presentation.
+    /// Normalize semantic type witnesses in the matching module's authored-type sidecar.
+    ///
+    /// Call after semantic checking, with presentation from the same lowering run. Rewrites
+    /// each form's `ty` and nested type arguments, preserving authored structure and size
+    /// arguments. An empty authored-type list is a no-op. This uses the canonicalization cache
+    /// but emits no diagnostics: unresolved witnesses can remain on an erroneous analysis.
     pub fn finalize_authored_forms(&mut self, presentation: &mut HirPresentation) {
         for authored in &mut presentation.authored_types {
             self.canonicalize_form(&mut authored.form);
         }
     }
 
+    /// Preserve the source form while updating only semantic type witnesses, recursively.
     fn canonicalize_form(&mut self, form: &mut HirTypeForm) {
         form.ty = self.canonicalize_type(form.ty);
         for arg in &mut form.args {
@@ -59,10 +72,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Canonicalize a type after inference, rebuilding compound shapes so nested
-    /// inference variables do not survive into MIR lowering.
+    /// Resolve a table-local type and rebuild the compound forms handled by this pass.
     ///
-    /// BO-S-5: memoize by input `TypeId` (pure over frozen substitutions).
+    /// Uses checker substitutions, union members, and index inference; may intern new types
+    /// and indexes. Unsolved holes remain visible, and this routine emits no diagnostics.
+    /// Results are memoized by input `TypeId`: callers that change inference state must not
+    /// reuse stale cache entries. This is not a general recursive walk of every type variant;
+    /// unhandled variants are returned as resolved by `resolve_inferred_type`. Recursive
+    /// substitutions and compound terms must be acyclic; this walk has no cycle guard.
     pub(super) fn canonicalize_type(&mut self, ty: TypeId) -> TypeId {
         if let Some(&cached) = self.canonical_cache.get(&ty) {
             return cached;
@@ -72,10 +89,11 @@ impl TypeChecker<'_> {
         result
     }
 
+    /// Compute one canonical result; recursive children go through the memoized entry point.
     fn canonicalize_type_uncached(&mut self, ty: TypeId) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
-        // D6.11 erasure: `sermo<O, R>` is compile-time only; the finalized
-        // HIR carries the unchanged carrier every backend matches.
+        // Conversation type arguments constrain checking, but consumers match the bare
+        // runtime carrier. Erase them before rebuilding ordinary applied types.
         if let Some(erased) = crate::builtins::frame_types::erase_conversation_type(
             self.types,
             self.resolver,
@@ -225,17 +243,15 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             radix_types::AppliedArg::Type(self.canonicalize_type(id))
                         }
-                        other => other,
+                        radix_types::AppliedArg::Size(size) => radix_types::AppliedArg::Size(size),
                     })
                     .collect::<Vec<_>>();
                 self.types.intern(Type::Applied(base, args))
             }
             Type::InferUnion(var) => {
-                // THU-U-05 solve: the accumulated member set is the answer.
-                // `union_members` is frozen once checking converges; finalize
-                // is the only reader. Members may still contain pending `_`
-                // holes (cross-shape flows), so each member is canonicalized
-                // before the solve.
+                // Solve only after member accumulation has finished. Members can themselves
+                // contain ordinary inference holes, so normalize before deduplicating; otherwise
+                // two members that resolve to the same type would remain spuriously distinct.
                 let members = self.union_members_snapshot(var);
                 if members.is_empty() {
                     // No constraints reached the hole: leave it visible so
@@ -260,17 +276,16 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Read the accumulated member snapshot for a `∪` hole. `union_members`
-    /// is frozen once checking converges; finalize is the only reader.
+    /// Copy a union hole's accumulated members without retaining the interior borrow across
+    /// recursive canonicalization. An absent entry means no members were accumulated.
     fn union_members_snapshot(&self, var: InferVar) -> Vec<TypeId> {
         let borrowed = self.union_members.borrow();
         borrowed.get(&var).cloned().unwrap_or_default()
     }
 
-    /// Canonicalize a `∪` hole's accumulated member set: drop errored
-    /// members, canonicalize each survivor, and deduplicate while preserving
-    /// accumulation order. Shared by the solve ([`Self::canonicalize_type_uncached`])
-    /// and the WARN017 shape reader ([`Self::collect_hole_shape_warnings`]).
+    /// Drop error members and structurally deduplicate canonical survivors in accumulation
+    /// order. Shared by union solving and warning classification so their member counts agree.
+    /// An empty result tells the solver to leave the hole unresolved rather than invent a type.
     fn canonicalize_union_members(&mut self, members: Vec<TypeId>) -> Vec<TypeId> {
         let mut canonical: Vec<TypeId> = Vec::new();
         for member in members {
@@ -295,7 +310,8 @@ impl TypeChecker<'_> {
     ///
     /// Declarations cannot silently keep unresolved inference variables because
     /// later passes and generated code treat their `TypeId`s as stable contract
-    /// facts. Missing constraints become missing-annotation diagnostics.
+    /// facts. Missing constraints become missing-annotation diagnostics. `None` is left alone;
+    /// a present slot is written back even when its canonical result still contains a hole.
     fn finalize_decl_type(&mut self, ty: &mut Option<TypeId>, span: Span, issue: &'static str) {
         if let Some(current) = *ty {
             self.collect_hole_shape_warnings(current, span);
@@ -305,6 +321,8 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Normalize a mandatory field slot, warning before writeback and reporting unresolved
+    /// inference with the caller's issue. Unlike an optional declaration, this always has a type.
     fn finalize_required_type(&mut self, ty: &mut TypeId, span: Span, issue: &'static str) {
         self.collect_hole_shape_warnings(*ty, span);
         let canonical = self.canonicalize_type(*ty);
@@ -312,17 +330,19 @@ impl TypeChecker<'_> {
         *ty = canonical;
     }
 
-    /// Finalize a parameter slot: write the solver's normalized result back
-    /// onto the HIR param's type. A solved `∪` hole materializes as its
-    /// normalized member set so exported signatures show the solve (N4a
-    /// writeback → N4b seam). Unsolved holes stay visible: the file-interface
-    /// seam fails closed on `Type::Infer*`, and body-use diagnostics already
-    /// own the unresolved case.
+    /// Write the normalized solution into a function or closure parameter slot.
+    ///
+    /// Solved union holes materialize as their member type or union. Unsolved holes stay
+    /// visible for signature validation and use-site checks; this helper adds no warning
+    /// or missing-annotation diagnostic of its own.
     fn finalize_param_type(&mut self, param: &mut HirParam) {
         param.ty = self.canonicalize_type(param.ty);
     }
 
-    /// Finalize an expression annotation after all surrounding constraints ran.
+    /// Normalize a present expression annotation after surrounding constraints ran.
+    ///
+    /// `None` remains absent. If unresolved inference is diagnosed, keep the original slot
+    /// rather than replacing it with the partially canonical result.
     fn finalize_expr_type(&mut self, ty: &mut Option<TypeId>, span: Span) {
         if let Some(current) = *ty {
             self.collect_hole_shape_warnings(current, span);
@@ -362,7 +382,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Report missing type or index inference; returns `true` when a diagnostic was emitted.
+    /// Report the first applicable unresolved-inference category and return whether one fired.
+    ///
+    /// Ordinary holes use `issue`; marker, union, and shape/capacity holes have dedicated
+    /// issues. The input should already be canonicalized. This does not replace the type.
     fn report_unresolved_type_inference(
         &mut self,
         ty: TypeId,
@@ -380,9 +403,8 @@ impl TypeChecker<'_> {
             self.missing_type_annotation("marker_width_unsolved", span);
             return true;
         }
-        // THU-U-05: an unsolved `∪` hole is a missing-annotation *error*, never
-        // a warning. The check walks compound shapes so a nested hole (e.g.
-        // `lista<∪>` with no element flows) cannot survive past finalize.
+        // An unsolved union hole is an error, not a shape warning. Inspect supported compound
+        // forms too: an unconstrained list element must not hide behind a known outer type.
         if self.type_has_unsolved_union_hole(ty) {
             self.missing_type_annotation("cannot_infer_union_type", span);
             return true;
@@ -402,10 +424,10 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Whether any nested position of `ty` still names a `∪` hole.
+    /// Whether a union hole remains in one of the compound positions matched below.
     ///
-    /// A solved hole canonicalizes to its member set (or a single member) and
-    /// no longer appears here; only genuinely unsolved holes are found.
+    /// Requires a canonicalized input: a solved hole is already replaced by its solution.
+    /// Unmatched variants are not traversed, so `false` is limited to this walk's coverage.
     fn type_has_unsolved_union_hole(&self, ty: TypeId) -> bool {
         match self.types.get(ty) {
             Type::InferUnion(_) => true,
@@ -461,11 +483,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Multi-member shape rule for the WARN016 side of the hole contract
-    /// (goal req 10, locked): after alias peeling, a type is multi-member
-    /// when it is a `Union` with two or more **non-`nihil`** structural
-    /// members. Canonical nullable `T ∪ nihil` (`Type::Option`) is a single
-    /// optional inhabitant and is never multi-member.
+    /// Recognize a union with at least two non-`nihil` members for the ordinary-hole warning.
+    ///
+    /// Peels aliases/substitutions, but expects member deduplication to have happened already.
+    /// `Option` is deliberately not multi-member: nullable shape alone is not a union surprise.
     fn is_multi_member_union(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved) {
@@ -482,8 +503,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Faber source spelling of a solved type for the warning message args
-    /// (U-03 catalog contract: WARN016 reads `{union}`, WARN017 reads `{type}`).
+    /// Render a warning's type argument with Faber spelling when an interner is available.
+    /// Definition names fall back to `Def` plus their numeric ID; without an interner the
+    /// result is the type's debug representation, not source syntax.
     fn format_type_value(&self, ty: TypeId) -> String {
         match self.interner {
             Some(interner) => format_faber_type(ty, self.types, interner, &|def_id| {
@@ -522,10 +544,17 @@ impl TypeChecker<'_> {
         self.errors.push(error);
     }
 
-    /// Classify the hole vars reachable from an annotation/expression type and
-    /// emit the cross-shape warnings. Called from the finalize visitor sites
-    /// (which own the annotation spans) before canonicalization replaces the
-    /// holes with their solutions.
+    /// Warn about source holes whose solved shape differs from the annotation's posture.
+    ///
+    /// Call with the original type and its annotation/expression span before writeback removes
+    /// hole identities. Source ordinary holes warn on a multi-member union; union holes warn
+    /// on a single surviving member. Checker-internal and trapped-error holes are exempt.
+    /// Traverses only the compound forms matched below; explicit aliases are not searched.
+    ///
+    /// Appends structured warnings to `errors` and deduplicates by variable in thread-local
+    /// state reset by `finalize_hir`. It may populate canonicalization caches, but does not
+    /// write HIR or diagnose unresolved holes. Direct callers share the current deduplication
+    /// state and must use types from this checker's arenas.
     pub fn collect_hole_shape_warnings(&mut self, ty: TypeId, span: Span) {
         match self.types.get(ty).clone() {
             Type::Infer(var) => {
@@ -630,8 +659,8 @@ impl TypeChecker<'_> {
                     }
                 }
             }
-            // Aliases and all non-holey shapes: explicit alias uses are never
-            // holes, and the remaining variants carry no nested types.
+            // Explicit alias uses are not source holes. Other unmatched forms are not
+            // traversed here, even if they carry nested types.
             _ => {}
         }
     }
@@ -639,13 +668,16 @@ impl TypeChecker<'_> {
     /// Resolve optional metadata types that do not require an annotation error.
     ///
     /// Handler binding annotations are derived from local control-flow analysis;
-    /// if they exist, they should be canonicalized for downstream passes.
+    /// if they exist, they should be canonicalized for downstream passes. `None` stays absent;
+    /// unresolved results are retained without adding an annotation diagnostic.
     fn resolve_optional_type(&mut self, ty: &mut Option<TypeId>) {
         if let Some(current) = *ty {
             *ty = Some(self.canonicalize_type(current));
         }
     }
 
+    /// Normalize signature slots before walking parameters and the optional body.
+    /// The supplied item/body span anchors return-contract diagnostics, not parameter uses.
     fn finalize_function(&mut self, function: &mut HirFunction, span: Span) {
         self.finalize_decl_type(&mut function.ret_ty, span, "cannot_infer_return_type");
         self.finalize_decl_type(
@@ -662,7 +694,8 @@ impl TypeChecker<'_> {
 
     /// Solve a bounded-list capacity hole when its initializer is an exact
     /// array-literal witness. Dynamic expressions and spread elements decline;
-    /// they retain the existing SEM014 behavior instead of inventing a bound.
+    /// they retain the unresolved-capacity diagnostic instead of inventing a bound. An empty
+    /// literal supplies zero. A failed equality constraint is reported by index inference.
     fn solve_bounded_array_capacity_from_literal(&mut self, ty: TypeId, expr: &HirExpression) {
         let resolved = self.resolve_inferred_type(ty);
         let Type::BoundedArray { capacity, .. } = self.types.get(resolved).clone() else {
@@ -686,6 +719,8 @@ impl TypeChecker<'_> {
         self.constrain_index_equal(capacity, witness, expr.span);
     }
 
+    /// Give an exact literal its last chance to solve capacity before diagnosing the local.
+    /// Walking the initializer afterward lets its type see the same index substitution.
     fn finalize_local(&mut self, local: &mut HirLocal, span: Span) {
         if let (Some(ty), Some(init)) = (local.ty, local.init.as_ref()) {
             self.solve_bounded_array_capacity_from_literal(ty, init);
@@ -697,7 +732,8 @@ impl TypeChecker<'_> {
 }
 
 impl HirVisitorMut for TypeChecker<'_> {
-    /// Finalize item-level type contracts and then descend into bodies.
+    /// Finalize function, constant, and struct field/method types before their child nodes.
+    /// Other item kinds are not traversed by this override.
     fn visit_item_mut(&mut self, item: &mut HirItem) {
         match &mut item.kind {
             HirItemKind::Function(function) => self.finalize_function(function, item.span),
@@ -730,12 +766,14 @@ impl HirVisitorMut for TypeChecker<'_> {
         self.finalize_function(function, span);
     }
 
+    /// Fields have mandatory type slots; normalize before walking any default expression.
     fn visit_field_mut(&mut self, field: &mut HirField) {
         self.finalize_required_type(&mut field.ty, field.span, "cannot_infer_field_type");
 
         walk_field_mut(self, field);
     }
 
+    /// Use the declaration statement's span for local errors, and avoid a second local walk.
     fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
         if let HirStatementKind::Local(local) = &mut stmt.kind {
             self.finalize_local(local, stmt.span);
@@ -758,10 +796,9 @@ impl HirVisitorMut for TypeChecker<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         self.finalize_expr_type(&mut expr.ty, expr.span);
         self.finalize_empty_list_type(expr);
-        // WHY: a closure parameter written with a hole type (`_ m`) is solved
-        // from the expected signature (the regex `muta` closure, whose `match`
-        // type has no source name, RD-3); write the solved type back so MIR
-        // sees the concrete parameter, as for a function parameter.
+        // Closure parameters may be inferred solely from an expected signature, including
+        // builtin parameter types with no source name. Write those solutions into the HIR
+        // parameter slots as well as the expression type consumed by lowering.
         if let HirExpressionKind::Clausura(params, ..) = &mut expr.kind {
             for param in params {
                 self.finalize_param_type(param);

@@ -1,27 +1,54 @@
-//! Higher-order collection method lowering (`omnia`, `quilibet`, `reperta`, `filtrata`,
-//! `mappata`, `reducta`, `cumulata`, keyed `ordina`/`ordinata`).
+//! Explicit MIR loops for higher-order collection operations and keyed sorting.
 //!
-//! Collection transforms lower into explicit MIR loops over array receivers.
-//! Each callback is emitted as a synthetic closure function, then invoked once
-//! per element through the shared callable lowering path. Predicate folds
-//! settle on the first decisive result; filtered results append only when the
-//! predicate returns true; mapped results append the callback return value
-//! directly; reduced results update an accumulator; cumulated results append
-//! the accumulator after every fold step (serial prefix scan).
+//! `runtime.rs` dispatches recognized method intrinsics here; `expr.rs` supplies
+//! sort expressions. Owns predicate/search loops, filter/map, seeded reduce and
+//! prefix scan, extension, and key/replacement mapping for sort and regex calls.
+//! `callable.rs` owns callback functions and capture environments; the runtime
+//! intrinsic implementations own append, conversion, regex, and sort execution.
 //!
-//! INVARIANTS
-//! ==========
-//! - Only lista receivers are supported in this phase (exact-bound
-//!   `BoundedArray` literals included — the loop reads length at runtime).
-//! - Filter/map callbacks are single-parameter closures with non-failable
-//!   signatures; reduce callbacks are two-parameter closures.
-//! - Loop blocks are created before any terminator seals the current block.
+//! Inputs are analyzed HIR whose definition, type, and symbol IDs match the builder's
+//! arenas and context. Enter on an open control-flow frontier. Callbacks must be
+//! closure expressions with one parameter (two for reducers) and no declared
+//! alternate exit; `callable.rs` checks this shape, not argument/result assignability.
+//! An explicit callback return annotation takes precedence over a supplied fallback.
+//! Ordinary loops accept array families; filter/map also snapshot sets into arrays.
+//! Most carrier checks peel aliases only, not access markers; sort and byte-buffer
+//! extension have their own peeling rules below. Required array/key carriers must
+//! already be interned by analysis: these helpers do not extend the type arena.
+//!
+//! Lowering appends blocks, locals, temps, synthetic functions, and capture-environment
+//! facts. Length is read once before each generated loop and held in a temp that is
+//! usable across blocks. Array places themselves remain live, not element snapshots;
+//! caching the length does not guard against callback mutation of the source. Result
+//! and accumulator places likewise carry state across edges, avoiding block-local
+//! MIR value IDs. Generated loops select their continuation before returning an
+//! operand; in-place operations return `Unit`. Queue-draining accessors transfer
+//! functions and companion metadata to `lower.rs` for assembly and validation.
+//!
+//! Missing types, unsupported shapes, and callback failures generally record
+//! `MirError` and return `None`; a closed frontier can also return `None`.
+//! Partial builder mutations are not rolled back. Even `Some(operand)` does not
+//! certify successful emission: statement helpers can queue diagnostics while
+//! returning storage operands, so callers must inspect the builder's errors before
+//! publishing MIR. Nested callbacks also share the context's pending tensor-policy
+//! queue. This module constructs execution, never runs callbacks, reads files, or
+//! launches processes. Validation in `radix-mir` precedes execution by MIR consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 
 impl FunctionBuilder<'_> {
+    /// Build a filtered array or set using a one-parameter boolean closure.
+    ///
+    /// Callback construction/capture precedes receiver lowering. An empty source
+    /// produces an empty result. Array iteration preserves order; set snapshot
+    /// order is not a language-level ordering guarantee.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for invalid callbacks, missing types/carriers, unsupported
+    /// receiver/result shapes, or a closed frontier; diagnostics remain queued.
     pub(super) fn lower_filtrata(
         &mut self,
         receiver: &HirExpression,
@@ -37,6 +64,13 @@ impl FunctionBuilder<'_> {
     ///
     /// The initial accumulator is true, so an empty source satisfies the
     /// vacuous-truth law. A false predicate result settles the fold early.
+    /// Requires a typed array-family receiver and a one-parameter boolean
+    /// closure; captures are constructed before the receiver is lowered.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing type facts, unsupported receiver/callback
+    /// shapes, child failure, or a closed frontier; diagnostics are retained.
     pub(super) fn lower_omnia(
         &mut self,
         receiver: &HirExpression,
@@ -51,7 +85,14 @@ impl FunctionBuilder<'_> {
     /// `quilibet` — left-to-right existential predicate fold over a `lista`.
     ///
     /// The initial accumulator is false, so an empty source fails the fold.
-    /// A true predicate result settles the fold early.
+    /// A true predicate result settles the fold early. Requires a typed
+    /// array-family receiver and one-parameter boolean closure; callback
+    /// construction precedes receiver lowering.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing type facts, unsupported receiver/callback
+    /// shapes, child failure, or a closed frontier; diagnostics are retained.
     pub(super) fn lower_quilibet(
         &mut self,
         receiver: &HirExpression,
@@ -66,8 +107,16 @@ impl FunctionBuilder<'_> {
     /// `reperta` (en `find`) — left-to-right search over a `lista`.
     ///
     /// The result starts `nihil`; the first element whose predicate holds
-    /// settles the fold early as `Some(element)`. Evaluation order and the
-    /// early stop are exactly `quilibet`'s.
+    /// settles the fold early. Non-optional items are wrapped in `Some`;
+    /// optional items are stored directly to avoid nesting the option. Thus a
+    /// matched nil item and no match use the same nil result representation.
+    /// Requires a typed array-family receiver and one-parameter boolean closure;
+    /// callback construction precedes receiver lowering.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing type facts, unsupported receiver/callback
+    /// shapes, child failure, or a closed frontier; diagnostics are retained.
     pub(super) fn lower_reperta(
         &mut self,
         receiver: &HirExpression,
@@ -79,6 +128,25 @@ impl FunctionBuilder<'_> {
         self.lower_collection_predicate(receiver, predicate, TransformKind::Find, expr)
     }
 
+    /// Build an array or set from one callback result per source element.
+    ///
+    /// Receiver and whole-call `expr` must carry types from this builder's arena.
+    /// Array, bounded/ranged array, and set receivers are recognized, but only a
+    /// plain array or set result can be constructed. Bounded/ranged result types
+    /// pass element lookup and are rejected later by the transform emitter.
+    /// The result element type supplies the one-parameter closure's fallback
+    /// return type; an explicit annotation is not coerced or checked here.
+    /// Array order is retained; set results use set insertion semantics. An empty
+    /// source yields an empty result without invoking the callback at runtime,
+    /// though callback construction/capture still precedes receiver evaluation.
+    /// Success returns result storage, with generated functions and capture
+    /// descriptors retained in the builder for separate transfer and validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing receiver/result types, unsupported collection
+    /// shapes, unavailable set snapshot carriers, invalid callback syntax/signature,
+    /// child failure, or a closed frontier. Errors remain in the builder.
     pub fn lower_mappata(
         &mut self,
         receiver: &HirExpression,
@@ -113,6 +181,18 @@ impl FunctionBuilder<'_> {
         self.lower_collection_transform(receiver, mapper, TransformKind::Map, expr)
     }
 
+    /// Fold an array-family receiver left to right from an explicit seed.
+    ///
+    /// The two-parameter reducer receives accumulator then element and returns the
+    /// next accumulator. The expression's type supplies its fallback return type.
+    /// After callback construction, evaluate receiver before `initial`. A fresh
+    /// accumulator slot prevents rewriting the seed's local/field storage. Empty
+    /// input returns the seed value without a callback invocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing types, non-array receivers, invalid reducer
+    /// syntax/signature, child failure, or a closed frontier; diagnostics remain.
     pub(super) fn lower_reducta(
         &mut self,
         receiver: &HirExpression,
@@ -142,10 +222,17 @@ impl FunctionBuilder<'_> {
 
     /// `cumulata` — serial prefix scan over an array receiver.
     ///
-    /// Same seam as `reducta` (two-parameter reducer closure, seeded
-    /// accumulator), but one prefix result is appended to the result array
-    /// after every fold step, mirroring the Rust codegen contract pinned by
-    /// `lista_cumulata_emits_serial_prefix_scan`.
+    /// Uses a two-parameter reducer and a private seeded accumulator as in
+    /// `reducta`, but appends the updated accumulator after every step. The
+    /// seed itself is not appended, so empty input yields an empty result.
+    /// The result collection's element type supplies the reducer's fallback
+    /// return type. Receiver evaluation precedes seed evaluation, after
+    /// callback construction.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing receiver/result/element types, non-array
+    /// receivers, invalid callbacks, child failure, or a closed frontier.
     pub(super) fn lower_cumulata(
         &mut self,
         receiver: &HirExpression,
@@ -184,8 +271,16 @@ impl FunctionBuilder<'_> {
     /// `receiver`, in order, in place.
     ///
     /// The source length is read once before the loop, so `xs.extend(xs)`
-    /// appends the original elements exactly once. Each step is the same
-    /// `Append` a single `xs.append(v)` runs.
+    /// appends the original elements exactly once. Each step uses `Append`.
+    /// Evaluates receiver before source and returns constant `Unit` after the
+    /// loop. Array and byte-buffer families pass the initial type check;
+    /// bounded byte sources are converted to the receiver's plain array type
+    /// before indexing. Element compatibility is an upstream analysis duty.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing types, unsupported operand families, bounded
+    /// bytes with a non-array target, child failure, or a closed frontier.
     pub(super) fn lower_extende(
         &mut self,
         receiver: &HirExpression,
@@ -316,6 +411,14 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
+    /// Generate the short-circuit loop shared by all/any/find.
+    ///
+    /// Only `All`, `Any`, or `Find` is valid. A mutable local holds the initial or
+    /// decisive result across CFG edges, and the decisive block jumps straight to
+    /// the continuation. The receiver is materialized once and its length cached;
+    /// looping does not re-evaluate source syntax. `Filter`/`Map` misuse returns
+    /// `None` without a diagnostic after partial construction. Other failures can
+    /// also leave partial blocks and diagnostics; there is no rollback.
     fn lower_collection_predicate(
         &mut self,
         receiver: &HirExpression,
@@ -426,6 +529,8 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(decisive_id);
+        // Optional elements already have the result's flattened option carrier;
+        // wrapping them again would invent an unsupported nested option value.
         let decisive_value = if matches!(kind, TransformKind::Find) {
             if item_is_optional {
                 item
@@ -453,6 +558,11 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(MirPlace::local(result)))
     }
 
+    /// Materialize a filter/map source, snapshotting sets for indexed iteration.
+    ///
+    /// Array families use their existing place. Sets require a pre-interned array
+    /// of their element type and a conversion; the output kind still comes from
+    /// `expr`'s result type. Invalid carriers/shapes are diagnosed and return `None`.
     fn lower_collection_transform(
         &mut self,
         receiver: &HirExpression,
@@ -480,10 +590,9 @@ impl FunctionBuilder<'_> {
         let result_ty = self.expr_ty(expr)?;
         let collection = self.lower_expr_value(receiver)?;
         let collection = self.materialize_operand_place(collection, collection_ty, receiver.span);
-        // A `copia` is unordered (D19.2): snapshot it into a `lista<T>`, the same
-        // `copia ↦ lista<T>` conversion `for from` lowers to, so the loop reads
-        // the array lane through one place. The rebuilt result is still a set,
-        // so element order cannot leak into the result.
+        // Sets have no indexed projection, so snapshot into `lista<T>` through
+        // the ordinary set-to-array conversion. Callback visitation follows the
+        // snapshot's order; no ordering guarantee is added for the source set.
         let collection = match set_element {
             Some(element) => {
                 let Some(array) = self.types.find_array(element) else {
@@ -516,8 +625,19 @@ impl FunctionBuilder<'_> {
         self.lower_transform_over(&collection, callback, kind, result_ty, expr.span)
     }
 
-    /// Loop `callback` over an already-materialized array place, building a
-    /// `result_ty` array (filter keeps items, map appends callback results).
+    /// Loop over an indexed array place to build an array or set result.
+    ///
+    /// `collection` must be a typed place in this function whose elements match
+    /// the callback parameter. This helper reuses the supplied array storage;
+    /// any source snapshot must already have been made by its caller. Length is
+    /// cached once, with no size or element-stability check around callback calls.
+    /// `kind` must be filter or map and `callback` must be non-failable with
+    /// the corresponding return type. Filter calls a boolean predicate and
+    /// appends the source item only on success; map appends every callback
+    /// result at the result element type. Result storage is separate from the
+    /// source; set results rely on `Append` for uniqueness. Other kinds or
+    /// result shapes are diagnosed. All empty sources return an empty result.
+    /// `None` retains any blocks and diagnostics already constructed.
     fn lower_transform_over(
         &mut self,
         collection: &MirPlace,
@@ -589,6 +709,8 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        // The call result is a temp, so the append block may read it across the
+        // branch. `item` remains an indexed place, not a pre-callback value copy.
         let mapped = self.call_callback_callee(callback, vec![item.clone()], callback_return, span);
         if !self.current_is_open() {
             return None;
@@ -644,11 +766,18 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(result))
     }
 
-    /// Closure `regex.muta(text, closure)` (RX-5): the closure runs once per
-    /// match, left to right, over `RegexFindAll`'s matches with the ordinary
-    /// map loop; `RegexReplaceEach` then joins the results into the text. The
-    /// results are taken literally and never re-scanned. Same shape as the
-    /// keyed sort: map, then one collection op over the mapped `lista`.
+    /// Map a replacement closure over regex matches, then assemble the text.
+    ///
+    /// Evaluates regex, text, then callback captures. `RegexFindAll` determines
+    /// the match sequence; the ordinary map loop calls the one-parameter
+    /// callback once per match and collects its text results. `RegexReplaceEach`
+    /// assembles these replacements without re-scanning the generated text.
+    /// No matches yield an empty replacement list, with no callback invocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for absent pre-interned match/text array carriers, missing
+    /// result type, invalid callbacks, child failure, or a closed frontier.
     pub(super) fn lower_regex_replace_closure(
         &mut self,
         receiver: &HirExpression,
@@ -671,6 +800,8 @@ impl FunctionBuilder<'_> {
         let regex = self.lower_expr_value(receiver)?;
         let text = self.lower_expr_value(text)?;
         let callback = self.lower_closure_function(closure, MirType::semantic(textus))?;
+        // Find all matches before invoking user code so replacements align with
+        // the match list rather than discovering matches in replacement text.
         let found_all = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::RegexFindAll),
             vec![regex.clone(), text.clone()],
@@ -687,11 +818,20 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// `ordina(key)` (D1.7): map the receiver to a key `lista` with the
-    /// ordinary map loop, then `SortByKeys` reorders the receiver in place
-    /// stably by those keys. The receiver is evaluated once. The keyed
-    /// `ordinata(key)` copy form is retired; the sort
-    /// expression builds new lists.
+    /// Lower in-place keyed `ordina` by mapping keys, sorting, and storing back.
+    ///
+    /// The receiver must expose an array-family payload after access-marker
+    /// peeling. Callback typing supplies the key and a pre-interned key array;
+    /// callback construction precedes receiver-place lowering. `SortByKeys`
+    /// returns the stable reordered array, which is assigned to the receiver
+    /// place. The expression returns `Unit`, not the sorted array. Non-mutating
+    /// sorting belongs to `lower_sort_expr`.
+    ///
+    /// # Errors
+    ///
+    /// Missing receiver typing returns `None` without a diagnostic here. Other
+    /// missing carriers, unsupported receivers, invalid callbacks, failed place
+    /// lowering, or a closed frontier also return `None`, retaining diagnostics.
     pub(super) fn lower_sort_by_key(
         &mut self,
         receiver: &HirExpression,
@@ -740,14 +880,26 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    /// Lower the sort expression `sort via asc|desc from|ref source [body]`
-    ///.
+    /// Lower a non-mutating sort expression, optionally with a key-selector body.
     ///
-    /// Always builds a new list. The source terms are a list place (a set is
-    /// converted, a map yields `Values` or `Keys`). A descending sort reverses
-    /// the terms, sorts ascending (stable), and reverses the result, so equal
-    /// keys keep source order in both directions. With a body the key list is
-    /// the body mapped over the terms; `SortByKeys` then reorders the terms.
+    /// Arrays supply terms directly, sets convert to the result list type, and
+    /// maps/ledgers snapshot values or keys according to `source_mode`. The
+    /// mode has no effect for non-map sources. Reference wrappers are peeled
+    /// for source classification. Runtime sort/reverse operations produce the
+    /// resulting list; no assignment back to the source is emitted here.
+    ///
+    /// A selector is synthesized only when both `binding` and `body` are
+    /// present; any other pair uses ordinary sorting. The selector's key type
+    /// comes from visiting return statements, not a new typecheck. A descending
+    /// sort reverses terms before key evaluation and reverses the sorted result
+    /// afterward, preserving equal-key source order through stable ascending
+    /// sort. Consequently its selector visits terms in reverse source order.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing type/key facts or pre-interned carriers,
+    /// unsupported source/result shapes, callback failure, or a closed frontier.
+    /// Partial CFG and metadata are retained for the caller's error handling.
     pub(super) fn lower_sort_expr(
         &mut self,
         direction: radix_hir::HirSortDirection,
@@ -827,13 +979,28 @@ impl FunctionBuilder<'_> {
         };
         let sorted = match (binding, body) {
             (Some(binding), Some(body)) => {
+                // The analyzed block must already have compatible key returns.
+                // This visitor keeps the last visited return's optional type;
+                // it does not join branch types. Nested closure bodies are
+                // pruned: their `redde` statements pick the closure's own
+                // return type, never the selector's key type.
+                /// Key-type probe for the synthesized selector; `None` is no usable type.
                 struct KeyType(Option<TypeId>);
                 impl HirVisitor for KeyType {
+                    /// Preserve ordinary statement traversal so returns in branches count.
                     fn visit_stmt(&mut self, stmt: &HirStatement) {
                         if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
                             self.0 = value.ty;
                         }
                         radix_hir::visit::walk_stmt(self, stmt);
+                    }
+
+                    /// A nested closure's returns cannot establish the outer selector's key type.
+                    fn visit_expr(&mut self, expr: &HirExpression) {
+                        if matches!(expr.kind, HirExpressionKind::Clausura(..)) {
+                            return;
+                        }
+                        radix_hir::visit::walk_expr(self, expr);
                     }
                 }
                 let mut key = KeyType(None);
@@ -924,6 +1091,12 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Emit the seeded fold loop after receiver and callback type checks.
+    ///
+    /// `receiver_ty` must describe an array family; `reducer` consumes accumulator
+    /// then element and returns `result_ty`. A fresh temp isolates accumulator
+    /// assignments from seed storage, and the continuation exposes that place.
+    /// The length is cached before iteration; empty input leaves the seed intact.
     fn lower_collection_reduce(
         &mut self,
         receiver: &HirExpression,
@@ -1018,6 +1191,12 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(accumulator))
     }
 
+    /// Emit a seeded scan that appends only post-reduction accumulator values.
+    ///
+    /// `result_ty` describes the result array and `accumulator_ty` its element.
+    /// The caller has checked the array receiver and two-argument reducer. Separate
+    /// accumulator/result places preserve state across blocks; empty input leaves
+    /// the newly constructed result empty rather than returning the seed.
     fn lower_collection_cumulata(
         &mut self,
         receiver: &HirExpression,
@@ -1134,6 +1313,14 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(result))
     }
 
+    /// Return an array-family or set element type after normalizing outer aliases.
+    ///
+    /// `ty` must be valid in this builder's arena. The stored element ID is returned
+    /// unchanged, even if it is itself an alias, and receives no layout ID. `None`
+    /// means an unsupported outer type, not a missing entry to be synthesized. This
+    /// lookup does not peel access markers, construct an array carrier, or record
+    /// a diagnostic. Recognition here does not imply that every operation supports
+    /// constructing or mutating that collection family.
     pub(super) fn collection_element_ty(&self, ty: TypeId) -> Option<MirType> {
         match self.normalized_type(ty) {
             Type::Array(item)
@@ -1144,20 +1331,48 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Drain synthetic functions in accumulated order, leaving an empty queue.
+    ///
+    /// Includes nested synthetics already transferred by closure lowering, with
+    /// each enclosing callback preceding its nested functions. Preserve their
+    /// assigned IDs and transfer companion environment/device metadata before
+    /// whole-program validation. The caller must reserve their ID range after
+    /// the parent function; draining does not rebase IDs or move the parent.
+    /// Empty means no pending functions, and repeated drains are empty; this
+    /// operation does not validate or clear diagnostics. Call only after
+    /// synthetic-function lowering is complete: allocating more synthetics from
+    /// this builder after a drain would reuse queue-based IDs.
     pub fn take_synthetic_functions(&mut self) -> Vec<MirFunction> {
         std::mem::take(&mut self.synthetic_functions)
     }
 
+    /// Drain capture-environment descriptors, leaving an empty queue.
+    ///
+    /// Descriptors reference their synthetic functions, hidden environment locals,
+    /// and parent capture places; move them with the matching functions. An empty
+    /// vector means no descriptors are pending, not that all functions are capture
+    /// free. A failed builder can contain partial descriptors; draining does not
+    /// establish validity or discard diagnostics.
     pub(super) fn take_closure_environments(&mut self) -> Vec<MirClosureEnvironment> {
         std::mem::take(&mut self.closure_environments)
     }
 }
 
+/// Select whether the shared loop settles a predicate or constructs a collection.
+///
+/// Predicate lowering accepts only all/any/find; transform lowering accepts only
+/// filter/map. Keeping those subsets explicit prevents treating a boolean fold
+/// as a collection append operation.
 #[derive(Debug, Clone, Copy)]
 enum TransformKind {
+    /// Start true and stop at the first false callback result.
     All,
+    /// Start false and stop at the first true callback result.
     Any,
+    /// Start nil and stop at the first matching source item.
     Find,
+    /// Retain source items whose boolean callback succeeds.
     Filter,
+    /// Append one callback result per source item.
     Map,
 }

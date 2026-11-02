@@ -1,10 +1,14 @@
-//! `W ↦ octeti<N> via Le|Be`: a numeric scalar writes its own bytes.
+//! Encode a numeric scalar into a bounded byte buffer in explicit byte order.
 //!
-//! WHY: the checker admits the row only when the literal capacity equals the
-//! source width (`endian_read_width_bytes`), so the write is infallible: no
-//! bound failure and no `⊥` recovery. The encoding is bit-exact — two's
-//! complement for integers, IEEE bits for floats — the same per-element
-//! encoding the tensor bulk row uses.
+//! The conversion dispatcher supplies a value, its semantic type, a literal capacity, and hints
+//! belonging to the runner's type table and interner. Only 16-, 32-, and 64-bit integers and
+//! `f32`/`f64` are supported; the result is an owned `Value::Octeti` of exactly the scalar's byte
+//! width. Integers contribute their low-width two's-complement bits, and floats contribute IEEE
+//! bits at the declared width. This is encoding, not numeric range conversion.
+//!
+//! Typechecking checks width, hint, and capacity; this boundary rechecks them as internal errors,
+//! without recovery or host effects. Scalar byte decoding lives in `scalar.rs`; bulk tensor
+//! decoding and encoding live in `octeti_tensor.rs`.
 
 use crate::value::Value;
 use crate::{Host, Runner, RunnerError};
@@ -13,10 +17,16 @@ use radix_lexer::{Span, Symbol};
 use radix_types::{IndexExpr, NumericWidth, TypeId, effective_width};
 
 impl<H: Host + ?Sized> Runner<'_, H> {
-    /// Encode one numeric scalar as its own width in the hinted byte order.
-    /// `I16|U16|I32|U32|I64|U64|F32|F64` are the only admitted widths; a
-    /// missing hint or any other width is an invariant break the checker
-    /// rejects first.
+    /// Encode one scalar in the `Le` or `Be` order named by `params`.
+    ///
+    /// `source_ty` and `capacity` must refer to this runner's type table. The caller must supply a
+    /// carrier consistent with that type and already valid for its width: integer values are not
+    /// range-checked here. The output owns its bytes and has no spare logical capacity or padding.
+    ///
+    /// # Errors
+    /// Returns an internal `RunnerError` for absent or unsupported widths, a missing endian hint,
+    /// nonnumeric carriers, a float paired with a non-float width, a nonliteral capacity, or a
+    /// capacity unequal to the encoded length. No recovery operand is evaluated.
     pub(crate) fn convert_scalar_to_bounded_octeti(
         &self,
         value: Value,
@@ -49,7 +59,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             Value::Int(v) => v.cast_unsigned(),
             Value::UInt(v) => v,
             Value::Float(v) => match width {
-                NumericWidth::F32 => u64::from((v as f32).to_bits()),
+                NumericWidth::F32 => {
+                    // cast: scalar f32 encoding requires the IEEE binary32 rounded pattern.
+                    u64::from((v as f32).to_bits())
+                }
                 NumericWidth::F64 => v.to_bits(),
                 _ => {
                     return Err(RunnerError::internal(
@@ -65,6 +78,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
+        // Taking opposite ends of the eight-byte image selects the same low-width bit pattern
+        // in either order, including the sign bits of a negative narrow integer.
         let bytes = match endian {
             EndianHint::Le => bits.to_le_bytes()[..width_bytes].to_vec(),
             EndianHint::Be => bits.to_be_bytes()[8 - width_bytes..].to_vec(),
@@ -85,7 +100,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 }
 
-/// Byte width of a scalar the checker admits for `W ↦ octeti<N> via Le|Be`.
+/// Byte width of a supported scalar encoding; `None` excludes all other numeric families.
+///
+/// One-byte integers, half floats, decimals, and unbounded integers do not use this path.
 fn scalar_octeti_width_bytes(width: NumericWidth) -> Option<usize> {
     match width {
         NumericWidth::I16 | NumericWidth::U16 => Some(2),

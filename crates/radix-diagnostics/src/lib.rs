@@ -1,26 +1,38 @@
-//! Diagnostic transport types and source spans for the Radix compiler.
+//! Shared diagnostic transport and source locations across the compiler pipeline.
 //!
-//! This crate is the Shape **1B** foundation home for diagnostics. It must not
-//! depend on lexer, parser, semantic, or driver crates. Phase-specific
-//! conversion (`from_lex_error`, catalogs keyed by phase error enums) lives in
-//! the `radix` package until those enums are also extracted.
+//! Lexer, parser, semantic analysis, MIR, and tooling producers exchange findings
+//! through these types without making this crate depend on their implementations.
+//! This crate owns error taxonomies, named arguments, byte spans, and a few shared
+//! catalog entries. The phase-specific catalogs live in `radix-semantic`;
+//! normalization and terminal rendering live in `radix-module::diagnostics`.
+//! Locale packs own translated message templates, not the meaning of a
+//! diagnostic's kind or span.
 //!
-//! # Invariants
+//! Producers supply a severity and message, then optionally a catalog code,
+//! typed kind, named facts, and source context. No arena or interner is needed
+//! to read a [`Diagnostic`]: argument values and captured source lines are owned
+//! strings. A [`Span`] still needs its original source buffer and external file
+//! identity to be interpreted. Producers must keep those coordinates coherent;
+//! builders do not validate catalog membership or reconcile phase and kind.
 //!
-//! - [`Span`] is the shared source-location currency for later foundation crates.
-//! - [`DiagnosticArg`] names are stable template keys, not positional slots.
-//! - Missing file, span, source line, or help is valid degradation, not a crash.
+//! Missing codes, spans, lines, and help are supported; an empty filename means
+//! no file context. Construction and source-text helpers perform no filesystem,
+//! process, or terminal I/O. They do not decide whether a compiler phase may
+//! continue: callers apply severity policy and pass diagnostics to the renderer.
 
 mod diagnostic;
 mod span;
 mod spec;
 
+/// Diagnostic records, phase taxonomies, argument lookup, and source-context helpers.
 pub use diagnostic::{
     Diagnostic, DiagnosticArg, DiagnosticPhase, LexErrorKind, ParseErrorKind, PhaseErrorKind,
     SemanticErrorKind, Severity, WarningKind, diagnostic_identity, get_line_at_offset,
     nearest_char_boundary, offset_to_line, parse_arg_value,
 };
+/// Source-buffer byte ranges; see `Span` for caller-maintained bounds and identity.
 pub use span::Span;
+/// Shared catalog metadata; phase-specific code mappings live in `radix-semantic`.
 pub use spec::{
     DiagnosticSpec, locale_suggestion_spec, locale_unknown_spec, mixed_script_identifier_spec,
     package_diagnostic_spec, serialized_by_backend_spec,
