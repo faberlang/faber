@@ -231,6 +231,7 @@ fn mir_reduce_op(op: radix_hir::HirReductionOp) -> Option<MirReduceOp> {
 /// Grid-term request; source/extents/identity precede capture/function/key operands.
 struct FilumTermFunction<'a> {
     op: MirReduceOp,
+    form: MirFilumForm,
     coordinates: &'a [(DefId, Symbol)],
     filum: &'a (DefId, Symbol),
     /// Absent for an unnamed element parameter; a local is still allocated.
@@ -350,7 +351,7 @@ pub(super) enum CollectionIteraKind {
 pub(super) struct FilumReduceLowering<'a> {
     /// Source reduction operator; device `First` is rejected rather than substituted.
     pub(super) op: radix_hir::HirReductionOp,
-    /// Declared recipe or grid node; determines helper and operand representation.
+    /// Declared recipe, whole-grid node, or nested lane-region collective.
     pub(super) form: MirFilumForm,
     /// Typed tensor source, evaluated in the enclosing flow.
     pub(super) source: &'a HirExpression,
@@ -1413,30 +1414,18 @@ impl FunctionBuilder<'_> {
             && self.is_device_lowering()
             && (group.is_none() || matches!(op, Op::Sum | Op::Count))
         {
-            if self.is_lane_region(expr) {
+            let form = if self.is_lane_region(expr) {
+                MirFilumForm::Grid
+            } else if self.lane_region.is_some() {
+                MirFilumForm::Nested
+            } else {
+                MirFilumForm::Declared
+            };
+            if form != MirFilumForm::Declared {
                 return self.lower_filum_reduce_expr(
-                    &FilumReduceLowering {
-                        op,
-                        form: MirFilumForm::Grid,
-                        source,
-                        group,
-                        coordinates,
-                        filum,
-                        binding,
-                        body,
-                        identity,
-                    },
+                    &FilumReduceLowering { op, form, source, group, coordinates, filum, binding, body, identity },
                     expr,
                 );
-            }
-            if self.lane_region.is_some() {
-                self.errors.push(MirError {
-                    message: "lane kernel: nested reduce is not lowered yet (C4-8 nested)".to_owned(),
-                    issue: super::lane_form::LANE_FORM_NESTED_REDUCE_ISSUE.to_owned(),
-                    span: expr.span,
-                    definition_span: self.lane_region.map(|region| region.span),
-                });
-                return None;
             }
         }
         if self.is_device_lowering() && filum.is_some() && group.is_some() {
@@ -2271,6 +2260,7 @@ impl FunctionBuilder<'_> {
             });
             return None;
         };
+        let device_form = form != MirFilumForm::Declared;
         let grid = form == MirFilumForm::Grid;
         let Some(result_ty) = expr.ty else {
             self.errors
@@ -2289,7 +2279,7 @@ impl FunctionBuilder<'_> {
         match self.types.get(result_ty) {
             Type::Primitive(Primitive::Fractus | Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => {}
-            Type::Primitive(Primitive::Bivalens) if grid => {}
+            Type::Primitive(Primitive::Bivalens) if device_form => {}
             Type::Tensor(_, _) if grid && group.is_some() && matches!(op, Op::Sum | Op::Count) => {}
             _ => {
                 self.errors.push(MirError::unsupported(
@@ -2317,7 +2307,7 @@ impl FunctionBuilder<'_> {
         let source_operand = self.lower_expr_value(source)?;
         let source_operand = self.materialize_operand_place(source_operand, MirType::semantic(source_ty), source.span);
         let mut args = vec![MirOperand::Place(source_operand.clone())];
-        if grid {
+        if device_form {
             args.extend(self.lane_form_extents(&source_operand, source_ty, coordinates.len(), source.span)?);
             if let Some(identity) = identity {
                 args.push(self.lower_expr_value(identity)?);
@@ -2325,6 +2315,7 @@ impl FunctionBuilder<'_> {
             if let Some(body) = body {
                 return self.lower_filum_term_function(FilumTermFunction {
                     op: reduce_op,
+                    form,
                     coordinates,
                     filum,
                     binding,
@@ -2378,7 +2369,7 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        let term_mir_ty = if grid {
+        let term_mir_ty = if device_form {
             match body {
                 Some(body) => filum_term_type(body)?,
                 None => binder_ty,
@@ -2421,7 +2412,7 @@ impl FunctionBuilder<'_> {
             term_binder: binder_local,
             term_binder_name: binder_name,
             coordinates: coordinate_facts,
-            lane_width: if grid {
+            lane_width: if device_form {
                 GRID_REDUCE_WORKGROUP
             } else {
                 Self::FILUM_LANE_WIDTH
@@ -2634,12 +2625,13 @@ impl FunctionBuilder<'_> {
         Some(id)
     }
 
-    /// Build a grid term helper with captures, coordinates, then element parameters.
+    /// Build a grid or nested term helper with captures, coordinates, then element parameters.
     /// Reject shared captures; append capture/function operands before group operands.
     /// Register private device metadata, not an inferred source-less entry role.
     fn lower_filum_term_function(&mut self, request: FilumTermFunction<'_>) -> Option<MirOperand> {
         let FilumTermFunction {
             op,
+            form,
             coordinates,
             filum,
             binding,
@@ -2766,7 +2758,7 @@ impl FunctionBuilder<'_> {
         );
         let declaration = MirFilumReduceOp {
             op,
-            form: MirFilumForm::Grid,
+            form,
             filum_binder: Some(filum.1),
             term_binder: binder_local,
             term_binder_name: binder_name,

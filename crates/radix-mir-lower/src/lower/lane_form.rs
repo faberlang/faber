@@ -72,8 +72,6 @@ pub(super) struct LaneRegion {
     /// such an inner loop be mistaken for the lane region and re-lowered as
     /// a second lane form over the outer lane id.
     pub id: HirId,
-    /// Span of the region expression, for diagnostics only.
-    pub span: Span,
     /// The compiler-internal lane id parameter.
     pub lane: MirLocalId,
     /// Half-open local-id range of the program-visible coordinate binders.
@@ -249,8 +247,7 @@ impl FunctionBuilder<'_> {
         };
         let lane = self.next_local_id();
         self.add_lane_param(*def_id, *name, lane_ty, first.span);
-        self.lane_region =
-            Some(LaneRegion { id: first.id, span: first.span, lane, coordinate_locals: None, source_local: None });
+        self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
     }
 
     /// Whether `expr` is the pre-scanned lane region of this body.
