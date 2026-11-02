@@ -219,7 +219,7 @@ pub(crate) fn annotation_json(annotations: &[crate::syntax::Annotation]) -> Stri
 pub(crate) fn cli_analysis_json(analysis: &crate::cli::CliAnalysis) -> String {
     let mut out = String::new();
     out.push_str("{\n");
-    writeln!(out, "  \"mode\": \"{}\",", cli_mode_name(&analysis.mode)).ok();
+    writeln!(out, "  \"mode\": \"{}\",", cli_mode_name(analysis.mode)).ok();
     writeln!(out, "  \"success\": {},", analysis.errors.is_empty()).ok();
     if let Some(program) = &analysis.program {
         out.push_str("  \"program\": ");
@@ -265,7 +265,7 @@ fn cli_program_json(program: &crate::cli::CliProgram, indent: usize) -> String {
     out.push_str("{\n");
     writeln!(out, "{inner}\"name\": \"{}\",", escape_json(&program.name)).ok();
     writeln!(out, "{inner}\"entry_args\": \"{}\",", escape_json(&program.entry_args)).ok();
-    writeln!(out, "{inner}\"mode\": \"{}\",", cli_mode_name(&program.mode)).ok();
+    writeln!(out, "{inner}\"mode\": \"{}\",", cli_mode_name(program.mode)).ok();
     writeln!(out, "{inner}\"version\": {},", json_string_opt(program.version.as_deref())).ok();
     writeln!(
         out,
@@ -382,7 +382,7 @@ fn cli_default_json(default: Option<&crate::cli::CliDefault>) -> String {
 }
 
 /// Use inspection spellings rather than Rust debug names for CLI mode.
-fn cli_mode_name(mode: &crate::cli::CliMode) -> &'static str {
+fn cli_mode_name(mode: crate::cli::CliMode) -> &'static str {
     match mode {
         crate::cli::CliMode::NotCli => "not-cli",
         crate::cli::CliMode::SingleCommand => "single-command",
