@@ -435,7 +435,7 @@ fn scan_closure_metadata(parent: MirFunctionId, id: MirFunctionId) -> MirDeviceF
         visibility: MirFunctionVisibility::Private,
         origin: MirFunctionOrigin::SyntheticKernelClosure,
         lane_domain_local: None,
-        refused_backends: Default::default(),
+        refused_backends: radix_mir::device::MirRefusedBackends::default(),
         tier: radix_mir::device::KernelTier::Default,
     }
 }
