@@ -170,6 +170,11 @@ faber explain fn                     # a term in the reader's locale (`faber exp
 faber format <path> --width 100      # opt-in wrapping (`[format] width = N`); unwrapped without either
 ```
 
+`faber format <path>` is report-only: it writes nothing and exits `1` when
+formatted output differs. `--check` explicitly selects the same drift check;
+use `--write` to apply changes or `--stdout` to print the formatted output
+(for exactly one input file).
+
 Run routes beyond the runner (all take program arguments after `--`, and pass standard streams and the program's own exit status through):
 
 ```bash
