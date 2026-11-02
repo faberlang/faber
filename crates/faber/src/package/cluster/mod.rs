@@ -8,11 +8,19 @@ pub(crate) mod runtime;
 pub(crate) mod worker;
 
 /// Start a native prepared-entry worker from an explicit job configuration.
+///
+/// # Errors
+/// Returns an error when the configuration cannot be read or validated, or the worker cannot
+/// initialize its runtime, credentials, or endpoint.
 pub fn run_worker_file(path: &std::path::Path) -> Result<(), String> {
     worker::run_worker(config::ClusterWorkerConfig::read(path)?)
 }
 
 /// Admit explicit worker placement without changing the package's device class.
+///
+/// # Errors
+/// Returns a failure when the cluster configuration cannot be read or shaped, requested
+/// placement differs from its topology, the cluster cannot be opened, or package execution fails.
 pub fn run_package<H: radix_mir_runner::Host + ?Sized>(
     compiler: &radix::module::driver::Config,
     input: &std::path::Path,

@@ -1091,7 +1091,7 @@ fn execute_batch(
                 .collect();
             handles
                 .into_iter()
-                .map(|handle| handle.join())
+                .map(std::thread::ScopedJoinHandle::join)
                 .collect::<Vec<_>>()
         });
         let mut returned = Vec::new();

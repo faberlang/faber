@@ -6,6 +6,8 @@
 //! environment values; the build script reads the process environment into
 //! [`AmbientEnv`] and calls [`nested_runtime_env`].
 
+use std::fmt::Write as _;
+
 /// The ambient environment values the nested env is derived from.
 #[derive(Default)]
 pub(crate) struct AmbientEnv {
@@ -84,9 +86,8 @@ pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> 
         if !maps.is_empty() {
             maps.push(' ');
         }
-        maps.push_str(&format!("-fdebug-prefix-map={old}={new}"));
-        maps.push(' ');
-        maps.push_str(&format!("-ffile-prefix-map={old}={new}"));
+        write!(&mut maps, "-fdebug-prefix-map={old}={new}").ok();
+        write!(&mut maps, " -ffile-prefix-map={old}={new}").ok();
     }
     let with_inherited = |inherited: Option<&String>| {
         let mut flags = inherited

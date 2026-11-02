@@ -161,23 +161,22 @@ fn ensure_runtime_archive(release: bool) -> Result<PathBuf, Diagnostic> {
             )),
         }
     };
-    let bytes = match read_archive(true)? {
-        Some(bytes) => bytes,
-        None => {
-            // The read met a sibling rebuild's replace window; re-running
-            // cargo waits out the sibling holding the target lock and
-            // restores the archive before the second read.
-            run_cargo()?;
-            read_archive(false)?.ok_or_else(|| {
-                issue(
-                    format!(
-                        "the clif runtime archive is missing at {}",
-                        archive.display()
-                    ),
-                    "clif_runtime_archive_unavailable",
-                )
-            })?
-        }
+    let bytes = if let Some(bytes) = read_archive(true)? {
+        bytes
+    } else {
+        // The read met a sibling rebuild's replace window; re-running
+        // cargo waits out the sibling holding the target lock and
+        // restores the archive before the second read.
+        run_cargo()?;
+        read_archive(false)?.ok_or_else(|| {
+            issue(
+                format!(
+                    "the clif runtime archive is missing at {}",
+                    archive.display()
+                ),
+                "clif_runtime_archive_unavailable",
+            )
+        })?
     };
     let triple = host_clif_target_triple()?;
     stage_runtime_archive(&super::embedded_runtime::cache_dir(), &triple, &bytes)
