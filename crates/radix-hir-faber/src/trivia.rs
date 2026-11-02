@@ -1,10 +1,18 @@
-//! Resolved trivia lookups for presentation-aware canonical Faber emission.
+//! Owned presentation-trivia indexes and boundary-newline normalization for source emission.
 //!
-//! The presentation sidecar ([`HirPresentation`]) carries typed owners and
-//! ordered attachments; this index flattens them into anchor-keyed and
-//! semantic-ref-keyed lookups so render slots can place trivia in one hop.
-//! The index owns its data (no borrows into the sidecar) so [`super::FaberCodegen`]
-//! can carry it across `&self` render methods without lifetime parameters.
+//! `HirPresentation` supplies anchors, semantic owners, and ordered leading-trivia runs.
+//! `TriviaIndex` clones comment-bearing runs and maps render slots to their anchors; it does
+//! not borrow the sidecar or resolve comment symbols. HIR IDs, definition IDs, and anchors
+//! must all belong to the same presentation. Rendering later needs its matching interner.
+//!
+//! Newline-only attachments are deliberately absent from the index: normalized layout owns
+//! those boundaries. A successful lookup therefore contains at least one comment. Duplicate
+//! keys overwrite earlier entries. Missing mappings return no trivia; inconsistent ownership
+//! is not diagnosed. This module is not a presentation integrity validator.
+//!
+//! `module`, `decl`, and `stmt` own render-slot placement and call the helpers here before
+//! writing constructs or closing braces. Helpers borrow slices or append to an in-memory
+//! writer; they neither mutate the HIR/sidecar nor perform filesystem or process operations.
 
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
@@ -13,27 +21,36 @@ use radix_hir::{
 };
 use radix_lexer::Interner;
 
-/// Anchor/owner attachment lookups for one presentation sidecar.
+/// Owned comment-run lookups for one presentation sidecar's render slots.
+///
+/// Build with [`Self::from_presentation`]; all borrowed results remain valid until the index
+/// is dropped. They retain source order within a run, including newlines surrounding comments.
+/// `Default` is an empty index: every lookup returns `None`, including program-end lookup.
+/// Its zero-valued program-end anchor is a placeholder, not an allocated source anchor.
 #[derive(Debug)]
 pub struct TriviaIndex {
-    /// Anchor → non-empty leading trivia, for structural-end and entry lookups.
+    /// Anchor to leading trivia containing at least one comment; newline-only runs are absent.
     attachments: FxHashMap<HirSourceAnchorId, Vec<HirTrivia>>,
-    /// Semantic `HirId` (item or statement) → owning anchor.
+    /// Semantic `HirId` (including lifted expression owners) to owning anchor.
     by_hir: FxHashMap<HirId, HirSourceAnchorId>,
-    /// Semantic `DefId` (genus field/method, implendum method) → owning anchor.
+    /// Semantic `DefId` (genus/implendum member) → owning anchor.
     by_def: FxHashMap<DefId, HirSourceAnchorId>,
+    /// `(union DefId, shared-field ordinal)` → owning anchor.
+    by_union_shared_field: FxHashMap<(DefId, u32), HirSourceAnchorId>,
     /// Anchor for the explicit entry (`incipit`) leading trivia, when present.
     entry_start_anchor: Option<HirSourceAnchorId>,
-    /// Anchor of the program's structural end.
+    /// Program structural-end anchor, or zero in the empty default index.
     program_end_anchor: HirSourceAnchorId,
 }
 
 impl Default for TriviaIndex {
+    /// Keep the default inert: no attachment exists even at the placeholder end anchor.
     fn default() -> Self {
         Self {
             attachments: FxHashMap::default(),
             by_hir: FxHashMap::default(),
             by_def: FxHashMap::default(),
+            by_union_shared_field: FxHashMap::default(),
             entry_start_anchor: None,
             program_end_anchor: HirSourceAnchorId(0),
         }
@@ -49,6 +66,11 @@ impl TriviaIndex {
     /// presentational payload — the emitter's own statement/construct newlines
     /// reproduce them, and canonical output does not preserve blank-line-only
     /// layout.
+    ///
+    /// Clones attachment vectors and owner/anchor identities without resolving symbols or
+    /// validating ownership. Duplicate indexed attachments or owner keys keep the last entry.
+    /// Owners without semantic references remain accessible only by anchor. Union shared-field
+    /// owners use their dedicated `(DefId, ordinal)` map rather than the ordinary definition map.
     #[must_use]
     pub fn from_presentation(presentation: &HirPresentation) -> Self {
         let mut attachments = FxHashMap::default();
@@ -59,32 +81,47 @@ impl TriviaIndex {
         }
         let mut by_hir = FxHashMap::default();
         let mut by_def = FxHashMap::default();
+        let mut by_union_shared_field = FxHashMap::default();
         for owner in &presentation.owners {
-            match &owner.semantic {
-                Some(HirOwnerRef::Hir(id)) => {
-                    by_hir.insert(*id, owner.id.clone());
+            match &owner.kind {
+                radix_hir::HirTriviaOwnerKind::UnionSharedField { ordinal } => {
+                    if let Some(HirOwnerRef::Def(def_id)) = &owner.semantic {
+                        by_union_shared_field.insert((*def_id, *ordinal), owner.id.clone());
+                    }
                 }
-                Some(HirOwnerRef::Def(def_id)) => {
-                    by_def.insert(*def_id, owner.id.clone());
-                }
-                None => {}
+                _ => match &owner.semantic {
+                    Some(HirOwnerRef::Hir(id)) => {
+                        by_hir.insert(*id, owner.id.clone());
+                    }
+                    Some(HirOwnerRef::Def(def_id)) => {
+                        by_def.insert(*def_id, owner.id.clone());
+                    }
+                    None => {}
+                },
             }
         }
         Self {
             attachments,
             by_hir,
             by_def,
+            by_union_shared_field,
             entry_start_anchor: presentation.entry_start_anchor.clone(),
             program_end_anchor: presentation.program_end.id.clone(),
         }
     }
 
-    /// Trivia attached to one anchor, when non-empty.
+    /// Borrow the comment-bearing run at `anchor`, in stored source order.
+    ///
+    /// Returns `None` for absent anchors and newline-only/empty attachments. The anchor must
+    /// come from this index's presentation; equal numeric IDs from another sidecar are unrelated.
     pub fn for_anchor(&self, anchor: &HirSourceAnchorId) -> Option<&[HirTrivia]> {
         self.attachments.get(anchor).map(Vec::as_slice)
     }
 
-    /// Trivia attached to a semantic HIR node (item or statement).
+    /// Borrow leading comments for a semantic HIR owner, including item/statement/tail slots.
+    ///
+    /// Returns `None` if the owner is unmapped or its anchor has no comment-bearing run.
+    /// `id` must belong to the same HIR as the indexed presentation.
     #[must_use]
     pub fn for_hir(&self, id: HirId) -> Option<&[HirTrivia]> {
         self.by_hir
@@ -92,7 +129,10 @@ impl TriviaIndex {
             .and_then(|anchor| self.for_anchor(anchor))
     }
 
-    /// Trivia attached to a semantic definition (genus/implendum member).
+    /// Borrow leading comments for a semantic definition such as a genus/implendum member.
+    ///
+    /// Returns `None` for an unmapped definition or an anchor with no indexed comments.
+    /// Union shared fields use [`Self::for_union_shared_field`] instead of this lookup.
     #[must_use]
     pub fn for_def(&self, def_id: DefId) -> Option<&[HirTrivia]> {
         self.by_def
@@ -100,7 +140,21 @@ impl TriviaIndex {
             .and_then(|anchor| self.for_anchor(anchor))
     }
 
-    /// Trivia attached to the explicit entry start, when present.
+    /// Borrow leading comments for a union's shared field at zero-based declaration `ordinal`.
+    ///
+    /// `def_id` names the union, not the field. Returns `None` when that owner pair or its
+    /// comment-bearing attachment is absent; this does not bounds-check the union's fields.
+    #[must_use]
+    pub fn for_union_shared_field(&self, def_id: DefId, ordinal: u32) -> Option<&[HirTrivia]> {
+        self.by_union_shared_field
+            .get(&(def_id, ordinal))
+            .and_then(|anchor| self.for_anchor(anchor))
+    }
+
+    /// Borrow the explicit entry's leading comments, when both anchor and run exist.
+    ///
+    /// `None` can mean no explicit entry-start anchor or no comment-bearing attachment there;
+    /// it does not establish that the HIR module lacks an entry block.
     #[must_use]
     pub fn entry_trivia(&self) -> Option<&[HirTrivia]> {
         self.entry_start_anchor
@@ -108,7 +162,8 @@ impl TriviaIndex {
             .and_then(|anchor| self.for_anchor(anchor))
     }
 
-    /// Trivia attached to the program's structural end.
+    /// Borrow the program-end comment run, or `None` when that anchor has no indexed comments.
+    /// The default empty index always returns `None`.
     #[must_use]
     pub fn program_end_trivia(&self) -> Option<&[HirTrivia]> {
         self.for_anchor(&self.program_end_anchor)
@@ -117,8 +172,10 @@ impl TriviaIndex {
     /// Whether a candidate compact block carries any attached trivia on its
     /// statements, lifted tail expression, or structural end.
     ///
-    /// Compact `ergo redde` / `sic … secus …` output has no slot for attached
-    /// trivia, so comment-bearing blocks must stay braced (locked invariant).
+    /// Compact output has no slots for these comments, so such candidate blocks stay braced.
+    /// This checks only the block's immediate statements, optional tail owner, and structural
+    /// end; it does not recursively search descendants or decide whether the shape is compact.
+    /// Newline-only attachments never make this return `true`.
     #[must_use]
     pub fn block_has_trivia(&self, block: &HirBlock) -> bool {
         if let Some(end) = &block.end
@@ -153,6 +210,9 @@ fn has_comment(trivia: &[HirTrivia]) -> bool {
 /// with blank lines. Without this, a source whose body starts with two or more
 /// blank lines (e.g. after `+++` frontmatter) emits a leading blank on the
 /// first round that the second round drops — non-idempotent.
+///
+/// Returns a subslice beginning at the first comment; empty and newline-only inputs return
+/// an empty slice. Nothing is allocated or changed in the original trivia run.
 #[must_use]
 pub fn at_file_start(trivia: &[HirTrivia]) -> &[HirTrivia] {
     let mut count = 0;
@@ -172,6 +232,9 @@ pub fn at_file_start(trivia: &[HirTrivia]) -> &[HirTrivia] {
 /// following construct's leading trivia (annotation-path trivia combining);
 /// the annotation re-emitter writes that line break itself. Stripping keeps
 /// the boundary single so rendering stays idempotent.
+///
+/// Returns a borrowed subslice; empty input or a final comment is returned unchanged.
+/// Call only when an annotation actually follows: this does not inspect annotation ownership.
 #[must_use]
 pub fn without_following_annotation(trivia: &[HirTrivia]) -> &[HirTrivia] {
     match trivia.last() {
@@ -188,6 +251,18 @@ pub fn without_following_annotation(trivia: &[HirTrivia]) -> &[HirTrivia] {
 /// and is dropped. Remaining newlines are intentional blank lines. A comment's
 /// own terminating newline is written with the comment and absorbed, so a
 /// following stored `Newline` does not add a second line break.
+///
+/// `CommentLine` payloads exclude the `#` prefix and must use `interner` from the same source
+/// analysis. The writer adds `#` and a terminating newline at its current indentation. Pending
+/// blank lines are flushed before the next comment or at the end. Empty input writes nothing;
+/// unlike index construction, this function also accepts and renders newline-only slices.
+/// Use [`at_file_start`] before rendering the first file slot, and
+/// [`without_following_annotation`] when an annotation supplies its own following line break.
+///
+/// # Panics
+///
+/// Panics if a comment symbol is out of range for `interner`; symbol coherence is the caller's
+/// responsibility. In-range symbols from a different interner are not detected.
 pub fn write_leading_trivia(trivia: &[HirTrivia], interner: &Interner, writer: &mut CodeWriter) {
     let trivia = match trivia.first() {
         Some(HirTrivia::Newline { .. }) => &trivia[1..],

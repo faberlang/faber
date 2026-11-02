@@ -1,16 +1,27 @@
-//! `empty` (`vacua`) at a dense tensor, vector, or matrix type is the typed zero.
+//! `empty` (`vacua`) at a dense tensor, vector, or matrix slot is the typed
+//! zero of that slot.
 //!
-//! Operator ruling 2026-10-08: `empty` is sugar for the default empty instance
-//! of the declared type on the left; for a tensor, vector, or matrix that
-//! instance is the zero, so `tf32[2, 3] blank ← empty` means exactly
+//! `empty` is sugar for the default empty instance of the declared type on
+//! the left; for a tensor, vector, or matrix that instance is the zero, so
+//! `tf32[2, 3] blank ← empty` means exactly
 //! `tf32[2, 3] blank ← tf32[2, 3] {}`.
 //!
-//! The expected type is only known here, so the checker rewrites the bare
+//! The expected type is only known here, so this rewrite turns the bare
 //! `Vacua` node into the very HIR that lowering synthesizes for the typed
-//! zero `Type {}` (a `crea` call on a pre-typed `vacua` receiver for a tensor;
-//! a zero array converted to the register type for a vector or matrix). Every
-//! later stage and every backend then follows the typed-zero path with no
-//! second spelling of the same value.
+//! zero `Type {}`: a `crea` call on a pre-typed `vacua` receiver for a
+//! tensor, and a zero array converted (`Verte`) to the register type for a
+//! vector or matrix. The rewritten node keeps the literal's node id, is
+//! recorded in `empty_dense_ids` for re-emission, and is then checked through
+//! the ordinary call and conversion paths — so every later stage and every
+//! backend follows the typed-zero path with no second spelling of the same
+//! value.
+//!
+//! Boundary and failure: the input is the `empty` expression and the slot's
+//! expected type; the output is a rewritten `expr.kind`, at most one named
+//! diagnostic (`vacua_requires_resolved_extents`), and one presentation
+//! side-table entry. A refused node stays a bare literal; the caller types it
+//! as the slot so follow-on store checks do not pile mismatches onto the
+//! refusal.
 //!
 //! Left alone, by design: rank-0 tensors (`tensor<T, []>`), a shape that is
 //! one whole unresolved hole, `sparsa`, and every non-dense collection.
@@ -24,7 +35,8 @@ use super::TypeChecker;
 /// Issue for an `empty` whose dense shape has no buildable extents.
 pub(super) const ISSUE_VACUA_REQUIRES_RESOLVED_EXTENTS: &str = "vacua_requires_resolved_extents";
 
-/// What the rewrite decided for one `empty` expression.
+/// What the rewrite decided for one `empty` expression. Every variant but
+/// `Rewritten` leaves the node exactly as the caller passed it.
 pub(super) enum EmptyDense {
     /// Not a dense tensor, vector, or matrix slot: check the literal as before.
     NotDense,
@@ -36,7 +48,16 @@ pub(super) enum EmptyDense {
 }
 
 impl TypeChecker<'_> {
-    /// Rewrite an `empty` literal at a dense slot into the typed zero.
+    /// Rewrite an `empty` literal at a dense tensor, vector, or matrix slot
+    /// into the typed zero.
+    ///
+    /// `expected` is the slot's type; `None`, an unresolved hole, or any
+    /// non-dense type returns `NotDense` and leaves the node to the ordinary
+    /// `vacua` check. `Rewritten` replaces `expr.kind` with the typed-zero
+    /// HIR (keeping the node id) and records the id for re-emission; the
+    /// caller then dispatches the produced node through the ordinary call or
+    /// conversion checking. `Refused` records the named extent diagnostic and
+    /// leaves the bare literal, which the caller types as the slot.
     pub(super) fn desugar_empty_dense(
         &mut self,
         expr: &mut HirExpression,
@@ -52,6 +73,8 @@ impl TypeChecker<'_> {
         if self.is_infer(resolved) {
             return EmptyDense::NotDense;
         }
+        // An optional or union slot hides its single collection member; the
+        // dense shape lives on that member, exactly as in `check_vacua`.
         let resolved = self.vacua_collection_member(resolved).unwrap_or(resolved);
         let span = expr.span;
         let kind = match self.types.get(resolved).clone() {
@@ -73,6 +96,9 @@ impl TypeChecker<'_> {
         match kind {
             Ok(Some(kind)) => {
                 expr.kind = kind;
+                // The rewrite keeps the literal's node id; Faber re-emission
+                // prints `empty` for exactly this id instead of the typed
+                // zero it became.
                 self.empty_dense_ids.push(expr.id);
                 EmptyDense::Rewritten
             }
@@ -116,6 +142,9 @@ impl TypeChecker<'_> {
         }
         let fill = self.zero_of(element, span)?;
         let extents = self.synthesized_expr(HirExpressionKind::Array(extents), span);
+        // `crea` dispatches on its receiver's type, and the `vacua` literal
+        // has none of its own, so the claimed tensor type is written onto the
+        // synthesized receiver.
         let receiver = HirExpression {
             id: self.fresh_hir_id(),
             kind: HirExpressionKind::Vacua,
@@ -173,6 +202,8 @@ impl TypeChecker<'_> {
         }))
     }
 
+    /// One zero row of `lanes` elements. Every lane is a fresh node: HIR
+    /// node ids key the side tables, so a subtree must not be shared.
     fn zero_row(&mut self, zero: &HirExpression, lanes: usize, span: Span) -> HirExpressionKind {
         let mut row = Vec::with_capacity(lanes);
         for _ in 0..lanes {
@@ -230,7 +261,9 @@ impl TypeChecker<'_> {
         self.current_size_param_by_name.get(&symbol).copied()
     }
 
-    /// A register extent that is a compile-time natural.
+    /// A register extent that is a compile-time natural, evaluated through
+    /// the index table. `None` for a symbolic extent: a register shape is
+    /// fixed-size, so the typed zero cannot be laid out from it.
     fn literal_extent(&mut self, dim: IndexId) -> Option<usize> {
         let dim = self.resolve_index(dim);
         match radix_types::evaluate_index_dimension(dim, self.types) {
@@ -241,9 +274,11 @@ impl TypeChecker<'_> {
 
     /// The `crea` method symbol the typed-zero constructor uses.
     ///
-    /// Typecheck recognizes the synthesized call by the pack's surface
-    /// spelling and rewrites it to the canonical one; the checker cannot
-    /// intern, so it takes whichever spelling the interner already holds.
+    /// The intrinsic checker recognizes the synthesized call by the pack's
+    /// surface spelling and rewrites it to the canonical one; the checker
+    /// cannot intern, so it takes whichever spelling the interner already
+    /// holds. `None` — the spelling was never interned in this session —
+    /// fails the rewrite into the refusal path.
     fn crea_symbol(&self) -> Option<radix_lexer::Symbol> {
         let interner = self.interner?;
         let surface = self
@@ -252,6 +287,9 @@ impl TypeChecker<'_> {
         interner.lookup(surface).or_else(|| interner.lookup("crea"))
     }
 
+    /// A fresh expression node with no type of its own: the synthesized
+    /// children take their types from the ordinary checking the rewritten
+    /// node goes through.
     fn synthesized_expr(&mut self, kind: HirExpressionKind, span: Span) -> HirExpression {
         HirExpression {
             id: self.fresh_hir_id(),

@@ -1,12 +1,21 @@
-//! `lista<bN> ↔ lista<number | bits>` across a width change, with a
-//! `via Le|Be` clause (need, B5 and B6).
+//! Bit-list width regrouping and UTF code-unit codecs for runtime conversion.
 //!
-//! WHY: a bits list at one width is a byte string seen through that width. A
-//! width change is decode-then-encode through the unsigned pattern: every
-//! source element is written as `width/8` bytes in the hinted byte order, and
-//! the byte string is read back in `target-width/8` groups. A total that is
-//! not a whole number of target elements is the recoverable
-//! `bits list length mismatch` failure.
+//! The parent dispatcher passes array carriers with source/target element types from the
+//! runner's matching type table. Alias chains must be acyclic and cells must be available for
+//! immutable borrowing. Width regrouping requires different widths, at least one bits element
+//! type, and an interned Le/Be hint. Numeric-only and equal-width pairs remain with ordinary
+//! conversion. Supported cells are raw bits and bounded 8/16/32/64-bit integers or binary floats.
+//!
+//! Regrouping writes each source pattern as bytes, then reads complete target-width groups in
+//! the same byte order. It does not convert numeric magnitudes. Text conversion instead reads
+//! or writes UTF-8/16/32 code units and has no endian parameter. Results use fresh array cells or
+//! owned strings; source cells are not mutated. Empty lists and text are valid empty results.
+//!
+//! Nondivisible byte counts and invalid Unicode recover through the parent runner or return
+//! conversion errors. Wrong runtime carriers return internal errors directly. `None` from the
+//! width dispatcher means the row does not apply, not that conversion succeeded. The codecs do
+//! not perform I/O; invoking a recovery operand may execute MIR with host effects. Scalar bit
+//! reinterpretation and half/bfloat pattern helpers live in the parent `conversio` module.
 
 use super::{bits_pattern, float_from_pattern, pattern_from_float};
 use crate::value::Value;
@@ -18,16 +27,21 @@ use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// How one list element reads its bit pattern.
+/// Interpretation of a cell's pattern, with widths measured in bits rather than bytes.
 #[derive(Clone, Copy)]
 enum Cell {
+    /// An uninterpreted b8/b16/b32/b64 pattern, carried as an unsigned integer.
     Raw(u32),
+    /// A bounded unsigned magnitude; the 64-bit case requires the `UInt` carrier.
     Unsigned(u32),
+    /// A bounded signed integer, sign-extended into `Int` when decoded.
     Signed(u32),
+    /// A binary float's semantic width and pattern bit count, stored in an f64 carrier.
     Float(NumericWidth, u32),
 }
 
 impl Cell {
+    /// Return the encoded pattern width, including the distinct 16-bit half/bfloat formats.
     const fn bits(self) -> u32 {
         match self {
             Self::Raw(bits) | Self::Unsigned(bits) | Self::Signed(bits) | Self::Float(_, bits) => {
@@ -37,6 +51,7 @@ impl Cell {
     }
 }
 
+/// Map codec-supported bit counts to semantic widths; other counts have no pattern codec.
 fn bits_width(bits: u32) -> Option<BitsWidth> {
     match bits {
         8 => Some(BitsWidth::B8),
@@ -47,6 +62,8 @@ fn bits_width(bits: u32) -> Option<BitsWidth> {
     }
 }
 
+/// Low-bit mask for an admitted width; special-case 64 to avoid an invalid full-word shift.
+/// The caller must pass one of 8, 16, 32, or 64.
 fn mask(bits: u32) -> u64 {
     if bits == 64 {
         u64::MAX
@@ -56,6 +73,10 @@ fn mask(bits: u32) -> u64 {
 }
 
 impl<H: Host + ?Sized> Runner<'_, H> {
+    /// Resolve element aliases and classify fixed-width pattern codecs.
+    ///
+    /// `None` excludes unsized numerics, decimal/inf widths, policy wrappers, and nonnumeric
+    /// elements. This describes representation only; it does not inspect a runtime list.
     fn bits_list_cell(&self, mut ty: TypeId) -> Option<Cell> {
         while let Type::Alias(_, inner) = self.types.get(ty) {
             ty = *inner;
@@ -83,8 +104,18 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// `Some(result)` when `source_ty ↦ target` is a bits-list width change
-    /// carrying an endian hint; `None` leaves the ordinary rows in charge.
+    /// Regroup a bits/numeric list through bytes when widths differ and Le/Be is supplied.
+    ///
+    /// `target` must already be the resolved target type; source and element aliases are peeled
+    /// here. At least one side must contain raw bits. `None` leaves ordinary dispatch in charge
+    /// for all other type/carrier/hint combinations. `Some(Ok(_))` owns a new array, including
+    /// an empty array for empty input; it never changes the source cell.
+    ///
+    /// # Errors
+    ///
+    /// Within `Some`, a byte count not divisible by target width takes `recovery` or returns a
+    /// conversion error. An element inconsistent with its codec returns an internal error and
+    /// does not recover. Recovery operands must be usable in the runner's current frame.
     pub(super) fn convert_bits_list_width(
         &mut self,
         value: &Value,
@@ -118,6 +149,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let endian = hints::endian_hint(params, |param| {
             hints::classify(self.interner.resolve(*param))
         })?;
+        // Flatten once so a target group may straddle source cells without losing byte order.
         let (from_bytes, to_bytes) = ((from.bits() / 8) as usize, (to.bits() / 8) as usize);
         let mut bytes = Vec::with_capacity(cell.borrow().len() * from_bytes);
         for item in cell.borrow().iter() {
@@ -176,7 +208,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         self.bits_text_element_width(*elem)
     }
 
-    /// The text width of a `bN` element type (8, 16 or 32).
+    /// Return 8, 16, or 32 for an alias-resolved bits element usable as a UTF code unit.
+    ///
+    /// `None` excludes b64 and numeric element types, even when their bit count would match.
     pub(super) fn bits_text_element_width(&self, elem: TypeId) -> Option<u32> {
         match self.bits_list_cell(elem)? {
             Cell::Raw(bits @ (8 | 16 | 32)) => Some(bits),
@@ -184,9 +218,16 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// `lista<bN> ↦ textus`: UTF-8 (N = 8), UTF-16 (16) or UTF-32 (32)
-    /// decode. The elements are the code units, so no byte order is
-    /// involved. An ill-formed sequence is the recoverable failure.
+    /// Decode a bit-list array as UTF-8, UTF-16, or UTF-32 code units without byte ordering.
+    ///
+    /// Callers select `width` through `bits_text_width` (8/16/32). Patterns are masked to that
+    /// width before decoding. Empty input becomes an empty string; malformed sequences are not
+    /// replaced with replacement characters. The source is borrowed immutably and left intact.
+    ///
+    /// # Errors
+    ///
+    /// Invalid Unicode evaluates recovery or returns a conversion error. Nonarray values and
+    /// noninteger elements are internal errors without recovery. Recovery errors propagate.
     pub(super) fn convert_bits_list_to_textus(
         &mut self,
         value: &Value,
@@ -227,12 +268,15 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 .collect::<Option<String>>(),
         };
         match decoded {
-            Some(text) => Ok(Value::Str(text)),
+            Some(text) => Ok(Value::Str(text.into())),
             None => self.recover_or_fail(recovery, span, "bits list to textus conversion failed"),
         }
     }
 
-    /// `textus ↦ lista<bN>`: the infallible UTF-8, UTF-16 or UTF-32 encode.
+    /// Encode valid Rust text as UTF-8/16/32 unsigned code units in a fresh array cell.
+    ///
+    /// Callers must select 8, 16, or 32 through `bits_text_element_width`; the implementation's
+    /// default arm uses UTF-32. Empty text produces an empty array. No fallback or I/O is needed.
     pub(super) fn convert_textus_to_bits_list(text: &str, width: u32) -> Value {
         let items: Vec<Value> = match width {
             8 => text
@@ -269,6 +313,7 @@ fn widen_f32_pattern(bits: u32) -> f64 {
 /// keeps a quiet bit, as the hardware narrow does, and never reads as infinity.
 fn narrow_f32_pattern(value: f64) -> u32 {
     if !value.is_nan() {
+        // cast: binary32 round-to-nearest is required to recover the stored f32 pattern.
         return (value as f32).to_bits();
     }
     let bits = value.to_bits();
@@ -277,6 +322,10 @@ fn narrow_f32_pattern(value: f64) -> u32 {
     sign | 0x7f80_0000 | if payload == 0 { 0x0040_0000 } else { payload }
 }
 
+/// Encode an element to its low-width pattern; `None` means a carrier/codec mismatch.
+///
+/// Integer cells mask rather than range-check because typing/storage already establish width.
+/// The f32-specific path avoids hardware NaN payload changes during narrowing.
 fn encode_pattern(value: &Value, cell: Cell) -> Option<u64> {
     match cell {
         Cell::Raw(bits) | Cell::Unsigned(bits) | Cell::Signed(bits) => {
@@ -293,6 +342,10 @@ fn encode_pattern(value: &Value, cell: Cell) -> Option<u64> {
     }
 }
 
+/// Decode a target-width group into its numeric carrier, sign-extending signed integers.
+///
+/// Callers provide only the declared number of pattern bits. Raw bits and u64 use `UInt`;
+/// smaller unsigned integers fit `Int`. `None` means the float width/pattern is unsupported.
 fn decode_pattern(pattern: u64, cell: Cell) -> Option<Value> {
     Some(match cell {
         Cell::Raw(_) | Cell::Unsigned(64) => Value::UInt(pattern),

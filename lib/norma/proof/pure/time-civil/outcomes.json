@@ -6,12 +6,6 @@
       "diagnostic_contains": "package_target_unsupported",
       "reason": "C has no package emit path yet: `faber emit -t c` fails closed on this package with the `package_target_unsupported` issue before any leaf or bits gate runs, so no C code is produced and the time-civil proof is never lowered. The C build and run recipe arrives with the first carried leaf; re-measure this row then."
     },
-    "go": {
-      "outcome": "known-fail",
-      "phase": "build",
-      "diagnostic_contains": "direct failable Go call requires",
-      "reason": "The Go emitter reaches a failable call in a position that is neither a failable function body nor a fac/cape handler (a carried Norma module such as `time`, `http/server` or `net/connection`), so it fails closed at compile time; hoisting that call shape is a separate emitter unit."
-    },
     "ts": {
       "outcome": "known-fail",
       "phase": "build",
@@ -23,6 +17,12 @@
       "phase": "build",
       "diagnostic_contains": "the clock leaf is not supported on the llvm-text target",
       "reason": "The llvm-host target serves no clock leaf yet: its leaf gate refuses a program that reaches a clock route by name, before any LLVM is emitted."
+    },
+    "python": {
+      "outcome": "known-fail",
+      "phase": "emit",
+      "diagnostic_contains": "the clock leaf is not supported on the python target (route `tempus:nunc`)",
+      "reason": "The python target has no port of the clock leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

@@ -12,7 +12,8 @@ fn small_compiled() -> BTreeSet<&'static str> {
 /// COBOL, Fortran, Odin, C). They are outside `full-targets`, so the default test build
 /// lists their rows as `available=no`.
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
-const EXPERIMENTAL_DEFAULT_OFF: [&str; 6] = [
+const EXPERIMENTAL_DEFAULT_OFF: [&str; 7] = [
+    "mir-evm",
     "mir-basic",
     "hir-pascal",
     "hir-cobol",
@@ -250,10 +251,10 @@ fn rendered_table_contains_capability_rows_under_full_build() {
         "rust must declare every native effect leaf:\n{table}"
     );
     assert!(
-        table
-            .lines()
-            .any(|line| line.starts_with("clif ") && line.contains("leaves=clock")),
-        "clif must declare the clock leaf and no other:\n{table}"
+        table.lines().any(
+            |line| line.starts_with("clif ") && line.contains("leaves=fs,stdio,process,clock ")
+        ),
+        "clif must declare exactly the fs, stdio, process and clock leaves it lowers:\n{table}"
     );
     // Capability truth under the default build: device-runtime is compiled,
     // so it reports its row.

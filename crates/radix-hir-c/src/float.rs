@@ -1,13 +1,24 @@
-//! Floats (goal unit C7): `float` is IEEE binary64, C `double`.
+//! C source for binary32/binary64 literals, float operators, and receiver intrinsics.
 //!
-//! Arithmetic is plain C arithmetic: IEEE gives the runner's results bit for
-//! bit once fused multiply-add contraction is off (the runtime header's
-//! pragma, and `-std=c11` for gcc). What C would get wrong is lowered through
-//! the runtime: the floored `%`, `÷` on integers, exact comparisons of an
-//! integer with a float, rounding to an integer (saturating, as the runner
-//! does), and the runner's float text. Integers never convert to floats
-//! implicitly: typecheck demands a conversion (`integer_to_float_requires_conversio`),
-//! so only an integer literal typed as a float becomes a float here.
+//! `expr.rs` supplies analyzed operands and dispatches float operations here. Semantic
+//! types and method symbols must belong to the emitter's type table and name catalog;
+//! callers establish compatible operand widths and a float receiver. Results carry the
+//! C `float`/`double` or truth/integer tag and propagated sequencing metadata. Explicit
+//! conversions live in `conversio.rs`, stores in `expr.rs`, and display in `text.rs` and
+//! `stmt.rs`; this module does not typecheck or format runtime float output.
+//!
+//! Basic arithmetic and float comparisons use C operators. `runtime/c/faber.h` supplies
+//! floored remainder, integer true division, exact integer/float comparisons, saturating
+//! rounding, and width-specific value methods. Math intrinsics use the target's libm.
+//! The runtime header disables contraction for GCC and Clang; consumers must not enable
+//! fast-math and may need to link the math library. Cross-platform bit-for-bit libm
+//! agreement is not verified. IEEE widths and the default rounding environment are
+//! assumptions of the generated program, not properties checked by this emitter.
+//!
+//! Emission records runtime support and sequencing temporaries but performs no program
+//! I/O or tool execution. Unsupported operators, methods, arities, and argument carriers
+//! return structured `CodegenError` rejections; recursive emission failures propagate.
+//! Data-dependent traps and IEEE special results occur only in the generated program.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -19,9 +30,12 @@ use radix_intrinsics::IntrinsicMirKind;
 use radix_lexer::Symbol;
 use radix_types::{MirCollectionOp, MirMathFunction, TypeId};
 
-/// A binary64 value as a C literal. Rust's `{:?}` writes the shortest
-/// round-trip digits (`0.1`, `1e300`, `100.0`), every one a valid C double
-/// literal that the compiler reads back to the same value.
+/// Spell a binary64 value as a C `double` expression without changing emitter state.
+///
+/// Finite values use Rust's shortest round-trip debug digits, including the sign of
+/// zero. Infinities use GCC/Clang builtins with explicit negation when negative.
+/// NaNs use a canonical builtin: their payload and sign are not preserved. Reading
+/// finite digits back at binary64 precision relies on the target C compiler.
 pub(crate) fn c_double(value: f64) -> String {
     if value.is_nan() {
         "__builtin_nan(\"\")".to_owned()
@@ -37,9 +51,11 @@ pub(crate) fn c_double(value: f64) -> String {
     }
 }
 
-/// A binary32 value as a C float literal. Rust's `{:?}` on an `f32` writes the
-/// shortest round-trip digits for the binary32 width (`0.1`, `1e20`, `1.0`),
-/// every one a valid C `float` literal with the `f` suffix.
+/// Spell a binary32 value as a C `float` expression without first widening its digits.
+///
+/// Finite debug digits receive an `f` suffix to retain the declared width and signed
+/// zero. Special values use the binary32 GCC/Clang builtins; NaN payload and sign are
+/// not retained. Target parsing is assumed to round finite literals to binary32.
 pub(crate) fn c_float(value: f32) -> String {
     if value.is_nan() {
         "__builtin_nanf(\"\")".to_owned()
@@ -56,22 +72,41 @@ pub(crate) fn c_float(value: f32) -> String {
 }
 
 impl Emitter<'_> {
+    /// Emit a binary64 literal and request float runtime support.
+    /// The operand has no integer fold, store proof, or sequencing effect.
     pub(crate) fn float_literal(&mut self, value: f64) -> Operand {
         self.support.need(Helper::Float);
         Operand::new(c_double(value), Value::Float)
     }
 
+    /// Emit an already-rounded binary32 literal and request float runtime support.
+    /// Any narrowing from an analyzed binary64 carrier must happen before this call.
     pub(crate) fn float_literal32(&mut self, value: f32) -> Operand {
         self.support.need(Helper::Float);
         Operand::new(c_float(value), Value::Float32)
     }
 
-    /// `-x` on a float.
+    /// Negate a float expression, preserving its width and sequencing flag.
+    /// The caller must supply a float carrier: this function does not check the tag,
+    /// request support, or fold the result as an integer constant.
     pub(crate) fn float_negate(inner: &Operand) -> Operand {
         Operand::new(format!("(-{})", inner.text), inner.value).with_effect(inner.effect)
     }
 
-    /// A binary operator with a float operand, or `÷`.
+    /// Emit an admitted float binary operator or integer true division (`÷`).
+    ///
+    /// Callers provide analyzed numeric operands with compatible float widths; this
+    /// routine does not insert general integer-to-float conversions or reject mixed
+    /// float widths. Arithmetic uses the float carrier selected from the operands;
+    /// comparisons return truth, and integer true division returns binary64. Exact
+    /// cross-family equality (`≅` / `≇`) and ordering use integer/float helpers instead
+    /// of C's lossy integer promotion. Relative-tolerance equality lives in `expr.rs`.
+    /// Runtime support and any sequencing prelude are recorded during emission.
+    ///
+    /// # Errors
+    /// Rejects operators outside the float subset and propagates sequencing failures.
+    /// A zero integer divisor becomes a runtime trap; float division follows C/IEEE
+    /// behavior without a zero guard.
     pub(crate) fn float_binary(
         &mut self,
         op: HirBinOp,
@@ -83,8 +118,8 @@ impl Emitter<'_> {
         let effect = l.effect || r.effect;
         let is_float = |value: Value| matches!(value, Value::Float | Value::Float32);
         let both_float = is_float(l.value) && is_float(r.value);
-        // A binary32 operand makes the result binary32; typecheck inserts a
-        // conversion across widths, so both operands agree here.
+        // The result tag follows binary32 if either carrier has that width.
+        // Compatible operand widths must already be established by the caller.
         let f32_result = l.value == Value::Float32 || r.value == Value::Float32;
         let float_value = if f32_result {
             Value::Float32
@@ -98,7 +133,7 @@ impl Emitter<'_> {
             self.support.need(Helper::Approx);
             let (exact, float) = if integer(&l) { (l, r) } else { (r, l) };
             let mut operands = [exact, float];
-            let prelude = self.sequence(&mut operands);
+            let prelude = self.sequence(&mut operands)?;
             let [exact, float] = operands;
             let call = format!("faber_int_eq_float({}, {})", exact.text, float.text);
             let text = if op == HirBinOp::ApproxNotEq {
@@ -162,11 +197,11 @@ impl Emitter<'_> {
             _ => return Err(unsupported("float operation outside the subset")),
         };
         let mut operands = [l, r];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [l, r] = operands;
         let text = call(&l.text, &r.text);
-        // The binary32 floored `%` is the one helper whose name carries the
-        // width; every other float helper promotes the operand exactly.
+        // Remainder needs the width-specific helper to round its result at binary32.
+        // The mixed comparison helpers can instead promote a binary32 input exactly.
         let text = if f32_result {
             text.replace("faber_fmod_f64", "faber_fmod_f32")
         } else {
@@ -182,8 +217,18 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &text), value).with_effect(effect))
     }
 
-    /// `⌊x⌋`, `⌈x⌉` and `⌊x⌉`: method calls on a float the catalog resolves
-    /// by operation. The result is an `int`, saturating as the runner does.
+    /// Resolve a float receiver method through the intrinsic catalog and emit its call.
+    ///
+    /// `receiver_ty` and `method` use this emitter's type/symbol namespaces; the caller
+    /// supplies a float carrier at the matching width and normalized positional arguments.
+    /// Catalog lookup checks name and arity. Rounding returns `Value::Int`: runtime
+    /// helpers saturate to signed 64-bit range and map NaN to zero; nearest uses `rint`
+    /// (ties-to-even in the default rounding mode). Scalar math, power, approximation,
+    /// and float-valued methods keep their own result contracts below.
+    ///
+    /// # Errors
+    /// Rejects an unknown catalog entry, unsupported method kind, wrong argument arity
+    /// or carrier in a delegated path, and recursive argument-emission failures.
     pub(crate) fn float_method(
         &mut self,
         receiver: Operand,
@@ -230,10 +275,11 @@ impl Emitter<'_> {
         Ok(Operand::new(format!("{helper}({})", receiver.text), Value::Int).with_effect(effect))
     }
 
-    /// `x.sqrt()`, `x.exp()`, `x.ln()`, `x.log10()`, `x.sin()`, `x.cos()`,
-    /// `x.tan()` (and `x.abs()` if the catalog routes it here): the libm
-    /// function at the declared width, which the runner's `f32`/`f64` method
-    /// calls on this host.
+    /// Map a scalar math operation to libm at the receiver's declared width.
+    /// `is32` and `float_value` must agree with the receiver. Includes absolute value,
+    /// square/cube root, exponentials, logarithms, and trigonometry. No domain guard
+    /// is emitted: libm supplies IEEE special results. Preserves the receiver's effect
+    /// flag, without adding one merely for calling a math function.
     fn float_math(
         &mut self,
         function: MirMathFunction,
@@ -261,9 +307,11 @@ impl Emitter<'_> {
         Operand::new(call, float_value).with_effect(receiver.effect)
     }
 
-    /// `x.approx(y, tolerance)`: `|x − y| <= tolerance`, every operand
-    /// promoted to binary64, the runner's `approximate_fractus` three-arg
-    /// form.
+    /// Emit explicit absolute-tolerance comparison, with all three values cast to double.
+    /// Unlike `≈`, this uses the supplied tolerance, not a relative scale. Exactly two
+    /// arguments are required and both must have integer or float carriers; negative
+    /// tolerances and NaNs receive no separate guard. Sequences receiver, other value,
+    /// and tolerance in that order when their effect flags require temporaries.
     fn float_approx(
         &mut self,
         receiver: Operand,
@@ -286,7 +334,7 @@ impl Emitter<'_> {
         self.support.need(Helper::Float);
         let effect = receiver.effect || other.effect || tolerance.effect;
         let mut operands = [receiver, other, tolerance];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [receiver, other, tolerance] = operands;
         let call = format!(
             "(fabs((double){} - (double){}) <= (double){})",
@@ -295,7 +343,10 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &call), Value::Truth).with_effect(effect))
     }
 
-    /// `x.potentia(n)`: IEEE 754 `pow`, no domain guard (`f64::powf`).
+    /// Emit `potentia` with one float exponent and a width-specific `pow` wrapper.
+    /// `suffix` must be `f32` or `f64` and match `float_value` and the receiver; analysis
+    /// must already have reconciled exponent width. Non-float exponents or wrong arity
+    /// reject. No domain guard is emitted; base precedes exponent in the sequencing list.
     fn float_power(
         &mut self,
         receiver: Operand,
@@ -313,14 +364,17 @@ impl Emitter<'_> {
         self.support.need(Helper::Float);
         let effect = receiver.effect || exponent.effect;
         let mut operands = [receiver, exponent];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [base, exponent] = operands;
         let call = format!("faber_pow_{suffix}({}, {})", base.text, exponent.text);
         Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect))
     }
 
-    /// A float method that yields a float: `absolutum`, `signum`, and the
-    /// two-operand `minimus` / `maximus` (IEEE, NaN propagates).
+    /// Emit float-valued absolute value, sign, minimum, or maximum via runtime helpers.
+    /// The catalog caller establishes arity; `suffix` and `float_value` must match the
+    /// receiver width. Min/max require a float argument and sequence it after the receiver.
+    /// Runtime helpers propagate NaN, distinguish signed zero for min/max, and map signed
+    /// zero to signed one for signum. Unknown kinds and non-float min/max arguments reject.
     fn float_value_method(
         &mut self,
         kind: IntrinsicMirKind,
@@ -352,7 +406,7 @@ impl Emitter<'_> {
                 if !matches!(operands[1].value, Value::Float | Value::Float32) {
                     return Err(unsupported("float method argument that is not a float"));
                 }
-                let prelude = self.sequence(&mut operands);
+                let prelude = self.sequence(&mut operands)?;
                 let [left, right] = operands;
                 let effect = effect || right.effect;
                 let call = format!("{helper}_{suffix}({}, {})", left.text, right.text);

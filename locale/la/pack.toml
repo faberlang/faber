@@ -95,6 +95,7 @@ lege = "lege"
 lineam = "lineam"
 omnia = "omnia"
 machina = "machina"
+idonea = "idonea"
 praefixum = "praefixum"
 insere = "insere"
 scriptum = "scriptum"
@@ -213,7 +214,7 @@ instans = "instans"
 objectum = "objectum"
 quidlibet = "quidlibet"
 lista = "lista"
-# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo‥hi>, textus<magnitudo N>, ascii<magnitudo N>.
+# Shipped bounded forms: lista<T, magnitudo N>, lista<T, magnitudo lo ‥ hi>, textus<magnitudo N>, ascii<magnitudo N>.
 tabula = "tabula"
 # tabulae (ledger, an insertion-ordered map) is one letter from tabula (map) on purpose:
 # "two shades of the same thing" (Roman account books were tabulae). Not a typo;
@@ -873,6 +874,14 @@ help = "use `target = {functio}` in v1"
 message = "a declaration carries more than one `@ nucleum` annotation"
 help = "keep a single nucleum annotation"
 
+[diagnostics.PARSE018.issues.nucleum_double_head]
+message = "declarationes utrumque caput habet: adnotationem `@ {nucleum}` et caput declarationis `{nucleum}`"
+help = "unum caput serva: adnotationem `@ {nucleum}` aut caput declarationis `{nucleum}`"
+
+[diagnostics.PARSE018.issues.conversio_kernel_head]
+message = "`@ {conversio}` conversionem hospitalis nominat; caput `{nucleum}` nucleum machinalis nominat"
+help = "remove `@ {conversio}` aut caput `{nucleum}`; conversio functio hospitalis est"
+
 [diagnostics.PARSE018.issues.duplicate_nucleum_tier]
 message = "adnotatio `@ {nucleum}` plus quam unum gradum nominat"
 help = "scribe `{laxus}` aut `{intutus}`, aut neutrum pro gradu communi"
@@ -910,8 +919,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "blocus '{fac}' unum modificatorem capit, non '{omnia}' et '{machina}' simul"
-help = "'{machina}' omnes errores semel in exitu blocui iam tradit; '{omnia}' omitte"
+message = "blocus '{fac}' unum modificatorem ad summum capit"
+help = "unum modificatorem retine; facultates et errores per blocos inclusos compone"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "comma iam non separat subiecta '{discerne}'"
@@ -1139,7 +1148,7 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "ambitus utrumque finem requirit"
-help = "scribe utrumque finem, ut 0‥8 aut 0…7, cum ∞ aut -∞ pro nullo fine in latere"
+help = "scribe utrumque finem spatiis: 0 ‥ 8 aut 0 … 7; ∞ aut -∞ terminum omittit"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a genus instead"
@@ -1511,7 +1520,7 @@ help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.SEM008.issues.lista_arity]
 message = "{lista} requires one type parameter"
-help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo‥hi>"
+help = "use {lista}<T>, {lista}<T, {magnitudo} N> or {lista}<T, {magnitudo} lo ‥ hi>"
 
 [diagnostics.SEM008.issues.tabula_arity]
 message = "tabula requires two type parameters"
@@ -1539,19 +1548,19 @@ help = "utere signo latitudinis nudo, ut u8 aut i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "ambitus verbum modi condendi requirit; signum latitudinis nudum ambitum non accipit"
-help = "scribe verbum modi primum, ut saturatus<u32, 0‥8>, exactus<i32, -2‥3> aut modulus<u32, 0‥8>"
+help = "scribe verbum modi primum, ut saturatus<u32, 0 ‥ 8>, exactus<i32, -2 ‥ 3> aut modulus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "finis ambitus numerus integer litteralis aut ∞ esse debet"
-help = "scribe utrumque finem ut numerum integrum litteralem, ut 0‥8; finis nominatus aut magnitudinis nondum paratur"
+help = "scribe utrumque finem ut numerum integrum litteralem, ut 0 ‥ 8; finis nominatus aut magnitudinis nondum paratur"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "modus condendi cum ambitu latitudinem et deinde unum ambitum accipit"
-help = "scribe modus<W, lo‥hi>, ut saturatus<u32, 0‥8>"
+help = "scribe modus<W, lo ‥ hi>, ut saturatus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "ambitus nullum valorem tenet"
-help = "finis infimus infra summum in lo‥hi esse debet, aut non supra eum in lo…hi"
+help = "finis infimus infra summum in lo ‥ hi esse debet, aut non supra eum in lo … hi"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "finis ambitus extra latitudinem iacet"
@@ -1571,15 +1580,15 @@ help = "in nucleo latitudine nuda utere et ambitum in hospite applica"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "nucleum listam sine summo magnitudinis adhibere non potest ({site}); omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1…8>"
+help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "finis ambitus longitudinis listae numerus integer non negativus litteralis aut ∞ esse debet"
-help = "scribe utrumque finem ut numerum integrum litteralem, ut {lista}<int, {magnitudo} 1‥8>; finis nominatus aut magnitudinis nondum paratur"
+help = "scribe utrumque finem ut numerum integrum litteralem, ut {lista}<int, {magnitudo} 1 ‥ 8>; finis nominatus aut magnitudinis nondum paratur"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "ambitus longitudinis listae nullam longitudinem tenet"
-help = "finis infimus infra summum in lo‥hi esse debet, aut non supra eum in lo…hi"
+help = "finis infimus infra summum in lo ‥ hi esse debet, aut non supra eum in lo … hi"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "finis ambitus longitudinis listae negativus esse non potest"
@@ -1587,11 +1596,11 @@ help = "longitudo numerus est: ambitum a 0 aut supra incipe"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "ambitus longitudinis listae verbum modi condendi non accipit"
-help = "scribe ambitum in lista, ut {lista}<int, {magnitudo} 1…8>; semper trahit, et saturatus, exactus et modulus latitudinem numeri accipiunt"
+help = "scribe ambitum in lista, ut {lista}<int, {magnitudo} 1 … 8>; semper trahit, et saturatus, exactus et modulus latitudinem numeri accipiunt"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "numerus listae post `{magnitudo}` scribitur"
-help = "scribe `{lista}<int, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<int, {magnitudo} 1…8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
+help = "scribe `{lista}<int, {magnitudo} 4>` pro quattuor elementis ad summum, aut `{lista}<int, {magnitudo} 1 … 8>` pro ambitu; ambitus nudus valorem terminat, non numerum"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "capacitas post `{magnitudo}` scribitur"
@@ -1845,6 +1854,18 @@ help = "parametrum omitte et coordinatam iterationis per `{apud}` in ansa `{filu
 message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
 help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
 
+[diagnostics.SEM008.issues.nucleum_trapping_store]
+message = "conditio latitudinis {width} in nucleo deficere potest"
+help = "proba conditonem intra ambitum esse, aut cella volvente (`modulus`) aut saturata (`saturatus`) utere"
+
+[diagnostics.SEM008.issues.nucleum_wide_intermediate]
+message = "amplitudo intermedia nuclei {extent} ambitum intermedium integrum superat"
+help = "intermedia integra intra 64 bits serva et intermedia decimalia intra portatorem 128-bit eorum"
+
+[diagnostics.SEM008.issues.nucleum_extent_unproven]
+message = "amplitudo integra nuclei {extent} in ambitum portabilem cadere non probatur"
+help = "coërce amplitudinem ad valores intra ambitum integrum portabilem"
+
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "regio '{fac} {machina}' aliam '{fac} {machina}' continere non potest"
 help = "unam regionem machinae serva et nuclea ex ea directe voca"
@@ -1862,8 +1883,12 @@ message = "regio '{fac} {machina}' tensorem nondum assignare potest ({construct}
 help = "tensorem ante regionem assigna et intus utere"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' in regione '{fac} {machina}' valorem in machina computatum legit; imperium ansae in machina nondum efficitur"
-help = "condiciones, limites et argumenta scalaria ad valores ante regionem notos restringe, et eventus machinae post eam lege"
+message = "'{construct}' in regione '{fac} {machina}' valorem machina computatum legit; synchronizatio hospitis intra regionem nondum efficitur"
+help = "valores ante regionem notos utere et eventus machinae post eam lege"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "imperium ansae ex valore machina computato in regione '{fac} {machina}' nondum efficitur pro hoc scopo"
+help = "condicione ansae ante regionem nota utere aut scopum imperium ansae in machina sustinentem elige"
 
 [diagnostics.SEM008.issues.nucleum_saturating_float_not_built]
 message = "nucleum fractum saturatum nondum adhibere potest ({site}); nucleorum structio fractorum saturatorum nondum efficitur"
@@ -2497,10 +2522,6 @@ help = "make the expression type match the expected type"
 message = "intervallum clamp operand type mismatch"
 help = "make the expression type match the expected type"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra requires an intervallum range"
-help = "make the expression type match the expected type"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
 help = "make the expression type match the expected type"
@@ -2887,7 +2908,7 @@ help = "use a numeric range step"
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "gradus intervalli positivus esse debet"
-help = "gradum positivum scribe; fines intervalli directionem monstrant (10‥0 per 2 descendit)"
+help = "gradum positivum scribe; fines intervalli directionem monstrant (10 ‥ 0 per 2 descendit)"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "intervallum bound type must be numerus or instans"
@@ -3185,10 +3206,6 @@ help = "use '⊥' for a failable call: the optional default only covers an absen
 message = "trap member type mismatch"
 help = "check the member type flowing into the {capta} trap"
 
-[diagnostics.SEM010.issues.trap_union_collapsed]
-message = "{capta} trap union collapsed to '{type}': success and error are the same type, so the trap cannot distinguish them"
-help = "make the success type and the error channel distinguishable, or handle the error with {fac}/cape instead"
-
 [diagnostics.SEM011.issues.generic_type_arg_domain]
 message = "type argument {rejected} is not allowed for {param}; expected one of {accepted}"
 help = "choose one of the allowed type arguments for this generic parameter"
@@ -3386,8 +3403,8 @@ message = "{lista}<b8> index requirit numerus vel intervallum"
 help = "indica {lista}<b8> per numerus vel intervallum integrum"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "a window [lo‥hi] needs a list"
-help = "take a window [lo‥hi] only of a {lista}, {textus} or {lista}<b8> value"
+message = "a window [lo ‥ hi] needs a list"
+help = "take a window [lo ‥ hi] only of a {lista}, {textus} or {lista}<b8> value"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "array index must be numerus"
@@ -3512,6 +3529,10 @@ help = "call a function or closure"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "callee is not callable"
 help = "call a function, closure, or callable value"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "moduli spatium nominum vocari non potest"
+help = "membra per nominationem moduli adhibe (`m.f(...)`), vel membrum directe importa (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
@@ -4105,6 +4126,18 @@ help = "declare scalar fields only: `{textus} name`, `{numerus} n`, `{fractus} f
 message = "unknown annotation contract `{name}`"
 help = "import or declare the contract {genus} with `@ annotatio` before applying it"
 
+[diagnostics.SEM018.issues.contract_annotation_invalid]
+message = "annotatio contractus compilatoris invalida: {reason}"
+help = 'scribe `@ contract { target = "evm" }` ante unum genus'
+
+[diagnostics.SEM018.issues.evm_contract_unsupported]
+message = "forma contractus EVM experimentalis non sustinetur: {reason}"
+help = "utere uno genere sine campis cum methodis scalaribus et ingressibus publicis explicitis"
+
+[diagnostics.PKG001.issues.contract_target_mismatch]
+message = "contractus destinationem `{required}` requirit; destinatio electa est `{target}`"
+help = "elige destinationem executionis requisitam; formatio fontis et serializatio HIR annotationem servant"
+
 [diagnostics.SEM018.issues.annotatio_not_a_contract]
 message = "`{name}` is not an annotation contract"
 help = "import or declare the contract {genus} with `@ annotatio` before applying it"
@@ -4551,7 +4584,7 @@ help = "operandum ad minorem integrum typum coarcta ut regula intervalli exitum 
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" listam sine summo magnitudinis respuit: AD retrorsum omnes sedes usque ad maximum evolvit"
-help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1…8>, vel listam extra viam move"
+help = "da listae magnitudinem finitam constantem, ut {lista}<int, {magnitudo} 1 … 8>, vel listam extra viam move"
 
 [diagnostics.SEM059.issues.air_unbounded_integer]
 message = "@ radix lane \"{lane}\" integrum infinitum `inf` respuit: AIR integrum in acervo repraesentare non potest"
@@ -5103,11 +5136,11 @@ help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {e
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"
+help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"
@@ -5124,6 +5157,15 @@ help = "omnia foramina numera (`§0`, `§1`, …), ut quodque argumentum quod vi
 [diagnostics.WARN035.issues.mixed_plain_numbered_template_holes]
 message = "hoc exemplar miscet foramina simplicia et numerata; simplicia legunt {reads}"
 help = "omnia foramina numera (`§0`, `§1`, …), ut quodque argumentum quod vis legat"
+
+
+[diagnostics.WARN036]
+message = "nihil intra hunc {capta} terminum falli potest: canalis erroris vacuus est"
+help = "terminum omitte, aut aliquid fallibile intus voca"
+
+[diagnostics.WARN036.issues.trap_error_channel_empty]
+message = "nihil intra hunc {capta} terminum falli potest: canalis erroris vacuus est"
+help = "terminum omitte, aut aliquid fallibile intus voca"
 
 [llm]
 system_prompt_snippet = "Emit canonical Latin Faber source using the registered Latin keywords, canonical type spellings, and invariant glyph syntax. Cum textus signum citationis (\" aut ') continet, eum «…» scribe: guillemetae nullis effugiis egent."
@@ -5578,6 +5620,58 @@ help = "scribe numerum integrum aut chordam post '='"
 [diagnostics.PKG001]
 message = "pactum non aedificatum"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "configuratio gregis invalida est: {detail}"
+help = "Identitates operariorum, genera machinarum, partes et fines rerum inspice."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host hospitem {arch}-{os} non sustinet"
 help = "llvm-host nativum tantum in aarch64 vel x86_64 macOS et Linux aedificat; aedifica in hospite sustento aut alium scopum elige"
@@ -5610,12 +5704,61 @@ help = "opt LLVM iuxta llvm-as aut in PATH instrue, deinde iterum aedifica"
 message = "clang {path} nectere non potuit: {detail}"
 help = "vide ut clang operetur et archivum runtime cum hoc compilatore congruat; detail est exitus ipsius clang"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote, no
+# compiler-internal vocabulary. `device_dependency_cycle` args: `writer`,
+# `reader`, optional `buffer`, optional `writer_at` / `reader_at`
+# (file:line of the two calls when they sit in the entry source file).
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "hi nuclei inter se dependent: `{writer}` scribit et `{reader}` legit{?buffer| eundem `|`}."
+help = "{?writer_at|Scriptura apud | est. }{?reader_at|Lectio apud | est. }Da valori tensorem proprium inter vocationes, aut vocationes ita ordina ut lectio ante scripturam quae sequitur fiat."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "nucleus `{buffer}` legit antequam ullus valor in eo conditur"
+help = "valorem trade, aut tensorem vocatione nuclei priore imple antequam legatur"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "nucleus `{kernel}` formam adhibet quam machina {device} mittere non potest"
+help = "parametra et corpus nuclei cum formis quas machina electa sustinet compara, aut aliam machinam elige"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "nucleus `{kernel}` operationes miscet quas machina {device} separata mittere non potest"
+help = "nucleum divide ut unaquaeque vocatio unam operationem complectatur, aut fasculum in machina quae coniunctionem sustinet exsecutare"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "machina {device} hoc programma recusat: {reason}"
+help = "causa nominat quid machina limitet; programma muta aut aliam machinam elige"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "machina {device} hoc programma exsequens defecit: {reason}"
+help = "causa nominat quid machina reddiderit; machinam et argumenta nuclei inspice, deinde iterum exsecutare"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "aedificatio pacti C compilatorem C (`cc`, `gcc` aut `clang`) in PATH poscit, et nullus inventus est"
+help = "GCC aut Clang institue, aut cura ut `cc`, `gcc` aut `clang` in PATH sit, deinde iterum aedifica"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "runtime C insitum parare non potuit: {detail}"
+help = "hic faber binarius caput runtime C insitum habet; defectum ut vitium packaging refertur"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "{step} cum '{compiler}' defecit: {detail}"
+help = "compilator C unitatem emissam reppulit; detail est exitus ipsius compilatoris"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "{step} cum '{compiler}' defecit: {detail}"
+help = "compilator C binarium nectere non potuit; detail est exitus ipsius nectentis"
+
 # Advice rows (info severity, never an error): "serialized by the backend".
 # `faber check --device D [--partitions N]` names each kernel D runs
 # serialized; `kernel`, `entry`, `device`, `partitions` and `reason` are args.
 # The text is English, pending a Latin translation.
 [diagnostics.INFO001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "functio `{function}` (definitio {function_id}): idoneitas machinae {status}; rationes [{reasons}]; dependentiae [{dependencies}]"
+help = "Idoneitas probationem servatam describit, modo compilationis non mutatam. Functio probata in machina currit tantum cum modus electus et ambitus activus id permittunt."
 
 [diagnostics.INFO001.issues.single_lane]
 message = "kernel `{kernel}` runs on one lane"
@@ -5640,3 +5783,15 @@ help = "Causam inspice et forma nuclei utere quam machina electa sustinet."
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
 help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere ubi fieri potest."
+
+[diagnostics.PKG001.issues.evm_unsupported]
+message = "Experimentum EVM recusat {shape} ({reason})"
+help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
+
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "initiatio constantium scopi C circulum dependentiae habet: {cycle}"
+help = "circulum solve, ut unumquodque constans post ea quae legit initietur"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "native resource leases are not implemented for this target"
+help = "execute resource scopes with the runner or generated Rust"

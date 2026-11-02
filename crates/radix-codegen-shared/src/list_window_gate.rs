@@ -1,29 +1,19 @@
-//! Fail-closed gate for the list window `xs[lo‥hi]` (ruling B10 of need
-//! 6a13d711).
+//! Target admission for interval indexing of list receivers.
 //!
-//! A range index on a list is a window: a new list holding the range, fully in
-//! bounds or a failure. It lowers to no HIR kind and no MIR op of its own (it is
-//! `Index(list, interval)` in HIR and `Collection(Index)` with an interval
-//! argument in MIR), so no exhaustive match forces an emitter to refuse it, and
-//! a backend would print a scalar element read or fail with an unnamed error.
-//! The Faber source emitter (which prints the window back), the MIR runner
-//! (which executes it), the clif backend and the Go, TypeScript, Swift and
-//! Python emitters (which copy the range behind a checked helper) implement the
-//! form, as does the Rust emitter (which is checked in [`is_list_window`]).
-//! A receiver is a list window in either shape, the unbounded `lista<T>`
-//! ([`Type::Array`]) and the bounded `lista<T, magnitudo N>` ([`Type::BoundedArray`]);
-//! every emitter listed here dispatches both, so admission is per target, not
-//! per receiver shape.
-//! This gate rejects any module that takes one before an emitter runs, naming
-//! the target, until a target's own emission lands and adds itself to
-//! [`target_admits_list_window`]. LLVM text, LLVM host, Wasm text and sexp remain
-//! intentionally fail-closed; their durable per-target follow-up references
-//! (`7797c432-list-window-llvm-text`, `7797c432-list-window-llvm-host`,
-//! `7797c432-list-window-wasm-text`, `7797c432-list-window-sexp`) are recorded
-//! beside the admission list. The
-//! octeti window, plain or under an endian conversion `buf[lo‥hi] ↦ W via Be`,
-//! indexes a byte receiver (`lista<b8>`, the word `octeti`), not a list, and is
-//! untouched.
+//! A list window remains `HirExpressionKind::Index` with an interval index, so
+//! an emitter's exhaustive match on HIR kinds cannot by itself distinguish it
+//! from scalar indexing. This gate reads HIR and its matching type arena, peeling
+//! aliases/access markers, and refuses windows outside the explicit target policy.
+//! Unbounded, bounded, and ranged arrays are considered. Rust has a receiver-based
+//! exemption, and some targets separately admit unbounded byte-list windows.
+//!
+//! The visitor stops at the first refused expression. Missing object/index types
+//! are skipped, not diagnosed; successful analysis is a caller precondition.
+//! Success is not proof of backend availability or runtime bounds behavior.
+//! Failures return a structured `CodegenError` without a span or emitted diagnostic;
+//! no files, processes, or input state are touched. `radix-module` driver applies
+//! this check before output generation; actual copying and bounds checks belong
+//! to the selected lowering/emission path.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -34,17 +24,10 @@ use radix_types::{BitsWidth, Type, TypeId, TypeTable};
 
 const ISSUE: &str = "list_window_unsupported_on_target";
 
-/// Targets that carry a list window faithfully. The Faber re-emitter keeps the
-/// authored index; the MIR runner executes it and does not reach codegen; the
-/// clif backend lowers it to a runtime slice; the Go, TypeScript, Swift and
-/// Python emitters copy the range, striding by an optional step, for both the
-/// unbounded and the bounded list receiver. LLVM, sexp and
-/// wasm still refuse it. These fail-closed residuals have durable per-target
-/// follow-up references under need: `7797c432-list-window-llvm-text`
-/// (`MirLlvm`), `7797c432-list-window-llvm-host` (`MirLlvmHost`),
-/// `7797c432-list-window-wasm-text` (`MirWasm`), and
-/// `7797c432-list-window-sexp` (`MirSexp`). Keep each target refused here until
-/// its own emission and target-specific proof are complete.
+/// Target identities exempt for all recognized list receiver shapes.
+///
+/// This policy is separate from compiled-in availability. Targets outside it
+/// still get the receiver-specific exemptions in `is_list_window`.
 fn target_admits_list_window(target: Target) -> bool {
     matches!(
         target,
@@ -58,9 +41,9 @@ fn target_admits_list_window(target: Target) -> bool {
     )
 }
 
-/// Targets whose emitters carry the byte window `bytes[lo‥hi]` of a
-/// `lista<b8>` (the window the retired `octeti` word had; need): a
-/// fresh byte list copied from the range, in bounds or a failure.
+/// Additional exemptions for an unbounded array of `b8` elements.
+///
+/// Bounded and ranged arrays are handled separately by `is_list_window`.
 fn target_admits_byte_window(target: Target) -> bool {
     matches!(
         target,
@@ -81,7 +64,10 @@ fn resolved(types: &TypeTable, ty: TypeId) -> &Type {
     types.get(ty)
 }
 
-/// Whether `expr` is `list[range]`.
+/// Whether interval indexing of this receiver must be refused for `target`.
+///
+/// Despite its name, this incorporates target exemptions as well as recognizing
+/// syntax: Rust list windows and admitted byte windows return false.
 fn is_list_window(types: &TypeTable, expr: &HirExpression, target: Target) -> bool {
     let HirExpressionKind::Index(object, index) = &expr.kind else {
         return false;
@@ -92,7 +78,8 @@ fn is_list_window(types: &TypeTable, expr: &HirExpression, target: Target) -> bo
     if !matches!(resolved(types, index_ty), Type::Intervallum(..)) {
         return false;
     }
-    // The Rust emitter copies the window of any list or bounded list.
+    // Rust's receiver-specific exemption covers all three array shapes; it
+    // must not be limited to the unbounded byte-list case below.
     if matches!(target, Target::HirRust)
         && matches!(
             resolved(types, object_ty),
@@ -113,10 +100,16 @@ fn is_list_window(types: &TypeTable, expr: &HirExpression, target: Target) -> bo
     }
 }
 
+/// Reject interval indexing of lists outside the target's admission policy.
+///
+/// `hir` and `types` must be from the same analyzed module. Admitted targets
+/// bypass traversal; otherwise the visitor checks typed index expressions in
+/// encounter order. Missing types and non-list indexing do not cause errors.
+///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] (`list_window_unsupported_on_target`) when the
-/// module takes a list window and `target` has no emission for it.
+/// Returns [`CodegenError`] with issue `list_window_unsupported_on_target` and
+/// the target's debug spelling for the first nonexempt list window.
 pub fn reject_list_window(
     hir: &HirModule,
     types: &TypeTable,
@@ -152,7 +145,7 @@ pub fn reject_list_window(
     }
     Err(CodegenError {
         message: format!(
-            "the list window `xs[lo‥hi]` is not supported on the {target:?} target: \
+            "the list window `xs[lo ‥ hi]` is not supported on the {target:?} target: \
              only the Faber source emitter and the MIR runner implement it"
         ),
         args: vec![

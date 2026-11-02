@@ -30,9 +30,9 @@
 use super::control::CollectionIteraKind;
 use super::{
     BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirExpressionLoweringVisitor, HirIteraMode, HirStatement, HirStatementKind, HirVisitor, LocalBinding, MirBinOp,
-    MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
+    HirExpressionLoweringVisitor, HirId, HirIteraMode, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
+    MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
+    MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
     NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
 };
 
@@ -65,8 +65,13 @@ fn lane_word(types: &TypeTable) -> Option<TypeId> {
 /// The one lane region a device kernel body lowers in lane form.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LaneRegion {
-    /// Span of the `Itera` expression that is the region.
-    pub span: Span,
+    /// Identity of the `Itera`/reduction expression that is the region. The
+    /// region is keyed by node identity, never by span: sibling loops can
+    /// share a span (an inner loop at a lane body's tail is built from the
+    /// same stale `current_span` as its enclosing loop), and a span key let
+    /// such an inner loop be mistaken for the lane region and re-lowered as
+    /// a second lane form over the outer lane id.
+    pub id: HirId,
     /// The compiler-internal lane id parameter.
     pub lane: MirLocalId,
     /// Half-open local-id range of the program-visible coordinate binders.
@@ -182,6 +187,8 @@ impl FunctionBuilder<'_> {
         }
         // Everything after the loop would read results of the whole grid. A
         // reduction region is exempt: its node is a launch split point.
+        // Statements are matched to the region by node identity: spans can
+        // collide between sibling expressions (see `LaneRegion::id`).
         let returned_alias = body.statements.iter().find_map(|statement| {
             let HirStatementKind::Local(local) = &statement.kind else {
                 return None;
@@ -189,13 +196,13 @@ impl FunctionBuilder<'_> {
             local
                 .init
                 .as_ref()
-                .filter(|init| init.span == first.span)
+                .filter(|init| init.id == first.id)
                 .map(|_| local.def_id)
         });
         let after_loop = body
             .statements
             .iter()
-            .skip_while(|statement| lane_loop(statement).is_none_or(|expr| expr.span != first.span))
+            .skip_while(|statement| lane_loop(statement).is_none_or(|expr| expr.id != first.id))
             .skip(1)
             .find(|statement| {
                 let returns_alias = returned_alias.is_some_and(|alias| {
@@ -207,7 +214,7 @@ impl FunctionBuilder<'_> {
                 });
                 !returns_alias && !matches!(statement.kind, HirStatementKind::Tacet | HirStatementKind::Redde(None))
             });
-        let trailing = body.expr.as_deref().filter(|expr| expr.span != first.span);
+        let trailing = body.expr.as_deref().filter(|expr| expr.id != first.id);
         let post_region = if is_reduce_region(first) {
             None
         } else {
@@ -240,13 +247,12 @@ impl FunctionBuilder<'_> {
         };
         let lane = self.next_local_id();
         self.add_lane_param(*def_id, *name, lane_ty, first.span);
-        self.lane_region = Some(LaneRegion { span: first.span, lane, coordinate_locals: None, source_local: None });
+        self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
     }
 
     /// Whether `expr` is the pre-scanned lane region of this body.
     pub(super) fn is_lane_region(&self, expr: &HirExpression) -> bool {
-        self.lane_region
-            .is_some_and(|region| region.span == expr.span)
+        self.lane_region.is_some_and(|region| region.id == expr.id)
     }
 
     /// Lower a grid reduction region stored through the implicit narrowing the
@@ -280,7 +286,7 @@ impl FunctionBuilder<'_> {
             _ => identity.as_deref(),
         };
         Some(self.lower_filum_reduce_expr(
-            super::control::FilumReduceLowering {
+            &super::control::FilumReduceLowering {
                 op: *op,
                 form: MirFilumForm::Grid,
                 source: tensor,
@@ -310,7 +316,7 @@ impl FunctionBuilder<'_> {
             return None;
         };
         self.lower_filum_reduce_expr(
-            super::control::FilumReduceLowering {
+            &super::control::FilumReduceLowering {
                 op: *op,
                 form: MirFilumForm::Grid,
                 source,
@@ -493,6 +499,7 @@ impl FunctionBuilder<'_> {
             perge_target: Some(done_id),
             rumpe_target: done_id,
             rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(body);
         self.breakables.pop();

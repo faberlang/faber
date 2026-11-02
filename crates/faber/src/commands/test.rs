@@ -1,4 +1,30 @@
-//! `faber test` — interpret proba cases on the MIR runner (not a Cargo harness).
+//! Product orchestration for `faber test`: discovery, selection, MIR execution, and reporting.
+//!
+//! Available only with the binary's `runner` feature. The CLI supplies parsed options and a
+//! package path or source file. The package layer resolves manifests, locales, device policy,
+//! and analyzed HIR with its matching arenas and analysis side tables. Proba owns case inventory,
+//! modifiers, and interpreter execution; this module chooses cases, passes validated MIR to
+//! proba, records elapsed case-batch milliseconds, and renders text/JSON plus optional diagnostic
+//! statistics. It never emits a Rust test crate or invokes Cargo as the test engine.
+//!
+//! Package analysis precedes selection. Focus is package-wide, while MIR linking is per selected
+//! source unit's local import closure. Linked case identities must use the linker's function map;
+//! single-file MIR retains source identities. List mode still analyzes input but never lowers or
+//! executes cases. Case runs are serial; a CPU device session may dispatch kernels to workers.
+//! Reference execution and CPU runs without that session use host-form kernels; `auto` refuses
+//! kernels, and explicit Metal/CUDA selections are refused before any case executes.
+//!
+//! Input/configuration or package-analysis failure aborts the command with diagnostics. A unit
+//! setup/link failure instead marks selected cases blocked (preserving source skips), allowing
+//! unrelated units to run unless fail-fast is active. No selected cases is an error unless
+//! explicitly allowed. Execution supplies captured output and may perform effects through the
+//! runner/device host; this is not a sandbox and those effects are not rolled back. Reporting
+//! writes stdout/stderr and optional statistics files. The command sets proba's process-global
+//! environment selector when requested and terminates the process.
+//!
+//! `cli::TestArgs` and `commands/mod.rs` own argument parsing and dispatch. Continue in
+//! `package::test_route` for source filtering/analysis, `radix::program::mir` for package
+//! linking/validation, `proba` for per-attempt execution, and `test_stats` for statistics sinks.
 
 use super::run_stats;
 use super::test_stats::{self, TestStatsArtifact};
@@ -19,18 +45,33 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
 
+/// Normalized selection and execution policy shared by file and package routes.
+///
+/// Empty positive filter groups admit all cases; nonempty groups combine with AND, with OR inside
+/// each group. Focus selection is applied separately before these predicates. The CLI supplies
+/// validated timeouts and device settings; a plain `Default` is mainly useful to focused tests.
 #[derive(Debug, Clone, Default)]
 struct TestRunOptions {
+    /// Positional and repeated positive queries combined with OR; empty imposes no query limit.
     filters: Vec<String>,
+    /// Negative queries; any match excludes a case after the positive filters.
     skips: Vec<String>,
+    /// Exact suite paths combined with OR; empty permits every suite.
     suites: Vec<String>,
+    /// Exact source tags combined with OR; empty requires no tag.
     tags: Vec<String>,
+    /// Optional exact source title restriction, independent of suite and query matching.
     name: Option<String>,
+    /// Require whole title/display-path matches for unscoped queries instead of substrings.
     exact: bool,
+    /// Inventory and report selection without MIR lowering or execution.
     list: bool,
+    /// Stop execution after a failed or blocked case; unit failures produce a whole blocked report.
     fail_fast: bool,
     /// CLI `--test-timeout` wall-clock default (seconds) for cases without a
-    /// per-test `timeout` / `temporis` modifier.
+    /// per-test `timeout` / `temporis` modifier. `None` supplies no wall deadline, but proba's
+    /// step guard still applies. The deadline is per repetition, not per whole command, and
+    /// cooperative runner checks cannot interrupt blocking native/device calls.
     default_timeout_secs: Option<u64>,
     /// Arm the interpreter diagnostic meter for each executed case.
     collect_stats: bool,
@@ -39,22 +80,48 @@ struct TestRunOptions {
     /// refuses. A package's kernels under the CPU device session
     /// (`cpu_session`) are dispatched instead.
     kernel_policy: RunnerKernelPolicy,
-    /// Run a package's kernels on the CPU device session (`--device cpu`,
-    /// gpu-reset rule 16.9) instead of in host form on the runner.
+    /// Dispatch a package's kernels through the CPU device session instead of using host form.
+    /// Enabled only for a package route with `--device cpu` and compiled device-runtime support.
     cpu_session: bool,
-    /// The CPU device worker count: `--threads` > manifest `[device]
-    /// threads`; `None` is the device default (half the cores).
+    /// CPU device worker count: CLI `--threads` overrides manifest `[device] threads`.
+    /// `None` delegates to the runtime default; only the CPU session consumes this value.
     cpu_workers: Option<std::num::NonZeroU32>,
+    /// Expanded diagnostics by default, or the compact renderer requested by the CLI.
     diagnostic_mode: radix::services::DiagnosticMode,
+    /// Optional diagnostic-language pack; `None` uses the renderer's default, not source locale.
     diagnostics_locale_pack: Option<radix::module::locale::LocalePack>,
 }
 
+/// Wall observations kept outside proba's execution report for both reporting formats and stats.
 #[derive(Debug, Default)]
 struct RunMetadata {
+    /// Case-batch milliseconds keyed by `result_key`; missing entries render as zero. Listing and
+    /// synthesized unit-block reports have no entries. Equal display keys overwrite earlier times.
     durations_ms: HashMap<String, u128>,
 }
 
-/// Discover, select, and run proba cases exclusively on the MIR runner.
+/// Resolve CLI policy, discover/select cases, execute or list them, then terminate the process.
+///
+/// The command passes clap-validated arguments, notably a positive default timeout when present.
+/// A named source under a package normally takes package analysis unless `--no-package` selects
+/// the bare file route. `--ignored`, statistics with `--list`, unsupported devices, and
+/// manifestless directories are refused before execution. `--include-ignored` is passed to proba
+/// only after this module's case filters; it does not restore cases removed by those predicates
+/// or force source-skipped bodies to execute. A nonempty all-skipped report is successful; a
+/// success exit therefore does not prove that any case body ran.
+///
+/// Reports precede optional statistics. Failed/blocked results exit nonzero; an empty selection
+/// exits zero only with `--allow-no-tests`, regardless of the report's own success predicate.
+/// Discovery, source, and configuration diagnostics select their shared exit-status classes;
+/// statistics serialization/write failures replace the intended test status with an emission
+/// failure status. This entry point never returns normally and may mutate proba's global named
+/// environment selection.
+///
+/// # Panics
+///
+/// Standard reporting macros may panic on a failed output stream write. The package analysis
+/// adapter can resume a worker panic, and device-dispatcher opening is outside proba's runner
+/// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
     crate::commands::validate_deny_codes(&args.deny);
     if let Some(name) = args.only_in.as_deref() {
@@ -62,7 +129,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
     }
     // Package discovery requires absolute inputs; absolutizing here (same seam
     // as the package build/check/run routes) keeps `.`, relative, and absolute
-    // paths resolving to one package root (rdx-s05-1).
+    // paths resolving to one package root.
     let input_path = faber_cli::package::absolutize_path(&args.path);
     if let Some(message) = locale_without_package_error(
         args.locale.as_deref(),
@@ -94,8 +161,8 @@ pub(super) fn cmd_test(args: &TestArgs) {
     }
 
     // `--device` > manifest `[device] device` > `auto`, the same precedence as
-    // `faber run`. `faber test` serves `reference` and `cpu` (kernels in host form) and `auto`
-    // (kernels refused); a device selection fails closed before any case runs.
+    // `faber run`. Reject unsupported explicit GPU selections before inventory or execution;
+    // CPU session routing is decided only after the input's package shape is known.
     let selection = match package::resolve_device_selection(args.device, &input_path) {
         Ok(selection) => selection,
         Err(diag) => {
@@ -107,8 +174,8 @@ pub(super) fn cmd_test(args: &TestArgs) {
         eprintln!("{message}");
         exit_status::exit_usage();
     }
-    // Rule 16.9: `--threads` > manifest `[device] threads` > half the cores;
-    // the flag is valid only with the CPU device.
+    // Resolve worker counts before constructing a session so an inapplicable `--threads` is
+    // rejected rather than silently ignored on a non-CPU route.
     let cpu_workers = match package::resolve_cpu_threads(args.threads, selection, &input_path) {
         Ok(workers) => workers,
         Err(diag) => {
@@ -178,14 +245,10 @@ pub(super) fn cmd_test(args: &TestArgs) {
         deny_codes: args.deny.clone(),
     };
 
-    // ONE-EFFECTIVE-TARGET SEAM (TARGETLANE001 executed-lane routing):
-    // BUG-F585D081 keeps the manifest authoritative. The analysis target resolves
-    // to the manifest target (including its implicit `fhir` default), or
-    // the executed-lane default `fmir` only without a manifest. Air-lane
-    // packages declaring a MIR target pass analysis instead of tripping
-    // `lane_requires_mir_backed_target` under the old HIR-direct placeholder.
-    // The runner never emits product targets; the target only selects the
-    // analysis lane-policy posture.
+    // Execution does not emit the manifest's target, but analysis still needs its target policy.
+    // Preserve the manifest selection (including its implicit FHIR default); only an input with no
+    // manifest receives the executed-route FMIR default. A placeholder HIR target would wrongly
+    // reject a package whose lane requires a MIR-backed target before it reaches the interpreter.
     let analysis_target =
         match package::executed_lane_analysis_target(&Config::default(), &input_path) {
             Ok(target) => target,
@@ -207,10 +270,10 @@ pub(super) fn cmd_test(args: &TestArgs) {
         }
     };
     options.diagnostics_locale_pack = diagnostics_locale_pack;
-    // Rule 16.3: `reference` (and `cpu` outside the CPU session) lower `@
-    // kernel` functions as ordinary host functions; the runner policy in
-    // `options` then executes them. The CPU session keeps device-form
-    // kernels: its image is built from them.
+    // `reference` (and `cpu` outside the CPU session) lower `@ kernel`
+    // functions as ordinary host functions; the runner policy in `options`
+    // then executes them. The CPU session keeps device-form kernels: its
+    // image is built from them.
     let config =
         if !cpu_session && matches!(selection, DeviceSelection::Cpu | DeviceSelection::Reference) {
             config.with_host_kernels()
@@ -272,7 +335,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
 /// Whether `faber test` runs a package's kernels on the CPU device session:
 /// `--device cpu` over a package, in a build with the device runtime. A
 /// single file outside a package keeps the reference route, as `faber run`
-/// does.
+/// does. A build without the device runtime always returns false.
 fn cpu_session_route(selection: DeviceSelection, route: package::TestInputRoute) -> bool {
     cfg!(feature = "device-runtime")
         && selection == DeviceSelection::Cpu
@@ -280,8 +343,8 @@ fn cpu_session_route(selection: DeviceSelection, route: package::TestInputRoute)
 }
 
 /// The fail-closed message for a device selection `faber test` does not serve
-/// (`metal` / `cuda`), or `None` for `reference`, `cpu` and `auto`. Device dispatch of proba
-/// cases is a follow-on.
+/// (`metal` / `cuda`), or `None` for `reference`, `cpu` and `auto`. This checks route policy,
+/// not whether the host has a compatible device; CPU kernel dispatch is selected separately.
 fn gpu_selection_refusal(selection: DeviceSelection) -> Option<String> {
     match selection {
         DeviceSelection::Reference | DeviceSelection::Cpu | DeviceSelection::Auto => None,
@@ -292,6 +355,13 @@ fn gpu_selection_refusal(selection: DeviceSelection) -> Option<String> {
     }
 }
 
+/// Emit diagnostic statistics after the regular report, without requiring discovery to succeed
+/// a second time. Metadata lookup failure falls back to the input's stem and filename labels.
+///
+/// No request means no clock read, serialization, or output here. Requested sink failures print
+/// an error and terminate through the shared run-statistics exit policy. The whole-run clock
+/// includes report printing and this metadata lookup, but excludes artifact construction and
+/// sink writes. It is independent of the sum of case-batch durations.
 fn emit_test_stats_if_requested(
     args: &TestArgs,
     input: &Path,
@@ -331,13 +401,14 @@ fn emit_test_stats_if_requested(
     }
 }
 
+/// Elapsed monotonic wall milliseconds, saturated to the artifact's `u64` carrier.
 fn elapsed_wall_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Zero selected cases after discovery/filtering. `--include` that matched no
 /// `*.proba` sources is a distinct error so inline `.fab` tests cannot silently
-/// widen the run (E7).
+/// widen the run.
 fn empty_run_detail(unmatched_include: bool) -> &'static str {
     if unmatched_include {
         "--include matched no *.proba sources"
@@ -366,6 +437,11 @@ where
             .any(|path| radix::program::source_files::is_proba_source_path(path.as_ref()))
 }
 
+/// Read one UTF-8 source, create its compiler session, and delegate inventory/execution.
+///
+/// Read failures print an input error and exit; frontend/lowering errors use the configured
+/// diagnostic renderer and shared run-source exit classification. Successful reports return
+/// without printing so the command can apply empty-selection and output policies uniformly.
 fn run_single_file_with_options(
     config: &Config,
     path: &Path,
@@ -395,6 +471,19 @@ fn run_single_file_with_options(
     }
 }
 
+/// Analyze prepared source with coherent HIR/arenas, select cases, then list or lower and run.
+///
+/// Focus is explicit or triggered by any inventoried `solum` case, before other filters apply.
+/// Listing and an empty selection return without MIR lowering. Execution lowers the entire
+/// analyzed unit once and runs selected cases serially against its validated token; source case
+/// IDs remain usable because this route does not perform package identity remapping. Lowering
+/// is whole-unit, not just selected-body lowering: an unsupported unselected function can still
+/// prevent execution once at least one case is selected.
+///
+/// Frontend and MIR errors are returned, not printed. Case failures, skips, and blocks are report
+/// outcomes, not errors on this channel. Each proba call receives one case so fail-fast can stop
+/// between cases; recorded wall time includes that call's setup, repeats, and capture overhead.
+/// Output and meter snapshots describe only the last attempted repetition, unlike that duration.
 fn run_source_with_options(
     session: &Session,
     name: &str,
@@ -406,6 +495,8 @@ fn run_source_with_options(
     let analysis = radix::program::analyze_prepared_program_name(session, name, source)
         .map_err(radix::module::mir::RunSourceError::Frontend)?;
     let all_cases = inventory_cases(&analysis.hir, &analysis.interner);
+    // Focus must see the full inventory: filtering away a marked case must not reactivate
+    // unmarked cases. Proba later sees singleton batches and cannot recover this scope.
     let focused = focused || has_solum_cases(&all_cases);
     let available = if focused {
         focused_cases(&all_cases)
@@ -458,7 +549,9 @@ fn run_source_with_options(
 
 /// Absorb one executed case batch: stamp the unit path on every result, note
 /// per-case durations, and extend `report`. Returns the `fail_fast` stop
-/// signal: true when the batch holds a failure or block.
+/// signal: true when the batch holds a failure or block. Every result in the batch receives the
+/// same elapsed wall milliseconds; callers currently pass one selected case per batch. Existing
+/// durations with the same display key are replaced, and result order is preserved.
 fn record_case_results(
     report: &mut ProbaReport,
     metadata: &mut RunMetadata,
@@ -475,12 +568,14 @@ fn record_case_results(
     stop
 }
 
+/// Recognize the resolved focus modifier without consulting names or diagnostic locale.
 fn is_solum_case(case: &ProbaCase) -> bool {
     case.modifiers
         .iter()
         .any(|modifier| matches!(modifier, proba::ProbaModifierView::Solum))
 }
 
+/// Retain only source-focused cases in inventory order; a requested focus with no marks is empty.
 fn focused_cases(cases: &[ProbaCase]) -> Vec<ProbaCase> {
     cases
         .iter()
@@ -489,6 +584,16 @@ fn focused_cases(cases: &[ProbaCase]) -> Vec<ProbaCase> {
         .collect()
 }
 
+/// Analyze the package once, establish package-wide focus, then list or run its test units.
+///
+/// Source filters restrict loaded proba files; ordinary product sources remain available for
+/// imports. An unmatched positive include returns an empty report with the tuple's boolean set,
+/// preventing leftover inline tests from widening the run. Otherwise that boolean is false.
+///
+/// Package-analysis errors abort with rendered diagnostics/status. Per-unit setup/link errors
+/// print diagnostics and synthesize blocked results, preserving source skips, so unrelated units
+/// can continue. Fail-fast stops between cases on successful setup, or after a blocked-unit batch.
+/// The returned metadata includes only proba calls actually made, not synthesized blocked rows.
 fn run_package_with_options(
     config: &Config,
     input: &Path,
@@ -536,6 +641,8 @@ fn run_package_with_options(
             test_units.push((unit.path.clone(), cases));
         }
     }
+    // Package-wide focus is decided before per-unit selection or lowering. A source filter can
+    // remove a file before inventory, but a case query cannot narrow the scope of focus.
     let focused = focused || test_units.iter().any(|(_, cases)| has_solum_cases(cases));
     if options.list {
         let mut report = ProbaReport::default();
@@ -609,7 +716,9 @@ fn run_package_with_options(
 /// Why one test unit could not run: it could not be scoped out of the
 /// package analysis, or the MIR link/lowering of its closure failed.
 enum UnitFailure {
+    /// The requested unit was missing from the graph or its scoped local import closure.
     Setup(Vec<radix::module::diagnostics::Diagnostic>),
+    /// Linking, lowering, or validation of the scoped test package returned diagnostics.
     Link(Vec<radix::module::diagnostics::Diagnostic>),
 }
 
@@ -617,7 +726,21 @@ enum UnitFailure {
 ///
 /// The package is analyzed once for the whole run, so local imports still
 /// resolve. The MIR linker only receives a copy of this unit's local import
-/// closure, so an unrelated unit's unsupported lowering cannot fail this run.
+/// closure, so an unrelated unit's unsupported lowering cannot fail this run. Frontend errors
+/// anywhere in the package have already been checked by the caller; this is lowering isolation,
+/// not permission to ignore invalid source in another unit.
+///
+/// `unit_path` must identify an analyzed node; absence is a setup error. Selected source
+/// definitions and their unit path seed the test scope. Proba receives the linker's remapped
+/// function-ID table, never a guessed conversion of the original HIR IDs. No selected cases
+/// returns an empty report without linking. Execution appends per-case wall time to `metadata`.
+///
+/// CPU sessions retain device-form kernels and open a case dispatcher only when kernels are
+/// declared; otherwise the runner policy suffices. The dispatcher opener runs once per attempted
+/// body, including repetitions, not once per unit: proba resets execution state between attempts.
+/// Opening is included in case wall time but occurs before proba installs the runner deadline.
+/// Link/lower failures are returned for the caller to turn into blocked results; runtime outcomes
+/// remain in the returned report.
 fn run_package_test_unit_with_options(
     config: &Config,
     input: &Path,
@@ -664,6 +787,8 @@ fn run_package_test_unit_with_options(
         return Ok(ProbaReport::default());
     }
 
+    // A source definition ID is module-local. Keep the unit path with it through test scoping;
+    // the linker supplies the corresponding MIR identity after merging the import closure.
     let functions = cases
         .iter()
         .map(|case| (unit.path.clone(), case.def_id))
@@ -749,6 +874,11 @@ fn run_package_test_unit_with_options(
     .map_err(UnitFailure::Link)
 }
 
+/// Represent a unit setup/link failure for the same focused, filtered selection as execution.
+///
+/// Source-skipped cases remain skipped; all other selected cases become blocked with the unit
+/// path appended to the reason. No captured output, meter snapshot, or duration is fabricated,
+/// and no case is executed. This fallback does not interpret other execution-time modifiers.
 fn blocked_unit_report_with_options(
     unit_path: &Path,
     cases: &[ProbaCase],
@@ -795,6 +925,10 @@ fn blocked_unit_report_with_options(
     report
 }
 
+/// Apply exact name/suite/tag constraints, then positive query OR and negative query exclusion.
+///
+/// Nonempty groups must all match; empty groups impose no restriction. Focus, source skips,
+/// timeouts, and file-loading patterns are deliberately outside this predicate.
 fn case_matches_options(unit_path: &Path, case: &ProbaCase, options: &TestRunOptions) -> bool {
     if let Some(name) = options.name.as_deref()
         && case.name != name
@@ -828,6 +962,11 @@ fn case_matches_options(unit_path: &Path, case: &ProbaCase, options: &TestRunOpt
         .any(|skip| case_query_matches(skip, unit_path, case, options.exact))
 }
 
+/// Match a query against title or `suite/name`, optionally restricted by a file prefix.
+///
+/// A `file::case` query requires nonempty components and an exact case title or display path,
+/// regardless of `exact`. Unscoped queries use equality with `exact`, substring matching without
+/// it. File matching accepts a normalized full path or path-component suffix, not a glob.
 fn case_query_matches(query: &str, unit_path: &Path, case: &ProbaCase, exact: bool) -> bool {
     if let Some((file, case_query)) = query.split_once("::") {
         if file.is_empty() || case_query.is_empty() {
@@ -844,6 +983,7 @@ fn case_query_matches(query: &str, unit_path: &Path, case: &ProbaCase, exact: bo
     }
 }
 
+/// Source case label used by queries: bare title for a root case, otherwise `suite/name`.
 fn case_display_path(case: &ProbaCase) -> String {
     if case.suite_path.is_empty() {
         case.name.clone()
@@ -852,16 +992,25 @@ fn case_display_path(case: &ProbaCase) -> String {
     }
 }
 
+/// Match `/`-normalized full paths or a suffix beginning at a path-component boundary.
+///
+/// This is lexical matching with lossy UTF-8, not canonicalization: `..`, symlinks, and letter
+/// case are not resolved. An input basename can therefore match more than one package unit.
 fn path_query_matches(query: &str, path: &Path) -> bool {
     let query = query.replace('\\', "/");
     let path = path.to_string_lossy().replace('\\', "/");
     path == query || path.ends_with(&format!("/{query}"))
 }
 
+/// Display key shared by duration lookup, report paths, and statistics construction.
+///
+/// The unit path disambiguates equal titles in different sources; no escaping or uniqueness
+/// validation is performed on authored titles or path strings.
 fn result_key(result: &CaseResult) -> String {
     format!("{}::{}", result.unit_path.display(), result.display_path())
 }
 
+/// Failed and blocked outcomes trigger fail-fast; source/runtime skips do not.
 fn result_is_failure(result: &CaseResult) -> bool {
     matches!(
         result.outcome,
@@ -869,6 +1018,10 @@ fn result_is_failure(result: &CaseResult) -> bool {
     )
 }
 
+/// Build inventory-only results in selection order without running cases or reading a clock.
+///
+/// Internally these use skipped outcomes with a listing reason and no observations. Renderers
+/// use the separate list flag to print paths or `listed` status rather than execution results.
 fn list_report(unit_path: &Path, cases: &[ProbaCase]) -> ProbaReport {
     ProbaReport {
         results: cases
@@ -888,6 +1041,12 @@ fn list_report(unit_path: &Path, cases: &[ProbaCase]) -> ProbaReport {
     }
 }
 
+/// Render the selected report in its existing order, using zero for missing wall durations.
+///
+/// Text listings contain only paths. Execution reports replay failed-case output regardless of
+/// `nocapture`; successful-case output is replayed only when requested, after execution rather
+/// than streamed live. Block/skip rows print reasons but do not replay output. JSON delegates to
+/// its own renderer and does not replay captured output even with `nocapture`.
 fn print_report(
     report: &ProbaReport,
     nocapture: bool,
@@ -940,6 +1099,9 @@ fn unit_link_block_reason(diagnostics: &[radix::module::diagnostics::Diagnostic]
         .unwrap_or_else(|| "unit failed to link/lower for runner proba execution".to_owned())
 }
 
+/// First error message containing a recognized MIR-gap phrase, or `None` for generic failures.
+///
+/// This is a prose-based reporting heuristic, not a structured compiler diagnostic identity.
 fn blocking_gap_from_diagnostics(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
 ) -> Option<String> {
@@ -951,6 +1113,7 @@ fn blocking_gap_from_diagnostics(
         .map(str::to_owned)
 }
 
+/// Recognized lowering/validation phrases used to prefer a specific blocking explanation.
 fn is_named_mir_gap(message: &str) -> bool {
     message.contains("unsupported MIR lowering")
         || message.contains("faberscript unsupported:")
@@ -958,12 +1121,16 @@ fn is_named_mir_gap(message: &str) -> bool {
         || message.contains("invalid MIR:")
 }
 
-/// Stable MIR-gap identity for census grouping. Strips the unit-path suffix
-/// `blocked_unit_report_with_options` appends and known diagnostic prefixes.
+/// Normalize a blocking explanation for census grouping by stripping a trailing unit-path-like
+/// suffix and known diagnostic prefixes. This is a text heuristic, not a stable diagnostic code;
+/// unrecognized wording remains its own group.
 fn blocking_gap(reason: &str) -> String {
     classify_blocking_gap(strip_trailing_unit_path(reason))
 }
 
+/// Remove the final ` (...)` suffix, assuming it is the path added to a synthesized block.
+///
+/// This does not parse or verify a path, so a naturally parenthesized reason is trimmed too.
 fn strip_trailing_unit_path(reason: &str) -> &str {
     if let Some(start) = reason.rfind(" (")
         && reason.ends_with(')')
@@ -973,6 +1140,8 @@ fn strip_trailing_unit_path(reason: &str) -> &str {
     reason.trim()
 }
 
+/// Collapse recognized lowering/validation message prefixes and broad missing-fact cases.
+/// Unrecognized messages are retained after trimming; no diagnostic catalog lookup occurs.
 fn classify_blocking_gap(reason: &str) -> String {
     if let Some(rest) = reason.strip_prefix("unsupported MIR lowering: ") {
         return rest.trim().to_owned();
@@ -998,6 +1167,12 @@ fn classify_blocking_gap(reason: &str) -> String {
     reason.trim().to_owned()
 }
 
+/// Construct the ordinary JSON test report, distinct from the diagnostic statistics artifact.
+///
+/// Cases retain report order. List mode labels every row `listed` and clears gap/census details,
+/// but counts and `success` still use the underlying synthetic skipped outcomes. Missing case
+/// durations are zero; reasons remain null for passed cases. Empty-run exit policy is applied
+/// by the command, not by this report's `success` field.
 fn json_report_value(
     report: &ProbaReport,
     metadata: &RunMetadata,
@@ -1038,6 +1213,10 @@ fn json_report_value(
     })
 }
 
+/// Build blocked-case detail in report order and gap groups in lexical gap order.
+///
+/// Each group's case keys are sorted without deduplication. Listing returns empty census arrays
+/// because no lowering/execution gap was observed.
 fn json_census_value(report: &ProbaReport, list: bool) -> serde_json::Value {
     if list {
         return serde_json::json!({
@@ -1090,6 +1269,7 @@ fn json_census_value(report: &ProbaReport, list: bool) -> serde_json::Value {
     })
 }
 
+/// Pretty-print one ordinary JSON report to stdout; serialization failure exits as software error.
 fn print_json_report(report: &ProbaReport, metadata: &RunMetadata, list: bool) {
     match serde_json::to_string_pretty(&json_report_value(report, metadata, list)) {
         Ok(json) => println!("{json}"),
@@ -1100,6 +1280,9 @@ fn print_json_report(report: &ProbaReport, metadata: &RunMetadata, list: bool) {
     }
 }
 
+/// Replay captured stdout entries, then stderr entries; cross-stream interleaving is lost.
+/// Each entry gains a newline, including unfinished raw stdout fragments, so replay is not a
+/// byte-for-byte recording of the original streams.
 fn replay_output(result: &CaseResult) {
     for line in &result.stdout {
         println!("{line}");
@@ -1109,24 +1292,26 @@ fn replay_output(result: &CaseResult) {
     }
 }
 
-/// The stderr text for a package analysis failure: rendered diagnostics (when
-/// any) followed by the summary line. Returned, not printed, so library code
-/// never exits the process; the CLI entry prints it and exits 1.
-/// A package-route analysis failure: the rendered diagnostics and the exit
-/// status their class gives (a source error unless a diagnostic names another
-/// class).
+/// Rendered package-analysis failure returned to the command rather than exiting in helpers.
+///
+/// The exit status follows diagnostic classification, not a hard-coded source-error status.
 #[derive(Debug)]
 struct PackageAnalysisFailure {
+    /// Diagnostics (if any) followed by the package-analysis summary, ready for stderr.
     rendered: String,
+    /// Shared compile-failure status derived from the original diagnostic list.
     status: i32,
 }
 
 impl std::fmt::Display for PackageAnalysisFailure {
+    /// Write the stored diagnostic text without printing or choosing process policy.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.rendered)
     }
 }
 
+/// Pair rendered diagnostics and a summary with their shared compile-failure exit status.
+/// Empty diagnostics still yield a summary; this helper does not print or terminate the process.
 fn package_analysis_failure(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -1145,8 +1330,11 @@ fn package_analysis_failure(
     }
 }
 
-/// Package-route analysis diagnostics: errors use the same plain renderer as
-/// `faber check`; repeated warning codes collapse to one counted line (E4).
+/// Render package-analysis diagnostics using the configured message mode and optional pack.
+///
+/// Expanded mode preserves all diagnostics, with a rendering error converted to text. Compact
+/// mode collapses repeated warning codes into one counted line at the first occurrence, while
+/// retaining uncoded warnings and all other severities in input order. No output is written.
 fn render_package_analysis_diagnostics(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -1188,6 +1376,8 @@ fn render_package_analysis_diagnostics(
     lines.join("\n")
 }
 
+/// Print single-source frontend diagnostics with locale policy; MIR/stepper errors use their
+/// stored messages. Exit classification is deliberately left to the caller.
 fn print_run_error(
     error: &radix::module::mir::RunSourceError,
     diagnostic_mode: radix::services::DiagnosticMode,

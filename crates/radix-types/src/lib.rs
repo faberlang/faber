@@ -1,31 +1,58 @@
-//! Semantic type model for the Radix compiler (foundation crate).
+//! Shared semantic types, arena-local identities, and value-level compiler contracts.
 //!
-//! Owns [`Type`], [`TypeTable`], [`Primitive`], index/width helpers, the
-//! shared [`DefId`] definition-identity handle used by both the type system and
-//! HIR, and the provider-neutral `filtrum` relational plan model
-//! (census-types S3). Package `radix` re-exports these through
-//! `radix::semantic` for path stability.
+//! [`TypeTable`] stores [`Type`] and [`IndexExpr`] nodes; [`TypeId`] and [`IndexId`] must
+//! accompany the table that gives them meaning. [`DefId`] names definitions in an analyzed
+//! namespace, not HIR nodes or source positions. Symbols in type/schema metadata require
+//! the matching lexer interner. Serialization of these carriers alone is not a guarantee
+//! that independently produced tables or definitions can be combined without remapping.
 //!
-//! This crate must not depend on HIR nodes, semantic passes, parser, or codegen.
+//! The crate also owns capability answer vocabulary, exact literal arithmetic, formatting
+//! rules, and provider-neutral relational plan data. Semantic collection, resolution,
+//! typechecking, and capability derivation live in `radix-semantic`; HIR nodes live in
+//! `radix-hir`. MIR lowering and emitters consume analyzed types rather than defining their
+//! own type system. The crate depends on lexer/syntax data for focused lowering helpers,
+//! but not on HIR, the parser, semantic pass orchestration, or code generation.
+//!
+//! Data constructors are not an analysis-success certificate. Fallible helpers return their
+//! own errors or optional refusals; syntax lowering helpers may report through callbacks
+//! and return error types for recovery. Arena access assumes valid local handles and may
+//! panic on invalid ones. There is no file/process I/O here; per-table interning and memoized
+//! queries can allocate or mutate local state. Public re-exports below identify each owner.
 
+/// Exact large-integer literal parsing and the shared bignum re-export.
 pub mod big_literal;
 mod capability;
+/// Positional type layout for backward-companion signatures.
+pub mod companion_abi;
 mod def_id;
+mod device_mode;
 pub mod exact_rational;
 mod filtrum;
+/// Format-spec parsing, subject validation, and reference value rendering.
 pub mod format_spec;
 mod index;
+/// Timestamp precision marker lowering and widening queries.
 pub mod instans_precision;
+/// Numeric carrier range queries and interval reasoning.
 pub mod numeric_range;
+/// Numeric width vocabulary, lowering helpers, and carrier compatibility.
 pub mod numeric_width;
+/// Ordering capability classification for semantic types.
 pub mod ordering;
 mod schema;
 mod schema_subset;
+/// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;
+/// Shared execution-operation and lowering-result vocabulary.
 pub mod vocabulary;
+/// Arbitrary-precision integer owned by `handroll`; see [`big_literal`].
 pub use big_literal::Magnus;
+/// Backward-companion signature description; see [`companion_abi`].
+pub use companion_abi::BackwardCompanionAbi;
+pub use device_mode::DeviceMode;
 
+/// Target-neutral proof/rejection carriers, defined in `capability.rs`.
 pub use capability::{
     CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily, CapabilityKind,
     CapabilityReason, CapturePosture, CaptureRequirement, EffectPosture, ExportVisibility,
@@ -37,27 +64,31 @@ pub use capability::{
     SolvedIndexedIdentity, TypeCapabilityAnswer, TypeCapabilityKind, TypeCapabilityProof,
     TypeCapabilitySummary,
 };
+/// Definition handles and reserved allocation boundaries, defined in `def_id.rs`.
 pub use def_id::{
     CLOSURE_LIFT_DEF_ID_BASE, COMPANION_DEF_ID_FLAG, DefId, HIR_SYNTHETIC_DEF_ID_BASE,
     PACKAGE_MIR_SYNTHETIC_DEF_BASE, PROVIDER_DEF_ID_BASE,
 };
+/// Provider-neutral relational plan and predicate carriers, defined in `filtrum.rs`.
 pub use filtrum::{
     CapabilityRequirement, ColumnRef, ComparisonOp, FILTRUM_ENCODING_VERSION_V1, FiltrumPlan,
     OrderRow, Predicate, PredicateValue, SortDirection, SourceIdentity, Window, WindowError,
 };
+/// Execution/lowering vocabulary re-exported from [`vocabulary`].
 pub use vocabulary::{
     CapabilityGap, KernelLowering, KernelModule, Lowerability, MirAtomicOp, MirCollectionOp,
     MirKernelAxis, MirKernelBuiltin, MirMathFunction,
 };
 
-/// [`DefId`] partition threshold: [`DefId`]s below this value are compiler-injected
-/// builtins allocated via `fresh_builtin_def_id()`; [`DefId`]s at or above this
-/// value are user declarations allocated via `fresh_def_id()`.
+/// First resolver-allocated authored definition ID, separating user and builtin bands.
 ///
-/// The constant lives here (not in `radix`) so that leaf crates such as
-/// `radix-hir-faber` can import it without depending on the main
-/// compiler crate.
+/// Compiler-injected builtins conventionally occupy `[1, USER_DEF_ID_BASE)`; authored
+/// declarations occupy `[USER_DEF_ID_BASE, HIR_SYNTHETIC_DEF_ID_BASE)`. Higher ranges are
+/// reserved for synthetic definitions, not additional authored declarations. Use the
+/// [`DefId`] classification methods instead of interpreting every ID above this base as user
+/// code. The constant lives with the handle so leaf consumers do not depend on the resolver.
 pub const USER_DEF_ID_BASE: u32 = 0x0000_1000;
+/// Arena-local index terms, runtime extent origins, and helpers, defined in `index.rs`.
 pub use index::{
     EXPLICIT_SIZE_MARKER, ExplicitSize, IndexArithmeticError, IndexExpr, IndexId, IndexVar,
     RuntimeExtentId, add_index_constant, compose_index_affine_constant,
@@ -65,10 +96,12 @@ pub use index::{
     i64s_from_literal_index, parse_explicit_size, parse_natural_capacity, parse_spelled_shape,
     spell_explicit_size, spell_natural_shape,
 };
+/// Timestamp precision helpers re-exported from [`instans_precision`].
 pub use instans_precision::{
     InstansPrecision, InstansPrecisionError, InstansPrecisionRank, effective_instans_precision,
     is_instans_assignable, lower_sized_instans,
 };
+/// Width and numeric-carrier helpers re-exported from [`numeric_width`].
 pub use numeric_width::{
     BitsWidth, DECIMAL_INDEX_SCALAR_MSG, DECIMAL_TENSOR_MEDIA_MSG, NumericWidth, RangeEnd,
     TENSOR_ELEMENT_NUMERIC_MSG, TENSOR_INDEX_VECTOR_MSG, WidthError, WidthLowerIssue,
@@ -82,10 +115,13 @@ pub use numeric_width::{
     standalone_width_type, tensor_element_conversio_allowed, tensor_media_width,
     tensor_method_requires_numeric_element, tensor_sugar_width_marker, vector_sugar_width_marker,
 };
+/// Ordered relational schema metadata from `schema.rs`, carrying symbols and type handles.
 pub use schema::{SchemaColumnDef, SchemaDef};
+/// Relational input/output compatibility checks, defined in `schema_subset.rs`.
 pub use schema_subset::{
     SchemaSubsetError, extra_input_columns, schema_column_count, schema_subset,
 };
+/// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{
     ATOMIC_ELEMENT_MSG, AccessMarker, AppliedArg, BuiltinTensorEdgePolicy, CollectionKind,
     CollectionTypeSpec, ContractRef, FloatPolicy, FuncSig, GenericBindingSource,

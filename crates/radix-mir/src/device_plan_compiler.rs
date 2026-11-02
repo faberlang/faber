@@ -1,11 +1,25 @@
-//! Canonical typed model/op graph plan compiler for the device-executor spine.
+//! Recognition and static executor-plan construction for typed model graphs.
 //!
-//! This pass is deliberately above one-to-one MIR kernel decomposition.  It
-//! recognizes only typed, shape-checked patterns and lowers them to ordinary
-//! library selections.  It never adds a `Fused*` variant to
-//! [`crate::CollectionKernelPlan`].  Unrecognized nodes remain explicit
-//! fallback schedule entries and an incomplete pattern is a typed miss rather
-//! than a guessed fusion.
+//! [`PlanCompiler`] borrows a [`TypedModelGraph`] and returns a [`CompiledDevicePlan`]: scheduled
+//! operations, per-layer decomposition evidence, and an [`ExecutorPlanExtension`] with logical
+//! signatures, view bindings, uniforms, and provenance. Graph IDs and predecessor edges are local to
+//! that graph; no HIR, type arena, interner, or MIR validation context accompanies this input.
+//!
+//! Entry validation checks unique IDs, predecessor order, and supplied attention, expert-routing,
+//! and state facts. Shape positivity belongs to [`TensorShape::new`]; individual recognizers check
+//! only their implemented pattern constraints. Non-overlapping candidates replace their source
+//! nodes, and every unclaimed node gets a generated-call row. Compilation validates the executor
+//! section's version, indices, and primary descriptors before returning it. This is not a
+//! `ValidatedMir` token or proof of backend support or numerical equivalence.
+//!
+//! Failures return [`GraphError`] without emitting diagnostics or partial output. Some patterns
+//! decline to fuse; malformed attention/router/state patterns can instead stop compilation. This
+//! module only constructs owned data and strings: it does not read weights, allocate device buffers,
+//! write files, launch tools, or execute kernels.
+//!
+//! [`crate::device_plan_ingress`] constructs the dense graph from model facts. MIR kernel recipe
+//! mapping and the adapter for an existing [`DeviceProgram`] live in [`crate::device_program_plans`];
+//! recognition here neither emits kernel bodies nor adds variants to `CollectionKernelPlan`.
 
 use crate::MirKernelWorkgroupCount;
 use crate::abi::PackedStorageLayout;
@@ -19,17 +33,26 @@ use crate::text::push_line;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Revision of the canonical graph recognition rules.
+/// Recognition revision recorded in selection provenance and ingress semantic-plan identities.
+///
+/// This identifies the compiler rules, not the executor section's independent ABI version.
 pub const PLAN_COMPILER_REVISION: u32 = 1;
 
-/// Stable id of a typed graph node.
+/// Identity of one node within a [`TypedModelGraph`].
+///
+/// The public `u32` payload is an opaque graph-local label, not a vector index, MIR function ID, or
+/// persistent source identity. Zero is valid; IDs need not be dense or numerically topological.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GraphNodeId(pub u32);
 
-/// Target-neutral tensor shape carried by the graph.
+/// Target-neutral logical result shape, without element type, storage layout, or buffer identity.
+///
+/// [`Self::new`] enforces a nonempty list of positive axes. Public field construction and mutation
+/// can bypass that check; graph validation does not repeat it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TensorShape {
-    /// Logical extents, outermost first.
+    /// Logical element extents, outermost first; empty and zero axes are invalid.
+    /// Products are not checked here for representability as an allocation size.
     pub dims: Vec<u64>,
 }
 
@@ -37,7 +60,8 @@ impl TensorShape {
     /// Construct a shape, rejecting empty or zero axes.
     ///
     /// # Errors
-    /// Returns a `GraphError` when `dims` is empty or contains a zero axis.
+    /// Returns [`GraphError::InvalidShape`] with the supplied dimensions if the rank is zero or
+    /// any extent is zero. No product or stride-overflow check is performed.
     pub fn new(dims: impl Into<Vec<u64>>) -> Result<Self, GraphError> {
         let dims = dims.into();
         if dims.is_empty() || dims.contains(&0) {
@@ -47,7 +71,11 @@ impl TensorShape {
     }
 }
 
-/// GQA facts required for a causal-attention library selection.
+/// Grouped-query attention (GQA) dimensions and frozen score scale for library recognition.
+///
+/// Graph validation requires positive head/sequence extents, `hidden == kv_heads * q_per_kv *
+/// head_dim`, and representable packed Q/K/V strides. It does not inspect `scale_bits` or establish
+/// that every node's shape matches these facts; attention recognition checks selected shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttentionFacts {
     /// Number of key/value groups.
@@ -60,11 +88,13 @@ pub struct AttentionFacts {
     pub head_dim: u64,
     /// Sequence-major hidden width.
     pub hidden: u64,
-    /// Frozen score scale, carried as IEEE-754 bits.
+    /// Frozen score multiplier as IEEE-754 `f32` bits, copied into the `scale_bits` uniform.
+    /// Graph validation does not reject non-finite or zero bit patterns.
     pub scale_bits: u32,
 }
 
 impl AttentionFacts {
+    /// Check dimensions and the products used by packed input strides, without inspecting scale.
     fn valid(self) -> bool {
         let Some(hidden) = self
             .kv_heads
@@ -86,14 +116,17 @@ impl AttentionFacts {
             && self.hidden == hidden
     }
 
+    /// Logical Q axes: key/value group, query head within the group, sequence row, feature.
     pub(crate) fn q_dims(self) -> Vec<u64> {
         vec![self.kv_heads, self.q_per_kv, self.seq, self.head_dim]
     }
 
+    /// Logical K/V axes; one key or value head is shared by all query heads in its group.
     pub(crate) fn kv_dims(self) -> Vec<u64> {
         vec![self.kv_heads, self.seq, self.head_dim]
     }
 
+    /// Packed element strides for the Q view; callers must first establish `valid()`.
     fn q_strides(self) -> Vec<u64> {
         vec![
             self.q_per_kv * self.seq * self.head_dim,
@@ -103,10 +136,12 @@ impl AttentionFacts {
         ]
     }
 
+    /// Packed element strides for K/V views; callers must first establish `valid()`.
     fn kv_strides(self) -> Vec<u64> {
         vec![self.seq * self.head_dim, self.head_dim, 1]
     }
 
+    /// Output-view strides attached to the logical Q axes for the sequence-major consumer.
     fn sequence_major_output_strides(self) -> Vec<u64> {
         // The fused body addresses logical [group, q-head, row, d] while the
         // next O projection consumes sequence-major [row, hidden].
@@ -114,8 +149,10 @@ impl AttentionFacts {
     }
 }
 
-/// `MoE` expert-routing facts required for router and grouped-expert
-/// selections (PM3 `RouterPolicy` semantics carried as graph facts).
+/// Mixture-of-experts (`MoE`) dimensions and declared top-k policy for library recognition.
+///
+/// Graph validation requires positive dimensions and `active <= experts`. Router and grouped-expert
+/// recognition additionally compare the facts and result shapes within each matched chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoEFacts {
     /// Declared expert count; also the router logit width.
@@ -131,6 +168,7 @@ pub struct MoEFacts {
 }
 
 impl MoEFacts {
+    /// Reject empty dimensions and a top-k selection larger than the declared expert set.
     fn valid(self) -> bool {
         self.experts > 0
             && self.active > 0
@@ -141,11 +179,13 @@ impl MoEFacts {
     }
 }
 
-/// SSM state-operation facts carried by a hybrid model graph.
+/// State-space model (SSM) operation facts carried by a hybrid model graph.
 ///
-/// These are the same typed extents admitted by [`crate::SsmConv1dPlan`] and
-/// [`crate::SsmScanPlan`].  The state bodies currently prove only the plain F32
-/// storage row; other closed packed layouts remain explicit typed misses.
+/// The dimensions correspond to [`crate::SsmConv1dPlan`] and [`crate::SsmScanPlan`]. Graph validation
+/// checks positive extents and rejects supplied facts on an incompatible operation. Recognition
+/// requires facts to be present, the state-element product to fit `u64`, matching operand shapes,
+/// and plain [`PackedStorageLayout::F32`] storage. Other layouts return a pattern error; no implicit
+/// conversion is inserted. Actual backend execution is not verified by these checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SsmFacts {
     /// Causal convolution over `[length, channels]` state rows.
@@ -171,6 +211,7 @@ pub enum SsmFacts {
 }
 
 impl SsmFacts {
+    /// Structural validity is separate from whether the library can serve the declared layout.
     fn valid(self) -> bool {
         match self {
             Self::Conv1d {
@@ -185,6 +226,7 @@ impl SsmFacts {
         }
     }
 
+    /// Only plain F32 storage has a library-body admission path here.
     fn servable(self) -> bool {
         match self {
             Self::Conv1d { layout, .. } | Self::Scan { layout, .. } => {
@@ -193,6 +235,7 @@ impl SsmFacts {
         }
     }
 
+    /// State axes in time-major order, used for both the primary bind and shape comparison.
     fn state_dims(self) -> Vec<u64> {
         match self {
             Self::Conv1d {
@@ -204,6 +247,7 @@ impl SsmFacts {
         }
     }
 
+    /// Flattened state-element count for the launch grid; `None` means multiplication overflow.
     fn extent(self) -> Option<u64> {
         match self {
             Self::Conv1d {
@@ -216,18 +260,21 @@ impl SsmFacts {
     }
 }
 
-/// Typed operation vocabulary.  These are semantic graph operations, not
-/// plan variants.  In particular, the four attention operations below remain
-/// ordinary graph nodes and compile to a `CausalAttention` library call.
+/// Semantic model-graph operations, distinct from MIR collection recipes and library selections.
+///
+/// An operation tag alone does not authorize fusion: recognizers also inspect edges and selected
+/// facts/shapes. Unclaimed operations retain a [`LibraryOperation::Generated`] schedule row. The
+/// scores/scale/softmax/context chain can become one causal-attention call without consuming Q/K/V
+/// projections, which may independently become one projection call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedOp {
     /// Shared input activation.
     Input,
-    /// One Q/K/V projection.
+    /// Query projection, with logical shape `[kv_heads, q_per_kv, seq, head_dim]`.
     ProjectionQ,
-    /// One key projection.
+    /// Key projection, with logical shape `[kv_heads, seq, head_dim]`.
     ProjectionK,
-    /// One value projection.
+    /// Value projection, with logical shape `[kv_heads, seq, head_dim]`.
     ProjectionV,
     /// Grouped Q·Kᵀ score operation.
     GroupedScores,
@@ -241,7 +288,7 @@ pub enum TypedOp {
     RmsNorm,
     /// Residual addition.
     ResidualAdd,
-    /// `SwiGLU` gate projection or activation stage.
+    /// `SwiGLU` gate projection feeding the separate activation node.
     SwiGluGate,
     /// `SwiGLU` up projection.
     SwiGluUp,
@@ -265,55 +312,76 @@ pub enum TypedOp {
     SsmConv1d,
     /// SSM linear-recurrence state operation.
     SsmScan,
-    /// An ordinary operation with no admitted fusion pattern.
+    /// An ordinary operation with no admitted fusion pattern; the string is a descriptive label.
+    /// The label is not parsed to infer a library body or included in the generic signature.
     Other(String),
 }
 
-/// One node in the canonical typed graph.
+/// One operation result and its direct data-flow edges in a model graph.
+///
+/// The producer supplies semantic tags and facts; this is not independently typechecked HIR.
+/// There are no weight handles or physical allocations in a node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedOpNode {
-    /// Stable graph identity.
+    /// Unique identity within the containing graph, independent of vector position.
     pub id: GraphNodeId,
-    /// Transformer-layer identity.
+    /// Producer-assigned layer label used for matching and decomposition, not an arena index.
+    /// Zero is an ordinary layer; labels need not be dense.
     pub layer: u32,
     /// Semantic operation.
     pub op: TypedOp,
-    /// Typed result shape.
+    /// Logical result extents; construct with [`TensorShape::new`] to enforce positive axes.
     pub shape: TensorShape,
-    /// Direct data-flow predecessors.
+    /// Direct predecessor IDs in this graph, all earlier in the node vector.
+    /// Empty means no graph inputs. Some recognizers compare order or interpret positions.
     pub inputs: Vec<GraphNodeId>,
-    /// Attention facts when this node belongs to an attention subgraph.
+    /// GQA facts for attention recognition; `None` means no facts were supplied.
+    /// Missing facts may prevent Q/K/V fusion or reject an otherwise recognized attention chain.
     pub attention: Option<AttentionFacts>,
-    /// `MoE` facts when this node belongs to a routed expert subgraph.
+    /// Expert-policy facts; `None` is allowed structurally but rejected by router or matched
+    /// grouped-expert recognition when those operations require them.
     pub moe: Option<MoEFacts>,
-    /// SSM state facts when this node is a conv/scan state operation.
+    /// State dimensions/layout for convolution or scan. `Some` must match the operation variant;
+    /// `None` passes structural validation but is rejected when recognizing an SSM operation.
     pub ssm: Option<SsmFacts>,
 }
 
-/// A canonical typed model/op graph.
+/// Ordered operation graph consumed by [`PlanCompiler`], without external arenas or side tables.
+///
+/// [`Self::new`] validates IDs, edges, and supplied facts. Because `nodes` is public, this value is
+/// not a proof token: compilation validates it again. An empty graph is accepted and compiles to
+/// an empty schedule and executor section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedModelGraph {
-    /// Nodes in stable topological order.
+    /// Nodes in producer-supplied topological order; this order influences scheduling and identity.
+    /// Validation neither sorts nodes nor requires their numeric IDs to increase.
     pub nodes: Vec<TypedOpNode>,
 }
 
 impl TypedModelGraph {
-    /// Validate and construct a graph.  Node order is part of the canonical
-    /// identity; callers must supply topological order, not declaration order
-    /// recovered from emitted names.
+    /// Take ownership of a node vector after [`Self::validate`] accepts its structure and facts.
+    ///
+    /// The caller supplies topological order and valid [`TensorShape`] values. Construction does
+    /// not sort, check arbitrary operation arity, or verify all result shapes.
     ///
     /// # Errors
-    /// Returns a `GraphError` when validation rejects the node list.
+    /// Returns the first [`GraphError`] from structural validation; no partial graph is returned.
     pub fn new(nodes: Vec<TypedOpNode>) -> Result<Self, GraphError> {
         let graph = Self { nodes };
         graph.validate()?;
         Ok(graph)
     }
 
-    /// Validate ids, shapes, edge order, and attention facts.
+    /// Check unique IDs, strictly earlier predecessors, and supplied attention/MoE/SSM facts.
+    ///
+    /// Missing optional facts are permitted. Present SSM facts must match the operation kind.
+    /// This does not revalidate tensor shapes, scales, general arity, cross-layer edges, or
+    /// operation-specific shape compatibility; those remain producer/recognizer responsibilities.
     ///
     /// # Errors
-    /// Returns a `GraphError` when a node id, shape, edge order, or attention fact is invalid.
+    /// Returns the first duplicate ID, unknown predecessor, self-edge, or invalid supplied fact.
+    /// An absent or later predecessor is reported as [`GraphError::UnknownInput`]; a self-edge is
+    /// [`GraphError::NonTopologicalEdge`]. Validation does not mutate the graph.
     pub fn validate(&self) -> Result<(), GraphError> {
         let mut positions = BTreeMap::new();
         for (position, node) in self.nodes.iter().enumerate() {
@@ -354,13 +422,16 @@ impl TypedModelGraph {
         Ok(())
     }
 
+    /// Resolve a graph-local label without assuming dense IDs; `None` means no node has that ID.
     fn node(&self, id: GraphNodeId) -> Option<&TypedOpNode> {
         self.nodes.iter().find(|node| node.id == id)
     }
 }
 
-/// Library operation selected by the compiler.  This is an executor
-/// vocabulary, not a `CollectionKernelPlan` variant.
+/// Logical executor body selected by recognition, not a `CollectionKernelPlan` variant.
+///
+/// A named entry expresses requested library work, not proof that a backend is present or admits
+/// it. Backend requirements are carried separately in the executor selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryOperation {
     /// Fused scale, causal scores, softmax, and context.
@@ -385,7 +456,8 @@ pub enum LibraryOperation {
 }
 
 impl LibraryOperation {
-    /// Stable library entry spelling.
+    /// Stable logical library entry spelling, or `None` for [`Self::Generated`].
+    /// Returning a name does not resolve or load an implementation.
     #[must_use]
     pub const fn entry(self) -> Option<&'static str> {
         match self {
@@ -401,6 +473,8 @@ impl LibraryOperation {
         }
     }
 
+    /// Ordered logical view names for binding assignment, independent of graph node labels.
+    /// Generic rows deliberately use a placeholder input/output signature, not inferred operands.
     fn signature(self) -> LogicalSignature {
         let (operation, inputs, outputs) = match self {
             Self::CausalAttention => ("CausalAttention", vec!["q", "k", "v"], vec!["output"]),
@@ -437,22 +511,27 @@ impl LibraryOperation {
     }
 }
 
-/// One scheduled call and the source graph nodes it replaces.
+/// One compiled call and the graph nodes represented by it.
+///
+/// Compiler-produced calls have nonempty, disjoint source lists. Dependencies record external
+/// predecessors already assigned to earlier calls; this record is not a full graph-validation proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledCall {
-    /// Schedule position.
+    /// Zero-based position in the schedule and the matching executor selection index.
     pub index: usize,
     /// Transformer layer.
     pub layer: u32,
     /// Selected executor operation.
     pub operation: LibraryOperation,
-    /// Canonical graph nodes represented by this call.
+    /// Graph-local IDs consumed by this call; generated calls contain exactly one.
+    /// Fused lists use the recognizer's operation order, not necessarily numeric ID order.
     pub source_nodes: Vec<GraphNodeId>,
-    /// Earlier schedule calls whose outputs this call reads.
+    /// Sorted, unique indices of previously scheduled external predecessors.
+    /// Internal edges within the fusion are omitted; empty means no such recorded dependencies.
     pub depends_on: Vec<usize>,
 }
 
-/// Attributable per-layer decomposition evidence.
+/// Per-layer accounting of graph nodes and compiled calls, not a measured dispatch count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerDecomposition {
     /// Transformer layer.
@@ -461,32 +540,39 @@ pub struct LayerDecomposition {
     pub before_kernel_count: usize,
     /// Number of scheduled calls after recognition.
     pub after_kernel_count: usize,
-    /// Recognized operations and their source node ids.
+    /// Non-generated selections in schedule order; empty means no fusion/library recognition.
+    /// Generated calls still contribute to `after_kernel_count`.
     pub recognized: Vec<DecompositionRow>,
 }
 
-/// One row of the required per-layer decomposition table.
+/// One recognized library selection in a layer's decomposition evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecompositionRow {
     /// Selected operation.
     pub operation: LibraryOperation,
-    /// Source nodes consumed by the selection.
+    /// Nonempty graph-local source IDs in the same order as the scheduled call.
     pub source_nodes: Vec<GraphNodeId>,
 }
 
-/// The compiled schedule and its versioned executor-plan section.
+/// Owned static planning result, not an executable device program or validated MIR.
+///
+/// [`PlanCompiler::compile`] produces one executor selection per call and sorted per-layer
+/// accounting. Public mutation can invalidate these relationships. Empty input produces empty
+/// vectors; no kernel body, weight payload, or device allocation is included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledDevicePlan {
-    /// Ordered schedule calls.
+    /// Calls ordered by earliest source-node position, with indices matching vector positions.
     pub schedule: Vec<ScheduledCall>,
-    /// Per-layer before/after decomposition evidence.
+    /// Before/after counts and recognized selections, sorted by ascending layer label.
     pub layers: Vec<LayerDecomposition>,
-    /// Versioned executor selections for the schedule.
+    /// Static executor section checked against `schedule.len()` by the compiler.
+    /// Its indices address this schedule, not an independently constructed program's kernel list.
     pub executor_plan: ExecutorPlanExtension,
 }
 
 impl CompiledDevicePlan {
-    /// Number of calls scheduled for a layer.
+    /// Count all scheduled calls assigned to `layer`, including generated rows.
+    /// Returns zero for an absent layer; the count is not read from cached decomposition evidence.
     #[must_use]
     pub fn kernel_count(&self, layer: u32) -> usize {
         self.schedule
@@ -495,7 +581,11 @@ impl CompiledDevicePlan {
             .count()
     }
 
-    /// Render the mandatory attributable decomposition table.
+    /// Render the stored per-layer evidence as a Markdown table, without performing I/O.
+    ///
+    /// Source IDs within a selection are slash-separated; selections are comma-separated. An em
+    /// dash denotes no recognized operations or sources. An empty plan still emits the header.
+    /// This does not recompute or validate evidence after public-field mutation.
     #[must_use]
     pub fn decomposition_table(&self) -> String {
         let mut text = String::from(
@@ -542,31 +632,41 @@ impl CompiledDevicePlan {
     }
 }
 
-/// Typed compiler failure.  All recognition failures remain explicit rather
-/// than silently falling back to a semantically different fused body.
+/// Structural, recognition, or executor-section admission failure.
+///
+/// Compilation returns one error rather than diagnostics or a partial plan. Some recognizers
+/// simply decline nonmatching candidates; errors indicate a rejected structure or admitted pattern
+/// whose required facts are missing/inconsistent. These errors have graph/layer labels, not source
+/// spans. [`fmt::Display`] supplies human-readable detail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphError {
-    /// A graph node id appeared more than once.
+    /// The payload is a graph-local node ID declared more than once.
     DuplicateNode(GraphNodeId),
-    /// A node references an absent predecessor.
+    /// A predecessor has not been seen in the node vector, either because it is absent or later.
     UnknownInput {
+        /// Consumer whose predecessor could not be resolved.
         node: GraphNodeId,
+        /// Unresolved predecessor label in the same graph.
         input: GraphNodeId,
     },
-    /// An edge points forward in the canonical topological order.
+    /// A seen predecessor is not strictly earlier; the current validator uses this for self-edges.
     NonTopologicalEdge {
+        /// Consumer that violates strict predecessor ordering.
         node: GraphNodeId,
+        /// Seen predecessor label whose position is not earlier than the consumer.
         input: GraphNodeId,
     },
-    /// A shape has no positive axes.
+    /// Shape construction rejected rank zero or a zero axis; `dims` contains the rejected extents.
     InvalidShape { dims: Vec<u64> },
-    /// Attention facts are incomplete or inconsistent.
+    /// The payload identifies a node with invalid supplied attention extents/products.
     InvalidAttentionFacts(GraphNodeId),
-    /// `MoE` expert-routing facts are incomplete or inconsistent.
+    /// The payload identifies a node with invalid supplied expert dimensions or top-k count.
     InvalidMoeFacts(GraphNodeId),
-    /// SSM state-operation facts are incomplete or inconsistent.
+    /// The payload identifies a node with nonpositive state extents or mismatched SSM fact kind.
     InvalidSsmFacts(GraphNodeId),
-    /// A recognized pattern has a conflicting shape or fact set.
+    /// Recognition, overlap, or executor admission failed. `layer` identifies the candidate layer;
+    /// zero also serves for whole-plan failures. `detail` is a human-readable reason, not a stable
+    /// machine-readable subcode.
     PatternMismatch { layer: u32, detail: String },
 }
 
@@ -609,15 +709,31 @@ impl fmt::Display for GraphError {
 
 impl std::error::Error for GraphError {}
 
-/// Plan compiler for the recognized inference spine.
+/// Stateless recognizer and static-plan builder for the supported model-operation patterns.
+///
+/// A compiler instance holds no cache, arenas, target selection, or device state.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlanCompiler;
 
 impl PlanCompiler {
-    /// Compile a canonical graph to a deterministic schedule.
+    /// Recognize a graph and construct deterministic schedule, binding, and decomposition data.
+    ///
+    /// The caller supplies semantically meaningful tags, edges, positive shapes, and any facts
+    /// needed by its patterns. Structural validation runs again even for a graph built with
+    /// [`TypedModelGraph::new`]. Unclaimed nodes get generated rows; overlapping fusions are rejected
+    /// instead of choosing one by priority. Candidate order follows earliest source-node position,
+    /// not a separate topological sort of the fused graph. Dependencies include only predecessors
+    /// assigned to earlier calls; callers must not treat this as proof that arbitrary fusion
+    /// boundaries preserve all graph dependencies or external uses of intermediate results.
+    ///
+    /// Success establishes the executor section's structural checks and one selection per call,
+    /// not complete operand-buffer compatibility or backend capability admission. Input is borrowed
+    /// unchanged; no kernels are emitted or executed.
     ///
     /// # Errors
-    /// Returns a `GraphError` when graph validation or candidate admission fails.
+    /// Returns [`GraphError`] for invalid graph structure/facts, malformed recognized patterns,
+    /// overlapping source sets, unsupported SSM storage, or invalid executor primary descriptors.
+    /// Some nonmatching Q/K/V, residual, and `SwiGLU` candidates merely remain generated rows.
     pub fn compile(&self, graph: &TypedModelGraph) -> Result<CompiledDevicePlan, GraphError> {
         graph.validate()?;
         let candidates = Self::find_candidates(graph)?;
@@ -633,6 +749,8 @@ impl PlanCompiler {
                 });
             }
         }
+        // Use graph positions, not numeric IDs: labels need not be monotonic. This preserves the
+        // earliest source position of each candidate rather than topologically sorting fused calls.
         all_candidates.sort_by_key(|candidate| {
             candidate
                 .source_nodes
@@ -646,6 +764,8 @@ impl PlanCompiler {
         let mut schedule = Vec::with_capacity(all_candidates.len());
         let mut selections = Vec::with_capacity(all_candidates.len());
         for (index, candidate) in all_candidates.iter().enumerate() {
+            // Internal fusion edges disappear from the call graph. The ordered set gives stable,
+            // duplicate-free indices for external inputs already assigned to a schedule row.
             let mut depends_on = BTreeSet::new();
             for source in &candidate.source_nodes {
                 let node = graph.node(*source).ok_or(GraphError::UnknownInput {
@@ -707,6 +827,8 @@ impl PlanCompiler {
             abi_version: EXECUTOR_PLAN_BIND_ABI_VERSION,
             selections,
         };
+        // Section validation is narrower than graph semantics: it checks version/index alignment
+        // and primary descriptors, not the compatibility of every named view or backend feature.
         executor_plan
             .validate_for_kernel_count(schedule.len())
             .map_err(|detail| GraphError::PatternMismatch { layer: 0, detail })?;
@@ -717,6 +839,8 @@ impl PlanCompiler {
         })
     }
 
+    /// Run each recognizer before claiming nodes so overlap is diagnosed rather than hidden by
+    /// whichever recognizer ran first. Numeric-ID sorting gives deterministic overlap traversal.
     fn find_candidates(graph: &TypedModelGraph) -> Result<Vec<Candidate>, GraphError> {
         let mut candidates = Vec::new();
         candidates.extend(Self::find_qkv(graph));
@@ -730,6 +854,8 @@ impl PlanCompiler {
         Ok(candidates)
     }
 
+    /// Admit at most one Q/K/V group per layer, requiring identical ordered inputs, GQA facts,
+    /// and expected output shapes. A partial group remains generated rather than rejecting.
     fn find_qkv(graph: &TypedModelGraph) -> Vec<Candidate> {
         let mut candidates = Vec::new();
         let mut seen_layers = BTreeSet::new();
@@ -775,6 +901,9 @@ impl PlanCompiler {
         candidates
     }
 
+    /// Trace backward from context through softmax, scale, and scores. Without a two-input context
+    /// and softmax this is not a candidate; once that prefix matches, missing links are errors.
+    /// Q/K/V are checked but left outside the consumed set so projection fusion remains independent.
     fn find_attention(graph: &TypedModelGraph) -> Result<Vec<Candidate>, GraphError> {
         let mut candidates = Vec::new();
         for context in graph
@@ -856,6 +985,8 @@ impl PlanCompiler {
         Ok(candidates)
     }
 
+    /// Require common GQA facts and layer membership for the whole attention chain. Shape checks
+    /// cover Q/K/V, scores, and final context, but not the intermediate scale/softmax results.
     fn attention_chain_facts(
         context: &TypedOpNode,
         softmax: &TypedOpNode,
@@ -905,6 +1036,8 @@ impl PlanCompiler {
         Ok(())
     }
 
+    /// Match a one-input RMS node fed by a same-layer two-input residual add. No result-shape or
+    /// external-consumer check is performed here; a nonmatching edge shape leaves both generated.
     fn find_residual_rms(graph: &TypedModelGraph) -> Vec<Candidate> {
         let mut candidates = Vec::new();
         for rms in graph
@@ -933,6 +1066,8 @@ impl PlanCompiler {
         candidates
     }
 
+    /// Match same-layer gate/up projections with identical ordered inputs, gate activation, and
+    /// the final product. Arity/connectivity are checked; tensor-shape equivalence is not.
     fn find_swiglu(graph: &TypedModelGraph) -> Vec<Candidate> {
         let mut candidates = Vec::new();
         for mul in graph
@@ -978,11 +1113,9 @@ impl PlanCompiler {
         candidates
     }
 
-    /// Recognize the `MoE` router chain (logits projection + deterministic
-    /// top-k/softmax) and lower it to one device router body row.  Fail
-    /// closed on an undeclared or inconsistent expert policy (PM3
-    /// `RouterPolicy` semantics): a routed layer without a declared policy
-    /// is a typed rejection, never a guessed selection.
+    /// Recognize logits projection plus deterministic top-k/softmax as one router row.
+    /// A top-k tag commits to explicit policy, arity, layer, and shape checks: an undeclared or
+    /// inconsistent expert policy is rejected rather than guessed or left as a different body.
     fn find_moe_router(graph: &TypedModelGraph) -> Result<Vec<Candidate>, GraphError> {
         let mut candidates = Vec::new();
         for topk in graph
@@ -1034,8 +1167,9 @@ impl PlanCompiler {
         Ok(candidates)
     }
 
-    /// Recognize the grouped-expert `SwiGLU` chain and lower it to one
-    /// packed grouped-expert row reading the router's device ids/weights.
+    /// Match the expert gate/up/activation/product chain as one grouped-expert row. Once the
+    /// connectivity matches, require common policy and `[rows, intermediate]` result shapes.
+    /// This does not verify a graph edge from a router or connect its physical output buffers.
     fn find_grouped_experts(graph: &TypedModelGraph) -> Result<Vec<Candidate>, GraphError> {
         let mut candidates = Vec::new();
         for mul in graph
@@ -1105,10 +1239,10 @@ impl PlanCompiler {
         Ok(candidates)
     }
 
-    /// Recognize the typed SSM state operations used by the PS5 hybrid
-    /// shape.  The bodies currently serve only F32 state storage, so every
-    /// other closed layout is a deliberate typed miss rather than a guessed
-    /// conversion or a fallback to a dense kernel.
+    /// Recognize single-node SSM operations with declared state facts and matching inputs.
+    /// Only F32 state storage is admitted; other layouts are errors rather than implicit
+    /// conversions or fallback dense kernels. Convolution additionally needs a same-layer kernel
+    /// vector of exactly `kernel_width` elements.
     fn find_ssm(graph: &TypedModelGraph) -> Result<Vec<Candidate>, GraphError> {
         let mut candidates = Vec::new();
         for node in graph
@@ -1210,6 +1344,9 @@ impl PlanCompiler {
         Ok(candidates)
     }
 
+    /// Build a primary launch view. Attention uses logical Q axes with output strides and a
+    /// head-group grid; SSM uses state axes with a flattened element grid. Other operations use
+    /// the first source shape and a unit grid, not independently inferred per-operand shapes.
     fn bind_for_candidate(
         graph: &TypedModelGraph,
         candidate: &Candidate,
@@ -1281,7 +1418,10 @@ impl PlanCompiler {
         })
     }
 
-    /// Row count of THIS QKV/SwiGLU step (M), not a longer context seq const.
+    /// Derive the current projection/token-row extent rather than assuming it equals the retained
+    /// attention context length. Q and K/V store that axis at different positions. Prefer shape
+    /// for projection/FFN/router/expert rows and attention facts otherwise; zero means unavailable.
+    /// The result controls single-row GEMV selection for Q/K/V and `SwiGLU`.
     fn projection_step_rows(
         graph: &TypedModelGraph,
         candidate: &Candidate,
@@ -1311,6 +1451,10 @@ impl PlanCompiler {
             .unwrap_or(0)
     }
 
+    /// Assemble one versioned executor row. Named views use sequential group-zero binding slots
+    /// and zero offsets; they are static metadata, not allocated or connected device resources.
+    /// Attention has distinct Q/K/V/output views, a scale uniform, and zero-byte workspace with
+    /// 16-byte alignment; other signatures mostly reuse the primary shape for all views.
     #[allow(clippy::too_many_arguments)]
     fn selection_for_candidate(
         candidate: &Candidate,
@@ -1359,8 +1503,8 @@ impl PlanCompiler {
         } else {
             (Vec::new(), None, Vec::new())
         };
-        // MoE selections carry their declared expert policy and a
-        // metal-scoped body admission requirement; dispatch lands in M8-U1b.
+        // A logical entry does not imply backend support. Carry operation-specific uniforms
+        // and Metal capability requirements so a later dispatcher can admit or refuse the body.
         push_operation_uniforms(
             operation,
             moe_facts,
@@ -1398,6 +1542,8 @@ impl PlanCompiler {
     }
 }
 
+/// Reject overlapping recognized source sets before generated fallback rows are added. Silently
+/// taking the first candidate would make recognition priority change which computation is replaced.
 fn claim_fusion_nodes(candidates: &[Candidate]) -> Result<BTreeSet<GraphNodeId>, GraphError> {
     let mut claimed = BTreeSet::new();
     for candidate in candidates {
@@ -1413,6 +1559,8 @@ fn claim_fusion_nodes(candidates: &[Candidate]) -> Result<BTreeSet<GraphNodeId>,
     Ok(claimed)
 }
 
+/// Attribute every graph node and call to its producer-supplied layer. Only named selections get
+/// evidence rows, but generated calls remain in the after-count so reductions are not overstated.
 fn layer_decompositions(
     graph: &TypedModelGraph,
     schedule: &[ScheduledCall],
@@ -1468,6 +1616,8 @@ fn u32_uniform(name: &str, value: u64) -> UniformBinding {
     }
 }
 
+/// Copy the packed Q/K/V input views and the output strides declared by the attention facts.
+/// Mirror each view in offset metadata so consumers need not recover layout from a kernel body.
 fn push_causal_attention_binds(
     facts: AttentionFacts,
     binds: &mut Vec<LibraryBind>,
@@ -1502,6 +1652,9 @@ fn push_causal_attention_binds(
     }
 }
 
+/// Assign signature-ordered group-zero slots, inputs before outputs, with matching offset rows.
+/// All views inherit the primary descriptor except the SSM convolution's one-dimensional kernel;
+/// this helper does not derive actual projection-weight dimensions or physical buffer aliases.
 fn push_signature_binds(
     operation: LibraryOperation,
     logical_signature: &LogicalSignature,
@@ -1558,6 +1711,8 @@ fn push_signature_binds(
     Ok(())
 }
 
+/// Attach declared expert/state extents and Metal body requirements for operation-specific
+/// admission. Missing matching facts are errors; over-wide uniform extents use `u32_uniform`'s clamp.
 fn push_operation_uniforms(
     operation: LibraryOperation,
     moe_facts: Option<MoEFacts>,
@@ -1617,15 +1772,20 @@ fn missing_facts(candidate: &Candidate, kind: &str) -> GraphError {
     }
 }
 
-/// Compile an existing `DeviceProgram`'s ordinary kernels into the additive
-/// executor section.  This is intentionally conservative: it never invents a
-/// fusion from an entry name, and leaves that program's existing selections to
-/// [`crate::executor_plan_extension`].
+/// Adapt an existing [`DeviceProgram`] to its additive static executor section without graph fusion.
+///
+/// Delegates to [`crate::executor_plan_extension`]: one row per kernel in existing kernel order,
+/// using carried plans, library-operation facts, and resource metadata, never emitted entry names.
+/// Empty kernel lists produce empty selections. This borrows the program unchanged and neither
+/// validates the returned section nor checks backend capabilities; consumers must do that before
+/// interpreting selections. No kernel bodies or device resources are created.
 #[must_use]
 pub fn executor_plan_for_program(program: &DeviceProgram) -> ExecutorPlanExtension {
     crate::executor_plan_extension(program)
 }
 
+/// Internal recognition result; recognizers must supply a nonempty ordered source list because
+/// later stages index its first element. Global overlap checking happens after all recognizers run.
 #[derive(Debug, Clone)]
 struct Candidate {
     layer: u32,

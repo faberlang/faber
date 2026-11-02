@@ -32,6 +32,16 @@ fn failure_line(output: &Output) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The `CODE` of the first rendered `error[CODE[:issue]]` header, or `None`
+/// when stderr carries no coded error diagnostic.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        let (identity, _) = rest.split_once(']')?;
+        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+    })
+}
+
 fn assert_refused(source: &Path, shape: &str) {
     let jit = run(source, "clif-jit");
     let object = Command::new(env!("CARGO_BIN_EXE_faber"))
@@ -44,7 +54,11 @@ fn assert_refused(source: &Path, shape: &str) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(65), "{source:?}: {stderr}");
         assert!(output.stdout.is_empty(), "refusal must precede execution");
-        assert!(stderr.contains("CODEGEN001"), "{stderr}");
+        assert_eq!(
+            first_error_code(&stderr),
+            Some("CODEGEN001"),
+            "refusal is the compile-lane decline: {stderr}"
+        );
         assert!(stderr.contains(shape), "expected {shape}: {stderr}");
     }
 }
@@ -70,12 +84,6 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
             "optional parameter omission",
             0,
             "Mx A\nDr A\n1\n7\n31\n23\n6\n",
-        ),
-        (
-            "itera/range-runtime-step",
-            "inclusive loop with i64-max operand",
-            70,
-            "8\nstart\n",
         ),
         ("unio/mut-param", "mutable union parameter", 0, "3\n20\n3\n"),
     ] {
@@ -107,6 +115,7 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
         ("operatores/inf-est", 0),
         ("operatores/inf-nul", 0),
         ("operatores/inf-valor", 0),
+        ("itera/range-runtime-step", 70),
     ] {
         let source = root().join("corpus").join(format!("{case}.fab"));
         let runner = run(&source, "runner");
@@ -143,9 +152,13 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert!(!runner.status.success(), "runner's AIR lane restriction");
             assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
         }
-        for suite in ["full", "public"] {
+        // The `full` suite is a private-tree fixture (it pins every target,
+        // device lanes included), so its leg compiles out of the public cut;
+        // the `public` suite leg runs everywhere.
+        #[cfg(feature = "device")]
+        {
             let manifest = root().join(format!(
-                "corpus-suites/{suite}/cases/language/{case}.fab/case.toml"
+                "corpus-suites/full/cases/language/{case}.fab/case.toml"
             ));
             let pin: toml::Value =
                 toml::from_str(&fs::read_to_string(manifest).expect("case pin")).expect("TOML");
@@ -155,7 +168,37 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
                 Some("known-fail")
             );
         }
+        let manifest = root().join(format!(
+            "corpus-suites/public/cases/language/{case}.fab/case.toml"
+        ));
+        let pin: toml::Value =
+            toml::from_str(&fs::read_to_string(manifest).expect("case pin")).expect("TOML");
+        assert_eq!(pin["targets"]["clif-jit"]["outcome"].as_str(), Some("pass"));
+        assert_eq!(
+            pin["targets"]["runner"]["outcome"].as_str(),
+            Some("known-fail")
+        );
     }
+}
+
+#[test]
+fn small_i64_edge_range_loop_matches_the_runner() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("edge.fab");
+    fs::write(
+        &path,
+        "main {\n    print \"before\"\n    mut int n ← 0\n    for range 9223372036854775800…9223372036854775807 let i {\n        n ← n + 1\n    }\n    print n\n}\n",
+    )
+    .expect("fixture");
+    let runner = run(&path, "runner");
+    let jit = run(&path, "clif-jit");
+    assert_eq!(runner.status.code(), Some(0), "{runner:?}");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(runner.stdout, b"before\n8\n");
+    assert_eq!(
+        jit.stdout, runner.stdout,
+        "the edge walk agrees with the runner"
+    );
 }
 
 #[test]
@@ -181,11 +224,6 @@ fn small_unsupported_programs_decline_before_even_the_first_print() {
             "bare_optional",
             "fn greet(string n, string t optional) → string {\n    return t coalesce \"Mx\" + \" \" + n\n}\nmain {\n    print \"before\"\n    print greet(\"A\")\n}\n",
             "optional parameter omission",
-        ),
-        (
-            "edge",
-            "main {\n    print \"before\"\n    mut int n ← 0\n    for range 9223372036854775800…9223372036854775807 let i {\n        n ← n + 1\n    }\n    print n\n}\n",
-            "inclusive loop with i64-max operand",
         ),
         (
             "mut_union",

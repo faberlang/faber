@@ -1,43 +1,43 @@
-//! `Magnus`: a std-only, hand-rolled arbitrary-precision signed integer — the carrier of the
-//! opt-in unbounded `inf` integer width (inf-delivery-spec rulings 36, 40, 44, 45).
+//! Exact signed integer arithmetic using owned, arbitrary-precision magnitudes.
 //!
-//! Representation: sign plus little-endian `u32` limbs, always normalized (no high zero limbs;
-//! zero is the empty limb vector and never negative), so the derived `Eq`/`Hash` are exact.
+//! This module owns limb arithmetic, ordering, parsing, formatting, and numeric/byte conversions.
+//! Inputs and outputs are self-contained `Magnus` values, not HIR/MIR nodes or arena IDs. Compiler
+//! type selection and runtime carrier/trap policy live elsewhere: `radix-mir-runner/src/inf.rs`
+//! adapts these values and errors to interpreter results and applies its own resource ceilings.
 //!
-//! Semantics, all exact (no operation here ever wraps or saturates):
-//! - `+ - *`, unary `-`: exact.
-//! - `/` and `%` are **floor** division and the floor remainder (sign of the divisor,
-//!   D11.6 rulings 14 and 29): `a == b*(a/b) + a%b`, `0 <= a%b < b` for `b > 0`.
-//! - `potentia` is exact; a negative exponent is an error (ruling 28), `0^0 == 1`.
-//! - `∧ ∨ ⊻ ¬` act on the infinite two's-complement extension (`¬x == -x - 1`).
-//! - `⇐` (shift left) is `x * 2^n` with no cap; `⇒` (shift right) is the arithmetic shift
-//!   `floor(x / 2^n)`.
-//! - `to_f64` rounds to nearest, ties to even, and overflows to `±∞` exactly as IEEE 754
-//!   conversion does (a magnitude of at least `2^1024 - 2^970` becomes infinity); `from_f64`
-//!   truncates toward zero and rejects NaN and `±∞`.
+//! Values use a sign and little-endian base-2^32 limbs. Constructors and arithmetic boundaries
+//! remove high zero limbs and clear the sign of zero; the unique zero is an empty magnitude.
+//! This makes derived equality and hashing agree with numeric ordering. Internal split slices and
+//! division scratch buffers can be padded, but public values always restore the canonical form.
 //!
-//! Resource contract (ruling 45): `Magnus` itself has no size bound; running out of memory is a
-//! process abort like any other allocation failure. The `*_within` methods take a bit-length
-//! ceiling and fail fast with [`MagnusError::CeilingExceeded`] *before* allocating, for callers
-//! (the MIR runner's `RUNNER_INF_BIT_CEILING`) that want a fault instead of thrashing.
+//! Addition, subtraction, multiplication, and nonnegative powers are exact; floor division returns
+//! a remainder with the divisor's sign. Bitwise methods use infinite two's-complement semantics,
+//! and right shift floors rather than truncating toward zero. Explicit narrowing can fail or
+//! discard bits, and floating conversion rounds or overflows as documented on those methods.
 //!
-//! Complexity, with `n` and `m` the operand limb counts: `+ - ⇐ ⇒` and bitwise ops and
-//! comparison are O(n); `*` is Karatsuba O(n^1.585) above `KARATSUBA_THRESHOLD` limbs and
-//! schoolbook O(n·m) below; `/ %` are divide-and-conquer (Burnikel-Ziegler) above
-//! `DIVMOD_THRESHOLD` divisor limbs and Knuth Algorithm D O(n·m) below; `potentia` is
-//! O(M(n·e) · log e); decimal render is O(M(n) log n) above `DECIMAL_RENDER_DC_THRESHOLD`
-//! limbs and O(n²) below (the nine-digit peel); decimal parse is O(M(n) log n) above
-//! `DECIMAL_PARSE_DC_THRESHOLD` digits; radix 2/8/16 render is O(n). Hashing is O(n).
+//! Domain, parse, and detected size failures return `MagnusError`; no diagnostics, I/O, processes,
+//! or shared state are involved. Unbounded operations can allocate arbitrarily large results.
+//! Bounded operations reject obvious oversize results before computing and may check again after
+//! computation: they do not bound temporary memory or recover allocation failures. Capacity
+//! overflow may panic; allocation failure follows the allocator's policy, not `MagnusError`.
+//! `potentia_within` also has small-result fast paths that bypass its ceiling, documented below.
+//!
+//! Small products use schoolbook multiplication; balanced large products use Karatsuba. Division
+//! uses single-limb division, Knuth Algorithm D, or recursive block division according to divisor
+//! size. Decimal parsing/rendering split large inputs recursively using cached powers of ten;
+//! binary, octal, and hexadecimal rendering extract bits directly. Algorithm thresholds and local
+//! preconditions are recorded beside the private helpers rather than imposed on callers.
 
 use std::cmp::Ordering;
 use std::fmt;
 
+// A u64 holds one full limb product plus a destination limb and carry without overflow.
 const LIMB_BITS: usize = 32;
 const BASE: u64 = 1 << 32;
 
-/// Limb count below which `mul_mag` runs the schoolbook product directly; at or above it the
-/// balanced Karatsuba split takes over, where the three half-size products beat the one
-/// full-size loop. Lopsided operands (one more than twice the other) stay schoolbook.
+/// Minimum shorter-operand length for Karatsuba when the longer operand is at most twice as long.
+/// Smaller or more lopsided operands use schoolbook multiplication to avoid recursive split,
+/// temporary-sum, and recombination overhead.
 const KARATSUBA_THRESHOLD: usize = 32;
 
 /// Divisor limb count below which `divmod_mag` runs Knuth Algorithm D directly; at or above it
@@ -46,32 +46,37 @@ const KARATSUBA_THRESHOLD: usize = 32;
 /// recursive path's own products are sub-quadratic.
 const DIVMOD_THRESHOLD: usize = 40;
 
-/// Digit count above which decimal parse switches from chunked O(n²) to the recursive split;
-/// below it the chunked path wins.
+/// Maximum decimal digit count handled directly by chunked multiply-add parsing. Larger inputs
+/// build a power-of-ten table and recurse; short inputs avoid that setup and its allocations.
 const DECIMAL_PARSE_DC_THRESHOLD: usize = 512;
 
-/// Limb count above which decimal render switches from the nine-digit peel O(n²) to the
-/// recursive split by `10^(9·2^k)`; below it the peel wins. Roughly the parse threshold's
-/// decimal magnitude (54 limbs is a little over 500 digits).
+/// Maximum magnitude limb count handled directly by the nine-digit decimal peel. Larger values
+/// build a power-of-ten table for recursive division. Roughly the parse threshold's decimal
+/// magnitude: 54 limbs is a little over 500 digits.
 const DECIMAL_RENDER_DC_THRESHOLD: usize = 54;
 
-/// Why a `Magnus` operation failed. Every variant is a value-level failure the caller maps to
-/// its own trap or `⇥`; none is a resource-exhaustion abort.
+/// Recoverable domain, conversion, or detected size failure from a [`Magnus`] operation.
+///
+/// Callers decide how these map to diagnostics or runtime traps. Allocation failure and capacity
+/// panics are not represented by this enum. `Display` provides a short English description.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MagnusError {
     /// Floor division or remainder with a zero divisor.
     DivisionByZero,
-    /// `potentia` with a negative exponent (ruling 28).
+    /// A power was requested with a negative exponent, which has no general integer result.
     NegativeExponent,
-    /// A shift whose count is negative (ruling 10).
+    /// A signed shift count was negative; counts are not masked or interpreted as opposite shifts.
     NegativeShift,
     /// `from_f64` of NaN or `±∞`.
     NotFinite,
     /// Text is empty, is only a sign, or contains a character that is not a digit of the radix.
     Malformed,
-    /// A `*_within` operation would exceed its bit-length ceiling.
+    /// A bounded operation detected a magnitude bit length above the supplied inclusive ceiling.
+    /// This can be detected before allocation or only after computing the result.
     CeilingExceeded,
-    /// The operation's size does not fit this machine's address space at all.
+    /// A nonzero left-shift size failed the addressability checks, or its count exceeded `u64`;
+    /// also used for a power with `|base| >= 2` whose exponent exceeds `u64`. This is not an
+    /// allocation-failure report or a universal proof that the mathematical value is unaddressable.
     Unrepresentable,
 }
 
@@ -92,16 +97,24 @@ impl fmt::Display for MagnusError {
 
 impl std::error::Error for MagnusError {}
 
-/// The text radices of `↦ textus` and `↦ ascii<N> via Hex/Bin/Oct` (ruling 40).
+/// Supported bases for [`Magnus::parse_radix`] and [`Magnus::to_string_radix`].
+///
+/// Radix selection does not add or recognize prefixes; the sign is handled separately. Rendering
+/// uses lowercase hexadecimal digits, while parsing accepts either ASCII letter case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Radix {
+    /// Base two, with digits `0` and `1`.
     Bin,
+    /// Base eight, with digits `0` through `7`.
     Oct,
+    /// Base ten, also used by `FromStr` and `Display` for `Magnus`.
     Dec,
+    /// Base sixteen, with digits `0` through `9` and `a` through `f` when rendered.
     Hex,
 }
 
 impl Radix {
+    /// Return the numeric base; the enum prevents unsupported radices reaching digit parsing.
     fn base(self) -> u32 {
         match self {
             Radix::Bin => 2,
@@ -112,32 +125,49 @@ impl Radix {
     }
 }
 
-/// Arbitrary-precision signed integer. See the module docs for semantics and complexity.
+/// Owned, canonically normalized arbitrary-precision signed integer.
+///
+/// `Default` is zero. Equality, ordering, and hashing compare numeric values; the sign/magnitude
+/// representation is private and contains no negative zero. Cloning copies the magnitude.
+/// `From` for supported integer types is exact; `FromStr` parses decimal text, `Display` emits
+/// decimal digits with formatter padding, and `Debug` wraps the displayed value in `Magnus(...)`.
+///
+/// Owned and borrowed `Add`, `Sub`, and `Mul` combinations return exact, unbounded results;
+/// negation preserves canonical zero. Division, shifts, and bitwise operations use named methods,
+/// not division/shift/bitwise operator traits. Resource-limited callers must select the bounded
+/// methods or check results explicitly; constructing a value does not apply a runtime ceiling.
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 pub struct Magnus {
+    // True only for a strictly negative value; an empty magnitude always clears this flag.
     neg: bool,
+    // Least-significant limb first; the last limb is nonzero unless the vector is empty.
     mag: Vec<u32>,
 }
 
 // ---------------------------------------------------------------------------------------------
-// limb helpers (magnitudes are little-endian slices; results are trimmed)
+// Limb helpers use little-endian magnitudes. Split slices and scratch buffers can retain high
+// zero limbs; helpers requiring trimmed input say so, and public values pass through from_parts.
 // ---------------------------------------------------------------------------------------------
 
+/// Extract the low base-2^32 limb; higher bits are deliberately discarded.
 #[allow(clippy::cast_possible_truncation)] // WHY: the mask makes the truncation exact.
 fn lo(x: u64) -> u32 {
     (x & 0xFFFF_FFFF) as u32
 }
 
+/// Extract the high base-2^32 limb from a product or sum accumulator.
 fn hi(x: u64) -> u32 {
     lo(x >> 32)
 }
 
+/// Remove high zero limbs, converting every zero magnitude to the empty vector.
 fn trim(v: &mut Vec<u32>) {
     while v.last() == Some(&0) {
         v.pop();
     }
 }
 
+/// Compare trimmed unsigned magnitudes; length is significant only under that precondition.
 fn cmp_mag(a: &[u32], b: &[u32]) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| {
         a.iter()
@@ -149,6 +179,8 @@ fn cmp_mag(a: &[u32], b: &[u32]) -> Ordering {
     })
 }
 
+/// Add magnitudes with a u64 carry. Padded inputs can retain high zeroes in the output; callers
+/// using scratch/split inputs must trim before relying on length-based comparison.
 fn add_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
     let mut out = Vec::with_capacity(long.len() + 1);
@@ -164,7 +196,7 @@ fn add_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     out
 }
 
-/// `a - b` for `a >= b`.
+/// Return trimmed `a - b`; the caller establishes `a >= b` so no final borrow remains.
 fn sub_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     let mut out = Vec::with_capacity(a.len());
     let mut borrow = 0_u64;
@@ -475,7 +507,8 @@ fn divmod_dc_3n2n(a: &[u32], v: &[u32], n: usize) -> (Vec<u32>, Vec<u32>) {
     (quot, remainder)
 }
 
-/// Left shift by `bits < 32`; `grow` appends the carry-out limb.
+/// Shift by `bits < 32`, retaining input width unless `grow` appends a carry limb (even zero).
+/// Without growth the caller must know the top carry is zero or intentionally discard it.
 fn shl_small(a: &[u32], bits: u32, grow: bool) -> Vec<u32> {
     let mut out = Vec::with_capacity(a.len() + 1);
     if bits == 0 {
@@ -496,7 +529,7 @@ fn shl_small(a: &[u32], bits: u32, grow: bool) -> Vec<u32> {
     out
 }
 
-/// Right shift by `bits < 32`.
+/// Shift right by `bits < 32`, retaining input limb count; the caller trims high zeroes.
 fn shr_small(a: &[u32], bits: u32) -> Vec<u32> {
     if bits == 0 {
         return a.to_vec();
@@ -509,7 +542,8 @@ fn shr_small(a: &[u32], bits: u32) -> Vec<u32> {
     out
 }
 
-/// `(quotient, remainder)` of magnitudes; `v` must be non-empty.
+/// Divide trimmed magnitudes, requiring nonempty `v`; return trimmed quotient and remainder.
+/// The remainder is less than `v`. Single-limb division avoids Algorithm D's two-limb precondition.
 fn divmod_mag(u: &[u32], v: &[u32]) -> (Vec<u32>, Vec<u32>) {
     if cmp_mag(u, v) == Ordering::Less {
         return (Vec::new(), u.to_vec());
@@ -527,6 +561,7 @@ fn divmod_mag(u: &[u32], v: &[u32]) -> (Vec<u32>, Vec<u32>) {
     divmod_dc(u, v)
 }
 
+/// Return trimmed `a * 2^n`; addressability and any resource ceiling are the caller's checks.
 fn shl_mag(a: &[u32], n: usize) -> Vec<u32> {
     if a.is_empty() {
         return Vec::new();
@@ -539,6 +574,7 @@ fn shl_mag(a: &[u32], n: usize) -> Vec<u32> {
     out
 }
 
+/// Return trimmed unsigned `floor(a / 2^n)`; counts beyond the magnitude return empty zero.
 fn shr_mag(a: &[u32], n: usize) -> Vec<u32> {
     let limbs = n / LIMB_BITS;
     if limbs >= a.len() {
@@ -551,6 +587,7 @@ fn shr_mag(a: &[u32], n: usize) -> Vec<u32> {
     out
 }
 
+/// Count significant bits of a trimmed magnitude in O(1), with empty input reporting zero.
 fn bit_len_mag(a: &[u32]) -> u64 {
     match a.last() {
         None => 0,
@@ -561,6 +598,7 @@ fn bit_len_mag(a: &[u32]) -> u64 {
     }
 }
 
+/// Inspect a zero-based magnitude bit; missing high limbs are zero rather than an error.
 fn get_bit(a: &[u32], index: usize) -> bool {
     a.get(index / LIMB_BITS)
         .is_some_and(|limb| (limb >> (index % LIMB_BITS)) & 1 == 1)
@@ -579,6 +617,7 @@ fn trailing_zeros_mag(a: &[u32]) -> u64 {
     zeros
 }
 
+/// Negate within a fixed limb width modulo BASE^len, retaining all sign-extension limbs.
 fn negate_twos(v: &mut [u32]) {
     let mut carry = true;
     for limb in v.iter_mut() {
@@ -588,6 +627,7 @@ fn negate_twos(v: &mut [u32]) {
     }
 }
 
+/// Convert a native unsigned value into at most four trimmed little-endian limbs.
 fn u128_limbs(x: u128) -> Vec<u32> {
     let mut v: Vec<u32> = x
         .to_le_bytes()
@@ -646,7 +686,8 @@ fn parse_decimal_dc(digits: &[u8]) -> Result<Vec<u32>, MagnusError> {
     Ok(parse_decimal_split(digits, &pows))
 }
 
-/// Recursive half of [`parse_decimal_dc`]; `digits` are validated decimal ASCII.
+/// Recursive half of `parse_decimal_dc`; `digits` are validated decimal ASCII and `pows`
+/// contains every power needed by the recursive splits.
 fn parse_decimal_split(digits: &[u8], pows: &[Vec<u32>]) -> Vec<u32> {
     if digits.len() <= DECIMAL_PARSE_DC_THRESHOLD {
         // The all-decimal scan passed, so the chunked parse cannot fail.
@@ -673,6 +714,7 @@ fn parse_decimal_split(digits: &[u8], pows: &[Vec<u32>]) -> Vec<u32> {
 // ---------------------------------------------------------------------------------------------
 
 impl Magnus {
+    /// Canonicalize a sign/magnitude pair at the public-value boundary, including negative zero.
     fn from_parts(neg: bool, mut mag: Vec<u32>) -> Self {
         trim(&mut mag);
         let neg = neg && !mag.is_empty();
@@ -716,7 +758,8 @@ impl Magnus {
     }
 
     /// Truncate toward zero (`-2.9` gives `-2`, `-0.5` gives `0`). NaN and `±∞` fail with
-    /// [`MagnusError::NotFinite`]. O(size of the result).
+    /// [`MagnusError::NotFinite`]. Signed zero and finite magnitudes below one become canonical
+    /// integer zero. O(size of the result).
     ///
     /// # Errors
     /// [`MagnusError::NotFinite`] for NaN and infinities.
@@ -743,12 +786,16 @@ impl Magnus {
         Ok(if negative { -magnitude } else { magnitude })
     }
 
-    /// Parse optional `+`/`-` then digits of `radix` (either case; no prefix, no separators,
-    /// any length). Same acceptance as `i64::from_str_radix`, unbounded. Decimal parse is
-    /// O(M(n) log n) above `DECIMAL_PARSE_DC_THRESHOLD` digits.
+    /// Parse an optional ASCII `+`/`-` followed by one or more ASCII digits of `radix`.
+    ///
+    /// No whitespace, prefixes, or separators are accepted. Hexadecimal letters may use either
+    /// case; leading zeroes are accepted and signed zero is normalized to zero. Input length has
+    /// no configured ceiling. Large decimal inputs use recursive splitting; other radices and
+    /// short decimal inputs use chunked multiply-add parsing.
     ///
     /// # Errors
-    /// [`MagnusError::Malformed`] for empty text, a bare sign, or a non-digit.
+    /// Returns [`MagnusError::Malformed`] for empty text, a bare sign, or any byte that is not
+    /// an ASCII digit in the selected base. No partially parsed value is returned.
     pub fn parse_radix(text: &str, radix: Radix) -> Result<Self, MagnusError> {
         let (neg, digits) = match text.as_bytes().first() {
             Some(b'-') => (true, &text.as_bytes()[1..]),
@@ -774,9 +821,12 @@ impl Magnus {
         Magnus::parse_radix(text, Radix::Dec)
     }
 
-    /// Render in `radix`: lowercase digits, no prefix, a leading `-` for negatives (the exact
-    /// inverse of [`Magnus::parse_radix`]). Decimal is O(M(n) log n) above
-    /// `DECIMAL_RENDER_DC_THRESHOLD` limbs and O(n²) below; radix 2/8/16 is O(n).
+    /// Render canonical digits in `radix`, with lowercase letters and `-` only for negatives.
+    ///
+    /// Zero is `"0"`; no prefix, leading `+`, redundant zeroes, separators, or whitespace are
+    /// emitted. Parsing the output with the same radix recovers the value, not the original
+    /// spelling of parsed input. Large decimal values use recursive division; small decimal
+    /// values peel nine-digit chunks. Binary, octal, and hexadecimal rendering is linear in bits.
     #[must_use]
     pub fn to_string_radix(&self, radix: Radix) -> String {
         let digits = self.digits_radix(radix);
@@ -787,6 +837,7 @@ impl Magnus {
         }
     }
 
+    /// Render only the nonnegative magnitude, leaving sign handling to Display or the wrapper.
     fn digits_radix(&self, radix: Radix) -> String {
         if self.mag.is_empty() {
             return "0".to_owned();
@@ -813,8 +864,8 @@ impl Magnus {
     }
 }
 
-/// Nine-decimal-digit peel: O(n²) in the limb count. It stays the base case below
-/// [`DECIMAL_RENDER_DC_THRESHOLD`] limbs and is the equality oracle for the recursive split
+/// Nine-decimal-digit peel: O(n²) in the limb count. It stays the base case at or below
+/// `DECIMAL_RENDER_DC_THRESHOLD` limbs and is the equality oracle for the recursive split
 /// (`decimal_render_matches_peel_oracle`).
 fn render_decimal_peel(mag: &[u32]) -> String {
     if mag.is_empty() {
@@ -836,7 +887,7 @@ fn render_decimal_peel(mag: &[u32]) -> String {
     out
 }
 
-/// Decimal render: the nine-digit peel below [`DECIMAL_RENDER_DC_THRESHOLD`] limbs, otherwise a
+/// Decimal render: the nine-digit peel at or below `DECIMAL_RENDER_DC_THRESHOLD` limbs, otherwise a
 /// recursive split at the largest `10^(9·2^k)` below the value. Each split divides with
 /// `divmod_mag` and zero-pads the low half to the split width, so the cost follows M(n) log n
 /// instead of the peel's O(n²).
@@ -858,7 +909,7 @@ fn render_decimal(mag: &[u32]) -> String {
     render_decimal_split(mag, &pows)
 }
 
-/// Recursive half of [`render_decimal`]; `pows` is the power table built for the top value,
+/// Recursive half of `render_decimal`; `pows` is the power table built for the top value,
 /// truncated to the powers at or below the current split.
 fn render_decimal_split(mag: &[u32], pows: &[Vec<u32>]) -> String {
     if mag.len() <= DECIMAL_RENDER_DC_THRESHOLD {
@@ -948,13 +999,13 @@ impl Magnus {
         self.neg
     }
 
-    /// True for odd values (floor semantics: `-3` is odd). O(1).
+    /// True when the magnitude's low bit is set, including for negative odd values. O(1).
     #[must_use]
     pub fn is_odd(&self) -> bool {
         self.mag.first().is_some_and(|limb| limb & 1 == 1)
     }
 
-    /// `-1`, `0` or `1`. O(1).
+    /// Return `-1` for negatives, `0` for zero, and `1` for positives. O(1).
     #[must_use]
     pub fn signum(&self) -> i8 {
         if self.mag.is_empty() {
@@ -973,7 +1024,10 @@ impl Magnus {
         bit_len_mag(&self.mag)
     }
 
-    /// True when `bit_len()` is above `ceiling_bits` (ruling 45 post-check for `+ -`). O(1).
+    /// Test whether magnitude bit length is strictly above `ceiling_bits`; equality is allowed.
+    ///
+    /// O(1). Zero fits a zero-bit ceiling. This only inspects an already-computed value, so it
+    /// can support a result check after addition/subtraction but cannot prevent their allocation.
     #[must_use]
     pub fn exceeds_ceiling(&self, ceiling_bits: u64) -> bool {
         self.bit_len() > ceiling_bits
@@ -988,6 +1042,7 @@ impl Magnus {
         }
     }
 
+    /// Read up to four magnitude limbs, ignoring sign; `None` means more than 128 bits.
     fn mag_u128(&self) -> Option<u128> {
         if self.mag.len() > 4 {
             return None;
@@ -1000,7 +1055,7 @@ impl Magnus {
         )
     }
 
-    /// Exact `u128`, or `None` when out of range. O(1).
+    /// Return the exact `u128`, or `None` for negatives or magnitudes above `u128::MAX`. O(1).
     #[must_use]
     pub fn to_u128(&self) -> Option<u128> {
         if self.neg { None } else { self.mag_u128() }
@@ -1033,8 +1088,10 @@ impl Magnus {
         self.to_i128().and_then(|v| i64::try_from(v).ok())
     }
 
-    /// The low 128 bits of the infinite two's-complement form (`x mod 2^128`), the basis of
-    /// `↦ wrapping<W>` (ruling 24): truncate the result to `W` bits. O(1).
+    /// Return `self mod 2^128`, the low bits of the infinite two's-complement representation.
+    ///
+    /// Unlike exact narrowing this deliberately discards high bits and represents negatives
+    /// modulo `2^128`. Callers can mask further for narrower wrapping conversions. O(1).
     #[must_use]
     pub fn low_u128_wrapping(&self) -> u128 {
         let mut low = 0_u128;
@@ -1044,8 +1101,9 @@ impl Magnus {
         if self.neg { low.wrapping_neg() } else { low }
     }
 
-    /// Nearest `f64`, ties to even; `±∞` when the magnitude rounds to at least `2^1024`
-    /// (ruling 40: the IEEE default, never a trap). O(n).
+    /// Round to nearest `f64`, ties to even, returning signed infinity on overflow rather than
+    /// an error. Magnitudes at least `2^1024 - 2^970` round to infinity. Zero becomes positive
+    /// zero; integer values never produce NaN. O(n) in the magnitude limb count.
     #[must_use]
     pub fn to_f64(&self) -> f64 {
         let len = self.bit_len();
@@ -1077,8 +1135,11 @@ impl Magnus {
         if self.neg { -magnitude } else { magnitude }
     }
 
-    /// Minimal two's-complement bytes, most significant first (Java `toByteArray`: zero is
-    /// `[0]`; a positive value whose top bit is set gets a leading `0`). O(n).
+    /// Encode minimal signed two's-complement bytes, most significant first. O(n).
+    ///
+    /// Zero is `[0]`, never empty. A positive value whose top magnitude bit is set gets a leading
+    /// zero byte; negative values keep just enough `0xff` sign extension to retain their sign.
+    /// Decoding with [`Magnus::from_bytes_be`] recovers the original integer.
     #[must_use]
     pub fn to_bytes_be(&self) -> Vec<u8> {
         let mut bytes = self.to_bytes_le();
@@ -1104,8 +1165,11 @@ impl Magnus {
         bytes
     }
 
-    /// Decode two's-complement bytes (any length, most significant first); the exact inverse
-    /// of [`Magnus::to_bytes_be`]. Empty input is zero. O(n).
+    /// Decode signed two's-complement bytes, most significant first. O(n).
+    ///
+    /// Empty input is zero; otherwise the first byte's high bit gives the sign. Redundant sign
+    /// extension is accepted and normalized away, so re-encoding can produce fewer bytes. This
+    /// reverses byte order and delegates to [`Magnus::from_bytes_le`].
     #[must_use]
     pub fn from_bytes_be(bytes: &[u8]) -> Self {
         let mut le = bytes.to_vec();
@@ -1113,7 +1177,12 @@ impl Magnus {
         Magnus::from_bytes_le(&le)
     }
 
-    /// Decode two's-complement bytes (any length, least significant first). O(n).
+    /// Decode two's-complement bytes of any length, least significant first. O(n).
+    ///
+    /// Empty input is zero. The top bit of the last byte is the sign; redundant sign extension
+    /// is accepted and normalized away. Use an extra high zero byte for an unsigned magnitude
+    /// whose highest bit is set. Rendering again produces minimal, not necessarily identical,
+    /// bytes.
     #[must_use]
     pub fn from_bytes_le(bytes: &[u8]) -> Self {
         let Some(&top) = bytes.last() else {
@@ -1139,7 +1208,8 @@ impl Magnus {
         v
     }
 
-    /// Inverse of `to_twos`: the top bit of the top limb is the sign.
+    /// Interpret the top limb's high bit as sign and normalize the result; empty input is zero.
+    /// Negative inputs are negated at their supplied width before sign/magnitude construction.
     fn from_twos(mut limbs: Vec<u32>) -> Self {
         let neg = limbs.last().is_some_and(|top| top >> 31 == 1);
         if neg {
@@ -1154,6 +1224,8 @@ impl Magnus {
 // ---------------------------------------------------------------------------------------------
 
 impl Magnus {
+    /// Add canonical signed values by selecting unsigned addition or ordered subtraction.
+    /// Opposite equal magnitudes use the unique zero rather than preserving either sign.
     fn add_ref(&self, rhs: &Magnus) -> Magnus {
         if self.neg == rhs.neg {
             return Magnus::from_parts(self.neg, add_mag(&self.mag, &rhs.mag));
@@ -1165,19 +1237,26 @@ impl Magnus {
         }
     }
 
+    /// Copy and negate, restoring zero's nonnegative sign through `from_parts`.
     fn neg_ref(&self) -> Magnus {
         Magnus::from_parts(!self.neg, self.mag.clone())
     }
 
+    /// Multiply magnitudes and combine signs, without a caller resource ceiling.
     fn mul_ref(&self, rhs: &Magnus) -> Magnus {
         Magnus::from_parts(self.neg != rhs.neg, mul_mag(&self.mag, &rhs.mag))
     }
 
-    /// `self * rhs`, failing before any allocation when even the smallest possible product
-    /// would be longer than `ceiling_bits` (ruling 45), and after when it is. O(n·m).
+    /// Compute `self * rhs` only if its magnitude fits the inclusive `ceiling_bits` limit.
+    ///
+    /// For nonzero operands, the sum of their bit lengths minus one is a lower bound; if it
+    /// already exceeds the ceiling, failure occurs before product allocation. Otherwise the
+    /// exact product is computed and checked, so rejection can still follow allocation. Zero
+    /// fits any ceiling. Uses the same schoolbook/Karatsuba selection as unbounded multiplication.
     ///
     /// # Errors
-    /// [`MagnusError::CeilingExceeded`].
+    /// Returns [`MagnusError::CeilingExceeded`] when the lower bound or actual result is too large.
+    /// Temporary allocation and work are not bounded by this result-size check.
     pub fn mul_within(&self, rhs: &Magnus, ceiling_bits: u64) -> Result<Magnus, MagnusError> {
         if !self.is_zero() && !rhs.is_zero() {
             let least = self
@@ -1196,8 +1275,10 @@ impl Magnus {
     }
 
     /// Floor quotient and floor remainder together: `self == rhs * q + r` and `r` takes the
-    /// sign of `rhs` (or is zero). Divide-and-conquer above `DIVMOD_THRESHOLD` divisor limbs,
-    /// Knuth Algorithm D below.
+    /// sign of `rhs` (or is zero), with `|r| < |rhs|`. The quotient rounds toward negative
+    /// infinity, not toward zero: `-7 / 3` gives `(-3, 2)`. A zero dividend gives `(0, 0)`.
+    /// Single-limb division, Knuth Algorithm D, or recursive block division is selected by
+    /// divisor size. No resource ceiling is applied.
     ///
     /// # Errors
     /// [`MagnusError::DivisionByZero`].
@@ -1236,20 +1317,33 @@ impl Magnus {
         self.div_mod_floor(rhs).map(|(_, r)| r)
     }
 
-    /// `potentia`: exact `self^exp` by left-to-right squaring, O(M(n·e) · log e). `0^0 == 1`.
+    /// Compute exact `self^exp` by left-to-right squaring; `0^0 == 1`.
+    ///
+    /// This delegates to [`Magnus::potentia_within`] with `u64::MAX` as the bit ceiling. For
+    /// nonnegative exponents, bases `0`, `1`, and `-1` are handled without materializing the
+    /// exponent as a machine integer. Other bases require an exponent that fits `u64`.
     ///
     /// # Errors
-    /// [`MagnusError::NegativeExponent`] for `exp < 0` (ruling 28);
-    /// [`MagnusError::Unrepresentable`] when `|self| >= 2` and `exp` does not fit a `u64`.
+    /// Returns [`MagnusError::NegativeExponent`] for a negative exponent, even for a small base;
+    /// [`MagnusError::Unrepresentable`] for a larger base with an exponent above `u64`; or
+    /// [`MagnusError::CeilingExceeded`] if the delegated bit-length check fails.
     pub fn potentia(&self, exp: &Magnus) -> Result<Magnus, MagnusError> {
         self.potentia_within(exp, u64::MAX)
     }
 
-    /// `potentia` with a result bit-length ceiling (ruling 45): fails before computing when
-    /// the smallest possible result already exceeds `ceiling_bits`.
+    /// Compute an integer power with an inclusive magnitude bit-length check on the general path.
+    ///
+    /// A zero exponent returns one immediately; bases `0`, `1`, and `-1` also return directly for
+    /// nonnegative exponents. These fast paths do not check `ceiling_bits`, so a zero-bit ceiling
+    /// can still return `1` or `-1`. Callers requiring a strict ceiling must check those results.
+    /// For other bases, a lower-bound check can reject before computing; a final check rejects
+    /// actual oversize results. Intermediate squares/products are not ceiling-checked.
     ///
     /// # Errors
-    /// As [`Magnus::potentia`], plus [`MagnusError::CeilingExceeded`].
+    /// Returns [`MagnusError::NegativeExponent`] before considering fast paths, or
+    /// [`MagnusError::Unrepresentable`] when a general-path exponent does not fit `u64`.
+    /// Returns [`MagnusError::CeilingExceeded`] when a general-path size check fails; this is
+    /// not a bound on peak allocation or a guarantee that allocation failures are recoverable.
     pub fn potentia_within(&self, exp: &Magnus, ceiling_bits: u64) -> Result<Magnus, MagnusError> {
         if exp.neg {
             return Err(MagnusError::NegativeExponent);
@@ -1259,7 +1353,7 @@ impl Magnus {
         }
         let small_base = self.is_zero() || self.mag == [1];
         let Some(count) = exp.to_u64() else {
-            // The exponent exceeds 2^64: only 0, 1 and -1 have a representable power.
+            // An exponent beyond u64 can be answered without iteration only for 0, 1 and -1.
             if !small_base {
                 return Err(MagnusError::Unrepresentable);
             }
@@ -1294,11 +1388,14 @@ impl Magnus {
         Ok(result)
     }
 
-    /// `self ⇐ count`: `self * 2^count`, uncapped. O(n + count/32).
+    /// Compute exact `self * 2^count` without a configured result ceiling. O(n + count/32).
+    ///
+    /// Zero stays zero for every count, without allocating a shifted magnitude. Nonzero inputs
+    /// retain their sign. Passing the size checks does not guarantee an allocation can succeed.
     ///
     /// # Errors
-    /// [`MagnusError::Unrepresentable`] when the result could not be addressed on this
-    /// machine (a non-zero value shifted by more than `usize::MAX` bits).
+    /// Returns [`MagnusError::Unrepresentable`] if a nonzero input's count cannot fit `usize`,
+    /// or if adding that count to the current limb storage width plus one limb overflows `usize`.
     pub fn shl(&self, count: u64) -> Result<Magnus, MagnusError> {
         if self.is_zero() {
             return Ok(Magnus::zero());
@@ -1313,10 +1410,15 @@ impl Magnus {
         Ok(Magnus::from_parts(self.neg, shl_mag(&self.mag, count)))
     }
 
-    /// `shl` with a result bit-length ceiling (ruling 45), checked before allocating. O(n).
+    /// Shift left with an inclusive result bit-length ceiling checked before shifted allocation.
+    ///
+    /// For nonzero inputs the result has `bit_len() + count` bits; this check uses saturating
+    /// addition. Zero fits even a zero-bit ceiling. Storage still grows with `count / 32`, and
+    /// a result-size ceiling is not a guarantee of sufficient process memory.
     ///
     /// # Errors
-    /// [`MagnusError::CeilingExceeded`], [`MagnusError::Unrepresentable`].
+    /// Returns [`MagnusError::CeilingExceeded`] when the saturating bit-length estimate is above
+    /// `ceiling_bits`, or [`MagnusError::Unrepresentable`] from [`Magnus::shl`]'s address checks.
     pub fn shl_within(&self, count: u64, ceiling_bits: u64) -> Result<Magnus, MagnusError> {
         if !self.is_zero() && self.bit_len().saturating_add(count) > ceiling_bits {
             return Err(MagnusError::CeilingExceeded);
@@ -1338,7 +1440,10 @@ impl Magnus {
         Magnus::from_parts(true, add_mag(&shifted, &[1]))
     }
 
-    /// Shift left by a `Magnus` count.
+    /// Shift left by an arbitrary-precision count, rejecting negatives before checking the value.
+    ///
+    /// Zero accepts any nonnegative count; other values require a count fitting `u64` and then
+    /// follow [`Magnus::shl`]. No configured bit ceiling is imposed.
     ///
     /// # Errors
     /// [`MagnusError::NegativeShift`], and as [`Magnus::shl`]; a count above `u64` with a
@@ -1353,7 +1458,9 @@ impl Magnus {
         self.shl(count.to_u64().ok_or(MagnusError::Unrepresentable)?)
     }
 
-    /// Shift right by a `Magnus` count.
+    /// Arithmetic right shift by an arbitrary-precision count, flooring the division by a power
+    /// of two. Nonnegative counts beyond `u64` use `u64::MAX`, giving the same `0`/`-1` saturation
+    /// as [`Magnus::shr`] for addressable magnitudes. Zero also rejects negative counts.
     ///
     /// # Errors
     /// [`MagnusError::NegativeShift`].
@@ -1364,6 +1471,9 @@ impl Magnus {
         Ok(self.shr(count.to_u64().unwrap_or(u64::MAX)))
     }
 
+    /// Apply a limbwise boolean operation at a common two's-complement width, then normalize.
+    /// One extra limb preserves both operands' sign extension, making the finite operation agree
+    /// with infinite two's complement even when the result changes sign.
     fn bitwise(&self, rhs: &Magnus, op: fn(u32, u32) -> u32) -> Magnus {
         let len = self.mag.len().max(rhs.mag.len()) + 1;
         let a = self.to_twos(len);
@@ -1396,6 +1506,8 @@ impl Magnus {
     }
 }
 
+// Keep all owned/borrowed operator combinations on the same arithmetic path; borrowing does
+// not change normalization or result semantics; owned inputs do not enable a separate algorithm.
 macro_rules! forward_binop {
     ($trait:ident, $method:ident, |$a:ident, $b:ident| $body:expr) => {
         impl std::ops::$trait<&Magnus> for &Magnus {
@@ -1426,7 +1538,8 @@ macro_rules! forward_binop {
     };
 }
 
-// `+` and `-` are O(n); `*` is O(n·m) and unbounded (use `mul_within` under a ceiling).
+// Operators impose no resource ceiling: addition/subtraction are linear in limb count, while
+// multiplication selects schoolbook or Karatsuba. Resource-limited products use mul_within.
 forward_binop!(Add, add, |a, b| a.add_ref(b));
 forward_binop!(Sub, sub, |a, b| a.add_ref(&b.neg_ref()));
 forward_binop!(Mul, mul, |a, b| a.mul_ref(b));
@@ -1445,6 +1558,7 @@ impl std::ops::Neg for Magnus {
     }
 }
 
+// For negative values a larger magnitude is a smaller integer; canonical zero needs no extra case.
 impl Ord for Magnus {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self.neg, other.neg) {

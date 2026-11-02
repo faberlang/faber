@@ -1,4 +1,22 @@
-//! Package-MIR run/build route API: route selection, image loading, and the stdio entry.
+//! Package MIR artifact construction, runner admission, and public run/check routes.
+//!
+//! Source routes ask `driver` for one coherent prepared/lowered package; FMIR routes ask `image`
+//! to decode owned program/type/symbol data, then rebuild and validate the runtime context before
+//! execution. Build routes create directories and overwrite files through `manifest`; scena
+//! stores only source metadata and recompiles its saved entry when run. No target tools are
+//! launched here. Analysis/device-builder callbacks and the caller's `Host` own further effects.
+//!
+//! Explicit selection overrides stored selection, then missing stored selection means auto.
+//! Selection-aware source runs force host-form kernels for reference/CPU; files cannot re-lower.
+//! Runner admission permits those two explicit host requests even with a device section, permits
+//! auto only without one, and rejects GPU requests without fallback. Device execution needs the
+//! product's in-process session and the lowered-unit callback, not these image runner routes.
+//!
+//! Errors before execution return diagnostics without invoking the entry. Runtime failures may
+//! follow visible host effects and are not rolled back. Metered routes retain started-run
+//! diagnostics beside statistics; build failures can leave directories or earlier output behind.
+//! Host panics or nonreturning exits are not caught by these wrappers. `FmirImageRouteDecision`
+//! is inspection metadata, not a validation token or execution promise.
 
 use radix_types::KernelLowering;
 use std::borrow::Cow;
@@ -16,19 +34,22 @@ use super::{
     write_package_image,
 };
 
-/// The started package run's diagnostic-statistics outcome (RSM route
-/// transport): the meter summary plus the started run's status. Compile/load
-/// failures happen before a runner starts and remain the route's `Err`
-/// (diagnostics without a summary); runtime diagnostics are retained here so
-/// the caller receives the artifact and the failure together.
+/// Diagnostic meter output and status for a package run that actually started.
+///
+/// Compilation, decoding, argument binding, validation, or route rejection uses the enclosing
+/// API's `Err` instead, without statistics. A runtime error is retained here so callers do not
+/// lose the collected summary when execution fails.
 #[derive(Debug)]
 pub struct PackageRunStats {
+    /// Collected function-level and aggregate runner measurements, including partial failed runs.
     pub stats: RunnerStats,
+    /// Started-run success or runtime diagnostics. `Ok(())` is not the process exit status;
+    /// successful return/CLI statuses are delivered through the supplied host's `exit` method.
     pub result: Result<(), Vec<Diagnostic>>,
 }
 
-/// The lowering config a selection runs under: `cpu` lowers kernels as
-/// ordinary host functions, every other selection leaves the config alone.
+/// Clone config only for explicit reference/CPU requests, forcing host-form kernel lowering.
+/// Other requests preserve the caller's config, including any existing kernel policy.
 fn config_for_selection(config: &Config, selection: DeviceSelection) -> Cow<'_, Config> {
     match selection.kernel_lowering() {
         KernelLowering::Device => Cow::Borrowed(config),
@@ -48,14 +69,20 @@ fn host_argumenta<H: Host + ?Sized>(
         .to_vec())
 }
 
-/// Prepare the package under the interpreted consumer, bind the host's
-/// program arguments into the CLI entry record exactly as the image routes do,
-/// and lend the lowered unit, the argument-bound validated program, and the
-/// declared CLI exit code to `run`. This is the in-process device route's
-/// operand-binding seam: the caller runs the entry itself and applies
-/// `host.exit(code)` on success.
+/// Prepare an interpreted package and lend a runtime-argument-bound validated program to `run`.
+///
+/// Reads host arguments before preparation, then clones MIR and reconstructs its matching type,
+/// symbol, and validation state for binding. The original lowered unit remains available for
+/// device metadata; its own program is not the bound clone. Callback lifetimes prevent retaining
+/// references to these temporary arenas. No entry is invoked by this helper itself.
+///
+/// The callback receives the declared constant CLI exit status (`None` when absent) and the host.
+/// It owns execution, device admission, and any successful `host.exit(code)` handling. This is the
+/// source-backed seam for a product in-process device session, not the loaded-image runner route.
+///
 /// # Errors
-/// Returns an error when the input is invalid or the arguments do not bind.
+/// Returns host-argument, preparation, type reconstruction, CLI-binding, revalidation, or callback
+/// diagnostics. The callback is not called when any prior step fails.
 pub fn with_interpreted_bound_package_mir<R, H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -103,8 +130,16 @@ pub fn with_interpreted_bound_package_mir<R, H: Host + ?Sized>(
     })
 }
 
+/// Analyze a source package, assemble an in-memory image, and run it through runner admission.
+///
+/// Uses host arguments for immediate CLI planning and the image's stored device selection (auto
+/// when no device section exists). This is not an in-process GPU session; device-bearing images
+/// under non-host selections are rejected. Successful runs can call `host.exit` for an entry
+/// return or recorded CLI status; host effects before a runtime failure are not rolled back.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns host-argument, analysis/link/lower, image assembly, selection/admission, CLI-binding,
+/// validation, or runner diagnostics. The entry is not run if preparation or admission fails.
 pub fn run_package_mir<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -120,20 +155,21 @@ pub fn run_package_mir<H: Host + ?Sized>(
             FmirPackageImageFormat::Source,
             seams,
         )?;
-        // The one host-construction policy (N1.1/N1.5, S1-6): the image's own
-        // `[device]` section decides whether the route carries a device
-        // program, and the resolved selection applies before launch — a
-        // device-bearing image runs through the composite host's device route
-        // (host driver); anything else runs the CPU/FMIR runner.
+        // Use the same admission path as persisted images. Retaining a source-built image's
+        // validation metadata must not bypass its stored device-selection policy.
         run_loaded_fmir_image_route(image, host)
     })
 }
 
-/// [`run_package_mir`] with an explicit selection override (the CLI
-/// `--device` flag, N1.1 precedence: CLI > image's declared selection >
-/// `auto`).
+/// Run a source package with an explicit selection overriding any stored device request.
+///
+/// Reference/CPU requests force host-form kernel lowering in a cloned config. Other selections
+/// preserve config, but runner admission still refuses GPU execution rather than falling back.
+/// Reads host arguments, performs immediate CLI planning, and otherwise follows `run_package_mir`.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns argument-read, preparation, image assembly, admission, binding, validation, or runtime
+/// diagnostics. Effects from an entry that already started are not rolled back.
 pub fn run_package_mir_with_selection<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -155,12 +191,18 @@ pub fn run_package_mir_with_selection<H: Host + ?Sized>(
     })
 }
 
-/// [`run_package_mir_with_selection`] with the opt-in diagnostic meter (RSM
-/// route transport): the CPU/FMIR leg collects the runner summary. The
-/// single-source route is intentionally out of scope (refused by the faber CLI
-/// layer, RSM-3).
+/// Run a source package with an explicit selection and opt-in diagnostic meter.
+///
+/// Uses the same selection, host-form lowering, and admission rules as
+/// `run_package_mir_with_selection`. A started run returns `PackageRunStats` even on runtime
+/// failure; its `result` must be checked independently of the outer result. Host effects and
+/// normal execution follow the unmetered route. On success the meter path prefers an integer
+/// entry return to the recorded CLI status; the unmetered image path applies a recorded status
+/// after reporting any integer return.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns diagnostics without a summary for failures before the runner starts: argument reads,
+/// preparation, image assembly, admission, runtime binding, or validation.
 pub fn run_package_mir_with_selection_and_stats<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -182,11 +224,17 @@ pub fn run_package_mir_with_selection_and_stats<H: Host + ?Sized>(
     })
 }
 
-/// Run a FHIR-loaded package in-process: reconstruct the package from the
-/// envelope, lower to FMIR, and execute with the provided host — no Rust, no
-/// source checkout. Local imports resolve from the envelope's link table.
+/// Lower and run an already reconstructed FHIR package using its explicit local-import links.
+///
+/// `loaded_links` maps each caller path and binding spelling to the linked unit path. Local
+/// resolution uses this table rather than source discovery. Reads arguments from `host`, uses
+/// immediate CLI planning, and supplies an empty device config during preparation. Library
+/// resolution still uses the supplied package/seams; this is not a blanket no-I/O guarantee.
+/// Runs directly with kernels refused, rather than using image selection admission.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns host-argument, qualification, CLI/link/lower, image assembly, binding, validation, or
+/// runtime diagnostics. Does not execute an entry if an earlier step fails.
 pub fn run_package_mir_from_loaded<H: Host + ?Sized>(
     config: &Config,
     package: AnalyzedProgram,
@@ -215,8 +263,15 @@ pub fn run_package_mir_from_loaded<H: Host + ?Sized>(
     )
 }
 
+/// Prepare a source package and write its scena metadata under `target/faber-mir/image.toml`.
+///
+/// Uses immediate CLI planning with `argumenta`. Creates the artifact directory and replaces any
+/// previous manifest. The returned artifact stores the prepared entry privately, not the lowered
+/// MIR or supplied arguments; running it recompiles that source with the then-current host argv.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns analysis/CLI/link/lower/validation, device-config, layout-discovery, directory-creation,
+/// or write diagnostics. Filesystem changes are not transactional and no entry is executed.
 pub fn build_package_mir_artifact(
     config: &Config,
     input: &Path,
@@ -240,8 +295,16 @@ pub fn build_package_mir_artifact(
     })
 }
 
+/// Prepare a source package and write `target/faber-mir/image.fmir.txt`.
+///
+/// Uses image-style CLI planning: supported operand values bind at run time rather than being
+/// fixed from `argumenta`. Serializes source identities, type/symbol snapshots, and MIR JSON in
+/// a TOML envelope, plus any device payload supplied by the seam. Creates the output directory
+/// and replaces an existing image. In-memory validation side tables are not fully serialized.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns preparation/CLI, discovery, source-read, device-payload, encoding, directory, or write
+/// diagnostics. Prior filesystem effects are not rolled back; the program is not executed.
 pub fn build_package_fmir_text_image(
     config: &Config,
     input: &Path,
@@ -269,8 +332,16 @@ pub fn build_package_fmir_text_image(
     )
 }
 
+/// Prepare a source package and write the binary `target/faber-mir/image.fmir`.
+///
+/// Shares deferred runtime CLI planning and metadata construction with the text builder, but
+/// encodes a postcard envelope containing MIR directly. Creates directories and replaces any
+/// existing image. The file omits in-memory validation side tables needed by some programs;
+/// successful writing does not prove that a later loaded-image run can revalidate them.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns preparation/CLI, discovery, source-read, device-payload, encoding, directory, or write
+/// diagnostics. No entry is executed and failed writes are not rolled back.
 pub fn build_package_fmir_image(
     config: &Config,
     input: &Path,
@@ -294,16 +365,61 @@ pub fn build_package_fmir_image(
     )
 }
 
-/// Build the FMIR binary image AND run it from the in-memory image (FMIR
-/// e2e-hardening CTO-1): the source-built image carries the merged program's
-/// struct/variant validation metadata (`FmirValidationMetadata`), which the
-/// image-FILE round-trip drops — so running a library-backed package (struct
-/// literals, method calls, field projections) from the file failed at run
-/// with missing field metadata. The image file is still written so the
-/// artifact surface is unchanged; the run consumes the in-memory image under
-/// the same host-construction policy (CPU runner vs device route).
+/// Run FMIR-family preparation under deferred-runtime CLI planning, without writing an image.
+///
+/// Shares the driver gate with text/binary image builds, including qualification, linking,
+/// lowering, validation, runtime-requirement collection, and device config projection. Success
+/// proves that preparation passed, not that source hashing, payload construction, encoding, I/O,
+/// runner admission, or execution will succeed later. Reads/callbacks during preparation remain.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns preparation diagnostics, including unsupported runtime-CLI shapes. No entry executes.
+pub fn check_package_fmir_route(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+) -> Result<(), Vec<Diagnostic>> {
+    with_prepared_package_mir_with_cli_mode(
+        config,
+        input,
+        &[],
+        CliPlanningMode::FmirTextRuntime,
+        seams,
+        |_, _| Ok(()),
+    )
+}
+
+/// Run scena preparation with immediate CLI planning and empty arguments, writing nothing.
+///
+/// Shares the build route's driver gates, not its filesystem writes or subsequent execution.
+/// Required arguments can therefore reject this check; it is not the argv-free `check --lower`
+/// planning mode. Preparation may still read source/manifest/library data through its seams.
+///
+/// # Errors
+/// Returns analysis, CLI-planning, linking, lowering, validation, or device-config diagnostics.
+pub fn check_package_scena_route(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+) -> Result<(), Vec<Diagnostic>> {
+    with_prepared_package_mir(config, input, &[], seams, |_, _| Ok(()))
+}
+
+/// Write a binary FMIR artifact but execute the matching source-built in-memory image.
+///
+/// Uses image-style runtime CLI binding, not the caller's current argv during preparation.
+/// Unlike a file reload, the in-memory image retains merged aggregate/closure validation facts;
+/// this permits programs that cannot yet revalidate from the serialized image's empty side tables.
+/// Both in-memory and serialized image assembly invoke the device-section builder.
+///
+/// `selection` overrides stored selection at runner admission; this function does not adjust
+/// lowering config for it. Callers needing host-form kernels must supply the appropriate config.
+/// Writes `target/faber-mir/image.fmir` before running, so a runtime/route failure can leave a
+/// validly written artifact. GPU execution is still refused by the image runner route.
+///
+/// # Errors
+/// Returns preparation, discovery, source/payload/encoding/write, admission, binding, validation,
+/// or runtime diagnostics. Files and host effects are not rolled back on a later failure.
 pub fn run_package_fmir_built_image<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -339,8 +455,15 @@ pub fn run_package_fmir_built_image<H: Host + ?Sized>(
     )
 }
 
+/// Check a scena artifact's manifest markers, then recompile and run its stored source entry.
+///
+/// Reads `artifact.manifest_path` but does not deserialize its entry/source/requirement records.
+/// The private entry retained by the builder selects source; changed source/config/host arguments
+/// can therefore change the program that runs. `artifact.root` is not consulted for execution.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns manifest-read or required-marker diagnostics, then any `run_package_mir` diagnostics.
+/// A rejected manifest prevents recompilation/execution; later runtime effects are not rolled back.
 pub fn run_package_mir_artifact<H: Host + ?Sized>(
     config: &Config,
     artifact: &PackageMirArtifact,
@@ -372,8 +495,16 @@ fn load_fmir_text_image_from_file(
     load_fmir_text_image(&image_text, &image.image_path, seams.toolchain_version)
 }
 
+/// Read, production-decode, and run a text FMIR image using its stored selection.
+///
+/// Checks against `seams.toolchain_version` and uses host arguments for any deferred CLI schema.
+/// No source recompilation occurs. Reconstructs arenas and validation facts before running;
+/// decoded images' empty side tables can reject MIR needing aggregate/closure metadata.
+/// Device-bearing auto/GPU requests fail runner admission, never silently use host execution.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns file/decode, stored-selection/admission, requirements, type/CLI/validation, or runtime
+/// diagnostics. Host effects already performed by a started entry are not rolled back.
 pub fn run_package_fmir_text_image<H: Host + ?Sized>(
     image: &PackageFmirTextImage,
     seams: &MirSeams,
@@ -383,8 +514,14 @@ pub fn run_package_fmir_text_image<H: Host + ?Sized>(
     run_loaded_fmir_image_route(loaded, host)
 }
 
+/// Run a text FMIR file with an explicit override instead of its stored device selection.
+///
+/// Shares decoding, binding, and revalidation with `run_package_fmir_text_image`. Reference/CPU
+/// selects runner kernel execution but cannot convert an already lowered image to host form.
+/// GPU requests still fail closed. Successful return/CLI statuses go through the supplied host.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns read/decode, admission, requirements, type/CLI/validation, or runtime diagnostics.
 pub fn run_package_fmir_text_image_with_selection<H: Host + ?Sized>(
     image: &PackageFmirTextImage,
     selection: DeviceSelection,
@@ -395,8 +532,14 @@ pub fn run_package_fmir_text_image_with_selection<H: Host + ?Sized>(
     run_loaded_fmir_image_route_with_selection(loaded, selection, host)
 }
 
+/// Run the binary file named by an artifact carrier using its stored selection.
+///
+/// Delegates to `run_fmir_image_path`; possession of the path carrier bypasses no load, toolchain,
+/// runtime-requirement, CLI-binding, or MIR validation check.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns the binary path route's read/decode, selection/admission, binding/validation, or runtime
+/// diagnostics; execution effects are not rolled back on runtime failure.
 pub fn run_package_fmir_image<H: Host + ?Sized>(
     image: &PackageFmirImage,
     seams: &MirSeams,
@@ -405,8 +548,13 @@ pub fn run_package_fmir_image<H: Host + ?Sized>(
     run_fmir_image_path(&image.image_path, seams, host)
 }
 
+/// Run a binary artifact with an explicit selection overriding its stored request.
+///
+/// Delegates to `run_fmir_image_path_with_selection`. The override changes admission/kernel
+/// policy, not serialized MIR, and cannot enable GPU execution through this runner-only route.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns file/decode, admission, requirements, type/CLI/validation, or runtime diagnostics.
 pub fn run_package_fmir_image_with_selection<H: Host + ?Sized>(
     image: &PackageFmirImage,
     selection: DeviceSelection,
@@ -418,12 +566,11 @@ pub fn run_package_fmir_image_with_selection<H: Host + ?Sized>(
 
 /// Admit a loaded image to the CPU/FMIR runner route, or fail closed.
 ///
-/// The child-process device route is retired (gpu-reset C2 U7). Device
-/// execution is the in-process session, which needs a lowered unit that a
-/// loaded image does not carry, so this route never executes a device:
+/// Device execution uses the product's in-process session, which needs a lowered unit that a
+/// loaded image does not carry. The former child-process route is not available here:
 ///
-/// - `reference` and `cpu` run the image on the runner (kernels in host form), even when the
-///   image carries a device section;
+/// - `reference` and `cpu` admit the runner and permit kernels, even with a device section;
+///   this does not re-lower MIR or guarantee that every intrinsic is runner-supported;
 /// - a device-bearing image under any other selection fails with
 ///   `E_DEVICE_IMAGE_ROUTE_RETIRED`;
 /// - an explicit GPU selection with no device section fails closed.
@@ -454,10 +601,10 @@ fn admit_runner_route(
     Ok(())
 }
 
-/// **The runner route over a loaded image** (N1.1/N1.5): resolve the image's
-/// selection and run it on the CPU/FMIR runner. A device-bearing image never
-/// runs here (see [`admit_runner_route`]); an explicit GPU request never
-/// silently falls back.
+/// Resolve stored selection, then apply the explicit-selection runner admission path.
+///
+/// No device section defaults to auto; unsupported stored selections return diagnostics before
+/// execution. Explicit reference/CPU overrides use the sibling helper instead of this resolver.
 pub(super) fn run_loaded_fmir_image_route<H: Host + ?Sized>(
     image: FmirPackageImage,
     host: &mut H,
@@ -466,9 +613,11 @@ pub(super) fn run_loaded_fmir_image_route<H: Host + ?Sized>(
     run_loaded_fmir_image_route_with_selection(image, selection, host)
 }
 
-/// The same policy with an explicit selection override (the image-runner
-/// route's `--device` flag, N1.1 precedence: CLI > image's declared
-/// selection > `auto`).
+/// Admit runner execution with an overriding request, then apply its kernel policy.
+///
+/// Reference/CPU may run even with a device section; other device-bearing requests and GPU
+/// requests without a section return diagnostics. Remaining checks and host effects occur in
+/// `image::run_fmir_package_image`; no fallback or re-lowering happens here.
 pub(super) fn run_loaded_fmir_image_route_with_selection<H: Host + ?Sized>(
     image: FmirPackageImage,
     selection: DeviceSelection,
@@ -478,10 +627,10 @@ pub(super) fn run_loaded_fmir_image_route_with_selection<H: Host + ?Sized>(
     run_fmir_package_image(image, host, selection.kernel_policy())
 }
 
-/// [`run_loaded_fmir_image_route_with_selection`] with the opt-in diagnostic
-/// meter (RSM route transport): the CPU/FMIR leg arms the collector. Stats do
-/// not change the route decision; a device-bearing image or explicit GPU
-/// selection fails closed exactly as it does without stats.
+/// Apply the same admission policy as the unmetered route, then arm runner statistics.
+///
+/// Admission and pre-entry failures use the outer diagnostic result; started-run failures are
+/// retained inside `PackageRunStats`. Metering never relaxes selection or kernel policy.
 pub(super) fn run_loaded_fmir_image_route_with_selection_and_stats<H: Host + ?Sized>(
     image: FmirPackageImage,
     selection: DeviceSelection,
@@ -491,8 +640,15 @@ pub(super) fn run_loaded_fmir_image_route_with_selection_and_stats<H: Host + ?Si
     run_fmir_package_image_with_stats(image, host, selection.kernel_policy())
 }
 
+/// Read and run a binary FMIR file with no selection override.
+///
+/// Uses the stored device selection, defaulting to auto when no device section exists; unknown
+/// stored requests fail closed. Otherwise follows `run_fmir_image_path_with_selection`, including
+/// runtime CLI binding and successful status reporting through `host`.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns read/decode, stored-selection/admission, requirements, type/CLI/validation, or runtime
+/// diagnostics. A started program's earlier host effects are not rolled back.
 pub fn run_fmir_image_path<H: Host + ?Sized>(
     image_path: &Path,
     seams: &MirSeams,
@@ -515,10 +671,20 @@ fn load_fmir_image_from_path(
     load_fmir_image(&image_bytes, image_path, seams.toolchain_version)
 }
 
-/// Run an FMIR image file under the one host-construction policy, with an
-/// optional selection override (the image-runner `--device` flag).
+/// Production-decode a binary FMIR file, admit its runner route, bind arguments, and execute.
+///
+/// `Some(selection)` overrides the stored request, including an otherwise unsupported stored
+/// selection; `None` resolves the stored request or defaults to auto without a device section.
+/// Reference/CPU permits runner kernels but does not re-lower serialized MIR. GPU execution
+/// belongs to a source-backed device session and is refused here rather than falling back.
+///
+/// Reads the file and host argv as needed, rebuilds type/symbol arenas, and revalidates MIR.
+/// Successful entry-return/CLI statuses are reported through `host.exit`; runtime effects are
+/// not transactional. Decoded aggregate/closure side tables currently remain empty.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns read/decode/toolchain, selection/admission, requirements, type reconstruction,
+/// CLI-binding, validation, or runner diagnostics. No entry starts after an admission failure.
 pub fn run_fmir_image_path_with_selection<H: Host + ?Sized>(
     image_path: &Path,
     selection_override: Option<DeviceSelection>,
@@ -533,28 +699,33 @@ pub fn run_fmir_image_path_with_selection<H: Host + ?Sized>(
     run_loaded_fmir_image_route_with_selection(loaded, selection, host)
 }
 
-/// S1-5 route decision for a binary FMIR image (the image-runner route of the
-/// one host-construction policy): whether the image carries a device program,
-/// the selection request it records, and its declared backend artifacts
-/// (N1.1 / N1.7).
+/// Device declarations extracted from a decoded binary image, not a runnable-route guarantee.
+///
+/// Production envelope/device integrity has been checked by the loader, but program validation
+/// and runner admission have not occurred. An empty artifact list does not establish CPU-only
+/// execution: `requires_device` records section presence independently.
 pub struct FmirImageRouteDecision {
-    /// Whether the image carries a `device` section (N1.7). Drives the
-    /// route's `requires_device`.
+    /// Whether a device section is present, even if it declares no backend artifacts.
     pub requires_device: bool,
-    /// The selection request recorded in the image's `device` section
-    /// (fallback `auto` when the image carries none).
+    /// Stored selection, or auto when no device section exists. Unknown/unsupported requests
+    /// cannot be returned because selection resolution rejects them before constructing this value.
     pub declared_selection: DeviceSelection,
-    /// Declared backend artifacts (canonical bytes + `content_sha256`
-    /// digest), empty for CPU-only images. Re-verified against their
-    /// canonical decoded bytes at image admission (DDCP2-U3).
+    /// Cloned backend artifact declarations with canonical bytes and content digests checked by
+    /// device-section decoding. Empty if there is no section or no artifacts; availability on
+    /// the current host is not established by their presence.
     pub declared_artifacts: Vec<radix_mir_fmir::FmirDeviceArtifact>,
 }
 
-/// Load a binary FMIR image for the host-factory route decision without
-/// executing it (fail-before-launch: the image is decoded and admitted before
-/// any launch). The caller runs the image separately.
+/// Decode a binary image and inspect its declared device selection/artifacts without executing.
+///
+/// Reads the file and applies production envelope/device-integrity and toolchain checks. Resolves
+/// the stored selection but does not call runner admission, check declared runtime requirements,
+/// bind CLI arguments, reconstruct the type arena, or validate MIR. A successful decision can
+/// therefore describe an image that no runner route will execute. A later run loads it again;
+/// inspection is not a token pinning the file contents against subsequent changes.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns read/decode/toolchain/device-integrity or unsupported stored-selection diagnostics.
 pub fn fmir_image_route_decision(
     image_path: &Path,
     seams: &MirSeams,

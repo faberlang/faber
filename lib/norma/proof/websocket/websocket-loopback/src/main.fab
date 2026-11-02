@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # websocket-loopback: both ends of one WebSocket upgrade and echo exchange in
 # one program on an ephemeral 127.0.0.1 port. The client handshake is split
 # (connect_open writes the upgrade request, connect_finish reads the 101), so
@@ -11,6 +10,7 @@ locale = "en"
 # port.
 
 import from "norma:http/server" server
+
 import from "norma:websocket" websocket
 
 main {
@@ -40,11 +40,9 @@ main {
     # The peer close is a clean end: the next receive is none ("nil").
     let string tail ← sock.receive() coalesce "nil"
     sock.close()
-
     assert path ≡ "/chat"
     assert got ≡ "ping"
     assert tail ≡ "nil"
-
     listener.stop()
     print "websocket-loopback-ok"
 }
