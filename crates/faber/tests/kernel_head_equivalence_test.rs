@@ -671,7 +671,7 @@ where
     let queue = Mutex::new(tasks);
     let failures: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let workers = std::thread::available_parallelism()
-        .map(|count| count.get().min(8))
+        .map(|count| count.get().min(16))
         .unwrap_or(4);
     std::thread::scope(|scope| {
         for _ in 0..workers {

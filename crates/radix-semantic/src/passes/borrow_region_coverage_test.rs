@@ -89,8 +89,19 @@ fn frontmatter_locale(raw: &str) -> String {
     "en".to_string()
 }
 
-fn reader_pack(id: &str) -> Option<LocalePack> {
-    LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(id)).ok()
+/// Loaded packs, shared across the measured surface: the corpus declares a
+/// handful of locales, and re-parsing the same 300 KB `pack.toml` per source
+/// file dominated the census. `Clone` copies the parsed rows; no parse repeats.
+fn reader_pack(
+    id: &str,
+    cache: &mut std::collections::HashMap<String, LocalePack>,
+) -> Option<LocalePack> {
+    if let Some(pack) = cache.get(id) {
+        return Some(pack.clone());
+    }
+    let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(id)).ok()?;
+    cache.insert(id.to_owned(), pack.clone());
+    Some(pack)
 }
 
 /// Statement-site census of one module: every statement's HIR identity plus
@@ -125,12 +136,16 @@ impl HirVisitor for StatementSites {
     }
 }
 
-fn classify(path: &Path, locale: &str) -> Coverage {
+fn classify(
+    path: &Path,
+    locale: &str,
+    packs: &mut std::collections::HashMap<String, LocalePack>,
+) -> Coverage {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return Coverage::NoHir;
     };
     let source = strip_frontmatter(&raw);
-    let Some(pack) = reader_pack(locale) else {
+    let Some(pack) = reader_pack(locale, packs) else {
         return Coverage::NoHir;
     };
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -167,6 +182,7 @@ fn classify(path: &Path, locale: &str) -> Coverage {
 fn region_facts_cover_corpus_product_and_norma() {
     let mut report = String::new();
     let mut failures = 0usize;
+    let mut packs = std::collections::HashMap::new();
     for (label, root) in source_roots() {
         let mut sources = Vec::new();
         walk_fab(&root, &mut sources);
@@ -186,7 +202,7 @@ fn region_facts_cover_corpus_product_and_norma() {
                 continue;
             };
             let locale = frontmatter_locale(&raw);
-            match classify(path, &locale) {
+            match classify(path, &locale, &mut packs) {
                 Coverage::Facts => facts += 1,
                 Coverage::NoHir => no_hir += 1,
                 Coverage::Unavailable(reason) => {
