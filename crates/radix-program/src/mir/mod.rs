@@ -392,9 +392,9 @@ pub struct FmirPackageImage {
     /// only with a device payload; decoded images preserve their source-record hashes. Empty
     /// means no hashes were carried, not that source contents were independently verified.
     pub source_hashes: Vec<String>,
-    /// Aggregate, closure, and other validation side tables for the program. Source-built images
-    /// snapshot them; decoded artifacts currently use empty defaults and can fail revalidation
-    /// when their MIR requires facts that the serialized image does not restore.
+    /// Aggregate, closure, intrinsic-receiver, and other validation side tables for the program.
+    /// Source-built images snapshot them; decoded artifacts currently use empty defaults and can
+    /// fail revalidation when their MIR requires facts that the serialized image does not restore.
     pub validation: FmirValidationMetadata,
 }
 
