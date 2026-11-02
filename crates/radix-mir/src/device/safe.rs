@@ -600,6 +600,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                 MirLayoutKind::Scalar(
                     MirScalarLayout::Bf16
                     | MirScalarLayout::F32
+                    | MirScalarLayout::F64
                     | MirScalarLayout::I32
                     | MirScalarLayout::U32
                     | MirScalarLayout::Bool,
@@ -700,6 +701,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                 element,
                 MirScalarLayout::Bf16
                     | MirScalarLayout::F32
+                    | MirScalarLayout::F64
                     | MirScalarLayout::I32
                     | MirScalarLayout::U32
                     | MirScalarLayout::I64
