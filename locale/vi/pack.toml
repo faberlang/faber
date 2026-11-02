@@ -241,6 +241,34 @@ help = "dùng '{suggestion}' nếu bạn muốn từ khóa đó; '{spelling}' v�
 message = "nguồn không khai báo locale và các từ khóa của nó đọc giống '{detected}'"
 help = "khai báo locale bằng frontmatter `+++ locale = \"{detected}\" +++` hoặc truyền `--locale {detected}`; ghi chú này không chọn locale"
 
+[diagnostics.LOCALE003]
+message = "locale reader không xác định hoặc không hợp lệ '{locale_id}' trong frontmatter"
+help = "kiểm tra mã locale là tên thư mục locale reader hợp lệ trong đường dẫn reader của thư viện chuẩn"
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = "locale '{locale_id}' trong frontmatter không phải là mã locale hợp lệ; mã locale phải là tên thư mục đơn giản"
+help = "Dùng một tên thư mục, không phải đường dẫn, cho gói locale bên trong thư mục gốc gói reader đã cấu hình."
+
+[diagnostics.LOCALE003.issues.no_root]
+message = "frontmatter khai báo locale '{locale_id}' nhưng chưa cấu hình thư mục gốc gói ngôn ngữ"
+help = "Cấu hình thư mục gốc gói reader, rồi chọn một thư mục locale bên trong đó."
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = "locale '{locale_id}' trong frontmatter được phân giải ra ngoài thư mục gốc gói ngôn ngữ"
+help = "Kiểm tra thư mục locale và các liên kết tượng trưng của nó; gói phải được phân giải vào bên trong thư mục gốc gói reader đã cấu hình."
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = "locale reader không xác định '{locale_id}' trong frontmatter: {detail}"
+help = "Kiểm tra thư mục locale có chứa tệp `pack.toml` hợp lệ và đọc được."
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = "khóa 'locale' trong frontmatter phải là một chuỗi"
+help = "Viết `locale` thành chuỗi trong dấu nháy, ví dụ `locale = \"en\"`."
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = "chưa phân giải được locale reader cho mã nguồn này"
+help = "kiểm tra mã locale là tên thư mục locale reader hợp lệ trong đường dẫn reader của thư viện chuẩn"
+
 [diagnostics.LOCALE004]
 message = "định danh '{identifier}' trộn nhiều hệ chữ viết: {scripts}"
 help = "kiểm tra ký tự có hình dạng giống từ bảng chữ khác; tên vẫn hợp lệ như đã viết"
@@ -3577,6 +3605,154 @@ help = "giữ tập con AIR v1 thuần: biến cục bộ bất biến, biểu t
 message = "@ radix lane \"{lane}\" từ chối thân hàm này: `tacet` nằm ngoài tập con AIR v1"
 help = "giữ tập con AIR v1 thuần: biến cục bộ bất biến, biểu thức thuần, lệnh gọi lane AIR và chỉ các nội tại số học tensor"
 
+[diagnostics.SEM060]
+message = "bộ khởi tạo hằng không hợp lệ"
+help = "chuyển phép tính vào một hàm, hoặc dùng khối `{praefixum}`"
+
+[diagnostics.SEM060.issues.constant_initializer_not_constant]
+message = "bộ khởi tạo của hằng `{name}` không phải là hằng lúc biên dịch"
+help = "`=` cần literal, biểu thức số học hoặc văn bản được hỗ trợ, literal tập hợp hoặc các hằng khác; dùng `{praefixum}` cho công việc lúc dựng hoặc `{sit} T name ← value` cho giá trị lúc chạy"
+
+[diagnostics.SEM060.issues.constant_arithmetic_overflow]
+message = "bộ khởi tạo của hằng `{name}` không vừa với kiểu của nó"
+help = "hằng `=` phải vừa với kiểu của nó bất kể chính sách tràn số; dùng kiểu rộng hơn hoặc giá trị nhỏ hơn"
+
+[diagnostics.SEM060.issues.constant_division_by_zero]
+message = "bộ khởi tạo của hằng `{name}` chia cho không"
+help = "sửa số chia"
+
+[diagnostics.SEM060.issues.constant_deferred]
+message = "bộ khởi tạo hằng được hoãn lại"
+help = "Bộ khởi tạo `{praefixum}` này được đánh giá sau trong quá trình dựng; các hằng phụ thuộc được tính gộp sau đó"
+
+[diagnostics.SEM060.issues.constant_dependency]
+message = "bộ khởi tạo hằng phụ thuộc vào giá trị không phải hằng"
+help = "chỉ phụ thuộc vào các hằng khác"
+
+[diagnostics.SEM061]
+message = "thao tác nhúng lúc dựng không hợp lệ"
+help = "nhúng một tệp có thật với đường dẫn tương đối theo gói, dưới dạng `textus` (UTF-8) hoặc `{lista}<b8>`"
+
+[diagnostics.SEM061.issues.insere_file_missing]
+message = "tệp được nhúng `{path}` không tồn tại"
+help = "Kiểm tra cách viết và đảm bảo tệp tồn tại theo đường dẫn tương đối với thư mục gốc của gói, hoặc với thư mục của tệp nguồn này khi không có gói"
+
+[diagnostics.SEM061.issues.insere_file_unreadable]
+message = "không thể đọc tệp được nhúng `{path}`"
+help = "nhúng một tệp thông thường có thể đọc được"
+
+[diagnostics.SEM061.issues.insere_path_absolute]
+message = "đường dẫn nhúng `{path}` là đường dẫn tuyệt đối"
+help = "viết đường dẫn tương đối với thư mục gốc của gói"
+
+[diagnostics.SEM061.issues.insere_path_escapes_package]
+message = "đường dẫn nhúng `{path}` đi ra ngoài gói"
+help = "chỉ nhúng các tệp bên trong gói; `..` không được đi lên quá thư mục gốc của gói"
+
+[diagnostics.SEM061.issues.insere_no_source_root]
+message = "đường dẫn nhúng `{path}` không có gói để phân giải theo"
+help = "`{insere}` cần một tệp nguồn trên đĩa; không thể dùng từ stdin"
+
+[diagnostics.SEM061.issues.insere_invalid_utf8]
+message = "tệp được nhúng `{path}` không phải là UTF-8 hợp lệ"
+help = "khai báo hằng là `{lista}<b8>` để nhúng các byte thô"
+
+[diagnostics.SEM061.issues.insere_type_invalid]
+message = "bộ khởi tạo `{insere}` phải khai báo `textus` hoặc `{lista}<b8>`"
+help = "khai báo `textus` cho văn bản UTF-8 hoặc `{lista}<b8>` cho các byte thô"
+
+[diagnostics.SEM061.issues.insere_type_required]
+message = "bộ khởi tạo `{insere}` không có ô `textus` hoặc `{lista}<b8>` để lấy kiểu"
+help = "gắn nó vào một hằng có kiểu: `{fixum} textus NAME = {insere} \"path\"` cho văn bản UTF-8 hoặc `{fixum} {lista}<b8> NAME = {insere} \"path\"` cho các byte thô"
+
+[diagnostics.SEM061.issues.insere_outside_constant]
+message = "chỉ được dùng `{insere}` trong bộ khởi tạo của hằng `=` hoặc giá trị mặc định của trường"
+help = "đọc tệp vào một hằng (`{fixum} textus NAME = {insere} \"path\"`) và dùng hằng đó ở đây"
+
+[diagnostics.SEM062]
+message = "tên gắn cấp cao nhất"
+help = "giá trị cấp mô-đun là một hằng lúc biên dịch: `{fixum} T X = …`; giá trị lúc chạy thuộc về một hàm"
+
+[diagnostics.SEM062.issues.top_level_binding]
+message = "`{name}` ở cấp cao nhất: không có trạng thái có thể thay đổi ở cấp mô-đun"
+help = "giá trị cấp mô-đun là một hằng lúc biên dịch: `{fixum} T X = …`; giá trị lúc chạy thuộc về một hàm"
+
+[diagnostics.SEM063]
+message = "không thể truy cập thành viên ở đây"
+help = "truy cập thành viên qua các phương thức của chính kiểu đó, hoặc thay đổi phạm vi truy cập của nó"
+
+[diagnostics.SEM063.issues.member_private_read]
+message = "`{member}` là thành viên riêng tư của `{owner}`; chỉ các phương thức của chính kiểu đó mới có thể đọc nó"
+help = "đọc nó qua một phương thức của `{owner}`"
+
+[diagnostics.SEM063.issues.member_private_write]
+message = "`{member}` là thành viên riêng tư của `{owner}`; chỉ các phương thức của chính kiểu đó mới có thể ghi nó"
+help = "gán nó trong literal khởi dựng, hoặc qua một phương thức của `{owner}`"
+
+[diagnostics.SEM063.issues.member_private_call]
+message = "`{member}` là thành viên riêng tư của `{owner}`; chỉ các phương thức của chính kiểu đó mới có thể gọi nó"
+help = "thay vào đó, gọi một phương thức công khai của `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_read]
+message = "`{member}` của `{owner}` là thành viên nội bộ của gói và không thể đọc từ gói khác"
+help = "dùng một thành viên công khai của `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_write]
+message = "`{member}` của `{owner}` là thành viên nội bộ của gói và không thể ghi từ gói khác"
+help = "gán nó trong literal khởi dựng, hoặc dùng một thành viên công khai của `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_call]
+message = "`{member}` của `{owner}` là thành viên nội bộ của gói và không thể gọi từ gói khác"
+help = "thay vào đó, gọi một phương thức công khai của `{owner}`"
+
+[diagnostics.SEM063.issues.union_member_visibility_differs]
+message = "`{member}` được ghi qua một kiểu hợp nhất mà các kiểu thành phần khai báo phạm vi truy cập khác nhau: {detail}"
+help = "khai báo `{member}` với cùng phạm vi truy cập trên mọi kiểu thành phần của kiểu hợp nhất"
+
+[diagnostics.SEM064]
+message = "bộ khởi tạo `{praefixum}` không hợp lệ"
+help = "giữ thân `{praefixum}` chỉ gồm phép tính thuần túy tạo ra giá trị literal"
+
+[diagnostics.SEM064.issues.praefixum_outside_constant]
+message = "chỉ được dùng `{praefixum}` làm bộ khởi tạo của hằng `=`: hằng cấp mô-đun, hằng cấp khối hoặc giá trị mặc định của trường genus"
+help = "chuyển phép tính vào bộ khởi tạo hằng: `{fixum} T NAME = {praefixum}` theo sau bởi một khối"
+
+[diagnostics.SEM064.issues.praefixum_captures_local]
+message = "bộ khởi tạo `{praefixum}` của `{name}` đọc `{captured}`, là tham số hoặc biến cục bộ của thân bao quanh"
+help = "Thân chạy lúc dựng không thể đọc biến cục bộ bao quanh. Chuyển công việc phụ thuộc vào biến cục bộ ra ngoài `{praefixum}`, hoặc chỉ đưa các giá trị không phụ thuộc vào những biến đó lên một hằng của mô-đun"
+
+[diagnostics.SEM064.issues.praefixum_type_parameter]
+message = "bộ khởi tạo `{praefixum}` của `{name}` phụ thuộc vào tham số kiểu `{param}`"
+help = "thân chạy lúc dựng chỉ chạy một lần, không phải một lần cho mỗi lần cụ thể hóa: không dùng `{param}` trong thân, hoặc chuyển hằng ra ngoài khai báo tổng quát"
+
+[diagnostics.SEM064.issues.praefixum_forbidden]
+message = "bộ khởi tạo `{praefixum}` của `{name}` đi tới `{effect}` qua {chain}"
+help = "thân chạy lúc dựng có thể tính toán, lặp và gọi các hàm Faber thuần túy; không được dùng `{ad}`, await, mã bất đồng bộ, mã bên ngoài, đầu vào hoặc đầu ra"
+
+[diagnostics.SEM064.issues.praefixum_failed]
+message = "bộ khởi tạo `{praefixum}` của `{name}` thất bại lúc dựng: {message}"
+help = "Sửa thao tác hoặc điều kiện đã khiến phép tính lúc dựng thất bại"
+
+[diagnostics.SEM064.issues.praefixum_step_limit]
+message = "bộ khởi tạo `{praefixum}` của `{name}` không kết thúc trong {limit} bước"
+help = "Giảm khối lượng công việc và kiểm tra vòng lặp vô hạn hoặc đệ quy không dừng"
+
+[diagnostics.SEM064.issues.praefixum_no_result]
+message = "bộ khởi tạo `{praefixum}` của `{name}` kết thúc mà không có giá trị"
+help = "kết thúc mọi đường đi trong thân bằng `{redde}` và giá trị"
+
+[diagnostics.SEM064.issues.praefixum_result_not_literal]
+message = "giá trị của bộ khởi tạo `{praefixum}` `{name}` không có dạng literal"
+help = "trả về giá trị vô hướng, văn bản, tập hợp các giá trị đó, bộ giá trị hoặc lớp không tổng quát; không bao giờ trả về closure hoặc handle"
+
+[diagnostics.SEM064.issues.praefixum_unsupported]
+message = "bộ khởi tạo `{praefixum}` của `{name}` không thể chạy lúc dựng: {detail}"
+help = "Viết lại thân bằng các cấu trúc được bộ chạy lúc dựng hỗ trợ, như biểu thức thuần túy, vòng lặp và lời gọi Faber thuần túy"
+
+[diagnostics.SEM064.issues.praefixum_import_unavailable]
+message = "bộ khởi tạo `{praefixum}` của `{name}` đi tới `{callee}`, một mục nhập mà việc đánh giá lúc dựng không chạy trong lần phân tích này"
+help = "việc đánh giá lần theo các lời gọi sang mô-đun khác trong gói: chuyển phép tính vào mô-đun này, hoặc phân tích cả gói"
+
 [diagnostics.SEM065]
 message = "`{name}` sẽ chia sẻ `{binding}`, một giá trị chỉ đọc, dưới dạng tên có thể ghi (`{fixum}` là sâu)"
 help = "viết `{varia} {name} ← {copy} {binding}` để có giá trị độc lập, hoặc `{varia} {name} ← {own} {binding}` để tiếp quản nó"
@@ -3696,6 +3872,122 @@ help = "dùng `_` nếu chỉ một type được chủ đích"
 [diagnostics.WARN017.issues.union_hole_solved_monomorphically]
 message = "union hole `∪` đã giải thành type đơn `{type}`"
 help = "dùng `_` nếu chỉ một type được chủ đích"
+
+[diagnostics.WARN018]
+message = "nối chuỗi quá dài; nên dùng mẫu chuỗi"
+help = "dùng mẫu chuỗi (\"…§…\"(args)) cho các chuỗi phép nối dài"
+
+[diagnostics.WARN018.issues.prefer_string_template]
+message = "nối chuỗi quá dài; nên dùng mẫu chuỗi"
+help = "dùng mẫu chuỗi (\"…§…\"(args)) cho các chuỗi phép nối dài"
+
+[diagnostics.WARN019]
+message = "không khuyến khích biến cục bộ `mut`; nên dùng tham số `mut`"
+help = "khai báo phép mượn độc quyền thành tham số `mut` thay vì biến cục bộ"
+
+[diagnostics.WARN019.issues.mut_local]
+message = "không khuyến khích biến cục bộ `mut`; nên dùng tham số `mut`"
+help = "khai báo phép mượn độc quyền thành tham số `mut` thay vì biến cục bộ"
+
+[diagnostics.WARN021]
+message = "tên gắn che khuất ký hiệu tập hợp rỗng"
+help = "chọn tên gắn khác khi cần ký hiệu tập hợp rỗng"
+
+[diagnostics.WARN021.issues.empty_marker_shadowing]
+message = "tên gắn che khuất ký hiệu tập hợp rỗng"
+help = "chọn tên gắn khác khi cần ký hiệu tập hợp rỗng"
+
+[diagnostics.WARN021.issues.value_literal_shadowing]
+message = "tên gắn che khuất literal giá trị `{keyword}`"
+help = "chọn tên gắn khác khi cần literal `{keyword}`"
+
+[diagnostics.WARN022]
+message = "truy cập chỉ mục vô hướng của textus không giới hạn độ dài phải duyệt UTF-8 và dừng do lỗi khi gặp giá trị vô hướng ngoài ASCII"
+help = "chuyển sang textus<{magnitudo} N> để truy cập chỉ mục O(1) hoặc lặp qua các giá trị vô hướng"
+
+[diagnostics.WARN022.issues.unbounded_textus_index]
+message = "truy cập chỉ mục vô hướng của textus không giới hạn độ dài phải duyệt UTF-8 và dừng do lỗi khi gặp giá trị vô hướng ngoài ASCII"
+help = "chuyển sang `string<{magnitudo} N>` để truy cập chỉ mục O(1), hoặc dùng `{itera} {ex}` để duyệt các giá trị vô hướng Unicode"
+
+[diagnostics.WARN023]
+message = "phép kiểm tra kiểu nêu một kiểu thành phần mà kiểu hợp nhất của nó không thể chứa"
+help = "thu hẹp bằng một kiểu thành phần được khai báo trong kiểu hợp nhất, hoặc sửa kiểu được kiểm tra"
+
+[diagnostics.WARN023.issues.type_test_member_absent]
+message = "phép kiểm tra kiểu `{type}` không thể khớp: không phải kiểu thành phần của `{union}`"
+help = "thu hẹp bằng một kiểu thành phần được khai báo trong kiểu hợp nhất, hoặc sửa kiểu được kiểm tra"
+
+[diagnostics.WARN025]
+message = "kiểu hợp nhất không có thành viên chung; chỉ có thể lưu trữ cho đến khi thu hẹp"
+help = "thu hẹp bằng `est`/`discerne` trước khi truy cập bất kỳ thành viên nào; bản thân giá trị hợp nhất chỉ có thể được lưu trữ"
+
+[diagnostics.WARN025.issues.union_no_common_members]
+message = "kiểu hợp nhất `{union}` không có thành viên chung; chỉ có thể lưu trữ cho đến khi thu hẹp"
+help = "thu hẹp bằng `{est}` hoặc `{discerne}` trước khi truy cập bất kỳ thành viên nào; bản thân giá trị hợp nhất chỉ có thể được lưu trữ"
+
+[diagnostics.WARN026]
+message = "phương thức cùng tên nhưng có chữ ký khác nhau không được coi là thành viên chung"
+help = "làm cho chữ ký trên các kiểu thành phần khớp nhau hoặc đổi tên một phương thức để giữ phương thức đó là thành viên chung"
+
+[diagnostics.WARN026.issues.union_method_signature_shadowed]
+message = "phương thức `{method}` không phải thành viên chung trong `{union}`: chữ ký trên các kiểu thành phần không khớp"
+help = "làm cho chữ ký trên các kiểu thành phần khớp nhau hoặc đổi tên một phương thức để giữ phương thức đó là thành viên chung"
+
+[diagnostics.WARN027]
+message = "hàm vượt quá giới hạn độ phức tạp"
+help = "chia nhỏ hàm hoặc tăng giới hạn độ phức tạp cho phép kiểm tra này"
+
+[diagnostics.WARN027.issues.complexity_budget_exceeded]
+message = "hàm vượt quá giới hạn độ phức tạp"
+help = "chia nhỏ hàm hoặc tăng giới hạn"
+
+[diagnostics.WARN028]
+message = "chú thích phạm vi truy cập thành viên là thừa"
+help = "xóa chú thích; thành viên mặc định là công khai"
+
+[diagnostics.WARN028.issues.redundant_member_publica]
+message = "`{annotation}` trên thành viên là thừa; thành viên mặc định là công khai"
+help = "xóa chú thích; thành viên mặc định là công khai"
+
+[diagnostics.WARN029]
+message = "chưa kiểm tra độ bao phủ của phép so khớp"
+help = "thêm nhánh '{ceterum}', hoặc chia phép so khớp để có thể kiểm tra từng loại mẫu"
+
+[diagnostics.WARN029.issues.coverage_unchecked]
+message = "không thể tính độ bao phủ của phép so khớp này với các loại mẫu của nó; chưa kiểm tra tính đầy đủ"
+help = "thêm nhánh '{ceterum}', hoặc chia phép so khớp để có thể kiểm tra từng loại mẫu"
+
+[diagnostics.WARN030]
+message = "`_` ở đầu định danh không theo phong cách Faber"
+help = "bỏ `_` ở đầu; khai báo cấp cao nhất không được đánh dấu vốn đã là riêng tư"
+
+[diagnostics.WARN030.issues.leading_underscore]
+message = "`{name}`: `_` ở đầu không theo phong cách Faber"
+help = "bỏ `_` ở đầu; khai báo cấp cao nhất không được đánh dấu vốn đã là riêng tư"
+
+[diagnostics.WARN031]
+message = "giá trị có thể đóng có thể nằm trong chu trình tham chiếu"
+help = "gọi `close()` một cách tường minh, hoặc phá chu trình tham chiếu"
+
+[diagnostics.WARN031.issues.closable_in_cycle]
+message = "`{type}.{field}` có thể giữ giá trị có thể đóng trong chu trình tham chiếu; chu trình không bao giờ mất tham chiếu cuối cùng, nên giá trị không bao giờ tự động đóng"
+help = "gọi `close()` một cách tường minh, hoặc phá chu trình tham chiếu"
+
+[diagnostics.WARN032]
+message = "tham số kernel `u32` cuối cùng được gắn làm mã làn; dạng làn theo vị trí đang được loại bỏ"
+help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} f {fixum} v`"
+
+[diagnostics.WARN032.issues.positional_lane_param]
+message = "`{parameter}` là mã làn của kernel `{kernel}` chỉ vì nó là tham số `u32` cuối cùng; dạng làn theo vị trí đang được thay bằng `{filum}`"
+help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} f {sit} v`"
+
+[diagnostics.WARN033]
+message = "không chứng minh được chỉ mục trong kernel nằm trong phạm vi; vẫn kiểm tra nó (một phép so sánh mỗi làn, dừng do lỗi nếu vượt phạm vi)"
+help = "chuyển đổi chỉ mục bằng `x ↦ 0 ‥ N` để mang theo phạm vi của nó, hoặc đọc bằng `get`"
+
+[diagnostics.WARN033.issues.unproven_kernel_index]
+message = "không chứng minh được chỉ mục trong kernel nằm trong phạm vi; vẫn kiểm tra nó (một phép so sánh mỗi làn, dừng do lỗi nếu vượt phạm vi)"
+help = "chuyển đổi chỉ mục bằng `x ↦ 0 ‥ N` để mang theo phạm vi của nó, hoặc đọc bằng `get`"
 
 [diagnostics.WARN034]
 message = "chuỗi này thoát `\"`; hãy viết bằng «…», không cần thoát ký tự nào"
@@ -4536,3 +4828,7 @@ help = "Chỉ dùng tập con vô hướng evm_entry đã giới hạn; đích t
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "chưa cài đặt lease tài nguyên native cho đích này"
 help = "chạy phạm vi tài nguyên bằng runner hoặc Rust đã sinh"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "chưa chứng minh được các nguồn tensor duyệt đồng bộ có cùng hình dạng"
+help = "Dùng các nguồn tensor có cùng hạng đã biết và độ dài bằng nhau đã được chứng minh trên mọi trục; cùng số phần tử là chưa đủ."

@@ -3,9 +3,9 @@
 //! Arithmetic entry points accept evaluated runner `Value`s, a MIR operator/result width, and a
 //! source span. Bounded `Int`/`UInt` operands are widened to `i128`, then results are admitted only
 //! in `[-2^63, 2^64 - 1]`. The width chooses the read carrier, not a second narrow range check;
-//! slot conversion and policy enforcement belong to the store path in `value.rs` and `lib.rs`.
-//! An `Inf` width or a `Magnus` operand delegates to `inf.rs` before bounded arithmetic, including
-//! that module's resource-ceiling failures.
+//! slot conversion and policy enforcement belong to `store.rs` and the place-writing paths in
+//! `lib.rs`/`value.rs`. An `Inf` width or a `Magnus` operand delegates to `inf.rs` before bounded
+//! arithmetic, including that module's resource-ceiling failures.
 //!
 //! Division floors, remainder follows the divisor's sign, and nonnegative shift counts are not
 //! masked. Signed bit operations use the infinite two's-complement interpretation embedded in
@@ -32,7 +32,9 @@ pub(crate) const EXACT_MAX: i128 = u64::MAX as i128;
 
 // Reuse the runtime trap text so interpreter overflow agrees with other execution paths.
 const OVERFLOW: &str = radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
+/// Trap text for a zero divisor in an applicable integer operation.
 const DIVISION: &str = "numerus division failed";
+/// Trap text for a shift count below zero; oversized positive counts use the rules below.
 const NEGATIVE_SHIFT: &str = "negative shift count";
 
 /// Magnitude guard at `2^127`, beyond bounded integer carriers and the positive `i128` endpoint.
@@ -49,7 +51,7 @@ pub(crate) fn int_value(value: &Value) -> Option<i128> {
     }
 }
 
-/// Choose a bounded runner carrier, or `None` outside [`EXACT_MIN`] through [`EXACT_MAX`].
+/// Choose a bounded runner carrier, or `None` outside `EXACT_MIN` through `EXACT_MAX`.
 ///
 /// Negative values always use `Int`, even with `U64` width. Nonnegative `U64` results use `UInt`;
 /// other widths prefer `Int` and use `UInt` above `i64::MAX`. Narrow widths do not constrain the
@@ -88,7 +90,7 @@ pub(crate) fn floor_div(a: i128, b: i128) -> i128 {
 /// # Panics
 ///
 /// Panics for a zero divisor or an unrepresentable quotient; intermediate overflow also panics
-/// when overflow checks are enabled. Use [`floor_rem_checked`] when the product could overflow.
+/// when overflow checks are enabled. Use `floor_rem_checked` when the product could overflow.
 pub(crate) fn floor_rem(a: i128, b: i128) -> i128 {
     a - b * floor_div(a, b)
 }
@@ -148,6 +150,8 @@ fn shift_right(value: i128, count: i128) -> i128 {
 /// `Ok(None)` means the intermediate cannot be represented or a nonzero left shift is too large;
 /// `Ok(Some(_))` can still lie outside the bounded exact range. Zero division, negative shifts,
 /// and non-integer operators return `RunnerError`. Inputs must originate as bounded carriers.
+/// This helper is used only after dispatch has widened `Int`/`UInt`: that bound makes floor
+/// division and its remainder product fit `i128`, even though a result can exceed `EXACT_MAX`.
 fn exact_op(op: MirBinOp, a: i128, b: i128, span: Span) -> Result<Option<i128>, RunnerError> {
     let division = || RunnerError::internal(span, DIVISION);
     let value = match op {
@@ -207,7 +211,7 @@ pub(crate) fn exact_int_binop(
 }
 
 /// Negate an integer, delegating `Inf` width or `Magnus` input to bignum evaluation.
-/// `None` means a non-integer carrier; successful bounded results use [`exact_carrier`].
+/// `None` means a non-integer carrier; successful bounded results use `exact_carrier`.
 ///
 /// # Errors
 ///
@@ -303,13 +307,13 @@ pub(crate) fn cmp_numeric(left: &Value, right: &Value) -> Option<std::cmp::Order
 /// Compare decimal `scaled / scale` with binary64 without converting the decimal to float.
 ///
 /// `scale` must be a positive power of ten fitting `i128`; floor-remainder intermediates must also
-/// fit `i128` as required by [`floor_rem`]. Callers obtain the scale from `decimal::pow10`.
+/// fit `i128` as required by `floor_rem`. Callers obtain the scale from `decimal::pow10`.
 /// `None` means NaN. Matching integral parts are resolved by an exact binary-fraction comparison,
 /// using a two-word product only when bit-length bounds show it is necessary. The magnitude guard
 /// treats all floats at or below `-2^127` as strictly smaller, so exact endpoint equality with
-/// `scaled == i128::MIN` and `scale == 1` is not represented. Caller enforcement of the intermediate
-/// range precondition for full-range decimal values is not verified; see `lib.rs`'s
-/// `decimal_comparison` and [`floor_rem`].
+/// `scaled == i128::MIN` and `scale == 1` is not represented. The `decimal_comparison` caller in
+/// `lib.rs` passes intermediates without checking the floor-remainder product's range. Reachability
+/// of every problematic full-range intermediate from validated source is not verified.
 ///
 /// # Panics
 ///
@@ -385,8 +389,9 @@ pub(crate) fn cmp_scaled_float(
     Some(wide_shl(remainder, shift).cmp(&wide_mul(mantissa, scale)))
 }
 
-/// `value << shift` as a 256-bit `(high, low)` pair; the caller guarantees the
-/// result fits.
+/// `value << shift` as a 256-bit `(high, low)` pair, ordered lexicographically as unsigned words.
+/// The caller guarantees the result fits, including that a shift above 128 leaves at most 128
+/// high-word bits. This is a comparison intermediate, not another runtime integer carrier.
 fn wide_shl(value: u128, shift: u32) -> (u128, u128) {
     match shift {
         0 => (0, value),
@@ -396,8 +401,10 @@ fn wide_shl(value: u128, shift: u32) -> (u128, u128) {
     }
 }
 
-/// `a * b` as a 256-bit `(high, low)` pair.
+/// `a * b` as a 256-bit `(high, low)` pair, without discarding the cross-product carries.
 fn wide_mul(a: u128, b: u128) -> (u128, u128) {
+    // Splitting at 64 bits keeps each partial product in u128. A carry from adding cross products
+    // contributes at bit 192; the later low-word carry contributes at bit 128.
     const MASK: u128 = u64::MAX as u128;
     let (a_hi, a_lo) = (a >> 64, a & MASK);
     let (b_hi, b_lo) = (b >> 64, b & MASK);

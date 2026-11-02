@@ -1,0 +1,46 @@
+{
+  "targets": {
+    "c": {
+      "outcome": "known-fail",
+      "phase": "emit",
+      "diagnostic_contains": "package_target_unsupported",
+      "reason": "C has no package emit path yet: the package emitter fails closed before leaf handling."
+    },
+    "clif": {
+      "outcome": "known-fail",
+      "phase": "build",
+      "diagnostic_contains": "clif-subset",
+      "reason": "The clif package lowering does not yet support this caught IoFault union shape."
+    },
+    "go": {
+      "outcome": "known-fail",
+      "phase": "build",
+      "diagnostic_contains": "package_go_codegen_failed",
+      "reason": "The Go package emitter does not yet support this caught IoFault union shape."
+    },
+    "llvm": {
+      "outcome": "known-fail",
+      "phase": "build",
+      "diagnostic_contains": "the fs leaf is not supported on the llvm-text target",
+      "reason": "The llvm-host target does not yet serve the filesystem leaf."
+    },
+    "python": {
+      "outcome": "known-fail",
+      "phase": "emit",
+      "diagnostic_contains": "the fs leaf is not supported on the python target (route `solum:digere`)",
+      "reason": "The Python target does not yet serve the filesystem leaf."
+    },
+    "runner": {
+      "outcome": "pass"
+    },
+    "rust": {
+      "outcome": "pass"
+    },
+    "ts": {
+      "outcome": "known-fail",
+      "phase": "build",
+      "diagnostic_contains": "the fs leaf is not supported on the ts target",
+      "reason": "The TypeScript target does not yet serve the filesystem leaf."
+    }
+  }
+}

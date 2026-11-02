@@ -5,21 +5,24 @@
 //! and result/term types must belong to the runner's validated program and type table. This code
 //! consumes the device-form operation directly; it does not generate or launch device stages.
 //!
-//! Elements are read by logical linear index in row-major order and folded left to right. Scalar
-//! forms implement sum/product and extrema, with arg forms returning the winner's linear index.
-//! An identity is used only for an empty grid, not as the initial accumulator of a nonempty fold.
-//! Grouped sum/count instead build a typed, zero-initialized bucket tensor with literal shape.
-//! Helper functions execute through the runner; tensor reads may synchronize device residency.
+//! Elements are read by logical linear index in row-major order and folded left to right. Supplied
+//! extents define traversal coordinates and count; scalar execution does not compare them with
+//! the source tensor's shape or require that the traversal consume every source element.
+//! Scalar forms implement sum/product and extrema, with arg forms returning the winner's linear
+//! index. An identity supplies only the empty result, not the initial nonempty accumulator, but
+//! its operand is evaluated even when unused. Grouped sum/count instead build a typed,
+//! zero-initialized bucket tensor with literal shape. Helper functions execute through the runner;
+//! tensor reads may synchronize device residency or invoke custom edge callbacks.
 //!
-//! Binary32 term metadata rounds the first scalar term and float sum/product partials. Ungrouped
-//! decimal sums use exact scaled `i128` intermediates and defer stored-carrier range checks to the
-//! destination. Extrema prefer a number to NaN and retain the previous value on ties. This
-//! sequential order is not a promise of bitwise float agreement with a parallel device reduction.
-//! Flat inline term bodies and unsupported carrier/operator combinations fail with `RunnerError`;
-//! malformed arguments, shape mismatch, overflow, and invalid group keys also stop the run. There
-//! is no file or process I/O here beyond effects reached through tensor access or invoked helper
-//! functions. `scan.rs` shares the scalar combine helper, while lowering and validation own
-//! construction of the operand ABI.
+//! Only a direct binary32 term type selects rounding of the first scalar term and float
+//! sum/product partials; aliases are not peeled for that selection. Extrema prefer a number to NaN
+//! and retain the previous value on ties. This sequential order is not a promise of bitwise
+//! agreement with a parallel device reduction. Lane width and inline binder IDs do not schedule
+//! execution here. Flat inline term bodies and unsupported carrier/operator combinations fail with
+//! `RunnerError`; malformed arguments, grouped result-shape mismatch, overflow, and invalid group
+//! keys also stop the run. There is no file or process I/O here beyond effects reached through
+//! tensor access or invoked helper functions. `scan.rs` shares the scalar combine helper, while
+//! lowering and validation own construction of the operand ABI.
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
@@ -38,8 +41,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// to validate/build grouped results; scalar results are returned as folded runner carriers.
     ///
     /// Extents must be representable as `usize`, have a checked product, and describe accessible
-    /// source elements. Validated MIR supplies the rank and operand layout; this is not a complete
-    /// malformed-MIR validator. Zero total elements skip helpers and require a scalar identity.
+    /// source elements. Validated MIR supplies a positive rank and the operand layout; this is not
+    /// a complete malformed-MIR validator. Zero total elements skip tensor reads/helper invocations
+    /// and require a scalar identity, but identity/capture operands are still evaluated first.
+    /// For a nonempty arg reduction the result is a linear `Int` index, not a coordinate tuple;
+    /// the first winner is retained on ties. Scalar results have no final `return_ty` conversion.
     ///
     /// # Errors
     ///
@@ -135,6 +141,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let mut coordinate = vec![0_usize; rank];
         let mut folded: Option<Value> = None;
         let mut winner = 0_usize;
+        // Any zero extent makes total zero, so no division or remainder uses a zero axis.
+        // The supplied extents, rather than storage strides, define the helper's coordinates.
         for linear in 0..total {
             let mut rest = linear;
             for axis in (0..rank).rev() {
@@ -203,6 +211,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Unsupported groups fail closed; wrong arity/type/shape, helper failures, inaccessible source
     /// elements, overflowing dimensions, and non-integer/out-of-range keys return `RunnerError`.
     /// Key failures use the fatal tensor-index trap rather than clamping or dropping a sample.
+    /// Sum starts every bucket at zero (unlike the scalar first-term seed). Count requires a bool
+    /// term and increments only on true; empty buckets remain zero. Dimensions may be zero, giving
+    /// an empty result for an empty traversal, but any visited key on a zero-sized axis fails.
+    /// Captures are evaluated once before traversal; term/key invocation effects are not rolled
+    /// back if a later helper, index check or bucket update fails.
     fn eval_filum_grouped_reduce(
         &mut self,
         op: &MirFilumReduceOp,
@@ -503,7 +516,8 @@ fn reduction_zero(
 }
 
 /// Increment a bounded integer bucket; `None` means overflow or an unsupported carrier.
-/// This checks the runner carrier's range, not a narrower semantic destination width.
+/// This checks the runner carrier's range, not a narrower semantic destination width. The caller
+/// must already have checked a boolean count term; this helper never tests the term itself.
 fn count_one(value: Value) -> Option<Value> {
     match value {
         Value::Int(value) => Some(Value::Int(value.checked_add(1)?)),
@@ -543,6 +557,7 @@ fn round_term(value: Value, round_f32: bool) -> Value {
 /// NaN, and two NaNs retain the previous payload. `None` means unsupported operator/carriers or
 /// integer carrier overflow; there is no narrow-width, decimal, or bignum fallback here. Arg
 /// operators must be translated to their extrema by the caller, which separately tracks indices.
+/// Float nonfinite results are retained; this helper does not apply a trapping-float policy.
 pub(super) fn combine(
     op: MirReduceOp,
     previous: Value,
