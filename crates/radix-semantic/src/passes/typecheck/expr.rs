@@ -997,7 +997,7 @@ impl TypeChecker<'_> {
                 body: block,
                 ..
             } => self.check_itera_expr(
-                mode,
+                *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
                 iter,
@@ -1502,7 +1502,7 @@ impl TypeChecker<'_> {
     /// the binder scope, and the loop body. The loop itself is `vacuum`.
     fn check_itera_expr(
         &mut self,
-        mode: &radix_hir::HirIteraMode,
+        mode: radix_hir::HirIteraMode,
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
         iter: &mut Box<HirExpression>,
@@ -1606,7 +1606,7 @@ impl TypeChecker<'_> {
                 self.numerus_type()
             }
         } else {
-            self.itera_element_type(dispatch_ty, *mode, iter.span)
+            self.itera_element_type(dispatch_ty, mode, iter.span)
         };
         self.push_scope();
         for ((def_id, _name), ty) in coordinate_bindings.iter().zip(coordinate_types) {

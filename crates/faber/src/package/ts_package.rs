@@ -94,7 +94,7 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
         // Augmentation needs the unit's original namespace-export facts and local declaration
         // names. Add those imports before wrapping exports changes the top-level text shape.
         let local_names = top_level_ts_decl_names(unit);
-        let code = augment_namespace_imports(raw, &unit.namespace_exports, &local_names);
+        let code = augment_namespace_imports(&raw, &unit.namespace_exports, &local_names);
         let module_name = unit.module_segments.last().map_or("main", String::as_str);
         let code = wrap_module_exports(code, module_name);
         generated.push((unit, code));

@@ -49,12 +49,10 @@ pub(crate) fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
             | MirCollectionOp::TensorExpand
             | MirCollectionOp::TensorRelu
             | MirCollectionOp::TensorGelu
-            // The math functions the Metal elementwise lane lowers per
-            // element (`t.sqrt()` / `t.exp()` — the LayerNorm sqrt lane and
-            // the softmax/sigmoid exp lane as author-level calls). The other
-            // `MirMathFunction` members have no elementwise emitter arm and
-            // stay unplannable (the typed refusal above).
-            | MirCollectionOp::TensorMath(MirMathFunction::Sqrt | MirMathFunction::Exp)
+            // Only math functions with elementwise emitter support are plannable.
+            | MirCollectionOp::TensorMath(
+                MirMathFunction::Sqrt | MirMathFunction::Exp | MirMathFunction::Sin | MirMathFunction::Cos
+            )
     )
 }
 
