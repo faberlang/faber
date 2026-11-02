@@ -1,17 +1,18 @@
 //! Term ownership and legacy redirects for the embedded `faber explain` reference.
 //!
 //! The build script supplies corpus-relative path/source pairs and `legacy-redirects.toml` as
-//! embedded strings; `from_sources` accepts equivalent caller-provided data. This module keeps
-//! contributing sources, sorted term records, and indexes whose values refer only to their own
-//! vectors. It performs no filesystem I/O or compiler analysis. Embedded help reflects build-time
-//! corpus contents, not later edits to files on disk.
+//! strings; `from_sources` accepts equivalent caller data. This module retains contributing
+//! sources, sorted term records, and vector-local indexes. Paths are labels, not files to open.
+//! Embedded help reflects build-time corpus contents rather than later disk edits. There is no
+//! compiler analysis, source-file I/O, diagnostic printing, or process execution here.
 //!
-//! Construction rejects repeated terms/redirects and missing redirect targets with
-//! `ReferenceError`, dropping partial state. That establishes term-table integrity, not valid
-//! explain entries or compiler-accepted examples. `reference_parse` later extracts entry content;
-//! `explain` validates registry keys/references. Locale projection happens between those steps,
-//! before indexes are built. Each constructor returns errors to its caller rather than printing
-//! diagnostics or terminating the process.
+//! Construction rejects repeated terms/redirects and missing redirect targets, returning
+//! `ReferenceError` instead of partial state. This proves ownership-table integrity only: an
+//! exact table identity is not necessarily a canonical entry, alias, or accepted source spelling.
+//! `reference_parse` extracts content into owned `Entry` values; `explain` then indexes aliases
+//! and checks replacement/related keys. The localized route projects fresh entries before that
+//! indexing step, so displayed names and indexes agree. Errors propagate to the explain caller;
+//! no constructor caches a partially built pack or registry.
 
 use crate::explain::{Entry, ExplainError, Registry};
 use crate::explain_locale::Projection;
@@ -33,9 +34,11 @@ include!(concat!(env!("OUT_DIR"), "/reference_embedded.rs"));
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermRecord {
     /// The term a user may ask `faber explain` for: a canonical identity as
-    /// authored in the corpus, not a locale-projected spelling.
+    /// authored in the corpus, not a locale-projected spelling. Matching is exact; this record
+    /// does not trim, case-fold, or reject an empty term.
     pub term: String,
-    /// Corpus-relative path of the exemplum whose `explains` lists this term.
+    /// Corpus-relative path label of the exemplum whose `explains` lists this term. A pack uses
+    /// it as the source-map key; it need not exist on the caller's filesystem.
     pub primary: String,
 }
 
@@ -54,7 +57,10 @@ pub struct LegacyRedirect {
     pub message: String,
 }
 
-/// Resolved lookup against the term table (before exempla parsing).
+/// Resolved lookup borrowing the term table and, for a legacy spelling, its redirect row.
+///
+/// This is an ownership lookup before content parsing, not the registry's alias-aware lookup.
+/// Neither variant proves the selected entry has valid syntax text or an executable example.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedTerm<'a> {
     /// The query is an exact term-table identity, taking precedence over any redirect with
@@ -77,7 +83,9 @@ pub enum ResolvedTerm<'a> {
 /// that exists, and `terms` is sorted by term so registry order does not
 /// depend on file order. These are table invariants only: content, aliases, canonical-entry
 /// status, and related keys are not validated until registry construction. Empty inputs with
-/// an empty redirect list produce a valid empty pack.
+/// an empty redirect list produce a valid empty pack. Term and redirect indexes are separate:
+/// the same key may occur once in each table, although building a registry from both will
+/// reject the resulting duplicate entry term.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferencePack {
     /// Term records, sorted by term string.
@@ -133,21 +141,26 @@ impl From<ReferenceError> for ExplainError {
 /// exemplum explains nothing and contributes no terms.
 #[derive(Debug, Default, Deserialize)]
 struct ExplainsFrontmatter {
+    /// Exact ownership keys contributed by this source; absent or empty retains no source.
     #[serde(default)]
     explains: Vec<String>,
 }
 
-/// On-disk shape of `legacy-redirects.toml`.
+/// On-disk shape of `legacy-redirects.toml`; the `redirects` key is required even when empty.
 #[derive(Debug, Deserialize)]
 struct LegacyRedirectsFile {
+    /// Rows in authored order, preserved through registry entry construction.
     redirects: Vec<LegacyRedirectRow>,
 }
 
-/// One `[[redirects]]` row.
+/// One `[[redirects]]` row; all three strings are required, and extra keys are ignored.
 #[derive(Debug, Deserialize)]
 struct LegacyRedirectRow {
+    /// Exact historical query key, checked for duplication during pack construction.
     term: String,
+    /// Exact term-table target; entry canonicality is checked later by the registry.
     canonical: String,
+    /// Summary guidance passed to the content parser for normalization.
     message: String,
 }
 
@@ -172,7 +185,10 @@ impl ReferencePack {
     /// file order. Input paths must uniquely identify source contents: repeated path labels
     /// overwrite the retained source, even when their term lists differ. Paths are labels, not
     /// files to open. Unknown frontmatter keys are tolerated, and empty term strings are not
-    /// rejected at this layer. No aliases or locale spellings are indexed here.
+    /// rejected at this layer. No aliases or locale spellings are indexed here. Terms and
+    /// redirects retain their strings verbatim, so whitespace and case affect both duplicate
+    /// detection and target lookup. An empty redirect list is written as `redirects = []`, not
+    /// an empty TOML document.
     ///
     /// # Errors
     ///
@@ -196,6 +212,8 @@ impl ReferencePack {
                 });
             }
         }
+        // Sort before allocating indexes: stored positions must identify the final sorted
+        // vector, not source traversal ordinals that would change meaning after sorting.
         terms.sort_by(|left, right| left.term.cmp(&right.term));
 
         let mut term_index = BTreeMap::new();
@@ -236,13 +254,14 @@ impl ReferencePack {
     }
 
     /// Borrow every exact term record in lexicographic string order. An empty slice means no
-    /// source contributed terms, not a failed or deferred parse.
+    /// source contributed terms, not a failed or deferred parse. This excludes legacy redirect
+    /// rows unless the same spelling is independently present in the term table.
     pub fn terms(&self) -> &[TermRecord] {
         &self.terms
     }
 
-    /// Number of distinct terms; one record per term, so this equals the
-    /// table's size.
+    /// The total number of ownership keys, excluding legacy redirects and aliases. This is not
+    /// a source-file count: one exemplum may own several terms.
     pub fn term_count(&self) -> usize {
         self.terms.len()
     }
@@ -297,7 +316,9 @@ impl ReferencePack {
     ///
     /// Canonical table entries appear in term order, followed by redirects in file order.
     /// Construction is fresh on each call and leaves the pack unchanged. Alias and replacement
-    /// validation belongs to the registry; examples are extracted as text, not compiled.
+    /// validation belongs to the registry; examples are extracted as text, not compiled. The
+    /// term table itself is not projected or modified; a later call can build a different locale
+    /// registry from the same pack.
     ///
     /// # Errors
     ///
@@ -337,12 +358,13 @@ impl ReferencePack {
         Ok(registry)
     }
 
-    /// One entry per term, then one derived entry per legacy redirect. A
-    /// redirect entry borrows its syntax and example from the canonical entry
-    /// it points at, so the canonicals are collected into a term-keyed map
-    /// before the redirects are built. Multiple terms from one file parse that source
+    /// One entry per term, then one derived entry per legacy redirect. A redirect entry copies
+    /// its syntax and example from its target, so the term entries are collected into a keyed
+    /// map before redirects are built. Multiple terms from one file parse that source
     /// independently, allowing aliases to attach only to its primary term. Private pack fields
     /// ensure every indexed source/redirect target exists, justifying the direct map indexing.
+    /// The map owns clones rather than references so new redirect entries can be appended to
+    /// `entries` without borrowing that vector.
     fn build_entries(&self) -> Result<Vec<Entry>, ExplainError> {
         let mut entries = Vec::new();
 
