@@ -5,7 +5,10 @@
 //!
 //! The single-file runner must install AIR backward companions just like the
 //! package MIR path. This pins an annotated mean-of-product primal and its
-//! interprocedural unit residual through the public source runner.
+//! interprocedural unit residual through the public source runner, and the
+//! batched `·` contraction receipt below runs a rank-3 matmul primal plus its
+//! companion on the same runner, checking the forward and both operand
+//! gradients against an independent f64 oracle.
 //!
 //! # Front-end admission gap: indexed gather/scatter gradients
 //!
@@ -280,6 +283,138 @@ incipit {
     for (observed, expected) in grad_b.iter().zip([1.0, 2.0]) {
         assert!((observed - expected).abs() < 1e-6, "grad_b: {grad_b:?}");
     }
+}
+
+// ── Batched matmul: the source-runner value receipt ───────────────────────
+//
+// The bridge tests (`reverse_ad_ops_test.rs`) inspect the generated batched
+// attention/matmul companion structurally; here the rank-3 `·` contraction
+// runs from Faber source through the installed companion on the public
+// source runner, and every gradient slot is matched against an f64 oracle
+// computed by plain loops in this file.
+
+/// Batch extents of the pinned fixture: `[H, M, K] · [H, K, N] → [H, M, N]`
+/// with all four extents distinct, so a gradient with swapped axes cannot
+/// match the oracle's element counts or values.
+const GT19_BMM_H: usize = 3;
+const GT19_BMM_M: usize = 2;
+const GT19_BMM_K: usize = 4;
+const GT19_BMM_N: usize = 3;
+
+/// Pinned `[3, 2, 4]` left operand, batch-major and row-major within each
+/// batch. The three batches carry distinct data, so a companion that
+/// broadcast one batch's contraction cannot match the oracle.
+const GT19_BMM_A_ROW_MAJOR: [f32; GT19_BMM_H * GT19_BMM_M * GT19_BMM_K] = [
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, // batch 0
+    9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, // batch 1
+    0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, // batch 2
+];
+
+/// Pinned `[3, 4, 3]` right operand, same layout.
+const GT19_BMM_B_ROW_MAJOR: [f32; GT19_BMM_H * GT19_BMM_K * GT19_BMM_N] = [
+    1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, // batch 0
+    2.0, 1.0, 0.0, 0.0, 2.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, // batch 1
+    1.0, 1.0, 1.0, 0.5, 0.0, 1.5, 2.5, 1.5, 0.5, 0.0, 2.0, 1.0, // batch 2
+];
+
+/// Pinned non-uniform `[3, 2, 3]` upstream cotangent. A uniform seed would
+/// hide index and axis-order bugs the non-uniform one exposes.
+const GT19_BMM_UP_ROW_MAJOR: [f32; GT19_BMM_H * GT19_BMM_M * GT19_BMM_N] = [
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, // batch 0
+    0.5, 1.5, 2.5, 3.5, 4.5, 5.5, // batch 1
+    2.0, 0.0, 1.0, 0.5, 1.0, 1.5, // batch 2
+];
+
+/// Independent f64 oracle for the pinned batched contraction and its VJP:
+/// per batch `C[h] = A[h] · B[h]`, and for a cotangent `up` of `C`,
+/// `dA[h] = up[h] · B[h]ᵀ` and `dB[h] = A[h]ᵀ · up[h]`. Plain triple loops
+/// over the pinned constants — nothing here routes through the compiler
+/// under test.
+fn gt19_batched_matmul_backward_reference() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let a = |h: usize, i: usize, k: usize| {
+        f64::from(GT19_BMM_A_ROW_MAJOR[h * (GT19_BMM_M * GT19_BMM_K) + i * GT19_BMM_K + k])
+    };
+    let b = |h: usize, k: usize, j: usize| {
+        f64::from(GT19_BMM_B_ROW_MAJOR[h * (GT19_BMM_K * GT19_BMM_N) + k * GT19_BMM_N + j])
+    };
+    let up = |h: usize, i: usize, j: usize| {
+        f64::from(GT19_BMM_UP_ROW_MAJOR[h * (GT19_BMM_M * GT19_BMM_N) + i * GT19_BMM_N + j])
+    };
+    let mut forward = vec![0.0; GT19_BMM_H * GT19_BMM_M * GT19_BMM_N];
+    let mut grad_a = vec![0.0; GT19_BMM_H * GT19_BMM_M * GT19_BMM_K];
+    let mut grad_b = vec![0.0; GT19_BMM_H * GT19_BMM_K * GT19_BMM_N];
+    for h in 0..GT19_BMM_H {
+        for i in 0..GT19_BMM_M {
+            for j in 0..GT19_BMM_N {
+                let mut cell = 0.0;
+                for k in 0..GT19_BMM_K {
+                    cell += a(h, i, k) * b(h, k, j);
+                }
+                forward[h * (GT19_BMM_M * GT19_BMM_N) + i * GT19_BMM_N + j] = cell;
+            }
+        }
+        for i in 0..GT19_BMM_M {
+            for k in 0..GT19_BMM_K {
+                let mut cell = 0.0;
+                for j in 0..GT19_BMM_N {
+                    cell += up(h, i, j) * b(h, k, j);
+                }
+                grad_a[h * (GT19_BMM_M * GT19_BMM_K) + i * GT19_BMM_K + k] = cell;
+            }
+        }
+        for k in 0..GT19_BMM_K {
+            for j in 0..GT19_BMM_N {
+                let mut cell = 0.0;
+                for i in 0..GT19_BMM_M {
+                    cell += a(h, i, k) * up(h, i, j);
+                }
+                grad_b[h * (GT19_BMM_K * GT19_BMM_N) + k * GT19_BMM_N + j] = cell;
+            }
+        }
+    }
+    (forward, grad_a, grad_b)
+}
+
+/// The batched `·` gradient receipt at the product boundary: the rank-3
+/// primal `bmm(a, b) = a · b` runs on the source runner, and its installed
+/// companion returns both operand gradients for a pinned non-uniform
+/// upstream cotangent. Every slot of the forward and both gradients is
+/// matched against the f64 oracle above.
+#[test]
+fn gt19_batched_matmul_backward_runs_on_runner_path() {
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "bmm_backward"
+functio bmm(tf32[3, 2, 4] a, tf32[3, 4, 3] b) → tf32[3, 2, 3] {
+    redde a · b
+}
+
+incipit {
+    sit lista<f32> a_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
+    sit lista<f32> b_flat ← [1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 0.0, 0.0, 2.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0, 1.5, 2.5, 1.5, 0.5, 0.0, 2.0, 1.0]
+    sit lista<f32> up_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 2.0, 0.0, 1.0, 0.5, 1.0, 1.5]
+    sit tf32[3, 2, 4] a ← a_flat ↦ tf32[3, 2, 4]
+    sit tf32[3, 4, 3] b ← b_flat ↦ tf32[3, 4, 3]
+    sit tf32[3, 2, 3] up ← up_flat ↦ tf32[3, 2, 3]
+    sit tf32[3, 2, 3] c ← bmm(a, b)
+    nota c ↦ lista<f32>
+    sit iuncta<tf32[3, 2, 4], tf32[3, 4, 3]> gs ← bmm_backward(a, b, unitas(), up)
+    nota gs[0] ↦ lista<f32>
+    nota gs[1] ↦ lista<f32>
+}
+"#;
+
+    let stdout = run_gt19_la("gt19_batched_matmul_backward.fab", source);
+    assert_eq!(stdout.len(), 3, "forward and both operand gradients should print");
+    let forward = parse_fractus_list(&stdout[0]);
+    let grad_a = parse_fractus_list(&stdout[1]);
+    let grad_b = parse_fractus_list(&stdout[2]);
+    let (expected_forward, expected_grad_a, expected_grad_b) = gt19_batched_matmul_backward_reference();
+    gt19_check_close("batched matmul forward", &forward, &expected_forward);
+    gt19_check_close("batched matmul grad_a", &grad_a, &expected_grad_a);
+    gt19_check_close("batched matmul grad_b", &grad_b, &expected_grad_b);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use radix_device_core::{
 };
 use std::num::NonZeroU32;
 
-fn local_runtime() -> ClusterRuntime {
+pub(super) fn local_runtime() -> ClusterRuntime {
     let identity = IdentityFiles {
         certificate: "unused.der".into(),
         key: "unused-key.der".into(),

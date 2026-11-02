@@ -2295,7 +2295,23 @@ impl Value {
             Value::Char(ch) => display_char(*ch),
             Value::Nil => order.tokens.none.clone(),
             Value::Unit => String::new(),
-            Value::Octeti(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            // A bounded byte buffer is `list<b8, N>` when the operand's static type says
+            // so: the bits hint renders the initialized prefix as the same bit-token list
+            // an unbounded `list<b8>` value prints. Without the hint this is the `octeti`
+            // byte carrier and keeps the lossy text rendering.
+            Value::Octeti(bytes) => match order.bits {
+                Some(_) => display_list(
+                    &bytes
+                        .iter()
+                        .map(|byte| Value::UInt(u64::from(*byte)))
+                        .collect::<Vec<_>>(),
+                    interner,
+                    order,
+                    span,
+                    float_width,
+                )?,
+                None => String::from_utf8_lossy(bytes).into_owned(),
+            },
             Value::Instans(value) => value.to_rfc3339(),
             Value::Regex(program) => program.pattern().to_owned(),
             Value::Match(found) => found.text.clone(),

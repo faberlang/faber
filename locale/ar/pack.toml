@@ -4680,3 +4680,7 @@ help = "استخدم فقط المجموعة الجزئية العددية evm_e
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "لا يوجد تنفيذ لإيجارات الموارد الأصلية على هذا الهدف"
 help = "نفِّذ نطاقات الموارد على المشغِّل أو على Rust المولَّد"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "لم يثبت تساوي أشكال مصادر الموترات في التكرار المتزامن"
+help = "استخدم مصادر موترات ذات رتبة معلومة واحدة وامتداد متساوٍ مثبت على كل محور؛ تساوي عدد العناصر لا يكفي."
