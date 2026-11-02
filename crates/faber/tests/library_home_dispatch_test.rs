@@ -58,6 +58,94 @@ fn package_with_provider_module(root: &Path, home: &str, module: &str, function:
     root.join("src/main.fab")
 }
 
+#[test]
+fn convert_resolves_norma_console_import_and_rechecks_output() {
+    let work = TempDir::new("faber-libhome-convert-norma", "wiring");
+    let source = work.join("main.fab");
+    let original = concat!(
+        "+++\nlocale = \"en\"\n+++\n",
+        "import from \"norma:console\" const print\n\n",
+        "main {\n",
+        "    print(\"hello\")\n",
+        "}\n",
+    );
+    write(&source, original);
+
+    for locale in ["la", "zh-Hans"] {
+        let output = faber()
+            .args(["convert", "--to", locale, "--stdout"])
+            .arg(&source)
+            .current_dir(&*work)
+            .output()
+            .expect("run faber convert");
+        assert!(
+            output.status.success(),
+            "converting a norma:console import to {locale} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let converted = String::from_utf8(output.stdout).expect("UTF-8 conversion output");
+        assert!(
+            converted.contains("import from \"norma:console\" const print"),
+            "conversion to {locale} must retain the built-in import:\n{converted}"
+        );
+        assert_eq!(fs::read_to_string(&source).expect("read source"), original);
+
+        let converted_path = work.join(format!("converted-{locale}.fab"));
+        write(&converted_path, &converted);
+        let checked = faber()
+            .args(["check", "--no-diagnostics"])
+            .arg(&converted_path)
+            .current_dir(&*work)
+            .output()
+            .expect("check converted file");
+        assert!(
+            checked.status.success(),
+            "converted norma:console source in {locale} must re-check:\n{}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    }
+}
+
+#[test]
+fn convert_resolves_input_manifest_library_home_and_rechecks_output() {
+    let work = TempDir::new("faber-libhome-convert-manifest", "wiring");
+    let source = package_with_provider_module(&work.join("pkg"), "vendor", "alpha", "one");
+
+    let output = faber()
+        .args(["convert", "--to", "la", "--stdout"])
+        .arg(&source)
+        .current_dir(&*work)
+        .output()
+        .expect("run faber convert");
+    assert!(
+        output.status.success(),
+        "conversion ignored the input's [paths] library_home: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let converted = String::from_utf8(output.stdout).expect("UTF-8 conversion output");
+    assert!(
+        converted.contains("mylib:alpha"),
+        "import was lost:\n{converted}"
+    );
+
+    let converted_path = source
+        .parent()
+        .expect("source directory")
+        .join("converted.fab");
+    write(&converted_path, &converted);
+    let checked = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg(&converted_path)
+        .current_dir(&*work)
+        .output()
+        .expect("check converted file");
+    assert!(
+        checked.status.success(),
+        "converted custom-provider source must re-check:\n{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
 /// `faber format` over several inputs: each file is resolved through its own
 /// package's `[paths] library_home`, not the first input's.
 #[test]

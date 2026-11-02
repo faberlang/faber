@@ -1,6 +1,35 @@
 //! Emission assertions for concrete genus list storage and identity.
 
-use crate::test_support::emitted;
+use crate::test_support::{emitted, program};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+#[test]
+fn genus_list_corpus_pass_subset_emits_pointer_families() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = BTreeSet::new();
+    for relative in include_str!("../tests/genus-list-corpus.txt").lines() {
+        if relative.is_empty() || relative.starts_with('#') {
+            continue;
+        }
+        assert!(
+            sources.insert(relative),
+            "duplicate corpus source: {relative}"
+        );
+        assert!(relative.starts_with("corpus/"), "{relative}");
+        let source = std::fs::read_to_string(root.join(relative)).expect("read corpus source");
+        let code = program(relative, &source);
+        assert!(
+            code.contains("FABER_LIST_FAMILY(g_"),
+            "{relative} must emit a genus pointer list family:\n{code}"
+        );
+    }
+    assert_eq!(
+        sources.len(),
+        6,
+        "the differential corpus pass subset changed"
+    );
+}
 
 #[test]
 fn genus_lists_use_pointer_families_and_preserve_object_identity() {

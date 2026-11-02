@@ -6,24 +6,33 @@
 //! `callable.rs` owns callback functions and capture environments; the runtime
 //! intrinsic implementations own append, conversion, regex, and sort execution.
 //!
-//! Inputs are analyzed HIR with types from the builder's arena. Callbacks must
-//! be closure expressions with one parameter (two for reducers) and no declared
-//! alternate exit. Ordinary loops accept array families; filter/map also
-//! snapshot sets into arrays. Sort and byte-buffer extension have their own
-//! source checks below. Required array/key carriers must already be interned.
+//! Inputs are analyzed HIR whose definition, type, and symbol IDs match the builder's
+//! arenas and context. Enter on an open control-flow frontier. Callbacks must be
+//! closure expressions with one parameter (two for reducers) and no declared
+//! alternate exit; `callable.rs` checks this shape, not argument/result assignability.
+//! An explicit callback return annotation takes precedence over a supplied fallback.
+//! Ordinary loops accept array families; filter/map also snapshot sets into arrays.
+//! Most carrier checks peel aliases only, not access markers; sort and byte-buffer
+//! extension have their own peeling rules below. Required array/key carriers must
+//! already be interned by analysis: these helpers do not extend the type arena.
 //!
-//! Lowering appends blocks, locals, temps, synthetic functions, and environment
-//! facts. Length is read before each generated loop; result/accumulator places
-//! carry state across blocks rather than block-local MIR value IDs. Success
-//! leaves the current frontier at the continuation and returns an operand
-//! (or `Unit` for in-place operations), not a validation token. Queue-draining
-//! accessors transfer auxiliary data to `lower.rs` for assembly and validation.
+//! Lowering appends blocks, locals, temps, synthetic functions, and capture-environment
+//! facts. Length is read once before each generated loop and held in a temp that is
+//! usable across blocks. Array places themselves remain live, not element snapshots;
+//! caching the length does not guard against callback mutation of the source. Result
+//! and accumulator places likewise carry state across edges, avoiding block-local
+//! MIR value IDs. Generated loops select their continuation before returning an
+//! operand; in-place operations return `Unit`. Queue-draining accessors transfer
+//! functions and companion metadata to `lower.rs` for assembly and validation.
 //!
 //! Missing types, unsupported shapes, and callback failures generally record
 //! `MirError` and return `None`; a closed frontier can also return `None`.
-//! Partial builder mutations are not rolled back, so callers must inspect all
-//! diagnostics. This module constructs execution, never runs callbacks, reads
-//! files, or launches processes. MIR validation and consumers follow `lower.rs`.
+//! Partial builder mutations are not rolled back. Even `Some(operand)` does not
+//! certify successful emission: statement helpers can queue diagnostics while
+//! returning storage operands, so callers must inspect the builder's errors before
+//! publishing MIR. Nested callbacks also share the context's pending tensor-policy
+//! queue. This module constructs execution, never runs callbacks, reads files, or
+//! launches processes. Validation in `radix-mir` precedes execution by MIR consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -121,11 +130,17 @@ impl FunctionBuilder<'_> {
 
     /// Build an array or set from one callback result per source element.
     ///
-    /// Both receiver and result must have supported collection types. The result
-    /// element type supplies the one-parameter closure's fallback return type.
+    /// Receiver and whole-call `expr` must carry types from this builder's arena.
+    /// Array, bounded/ranged array, and set receivers are recognized, but only a
+    /// plain array or set result can be constructed. Bounded/ranged result types
+    /// pass element lookup and are rejected later by the transform emitter.
+    /// The result element type supplies the one-parameter closure's fallback
+    /// return type; an explicit annotation is not coerced or checked here.
     /// Array order is retained; set results use set insertion semantics. An empty
-    /// source yields an empty result without invoking the callback at runtime.
-    /// Callback construction/capture precedes evaluation of the receiver.
+    /// source yields an empty result without invoking the callback at runtime,
+    /// though callback construction/capture still precedes receiver evaluation.
+    /// Success returns result storage, with generated functions and capture
+    /// descriptors retained in the builder for separate transfer and validation.
     ///
     /// # Errors
     ///
@@ -401,7 +416,9 @@ impl FunctionBuilder<'_> {
     /// Only `All`, `Any`, or `Find` is valid. A mutable local holds the initial or
     /// decisive result across CFG edges, and the decisive block jumps straight to
     /// the continuation. The receiver is materialized once and its length cached;
-    /// looping does not re-evaluate source syntax. Failure can leave partial blocks.
+    /// looping does not re-evaluate source syntax. `Filter`/`Map` misuse returns
+    /// `None` without a diagnostic after partial construction. Other failures can
+    /// also leave partial blocks and diagnostics; there is no rollback.
     fn lower_collection_predicate(
         &mut self,
         receiver: &HirExpression,
@@ -610,12 +627,17 @@ impl FunctionBuilder<'_> {
 
     /// Loop over an indexed array place to build an array or set result.
     ///
+    /// `collection` must be a typed place in this function whose elements match
+    /// the callback parameter. This helper reuses the supplied array storage;
+    /// any source snapshot must already have been made by its caller. Length is
+    /// cached once, with no size or element-stability check around callback calls.
     /// `kind` must be filter or map and `callback` must be non-failable with
     /// the corresponding return type. Filter calls a boolean predicate and
     /// appends the source item only on success; map appends every callback
     /// result at the result element type. Result storage is separate from the
     /// source; set results rely on `Append` for uniqueness. Other kinds or
     /// result shapes are diagnosed. All empty sources return an empty result.
+    /// `None` retains any blocks and diagnostics already constructed.
     fn lower_transform_over(
         &mut self,
         collection: &MirPlace,
@@ -687,6 +709,8 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        // The call result is a temp, so the append block may read it across the
+        // branch. `item` remains an indexed place, not a pre-callback value copy.
         let mapped = self.call_callback_callee(callback, vec![item.clone()], callback_return, span);
         if !self.current_is_open() {
             return None;
@@ -776,6 +800,8 @@ impl FunctionBuilder<'_> {
         let regex = self.lower_expr_value(receiver)?;
         let text = self.lower_expr_value(text)?;
         let callback = self.lower_closure_function(closure, MirType::semantic(textus))?;
+        // Find all matches before invoking user code so replacements align with
+        // the match list rather than discovering matches in replacement text.
         let found_all = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::RegexFindAll),
             vec![regex.clone(), text.clone()],
@@ -961,6 +987,7 @@ impl FunctionBuilder<'_> {
                 /// Key-type probe for the synthesized selector; `None` is no usable type.
                 struct KeyType(Option<TypeId>);
                 impl HirVisitor for KeyType {
+                    /// Preserve ordinary statement traversal so returns in branches count.
                     fn visit_stmt(&mut self, stmt: &HirStatement) {
                         if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
                             self.0 = value.ty;
@@ -968,6 +995,7 @@ impl FunctionBuilder<'_> {
                         radix_hir::visit::walk_stmt(self, stmt);
                     }
 
+                    /// A nested closure's returns cannot establish the outer selector's key type.
                     fn visit_expr(&mut self, expr: &HirExpression) {
                         if matches!(expr.kind, HirExpressionKind::Clausura(..)) {
                             return;
@@ -1285,11 +1313,14 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(result))
     }
 
-    /// Return the normalized array-family or set element's semantic MIR type.
+    /// Return an array-family or set element type after normalizing outer aliases.
     ///
-    /// `ty` belongs to this builder's arena. `None` means an unsupported outer type,
-    /// not a missing entry to be synthesized. This lookup does not peel access
-    /// markers or construct an array carrier and records no diagnostic.
+    /// `ty` must be valid in this builder's arena. The stored element ID is returned
+    /// unchanged, even if it is itself an alias, and receives no layout ID. `None`
+    /// means an unsupported outer type, not a missing entry to be synthesized. This
+    /// lookup does not peel access markers, construct an array carrier, or record
+    /// a diagnostic. Recognition here does not imply that every operation supports
+    /// constructing or mutating that collection family.
     pub(super) fn collection_element_ty(&self, ty: TypeId) -> Option<MirType> {
         match self.normalized_type(ty) {
             Type::Array(item)
@@ -1302,12 +1333,15 @@ impl FunctionBuilder<'_> {
 
     /// Drain synthetic functions in accumulated order, leaving an empty queue.
     ///
-    /// Includes nested synthetics already transferred by closure lowering. Preserve
-    /// their assigned IDs and transfer companion environment/device metadata before
-    /// whole-program validation. Empty means no pending functions, and repeated
-    /// drains are empty; this operation does not validate or clear diagnostics.
-    /// Call only after synthetic-function lowering is complete: allocating more
-    /// synthetics from this builder after a drain would reuse queue-based IDs.
+    /// Includes nested synthetics already transferred by closure lowering, with
+    /// each enclosing callback preceding its nested functions. Preserve their
+    /// assigned IDs and transfer companion environment/device metadata before
+    /// whole-program validation. The caller must reserve their ID range after
+    /// the parent function; draining does not rebase IDs or move the parent.
+    /// Empty means no pending functions, and repeated drains are empty; this
+    /// operation does not validate or clear diagnostics. Call only after
+    /// synthetic-function lowering is complete: allocating more synthetics from
+    /// this builder after a drain would reuse queue-based IDs.
     pub fn take_synthetic_functions(&mut self) -> Vec<MirFunction> {
         std::mem::take(&mut self.synthetic_functions)
     }
