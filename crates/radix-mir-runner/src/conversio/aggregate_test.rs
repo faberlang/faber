@@ -360,7 +360,7 @@ fn json_genus_fields_do_not_coerce_strings_booleans_or_fractional_floats() {
     let shape = json_genus_shape(&mut types);
     let context = json_genus_context(&types, &interner, &shape);
 
-    let string_for_f64 = json_genus_document(Value::Str("1.4".to_owned()), Value::Int(100));
+    let string_for_f64 = json_genus_document(Value::Str("1.4".into()), Value::Int(100));
     let bool_for_int = json_genus_document(Value::Float(1.4), Value::Bool(true));
     let float_for_int = json_genus_document(Value::Float(1.4), Value::Float(100.5));
     let numeric_string_in_list = json_object(&[
@@ -370,7 +370,7 @@ fn json_genus_fields_do_not_coerce_strings_booleans_or_fractional_floats() {
         (
             "leaves",
             Value::Array(Rc::new(RefCell::new(vec![
-                json_object(&[("ratio", Value::Str("2.5".to_owned()))]),
+                json_object(&[("ratio", Value::Str("2.5".into()))]),
                 json_object(&[("ratio", Value::Float(3.5))]),
             ]))),
         ),
@@ -795,11 +795,18 @@ fn json_genus_nullable_fields_decode_values_null_and_absence_for_each_carrier() 
     let option = types.option(numerus);
     let alias = types.intern(Type::Alias(DefId(7_300), option));
     let nullable_union = types.intern(Type::Union(vec![numerus, nihil]));
+    let union_alias = types.intern(Type::Alias(DefId(7_301), nullable_union));
+    let alias_chain = types.intern(Type::Alias(DefId(7_302), union_alias));
+    let payload_alias = types.intern(Type::Alias(DefId(7_303), numerus));
+    let nihil_alias = types.intern(Type::Alias(DefId(7_304), nihil));
+    let aliased_members = types.intern(Type::Union(vec![nihil_alias, payload_alias]));
 
     for (label, field_ty) in [
         ("option", option),
         ("alias of option", alias),
         ("nullable union", nullable_union),
+        ("alias chain of nullable union", alias_chain),
+        ("nullable union of aliases", aliased_members),
     ] {
         let context = single_field_genus(&types, value_field, DefId(73), field_ty);
 
@@ -834,13 +841,46 @@ fn json_genus_nullable_fields_decode_values_null_and_absence_for_each_carrier() 
             &interner,
             json,
             genus,
-            json_object(&[("value", Value::Str("not a number".to_owned()))]),
+            json_object(&[("value", Value::Str("not a number".into()))]),
         );
         assert!(
             invalid.is_err(),
             "{label}: invalid present payload must fail"
         );
     }
+}
+
+#[test]
+fn json_genus_alias_of_nihil_accepts_null_and_absence_only() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let field = interner.intern("value");
+    let nihil = types.primitive(Primitive::Nihil);
+    let alias = types.intern(Type::Alias(DefId(7_500), nihil));
+    let alias_chain = types.intern(Type::Alias(DefId(7_501), alias));
+    let json = types.primitive(Primitive::Json);
+    let genus = types.intern(Type::Struct(DefId(77)));
+    let context = single_field_genus(&types, field, DefId(77), alias_chain);
+
+    for source in [json_object(&[]), json_object(&[("value", Value::Nil)])] {
+        let converted = convert_genus(&types, &context, &interner, json, genus, source)
+            .expect("an alias of nihil retains the nihil missing-field policy");
+        let Value::Struct(_, fields) = converted else {
+            panic!("expected genus");
+        };
+        assert_eq!(fields.borrow().get(&field), Some(&Value::Nil));
+    }
+    assert!(
+        convert_genus(
+            &types,
+            &context,
+            &interner,
+            json,
+            genus,
+            json_object(&[("value", Value::Int(1))]),
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -855,72 +895,103 @@ fn json_genus_decodes_nullable_values_inside_nested_genera_and_containers() {
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
     let json = types.primitive(Primitive::Json);
-    let nullable_num = types.option(numerus);
+    let nihil = types.primitive(Primitive::Nihil);
     let leaf_def = DefId(74);
     let outer_def = DefId(75);
     let leaf_ty = types.intern(Type::Struct(leaf_def));
-    let nullable_leaf = types.option(leaf_ty);
-    let values_ty = types.intern(Type::Array(nullable_num));
-    let lookup_ty = types.intern(Type::Map(textus, nullable_num));
-    let outer_ty = types.intern(Type::Struct(outer_def));
+    let option_num = types.option(numerus);
+    let union_num = types.intern(Type::Union(vec![numerus, nihil]));
+    let alias_num = types.intern(Type::Alias(DefId(7_400), union_num));
+    let option_leaf = types.option(leaf_ty);
+    let union_leaf = types.intern(Type::Union(vec![nihil, leaf_ty]));
+    let alias_leaf = types.intern(Type::Alias(DefId(7_401), union_leaf));
 
-    let mut context = MirValidationContext::new(&types);
-    context.struct_fields.insert(
-        leaf_def,
-        [(amount, MirType::semantic(nullable_num))]
+    for (nullable_num, nullable_leaf) in [
+        (option_num, option_leaf),
+        (union_num, union_leaf),
+        (alias_num, alias_leaf),
+    ] {
+        let leaves_ty = types.array(nullable_leaf);
+        let leaves = interner.intern("leaves");
+        let values_ty = types.intern(Type::Array(nullable_num));
+        let lookup_ty = types.intern(Type::Map(textus, nullable_num));
+        let outer_ty = types.intern(Type::Struct(outer_def));
+
+        let mut context = MirValidationContext::new(&types);
+        context.struct_fields.insert(
+            leaf_def,
+            [(amount, MirType::semantic(nullable_num))]
+                .into_iter()
+                .collect(),
+        );
+        context.struct_fields.insert(
+            outer_def,
+            [
+                (leaf, MirType::semantic(leaf_ty)),
+                (leaves, MirType::semantic(leaves_ty)),
+                (maybe_leaf, MirType::semantic(nullable_leaf)),
+                (values, MirType::semantic(values_ty)),
+                (lookup, MirType::semantic(lookup_ty)),
+            ]
             .into_iter()
             .collect(),
-    );
-    context.struct_fields.insert(
-        outer_def,
-        [
-            (leaf, MirType::semantic(leaf_ty)),
-            (maybe_leaf, MirType::semantic(nullable_leaf)),
-            (values, MirType::semantic(values_ty)),
-            (lookup, MirType::semantic(lookup_ty)),
-        ]
-        .into_iter()
-        .collect(),
-    );
+        );
 
-    let source = json_object(&[
-        ("leaf", json_object(&[])),
-        ("maybe_leaf", Value::Nil),
-        (
-            "values",
-            Value::Array(Rc::new(RefCell::new(vec![Value::Int(2), Value::Nil]))),
-        ),
-        (
-            "lookup",
-            json_object(&[("empty", Value::Nil), ("present", Value::Int(3))]),
-        ),
-    ]);
-    let converted = convert_genus(&types, &context, &interner, json, outer_ty, source)
-        .expect("nested and container-held nullable values decode");
-    let Value::Struct(_, fields) = converted else {
-        panic!("expected outer genus");
-    };
-    let fields = fields.borrow();
-    let Some(Value::Struct(_, leaf_fields)) = fields.get(&leaf).cloned() else {
-        panic!("expected nested leaf genus");
-    };
-    assert_eq!(leaf_fields.borrow().get(&amount), Some(&Value::Nil));
-    assert!(matches!(fields.get(&maybe_leaf), Some(Value::Nil)));
-    let Some(Value::Array(array)) = fields.get(&values).cloned() else {
-        panic!("expected nullable list");
-    };
-    assert_eq!(array.borrow().as_slice(), &[Value::Int(2), Value::Nil]);
-    let Some(Value::Map(map)) = fields.get(&lookup).cloned() else {
-        panic!("expected nullable map");
-    };
-    assert_eq!(
-        map.borrow().get(&MapKey::Str("empty".to_owned())),
-        Some(&Value::Nil)
-    );
-    assert_eq!(
-        map.borrow().get(&MapKey::Str("present".to_owned())),
-        Some(&Value::Int(3))
-    );
+        let source = json_object(&[
+            ("leaf", json_object(&[])),
+            ("maybe_leaf", Value::Nil),
+            (
+                "leaves",
+                Value::Array(Rc::new(RefCell::new(vec![
+                    json_object(&[("amount", Value::Int(9))]),
+                    Value::Nil,
+                ]))),
+            ),
+            (
+                "values",
+                Value::Array(Rc::new(RefCell::new(vec![Value::Int(2), Value::Nil]))),
+            ),
+            (
+                "lookup",
+                json_object(&[("empty", Value::Nil), ("present", Value::Int(3))]),
+            ),
+        ]);
+        let converted = convert_genus(&types, &context, &interner, json, outer_ty, source)
+            .expect("nested and container-held nullable values decode");
+        let Value::Struct(_, fields) = converted else {
+            panic!("expected outer genus");
+        };
+        let fields = fields.borrow();
+        let Some(Value::Struct(_, leaf_fields)) = fields.get(&leaf).cloned() else {
+            panic!("expected nested leaf genus");
+        };
+        assert_eq!(leaf_fields.borrow().get(&amount), Some(&Value::Nil));
+        assert!(matches!(fields.get(&maybe_leaf), Some(Value::Nil)));
+        let Some(Value::Array(leaf_items)) = fields.get(&leaves) else {
+            panic!("expected nullable genus list");
+        };
+        let leaf_items = leaf_items.borrow();
+        let Value::Struct(_, leaf_fields) = &leaf_items[0] else {
+            panic!("expected present nullable genus");
+        };
+        assert_eq!(leaf_fields.borrow().get(&amount), Some(&Value::Int(9)));
+        assert_eq!(leaf_items[1], Value::Nil);
+        let Some(Value::Array(array)) = fields.get(&values).cloned() else {
+            panic!("expected nullable list");
+        };
+        assert_eq!(array.borrow().as_slice(), &[Value::Int(2), Value::Nil]);
+        let Some(Value::Map(map)) = fields.get(&lookup).cloned() else {
+            panic!("expected nullable map");
+        };
+        assert_eq!(
+            map.borrow().get(&MapKey::Str("empty".to_owned())),
+            Some(&Value::Nil)
+        );
+        assert_eq!(
+            map.borrow().get(&MapKey::Str("present".to_owned())),
+            Some(&Value::Int(3))
+        );
+    }
 }
 
 #[test]
@@ -931,22 +1002,46 @@ fn json_genus_invalid_nullable_container_payload_fails_as_one_conversion() {
     let numerus = types.primitive(Primitive::Numerus);
     let json = types.primitive(Primitive::Json);
     let nullable_num = types.option(numerus);
-    let values_ty = types.intern(Type::Array(nullable_num));
+    let nihil = types.primitive(Primitive::Nihil);
+    let nullable_union = types.intern(Type::Union(vec![numerus, nihil]));
+    let alias = types.intern(Type::Alias(DefId(7_600), nullable_union));
+    let textus = types.primitive(Primitive::Textus);
     let genus = types.intern(Type::Struct(DefId(76)));
-    let context = single_field_genus(&types, values, DefId(76), values_ty);
-    let invalid = json_object(&[(
-        "values",
-        Value::Array(Rc::new(RefCell::new(vec![
-            Value::Int(1),
-            Value::Str("bad".to_owned()),
-        ]))),
-    )]);
 
-    let result = convert_genus(&types, &context, &interner, json, genus, invalid);
-    assert!(
-        result.is_err(),
-        "invalid nullable payload must fail the whole conversion"
-    );
+    for element in [nullable_num, nullable_union, alias] {
+        let array_ty = types.array(element);
+        let map_ty = types.intern(Type::Map(textus, element));
+        for field_ty in [array_ty, map_ty] {
+            let context = single_field_genus(&types, values, DefId(76), field_ty);
+            let invalid = || {
+                let payload = if field_ty == array_ty {
+                    Value::Array(Rc::new(RefCell::new(vec![
+                        Value::Int(1),
+                        Value::Nil,
+                        Value::Str("bad".into()),
+                    ])))
+                } else {
+                    json_object(&[
+                        ("present", Value::Int(1)),
+                        ("null", Value::Nil),
+                        ("invalid", Value::Str("bad".into())),
+                    ])
+                };
+                json_object(&[("values", payload)])
+            };
+            let source = invalid();
+            let result = convert_genus(&types, &context, &interner, json, genus, source.clone());
+            assert!(
+                result.is_err(),
+                "invalid nullable payload must fail the whole conversion"
+            );
+            assert_eq!(
+                source,
+                invalid(),
+                "failed extraction must not mutate its input"
+            );
+        }
+    }
 }
 
 #[test]

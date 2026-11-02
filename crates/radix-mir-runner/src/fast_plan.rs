@@ -136,6 +136,11 @@ fn decode_identity_convert(
     };
     let operand = fast_operand(operand)?;
     let source_ty = fast_operand_type(slots, &call.args[0])?;
+    if has_policy_float(types, source_ty)
+        || has_policy_float(types, conversion.target_ty.semantic_id())
+    {
+        return None;
+    }
     let source_width = facts.effective(types, source_ty)?;
     if !source_width.is_float() {
         return None;
@@ -165,7 +170,7 @@ fn decode_identity_convert(
 
 /// PERF: decode the `construct [coords…]` + `runtime collection tensor_get`
 /// pair into one fused read. Requires the construct's destination temp to be
-/// consumed only by this tensor_get (single use, later in the same block),
+/// consumed only by this `tensor_get` (single use, later in the same block),
 /// the receiver operand's declared type to be a tensor (matrices keep the
 /// generic matrix ladder), and every coordinate to be a decodable scalar
 /// operand. Returns the op and how many statements it consumed (0 signals
@@ -241,13 +246,8 @@ fn decode_fused_tensor_get(
         found: false,
     };
     for other in &function.blocks {
-        for later in &other.statements {
-            if other.id == block.id
-                && statements
-                    .iter()
-                    .position(|s| std::ptr::eq(s, later))
-                    .is_some_and(|at| at <= index + 1)
-            {
+        for (other_index, later) in other.statements.iter().enumerate() {
+            if other.id == block.id && (other_index == index || other_index == index + 1) {
                 continue;
             }
             radix_mir::visit::walk_stmt(&mut uses, later);
@@ -459,6 +459,18 @@ pub(super) fn decode_fast_block(
     decoded_any.then(|| Box::new(FastBlock { plan }))
 }
 
+/// Whether `ty` or an alias of it is a policy float, whose conversion/store
+/// semantics cannot be inferred from its bare numeric width.
+fn has_policy_float(types: &TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::PolicyFloat(..) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// Decode a constant or slot operand; `None` when the operand needs the
 /// generic evaluator (projected place, value id, structured constant).
 fn fast_operand(operand: &MirOperand) -> Option<FastOperand> {
@@ -468,8 +480,7 @@ fn fast_operand(operand: &MirOperand) -> Option<FastOperand> {
             MirPlaceBase::Temp(id) => Some(FastOperand::Temp(id.0)),
             MirPlaceBase::Local(id) => Some(FastOperand::Local(id.0)),
         },
-        MirOperand::Place(_) => None,
-        MirOperand::Value(_) => None,
+        MirOperand::Place(_) | MirOperand::Value(_) => None,
         MirOperand::Constant(constant) => match constant {
             MirConstant::Int(value) => Some(FastOperand::Int(*value)),
             MirConstant::UInt(value) => Some(FastOperand::UInt(*value)),

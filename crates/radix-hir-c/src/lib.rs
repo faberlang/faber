@@ -1,23 +1,29 @@
-//! C HIR codegen backend (leaf crate) — a novelty target.
+//! HIR-to-C source emission for one analyzed module at a time.
 //!
-//! Spike (no goal doc yet). Emits one C translation unit from checked HIR
-//! for an integer-and-text subset: `int` and `string` locals, exact integer
-//! arithmetic, comparisons and logic, `if` / `else`, `while`, `break` /
-//! `continue`, assignment, and `print`.
-//! Everything else fails closed with a named "unsupported on target c"
-//! diagnostic; the README lists what is supported and rejected.
+//! This leaf owns C naming, type representations, runtime requirements, and translation-unit
+//! assembly. It does not analyze source, lower through MIR, resolve package imports, write files,
+//! or invoke a C compiler. `radix-module` codegen dispatch supplies checked HIR and display tokens;
+//! `radix-program`'s C builder supplies cross-module call facts and coordinates package emission.
 //!
-//! C is the permissive compiler, so this emitter is the strict one: nothing it
-//! emits may reach undefined behavior. Integer arithmetic is never C
-//! `int64_t` arithmetic: it runs in exact `faber_i128` helpers inside the
-//! runner's representation cap and is narrowed once, at the store.
+//! HIR, type IDs, definition IDs, symbols, and installed import facts must belong to the same
+//! analysis and its matching arenas. Construction does not certify that invariant. The entry
+//! points reject recovery expressions, and unsupported forms return structured `CodegenError`
+//! values rather than partial output; diagnostic rendering belongs to the caller. This is not a
+//! complete HIR validator or a replacement for the driver's shared target gates.
 //!
-//! The output needs no runtime library. Headers and helper functions are
-//! emitted inline, only when the program uses them. The leaf never invokes a C
-//! compiler; building and running the output is the harness's job.
+//! Emission first collects declarations, then writes bodies and discovers synthesized helpers.
+//! Allocation discovered in a first pass makes `Codegen::generate` repeat emission with a hidden
+//! arena parameter. Package callers must coordinate that decision across all translation units;
+//! `generate_package_unit` exposes the discovery result without automatically repeating the pass.
+//! A library module omits `main` and rejects constants needing run-time initialization. Otherwise
+//! `main` owns the root arena when one is required; absent entry HIR emits a program that traps.
 //!
-//! `radix-module` re-exports this leaf through its codegen surface and owns
-//! target dispatch.
+//! Output uses the header-only runtime in `runtime/c/faber.h`, selected by `helpers`, plus
+//! program-specific declarations and synthesized functions. Downstream builds must provide its
+//! include directory and a compatible C toolchain; successful emission is not a host-compilation
+//! or execution proof. Exact integer intermediates and checked stores are implemented jointly by
+//! `numeric`, `expr`, and that runtime. `items` and `genus` own declarations; `expr` and `stmt` own
+//! executable text. All emitter state is in memory and fresh for each emission pass.
 
 mod closure;
 mod conversio;
@@ -39,6 +45,7 @@ mod set;
 mod stmt;
 mod switch;
 
+/// Shared C export-symbol spelling; see `sanitize_export_name` in `items.rs` for the policy.
 pub use items::sanitize_export_name;
 mod text;
 mod textops;
@@ -112,63 +119,85 @@ use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
 
-/// C backend output.
+/// Owned source artifact from the C implementation of `Codegen`.
+///
+/// Carries source only, not a compiled program or a copy of the runtime header.
 #[derive(Debug, Clone)]
 pub struct COutput {
-    /// Complete generated C translation unit.
+    /// Complete generated C translation unit, including any runtime include directives.
+    ///
+    /// The consumer must make the referenced runtime headers available to its C compiler.
     pub code: String,
 }
 
-/// One parameter of an imported namespace function, in the importing unit's
-/// own type space.
+/// One parameter of an imported namespace function, expressed in the importer's type arena.
+///
+/// The package caller must preserve declaration order and translate exported type identities into
+/// this arena. These facts are classified when a call is emitted, not when they are installed.
 #[derive(Debug, Clone)]
 pub struct CImportedParam {
-    /// The parameter's resolved type.
+    /// Resolved parameter type in the `TypeTable` supplied for the importing module.
+    /// Borrowed scalar parameters must retain the reference type used by `classify_ref`.
     pub ty: radix_types::TypeId,
-    /// Declared ownership mode: a `ref`/`mut` scalar parameter is a pointer
-    /// to the caller's cell, exactly as a same-unit signature is.
+    /// Declared access mode. `Ref` and `MutRef` require a classifiable scalar reference and
+    /// pass the caller's cell address; other modes use ordinary value classification.
     pub mode: radix_types::SemanticParamMode,
-    /// Whether a call may omit the argument. Omission is refused at the call.
+    /// Whether the declaration permits omission. Currently `true` rejects every imported call,
+    /// even one supplying the argument: cross-module defaults and optional slots are not emitted.
     pub optional: bool,
 }
 
-/// One namespace function export a package unit calls across units.
+/// Resolved call surface of a namespace function defined in another translation unit.
 ///
-/// The package assembly (not this leaf) resolves the use site through the
-/// importer's file interface, so every fact is keyed in the importer's own
-/// identity space and the C symbol names both sides agree on.
+/// The package caller resolves the use site and supplies types in the importer's arena. The C
+/// symbol must agree with the exporting definition and be unique across the linked program.
+/// Installation does not validate or resolve these facts. At a reached call, the leaf rejects
+/// unsupported signatures, including error channels, optional parameters, and genus-bearing
+/// parameter or return classes; unused facts do not undergo those signature checks.
 #[derive(Debug, Clone)]
 pub struct CImportedFunction {
-    /// The C symbol the exporting unit defines (`f_<export name>`).
+    /// Exact C symbol of the exporting definition, normally produced by `sanitize_export_name`.
+    /// Used verbatim in calls and prototypes; the caller must supply a valid C identifier.
     pub c_name: String,
-    /// Ordered parameters.
+    /// Parameters in declaration order; empty means no source arguments.
     pub params: Vec<CImportedParam>,
-    /// Resolved return type; a `nihil` return arrives as `None`.
+    /// Resolved return type in the importer's arena, or `None` for no result.
+    /// `Some` of a void, none, or never type is also classified as no C result.
     pub ret: Option<radix_types::TypeId>,
-    /// Declared `⇥` payload, when the export carries an error channel.
+    /// Declared alternate-exit payload in the importer's arena; `None` means no error channel.
+    /// Any `Some` currently rejects a reached imported call.
     pub err: Option<radix_types::TypeId>,
-    /// The named refusal for an export this target cannot call at all
-    /// (async, generator, generic). `Some` refuses every call by name.
+    /// Named rejection to return before signature classification, for example an async,
+    /// generator, or generic export. `None` permits the remaining subset checks, not all calls.
     pub unsupported_reason: Option<&'static str>,
 }
 
-/// Package emission output for one unit: the translation unit, and whether
-/// any body allocates (so the package-wide arena decision can re-emit every
-/// unit with the arena threaded through).
+/// Source and allocation discovery from one package emission pass.
+///
+/// This can be provisional source: when emitted with `arena = false` and allocation is discovered,
+/// the caller must discard it and repeat emission with the arena enabled across the package.
 #[derive(Debug, Clone)]
 pub struct CPackageUnit {
-    /// Complete generated C translation unit.
+    /// Generated translation-unit text for the arena choice supplied to this pass.
+    /// It is not ready for compilation if allocation was discovered with the arena disabled.
     pub code: String,
-    /// Whether the unit allocates, so its signatures take the arena.
+    /// Whether any requested runtime facility is classified as allocating.
+    /// This is discovery, not the chosen signature shape: it can be `false` even when the caller
+    /// forced arena parameters, or `true` while a discovery pass has not yet added them.
     pub allocates: bool,
 }
 
-/// Shared context for C emission.
+/// Reusable C emission configuration for one coherent analyzed module.
+///
+/// Retains the name catalog and package facts, not generated text or typechecking results. Each
+/// emission creates fresh mutable state, so discovery passes do not leak names or requirements
+/// into later passes. Use the same HIR identities and interner used by `new` on every call.
+/// The borrowed interner must outlive this context; setters replace facts without validating them.
 pub struct CCodegen<'a> {
+    /// Declaration spellings, lexical binding kinds, and installed runtime display words.
     names: NameCatalog<'a>,
-    /// Namespace function facts for the package assembly (empty on the
-    /// single-file route). Any fact or export turns package mode on: imports
-    /// are then local package links, not refusals.
+    /// Namespace call facts keyed by importer-local receiver definition and member symbol.
+    /// Empty by default; even installing an empty map turns package mode on.
     imported_functions: handroll::FxHashMap<(DefId, radix_lexer::Symbol), CImportedFunction>,
     /// Import bindings whose member reads must refuse by name (constants,
     /// classes, anything this subset does not carry across units).
@@ -178,12 +207,16 @@ pub struct CCodegen<'a> {
     exported_functions: handroll::FxHashSet<String>,
     /// Emit a library unit: no entry, no `main`, nothing to run.
     module_only: bool,
-    /// True once any package fact is installed; see [`Self::set_imported_functions`].
+    /// Package admission rules are enabled, independently of whether the fact tables are empty.
     package_mode: bool,
 }
 
 impl<'a> CCodegen<'a> {
-    /// Build a codegen context from one analyzed unit.
+    /// Collect declaration names and binding kinds from one analyzed module and its interner.
+    ///
+    /// HIR symbols must belong to `interner`. This does not typecheck or validate the module.
+    /// Package facts start empty, package/module-only modes start disabled, and display tokens
+    /// start as Latin until `set_display_tokens` replaces them. No files or locale packs are read.
     #[must_use]
     pub fn new(hir: &'a HirModule, interner: &'a Interner) -> Self {
         Self {
@@ -196,15 +229,21 @@ impl<'a> CCodegen<'a> {
         }
     }
 
-    /// Install the module's output tokens (`true` / `false` in its locale).
+    /// Replace the words used to display booleans and none values at run time.
+    ///
+    /// Supply the analyzed module's `DisplayTokens`; no locale selection or consistency check
+    /// happens here. Source identifier spellings and package mode are unchanged.
     pub fn set_display_tokens(&mut self, tokens: DisplayTokens) {
         self.names.set_display_tokens(tokens);
     }
 
-    /// Install the namespace function facts a package assembly resolved for
-    /// this unit. WHY: package mode changes what an `import` item means — a
-    /// relative path is a link this emission carries as facts, while library
-    /// and target-native imports stay named refusals.
+    /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
+    ///
+    /// The caller must resolve imports, translate signature types into the importing arena, and
+    /// agree on C symbols with exporters. No filesystem lookup or signature validation occurs.
+    /// Even an empty map enables package mode, admitting relative local import declarations;
+    /// library and target-native imports remain unsupported. All supplied C symbols are reserved
+    /// before local names are claimed, including symbols of facts no emitted call reaches.
     pub fn set_imported_functions(
         &mut self,
         imports: handroll::FxHashMap<(DefId, radix_lexer::Symbol), CImportedFunction>,
@@ -213,22 +252,32 @@ impl<'a> CCodegen<'a> {
         self.imported_functions = imports;
     }
 
-    /// Register import bindings whose member reads refuse by name.
+    /// Replace the set of importer-local namespace bindings whose members must be rejected.
+    ///
+    /// Use this for namespaces whose members are not supported cross-module functions, such as
+    /// exported constants or classes. Enables package mode even for an empty set. An installed
+    /// function fact is checked before this fallback refusal at a namespace method call.
     pub fn set_module_bindings(&mut self, bindings: handroll::FxHashSet<DefId>) {
         self.package_mode = true;
         self.module_bindings = bindings;
     }
 
-    /// Name this unit's exported functions (by source spelling). Exported
-    /// functions define with external linkage; every other function stays
-    /// `static`, so two units may share private names.
+    /// Replace this module's exported function names using their exact source spellings.
+    ///
+    /// Enables package mode even for an empty set. Matching top-level functions use external
+    /// linkage and the fixed `sanitize_export_name` spelling; non-exported bodies remain `static`.
+    /// Unknown spellings are not diagnosed. The caller must prevent cross-module symbol
+    /// collisions; a collision while claiming a fixed local export symbol rejects emission.
     pub fn set_exported_functions(&mut self, exports: handroll::FxHashSet<String>) {
         self.package_mode = true;
         self.exported_functions = exports;
     }
 
-    /// Emit this unit as a package module: no entry block, no `main`, no
-    /// run-time constant initializers (they would run in no one's `main`).
+    /// Choose whether subsequent passes emit a library translation unit without `main`.
+    ///
+    /// When enabled, entry execution is skipped and run-time constant initializers are rejected
+    /// because this file has no entry in which to run them. Entry async/annotation checks still
+    /// apply. Setting `true` enables package mode; setting `false` does not reset package mode.
     pub fn set_module_only(&mut self, module_only: bool) {
         if module_only {
             self.package_mode = true;
@@ -236,25 +285,37 @@ impl<'a> CCodegen<'a> {
         self.module_only = module_only;
     }
 
-    /// Mark package emission for a unit that installs no package facts of
-    /// its own: an entry unit with no imports and nothing exported. The
-    /// package assembly calls this for every unit, so the export-surface
-    /// annotations (`@ public`, `@ publica`) are ignorable across the whole
-    /// unit set and the entry unit's own markers refuse nothing.
+    /// Enable package admission rules without installing imports or exports.
+    ///
+    /// This also admits export-surface annotations on an entry module with no package facts of
+    /// its own. It does not enable module-only mode, resolve imports, or choose an arena ABI.
     pub fn set_package_emission(&mut self) {
         self.package_mode = true;
     }
 
-    /// Emit one package unit with a package-wide arena decision.
+    /// Emit one translation unit using the caller's package-wide arena choice.
     ///
-    /// A package's translation units must agree on the arena parameter, so
-    /// the assembly emits every unit once, and re-emits all of them with
-    /// `arena = true` when any unit allocates. `arena = false` never
-    /// allocates a wrong program: a body that needs the arena reports it in
-    /// [`CPackageUnit::allocates`] and the assembly emits again.
+    /// `hir` and `types` must match the catalog and importer-local facts installed on this context.
+    /// Semantic checking and shared target admission must already have succeeded. This entry
+    /// point rejects recovery HIR but does not run the driver's other shared gates or enable
+    /// package mode automatically. It borrows inputs and returns owned source without I/O.
+    ///
+    /// `arena = true` adds the hidden arena parameter even if this module does not allocate.
+    /// With `false`, inspect [`CPackageUnit::allocates`]: if any package module reports `true`,
+    /// discard discovery output and re-emit every module with `true` so cross-module ABIs agree.
+    /// This method does not repeat emission or check agreement with other modules itself.
     ///
     /// # Errors
-    /// Returns the leaf's named rejections.
+    ///
+    /// Returns `CodegenError` for recovery expressions, unsupported HIR or types, missing required
+    /// semantic facts, invalid call surfaces, or run-time initializers in module-only mode. Leaf
+    /// subset errors carry `c_target_unsupported`; shared recovery errors retain their own facts.
+    /// No partial source is returned and diagnostics are not rendered here.
+    ///
+    /// # Panics
+    ///
+    /// Symbol or type lookup can panic for IDs outside the originating interner or type arena.
+    /// Arena coherence is a caller precondition, not established by the recovery-expression check.
     pub fn generate_package_unit(
         &self,
         hir: &HirModule,
@@ -268,8 +329,23 @@ impl<'a> CCodegen<'a> {
 }
 
 impl Codegen for CCodegen<'_> {
+    /// Owned C source after automatic single-module arena discovery.
     type Output = COutput;
 
+    /// Emit the configured module, repeating with arena parameters if allocation is discovered.
+    ///
+    /// Uses the interner retained by `new`, not the trait's interner argument. All arguments must
+    /// still describe that same analysis. Package callers coordinating several files should use
+    /// `generate_package_unit` instead of making independent ABI decisions through this method.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the recovery and subset errors of either emission pass without partial output.
+    ///
+    /// # Panics
+    ///
+    /// Out-of-range symbols or type IDs can panic during lookup in the retained interner or
+    /// supplied type arena.
     fn generate(
         &self,
         hir: &HirModule,
@@ -289,17 +365,24 @@ impl Codegen for CCodegen<'_> {
     }
 }
 
-/// Namespace member calls whose receiver is a bare import binding: the use
-/// sites a package assembly must resolve into [`CImportedFunction`] facts.
+/// Collect candidate namespace function calls for package import resolution.
 ///
-/// The walk reports candidate sites only; the caller's resolver decides what
-/// each member names. Order is first use, without duplicates.
+/// Reports every HIR method call whose receiver is a bare `Path`, including paths to ordinary
+/// locals and parameters, not only import bindings. The caller's resolver must filter candidates
+/// and construct [`CImportedFunction`] facts; this walk performs no name or type lookup.
+///
+/// Pairs are receiver `DefId` and member `Symbol` in `hir`'s identity space. Results follow first
+/// encounter in HIR visitor order, with duplicate pairs removed; an empty vector means there were
+/// no matching call shapes. Field reads and calls through more complex receivers are not reported.
+/// The HIR is borrowed and no I/O occurs.
 #[must_use]
 pub fn namespace_function_uses(hir: &HirModule) -> Vec<(DefId, radix_lexer::Symbol)> {
     use radix_hir::{
         HirExpressionKind,
         visit::{HirVisitor, walk_program},
     };
+    // Keep encounter order separately from membership: package resolution needs one row per
+    // candidate without depending on hash iteration order.
     #[derive(Default)]
     struct Reads {
         uses: Vec<(DefId, radix_lexer::Symbol)>,
@@ -322,6 +405,8 @@ pub fn namespace_function_uses(hir: &HirModule) -> Vec<(DefId, radix_lexer::Symb
 }
 
 impl CCodegen<'_> {
+    /// Run a single pass with fresh names, support requirements, and synthesized-function queues.
+    /// Configuration is copied into pass-local state; errors discard that state's partial text.
     fn emit(
         &self,
         hir: &HirModule,
@@ -376,15 +461,23 @@ impl CCodegen<'_> {
 /// One imported function a written call reached, with its signature resolved
 /// to this unit's C classes: the `extern` prototype the unit declares.
 pub(crate) struct UsedImport {
+    /// Exact external symbol, also used to deduplicate prototypes.
     pub(crate) c_name: String,
     /// Resolved class and whether the C storage is a pointer (a `ref`/`mut`
     /// scalar parameter).
     pub(crate) params: Vec<(Ty, bool)>,
+    /// Classified C result, or `None` for `void`.
     pub(crate) ret: Option<Ty>,
 }
 
+/// Mutable state owned by one emission pass, shared by the focused emitter modules.
+///
+/// Definition-keyed tables use module-local HIR identities; type classification uses the matching
+/// arena. Text and helper queues are discarded on failure, never reused by another pass.
 pub(crate) struct Emitter<'a> {
+    /// Source spellings and runtime display tokens from the configured module.
     names: &'a NameCatalog<'a>,
+    /// Semantic types referenced by this pass's HIR and imported signatures.
     types: &'a TypeTable,
     /// Names claimed in the function being written; reset per function.
     scope: Namer,
@@ -393,6 +486,7 @@ pub(crate) struct Emitter<'a> {
     /// Locals, parameters and module constants, by definition. Definition
     /// ids are unique across the module, so one table serves every function.
     locals: FxHashMap<DefId, Local>,
+    /// All accepted same-module signatures, collected before constants and bodies are emitted.
     functions: FxHashMap<DefId, Function>,
     /// Functions and methods some written call reaches; the rest are marked
     /// unused so `-Wunused-function` stays quiet.
@@ -409,6 +503,7 @@ pub(crate) struct Emitter<'a> {
     /// A list literal is being written under `∷ list<T>`: it is growable
     /// whatever length its own type has.
     unbounded_literals: bool,
+    /// Runtime includes and allocating facilities requested by declarations or generated bodies.
     support: Support,
     /// Nesting depth of the statement being written (a function body is 1).
     depth: usize,
@@ -418,8 +513,8 @@ pub(crate) struct Emitter<'a> {
     returns: Returns,
     /// Sequencing temporaries claimed so far (`faber_t<n>`).
     temps: u32,
-    /// Every function takes the arena as its hidden first parameter
-    /// `faber_a`, and `main` owns the root arena.
+    /// The chosen ABI includes hidden first parameter `faber_a` on generated program functions.
+    /// When `main` is emitted it owns the root arena; actual allocation discovery is in `support`.
     arena: bool,
     /// The genera the program declares.
     genera: FxHashMap<DefId, crate::genus::Genus>,
@@ -427,7 +522,7 @@ pub(crate) struct Emitter<'a> {
     genus_list_elements: FxHashSet<DefId>,
     /// Genera whose show function the program asked for, in request order.
     shows: Vec<DefId>,
-    /// Genera whose deep-copy function (`copy`, R7) the program asked for.
+    /// Genera whose copy function was requested; nested fields can append duplicate requests.
     copies: Vec<DefId>,
     /// Generic functions, skipped until instantiated; a call to one is
     /// refused by name (a call to one nothing wrote contributes nothing).
@@ -442,7 +537,7 @@ pub(crate) struct Emitter<'a> {
     /// are unique, so the set never needs clearing.
     ref_params: FxHashSet<DefId>,
     /// Non-capturing closures discovered while writing bodies, each waiting for
-    /// its synthesized top-level C function ([`closure::PendingClosure`]).
+    /// its synthesized top-level C function (`closure::PendingClosure`).
     closures: Vec<closure::PendingClosure>,
     /// Text literals interned as they are met: the escaped C source, the
     /// byte count, and the code-point count of each.
@@ -476,15 +571,19 @@ pub(crate) struct Emitter<'a> {
 
 /// One local, parameter or module constant, by its C identifier.
 pub(crate) struct Local {
+    /// Claimed C identifier, or `faber_self` for a method receiver.
     pub(crate) name: String,
+    /// Storage class used to interpret reads and stores, not an arena `TypeId`.
     pub(crate) ty: Ty,
-    /// The value of an immutable integer local with a folded initializer, so a
-    /// read of it folds too.
+    /// Folded immutable integer value propagated through reads; `None` means no reusable fold.
     pub(crate) constant: Option<i128>,
 }
 
 impl Emitter<'_> {
-    /// The translation unit, and whether it allocates.
+    /// Consume pass state and assemble source plus allocation discovery.
+    ///
+    /// Collect items before entry execution, then flush synthesized functions before selecting
+    /// includes and literal statics. Unsupported input aborts assembly with no source result.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
         if hir.entry_is_async || !hir.entry_annotations.is_empty() {
             return Err(unsupported("async entry or entry annotations"));
@@ -506,13 +605,14 @@ impl Emitter<'_> {
         self.loops = 0;
         self.returns = Returns::Main;
         self.current = None;
-        // Constants built at run time are set before the entry block runs.
+        // Run-time-built constants are set in dependency order before the entry
+        // block runs.
         let mut body = items.initializers.clone();
         if self.module_only && !body.is_empty() {
             // The initializer would run in no translation unit's `main`: a
             // module constant this target cannot carry statically refuses.
             return Err(unsupported(
-                "run-time module constant initializer without an entry",
+                "run-time constant initializer without an entry",
             ));
         }
         if !self.module_only {
@@ -599,8 +699,8 @@ impl Emitter<'_> {
             out.push_str("int main(void) {\n");
         }
         if self.arena {
-            // The root arena: `main` owns it and every call chain starts here
-            // (operator, 2026-10-14). It lives until the process exits.
+            // The entry translation unit owns the arena passed through program call chains.
+            // Its allocations remain live until process exit; no generated teardown runs here.
             out.push_str("    faber_arena faber_root = {0};\n");
             out.push_str("    faber_arena *const faber_a = &faber_root;\n");
             if !mentions_arena(&body) {
@@ -618,7 +718,11 @@ impl Emitter<'_> {
         Ok((out, self.support.uses_arena()))
     }
 
-    /// Headers a class needs wherever it is declared.
+    /// Record runtime facilities named by a storage type, without requesting allocation.
+    ///
+    /// Also records concrete genus list families for later declarations. Function types recurse
+    /// through classifiable signature parts; classification failures here are ignored, so this
+    /// bookkeeping is not a type-admission check. Text and genus pointers add no requirement.
     pub(crate) fn need_class(&mut self, class: Ty) {
         match class {
             Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => {
@@ -667,8 +771,12 @@ pub(crate) fn mentions_arena(text: &str) -> bool {
     mentions_name(text, "faber_a")
 }
 
-/// Whether `text` contains `name` as a C identifier token. String literals,
-/// character literals and comments do not count as reads of the identifier.
+/// Test generated C text for an ASCII identifier token exactly equal to `name`.
+///
+/// Skips escaped string/character literals and both C comment forms so literal payloads cannot
+/// suppress required unused-parameter markers. This is a lexical presence check, not C parsing:
+/// declarations also count, preprocessing is not interpreted, and unterminated skipped regions
+/// simply consume the remaining text. Supply an identifier, not an expression or empty string.
 pub(crate) fn mentions_name(text: &str, name: &str) -> bool {
     let bytes = text.as_bytes();
     let mut at = 0;

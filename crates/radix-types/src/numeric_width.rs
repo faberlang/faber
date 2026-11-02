@@ -1,34 +1,62 @@
-//! Width markers for sized `numerus<W>` and `fractus<W>` primitives.
+//! Numeric and raw-bits marker recognition, width relations, and shared type queries.
 //!
-//! Width spellings are reserved target tokens (`i32`, `u8`, `f64`, …), not
-//! user-defined type parameters. Family constraints and widening lattices are
-//! centralized here so resolve, typecheck, conversio, and codegen share one
-//! source of truth.
+//! Semantic resolution/lowering supplies canonical marker strings or syntax arguments and
+//! interns the resulting types in its `TypeTable`. Typechecking and lowering consumers use
+//! the same width/assignability/conversion predicates so policy families do not accidentally
+//! cross implicit boundaries. Interval endpoint arithmetic lives in `crate::numeric_range`;
+//! runtime arithmetic, diagnostics rendering, and target layout are not implemented here.
+//!
+//! Marker matching is exact and locale-neutral. Type queries require IDs from the supplied
+//! arena, coherent primitive/width combinations, and terminating alias chains; most peel only
+//! aliases, not access wrappers. `inf` has no finite range, and `None` from a width/range query
+//! is not a missing inference result unless that query explicitly says so.
+//!
+//! Lowering routines mutate only the supplied arena and call `report` for structured failures,
+//! returning an interned `Type::Error` for recovery. Unrecognized standalone syntax instead
+//! returns `None` without reporting. Callers attach spans, own diagnostic policy, and must not
+//! treat recovery IDs as successful typing. Other queries are read-only except for type-table
+//! memoization; there is no file or process I/O here. Invalid arena/interner IDs can panic,
+//! callback panics propagate, and recursive alias queries have no depth guard.
 
 use crate::{FloatPolicy, InferVar, IntPolicy, MarkerFamily, Primitive, Type, TypeId, TypeTable};
 use serde::{Deserialize, Serialize};
 
-/// Signed integer, unsigned integer, or float width marker.
+/// Locale-neutral marker for a fixed-width number or the unbounded integer.
+///
+/// The marker describes a carrier, not its overflow policy or a target's support for it.
+/// Family compatibility is checked by `from_marker`; constructing a variant alone does not
+/// validate its use with a `Primitive`. Serialized enum order is part of existing data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NumericWidth {
+    /// Signed 8-bit integer.
     I8,
+    /// Signed 16-bit integer.
     I16,
+    /// Signed 32-bit integer.
     I32,
+    /// Signed 64-bit integer; effective width of bare `numerus`.
     I64,
+    /// Unsigned 8-bit integer.
     U8,
+    /// Unsigned 16-bit integer.
     U16,
+    /// Unsigned 32-bit integer.
     U32,
+    /// Unsigned 64-bit integer; no bounded signed widening target.
     U64,
+    /// Binary16 float with 11 significand bits and maximum finite exponent 15.
     F16,
+    /// Bfloat16 float with 8 significand bits and maximum finite exponent 127.
     BF16,
+    /// Binary32 float with 24 significand bits.
     F32,
+    /// Binary64 float with 53 significand bits; effective width of bare `fractus`.
     F64,
-    /// Decimal-encoded numerus width (scaled integer, d64 = i64×10⁻⁸, D11.7).
+    /// Decimal `numerus` carrier: an `i64` scaled by `10^-8`, not a binary float.
     D64,
-    /// Opt-in unbounded integer (`inf`, inf-delivery ruling 32): every
-    /// integer, no range, no ∞. A trapping-family integer width whose
-    /// `integer_range()` is `None` by design. Appended last so the serialized
-    /// indices of the existing widths never move.
+    /// Unbounded integer `inf`: finite integer values without fixed magnitude limits.
+    /// There is no infinity value and `integer_range()` returns `None`. Kept last to
+    /// preserve the serialized indices of the earlier variants.
     Inf,
 }
 
@@ -38,14 +66,19 @@ pub enum NumericWidth {
 /// numeric widening. The markers are locale-neutral, like `u8` and `f16`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum BitsWidth {
+    /// Raw 8-bit container with no signed interpretation.
     B8,
+    /// Raw 16-bit container with no signed interpretation.
     B16,
+    /// Raw 32-bit container with no signed interpretation.
     B32,
+    /// Raw 64-bit container with no signed interpretation.
     B64,
 }
 
 impl BitsWidth {
-    /// Parse a bare `bN` marker spelling.
+    /// Parse exactly `b8`, `b16`, `b32`, or `b64` with no whitespace or case folding.
+    /// Returns `None` for any other spelling, including numeric width markers.
     #[must_use]
     pub fn from_marker(marker: &str) -> Option<Self> {
         match marker {
@@ -80,16 +113,20 @@ impl BitsWidth {
     }
 }
 
-/// The removed `d32` marker spelling (D11.7): diagnosed, never parsed.
+/// Reserved former decimal marker, retained only to select the removal diagnostic.
+/// It is recognized in type positions but never produces a valid numeric width.
 pub const REMOVED_D32_MARKER: &str = "d32";
 
 /// Family mismatch or unknown width marker for a primitive family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidthError {
+    /// Unknown spelling or a marker/family combination without a more specific failure.
     UnrecognizedMarker,
-    /// `d32`, removed as a type (D11.7); `d64` is the only decimal width.
+    /// `d32` in the `numerus` family; `d64` is the only admitted decimal marker.
     RemovedDecimal,
+    /// A binary-float marker was supplied for `numerus`.
     FloatOnNumerus,
+    /// An integer marker, including `inf`, was supplied for `fractus`.
     IntOnFractus,
 }
 
@@ -101,27 +138,29 @@ pub enum WidthError {
 pub enum WidthLowerIssue {
     /// Width sugar (`f32`, `tf32`, …) cannot accept type parameters.
     Params,
-    /// `d32` was removed (D11.7); `d64` is the only decimal width.
+    /// The reserved former `d32` marker was used; only `d64` remains a decimal width.
     RemovedDecimalWidth,
     /// `modulus` requires exactly one width marker.
     ModularWordRequired,
     /// `modulus` argument is not a bare width marker.
     ModularWordShape,
-    /// `modulus` marker is not one of u8/u16/u32/u64.
+    /// `modulus` marker is not a supported signed/unsigned width or `inf`.
+    /// Float markers use `ModularWordUnsignedRequired` instead.
     ModularWordUnsupported,
-    /// `modulus` marker is a float spelling.
+    /// `modulus` marker is a binary-float spelling; the name is historical.
+    /// Signed integer widths are admitted despite the diagnostic identity's wording.
     ModularWordUnsignedRequired,
     /// `saturatus` requires exactly one width marker.
     SaturatingWordRequired,
     /// `saturatus` argument is not a bare width marker.
     SaturatingWordShape,
-    /// `saturatus` marker is not one of i8…i64 / u8…u64.
+    /// `saturatus` marker is not a supported integer, binary float, or `inf` marker.
     SaturatingWordUnsupported,
     /// `exactus` (en `trapping`) requires exactly one width marker.
     TrappingWordRequired,
     /// `exactus` argument is not a bare width marker.
     TrappingWordShape,
-    /// `exactus` marker is not an integer width or `d64`.
+    /// `exactus` marker is not a supported integer, binary float, decimal, or `inf` marker.
     TrappingWordUnsupported,
     /// A range after a store policy's width has an end that is a name (a size
     /// or a constant); only integer literals and `∞` fold at compile time.
@@ -129,7 +168,7 @@ pub enum WidthLowerIssue {
     /// A range follows a bare width marker (`u8<0‥8>`): the policy word is
     /// mandatory, so the edge behaviour is always visible.
     RangedPolicyWordRequired,
-    /// A store policy takes the width and then at most one range.
+    /// The ranged path requires exactly two arguments: a width followed by one range.
     RangedArity,
     /// The range holds no value (`5‥5`, `5…3`).
     RangedEmpty,
@@ -138,15 +177,17 @@ pub enum WidthLowerIssue {
     RangedOutsideWidth,
     /// An unsigned width with a negative lower bound.
     RangedUnsignedNegative,
-    /// A float, decimal or `inf` width with a range: ranged floats are not
-    /// built, and the unbounded integer has no width to refine.
+    /// A range cannot refine this width: float/decimal widths are unsupported.
+    /// `inf` also rejects finite refinements; the full `-∞…∞` spelling is admitted by
+    /// `lower_ranged_word` as bare `inf`.
     RangedWidthUnsupported,
     /// A list length range (`list<T, size lo‥hi>`) has an end that is a name or a
     /// size; only integer literals and `∞` fold at compile time.
     RangedListBoundNotConstant,
-    /// A list length range holds no length (`4‥4`, `5…3`, `∞‥∞`).
+    /// A list length range is empty, starts at `∞`, or exceeds `u64` representation.
+    /// Examples of empty ranges include `4‥4` and `5…3`.
     RangedListEmpty,
-    /// A list length range with a negative end: a length is a count.
+    /// A list length endpoint is negative, including `-∞` on the upper side.
     RangedListBoundNegative,
     /// A store policy word with a range around a list
     /// (`saturating<list<T>, 0‥3>`, `wrapping<list<T>, 0‥3>`,
@@ -158,29 +199,51 @@ pub enum WidthLowerIssue {
 }
 
 impl WidthLowerIssue {
-    /// Canonical issue names; locale packs key diagnostic prose on these.
+    /// Diagnostic key for arguments supplied to standalone width sugar.
     pub const WIDTH_MARKER_PARAMS: &str = "width_marker_params";
+    /// Diagnostic key for the reserved former `d32` marker.
     pub const REMOVED_DECIMAL_WIDTH: &str = "removed_decimal_width_d32";
+    /// Diagnostic key for incorrect `modulus` argument count.
     pub const MODULAR_WORD_WIDTH_REQUIRED: &str = "modular_word_width_required";
+    /// Diagnostic key for a non-marker `modulus` argument.
     pub const MODULAR_WORD_WIDTH_SHAPE: &str = "modular_word_width_shape";
+    /// Diagnostic key for an unsupported `modulus` marker.
     pub const UNSUPPORTED_MODULAR_WORD_WIDTH: &str = "unsupported_modular_word_width";
+    /// Diagnostic key for a floating marker supplied to `modulus`.
     pub const MODULAR_WORD_UNSIGNED_WIDTH_REQUIRED: &str = "modular_word_unsigned_width_required";
+    /// Diagnostic key for incorrect `saturatus` argument count.
     pub const SATURATING_WORD_WIDTH_REQUIRED: &str = "saturating_word_width_required";
+    /// Diagnostic key for a non-marker `saturatus` argument.
     pub const SATURATING_WORD_WIDTH_SHAPE: &str = "saturating_word_width_shape";
+    /// Diagnostic key for an unsupported `saturatus` marker.
     pub const UNSUPPORTED_SATURATING_WORD_WIDTH: &str = "unsupported_saturating_word_width";
+    /// Diagnostic key for incorrect `exactus` argument count.
     pub const TRAPPING_WORD_WIDTH_REQUIRED: &str = "trapping_word_width_required";
+    /// Diagnostic key for a non-marker `exactus` argument.
     pub const TRAPPING_WORD_WIDTH_SHAPE: &str = "trapping_word_width_shape";
+    /// Diagnostic key for an unsupported `exactus` marker.
     pub const UNSUPPORTED_TRAPPING_WORD_WIDTH: &str = "unsupported_trapping_word_width";
+    /// Diagnostic key for a nonliteral ranged-integer endpoint.
     pub const RANGED_BOUND_NOT_CONSTANT: &str = "ranged_policy_bound_not_constant";
+    /// Diagnostic key for a value range written without its policy word.
     pub const RANGED_POLICY_WORD_REQUIRED: &str = "ranged_policy_word_required";
+    /// Diagnostic key for a ranged-policy argument shape other than width then range.
     pub const RANGED_ARITY: &str = "ranged_policy_arity";
+    /// Diagnostic key for an empty integer range.
     pub const RANGED_EMPTY: &str = "ranged_policy_range_empty";
+    /// Diagnostic key for a range beyond its width or an infinity on the wrong side.
     pub const RANGED_OUTSIDE_WIDTH: &str = "ranged_policy_range_outside_width";
+    /// Diagnostic key for a negative lower bound on an unsigned width.
     pub const RANGED_UNSIGNED_NEGATIVE: &str = "ranged_policy_unsigned_negative_bound";
+    /// Diagnostic key for a width that cannot carry the requested value range.
     pub const RANGED_WIDTH_UNSUPPORTED: &str = "ranged_policy_width_unsupported";
+    /// Diagnostic key for a nonliteral list-length endpoint.
     pub const RANGED_LIST_BOUND_NOT_CONSTANT: &str = "ranged_list_bound_not_constant";
+    /// Diagnostic key for an empty or unrepresentable list-length range.
     pub const RANGED_LIST_EMPTY: &str = "ranged_list_range_empty";
+    /// Diagnostic key for a negative list-length endpoint.
     pub const RANGED_LIST_BOUND_NEGATIVE: &str = "ranged_list_bound_negative";
+    /// Diagnostic key for a list range wrapped in a numeric store-policy word.
     pub const RANGED_LIST_POLICY_WORD: &str = "ranged_list_policy_word";
     /// A list count written without the `size` marker: a bare number or name
     /// (`list<T, 4>`, retired) or a bare range (`list<T, 1…8>`, which would
@@ -188,7 +251,7 @@ impl WidthLowerIssue {
     pub const LIST_COUNT_NEEDS_SIZE: &str = "list_count_needs_size";
     /// A capacity written without the `size` marker on a bounded head other
     /// than the list: `queue<T, 4>`, `stack<T, 4>`, `string<4>`, `ascii<4>`
-    /// (retired; need). The capacity is `queue<T, size 4>` and so on.
+    /// (not admitted). The capacity is `queue<T, size 4>` and so on.
     pub const CAPACITY_NEEDS_SIZE: &str = "capacity_needs_size";
     /// A vector lane count written without the `size` marker in the long form:
     /// a bare number, name or affine term (`vector<f32, 4>`, retired). The count
@@ -232,7 +295,10 @@ impl NumericWidth {
     ///
     /// # Errors
     ///
-    /// Returns an error if the marker is not valid for the given primitive family.
+    /// Returns `RemovedDecimal` for `d32` on `numerus`, `FloatOnNumerus` for binary-float
+    /// markers on `numerus`, and `IntOnFractus` for integer markers on `fractus`.
+    /// Other unsupported spellings or primitive families return `UnrecognizedMarker`;
+    /// notably `d64` on `fractus` has no dedicated mismatch error. Matching is exact.
     pub fn from_marker(marker: &str, prim: Primitive) -> Result<Self, WidthError> {
         match (marker, prim) {
             ("i8", Primitive::Numerus) => Ok(Self::I8),
@@ -243,11 +309,10 @@ impl NumericWidth {
             ("u16", Primitive::Numerus) => Ok(Self::U16),
             ("u32", Primitive::Numerus) => Ok(Self::U32),
             ("u64", Primitive::Numerus) => Ok(Self::U64),
-            // d-markers are valid only on numerus (the surgical
-            // FloatOnNumerus relaxation — f-markers still reject). `d64` is
-            // the only decimal width; `d32` was removed (D11.7).
+            // Decimal carriers belong to numerus despite their fractional scale;
+            // binary-float markers still require the fractus family.
             ("d64", Primitive::Numerus) => Ok(Self::D64),
-            // Locale-invariant ASCII marker like `d64` (ruling 33); no pack row.
+            // Marker spellings are locale-neutral and need no reader-pack lookup.
             ("inf", Primitive::Numerus) => Ok(Self::Inf),
             (REMOVED_D32_MARKER, Primitive::Numerus) => Err(WidthError::RemovedDecimal),
             ("f16" | "f32" | "f64" | "bf16", Primitive::Numerus) => Err(WidthError::FloatOnNumerus),
@@ -263,17 +328,19 @@ impl NumericWidth {
         }
     }
 
+    /// Whether this is one of the fixed signed widths `i8` through `i64`; excludes `inf`.
     #[must_use]
     pub fn is_signed_int(self) -> bool {
         matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64)
     }
 
+    /// Whether this is one of the fixed unsigned widths `u8` through `u64`.
     #[must_use]
     pub fn is_unsigned_int(self) -> bool {
         matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
     }
 
-    /// Maximum value of an unsigned integer width; `None` for signed/float widths.
+    /// Maximum of a fixed unsigned width; `None` for signed, float, decimal, and `inf` widths.
     #[must_use]
     pub fn unsigned_max(self) -> Option<u64> {
         match self {
@@ -285,6 +352,7 @@ impl NumericWidth {
         }
     }
 
+    /// Whether this is a binary float width, including `f16` and `bf16`; excludes `d64`.
     #[must_use]
     pub fn is_float(self) -> bool {
         matches!(self, Self::F16 | Self::BF16 | Self::F32 | Self::F64)
@@ -296,11 +364,10 @@ impl NumericWidth {
         self == Self::Inf
     }
 
-    /// Rust primitive spelling for codegen.
+    /// Return the marker's Rust-like spelling, also used for diagnostics and source display.
     ///
-    /// `inf` has no Rust primitive: the marker spelling is returned for
-    /// diagnostics and pretty-printing only; the Rust backend carries it as a
-    /// bignum and fails closed until that carrier lands (inf track U6r).
+    /// Despite the name, this is not a target-support or Rust primitive-type guarantee:
+    /// `bf16`, `d64`, and `inf` are returned verbatim and require consumer-specific carriers.
     #[must_use]
     pub fn rust_type(self) -> &'static str {
         match self {
@@ -365,7 +432,8 @@ impl NumericWidth {
 
     /// Decimal-digit scale exponent of the scaled-integer carrier.
     ///
-    /// d64 = i64×10⁻⁸ (D11.7): 8 fraction digits, range ±92,233,720,368.54775807.
+    /// Returns `Some(8)` for `d64`, whose value is an `i64` carrier times `10^-8`.
+    /// Returns `None` for every non-decimal width; no target carrier is allocated here.
     #[must_use]
     pub fn decimal_scale(self) -> Option<u32> {
         match self {
@@ -374,6 +442,7 @@ impl NumericWidth {
         }
     }
 
+    /// Whether this is the scaled decimal width `d64`.
     #[must_use]
     pub fn is_decimal(self) -> bool {
         self == Self::D64
@@ -382,15 +451,17 @@ impl NumericWidth {
     /// Whether `from` may flow into `to` implicitly (assignment, argument
     /// passing): lossless widening inside one number family only.
     ///
-    /// Integer -> float never widens implicitly (d11-6 ruling 16); `u64` has
-    /// no signed target because it does not fit `i64`.
+    /// Equality succeeds for every marker. Otherwise admits signed/unsigned family chains,
+    /// unsigned to a strictly wider signed width, every fixed integer to `inf`, and
+    /// `f16 → f32 → f64`. No implicit integer-to-float edge exists; `u64` has no bounded
+    /// signed target. `bf16`, `d64`, and `inf` have no outgoing unequal widening edge.
     #[must_use]
     pub fn is_widening_assignable(from: Self, to: Self) -> bool {
         if from == to {
             return true;
         }
-        // Ruling 35: `inf` is the implicit lossless target of every integer
-        // width (including `u64`) and widens into nothing.
+        // An unbounded integer contains every fixed integer range; no finite marker
+        // can contain its full domain in the reverse direction.
         if to == Self::Inf {
             return from.is_signed_int() || from.is_unsigned_int();
         }
@@ -411,8 +482,9 @@ impl NumericWidth {
     }
 
     /// Whether an explicit `↦` from `from` to `to` is ordinary widening (not a
-    /// narrowing): everything implicitly assignable, plus the signed-integer
-    /// chain into `f64`, which needs `↦` because it can round above 2^53.
+    /// narrowing): implicit width edges except unsigned-to-signed, plus signed integers
+    /// into `f64`. The latter needs explicit conversion because values above `2^53` can
+    /// round. This is a conversion category, not a proof of exact value preservation.
     #[must_use]
     pub fn is_conversio_widening(from: Self, to: Self) -> bool {
         // Unsigned -> signed is an implicit edge but not an ordinary tensor
@@ -423,11 +495,23 @@ impl NumericWidth {
     }
 }
 
-/// Parse decimal digit text into an exact scaled representation:
-/// `(mantissa, exp10)` with `value == mantissa × 10^exp10` (decimal-widths D1).
+/// Parse cleaned, unsigned decimal literal text as `(mantissa, exp10)`.
 ///
-/// Accepts the lexer's cleaned decimal spelling (`4.2`, `1e-3`, `42`); returns
-/// `None` for malformed text or mantissa overflow of the i128 carrier.
+/// The value is `mantissa * 10^exp10`, with a nonnegative `i128` mantissa that retains
+/// trailing fractional zeros. Accepts decimal digits, an optional point, and an optional
+/// `e`/`E` exponent; at least one mantissa digit is required. Examples include `42`, `.5`,
+/// `4.`, and `1e-3`. Leading signs on the mantissa, separators, whitespace, and nondecimal
+/// bases must already have been handled by the caller; no binary float rounding occurs.
+///
+/// Returns `None` for an unconsumed suffix, missing digits, mantissa overflow, or failure
+/// of the `i32` exponent parse/checked combination. The exponent tail is parsed with Rust's
+/// signed integer parser after stripping one sign; this is not a full lexer validation.
+/// It does not check whether the result fits `d64` or its eight-digit scale.
+///
+/// # Panics
+///
+/// With overflow checks enabled, decrementing the fractional exponent can panic for more
+/// than `i32::MAX` fractional digits. Ordinary exponent-tail overflow returns `None`.
 #[must_use]
 pub fn decimal_text_to_scaled(text: &str) -> Option<(i128, i32)> {
     let mut mantissa: i128 = 0;
@@ -469,14 +553,12 @@ pub fn decimal_text_to_scaled(text: &str) -> Option<(i128, i32)> {
     }
 }
 
-/// Conversio hints, spelled in the `via` clause after the target (D11.9).
+/// Recognize the supported `via` conversion hints, not just numeric radices.
 ///
-/// `Hex` / `Bin` / `Oct` are text-parse radices. `Be` / `Le` are endian
-/// unpack rules for `octeti` windows — same clause, not bases. (`Bits`
-/// retired with need: a bit pattern is a `bN` value, written
-/// `↦ bN`.) `Code` (D10.6) reads a `littera` as its code point
-/// (`'A' ↦ u32 via Code`); it is not a radix either. Each hint is accepted in
-/// its title-case spelling and in lower case.
+/// Accepts exactly lower- or title-case `Hex`, `Bin`, `Oct`, `Be`, `Le`, and `Code`.
+/// The first three select text bases; `Be`/`Le` describe byte-window endianness and `Code`
+/// selects code-point conversion. Other spellings, including all-uppercase forms, return
+/// `false`. Recognition alone does not validate the source/target conversion pair.
 #[must_use]
 pub fn is_conversio_radix_hint(marker: &str) -> bool {
     matches!(
@@ -485,22 +567,27 @@ pub fn is_conversio_radix_hint(marker: &str) -> bool {
     ) || is_code_point_hint(marker)
 }
 
-/// D10.6 code-point hint: `'A' ↦ u32 via Code` and `65 ↦ littera via Code`.
+/// Recognize exactly `code` or `Code` for character/code-point conversion.
+/// Returns `false` for every other case or spelling; does not check operand types.
 #[must_use]
 pub fn is_code_point_hint(marker: &str) -> bool {
     marker == "code" || marker == "Code"
 }
 
-/// Ascii format-pack hints: `n ↦ ascii<N> via Hex|Bin|Oct`.
+/// Recognize exactly lower- or title-case `Hex`, `Bin`, and `Oct` for ASCII digit formatting.
 ///
-/// Distinct from [`is_conversio_radix_hint`]: `Be` / `Le` are endian unpack
-/// rules, never ascii digit bases. The type argument of a bounded family stays capacity.
+/// Unlike [`is_conversio_radix_hint`], excludes endianness and code-point hints. This only
+/// classifies the spelling; bounded ASCII capacity and conversion types are checked elsewhere.
 #[must_use]
 pub fn is_ascii_format_hint(marker: &str) -> bool {
     matches!(marker, "hex" | "Hex" | "bin" | "Bin" | "oct" | "Oct")
 }
 
-/// Standalone width-marker type sugar (`f32` → `fractus<f32>`, `i64` → `numerus<i64>`).
+/// Resolve bare numeric marker sugar to its primitive family and width.
+///
+/// For example, `f32` denotes `fractus<f32>` and `i64` denotes `numerus<i64>`.
+/// Includes `d64` and `inf`; returns `None` for raw bits, removed `d32`, and unknown names.
+/// No type is interned and no diagnostic is emitted.
 #[must_use]
 pub fn standalone_width_type(name: &str) -> Option<(Primitive, NumericWidth)> {
     NumericWidth::from_marker(name, Primitive::Numerus)
@@ -513,9 +600,10 @@ pub fn standalone_width_type(name: &str) -> Option<(Primitive, NumericWidth)> {
         })
 }
 
-/// Whether `name` is a bare width-marker type spelling: live sugar (`f32`) or
-/// the removed `d32`, which stays a type-position name so its use reports the
-/// dedicated removal diagnostic instead of an unknown identifier.
+/// Whether a bare name is reserved for numeric/bits width sugar or removed `d32`.
+///
+/// `d32` remains recognized so callers can issue its removal diagnostic rather than treat
+/// it as an unknown identifier. A `true` result therefore does not promise a valid type.
 #[must_use]
 pub fn is_standalone_width_name(name: &str) -> bool {
     name == REMOVED_D32_MARKER
@@ -523,8 +611,12 @@ pub fn is_standalone_width_name(name: &str) -> bool {
         || standalone_width_type(name).is_some()
 }
 
-/// Whether `name` is bare width sugar (`f32`), tensor sugar (`tf32`), vector
-/// sugar (`vf32`), matrix sugar (`mf32`), sparsa sugar (`sf32`), or lista sugar (`lf32`).
+/// Recognize bare width names and tensor/vector/matrix/sparse/list prefixed sugar.
+///
+/// Includes bare bits markers and removed `d32` through [`is_standalone_width_name`].
+/// Prefixed forms (`tf32`, `vf32`, `mf32`, `sf32`, `lf32`) require a live numeric marker
+/// other than `inf`; bits and removed markers are not accepted after a prefix.
+/// This classifies names only, not shape arguments or target support.
 #[must_use]
 pub fn is_numeric_width_type_sugar(name: &str) -> bool {
     is_standalone_width_name(name)
@@ -535,39 +627,59 @@ pub fn is_numeric_width_type_sugar(name: &str) -> bool {
         || width_prefixed_sugar_marker(name, 'l').is_some()
 }
 
-/// Width marker after `t` in tensor type sugar (`tf32` → element `f32`).
+/// Borrow the numeric marker after `t` in width sugar, such as `tf32`.
+///
+/// Returns `None` for a missing prefix, unknown or removed marker, raw-bits marker, or
+/// `inf`. The returned slice belongs to `name`; no dimensions or other type arguments
+/// are checked here. Decimal `d64` is recognized as well as integer and float markers.
 #[must_use]
 pub fn tensor_sugar_width_marker(name: &str) -> Option<&str> {
     width_prefixed_sugar_marker(name, 't')
 }
 
-/// Width marker after `v` in vector type sugar (`vf32` → element `f32`).
+/// Borrow the numeric marker after `v` in width sugar, such as `vf32`.
+///
+/// Returns `None` for a missing prefix, unknown or removed marker, raw-bits marker, or
+/// `inf`. The returned slice belongs to `name`; no dimensions or other type arguments
+/// are checked here. Decimal `d64` is recognized as well as integer and float markers.
 #[must_use]
 pub fn vector_sugar_width_marker(name: &str) -> Option<&str> {
     width_prefixed_sugar_marker(name, 'v')
 }
 
-/// Width marker after `m` in matrix type sugar (`mf32` → element `f32`).
+/// Borrow the numeric marker after `m` in width sugar, such as `mf32`.
+///
+/// Returns `None` for a missing prefix, unknown or removed marker, raw-bits marker, or
+/// `inf`. The returned slice belongs to `name`; no dimensions or other type arguments
+/// are checked here. Decimal `d64` is recognized as well as integer and float markers.
 #[must_use]
 pub fn matrix_sugar_width_marker(name: &str) -> Option<&str> {
     width_prefixed_sugar_marker(name, 'm')
 }
 
-/// Width marker after `s` in sparsa type sugar (`sf32` → element `f32`).
+/// Borrow the numeric marker after `s` in width sugar, such as `sf32`.
+///
+/// Returns `None` for a missing prefix, unknown or removed marker, raw-bits marker, or
+/// `inf`. The returned slice belongs to `name`; no dimensions or other type arguments
+/// are checked here. Decimal `d64` is recognized as well as integer and float markers.
 #[must_use]
 pub fn sparsa_sugar_width_marker(name: &str) -> Option<&str> {
     width_prefixed_sugar_marker(name, 's')
 }
 
-/// Width marker after `l` in lista type sugar (`lf32` → `lista<f32>`).
+/// Borrow the numeric marker after `l` in width sugar, such as `lf32`.
+///
+/// Returns `None` for a missing prefix, unknown or removed marker, raw-bits marker, or
+/// `inf`. The returned slice belongs to `name`; no dimensions or other type arguments
+/// are checked here. Decimal `d64` is recognized as well as integer and float markers.
 #[must_use]
 pub fn lista_sugar_width_marker(name: &str) -> Option<&str> {
     width_prefixed_sugar_marker(name, 'l')
 }
 
-/// The `inf` marker is never prefixed sugar (ruling 32): `linf`, `sinf`, …
-/// stay ordinary identifiers (`sinf` is C sine, `linf` the L∞ norm), and
-/// `tinf`/`vinf`/`minf` would name device shapes ruling 39 rejects anyway.
+/// Recognize prefixed numeric sugar without reserving ordinary names ending in `inf`.
+/// Unbounded integers have no device layout, and names such as `sinf` and `linf` remain
+/// available as identifiers rather than becoming sparse/list type sugar.
 fn width_prefixed_sugar_marker(name: &str, prefix: char) -> Option<&str> {
     let marker = name.strip_prefix(prefix)?;
     if marker == NumericWidth::Inf.faber_marker() {
@@ -576,7 +688,16 @@ fn width_prefixed_sugar_marker(name: &str, prefix: char) -> Option<&str> {
     standalone_width_type(marker).map(|_| marker)
 }
 
-/// Lower standalone width-marker type syntax when `name` is a reserved marker spelling.
+/// Lower reserved bare numeric/bits sugar into the supplied type arena.
+///
+/// Returns `None` only when `name` is not recognized, without inspecting `params` or
+/// reporting. Recognized live markers require an empty parameter slice; a violation
+/// reports `Params` and returns `Some` of a recovery `Type::Error` ID. Removed `d32` reports
+/// `RemovedDecimalWidth` before checking parameters and also returns a recovery ID.
+/// Success returns an ID interned in `types`; even bare `i64`/`f64` use the sized form.
+///
+/// The callback receives at most one issue and owns diagnostic rendering/spans. This
+/// function allocates/interns types but performs no I/O; callback panics propagate.
 pub fn lower_standalone_width_type(
     name: &str,
     params: &[radix_syntax::TypeExpr],
@@ -602,11 +723,21 @@ pub fn lower_standalone_width_type(
     Some(types.sized_numeric(prim, width))
 }
 
-/// Lower the compiler-owned modular word family.
+/// Lower the compiler-owned wrapping integer family into `types`.
 ///
-/// Admits the integer widths i8…i64 and u8…u64 (D11.8: signed wrapping is the
-/// ring Z/2^W with signed representatives); float and decimal markers reject
-/// with their own structured issues.
+/// Requires exactly one bare marker for `i8`..`i64` or `u8`..`u64`. `inf` becomes the
+/// plain unbounded integer because there is no bound to wrap. A single inferred argument
+/// creates a `MarkerHole` in the `Modulus` family using its source-span start as the
+/// inference variable. Parameter names must belong to `interner`.
+///
+/// Invalid arity, non-bare syntax, float, decimal, removed, or unknown markers report
+/// one `WidthLowerIssue` and return an interned `Type::Error`. Binary floats use the
+/// historically named `ModularWordUnsignedRequired` issue; signed integer markers are
+/// valid. No runtime arithmetic or overflow check is performed here.
+///
+/// # Panics
+///
+/// Panics if a visited syntax symbol is outside `interner`; callback panics propagate.
 #[allow(clippy::match_same_arms)]
 pub fn lower_modular_word(
     params: &[radix_syntax::TypeExpr],
@@ -632,8 +763,8 @@ pub fn lower_modular_word(
         Ok(width) if width.is_unsigned_int() || width.is_signed_int() => {
             types.intern(Type::ModularWord(width))
         }
-        // Ruling 32: `wrapping<inf>` names the unbounded integer, which has
-        // nothing to wrap; it is the same type as bare `inf`.
+        // An unbounded integer has no modulus to wrap around, so the policy spelling
+        // canonicalizes to bare `inf` rather than introducing a separate type.
         Ok(NumericWidth::Inf) => types.sized_numeric(Primitive::Numerus, NumericWidth::Inf),
         Ok(_) => {
             report(WidthLowerIssue::ModularWordUnsupported);
@@ -650,12 +781,20 @@ pub fn lower_modular_word(
     }
 }
 
-/// Lower the compiler-owned saturating family (D11.1, N7e).
+/// Lower the compiler-owned saturating integer or policy-float family into `types`.
 ///
-/// Admits every integer width i8…i64 / u8…u64 (arithmetic on the result
-/// clamps at both ends of the width) and the float widths f16, bf16, f32 and
-/// f64 (the policy-float cell, D5: IEEE arithmetic, its own type identity).
-/// Decimal markers reject.
+/// Requires one bare signed/unsigned integer or binary-float marker. Integer markers
+/// produce `SaturatingWord`; binary floats produce a distinct `PolicyFloat` identity.
+/// `inf` becomes the plain unbounded integer. A single inferred argument instead creates
+/// a `Saturatus` marker hole keyed by its source-span start. Symbols must use `interner`.
+///
+/// Wrong arity, non-bare syntax, decimal, removed, or unknown markers report one issue
+/// and return an interned `Type::Error`. This creates policy identity only; store and
+/// arithmetic behavior are enforced by consumers, not executed here.
+///
+/// # Panics
+///
+/// Panics if a visited syntax symbol is outside `interner`; callback panics propagate.
 pub fn lower_saturating_word(
     params: &[radix_syntax::TypeExpr],
     interner: &radix_lexer::Interner,
@@ -680,7 +819,7 @@ pub fn lower_saturating_word(
         Ok(width) if width.is_signed_int() || width.is_unsigned_int() => {
             types.intern(Type::SaturatingWord(width))
         }
-        // Ruling 32: `saturating<inf>` is bare `inf` (no bound to clamp at).
+        // An unbounded integer has no endpoints to clamp at; retain the bare `inf` identity.
         Ok(NumericWidth::Inf) => types.sized_numeric(Primitive::Numerus, NumericWidth::Inf),
         Err(WidthError::FloatOnNumerus) => {
             policy_float_cell(FloatPolicy::Saturating, marker, types).unwrap_or_else(|| {
@@ -695,10 +834,12 @@ pub fn lower_saturating_word(
     }
 }
 
-/// One lowered end of a ranged store policy's range.
+/// Literal endpoint accepted by integer-value and list-length range resolution.
+/// Infinity variants mean an absent bound, not runtime numeric infinity values;
+/// which side admits them is decided by the resolver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeEnd {
-    /// An integer literal.
+    /// Exact signed endpoint in the syntax range's `i128` carrier.
     Value(i128),
     /// `∞`: no bound on the upper side.
     PosInf,
@@ -706,18 +847,25 @@ pub enum RangeEnd {
     NegInf,
 }
 
-/// Resolve the range of a ranged integer cell against its width.
+/// Resolve an integer-cell range into inclusive endpoints inside a fixed width.
 ///
-/// `inclusive` is `lo…hi`; the half-open `lo‥hi` holds `lo` through `hi - 1`.
-/// `∞` / `-∞` mean no bound on that side, so they resolve to the width's own
-/// end. The result is the inclusive pair a [`Type::RangedInt`] carries, always
-/// inside the width. Unsigned widths need `lo ≥ 0`; signed widths take
-/// negative bounds.
+/// `inclusive` keeps a literal high endpoint; otherwise that endpoint is reduced by one.
+/// `NegInf` on the low side and `PosInf` on the high side select the width's own bound,
+/// even for a half-open range. Returns ordered `(lo, hi)` suitable for `Type::RangedInt`;
+/// full-width canonicalization is the arena constructor's responsibility.
 ///
 /// # Errors
-/// The named [`WidthLowerIssue`] for an empty range, a bound outside the
-/// width, a negative bound on an unsigned width, `∞` on the wrong side, or a
-/// float, decimal or `inf` width.
+///
+/// Returns `RangedOutsideWidth` for infinity on the wrong side or an endpoint beyond
+/// the width; `RangedWidthUnsupported` for float, decimal, or `inf`; `RangedUnsignedNegative`
+/// for a negative literal low endpoint on an unsigned width; and `RangedEmpty` for reversed
+/// or empty resolved bounds. Checks occur in that order, with emptiness before the final
+/// width-containment check. No diagnostic is emitted or type interned.
+///
+/// # Panics
+///
+/// With overflow checks enabled, a half-open literal high endpoint of `i128::MIN` panics
+/// when subtracting one, before it can return a range error.
 pub fn resolve_ranged_int(
     width: NumericWidth,
     lo: RangeEnd,
@@ -754,7 +902,8 @@ pub fn resolve_ranged_int(
     Ok((lo_value, hi_value))
 }
 
-/// Whether a generic-argument list carries a range argument.
+/// Whether any generic argument is syntactically a range.
+/// Returns `false` for an empty slice; does not validate range position, count, or endpoints.
 #[must_use]
 pub fn has_range_arg(params: &[radix_syntax::GenericArgExpr]) -> bool {
     params
@@ -762,12 +911,26 @@ pub fn has_range_arg(params: &[radix_syntax::GenericArgExpr]) -> bool {
         .any(|param| matches!(param, radix_syntax::GenericArgExpr::Range(_)))
 }
 
-/// Lower a store policy with a range, `policy<W, lo‥hi>`.
+/// Lower a policy word's width-plus-range form, or decline the non-ranged path.
 ///
-/// `None` when `params` has no range argument, so the caller keeps the
-/// ordinary one-width path. Otherwise the width must be the first argument and
-/// the range the second; the range is checked against the width, and a range
-/// that is the whole width interns as the plain form it abbreviates.
+/// Returns `None` without effects if no range argument exists, allowing callers to try
+/// the one-width policy form. Otherwise requires exactly `[width, range]`, where `width`
+/// is a bare type name or name argument and range ends are integer literals or infinities.
+/// Names in endpoints are not folded. Syntax symbols must belong to `interner`.
+///
+/// Success returns `Some` of an ID in `types`. Full-width ranges canonicalize to their
+/// plain policy form. For `inf`, only low `NegInf` plus high `PosInf` is admitted and becomes
+/// plain `inf`, independent of range inclusivity or policy. Float/decimal ranges reject.
+///
+/// On invalid arity/shape, unsupported width, named endpoint, or invalid bounds, reports
+/// one issue and returns `Some` of a recovery `Type::Error` ID. A list in the width position
+/// gets its own policy-word issue. This is handled-but-invalid syntax, not a request to try
+/// another path.
+///
+/// # Panics
+///
+/// Panics if a visited syntax symbol is outside `interner`. The half-open `i128::MIN`
+/// endpoint limitation of [`resolve_ranged_int`] applies; callback panics propagate.
 pub fn lower_ranged_word(
     policy: IntPolicy,
     params: &[radix_syntax::GenericArgExpr],
@@ -821,7 +984,7 @@ pub fn lower_ranged_word(
         RangeBoundExpr::Unbounded {
             negative: false, ..
         } => Some(RangeEnd::PosInf),
-        RangeBoundExpr::Name { .. } => None,
+        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
     };
     let (Some(lo), Some(hi)) = (end(&range.lo), end(&range.hi)) else {
         return Some(fail(WidthLowerIssue::RangedBoundNotConstant, types));
@@ -849,12 +1012,19 @@ fn policy_float_cell(policy: FloatPolicy, marker: &str, types: &mut TypeTable) -
     Some(types.intern(Type::PolicyFloat(policy, width)))
 }
 
-/// Lower the trapping policy word (D11.8): `exactus<W>` (en `trapping<W>`).
+/// Lower an explicit trapping-policy width into `types`.
 ///
-/// Names the default overflow policy explicitly, so the result is the very
-/// type the bare marker `W` denotes (`trapping<u8>` is `u8`, same `TypeId`).
-/// Admits the integer widths and `d64`. A float width is the trapping-float
-/// cell (D11.8 cell (e), N7e): its own type, checked where it is stored.
+/// One bare integer, decimal, or `inf` marker produces the same sized type ID as that
+/// marker without a policy word. A binary-float marker produces a distinct trapping
+/// `PolicyFloat` cell. Unlike wrapping/saturating lowering, an inferred argument is not
+/// accepted as a marker hole. Symbols must belong to `interner`.
+///
+/// Wrong arity, non-bare syntax, removed, or unknown markers report one issue and return
+/// an interned `Type::Error`. This creates types only; it does not emit store checks.
+///
+/// # Panics
+///
+/// Panics if a visited syntax symbol is outside `interner`; callback panics propagate.
 pub fn lower_trapping_word(
     params: &[radix_syntax::TypeExpr],
     interner: &radix_lexer::Interner,
@@ -894,16 +1064,19 @@ fn type_expr_names_list(ty: &radix_syntax::TypeExpr, interner: &radix_lexer::Int
     )
 }
 
-/// Resolve the length range of `list<T, size lo‥hi>` (need, 5/5).
+/// Resolve a list-length range into inclusive `(min, max)` counts.
 ///
-/// `inclusive` is `lo…hi`; the half-open `lo‥hi` holds `lo` through `hi - 1`.
-/// `∞` is a high end that means no upper bound; `-∞` as a low end means no
-/// lower bound (zero). The result is the inclusive `(min, max)` pair a
-/// [`Type::RangedArray`] carries, `max` being `None` for no upper end.
+/// Resolved inclusive counts must fit `u64`. A half-open literal high endpoint is reduced by one;
+/// `PosInf` on the high side remains `None` (no upper bound), and `NegInf` on the low side
+/// means zero. Success proves that the resulting interval contains at least one length.
+/// This query is pure and does not intern a list type.
 ///
 /// # Errors
-/// The named [`WidthLowerIssue`] for a negative end, `∞` as a low end (no list
-/// is that long), `-∞` as a high end, or an empty range.
+///
+/// Returns `RangedListBoundNegative` for a negative literal endpoint or high `NegInf`.
+/// Returns `RangedListEmpty` for low `PosInf`, an empty/reversed interval, or a resolved
+/// inclusive count beyond `u64`. A half-open high zero is empty rather than a negative-bound
+/// error; the lower endpoint is checked before the upper endpoint.
 pub fn resolve_ranged_list(
     lo: RangeEnd,
     hi: RangeEnd,
@@ -939,11 +1112,19 @@ pub fn resolve_ranged_list(
     Ok((min, max))
 }
 
-/// Lower the length range of a list, `list<T, size lo‥hi>`.
+/// Lower literal list-length bounds around an existing element type in `types`.
 ///
-/// A list length range is always a trapping range, so it takes no policy
-/// word. The ends fold at compile time (integer literals and `∞`); the sugar
-/// forms keep one identity (`0…∞` is `lista<T>`, `0…N` is `lista<T, magnitudo N>`).
+/// `element` must belong to `types`; named bounds are not evaluated. Literal/infinite
+/// bounds pass through [`resolve_ranged_list`], then `TypeTable::ranged_array` canonicalizes
+/// zero-minimum forms to ordinary or bounded collections. Positive minima retain a ranged
+/// array identity. Length constraints are trapping constraints, not wrapping or saturation.
+///
+/// Named or invalid bounds report one issue and return an interned `Type::Error`. Otherwise
+/// returns the resulting collection's ID in `types`. No runtime length check is emitted.
+///
+/// # Panics
+///
+/// Arena construction can panic if `element` is outside `types`; callback panics propagate.
 pub fn lower_ranged_list(
     element: TypeId,
     range: &radix_syntax::RangeArgExpr,
@@ -957,7 +1138,7 @@ pub fn lower_ranged_list(
         RangeBoundExpr::Unbounded {
             negative: false, ..
         } => Some(RangeEnd::PosInf),
-        RangeBoundExpr::Name { .. } => None,
+        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
     };
     let (Some(lo), Some(hi)) = (end(&range.lo), end(&range.hi)) else {
         report(WidthLowerIssue::RangedListBoundNotConstant);
@@ -972,6 +1153,8 @@ pub fn lower_ranged_list(
     }
 }
 
+/// Borrow a bare, unapplied named type's spelling; do not resolve aliases or infer holes.
+/// This shape check keeps policy-width arguments from accepting arbitrary type expressions.
 fn type_expr_width_marker<'a>(
     ty: &'a radix_syntax::TypeExpr,
     interner: &'a radix_lexer::Interner,
@@ -996,9 +1179,12 @@ fn float_format(width: NumericWidth) -> Option<(u32, i32)> {
     }
 }
 
-/// Whether the finite magnitude `value` rounds to infinity in a float width
-/// (IEEE round-to-nearest). A constant that does is out of the float's finite
-/// range (d11-6 ruling 20(2)). `f64` never overflows a finite `f64`.
+/// Whether a finite `f64` magnitude would round to infinity in the requested float width.
+///
+/// Uses the round-to-nearest overflow threshold for `f16`, `bf16`, or `f32`. Returns
+/// `false` for nonfloat widths, `f64`, and already nonfinite input. In particular, this
+/// is not a NaN/infinity validity check; callers requiring finite values must test them.
+/// No conversion is performed and the sign is ignored.
 #[must_use]
 pub fn float_overflows(width: NumericWidth, value: f64) -> bool {
     let Some((precision, emax)) = float_format(width) else {
@@ -1012,11 +1198,12 @@ pub fn float_overflows(width: NumericWidth, value: f64) -> bool {
     value.abs() >= threshold
 }
 
-/// Whether an integer is exactly representable in a float width (ruling
-/// 20(1)): its significant bits fit the significand and it is finite there.
-// The cast only feeds an overflow-range check; rounding cannot move a
-// magnitude across a float format's finite bound in a way that matters
-// once the significand check above has passed.
+/// Whether an `i128` integer is exactly representable and finite in a binary-float width.
+///
+/// Discards trailing zero bits before testing significand precision, so large powers of
+/// two can succeed even when neighboring integers cannot. Zero succeeds for every binary
+/// float width; nonfloat widths return `false`, including for zero. No value is converted
+/// for the caller and no diagnostic is emitted.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn float_holds_integer(width: NumericWidth, value: i128) -> bool {
@@ -1027,11 +1214,24 @@ pub fn float_holds_integer(width: NumericWidth, value: i128) -> bool {
     if magnitude == 0 {
         return true;
     }
+    // Trailing zeros contribute only to the exponent, not the required precision.
     let significant = 128 - magnitude.leading_zeros() - magnitude.trailing_zeros();
+    // The cast feeds only the range check after precision has passed; it cannot lose
+    // significant integer bits on that path.
     significant <= precision && !float_overflows(width, magnitude as f64)
 }
 
-/// Effective width for bare or sized numeric types.
+/// Return the carrier width for supported numeric representations, peeling aliases.
+///
+/// Bare `numerus` and `fractus` default to `i64` and `f64`. Sized numbers, modular and
+/// saturating words, and ranged integer cells return their stored width, ignoring any
+/// range refinement. `None` means an unhandled carrier, including bits, policy-float cells,
+/// and access wrappers; it does not mean that a numeric inference variable is unresolved.
+/// The caller must supply coherent primitive/width pairings.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 #[allow(clippy::match_same_arms)]
 pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
@@ -1046,10 +1246,16 @@ pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     }
 }
 
-/// Integer width of a `numerus` type (bare `numerus` is `i64`); `None` for
-/// fractus, decimal, modular, and non-numeric types. `inf` is an integer
-/// width (ruling 32) whose `integer_range()` is `None`: callers that need a
-/// range must branch on `is_unbounded()` first.
+/// Return the width of a trapping integer representation, peeling aliases.
+///
+/// Admits bare `numerus` as `i64`, sized integer `numerus` including `inf`, and trapping
+/// ranged integer cells. Returns `None` for float, decimal, modular/saturating words,
+/// other policies, and nonnumeric carriers. `Some(Inf)` has no finite `integer_range()`;
+/// callers needing bounds must handle that case separately.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn numerus_integer_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     match types.get(ty) {
@@ -1069,10 +1275,17 @@ pub fn numerus_integer_width(types: &TypeTable, ty: TypeId) -> Option<NumericWid
     }
 }
 
-/// D1.11: the `(source, target)` integer widths of a `numerus ↦ numerus<W>`
-/// conversion that must magnitude-check its value, or `None` when the pair is
-/// not integer numerus on both sides or the target range holds every source
-/// value. Every backend's `↦` narrowing arm keys off this one predicate.
+/// Return `(source, target)` widths when trapping-integer conversion needs a finite range check.
+///
+/// Both sides must be accepted by [`numerus_integer_width`], and the target's finite range
+/// must fail to contain the source's. `None` includes noninteger pairs, lossless pairs, and
+/// pairs involving `inf` because they have no two finite ranges. It is therefore not a
+/// complete conversion-admissibility or unbounded-integer conversion query. No guard is
+/// emitted here; consumers can obtain bounds from `NumericWidth::checked_integer_guards`.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn checked_integer_conversio(
     types: &TypeTable,
@@ -1085,20 +1298,31 @@ pub fn checked_integer_conversio(
         .then_some((from_width, to_width))
 }
 
-/// Failure text of a `fractus ↦ int<W>` conversion that fails its check; the
-/// MIR runner and every backend that aborts on it use this exact wording.
+/// Shared failure text available to consumers implementing checked float-to-integer conversion.
+/// Declares wording only; this module neither performs the conversion nor reports a failure.
 pub const FLOAT_INTEGER_CONVERSIO_MESSAGE: &str = "fractus to numerus conversion out of range";
 
-/// D1.11 / D11.8: the integer target width of an explicit `↦` from a float
-/// (`fractus`, any float width) into a trapping integer type. Such a conversion
-/// truncates toward zero and fails (never saturates or wraps) on NaN, ±Inf, or a
-/// truncation outside the width's range. `None` for any other source/target pair.
+/// Classify an explicit float-to-trapping-integer conversion and return its target width.
+///
+/// Source must be bare or sized `fractus` (aliases peeled); target uses
+/// [`numerus_integer_width`], including its `inf` case. Returns `None` for any other pair,
+/// not for a particular value failing a check. This function does not inspect a value,
+/// truncate it, or determine whether a consumer supports the returned width.
+///
+/// For finite targets, `NumericWidth::float_truncation_bounds` supplies bounds for a
+/// truncation-toward-zero implementation. Value checks, rounding-mode selection, failure
+/// handling, and unbounded-target support remain the consumer's responsibility.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn float_integer_conversio(
     types: &TypeTable,
     from: TypeId,
     to: TypeId,
 ) -> Option<NumericWidth> {
+    // Only plain float carriers participate; policy-float stores have separate semantics.
     fn is_float(types: &TypeTable, ty: TypeId) -> bool {
         match types.get(ty) {
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => true,
@@ -1112,9 +1336,21 @@ pub fn float_integer_conversio(
     numerus_integer_width(types, to)
 }
 
-/// D11.1: the `(source, target)` integer widths of a `↦` into or out of a
-/// `saturatus<W>`, when both sides are integer widths. Such conversions are
-/// range-checked like `numerus` narrowing — a conversion never clamps.
+/// Return integer conversion widths when at least one side has saturating policy.
+///
+/// Aliases are peeled. A plain `SaturatingWord` supplies its stored width; other carriers
+/// must pass [`numerus_integer_width`]. Thus a genuinely ranged saturating cell is detected
+/// as saturating but still returns `None` when extracting its width. Other `None` cases
+/// include no saturating side, modular types, and float/decimal types. Trapping `inf` can
+/// appear in a returned pair; finite-bound checks require a separate query.
+///
+/// This identifies a conversion path, not whether a check is necessary or a value fits.
+/// Conversion consumers apply range checks rather than the destination's store-time
+/// clamping policy; no runtime value is processed here.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn saturating_integer_conversio(
     types: &TypeTable,
@@ -1124,6 +1360,8 @@ pub fn saturating_integer_conversio(
     if !is_saturating_word(types, from) && !is_saturating_word(types, to) {
         return None;
     }
+    // Width extraction handles plain saturating words only; a ranged saturating cell
+    // falls through to the trapping-integer classifier and is currently declined.
     let integer_width = |ty: TypeId| match types.get(ty) {
         Type::SaturatingWord(width) => Some(*width),
         _ => numerus_integer_width(types, ty),
@@ -1138,32 +1376,33 @@ pub fn saturating_integer_conversio(
     Some((integer_width(unalias(from))?, integer_width(unalias(to))?))
 }
 
+/// Shared rejection text for tensor arithmetic on a nonnumeric element type.
 pub const TENSOR_ELEMENT_NUMERIC_MSG: &str = "tensor arithmetic requires numeric element type";
 
-/// DEFER-064: tensor `accipe` / `ponde` (and other `NumerusArray` slots) accept
-/// `lista<integer>` arguments that fit the canonical runtime boundary. The
-/// boundary stays `lista<numerus>` (`&[i64]`); widening from `u32` / `i32` / …
-/// happens at the backend boundary in `write_lista_i64_arg`. This is a
-/// structural exception for index vectors only — it does **not** widen the
-/// global signed↔unsigned lattice.
+/// Shared rejection text for tensor index-vector arguments outside the integer-list boundary.
+/// The boundary uses `i64` elements; accepting smaller widths is an index-argument rule,
+/// not a new implicit conversion between arbitrary signed and unsigned collections.
 pub const TENSOR_INDEX_VECTOR_MSG: &str = "tensor index vector requires lista of integer elements";
 
-/// decimal-widths D2 (wildcard audit): decimal widths are value scalars, not
-/// positions. A `numerus<d64>` index would scale-address storage — the
-/// bracket index boundary is integer-only.
+/// Shared rejection text for decimal scalars used as positions.
+/// A scaled numeric value is not an integer storage index.
 pub const DECIMAL_INDEX_SCALAR_MSG: &str = "decimal-width numerus cannot index; decimal widths are scaled values, not positions — use an integer width such as i32";
 
-/// decimal-widths D2 (wildcard audit): tensor `media` reduces over a float
-/// carrier to avoid integer division; a decimal element has no defined media
-/// carrier yet (conversio rows are D3), so it fails closed here.
+/// Shared rejection text for decimal-element tensor means.
+/// No result carrier is selected for scaled decimal elements by `tensor_media_width`.
 pub const DECIMAL_TENSOR_MEDIA_MSG: &str =
     "tensor media does not accept decimal-width elements; convert to f64 first";
 
-/// Whether `ty` is a `lista<integer>` usable as a tensor index vector (DEFER-064).
+/// Whether a list-shaped type has elements accepted by the `i64` tensor-index boundary.
 ///
-/// Accepts integer widths that fit in `i64` (`numerus`, `numerus<u32>`, …);
-/// rejects `u64`, non-integer lists (`lista<f32>`, `lista<textus>`, …), and
-/// non-list types.
+/// Accepts ordinary, bounded, or ranged arrays, peeling aliases on the list and element.
+/// The scalar gate accepts bare `numerus` and fixed integer widths other than `u64`;
+/// rejects `inf`, decimal, raw bits, policy words, and non-list carriers. The query checks
+/// types only, not actual element values or a vector's length/capacity.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_integer_index_vector(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
@@ -1175,10 +1414,16 @@ pub fn is_integer_index_vector(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Whether `ty` is a single integer value that fits the tensor index boundary.
+/// Whether a scalar has a plain integer representation usable at an `i64` index boundary.
 ///
-/// decimal-widths D2: decimal markers reject — a scaled value is not a
-/// position (audit class: index scalars, wrong-to-inherit).
+/// Accepts bare `numerus` and sized `numerus` except `u64`, `d64`, and `inf`; assumes
+/// primitive/width combinations were validated at construction. Aliases are peeled, but
+/// ranged/policy cells and access wrappers are not. Returns `false` for other carriers
+/// without checking actual values; an in-range `u64` value still fails this type gate.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
@@ -1192,7 +1437,14 @@ pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Whether `ty` is a decimal-width numerus scalar (index-audit reject probe).
+/// Whether a scalar is sized decimal `numerus`, following aliases.
+///
+/// This rejection probe distinguishes scaled values from integer positions. Returns `false`
+/// for policy/ranged/access wrappers and every other carrier; it does not inspect a value.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_decimal_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
@@ -1202,12 +1454,17 @@ pub fn is_decimal_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Target `fractus` width for tensor `media` over an element type.
+/// Select the float result width for a tensor mean over element type `elem`.
 ///
-/// `numerus` family reduces to `fractus<f64>` to avoid integer division;
-/// `fractus` family keeps its own width so `tf32` media stays `f32`.
-/// decimal-widths D2: decimal elements reject — there is no float media
-/// carrier for a scaled integer yet (audit class: tensor media).
+/// Bare or sized nondecimal `numerus` maps to `f64` to avoid integer division; bare
+/// `fractus` also maps to `f64`, while sized `fractus` retains its stored width. Aliases
+/// are peeled. Returns `None` for decimal elements and unhandled carriers, including
+/// policy words. This query does not perform tensor-element admission: even `inf` maps
+/// to `f64` here and must be rejected by the separate numeric-element gate.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn tensor_media_width(types: &TypeTable, elem: TypeId) -> Option<NumericWidth> {
     match types.get(elem) {
@@ -1222,12 +1479,21 @@ pub fn tensor_media_width(types: &TypeTable, elem: TypeId) -> Option<NumericWidt
     }
 }
 
-/// Whether `ty` is a numeric element usable by tensor arithmetic and the dtype lattice.
+/// Whether a type is numeric for tensor arithmetic and the element-width lattice.
+///
+/// Admits bare or sized `numerus`/`fractus`, including `d64`, but rejects sized `inf`
+/// because it has no device layout. Aliases are peeled; raw bits, policy/ranged cells,
+/// access wrappers, and other types return `false`. This is not the construction gate
+/// for every tensor family and does not establish a target's arithmetic support.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 #[allow(clippy::match_same_arms)]
 pub fn is_tensor_numeric_element(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        // Ruling 39: `inf` has no device layout and is never a tensor element.
+        // Unbounded magnitude has no fixed device element layout, even within a numeric family.
         Type::SizedNumeric(_, width) if width.is_unbounded() => false,
         Type::Primitive(Primitive::Numerus | Primitive::Fractus) => true,
         Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _) => true,
@@ -1236,11 +1502,16 @@ pub fn is_tensor_numeric_element(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Whether `ty` is a floating-point tensor element (`fractus` or `fractus<W>`).
+/// Whether a tensor element has the plain `fractus` representation, following aliases.
 ///
-/// The lifted transcendental math functions (`radix`, `exponentia`, ...) take
-/// float elements only, as their scalar functions take `fractus` only: an
-/// integer element crosses to a float family with an explicit `↦`.
+/// Admits bare and sized `fractus`; assumes sized widths are valid for that family.
+/// Rejects policy-float cells and access wrappers. Lifted transcendental operations use
+/// this narrower gate rather than accepting every numeric element; integer elements
+/// require an explicit conversion to the float family.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_tensor_float_element(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
@@ -1250,13 +1521,18 @@ pub fn is_tensor_float_element(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Issue name of a tensor-family element that is the unbounded `inf`
-/// (ruling 39(a)): a tensor element must have a device layout.
+/// Diagnostic issue identity for unbounded `inf` used as a tensor-family element.
+/// A fixed device layout is required even though `inf` belongs to the numeric family.
 pub const TENSOR_ELEMENT_UNBOUNDED_ISSUE: &str = "tensor_element_unbounded";
 
-/// Whether `ty` is the unbounded integer `inf` (through aliases). The
-/// tensor/sparsa/vector/matrix lowerers reject it by name before the general
-/// numeric-element gate.
+/// Whether `ty` is sized `numerus<inf>`, peeling aliases.
+///
+/// Used to distinguish the missing-device-layout case before a general numeric-element
+/// rejection. Returns `false` for other carriers, including wrappers it does not peel.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_unbounded_integer_type(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
@@ -1266,22 +1542,30 @@ pub fn is_unbounded_integer_type(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Whether `ty` is a numeric tensor element.
+/// Compatibility name for [`is_tensor_numeric_element`], with exactly the same contract.
 ///
-/// Alias retained for conversio and lattice call sites that predate the Stage 6
-/// element-relaxation split between construction and arithmetic.
+/// It does not broaden arithmetic admission to every element type permitted at tensor
+/// construction. `false` includes nonnumeric types and unbounded `inf`.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_tensor_element_type(types: &TypeTable, ty: TypeId) -> bool {
     is_tensor_numeric_element(types, ty)
 }
 
-/// Deferred tensor methods that require a numeric element type.
+/// Whether a canonical tensor method name uses the numeric-element arithmetic gate.
+///
+/// Recognizes the explicit method set below, including `absolutum`; lifted float-only
+/// methods use a separate gate. `false` for an unknown name is not a promise that the
+/// method exists or accepts arbitrary elements. No locale translation occurs here.
 #[must_use]
 pub fn tensor_method_requires_numeric_element(method_name: &str) -> bool {
     matches!(
         method_name,
-        // S6-C2: `addita_bias` is the bounded bias-broadcast add over a
-        // numeric element type, same element gate as the general `addita`.
+        // Bias broadcasting changes shape rules, not the numeric requirement shared
+        // with ordinary addition.
         "addita"
             | "addita_bias"
             | "subtracta"
@@ -1292,8 +1576,8 @@ pub fn tensor_method_requires_numeric_element(method_name: &str) -> bool {
             | "summa"
             | "media"
             | "silu"
-            // K5: the lifted `abs` takes any numeric element; the float-only
-            // members are gated separately (`is_tensor_float_element`).
+            // Absolute value works for integer and float elements; transcendental
+            // members instead use `is_tensor_float_element`.
             | "absolutum"
     )
 }
@@ -1301,9 +1585,10 @@ pub fn tensor_method_requires_numeric_element(method_name: &str) -> bool {
 /// The effective widths of two numeric types that share one arithmetic policy
 /// family; `None` on a policy mismatch or a non-numeric side.
 ///
-/// WHY: modular and saturating words share an integer carrier with `numerus`,
-/// but their arithmetic policy is part of the type family. Only an explicit
-/// `↦` conversion can cross that boundary.
+/// Modular and saturating words share an integer carrier with `numerus`, but policy is
+/// part of assignability. Check those two policy classifications before comparing effective
+/// widths; width-level rules then determine which marker pairs can flow. Policy-float cells
+/// are unhandled by `effective_width` and therefore return `None`.
 fn same_family_widths(
     types: &TypeTable,
     from: TypeId,
@@ -1320,7 +1605,21 @@ fn same_family_widths(
     }
 }
 
-/// Whether two numeric types are assignable via equality or widening.
+/// Whether the supported numeric representations admit implicit equality or width widening.
+///
+/// A genuinely ranged destination requires a ranged source of the same policy and width
+/// whose interval it contains; a plain source is not accepted merely because its runtime
+/// value might fit. Other pairs must share modular/saturating policy classification and
+/// pass `NumericWidth::is_widening_assignable` on their effective widths. Aliases are peeled.
+///
+/// Returns `false` for unhandled carriers, including equal policy-float or nonnumeric types;
+/// this is a numeric helper, not a replacement for `TypeTable::is_assignable` or store-time
+/// range enforcement. Full-width ranges already canonicalized to plain cells follow the
+/// plain-cell path.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_numeric_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> bool {
     // A ranged destination takes a value without a check only from a ranged
@@ -1344,6 +1643,8 @@ fn is_numeric_conversio_widening(types: &TypeTable, from: TypeId, to: TypeId) ->
         .is_some_and(|(a, b)| NumericWidth::is_conversio_widening(a, b))
 }
 
+/// Recognize saturating policy through aliases, including genuinely ranged integer cells.
+/// Kept separate from width extraction so policy mismatches cannot become implicit edges.
 fn is_saturating_word(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::SaturatingWord(_)
@@ -1356,6 +1657,7 @@ fn is_saturating_word(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
+/// Recognize wrapping policy through aliases, including genuinely ranged integer cells.
 fn is_modular_word(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::ModularWord(_)
@@ -1368,7 +1670,21 @@ fn is_modular_word(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Whether `tensor<A> ↦ tensor<B>` may use the element-wise conversio arm.
+/// Whether element types may use the tensor element-wise explicit-conversion path.
+///
+/// `from` and `to` are element IDs, not tensor IDs. Type equality succeeds first, even for
+/// a nonnumeric element. Unequal pairs must both pass the numeric-element gate, then match
+/// ordinary conversion widening, a direct float-to-integer carrier pair, or same-chain
+/// explicit narrowing. No runtime conversion or shape check is performed.
+///
+/// Aliases are handled by the numeric/width predicates, but the direct float-to-integer
+/// match inspects unpeeled carriers; aliases around that pair can therefore return `false`.
+/// `bf16` has no unequal edge through the ranked float chains. Consumers remain responsible
+/// for checked values and target support on an admitted path.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn tensor_element_conversio_allowed(types: &TypeTable, from: TypeId, to: TypeId) -> bool {
     if types.equals(from, to) {
@@ -1396,7 +1712,11 @@ pub fn tensor_element_conversio_allowed(types: &TypeTable, from: TypeId, to: Typ
 }
 
 impl NumericWidth {
-    /// Lossy width narrowing allowed only through explicit `↦` (not bare `←`).
+    /// Whether an unequal pair narrows within the signed, unsigned, or ranked-float chain.
+    ///
+    /// Rejects equality and ordinary conversion widening first. No cross-chain narrowing,
+    /// `bf16`, decimal, or unbounded edge is admitted. `true` classifies an explicit conversion;
+    /// it does not prove any particular value fits or supply runtime check bounds.
     #[must_use]
     pub fn is_explicit_narrowing_conversio(from: Self, to: Self) -> bool {
         if from == to || Self::is_conversio_widening(from, to) {
@@ -1414,8 +1734,11 @@ impl NumericWidth {
         false
     }
 
-    /// Inclusive value range of an integer width; `None` for float and
-    /// decimal widths.
+    /// Return inclusive finite bounds for a fixed signed or unsigned integer width.
+    ///
+    /// All endpoints fit `i128`, including `u64::MAX`. Returns `None` for binary floats,
+    /// scaled decimal, and `inf`; the last is an integer without finite width bounds,
+    /// not an invalid or unresolved marker.
     #[must_use]
     pub fn integer_range(self) -> Option<(i128, i128)> {
         let range = match self {
@@ -1432,10 +1755,11 @@ impl NumericWidth {
         Some(range)
     }
 
-    /// D1.11: whether an explicit integer `↦` from `from` into `to` must
-    /// magnitude-check the value — the target range does not contain the
-    /// source range, so some source values do not fit and the conversion
-    /// fails (or yields its `⇥` recovery) instead of wrapping or relabeling.
+    /// Whether two finite integer ranges require a magnitude check on explicit conversion.
+    ///
+    /// Returns `true` when the target fails to contain the source's full range. Returns
+    /// `false` if either width lacks finite integer bounds, including `inf`; this is not
+    /// an admissibility or value-level success predicate for those pairs.
     #[must_use]
     pub fn is_checked_integer_conversio(from: Self, to: Self) -> bool {
         match (from.integer_range(), to.integer_range()) {
@@ -1444,10 +1768,12 @@ impl NumericWidth {
         }
     }
 
-    /// The target bounds a checked integer `↦` must test: `(lower, upper)`,
-    /// each `Some` only when that target bound lies strictly inside the source
-    /// range. A guard constant is therefore always representable in the
-    /// source carrier, and an unreachable bound (`u16 < 0`) is never emitted.
+    /// Return target `(lower, upper)` bounds that actually restrict the source integer range.
+    ///
+    /// Each `Some` is a guard constant representable in the source carrier. A `None` side
+    /// needs no comparison because that target bound does not cut into the source range.
+    /// Returns `(None, None)` both for lossless finite pairs and when either width has no
+    /// finite integer bounds; callers must classify unbounded/noninteger pairs separately.
     #[must_use]
     pub fn checked_integer_guards(from: Self, to: Self) -> (Option<i128>, Option<i128>) {
         match (from.integer_range(), to.integer_range()) {
@@ -1459,9 +1785,12 @@ impl NumericWidth {
         }
     }
 
-    /// Decimal digits of the width's inclusive minimum and its exclusive
-    /// maximum (`max + 1`, a power of two exact in `f64`). A truncated float `t`
-    /// fits when `min <= t && t < max_exclusive`. `None` for non-integer widths.
+    /// Return decimal strings for a finite integer width's `(minimum, maximum + 1)`.
+    ///
+    /// A truncated float fits when `minimum <= t && t < maximum_exclusive`; the exclusive
+    /// upper bound is a power of two exactly representable in `f64`, unlike some inclusive
+    /// maxima. Allocates two strings. Returns `None` for floats, decimal, and `inf`, not
+    /// for failure to format a valid finite width.
     #[must_use]
     pub fn float_truncation_bounds(self) -> Option<(String, String)> {
         let (lo, hi) = self.integer_range()?;

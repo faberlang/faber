@@ -1215,7 +1215,9 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         } => {
             children.extend([left.as_ref(), right.as_ref()]);
         }
-        K::Unary(_, operand) => children.push(operand),
+        K::Unary(_, child) | K::Field(child, _) | K::Marked { expr: child, .. } => {
+            children.push(child);
+        }
         K::Call(callee, _, args, _) | K::MethodCall(callee, _, _, args, _) => {
             children.push(callee);
             children.extend(args.iter().map(|arg| &arg.expr));
@@ -1227,7 +1229,6 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
             children.push(call);
             children.extend(selected_arguments.iter());
         }
-        K::Field(object, _) => children.push(object),
         K::Index(object, index) => children.extend([object.as_ref(), index.as_ref()]),
         K::OptionalChain(object, kind) => {
             children.push(object);
@@ -1245,7 +1246,6 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
                 children.push(step);
             }
         }
-        K::Marked { expr, .. } => children.push(expr),
         K::ConversioAssign {
             target,
             source,
@@ -1281,10 +1281,12 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
                 children.push(message);
             }
         }
-        K::Panic(value) | K::Throw(value) => children.push(value),
-        K::Cede(value) | K::Reddet(value) | K::Tacebit(value) | K::Yield(value) => {
-            children.push(value);
-        }
+        K::Panic(value)
+        | K::Throw(value)
+        | K::Cede(value)
+        | K::Reddet(value)
+        | K::Tacebit(value)
+        | K::Yield(value) => children.push(value),
         K::Verte {
             source, entries, ..
         } => {

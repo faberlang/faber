@@ -1,11 +1,24 @@
-//! Target-neutral elementwise expression plan for device MIR (OF-1).
+//! Target-neutral expression composition for elementwise device MIR.
 //!
-//! The plan is a typed side structure beside MIR device planning. It is built
-//! from existing statement, classifier, type, layout, span, and read facts.
-//! Classification is consulted from [`crate::device_program_plans`] /
-//! `kernel_plan/`; this module never re-derives the recipe/elementwise sets
-//! and never treats [`crate::kernel_plan::CollectionKernelPlan::Elementwise`]
-//! as a silent fallback.
+//! This module turns a single-block device slice and its matching [`MirValidationContext`] into an
+//! [`ElementwisePlan`] or a typed [`ElementwiseBarrierError`]. The plan is a side structure: it
+//! records local-based inputs/output, local and temporary coverage, literal shapes, source spans,
+//! and an expression tree without rewriting MIR or choosing target syntax. Slot IDs remain scoped
+//! to the input function, and semantic/layout handles require the accompanying validation tables.
+//!
+//! Callers must supply well-formed, typed MIR and establish straight-line control flow and effect
+//! legality upstream. The checks here restrict composition, not general MIR validity:
+//! only the block count is checked for control flow, and statements without a read destination can
+//! escape the effect check. Produced slots must have at most one counted read and one recorded
+//! definition; external local inputs can be reused. Shapes are read from direct tensor type rows,
+//! not inferred from element counts; a missing layout is recorded as `None` rather than refused.
+//!
+//! Operation admission belongs to [`crate::device_program_plans`] and recipe selection to
+//! [`crate::kernel_plan`]. [`crate::kernel_decomposition`] constructs slices and carries a
+//! successful expression plan as optional subchain metadata; a failed plan does not itself replace
+//! or authorize a collection plan. This module returns barriers without emitting diagnostics, doing
+//! I/O, or launching tools. It allocates plan data and may populate the type table's equality cache
+//! while checking pure forwards. Target emission and execution remain downstream responsibilities.
 
 use crate::device_program_plans::{
     is_admitted_tensor_unary, is_elementwise_collection_op, is_recipe_op,
@@ -22,94 +35,107 @@ use radix_types::MirMathFunction;
 use radix_types::Type;
 use std::fmt;
 
-/// One typed input of an [`ElementwisePlan`].
+/// One external local read by an [`ElementwisePlan`].
+///
+/// Inputs are interned by function-local ID in expression traversal order. Repeated reads share an
+/// input slot; temporaries must resolve to producers or pure forwards, never external inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementwiseInput {
-    /// Source local this slot reads.
+    /// Local or parameter slot in the source function; not an index into this plan's input vector.
     pub local: MirLocalId,
-    /// Typed MIR type of the local.
+    /// Declared type from the source function's parameter/local tables.
     pub ty: MirType,
-    /// Literal dims from the type table; empty for a scalar.
+    /// Literal tensor axes; empty for a non-tensor type or a rank-zero tensor.
     pub shape: Vec<u64>,
-    /// Per-element index mapping against the plan result shape.
+    /// Mapping from a result lane to this input, checked against the plan's final result shape.
     pub index: IndexMapping,
 }
 
-/// Typed destination of an [`ElementwisePlan`].
+/// Local destination exposed by an [`ElementwisePlan`].
+///
+/// A producer may write a temporary internally, but the selected output must name a declared local
+/// or parameter, possibly reached through type-preserving copies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementwiseOutput {
-    /// Destination local written by the composed expression.
+    /// Destination local in the original function's ID namespace.
     pub local: MirLocalId,
-    /// Typed MIR type of the destination.
+    /// Destination's declared type, not necessarily the producer's type spelling.
     pub ty: MirType,
-    /// Literal result dims from the type table.
+    /// Result axes matching the plan's shape; empty for rank zero or a non-tensor type.
     pub shape: Vec<u64>,
 }
 
-/// Concrete result shape carried by the plan (type-table dims plus layout).
+/// Result-type shape and optional physical layout carried by a plan.
+///
+/// This records available facts, not an allocation-size or target-support proof. The planner does
+/// not check positivity or multiply dimensions, and layout lookup failure does not reject a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConcreteTensorShape {
-    /// Literal dimension list (`[4]` or `[4, 8]`).
+    /// Literal axes of a direct tensor type; empty for rank zero or any non-tensor type row.
     pub dims: Vec<u64>,
-    /// Element type of the tensor (or the scalar itself).
+    /// Semantic element type for a direct tensor row, otherwise the original result type.
     pub element_ty: MirType,
-    /// Layout fact from the validation table, when one exists.
+    /// Resolved result layout kind; `None` means any layout lookup error, not a scalar sentinel.
     pub layout: Option<MirLayoutKind>,
 }
 
-/// How an input is indexed relative to the plan's result shape.
+/// How an input is indexed relative to the plan's final result shape.
 ///
-/// Rank-extension broadcast is an explicit mapping from typed dims. Equal
-/// element counts are never treated as proof of the same indexing.
+/// Mappings are chosen from typed dimension lists, never from equal element counts. The supported
+/// broadcast subset is exact identity, a scalar/`[1]` input, or exactly one added leading axis;
+/// arbitrary rank padding and broadcasting individual singleton axes are not represented here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexMapping {
-    /// Operand shape equals the result shape; load at the result index.
+    /// Operand dimensions exactly equal result dimensions; use the result lane's index.
     Identity,
-    /// Lower-rank operand whose dims equal the result's trailing dims.
+    /// Result has exactly one more axis and its trailing dimensions equal the operand dimensions.
     RankExtension {
-        /// Operand literal dims.
+        /// Literal input dimensions before adding the leading result axis.
         operand_shape: Vec<u64>,
-        /// Result literal dims.
+        /// Full literal result dimensions, including the added leading axis.
         result_shape: Vec<u64>,
     },
-    /// Scalar or one-element operand, broadcast to every result lane.
+    /// Operand dimensions are empty or exactly `[1]`; reuse its single value at every result lane.
+    /// Exact shape equality takes precedence, so equal empty or `[1]` shapes use `Identity`.
     BroadcastScalar,
 }
 
-/// Declared numerical policy for the composed expression.
+/// Numerical transformation permissions attached to a composed expression.
 ///
-/// Phase one preserves source order and forbids reassociation, FMA, and
-/// implicit widening in the target-neutral plan.
+/// The builder preserves the original operator tree and operand order. It introduces no widening,
+/// fused multiply-add, or fast-math node; this is a constraint on consumers, not a target execution
+/// or floating-point equivalence proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumericalPolicy {
-    /// Whether the plan may rewrite operation association.
+    /// Permission to change the association of operations, independent of target spelling.
     pub reassociation: ReassociationPolicy,
 }
 
 impl NumericalPolicy {
-    /// Source-order policy: no reassociation or synthesized FMA/fast-math.
+    /// Preserve the source operator tree; do not synthesize reassociation or fused multiply-add.
     pub const SOURCE_ORDER: Self = Self {
         reassociation: ReassociationPolicy::Forbidden,
     };
 }
 
-/// Reassociation permission for a composed expression.
+/// Permission for consumers to regroup operations in an expression tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReassociationPolicy {
-    /// Source order is preserved; the plan does not reassociate.
+    /// Keep operator nesting and operand order as supplied by MIR.
     Forbidden,
 }
 
-/// Source-span fact for one composed operation.
+/// Origin of a composed operation in the source MIR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceSpanFact {
-    /// Span of the originating MIR statement.
+    /// Byte span copied from the originating statement, not a generated-code location.
     pub span: Span,
-    /// Elementwise op at that span, when the statement is a collection op.
+    /// Named operation, if known. The current builder always sets `Some`, including for unaries;
+    /// `None` can represent an unnamed origin in a manually constructed fact.
     pub op: Option<ElementwiseOp>,
 }
 
-/// Closed set of elementwise operations the plan may compose.
+/// Closed expression vocabulary for operations admitted by the shared device classifiers.
 ///
 /// Collection-op membership is decided by `is_elementwise_collection_op`;
 /// `Relu`/`Gelu` name both their collection and tensor-unary spellings, and
@@ -118,108 +144,117 @@ pub struct SourceSpanFact {
 /// only names an already-classified op; it never re-derives admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementwiseOp {
-    /// [`MirCollectionOp::TensorAdd`].
+    /// Per-element addition from [`MirCollectionOp::TensorAdd`].
     Add,
-    /// [`MirCollectionOp::TensorSub`].
+    /// Ordered per-element subtraction from [`MirCollectionOp::TensorSub`].
     Sub,
-    /// [`MirCollectionOp::TensorMul`].
+    /// Per-element multiplication from [`MirCollectionOp::TensorMul`].
     Mul,
-    /// [`MirCollectionOp::TensorDiv`].
+    /// Ordered per-element division from [`MirCollectionOp::TensorDiv`].
     Div,
-    /// [`MirCollectionOp::TensorNeg`].
+    /// Per-element negation from [`MirCollectionOp::TensorNeg`].
     Neg,
-    /// [`MirCollectionOp::TensorFill`].
+    /// [`MirCollectionOp::TensorFill`], represented as unary on its scalar fill argument only.
     Fill,
-    /// [`MirCollectionOp::TensorRelu`] or the admitted `MirUnOp::Relu`.
+    /// Rectified linear activation from [`MirCollectionOp::TensorRelu`] or [`MirUnOp::Relu`].
     Relu,
-    /// [`MirCollectionOp::TensorGelu`] or the admitted `MirUnOp::Gelu`.
+    /// Gaussian error linear activation from [`MirCollectionOp::TensorGelu`] or [`MirUnOp::Gelu`].
     Gelu,
-    /// The admitted `MirUnOp::Tanh` assignment.
+    /// Hyperbolic tangent from an admitted [`MirUnOp::Tanh`] assignment.
     Tanh,
-    /// The admitted `MirUnOp::Exp` assignment.
+    /// Exponential from [`MirUnOp::Exp`] or `TensorMath(MirMathFunction::Exp)`.
     Exp,
-    /// The admitted `MirUnOp::Sqrt` assignment.
+    /// Square root from [`MirUnOp::Sqrt`] or `TensorMath(MirMathFunction::Sqrt)`.
     Sqrt,
-    /// The admitted `MirUnOp::F16Round` assignment.
+    /// Explicit half-precision rounding from an admitted [`MirUnOp::F16Round`] assignment.
     F16Round,
 }
 
-/// Target-neutral per-element expression. Nodes carry provenance and the
-/// source-order numerical policy; they do not encode target syntax.
+/// Owned, target-neutral computation for one result lane.
+///
+/// Input references index the containing plan, and operation nodes carry provenance and numerical
+/// policy. Pure slot copies add neither nodes nor operations; constants stay as MIR payloads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElementwiseExpr {
-    /// Load or broadcast a plan input.
+    /// Read an external input using its checked mapping to the final result shape.
     Input {
-        /// Index into [`ElementwisePlan::inputs`].
+        /// Zero-based index into [`ElementwisePlan::inputs`], not a MIR local ID.
         slot: usize,
-        /// Index mapping for this use.
+        /// Mapping for this use, copied from the interned input's mapping by the builder.
         index: IndexMapping,
     },
-    /// Embedded scalar constant.
+    /// Embedded MIR constant, cloned without conversion or payload validation here.
     Scalar(MirConstant),
-    /// Unary elementwise op.
+    /// One-operand operation, including fill after discarding its shape-only receiver.
     Unary {
-        /// Classified elementwise op.
+        /// Operation name; the builder uses only unary members of [`ElementwiseOp`].
         op: ElementwiseOp,
-        /// Operand expression.
+        /// Per-lane operand, recursively expanded through producers and pure forwards.
         operand: Box<ElementwiseExpr>,
-        /// Originating statement span.
+        /// Statement that introduced this operation.
         provenance: SourceSpanFact,
-        /// Numerical policy at this node (source order).
+        /// Transformation permissions, set to [`NumericalPolicy::SOURCE_ORDER`] by the builder.
         numerical_policy: NumericalPolicy,
     },
-    /// Binary elementwise op. Operand order is the MIR operand order.
+    /// Two-operand operation with MIR argument order preserved.
     Binary {
-        /// Classified elementwise op.
+        /// Operation name; the builder uses addition, subtraction, multiplication, or division.
         op: ElementwiseOp,
-        /// Left operand (MIR `args[0]`).
+        /// First MIR argument, expanded before the right operand when interning inputs.
         lhs: Box<ElementwiseExpr>,
-        /// Right operand (MIR `args[1]`).
+        /// Second MIR argument; subtraction and division are not commuted.
         rhs: Box<ElementwiseExpr>,
-        /// Originating statement span.
+        /// Statement that introduced this operation.
         provenance: SourceSpanFact,
-        /// Numerical policy at this node (source order).
+        /// Transformation permissions, set to [`NumericalPolicy::SOURCE_ORDER`] by the builder.
         numerical_policy: NumericalPolicy,
     },
 }
 
-/// Typed elementwise plan for one legal single-consumer device subchain.
+/// Expression and companion facts for one selected local result of a device slice.
+///
+/// [`plan_elementwise`] constructs these facts from coherent MIR and validation tables. Public
+/// fields also permit manual construction, which does not establish those checks. Input indices,
+/// source slot IDs, and type/layout handles must retain their original companion data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementwisePlan {
-    /// External reads, in first-use order.
+    /// Distinct external local reads, in left-to-right recursive expression traversal order.
+    /// Empty when the expression depends only on embedded constants.
     pub inputs: Vec<ElementwiseInput>,
-    /// Composed destination.
+    /// Selected local destination, retained even when a pure forward leads to a temp producer.
     pub output: ElementwiseOutput,
-    /// Concrete result shape from type-table / layout facts.
+    /// Final result shape and optional layout from the destination's declared type.
     pub shape: ConcreteTensorShape,
-    /// Per-element expression in source operation order.
+    /// Per-result-lane computation preserving source operator nesting and operand order.
     pub expression: ElementwiseExpr,
-    /// Statement spans in source order.
+    /// Reachable producer origins sorted by statement position, not by expression traversal order.
+    /// Pure forwards are omitted, and each used producer contributes one entry.
     pub provenance: Vec<SourceSpanFact>,
-    /// Chain-wide numerical policy (no reassociation).
+    /// Chain-wide transformation permissions; the builder forbids reassociation.
     pub numerical_policy: NumericalPolicy,
-    /// Every local the composed chain writes (the plan's intermediate
-    /// producers plus the output), in ascending local-id order — the
-    /// consumer's statement-coverage fact (PGC-R6 / OF-3). Pure-forward
-    /// alias destinations belong here too (1A-bis F7).
+    /// Sorted, deduplicated local destinations in the accepted producer and pure-forward maps.
+    /// This includes aliases and is not restricted to producers reached by `expression`; callers
+    /// must establish that their slice has no independent work before using this as coverage.
     pub composed_locals: Vec<MirLocalId>,
-    /// Every temp the composed chain writes (the plan's temp producers plus
-    /// temp alias destinations), in ascending temp-id order — the temp half
-    /// of the coverage fact, so Unit 3 never reconstructs it from Metal MIR
-    /// (1A-bis F7).
+    /// Sorted, deduplicated temporary destinations in those maps, including alias destinations.
+    /// Empty when no accepted statement writes a temporary; these IDs are not external inputs.
     pub composed_temps: Vec<MirTempId>,
 }
 
 impl ElementwisePlan {
-    /// Whether `local` is written by this plan (an intermediate producer
-    /// or the composed output) — the emit-side coverage check.
+    /// Test coverage by destination ID, without inspecting projections or expression reachability.
+    ///
+    /// The selected output always counts, even in a manually constructed plan that omits it from
+    /// `composed_locals`. `local` must use the source function's local-ID namespace.
     #[must_use]
     pub fn covers_local(&self, local: MirLocalId) -> bool {
         local == self.output.local || self.composed_locals.contains(&local)
     }
 
-    /// Whether an unprojected place base slot is written by this plan —
-    /// the place/base coverage accessor over locals and temps (1A-bis F7).
+    /// Test local or temporary coverage in the source function's slot namespace.
+    ///
+    /// This accepts only a base slot. The caller must check projections separately; base coverage
+    /// does not prove that a projected write can be replaced by this expression.
     #[must_use]
     pub fn covers_slot(&self, base: &MirPlaceBase) -> bool {
         match base {
@@ -229,65 +264,69 @@ impl ElementwisePlan {
     }
 }
 
-/// Typed reason a function is not a phase-one elementwise plan.
-// `PartialEq` only: `MultiConsumer` names its slot with `MirPlaceBase`,
-// which carries no `Eq` (matches! is the consumer-side pattern anyway).
+/// Structured refusal to compose the selected result as an elementwise expression.
+///
+/// Spans identify the triggering statement or the whole function when no statement is available.
+/// These are returned planning barriers, not emitted diagnostics or general MIR validation errors.
+// `PartialEq` only: the slot carried by `MultiConsumer`/`Redefinition` lacks `Eq`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElementwiseBarrierError {
-    /// Recipe-bearing collection op (`is_recipe_op`); never elementwise.
+    /// A live collection destination is produced by an operation requiring a separate recipe.
     Recipe {
-        /// The recipe collection op.
+        /// Operation classified by [`is_recipe_op`].
         op: MirCollectionOp,
-        /// Statement span.
+        /// Producer statement's byte span.
         span: Span,
     },
-    /// Collection op outside the closed elementwise set and not a recipe.
+    /// A live collection operation is not admitted or has no expression-vocabulary name.
     UnsupportedOp {
-        /// The unplannable collection op.
+        /// Refused collection operation, including admitted operations not represented here.
         op: MirCollectionOp,
-        /// Statement span.
+        /// Producer statement's byte span.
         span: Span,
     },
-    /// An intermediate is read by more than one live consumer.
+    /// A produced or forwarded slot has more than one counted read occurrence.
+    /// Two uses in one statement count twice; this is stricter than counting distinct consumers.
     MultiConsumer {
-        /// The shared intermediate slot (local or temp).
+        /// Shared function-local or temporary slot; external inputs are exempt from this check.
         slot: MirPlaceBase,
-        /// Span of a consumer or the producer.
+        /// Producer or forward statement's span, not necessarily a consumer's location.
         span: Span,
     },
-    /// A slot is written by more than one statement in the block — an SSA
-    /// ambiguity: resolution would be order-dependent (reads between the
-    /// writes see different versions), so it fails closed instead of
-    /// resolving by map precedence.
+    /// A producer or pure forward redefines a slot already recorded in either map.
+    /// Version-sensitive reads cannot be represented by the slot-keyed expression graph.
     Redefinition {
-        /// The redefined slot.
+        /// Local or temporary with conflicting recorded definitions.
         slot: MirPlaceBase,
-        /// Span of the second definition.
+        /// Second recorded definition's span.
         span: Span,
     },
-    /// Destination place carries a projection (alias/index/field).
+    /// A statement destination or a recursively expanded operand carries unsupported projections.
     ProjectedDestination {
-        /// Statement span.
+        /// Destination statement's span, or the consuming statement's span for a projected operand.
         span: Span,
     },
-    /// Multi-block or non-straight-line body.
+    /// The function has zero or multiple blocks; terminator legality is not checked here.
     ControlFlow {
-        /// Function span.
+        /// Whole function's byte span.
         span: Span,
     },
-    /// Shape, layout, or broadcast mapping is not a typed fact.
+    /// A required type, literal shape, operand, or index mapping cannot be resolved.
+    /// Also covers cycles, dangling temporaries, and unsupported value-ID operands. Missing layouts
+    /// alone do not cause this barrier.
     UnresolvedShape {
-        /// Statement or operand span.
+        /// Relevant statement's span, or the function span for output/root failures.
         span: Span,
     },
-    /// Call or effect outside the closed elementwise set.
+    /// A read destination has an unsupported producer, or a forward is not type preserving.
+    /// This is not a complete effect check: destination-less statements can be ignored.
     Effect {
-        /// Statement span.
+        /// Refused statement's byte span.
         span: Span,
     },
-    /// No elementwise collection statement feeds the result.
+    /// No local output can be selected, or its forward chain does not end at a recorded producer.
     NoCandidate {
-        /// Function span.
+        /// Whole function's byte span.
         span: Span,
     },
 }
@@ -334,7 +373,7 @@ impl fmt::Display for ElementwiseBarrierError {
 
 impl std::error::Error for ElementwiseBarrierError {}
 
-/// Build a typed elementwise plan from a device function's existing facts.
+/// Compose the selected local result of a typed device slice into a per-element expression.
 ///
 /// Classification uses [`is_recipe_op`] / `is_elementwise_collection_op`
 /// (the `kernel_plan/` recipe-authority boundary). Shapes come from the
@@ -344,8 +383,15 @@ impl std::error::Error for ElementwiseBarrierError {}
 ///
 /// # Errors
 ///
-/// Returns a typed [`ElementwiseBarrierError`] when the body is not a phase-one
-/// single-consumer elementwise chain.
+/// Returns [`ElementwiseBarrierError`] for unsupported or recipe operations with live destinations,
+/// repeated recorded definitions, multiple reads of a produced slot, projections, missing facts,
+/// cycles, unsupported index mappings, or absence of a producer-backed local output. This is a
+/// composition result, not proof that arbitrary unvalidated MIR is safe to execute or emit.
+///
+/// # Panics
+///
+/// Out-of-range semantic type or index IDs can panic through the type table's unchecked lookups.
+/// Callers must retain the coherent tables for every referenced ID.
 #[must_use = "the plan or barrier must be acted on"]
 pub fn plan_elementwise(
     function: &MirFunction,
@@ -357,11 +403,15 @@ pub fn plan_elementwise(
         });
     }
     let block = &function.blocks[0];
+    // Count against the entire slice before discarding writes. A later read or a pure forward
+    // must keep its source visible, and duplicate uses must not become duplicated computations.
     let consumer_counts = slot_consumer_counts(function);
     let mut producers: FxHashMap<PlanValue, Producer> = FxHashMap::default();
     let mut forwards: FxHashMap<PlanValue, PureForward> = FxHashMap::default();
     for (index, statement) in block.statements.iter().enumerate() {
         let dest_place = crate::read_analysis::statement_destination_place(statement);
+        // Projection validity is independent of liveness: base-slot coverage cannot justify
+        // replacing a field/index write, even when this scan finds no read of the base.
         if dest_place.is_some_and(|place| !place.projections.is_empty()) {
             return Err(ElementwiseBarrierError::ProjectedDestination {
                 span: statement.span,
@@ -377,6 +427,9 @@ pub fn plan_elementwise(
                 {
                     continue;
                 }
+                // Unread non-parameter results do not contribute a value to the expression.
+                // Classify only after that filter so unused collection work is not a recipe
+                // barrier for the surviving chain.
                 let classified = classify_collection_op(op, statement.span)?;
                 let Some(slot) = dest_slot else {
                     return Err(ElementwiseBarrierError::UnresolvedShape {
@@ -409,9 +462,8 @@ pub fn plan_elementwise(
                 if !destination_slot_is_live(function, slot, &consumer_counts) {
                     continue;
                 }
-                // The admission authority already spoke; this names the op
-                // (1A-bis F3). A divergence between admission and naming
-                // stays fail-closed.
+                // Admission and expression naming are separate checks. A classifier expansion
+                // must not silently turn an unnamed operation into some existing unary.
                 let Some(classified) = named_tensor_unary(un_op) else {
                     return Err(ElementwiseBarrierError::Effect {
                         span: statement.span,
@@ -453,9 +505,8 @@ pub fn plan_elementwise(
                         span: statement.span,
                     });
                 };
-                // A pure forward is an alias only when its value, source
-                // slot, and destination slot types are all present and
-                // semantically equal (1A-bis F4); anything else fails closed.
+                // Erasing a copy is valid only when its value and both slots agree semantically.
+                // Merely sharing a physical layout would also erase an observable conversion.
                 if !forward_types_equal(
                     function,
                     validation,
@@ -498,10 +549,9 @@ pub fn plan_elementwise(
         .ok_or(ElementwiseBarrierError::NoCandidate {
             span: function.span,
         })?;
-    // The expression root stays ABI-local (1A-bis F5): plan from the
-    // returned local, following pure forwards to their producer. A
-    // dangling temp is never invented as an input here — an unresolved
-    // root is a typed barrier.
+    // Keep the interface local-based while permitting temp producers behind return copies.
+    // A root with no producer is not an identity expression plan, and a forward cycle must
+    // stop before expression construction begins.
     let mut root = PlanValue::Local(output_local);
     let mut walked = FxHashSet::default();
     while let Some(forward) = forwards.get(&root) {
@@ -537,6 +587,9 @@ pub fn plan_elementwise(
         visiting: FxHashSet::default(),
     };
     let expression = builder.expr_for_slot(root, function.span)?;
+    // Recursive expansion visits dependencies, not necessarily statement order. Sort source
+    // positions so provenance remains stable even when independent operands were defined in
+    // the opposite order from their uses in the final expression.
     let mut used: Vec<usize> = builder.used.into_iter().collect();
     used.sort_unstable();
     let provenance = used
@@ -552,6 +605,8 @@ pub fn plan_elementwise(
                 })
         })
         .collect();
+    // Coverage includes copy destinations, which leave no expression node or provenance entry.
+    // These maps contain all accepted statements, not only the producers in `used`.
     let mut composed_locals: Vec<MirLocalId> = builder
         .producers
         .keys()
@@ -590,10 +645,16 @@ pub fn plan_elementwise(
     })
 }
 
-/// Human-readable plan-or-barrier summary for one device function
-/// (design §12: fusion facts must be discoverable without parsing target
-/// text). `"elementwise plan: …"` for a legal chain, `"elementwise
-/// barrier: <typed reason>"` otherwise.
+/// Rebuild a plan and return its human-readable summary, or format its first barrier.
+///
+/// Uses the same inputs, preconditions, and type-equality cache effects as [`plan_elementwise`].
+/// Success reports reachable producer count (excluding pure forwards), distinct external input
+/// count, and output local ID. A refusal becomes an `"elementwise barrier: ..."` string, not an
+/// emitted diagnostic. Use the structured planner result rather than parsing this display text.
+///
+/// # Panics
+///
+/// Invalid arena IDs can panic as described for [`plan_elementwise`].
 #[must_use]
 pub fn elementwise_plan_summary(
     function: &MirFunction,
@@ -610,9 +671,9 @@ pub fn elementwise_plan_summary(
     }
 }
 
-/// Shared `kernel_plan/` classification: recipe, closed elementwise set, or
-/// unplannable. Never uses `CollectionKernelPlan::from_contract` returning
-/// `None` as an elementwise signal.
+/// Keep recipe admission separate from expression naming, returning the supplied statement span
+/// on refusal. An absent recipe is not sufficient evidence that an operation is elementwise;
+/// even an admitted operation needs a supported expression name.
 fn classify_collection_op(
     op: MirCollectionOp,
     span: Span,
@@ -626,7 +687,8 @@ fn classify_collection_op(
     Err(ElementwiseBarrierError::UnsupportedOp { op, span })
 }
 
-/// Name an already-classified elementwise collection op.
+/// Name the representable subset of already-classified collection operations.
+/// `None` is a vocabulary barrier, including for reindexing operations such as `TensorExpand`.
 fn named_elementwise_op(op: MirCollectionOp) -> Option<ElementwiseOp> {
     match op {
         MirCollectionOp::TensorAdd => Some(ElementwiseOp::Add),
@@ -637,22 +699,22 @@ fn named_elementwise_op(op: MirCollectionOp) -> Option<ElementwiseOp> {
         MirCollectionOp::TensorFill => Some(ElementwiseOp::Fill),
         MirCollectionOp::TensorRelu => Some(ElementwiseOp::Relu),
         MirCollectionOp::TensorGelu => Some(ElementwiseOp::Gelu),
-        // The math functions the elementwise emitters lower per element: the
-        // plan names they share with the admitted tensor unaries (the
-        // `ElementwiseOp` variants already exist for the `MirUnOp` seam).
+        // Share expression names across collection-call and unary-assignment spellings so
+        // consumers do not need a second implementation for the same per-lane math operation.
         MirCollectionOp::TensorMath(MirMathFunction::Sqrt) => Some(ElementwiseOp::Sqrt),
         MirCollectionOp::TensorMath(MirMathFunction::Exp) => Some(ElementwiseOp::Exp),
         _ => None,
     }
 }
 
-/// One planner value space over local and temp slots (1A-bis F1): every
-/// producer, alias, consumer-count, recursion, cycle, and coverage fact is
-/// keyed by this. `ElementwiseInput`/`ElementwiseOutput` stay local-based
-/// ABI facts.
+/// Function-scoped identity for a local or temporary in every planner side map.
+/// Keeping the namespaces distinct lets lowering-created temps participate in chains without
+/// treating them as externally bindable inputs or confusing equal numeric local/temp IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum PlanValue {
+    /// Named binding or parameter in the function's local namespace.
     Local(MirLocalId),
+    /// Lowering-created storage in the separate temporary namespace.
     Temp(MirTempId),
 }
 
@@ -674,22 +736,31 @@ impl From<PlanValue> for MirPlaceBase {
     }
 }
 
-/// A proven pure slot-to-slot forward (`dest ← source`): an alias that
-/// contributes no expression node and no provenance operation (1A-bis F4).
+/// A copy whose value and source/destination types have passed semantic equality checks.
+/// Its destination is the map key; following `source` erases the copy without adding an operation
+/// or provenance entry, while the destination still participates in coverage.
 struct PureForward {
+    /// Slot read by the erased copy, which may itself be another forward.
     source: PlanValue,
 }
 
-/// The planner role of one statement (1A-bis F3/F4): a collection runtime
-/// call, an admitted tensor unary assignment, a pure slot-to-slot copy
-/// candidate, or anything else.
+/// Syntactic candidate role before liveness, type equality, and graph checks.
+/// `PureForward` is only a candidate at this point, not yet a proven alias; `TensorUnary` names an
+/// admitted opcode but does not itself check the operand's tensor type.
 enum StatementRole {
+    /// Runtime collection call awaiting recipe/elementwise classification.
     Collection(MirCollectionOp),
+    /// Unary assignment with an opcode admitted by the shared device classifier.
     TensorUnary(MirUnOp),
+    /// Unprojected source slot whose value and destination types still need checking.
     PureForward(MirPlaceBase),
+    /// Any form not represented by the expression builder.
     Other,
 }
 
+/// Prefer collection classification, then admitted unary assignments, then unprojected slot copies.
+/// Value-ID operands and projected source places are not copy candidates; unsupported forms remain
+/// `Other` for the caller's read-destination check rather than being coerced into a supported op.
 fn statement_role(statement: &MirStatement) -> StatementRole {
     if let Some(op) = statement_collection_op(statement) {
         return StatementRole::Collection(op);
@@ -713,7 +784,7 @@ fn statement_role(statement: &MirStatement) -> StatementRole {
     }
 }
 
-/// Name an admitted tensor unary in the target-neutral op set.
+/// Name an already-admitted unary; `None` keeps classifier/vocabulary drift fail closed.
 fn named_tensor_unary(op: MirUnOp) -> Option<ElementwiseOp> {
     match op {
         MirUnOp::Tanh => Some(ElementwiseOp::Tanh),
@@ -726,8 +797,10 @@ fn named_tensor_unary(op: MirUnOp) -> Option<ElementwiseOp> {
     }
 }
 
-/// Consumer counts over the planner's slot space (locals AND temps,
-/// including terminator reads and pure forwards — 1A-bis F6).
+/// Count read occurrences over locals and temps using the shared MIR operand walkers.
+/// Terminators and pure forwards participate, and repeated operands count repeatedly. This is not
+/// reachability-sensitive liveness: reads in unused statements still restrict composition. The
+/// shared walker excludes the shape-only receiver of `TensorFill`.
 fn slot_consumer_counts(function: &MirFunction) -> FxHashMap<PlanValue, usize> {
     let mut counts = FxHashMap::default();
     for block in &function.blocks {
@@ -743,9 +816,8 @@ fn slot_consumer_counts(function: &MirFunction) -> FxHashMap<PlanValue, usize> {
     counts
 }
 
-/// Whether a destination slot is live: a local destination that is a
-/// function param is a side-effect write (the `place_is_read` rule);
-/// otherwise the slot needs at least one read.
+/// Retain any read destination and every parameter-local write, even without a subsequent read.
+/// Parameter writes may be observable output-buffer stores; temps have no such interface role.
 fn destination_slot_is_live(
     function: &MirFunction,
     slot: PlanValue,
@@ -760,10 +832,10 @@ fn destination_slot_is_live(
     }
 }
 
-/// The single-consumer law over slots (1A-bis F6): a produced slot read by
-/// a forward AND another statement cannot fuse. Re-reading an external
-/// input is legal; the law only binds slots the plan writes, which is why
-/// this check runs per producer/alias destination.
+/// Refuse more than one counted read of a produced or forwarded destination.
+/// Expanding a shared producer as a tree could duplicate work or rounding points. Re-reading an
+/// external input is allowed because only recorded write destinations pass through this check;
+/// a forward plus another use of its source still counts as two reads of that source.
 fn enforce_single_consumer(
     slot: PlanValue,
     consumer_counts: &FxHashMap<PlanValue, usize>,
@@ -778,12 +850,10 @@ fn enforce_single_consumer(
     Ok(())
 }
 
-/// The single-definition (SSA) invariant over the planner's slot space: a
-/// slot written twice makes expression resolution order-dependent (reads
-/// between the writes see different versions), so a second definition
-/// fails closed instead of resolving by map precedence (review P1).
-/// Dead definitions never reach this check — a skipped write has no reads
-/// anywhere, so it cannot interleave with the live one.
+/// Enforce one recorded definition across both producer and forward maps.
+/// This planner is slot-keyed, not a versioned analysis of mutable MIR storage: choosing the first
+/// map hit after a rewrite could silently use an obsolete value. Liveness filtering precedes this
+/// check; if a non-parameter slot has any read, all candidate writes to that slot pass that filter.
 fn enforce_single_definition(
     slot: PlanValue,
     producers: &FxHashMap<PlanValue, Producer>,
@@ -799,8 +869,9 @@ fn enforce_single_definition(
     Ok(())
 }
 
-/// The MIR type of a planner slot (params first for locals; the temps
-/// table for temps).
+/// Find a declared slot type without treating the ID as a vector offset.
+/// Locals prefer the parameter table, then local declarations; temps use their own table. `None`
+/// means no declaration was found, which prevents a copy from being accepted as a typed forward.
 fn slot_ty(function: &MirFunction, value: PlanValue) -> Option<MirType> {
     match value {
         PlanValue::Local(local) => crate::local_ty::local_ty(function, local),
@@ -812,10 +883,9 @@ fn slot_ty(function: &MirFunction, value: PlanValue) -> Option<MirType> {
     }
 }
 
-/// Whether a pure forward's value, source slot, and destination slot types
-/// are all present and semantically equal under `TypeTable::equals` (the
-/// alias proof; aliases peel, so a `fused_result` temp forwards into a
-/// `fused` local — 1A-bis F4).
+/// Prove that erasing a copy preserves its value's semantic type at both ends.
+/// Missing slot declarations return `false`. `TypeTable::equals` can peel aliases and memoize
+/// comparisons; physical layout equality alone is intentionally insufficient for this proof.
 fn forward_types_equal(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -837,6 +907,9 @@ fn forward_types_equal(
         && validation.types.equals(value_id, dest_id)
 }
 
+/// Read the result dimensions and element type, retaining layout lookup only as optional metadata.
+/// A layout error becomes `None`; no target capability or storage-size validation is done here.
+/// Direct non-tensor rows retain their original type as `element_ty`, without alias normalization.
 fn concrete_shape(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -859,6 +932,9 @@ fn concrete_shape(
     })
 }
 
+/// Extract direct tensor rows' literal axes, mapping symbolic/unknown shape failures to a barrier.
+/// Non-tensor rows, including aliases, yield an empty list. Unlike the index evaluator in `figura`,
+/// the tensor helper does not fold affine/divide terms or validate positive extents and products.
 fn literal_dims(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -871,6 +947,10 @@ fn literal_dims(
     }
 }
 
+/// Choose the narrow supported mapping from an external input to the final result dimensions.
+/// Exact identity wins over scalar broadcast. Rank extension admits only one additional leading
+/// result axis with an identical tail; `None` refuses all other reindexing, regardless of equal
+/// element counts or otherwise valid general broadcasting rules.
 fn index_mapping(operand_shape: &[u64], result_shape: &[u64]) -> Option<IndexMapping> {
     if operand_shape == result_shape {
         return Some(IndexMapping::Identity);
@@ -890,30 +970,48 @@ fn index_mapping(operand_shape: &[u64], result_shape: &[u64]) -> Option<IndexMap
     None
 }
 
+/// One accepted operation, keyed by its destination slot in the producer map.
 struct Producer {
+    /// Source statement position, used to order provenance independently of graph traversal.
     index: usize,
+    /// Classified and named expression operation.
     op: ElementwiseOp,
+    /// Original MIR operands, including fill's shape receiver until expression construction.
     args: Vec<MirOperand>,
+    /// Origin retained after the source statement has been abstracted away.
     span: Span,
 }
 
+/// Recursive expression construction after the complete slice has been scanned.
+/// Producer and forward maps are disjoint after definition checks. `visiting` tracks only the
+/// active recursion path to detect cycles; `used` separately records producer statement positions
+/// for provenance. Input interning deduplicates external reads without memoizing producer trees.
 struct PlanBuilder<'a, 'b> {
+    /// Source of function-scoped slot declarations.
     function: &'a MirFunction,
+    /// Coherent semantic and layout facts borrowed for the duration of construction.
     validation: &'a MirValidationContext<'b>,
+    /// Accepted writes that create expression operations, whether root-reachable or not.
     producers: FxHashMap<PlanValue, Producer>,
+    /// Accepted type-preserving copies, expanded without creating expression nodes.
     forwards: FxHashMap<PlanValue, PureForward>,
+    /// Final output dimensions against which every external input is mapped.
     result_shape: Vec<u64>,
+    /// External local reads in first traversal-use order.
     inputs: Vec<ElementwiseInput>,
+    /// Reverse lookup into `inputs`; repeated local reads must reuse the same input slot.
     input_slots: FxHashMap<MirLocalId, usize>,
+    /// Reached producer statement positions; forward-only destinations are not operations.
     used: FxHashSet<usize>,
+    /// Active local/temp expansion path, cleared as successful recursive calls unwind.
     visiting: FxHashSet<PlanValue>,
 }
 
 impl PlanBuilder<'_, '_> {
-    /// The expression for one planner slot: its producer's op, a pure
-    /// forward's source (the alias contributes no node), an external read
-    /// for an unresolved LOCAL, or a typed barrier for a dangling temp
-    /// (1A-bis F5: temps are never invented as external inputs).
+    /// Expand a slot through its producer or pure-forward chain, rejecting recursion cycles.
+    /// An unproduced local becomes an external input with a checked type/shape mapping; an
+    /// unproduced temp is a barrier because temporaries have no external binding in the plan.
+    /// On error the builder is discarded, so the active recursion set need not be restored.
     fn expr_for_slot(
         &mut self,
         value: PlanValue,
@@ -939,6 +1037,9 @@ impl PlanBuilder<'_, '_> {
         Ok(expr)
     }
 
+    /// Expand the producer in MIR argument order, preserving its operation, span, and policy.
+    /// Missing required operands are shape barriers; extra arguments are not validated here, so
+    /// signature/arity correctness must already hold in the supplied MIR.
     fn expr_for_producer(
         &mut self,
         value: PlanValue,
@@ -950,6 +1051,8 @@ impl PlanBuilder<'_, '_> {
         };
         let index = producer.index;
         let op = producer.op;
+        // Own the small operand list before recursively mutating input/provenance state; keeping
+        // a borrowed producer here would tie that recursion to an immutable map borrow.
         let args = producer.args.clone();
         let producer_span = producer.span;
         self.used.insert(index);
@@ -988,6 +1091,9 @@ impl PlanBuilder<'_, '_> {
             | ElementwiseOp::Relu
             | ElementwiseOp::Gelu
             | ElementwiseOp::Fill => {
+                // Fill's receiver supplies only a shape. The output's declared type already
+                // carries that fact, so evaluating the receiver as a live input would retain
+                // unnecessary seed storage and miscount dependencies.
                 let operand = if op == ElementwiseOp::Fill {
                     args.get(1)
                 } else {
@@ -1007,6 +1113,9 @@ impl PlanBuilder<'_, '_> {
         }
     }
 
+    /// Lower supported leaves into the recursive slot graph without interpreting constants.
+    /// Projected sources reuse `ProjectedDestination` as the projection barrier. Value-ID reads
+    /// cannot be resolved by the slot maps and are refused rather than searched for ad hoc.
     fn expr_for_operand(
         &mut self,
         operand: &MirOperand,
@@ -1025,6 +1134,9 @@ impl PlanBuilder<'_, '_> {
         }
     }
 
+    /// Deduplicate a declared external local and establish its final-result index mapping.
+    /// An empty type-derived shape is scalar/rank-zero here, not an unresolved tensor shape;
+    /// unresolved direct tensor dimensions and unsupported mappings return a barrier.
     fn intern_input(
         &mut self,
         local: MirLocalId,

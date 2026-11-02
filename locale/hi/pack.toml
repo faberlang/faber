@@ -1650,8 +1650,12 @@ message = "'{fac} {machina}' क्षेत्र अभी tensor आवंट
 help = "tensor को क्षेत्र से पहले आवंटित करें और अंदर उपयोग करें"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' क्षेत्र में '{construct}' डिवाइस पर गणना किया मान पढ़ता है; डिवाइस-पक्ष लूप नियंत्रण अभी बना नहीं है"
-help = "शर्तें, सीमाएँ और स्केलर तर्क क्षेत्र से पहले ज्ञात मानों तक रखें, और डिवाइस परिणाम क्षेत्र के बाद पढ़ें"
+message = "'{fac} {machina}' क्षेत्र में '{construct}' उपकरण पर गणना किया गया मान पढ़ता है; क्षेत्र के भीतर host synchronization अभी निर्मित नहीं है"
+help = "क्षेत्र से पहले ज्ञात मानों का उपयोग करें और उपकरण के परिणाम बाद में पढ़ें"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "'{fac} {machina}' क्षेत्र में उपकरण-निर्भर loop control इस लक्ष्य के लिए निर्मित नहीं है"
+help = "क्षेत्र से पहले ज्ञात loop condition उपयोग करें या उपकरण-side loop control समर्थित लक्ष्य चुनें"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "कर्नेल intermediate extent {extent} पोर्टेबल पूर्णांक श्रेणी से अधिक है"
@@ -2007,10 +2011,6 @@ help = "अभिव्यक्ति का प्रकार अपेक्
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp ऑपरेंड का प्रकार मेल नहीं खाता"
-help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra के लिए intervallum रेंज आवश्यक है"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -4345,6 +4345,58 @@ help = "arguments के बाद `{scriptum}` call को ')' से बंद
 # shows a PKG001 diagnostic from the pack only when its own issue row exists.
 [diagnostics.PKG001]
 message = "पैकेज बिल्ड विफल"
+
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "क्लस्टर कॉन्फ़िगरेशन अमान्य है: {detail}"
+help = "वर्कर की पहचान, डिवाइस वर्ग, विभाजन संख्या और संसाधन बजट जाँचें।"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
+help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
 
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host होस्ट {arch}-{os} को समर्थन नहीं देता"

@@ -750,7 +750,7 @@ fn cli_command_wire(c: &crate::cli::CliCommand) -> CliCommandWire {
     }
 }
 
-fn cli_mode_wire(m: &crate::cli::CliMode) -> CliModeWire {
+fn cli_mode_wire(m: crate::cli::CliMode) -> CliModeWire {
     match m {
         crate::cli::CliMode::NotCli => CliModeWire::NotCli,
         crate::cli::CliMode::SingleCommand => CliModeWire::SingleCommand,
@@ -762,7 +762,7 @@ fn cli_program_wire(p: &crate::cli::CliProgram) -> CliProgramWire {
     CliProgramWire {
         name: p.name.clone(),
         entry_args: p.entry_args.clone(),
-        mode: cli_mode_wire(&p.mode),
+        mode: cli_mode_wire(p.mode),
         version: p.version.clone(),
         description: p.description.clone(),
         global_options: p.global_options.iter().map(cli_option_wire).collect(),

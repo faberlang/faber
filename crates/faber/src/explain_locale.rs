@@ -16,13 +16,17 @@
 //! syntax rewrites ASCII identifier words, and body rewriting stops at the first `fab` fence
 //! marker. Everything from that marker onward remains unchanged. No I/O or diagnostics occur here;
 //! the caller must apply one projection to the same identity corpus used to build it before
-//! indexing.
+//! indexing. A projection owns its computed strings rather than borrowing the pack; later changes
+//! to a pack do not update an existing projection or a registry built from it.
 
 use crate::explain::{Entry, Kind};
 use radix::module::locale::LocalePack;
 use std::collections::BTreeMap;
 
 /// Identity-to-spelling projection for one reader pack.
+///
+/// The term map qualifies competing display keys, while the word map uses bare pack spellings.
+/// Prose must remain readable language rather than acquiring category-qualified lookup keys.
 pub(crate) struct Projection {
     /// Final display term for each projected entry identity.
     terms: BTreeMap<String, String>,
@@ -32,8 +36,10 @@ pub(crate) struct Projection {
 
 impl Projection {
     /// Compute display-term and text-word maps without mutating entries or validating a registry.
-    /// Missing pack rows preserve entry identities. The corpus must still use identity terms;
-    /// projecting already projected entries can select different rows or rewrite names again.
+    /// Missing pack rows use the identity as the candidate display spelling; collision handling
+    /// may still qualify it. The corpus must use identity terms: projecting already projected
+    /// entries can select different rows or rewrite names again. Absence from the pack is not a
+    /// projection error and does not establish reader support for the identity.
     pub(crate) fn new(entries: &[Entry], pack: &LocalePack) -> Self {
         Self {
             terms: project_terms(entries, pack),
@@ -53,6 +59,8 @@ impl Projection {
     /// prose. Removes aliases equal to the new term but otherwise leaves alias/legacy keys,
     /// category, grammar, and structured examples unchanged. Does not validate the result or
     /// guarantee idempotence; `reference` constructs a fresh registry after one application.
+    /// Historical handling is selected by `Kind::Legacy`, not by the `canonical` boolean; these
+    /// represent taxonomy and redirect policy separately.
     pub(crate) fn apply(&self, entries: &mut [Entry]) {
         for entry in entries {
             if entry.kind != Kind::Legacy {
@@ -60,6 +68,8 @@ impl Projection {
                     entry.term.clone_from(term);
                 }
             }
+            // Retain the authored query vocabulary except for a key that now duplicates its own
+            // term. Renaming every alias would change what users can ask for, not just display.
             entry.aliases = entry
                 .aliases
                 .iter()
@@ -223,7 +233,9 @@ pub(crate) fn rewrite_prose(text: &str, words: &BTreeMap<String, String>) -> Str
 ///
 /// Lookup is exact and case-sensitive; non-word characters are retained. `min_len == 0` permits
 /// every mapped word. Replacement text is appended once, not rescanned. Leading indefinite articles
-/// can be adjusted to the replacement's first letter; this is not source tokenization.
+/// can be adjusted to the replacement's first letter; this is not source tokenization. Unicode
+/// letters split these ASCII words rather than extending them, so this is only suitable for the
+/// identity-key prose and syntax descriptions, never for rewriting arbitrary identifiers.
 pub(crate) fn rewrite_words(
     text: &str,
     words: &BTreeMap<String, String>,

@@ -1426,6 +1426,49 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
 
 #[cfg(feature = "hir-fhir")]
 #[test]
+fn resolver_snapshot_round_trips_complete_library_identity() {
+    use radix_hir_fhir::{FileInterfaceSnapshot, InterfaceLibraryIdentityWire};
+    let namespace = LexSymbol(2);
+    let identity = InterfaceLibraryIdentityWire {
+        provider: "norma".to_owned(),
+        package: Some("faber-standard-library".to_owned()),
+        module_path: vec!["collections".to_owned(), "map".to_owned()],
+    };
+    let mut snapshot = Resolver::new().to_snapshot();
+    snapshot.file_interfaces.push((
+        namespace,
+        FileInterfaceSnapshot {
+            eligibility_contracts: Vec::new(),
+            device_contracts: Vec::new(),
+            exports: Vec::new(),
+            unavailable: Vec::new(),
+            const_values: Vec::new(),
+            const_members: Vec::new(),
+            canonical_exports: Vec::new(),
+            identity: Some(identity.clone()),
+        },
+    ));
+
+    let restored = Resolver::from_snapshot(snapshot);
+    let got = restored
+        .namespace_file_identity(namespace)
+        .expect("restored module keeps its library identity");
+    assert_eq!(got.provider, identity.provider);
+    assert_eq!(got.package, identity.package);
+    assert_eq!(got.module_path, identity.module_path);
+    assert_eq!(
+        restored
+            .to_snapshot()
+            .file_interfaces
+            .into_iter()
+            .find(|(path, _)| *path == namespace)
+            .and_then(|(_, interface)| interface.identity),
+        Some(identity)
+    );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
 fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
     use radix_hir_fhir::{
         DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,

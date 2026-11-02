@@ -48,7 +48,7 @@ fn eval_cord_cursor(receiver: Value) -> Result<Value, RunnerError> {
 
 #[test]
 fn ascii_cursor_two_bytes_are_littera_not_heap_strings() {
-    let value = eval_cord_cursor(Value::Str("ab".to_owned())).expect("ascii cursor");
+    let value = eval_cord_cursor(Value::Str("ab".into())).expect("ascii cursor");
     let Value::Array(cell) = value else {
         panic!("cursor must materialize as an array, got {value:?}");
     };
@@ -69,7 +69,7 @@ fn ascii_cursor_one_byte_ascii_value_is_singleton() {
 /// non-ASCII trap.
 #[test]
 fn textus_cursor_non_ascii_scalars_are_littera() {
-    let value = eval_cord_cursor(Value::Str("é👍".to_owned())).expect("non-ASCII cursor");
+    let value = eval_cord_cursor(Value::Str("é👍".into())).expect("non-ASCII cursor");
     let Value::Array(cell) = value else {
         panic!("cursor must materialize as an array, got {value:?}");
     };

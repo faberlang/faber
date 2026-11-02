@@ -44,9 +44,6 @@ const ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE: &str = "reducta_requires_shaped_it
 const ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR: &str = "reducta_term_type_non_scalar";
 /// The distributed `filum` carry outside an `@ nucleum` kernel.
 const ISSUE_REDUCTA_FILUM_REQUIRES_NUCLEUM_KERNEL: &str = "reducta_filum_requires_nucleum_kernel";
-/// A `filum` reduction whose flattened source extent is not a multiple of
-/// the 32-lane carry width.
-const ISSUE_REDUCTA_TAIL_NOT_ALIGNED: &str = "reducta_tail_not_aligned";
 /// The body must hold exactly one `redde`, and it must carry a value.
 const ISSUE_REDUCTA_BODY_REQUIRES_SINGLE_REDDE: &str = "reducta_body_requires_single_redde";
 /// `rumpe` inside a term body: the fold has no enclosing loop to break.
@@ -513,9 +510,8 @@ impl TypeChecker<'_> {
 /// its result bucket shape from it, because the group keys — not the source
 /// — determine that shape. Admission: the source must be a shaped tensor or
 /// matrix, the coordinate count must satisfy the shared `apud` arity law, a
-/// `filum` carry needs a kernel, a body and a source extent that is a
-/// multiple of the 32-lane carry width, and group keys must be literal
-/// integers whose count matches the bucket rank. The term (a body's `redde`
+/// `filum` carry needs a kernel, and group keys must be literal integers
+/// whose count matches the bucket rank. The term (a body's `redde`
 /// expression, else the element) must be a numeric scalar, or `bivalens`
 /// for the boolean operators.
 ///
@@ -561,17 +557,17 @@ pub(super) fn check_reduction_expr(
     // not a literal tuple falls back to the coordinate count, which the
     // arity law has already matched against it.
     let rank = match super::expr::tensor_shape_rank(checker.types, shape) {
-        Some(n) => match usize::try_from(n) {
-            Ok(rank) => rank,
-            Err(_) => {
+        Some(n) => {
+            let Ok(rank) = usize::try_from(n) else {
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
                     ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
                     span,
                 );
                 return checker.error_type;
-            }
-        },
+            };
+            rank
+        }
         None => coordinates.len().max(1),
     };
     match apud_arity(
@@ -607,22 +603,6 @@ pub(super) fn check_reduction_expr(
                 "reducta_filum_requires_body",
                 span,
             );
-        }
-        if let Some(dimensions) = &dimensions {
-            // The distributed carry gives every lane the same number of
-            // elements, so the flattened extent must be a multiple of the
-            // 32-lane width; a partial lane is an admission error, never a
-            // tail loop.
-            let extent = dimensions
-                .iter()
-                .try_fold(1u64, |n, d| n.checked_mul(u64::try_from(*d).ok()?));
-            if extent.is_some_and(|k| !k.is_multiple_of(32)) {
-                checker.error_issue(
-                    SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_TAIL_NOT_ALIGNED,
-                    span,
-                );
-            }
         }
     }
     checker.push_scope();

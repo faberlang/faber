@@ -583,6 +583,7 @@ impl TypeChecker<'_> {
     /// Reports a `TypeMismatch` at `span` and returns `false` on overflow or loss of
     /// integer precision; otherwise returns `true`. Overflow takes diagnostic precedence
     /// over inexactness. Does not perform a conversion or change the expression type.
+    #[allow(clippy::cast_precision_loss)] // WHY: this approximation is used only for range checking; exactness is checked separately.
     pub(super) fn check_float_integer_constant(
         &mut self,
         float_ty: TypeId,

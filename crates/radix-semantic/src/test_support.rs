@@ -2,14 +2,17 @@
 //!
 //! Helpers retain each `SemanticResult` beside the interner used to produce it, so tests can
 //! resolve symbols without mixing analysis contexts. The default configuration selects
-//! `Target::HirRust` and enables borrow analysis; target/config variants expose that policy.
-//! Success requires HIR, access facts, and no hard diagnostics, not an empty diagnostic list.
+//! `Target::HirRust` and requests the borrow-analysis path; target/config variants expose that
+//! policy. This flag is not proof of host Rust borrow checking. Success requires HIR, access
+//! facts, and no hard diagnostics, not an empty diagnostic list or target qualification.
 //!
-//! Parse errors become lowering-error diagnostics with their arguments/spans preserved and
-//! stop analysis. Other failures return the semantic pipeline's partial result. Assertions
-//! panic on unmet expectations; parsing helpers also panic if a diagnostic-free parser result
-//! unexpectedly lacks a program. No helper invokes the driver, backend, or target tools,
-//! including helpers whose historical names contain `compile`. End-to-end emission proofs
+//! Parser-reported errors, including converted lexer errors, become lowering-error diagnostics
+//! with their arguments/spans preserved and stop analysis. Source is passed directly to the
+//! reader: product frontmatter and import discovery are deliberately absent. Other failures
+//! return the semantic pipeline's partial result. Assertions panic on unmet expectations;
+//! parsing helpers also panic if a diagnostic-free result unexpectedly lacks a program.
+//! No helper invokes the driver, backend, or target tools, including helpers whose historical
+//! names contain `compile`. End-to-end emission proofs
 //! belong at the module/codegen boundary rather than here.
 //!
 //! `_la` variants load the built-in Latin reader pack from the workspace on each call and
@@ -37,9 +40,10 @@ const TEST_NAME: &str = "test.fab";
 
 /// Owned analysis result and the interner that gives its symbols meaning.
 ///
-/// Dereferencing exposes the result, including mutable access for test setup. Public fields
-/// permit mutation but do not enforce coherence after construction; callers must not resolve
-/// result symbols with an unrelated interner.
+/// Dereferencing exposes the result, including mutable access for test setup; it does not
+/// unwrap a successful analysis or check its status. Public fields permit mutation but do not
+/// enforce coherence after construction; callers must not resolve result symbols with an
+/// unrelated interner. The fixture retains no source buffer, so spans need the caller's text.
 pub struct AnalyzedFixture {
     /// Semantic output, possibly partial after failure; inspect `success` before using HIR.
     pub result: SemanticResult,
@@ -49,6 +53,8 @@ pub struct AnalyzedFixture {
 
 impl AnalyzedFixture {
     /// Whether HIR and access facts exist and no diagnostic is an error. Warnings are allowed.
+    /// This delegates to `SemanticResult::success` and does not validate table coherence,
+    /// require region facts, or perform target qualification.
     pub fn success(&self) -> bool {
         self.result.success()
     }
@@ -77,13 +83,16 @@ impl AnalyzedFixture {
 }
 
 impl std::ops::Deref for AnalyzedFixture {
+    /// Expose the semantic carrier, including partial state, without discarding the interner.
     type Target = SemanticResult;
+    /// Borrow the carrier regardless of success; dereferencing is not a success assertion.
     fn deref(&self) -> &Self::Target {
         &self.result
     }
 }
 
 impl std::ops::DerefMut for AnalyzedFixture {
+    /// Allow test mutations; preserving coherence with the interner remains the test's duty.
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.result
     }
@@ -99,7 +108,7 @@ pub fn analyze_source_for_target(source: &str, target: Target) -> AnalyzedFixtur
     analyze_source_with_config(source, PassConfig::for_target(target))
 }
 
-/// Analyze raw source with the Rust-shaped configuration, including borrow analysis.
+/// Analyze raw source with the Rust-shaped configuration, requesting its borrow path.
 ///
 /// Uses the default reader and no driver/backend. Parse failure and parser invariant handling
 /// are the same as `analyze_source_with_config`; warnings alone do not imply failure.
@@ -114,7 +123,9 @@ pub fn analyze_source(source: &str) -> AnalyzedFixture {
 /// errors return an early semantic result with fresh type/resolver state, no region facts,
 /// and lowering-error diagnostics retaining each parse error's arguments and byte span.
 /// Otherwise analysis mutates the parser's interner, which is returned beside the result.
-/// The wrapper does not peel frontmatter or resolve imports from files.
+/// The wrapper does not peel frontmatter or resolve imports from files. Supplied import and
+/// inclusion contracts are consumed from `config`, not discovered through the module driver.
+/// Non-fatal lexer advisories are not copied through the parser into these diagnostics.
 ///
 /// # Panics
 /// Panics if parsing reports no errors but supplies no program, an expected parser invariant.
@@ -128,6 +139,8 @@ pub fn analyze_source_with_config(source: &str, config: PassConfig) -> AnalyzedF
     } else {
         parse(lex(source))
     };
+    // Preserve parser argument identity for structured assertions. A recovered tree is not
+    // a valid semantic fixture, so failure starts with fresh arenas and no region facts.
     if !parsed.errors.is_empty() {
         let diagnostics = parsed
             .errors
@@ -208,7 +221,8 @@ pub fn entry_local_tys(result: &AnalyzedFixture) -> Vec<TypeId> {
 }
 
 /// Borrow the first named `issue` argument, or return `None` when absent.
-/// No diagnostic-kind or severity check is performed.
+/// No diagnostic-kind or severity check is performed. If an issue argument repeats, only
+/// its first value is observed; later duplicates cannot satisfy an issue assertion.
 #[must_use]
 pub fn issue(err: &SemanticError) -> Option<&str> {
     err.args
@@ -226,6 +240,8 @@ pub fn args_have_no_legacy_message(args: &[DiagnosticArg]) -> bool {
 
 /// Check that the first `issue` equals `expected` and no `legacy_message` argument exists.
 /// Does not require error severity, a particular diagnostic code, or an exact argument list.
+/// The rejection assertions below check severity themselves and do not invoke this stricter
+/// legacy-message guard.
 #[must_use]
 pub fn semantic_error_has_issue(err: &SemanticError, expected: &str) -> bool {
     args_have_no_legacy_message(&err.args) && issue(err) == Some(expected)
@@ -312,6 +328,8 @@ pub fn assert_rejects_with_issue(source: &str, expected: &str) {
 }
 
 /// Assert analysis fails with an error diagnostic whose args equal `args`.
+///
+/// The diagnostic kind/code is not compared: use a separate assertion if that identity matters.
 ///
 /// # Panics
 /// Panics unless analysis fails and an error has exactly `args`, including order and values.
@@ -417,7 +435,7 @@ pub fn analyze_source_for_target_la(source: &str, target: Target) -> AnalyzedFix
     analyze_source_with_config_la(source, PassConfig::for_target(target))
 }
 
-/// Analyze Latin source with Rust-shaped policy, including borrow analysis, not a backend.
+/// Analyze Latin source with Rust-shaped policy, requesting its borrow path, not a backend.
 /// Inherits `analyze_source_with_config_la`'s pack-loading effects and panic conditions.
 #[must_use]
 pub fn analyze_source_la(source: &str) -> AnalyzedFixture {
@@ -529,6 +547,8 @@ pub fn assert_rejects_with_issue_la(source: &str, expected: &str) {
 }
 
 /// Assert `la` analysis fails with an error diagnostic whose args equal `args`.
+///
+/// As in `assert_rejects_with_args`, this does not compare diagnostic kind or code.
 ///
 /// # Panics
 /// Panics unless Latin analysis fails and an error has exactly `args`, including order and values.

@@ -379,10 +379,17 @@ pub struct MirKernelWorkgroupCount {
 
 /// Compute launch counts using the function body's dispatch-unit convention.
 ///
-/// If any statement contains ordinary, quantized, or grouped tensor matrix multiplication,
-/// `dispatch_size` is already a tile grid and is returned unchanged as workgroup counts. Dividing
-/// it by the local tile dimensions would leave output tiles uncomputed. Every other body uses
-/// componentwise ceiling division by `effective`, treating zero local dimensions as one.
+/// The single shared semantics every reflection consumer applies after
+/// `MirKernelReflection::from_signature` via
+/// `MirKernelReflection::apply_effective_workgroup`:
+/// - **matmul** (`TensorMatMul`, `TensorQuantizedMatMul`,
+///   `TensorGroupedMatMul`): `dispatch_size` is the tile grid (one
+///   workgroup per output tile) — the count is `dispatch_size` verbatim;
+///   dividing by the tile under-launches (PRP-004). A packed QMM that
+///   took the generic ceil path wrote only the first `tile` rows / a
+///   `1/tile` strip of columns (vocab-1 all-zero last-row logits).
+/// - **everything else** (reduction, elementwise, non-collection):
+///   `ceil(dispatch_size / effective)` per dimension.
 ///
 /// The caller must supply the dispatch grid and effective emission workgroup for this function.
 /// This helper classifies statements, not complete kernel validity or target limits. It does not
@@ -673,10 +680,12 @@ pub fn kernel_result_shape(
             .layouts
             .layout_for_type(function.return_ty)
             .ok()?;
-        matches!(
-            layout.kind,
-            MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar)
-        )
+        (!crate::tensor_type::is_default_fractus_type(function.return_ty, validation)
+            && matches!(
+                layout.kind,
+                MirLayoutKind::Scalar(scalar)
+                    if crate::tensor_type::is_kernel_element_layout(scalar)
+            ))
         .then(Vec::new)
     })
 }
@@ -851,7 +860,10 @@ pub(crate) fn buffer_element_type(
         .layout_for_type(ty)
         .map_err(|error| MirAbiError::new(error.message))?;
     match layout.kind {
-        MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar) => {
+        MirLayoutKind::Scalar(scalar)
+            if crate::tensor_type::is_kernel_element_layout(scalar)
+                && !crate::tensor_type::is_default_fractus_type(ty, validation) =>
+        {
             Ok(ty)
         }
         MirLayoutKind::Scalar(scalar) => Err(MirAbiError::with_detail(
@@ -905,7 +917,8 @@ pub(crate) fn device_view_element_type(
 ///
 /// Requires device-handle/device-locus storage, or host-owned/host-locus storage with explicit
 /// entry opt-in; sparse storage is always refused first. Views must be row-major, contiguous,
-/// zero-offset, and rank one through four. Scalar/vector lanes must be kernel elements. Record
+/// zero-offset, and rank one through four. Scalar/vector lanes must be admitted device-view
+/// elements; shared scalar-ABI `f64` support does not establish `f64` view storage. Record
 /// elements require a resolvable, nonempty struct layout with a byte size that fits `u16`.
 ///
 /// Vector width legality is assumed from layout construction, not rechecked here. The view's
@@ -966,7 +979,7 @@ pub(crate) fn require_kernel_device_view(
             return Ok(());
         }
     };
-    if !crate::tensor_type::is_kernel_element_layout(element) {
+    if !crate::tensor_type::is_kernel_device_view_element_layout(element) {
         return Err(MirAbiError::with_detail(
             format!("kernel device view element {}", element.spelling()),
             "mir_kernel_device_view_element_unsupported",
@@ -1070,10 +1083,15 @@ const ERR_RUNTIME_SHAPED_BYTE_LEN: &str =
 
 /// Reserved cell-count marker for a tensor whose extent is known only at launch.
 ///
-/// Test with [`MirKernelResource::is_runtime_shaped`] before arithmetic. Byte-length multiplication
-/// refuses the marker; tensor resource reflection instead reports zero bytes as no static minimum,
-/// leaving the host to size the actual binding. The value is reserved, not a literal allocation
-/// count. `u64::MAX` remains subject to ordinary checked byte-length overflow, not this marker.
+/// This is the settled representation: the marker carries the flattened buffer count, while
+/// [`MirKernelResourceKind::RuntimeExtent`], [`MirKernelResourceKind::TensorAxisExtent`], and
+/// [`MirKernelResourceKind::TensorElementCount`] carry the launch-time extent facts. Invariant:
+/// no literal shape product may equal this marker; checked product readers reject that collision
+/// so the marker is exclusive to launch-time extents. Test with
+/// [`MirKernelResource::is_runtime_shaped`] before arithmetic. Byte-length multiplication refuses
+/// the marker; tensor resource reflection instead reports zero bytes as no static minimum, leaving
+/// the host to size the actual binding. The value is reserved, not a literal allocation count. `u64::MAX` remains subject to ordinary
+/// checked byte-length overflow, not this marker.
 pub const RUNTIME_SHAPED_ELEMENT_COUNT: u64 = u64::MAX - 1;
 
 impl MirKernelResource {

@@ -24,7 +24,8 @@ use radix_lexer::Span;
 /// # Errors
 ///
 /// Returns `CodegenError` if the HIR program contains error recovery expressions
-/// that must not reach codegen.
+/// that must not reach codegen. The sole named argument is the issue
+/// `hir_error_expression_reached_codegen`.
 pub fn reject_hir_errors(hir: &HirModule) -> Result<(), CodegenError> {
     if let Some(span) = find_error_expr_in_program(hir) {
         return Err(CodegenError {

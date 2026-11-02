@@ -98,7 +98,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Bounded lists keep the ordinary array carrier. The capacity id belongs to the runner's
     /// type table and must name a literal; a literal not representable as usize is treated as
-    /// usize::MAX. Element conversion uses the same inner path as unbounded arrays, without
+    /// `usize::MAX`. Element conversion uses the same inner path as unbounded arrays, without
     /// the byte-buffer and conversation entry rows of `convert_to_array`.
     ///
     /// # Errors
@@ -1040,7 +1040,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Type::Primitive(Primitive::Textus) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),
-                Value::Instans(value) => Ok(Value::Str(value.to_rfc3339())),
+                Value::Instans(value) => Ok(Value::Str(value.to_rfc3339().into())),
                 _ => Err(RunnerError::conversion(
                     span,
                     "valor to textus conversion failed",
@@ -1249,9 +1249,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Synthesize a fresh empty/zero value only for the direct target forms listed below.
     ///
-    /// JSON policy supplies only nihil/option nil. Valor policy also admits selected scalar and
-    /// collection zeros. `None` means the field is required without a declared default; it is
-    /// distinct from `Some(Value::Nil)`. Target aliases are not resolved by this helper.
+    /// JSON policy supplies only nihil/nullable nil, resolving aliases first. Valor policy
+    /// also admits selected direct scalar and collection zeros. `None` means the field is
+    /// required without a declared default; it is distinct from `Some(Value::Nil)`.
     fn missing_struct_field_default(
         &self,
         target: TypeId,
@@ -1260,7 +1260,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let nullable = match missing_policy {
             MissingFieldPolicy::Json => {
                 self.types.nullable_inner(target).is_some()
-                    || matches!(self.types.get(target), Type::Primitive(Primitive::Nihil))
+                    || matches!(
+                        self.types.get(self.resolve_conversion_target(target)),
+                        Type::Primitive(Primitive::Nihil)
+                    )
             }
             MissingFieldPolicy::Valor => matches!(
                 self.types.get(target),
@@ -1282,7 +1285,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Some(Value::Float(0.0))
             }
             Type::Primitive(Primitive::Textus | Primitive::Ascii) => {
-                Some(Value::Str(String::new()))
+                Some(Value::Str(String::new().into()))
             }
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 Some(Value::Octeti(Vec::new()))

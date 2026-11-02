@@ -39,6 +39,22 @@ pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
+/// PERF: whether `route` is a pure, zero-side-effect clock read the runtime
+/// can answer inline on the calling thread, without a handler thread. Exactly
+/// the three read routes: they only observe a clock (non-blocking), leave no
+/// observable effect behind, and have no cancellation behavior to honor — so
+/// answering them synchronously under a held conversation lock is
+/// behavior-identical. `tempus:dormiet` is deliberately excluded: it sleeps
+/// and reports cancellation, so it keeps the asynchronous handler path. Pure
+/// name lookup; reads no clock.
+#[must_use]
+pub fn is_pure_read(route: &str) -> bool {
+    matches!(
+        route,
+        "tempus:nunc" | "tempus:monotonicum" | "tempus:activum"
+    )
+}
+
 /// Read a host clock or block for a one-shot sleep, according to `route`.
 ///
 /// Returns `None` for an unknown name without inspecting `args`. Clock routes return `Reply::Int`

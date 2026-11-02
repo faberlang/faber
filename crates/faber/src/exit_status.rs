@@ -31,6 +31,8 @@
 //! process without unwinding or printing; callers must render diagnostics first. `parse_cli` also
 //! prints clap help/errors before terminating when parsing does not produce a value. Command
 //! handlers decide when to call these helpers; this module does not impose policy on every route.
+//! Choose the compile classifier for refused compilation, and the run classifier for failures that
+//! may describe executing the program: the same MIR/codegen phase tag has different meanings there.
 
 use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
 
@@ -129,7 +131,9 @@ pub fn write_diagnostic_error(path: &std::path::Path, err: &std::io::Error) -> D
 /// - Anything else (tool failures) is [`FAILURE`].
 ///
 /// Does not inspect severity: use [`status_for_diagnostics`] to ignore warnings in a collection.
-/// This returns a failure classification, not zero for a successful command.
+/// This returns a failure classification, not zero for a successful command. Duplicate argument
+/// names are not merged: an invalid first `exit_status` does not cause later copies to be tried,
+/// and only the first `exit_class` participates in classification.
 #[must_use]
 pub fn status_for_diagnostic(diag: &Diagnostic) -> i32 {
     classify(diag, true)
@@ -250,7 +254,8 @@ pub fn status_for_run_diagnostics(diagnostics: &[Diagnostic]) -> i32 {
 /// The exit status for a compile that produced no output: the class the error diagnostics carry,
 /// else [`DATA_ERROR`]. The compile refused, so the source is the input that failed even when no
 /// diagnostic names a phase. The caller must establish that compilation produced no usable output;
-/// empty diagnostics alone do not establish that fact.
+/// empty diagnostics alone do not establish that fact. The fallback replaces any final
+/// [`FAILURE`] classification, including an explicit program-status argument equal to 1.
 #[must_use]
 pub fn status_for_compile_failure(diagnostics: &[Diagnostic]) -> i32 {
     match status_for_diagnostics(diagnostics) {
@@ -259,62 +264,76 @@ pub fn status_for_compile_failure(diagnostics: &[Diagnostic]) -> i32 {
     }
 }
 
-/// Exit with [`status_for_compile_failure`].
+/// Terminate with [`status_for_compile_failure`], without printing or unwinding.
+///
+/// The caller must have established compilation failure and already reported its diagnostics.
 pub fn exit_for_compile_failure(diagnostics: &[Diagnostic]) -> ! {
     std::process::exit(status_for_compile_failure(diagnostics));
 }
 
-/// Exit with [`USAGE`].
+/// Terminate with [`USAGE`], without printing or unwinding.
 pub fn exit_usage() -> ! {
     std::process::exit(USAGE);
 }
 
-/// Exit with [`DATA_ERROR`].
+/// Terminate with [`DATA_ERROR`], without printing or unwinding.
 pub fn exit_data_error() -> ! {
     std::process::exit(DATA_ERROR);
 }
 
-/// Exit with [`NO_INPUT`].
+/// Terminate with [`NO_INPUT`], without printing or unwinding.
 pub fn exit_no_input() -> ! {
     std::process::exit(NO_INPUT);
 }
 
-/// Exit with [`UNAVAILABLE`].
+/// Terminate with [`UNAVAILABLE`], without printing or unwinding.
 pub fn exit_unavailable() -> ! {
     std::process::exit(UNAVAILABLE);
 }
 
-/// Exit with [`SOFTWARE`].
+/// Terminate with [`SOFTWARE`], without printing or unwinding.
 pub fn exit_software() -> ! {
     std::process::exit(SOFTWARE);
 }
 
-/// Exit with [`CANT_CREATE`].
+/// Terminate with [`CANT_CREATE`], without printing or unwinding.
 pub fn exit_cant_create() -> ! {
     std::process::exit(CANT_CREATE);
 }
 
-/// Exit with [`CONFIG`].
+/// Terminate with [`CONFIG`], without printing or unwinding.
 pub fn exit_config() -> ! {
     std::process::exit(CONFIG);
 }
 
-/// Exit with the status [`status_for_diagnostic`] gives `diag`.
+/// Terminate with the status [`status_for_diagnostic`] gives `diag`.
+///
+/// Does not filter severity, print the diagnostic, or unwind; the caller owns failure detection
+/// and reporting.
 pub fn exit_for_diagnostic(diag: &Diagnostic) -> ! {
     std::process::exit(status_for_diagnostic(diag));
 }
 
-/// Exit with the status [`status_for_diagnostics`] gives `diagnostics`.
+/// Terminate with the status [`status_for_diagnostics`] gives `diagnostics`.
+///
+/// Does not print or unwind. Empty input and warnings alone still terminate with [`FAILURE`],
+/// so the caller must establish failure independently.
 pub fn exit_for_diagnostics(diagnostics: &[Diagnostic]) -> ! {
     std::process::exit(status_for_diagnostics(diagnostics));
 }
 
-/// Exit with the status [`status_for_run_diagnostic`] gives `diag`.
+/// Terminate with the status [`status_for_run_diagnostic`] gives `diag`.
+///
+/// Does not filter severity, print the diagnostic, or unwind; use only after detecting a failed
+/// run.
 pub fn exit_for_run_diagnostic(diag: &Diagnostic) -> ! {
     std::process::exit(status_for_run_diagnostic(diag));
 }
 
-/// Exit with the status [`status_for_run_diagnostics`] gives `diagnostics`.
+/// Terminate with the status [`status_for_run_diagnostics`] gives `diagnostics`.
+///
+/// Does not print or unwind, and an empty slice is still a failure. A successful program's return
+/// status must be handled by the execution caller rather than inferred from this diagnostic list.
 pub fn exit_for_run_diagnostics(diagnostics: &[Diagnostic]) -> ! {
     std::process::exit(status_for_run_diagnostics(diagnostics));
 }

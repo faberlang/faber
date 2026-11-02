@@ -8,23 +8,29 @@
 //! This file recognizes tensor operands through access markers and aliases, then emits a typed
 //! runtime intrinsic. Lift operands are lowered in operator order; select lowers mask, then value,
 //! then else value, without introducing a branch to skip either value. Neither path short-circuits.
-//! Whole-value equality returns the analyzed scalar boolean type, not an elementwise mask. Tensor-pair
-//! arithmetic not selected here continues through the existing arithmetic/glyph routes in `lower.rs`.
+//! Whole-value equality returns the analyzed scalar boolean type, not an elementwise mask;
+//! approximate-equality HIR operators select the elementwise equality/not-equality lifts instead.
+//! Tensor-pair arithmetic not selected here continues through the arithmetic/glyph routes in
+//! `lower.rs`; register vectors and matrices have separate classifiers in `register_lift.rs`.
+//! No element loop, scalar broadcast, or element conversion is expanded here. The intrinsic and
+//! analyzed result type carry those obligations to MIR validation and the execution backend.
 //!
 //! Classifier `None` means this route does not handle the operand/operator pair. Emission `None`
 //! means missing type information, failed child lowering, or a diagnosed missing select value;
-//! earlier MIR is not rolled back. These helpers perform no I/O or tensor computation themselves.
-//! MIR validation and the selected execution backend own intrinsic validation and implementation.
+//! child failure stops further operand emission, and earlier MIR is not rolled back. These helpers
+//! perform no I/O or tensor computation themselves. `radix-mir` owns intrinsic validation; the
+//! selected execution backend may still refuse a well-formed intrinsic.
 
 #[allow(clippy::wildcard_imports)]
-// parent module provides shared imports for lowering
+// Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
 use super::*;
 
 impl FunctionBuilder<'_> {
     /// Recognize a tensor through access markers and aliases, without checking its shape/element.
     ///
-    /// An absent expression type returns false without a diagnostic; matrices are not tensors for
-    /// this classifier. Callers still need semantic admission, not merely a positive classification.
+    /// An absent expression type returns false without a diagnostic; matrices and register vectors
+    /// are not tensors for this classifier. Shared access-marker peeling resolves aliases and
+    /// removes at most one wrapper. A positive result does not establish semantic admission.
     fn is_tensor_operand(&self, expr: &HirExpression) -> bool {
         expr.ty.is_some_and(|ty| {
             let payload = self.types.peel_access_marker(ty).1;
@@ -38,7 +44,10 @@ impl FunctionBuilder<'_> {
     /// tensor; whole equality requires two. True division, comparisons, logic, and coalescing use
     /// their listed lift forms with either combination. `None` requests another lowering route, not
     /// a diagnostic: it includes scalar-only input, missing operand types that prevent recognition,
-    /// and tensor arithmetic handled elsewhere. The caller must supply an analyzed valid pair.
+    /// and tensor arithmetic handled elsewhere. Strict and ordinary equality share a whole-value
+    /// lift; approximate equality selects an elementwise lift. The caller must supply an analyzed
+    /// valid pair; this classifier does not require a non-tensor peer to be scalar or reject a mixed
+    /// aggregate.
     pub(super) fn tensor_lift_binary_op(
         &self,
         op: HirBinOp,
@@ -93,8 +102,9 @@ impl FunctionBuilder<'_> {
     /// Eagerly lower operands in slice order and emit one intrinsic with `expr`'s analyzed type.
     ///
     /// The caller supplies the operator's correct arity and compatible operand/result types; this
-    /// helper does not check them, and an empty slice is not rejected locally. The runtime call's
-    /// result operand is returned without executing the tensor operation.
+    /// helper does not check them, and an empty slice is not rejected locally. Original lowered
+    /// operands are passed unchanged, without extra snapshots or scalar-expansion MIR. The runtime
+    /// call's result operand is returned without executing the tensor operation.
     ///
     /// # Errors
     /// Returns `None` for a failed operand or absent result type. Missing result types are diagnosed
@@ -126,8 +136,11 @@ impl FunctionBuilder<'_> {
     ///
     /// The caller supplies a checked boolean mask, compatible result type, and branches containing
     /// only tail expressions. Only those tails are lowered here: mask first, then the then-value,
-    /// then the else-value, regardless of mask contents. Both branches may therefore have effects.
-    /// Destination storage must accept `ty`; success emits the select call and assignment.
+    /// then the else-value, regardless of mask contents. Both branches may therefore have effects,
+    /// even when every mask element selects the same branch.
+    /// A scalar branch is passed directly for intrinsic broadcasting; this helper does not require
+    /// two tensor branch values. Destination storage must accept `ty`; success emits the select call
+    /// and assignment without constructing a conditional CFG of its own.
     ///
     /// # Errors
     /// Missing branch tails add an unsupported-lowering error. Any failed operand returns `None`

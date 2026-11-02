@@ -59,7 +59,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             Value::Int(v) => v.cast_unsigned(),
             Value::UInt(v) => v,
             Value::Float(v) => match width {
-                NumericWidth::F32 => u64::from((v as f32).to_bits()),
+                NumericWidth::F32 => {
+                    // cast: scalar f32 encoding requires the IEEE binary32 rounded pattern.
+                    u64::from((v as f32).to_bits())
+                }
                 NumericWidth::F64 => v.to_bits(),
                 _ => {
                     return Err(RunnerError::internal(

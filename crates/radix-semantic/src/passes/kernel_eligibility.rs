@@ -164,7 +164,7 @@ pub fn infer(
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(function) => {
-                callables.push((item.def_id, function.as_ref(), item.span))
+                callables.push((item.def_id, function.as_ref(), item.span));
             }
             HirItemKind::Struct(strukt) => {
                 methods.extend(strukt.methods.iter().map(|method| method.def_id));
@@ -208,6 +208,7 @@ pub fn infer(
         types,
         interner,
         tensor_edge_policies,
+        target: radix_target::Target::HirFaber,
     };
     let mut edges = FxHashMap::default();
     for (id, function, span) in callables {
@@ -359,7 +360,7 @@ pub fn infer(
     report
 }
 
-/// Exact local scalar-f32 proof domain for the portable ScalarF32V1
+/// Exact local scalar-f32 proof domain for the portable `ScalarF32V1`
 /// contract. A general positive eligibility row can also prove tensor code;
 /// this narrower projection reuses the body scan and closes its dependencies.
 #[must_use]
@@ -409,26 +410,60 @@ pub fn scalar_f32_helpers(
             scan.reasons.is_empty().then_some(*id)
         })
         .collect();
-    loop {
-        let rejected: Vec<_> = selected
-            .iter()
-            .filter(|id| {
-                report.get(**id).is_none_or(|row| {
-                    row.dependencies
-                        .iter()
-                        .any(|dependency| !selected.contains(dependency))
-                })
-            })
-            .copied()
-            .collect();
-        if rejected.is_empty() {
-            break;
-        }
-        for id in rejected {
-            selected.remove(&id);
+    close_dependency_candidates(&mut selected, &known, |id| {
+        report
+            .get(id)
+            .map(|row| row.dependencies.clone())
+            .unwrap_or_default()
+    });
+    selected
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DependencyClosureWork {
+    pub(super) candidate_checks: usize,
+    pub(super) dependency_checks: usize,
+    pub(super) propagation_checks: usize,
+}
+
+/// Remove candidates with an edge outside the initial candidate set and propagate
+/// rejection only over reverse edges. Each candidate and dependency edge is visited
+/// a bounded number of times, independent of dependency-chain depth.
+pub(super) fn close_dependency_candidates(
+    candidates: &mut FxHashSet<DefId>,
+    known: &FxHashSet<DefId>,
+    mut dependencies: impl FnMut(DefId) -> Vec<DefId>,
+) -> DependencyClosureWork {
+    let initial = candidates.clone();
+    let mut reverse = FxHashMap::<DefId, Vec<DefId>>::default();
+    let mut rejected = FxHashSet::default();
+    let mut queue = std::collections::VecDeque::new();
+    let mut work = DependencyClosureWork::default();
+    for caller in &initial {
+        work.candidate_checks += 1;
+        for callee in dependencies(*caller) {
+            work.dependency_checks += 1;
+            if !known.contains(&callee) || !initial.contains(&callee) {
+                if rejected.insert(*caller) {
+                    queue.push_back(*caller);
+                }
+            } else {
+                reverse.entry(callee).or_default().push(*caller);
+            }
         }
     }
-    selected
+    while let Some(callee) = queue.pop_front() {
+        if let Some(callers) = reverse.get(&callee) {
+            for caller in callers {
+                work.propagation_checks += 1;
+                if rejected.insert(*caller) {
+                    queue.push_back(*caller);
+                }
+            }
+        }
+    }
+    candidates.retain(|id| !rejected.contains(id));
+    work
 }
 
 fn callable_ids(hir: &HirModule) -> Vec<DefId> {
@@ -437,10 +472,10 @@ fn callable_ids(hir: &HirModule) -> Vec<DefId> {
         match &item.kind {
             HirItemKind::Function(_) => ids.push(item.def_id),
             HirItemKind::Struct(strukt) => {
-                ids.extend(strukt.methods.iter().map(|method| method.def_id))
+                ids.extend(strukt.methods.iter().map(|method| method.def_id));
             }
             HirItemKind::Interface(interface) => {
-                ids.extend(interface.methods.iter().map(|method| method.def_id))
+                ids.extend(interface.methods.iter().map(|method| method.def_id));
             }
             _ => {}
         }
@@ -499,8 +534,8 @@ fn vacuum(types: &TypeTable, ty: TypeId) -> bool {
 
 fn fixed_tensor(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Alias(_, inner) => fixed_tensor(types, *inner),
-        Type::Ref(
+        Type::Alias(_, inner)
+        | Type::Ref(
             crate::SemanticMutability::Immutable | crate::SemanticMutability::Mutable,
             inner,
         ) => fixed_tensor(types, *inner),
@@ -757,8 +792,11 @@ impl HirVisitor for ScalarScan<'_> {
             self.unsupported(expr.span);
         }
         match &expr.kind {
-            HirExpressionKind::Path(id) if self.locals.contains(id) => {}
-            HirExpressionKind::Literal(_) => {}
+            HirExpressionKind::Literal(_) | HirExpressionKind::Path(_)
+                if !matches!(
+                    &expr.kind,
+                    HirExpressionKind::Path(id) if !self.locals.contains(id)
+                ) => {}
             HirExpressionKind::Binary(
                 HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div,
                 _,

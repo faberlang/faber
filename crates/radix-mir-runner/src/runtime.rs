@@ -8,7 +8,7 @@
 //! in `lib.rs` accept validated MIR; `radix-mir-lower` produces it from analyzed HIR.
 //!
 //! Entry requires MIR and the matching type table, interner, and validation context carried by the
-//! runner. TypeIds, Symbols, definition IDs, and closure metadata must refer to that same program;
+//! runner. `TypeIds`, Symbols, definition IDs, and closure metadata must refer to that same program;
 //! value IDs refer to the current frame/block. Declared result types select optional-read behavior,
 //! display widths, and element stores. Values use `Nil` for absence and `Unit` for effect-only
 //! results. Shared aggregate cells and tensor views retain aliases unless an operation explicitly
@@ -147,7 +147,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ///
     /// # Panics
     ///
-    /// Assert/panic/nil-unwrap paths call `Host::abort`: BufferHost panics, StdioHost exits. Tensor
+    /// Assert/panic/nil-unwrap paths call `Host::abort`: `BufferHost` panics, `StdioHost` exits. Tensor
     /// helpers retain direct-index assumptions and debug assertions noted below.
     pub(crate) fn eval_runtime_call(
         &mut self,
@@ -213,18 +213,21 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .iter()
                     .map(|arg| self.operand_holds_interval(arg))
                     .collect();
-                Ok(Value::Str(format_template_shaped(
-                    &template_text,
-                    &args,
-                    &widths,
-                    &char_text,
-                    &tuples,
-                    &bits,
-                    &intervals,
-                    self.interner,
-                    self.field_order(),
-                    span,
-                )?))
+                Ok(Value::Str(
+                    format_template_shaped(
+                        &template_text,
+                        &args,
+                        &widths,
+                        &char_text,
+                        &tuples,
+                        &bits,
+                        &intervals,
+                        self.interner,
+                        self.field_order(),
+                        span,
+                    )?
+                    .into(),
+                ))
             }
             MirIntrinsic::FormatValue { spec } => {
                 let [arg] = call.args.as_slice() else {
@@ -234,7 +237,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let value = self.prepare_tensor_escape(value, span)?;
                 let float_width = self.operand_float_width(arg);
                 let spec = self.interner.resolve(*spec);
-                format_value(&value, spec, float_width, span).map(Value::Str)
+                format_value(&value, spec, float_width, span).map(|text| Value::Str(text.into()))
             }
             MirIntrinsic::Convert(conversion) => self.eval_convert(conversion, &call.args, span),
             MirIntrinsic::Collection(op) => {
@@ -251,7 +254,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "read_line runtime arity"));
                 }
                 match self.host.read_line()? {
-                    Some(line) => Ok(Value::Str(line)),
+                    Some(line) => Ok(Value::Str(line.into())),
                     None => Ok(Value::Nil),
                 }
             }
@@ -260,7 +263,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "read_all runtime arity"));
                 }
                 match self.host.read_all()? {
-                    Some(text) => Ok(Value::Str(text)),
+                    Some(text) => Ok(Value::Str(text.into())),
                     None => Ok(Value::Nil),
                 }
             }
@@ -284,7 +287,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             MirIntrinsic::Pow => self.eval_float_pow(&call.args, span),
             MirIntrinsic::Scan(op) => self.eval_scan(op, &call.args, span),
-            MirIntrinsic::FilumReduce(op) if op.form == radix_mir::MirFilumForm::Grid => {
+            MirIntrinsic::FilumReduce(op)
+                if matches!(
+                    op.form,
+                    radix_mir::MirFilumForm::Grid | radix_mir::MirFilumForm::Nested
+                ) =>
+            {
                 self.eval_filum_grid_reduce(op, &call.args, call.return_ty, span)
             }
             MirIntrinsic::Duplicate => {
@@ -402,7 +410,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
             }
             MirSermoOp::ResourceIdFailed => Ok(Value::Bool(Self::sermo_resource_failed(&sermo))),
-            MirSermoOp::ResourceIdError => Ok(Value::Str(Self::sermo_take_resource_error(&sermo))),
+            MirSermoOp::ResourceIdError => {
+                Ok(Value::Str(Self::sermo_take_resource_error(&sermo).into()))
+            }
             MirSermoOp::ViewMeus => Ok(Value::Sermo(Rc::new(RefCell::new(
                 sermo.borrow().with_view(SermoView::Meus),
             )))),
@@ -427,7 +437,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             MirSermoOp::Close => Ok(Value::Bool(self.sermo_close(&sermo))),
             MirSermoOp::CloseFailed => Ok(Value::Bool(Self::sermo_close_failed(&sermo))),
-            MirSermoOp::CloseError => Ok(Value::Str(Self::sermo_take_close_error(&sermo))),
+            MirSermoOp::CloseError => Ok(Value::Str(Self::sermo_take_close_error(&sermo).into())),
             MirSermoOp::Receive { frame, .. } => self.sermo_receive(*frame, &sermo, span),
             MirSermoOp::Cursor { frame, .. } => {
                 Ok(Value::Cursor(GeneratorCursor::sermo(sermo, *frame)))
@@ -1384,16 +1394,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         let borrow = matrix.borrow();
                         usize::from(borrow.rows) * usize::from(borrow.columns)
                     }
-                    // ASCII text counts bytes — the JSON lexer asks for the
-                    // length every loop iteration, so the scalar decode must
-                    // not run per call on ASCII wires.
-                    Value::Str(text) => {
-                        if text.is_ascii() {
-                            text.len()
-                        } else {
-                            text.chars().count()
-                        }
-                    }
+                    // Text storage retains scalar and ASCII metadata, so this hot path is constant-time.
+                    Value::Str(text) => text.scalar_len(),
                     Value::Ascii(_) => 1,
                     Value::Octeti(bytes) => bytes.len(),
                     _ => return Err(RunnerError::internal(span, "length receiver type mismatch")),
@@ -1525,10 +1527,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         cell.borrow_mut().insert(item.to_key(span)?);
                         Ok(Value::Unit)
                     }
-                    Value::Str(mut text) => {
+                    Value::Str(text) => {
                         if let Value::Str(add) = item {
-                            text.push_str(&add);
-                            Ok(Value::Str(text))
+                            Ok(Value::Str(text.concat(&add)))
                         } else {
                             Err(RunnerError::internal(
                                 span,
@@ -1575,7 +1576,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         Ok(Value::Array(Rc::new(RefCell::new(next))))
                     }
                     Value::Str(text) => match item {
-                        Value::Str(add) => Ok(Value::Str(format!("{text}{add}"))),
+                        Value::Str(add) => Ok(Value::Str(text.concat(&add))),
                         _ => Err(RunnerError::internal(
                             span,
                             "append_immutable textus requires textus",
@@ -1604,12 +1605,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     }
                     Value::Str(text) => {
                         let item = match op {
-                            MirCollectionOp::First => {
-                                text.chars().next().map(|ch| Value::Str(ch.to_string()))
-                            }
-                            MirCollectionOp::Last => {
-                                text.chars().last().map(|ch| Value::Str(ch.to_string()))
-                            }
+                            MirCollectionOp::First => text
+                                .chars()
+                                .next()
+                                .map(|ch| Value::Str(ch.to_string().into())),
+                            MirCollectionOp::Last => text
+                                .chars()
+                                .last()
+                                .map(|ch| Value::Str(ch.to_string().into())),
                             _ => None,
                         };
                         Ok(item.unwrap_or(Value::Nil))
@@ -1664,7 +1667,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         next.reverse();
                         Ok(Value::Array(Rc::new(RefCell::new(next))))
                     }
-                    Value::Str(text) => Ok(Value::Str(text.chars().rev().collect())),
+                    Value::Str(text) => {
+                        Ok(Value::Str(text.chars().rev().collect::<String>().into()))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "reverse receiver type mismatch",
@@ -1741,14 +1746,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .collect();
                 Ok(Value::Array(Rc::new(RefCell::new(sorted))))
             }
-            MirCollectionOp::Uppercase => self.map_str_arg(args, span, |text| text.to_uppercase()),
-            MirCollectionOp::Lowercase => self.map_str_arg(args, span, |text| text.to_lowercase()),
+            MirCollectionOp::Uppercase => self.map_str_arg(args, span, str::to_uppercase),
+            MirCollectionOp::Lowercase => self.map_str_arg(args, span, str::to_lowercase),
             MirCollectionOp::Trim => self.map_str_arg(args, span, |text| text.trim().to_owned()),
             MirCollectionOp::StartsWith => {
-                self.str_pair_bool(args, span, |left, right| left.starts_with(&right))
+                self.str_pair_bool(args, span, |left, right| left.starts_with(right))
             }
             MirCollectionOp::EndsWith => {
-                self.str_pair_bool(args, span, |left, right| left.ends_with(&right))
+                self.str_pair_bool(args, span, |left, right| left.ends_with(right))
             }
             MirCollectionOp::CordCursor => self.eval_cord_cursor(args, span),
             MirCollectionOp::RegexMatches => {
@@ -1767,7 +1772,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         "consentit argument is not textus",
                     ));
                 };
-                Ok(Value::Bool(program.is_match(&text)))
+                Ok(Value::Bool(program.is_match(text.as_str())))
             }
             MirCollectionOp::RegexFind => self.eval_regex_find(args, span),
             MirCollectionOp::RegexFindAll | MirCollectionOp::RegexSplit => {
@@ -1776,7 +1781,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::RegexReplace => self.eval_regex_replace(args, span),
             MirCollectionOp::RegexReplaceEach => self.eval_regex_replace_each(args, span),
             MirCollectionOp::TextEscape => {
-                self.map_str_arg(args, span, |text| super::regex_program::escape(&text))
+                self.map_str_arg(args, span, super::regex_program::escape)
             }
             MirCollectionOp::MatchText
             | MirCollectionOp::MatchStart
@@ -1794,8 +1799,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "split delimiter is not textus"));
                 };
                 let parts = text
-                    .split(&delim)
-                    .map(|part| Value::Str(part.to_owned()))
+                    .split(delim.as_str())
+                    .map(|part| Value::Str(part.to_owned().into()))
                     .collect::<Vec<_>>();
                 Ok(Value::Array(Rc::new(RefCell::new(parts))))
             }
@@ -1815,7 +1820,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let Some(to) = as_text_str(self.eval_operand(to, span)?) else {
                     return Err(RunnerError::internal(span, "replace to is not textus"));
                 };
-                Ok(Value::Str(text.replace(&from, &to)))
+                Ok(Value::Str(text.replace(from.as_str(), to.as_str()).into()))
             }
             MirCollectionOp::Absolute => self.map_numeric(
                 args,
@@ -2034,7 +2039,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         Ok(array_value(borrow[start..end].to_vec()))
                     }
                     Value::Str(text) => Ok(Value::Str(
-                        crate::text_slice::slice_text_by_characters(&text, start, end),
+                        crate::text_slice::slice_text_by_characters(&text, start, end).into(),
                     )),
                     _ => Err(RunnerError::internal(
                         span,
@@ -3635,7 +3640,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 
     /// Compute the Euclidean norm in f64. Float storage/boxed float cells return Float; U64 storage
-    /// casts to UInt, and other integer storage casts to Int, potentially truncating the norm.
+    /// casts to `UInt`, and other integer storage casts to Int, potentially truncating the norm.
     fn tensor_norm(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor norm arity"));
@@ -4541,7 +4546,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     /// Rotate `[input, position, dim, table]` using table cosine/sine entries; position is
     /// validated but unused. Dim must be positive, even, and within the last axis. A rank-one/two
-    /// input requires table shape `[batch, dim/2, 3]`; rotate_half pairs halves instead of adjacent
+    /// input requires table shape `[batch, dim/2, 3]`; `rotate_half` pairs halves instead of adjacent
     /// cells.
     fn tensor_rope(
         &mut self,
@@ -5086,7 +5091,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         .take(end - start)
                         .step_by(step)
                         .collect();
-                    return Ok(Value::Str(window));
+                    return Ok(Value::Str(window.into()));
                 }
                 let idx = index.as_index(span)?;
                 crate::value::scalar_text_index(&text, idx, span)
@@ -5351,7 +5356,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Value::Ascii(byte)
                 if matches!(self.types.get(declared), Type::Primitive(Primitive::Textus)) =>
             {
-                Value::Str(char::from(byte).to_string())
+                Value::Str(char::from(byte).to_string().into())
             }
             other => other,
         }
@@ -5372,7 +5377,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let (Some(text), Some(needle)) = (as_text_str(text), as_text_str(needle)) else {
                     return Err(RunnerError::internal(span, "contains needle is not textus"));
                 };
-                Ok(text.contains(&needle))
+                Ok(text.contains(needle.as_str()))
             }
             _ => Err(RunnerError::internal(
                 span,
@@ -5396,7 +5401,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         };
         Ok(program
-            .find(&text)
+            .find(text.as_str())
             .map_or(Value::Nil, |found| Value::Match(Rc::new(found))))
     }
 
@@ -5418,12 +5423,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let items = if matches!(op, MirCollectionOp::RegexFindAll) {
             program
-                .find_all(&text)
+                .find_all(text.as_str())
                 .into_iter()
                 .map(|found| Value::Match(Rc::new(found)))
                 .collect()
         } else {
-            program.split(&text).into_iter().map(Value::Str).collect()
+            program
+                .split(text.as_str())
+                .into_iter()
+                .map(|part| Value::Str(part.into()))
+                .collect()
         };
         Ok(Value::Array(Rc::new(RefCell::new(items))))
     }
@@ -5449,7 +5458,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 "replace replacement is not textus",
             ));
         };
-        Ok(Value::Str(program.replace_all_literal(&text, &replacement)))
+        Ok(Value::Str(
+            program
+                .replace_all_literal(text.as_str(), replacement.as_str())
+                .into(),
+        ))
     }
 
     /// Reassemble lowered-loop replacements literally; counts must match.
@@ -5487,11 +5500,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     "replace-each replacement is not textus",
                 ));
             };
-            pieces.push(piece.clone());
+            pieces.push(piece.to_string());
         }
         program
-            .replace_each(&text, &pieces)
-            .map(Value::Str)
+            .replace_each(text.as_str(), &pieces)
+            .map(|text| Value::Str(text.into()))
             .ok_or_else(|| RunnerError::internal(span, "replace-each count mismatch"))
     }
 
@@ -5517,9 +5530,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 .map_err(|_| RunnerError::internal(span, "match offset exceeds numerus"))
         };
         let optional_text =
-            |text: Option<&str>| text.map_or(Value::Nil, |text| Value::Str(text.to_owned()));
+            |text: Option<&str>| text.map_or(Value::Nil, |text| Value::Str(text.to_owned().into()));
         match (op, args) {
-            (MirCollectionOp::MatchText, [_]) => Ok(Value::Str(found.text.clone())),
+            (MirCollectionOp::MatchText, [_]) => Ok(Value::Str(found.text.clone().into())),
             (MirCollectionOp::MatchStart, [_]) => position(found.start),
             (MirCollectionOp::MatchEnd, [_]) => position(found.end),
             (MirCollectionOp::MatchGroup, [_, index]) => {
@@ -5536,7 +5549,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let Some(name) = as_text_str(self.eval_operand(name, span)?) else {
                     return Err(RunnerError::internal(span, "group name is not textus"));
                 };
-                Ok(optional_text(found.named(&name)))
+                Ok(optional_text(found.named(name.as_str())))
             }
             _ => Err(RunnerError::internal(span, "match accessor arity")),
         }
@@ -5567,7 +5580,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         &mut self,
         args: &[MirOperand],
         span: Span,
-        f: impl FnOnce(String) -> String,
+        f: impl FnOnce(&str) -> String,
     ) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "text collection arity"));
@@ -5575,7 +5588,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some(text) = as_text_str(self.eval_operand(receiver, span)?) else {
             return Err(RunnerError::internal(span, "text receiver is not textus"));
         };
-        Ok(Value::Str(f(text)))
+        Ok(Value::Str(f(text.as_str()).into()))
     }
 
     /// Validate two text carriers and apply a Bool predicate.
@@ -5583,7 +5596,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         &mut self,
         args: &[MirOperand],
         span: Span,
-        f: impl FnOnce(String, String) -> bool,
+        f: impl FnOnce(&str, &str) -> bool,
     ) -> Result<Value, RunnerError> {
         let [left, right] = args else {
             return Err(RunnerError::internal(span, "text pair arity"));
@@ -5594,7 +5607,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some(right) = as_text_str(self.eval_operand(right, span)?) else {
             return Err(RunnerError::internal(span, "text pair right is not textus"));
         };
-        Ok(Value::Bool(f(left, right)))
+        Ok(Value::Bool(f(left.as_str(), right.as_str())))
     }
 
     /// Map with exact integer/bignum callbacks or f64 math; select the declared carrier.
@@ -6187,7 +6200,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .argumenta()
                     .map_err(|error| error.with_provider_identity(&identity))?
                     .iter()
-                    .map(|argument| Value::Str(argument.clone()))
+                    .map(|argument| Value::Str(argument.clone().into()))
                     .collect();
                 return Ok(Value::Array(Rc::new(RefCell::new(argv))));
             }
@@ -6269,8 +6282,8 @@ fn require_rank1_extent(
     Ok(())
 }
 
-/// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, UInt, and Magnus;
-/// bounded Numerus targets accept Int and UInt fitting i64, with target widths erased. Noninteger
+/// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, `UInt`, and Magnus;
+/// bounded Numerus targets accept Int and `UInt` fitting i64, with target widths erased. Noninteger
 /// values/targets return false; aliases must already be resolved by the caller.
 pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
     let unbounded = matches!(
@@ -6332,7 +6345,7 @@ fn tensor_value_kind(
     Ok(Value::Tensor(Rc::new(RefCell::new(tensor))))
 }
 
-/// Use the element's dense kind when lossless; `None`/nondense types keep boxed cells. TypeIds
+/// Use the element's dense kind when lossless; `None`/nondense types keep boxed cells. `TypeIds`
 /// belong to `types`; callers ensure shape/backing count agreement, which is not checked here.
 ///
 /// # Errors
@@ -6456,7 +6469,7 @@ fn interval_step(step: Option<&Value>, span: Span) -> Result<i64, RunnerError> {
     })
 }
 
-/// Count with positive stride, saturating at i64::MAX; zero/negative steps violate caller
+/// Count with positive stride, saturating at `i64::MAX`; zero/negative steps violate caller
 /// invariants.
 fn interval_member_count(start: i64, end: i64, inclusive: bool, step: i64) -> i64 {
     let span = (i128::from(end) - i128::from(start)).unsigned_abs();
@@ -6806,7 +6819,7 @@ fn extract_i64s(data: &[Value]) -> Option<Vec<i64>> {
     Some(out)
 }
 
-/// Extract UInt cells without coercion; other carriers yield `None`.
+/// Extract `UInt` cells without coercion; other carriers yield `None`.
 fn extract_u64s(data: &[Value]) -> Option<Vec<u64>> {
     let mut out = Vec::with_capacity(data.len());
     for value in data {

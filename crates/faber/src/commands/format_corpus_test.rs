@@ -407,7 +407,7 @@ fn format_corpus_has_no_policy_pin_filenames() {
     );
 }
 
-// `faber format --width N`.
+// `faber format --width N` (opt-in wrapping).
 
 fn width(columns: u32) -> Option<std::num::NonZeroU32> {
     std::num::NonZeroU32::new(columns)

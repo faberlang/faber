@@ -1,9 +1,9 @@
 //! Validated language-reference indexing, query resolution, and serialization for `faber explain`.
 //!
-//! `reference` supplies entries parsed from embedded exempla and redirects; `reference_parse` owns
-//! source parsing and `explain_locale` projects identities into reader spellings before indexing.
-//! This module owns the resulting entries and exact-term, alias, and legacy indexes. Results borrow
-//! those entries, so no source arenas or compiler analysis tables accompany a lookup.
+//! This module indexes the exempla entries embedded in the binary
+//! (see [`crate::reference`]) and exposes rendering-friendly lookup/search results. Entry parsing
+//! lives in `crate::reference_parse`; this module owns registry indexing and validation. Diagnostic
+//! code/issue explanations use the separate `crate::diagnostic_explain` catalog, not this registry.
 //!
 //! Construction rejects duplicate keys within each index, missing/non-canonical redirect targets,
 //! and unknown related keys with `ExplainError`, never a partially usable registry. Cross-index
@@ -15,7 +15,8 @@
 //! current package manifest for reader policy, using the product default when no manifest locale
 //! can be read. All renderers return strings without printing; plain lookup/search layout lives in
 //! `explain_render`, while JSON and list/category formatting live here. Errors are returned to the
-//! command handler, which chooses diagnostics and process status.
+//! command handler, which chooses diagnostics and process status. Each load constructs a fresh
+//! registry; only the embedded locale-pack loader caches its successfully decoded input.
 
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,15 +42,16 @@ pub struct Entry {
     /// Whether this entry describes current canonical Faber syntax.
     pub canonical: bool,
 
-    /// One-sentence summary used in lists and short renderings.
+    /// Summary displayed in lists and short renderings. Entry parsing trims it and ensures a final
+    /// period, but neither the parser nor the registry enforces a one-sentence limit.
     pub summary: String,
 
-    /// Compact syntax contract shown before the long description.
+    /// Compact, author-supplied syntax description, not an executable grammar or parser rule.
     pub syntax: String,
 
     /// Optional structured example snippets; empty means none were supplied, and is omitted in
     /// JSON. Current exempla/redirect parsing leaves this empty and stores fenced examples in
-    /// `body`.
+    /// `body`. Plain page rendering reads `body`, not this field.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<String>,
 
@@ -90,6 +92,9 @@ pub struct Entry {
 }
 
 /// Reference taxonomy used for grouping, display, and JSON consumers.
+///
+/// Kind is descriptive metadata, independent of `Entry::canonical`: it does not itself grant
+/// compiler support or force a lookup to redirect. The ordinary list groups omit `Legacy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
@@ -140,12 +145,14 @@ pub enum Lookup<'a> {
         entry: &'a Entry,
     },
 
-    /// Query matched non-canonical syntax and carries the replacement entry.
+    /// Query matched an exact non-canonical term or an indexed historical spelling and resolved
+    /// its owner's `canonical_term`. Registry-produced replacements are always canonical.
     Legacy {
-        /// Original user query that matched a legacy term or alias.
+        /// Original user query that matched an exact term or the legacy index.
         query: String,
 
-        /// Legacy entry explaining the old syntax.
+        /// Entry owning the historical key. Normally a legacy entry, but a bare legacy key may
+        /// belong to a canonical entry that supplies `canonical_term`.
         entry: &'a Entry,
 
         /// Canonical entry users should write instead.
@@ -178,9 +185,13 @@ pub struct SearchHit<'a> {
 /// followed by redirects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registry {
+    /// Immutable owned corpus; all index values refer to positions in this vector.
     entries: Vec<Entry>,
+    /// Every exact term, including non-canonical entries; consulted first.
     terms: BTreeMap<String, usize>,
+    /// Alternate reference keys; consulted before historical spellings.
     aliases: BTreeMap<String, usize>,
+    /// Historical terms and bare keys; a hit still needs its owner's replacement target.
     legacy: BTreeMap<String, usize>,
     /// Canonical identity to the spelling the reader locale shows for it, for each entry the locale
     /// renames. Empty for the identity registry.
@@ -216,7 +227,8 @@ impl Registry {
     ///
     /// Terms are the canonical identities the corpus is authored against (the Latin registry keys).
     /// User-facing lookup goes through [`Self::load_for_locale`], which projects them through a
-    /// reader pack.
+    /// reader pack. This is not a Latin reader-pack load: identity spellings are used unchanged,
+    /// even where a reader pack would rename an identity.
     ///
     /// # Errors
     ///
@@ -252,7 +264,8 @@ impl Registry {
     /// # Errors
     ///
     /// Returns an error for an explicitly blank locale, an unavailable/unloadable embedded pack, or
-    /// a reference/projection/index validation failure.
+    /// a reference/projection/index validation failure. Locale IDs are otherwise matched exactly:
+    /// this method does not case-fold IDs or fall back after an explicit selection fails.
     pub fn load_for_locale(locale: Option<&str>) -> Result<Self, ExplainError> {
         let locale = match locale {
             Some(locale) if locale.trim().is_empty() => {
@@ -389,7 +402,8 @@ impl Registry {
     /// query is trimmed and lowercased; empty/whitespace-only queries return no hits. Matches are
     /// exact, prefix, or substring matches, not edit-distance correction. No result limit is
     /// imposed here. Entry categories, grammar IDs, and structured examples are not searched,
-    /// unlike the text fields named above.
+    /// unlike the text fields named above. Search scans the corpus rather than using the exact-key
+    /// indexes; prose matches therefore remain discoverable even when no lookup key matches.
     pub fn search(&self, query: &str) -> Vec<SearchHit<'_>> {
         let query = normalize_query(query);
         let mut hits: BTreeMap<String, SearchHit<'_>> = BTreeMap::new();
@@ -649,7 +663,8 @@ pub fn render_list(registry: &Registry) -> String {
 ///
 /// Records carry `term`, `kind`, `category`, and `summary` in the same order as [`render_list`]
 /// (kind groups, then registry order), so a consumer gets the plain list without parsing
-/// fixed-width text. Legacy entries are omitted.
+/// fixed-width text. Legacy entries are omitted. An empty registry serializes as `[]`; successful
+/// output is pretty JSON without a trailing newline and does not perform I/O.
 ///
 /// # Errors
 ///
@@ -729,18 +744,26 @@ const LIST_KIND_ORDER: [Kind; 8] = [
 /// Borrowed subset used by list JSON; avoids exposing full reference bodies in an inventory.
 #[derive(Serialize)]
 struct JsonListRow<'a> {
+    /// Display spelling, already projected if the registry uses a reader pack.
     term: &'a str,
+    /// Machine-readable reference taxonomy, serialized in kebab case.
     kind: Kind,
+    /// Topic bucket copied without localization or normalization here.
     category: &'a str,
+    /// List description; no body or structured examples are included.
     summary: &'a str,
 }
 
 /// Preserve alternate-key provenance without changing the exact-entry JSON shape.
 #[derive(Serialize)]
 struct JsonLookup<'a> {
+    /// Exact user query, retained even when the resolved entry uses another term.
     query: &'a str,
+    /// `alias` or `legacy`; exact hits bypass this wrapper entirely.
     resolved_via: &'static str,
+    /// Entry owning the matched key, not necessarily the replacement entry.
     entry: &'a Entry,
+    /// Replacement for a legacy hit; omitted, rather than JSON null, for alias hits.
     #[serde(skip_serializing_if = "Option::is_none")]
     canonical: Option<&'a Entry>,
 }

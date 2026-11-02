@@ -358,7 +358,7 @@ fn parse_text(width: NumericWidth, text: &str) -> Result<Value, RunnerError> {
     run_conversion(
         Type::Primitive(Primitive::Textus),
         integer(width),
-        Value::Str(text.to_owned()),
+        Value::Str(text.to_owned().into()),
         None,
     )
 }

@@ -2,6 +2,7 @@
 //!
 //! Discovery returns sorted `.fab` paths, plus `.proba` paths when requested,
 //! after checking canonical containment and source-count/metadata-byte limits.
+//! Limits bound selected sources, not directory count or total traversal work.
 //! Returned paths retain the spelling rooted at the caller's `source_root`;
 //! canonical paths are used for containment checks, not for deduplication.
 //! Directory aliases are followed without a visited-directory set, so callers
@@ -10,6 +11,7 @@
 //!
 //! Loading reads one UTF-8 file, peels frontmatter, selects its reader pack,
 //! and returns parsed syntax with its own interner and body-relative spans.
+//! Diagnostic line numbers, unlike syntax spans, are adjusted to the raw file.
 //! It does not resolve imports or establish analyzed HIR. The `analyze` module
 //! consumes these results to build `PackageFile` values and the package graph;
 //! manifest/frontmatter compatibility rules live in `frontmatter`.
@@ -59,11 +61,13 @@ use radix_module::diagnostics::DiagnosticConvert;
 pub struct LoadedPackageSource {
     /// Complete UTF-8 file contents, including any frontmatter delimiters.
     pub raw_source: String,
-    /// Peeled source text supplied to the lexer and parser.
+    /// Peeled source text supplied to the lexer and parser, with bytes unchanged.
+    /// May be empty; equals `raw_source` when there is no frontmatter.
     pub body: String,
     /// Byte offset where `body` begins in `raw_source`; zero without frontmatter.
     pub body_byte_offset: u32,
     /// Parsed `+++` metadata, or `None` when the file has no frontmatter block.
+    /// `Some` may contain an empty table; presence does not imply a locale declaration.
     pub frontmatter: Option<FileFrontmatter>,
     /// Reader pack used for parsing and retained for subsequent analysis.
     ///
@@ -95,6 +99,8 @@ pub struct LoadedPackageSource {
 /// This reads directory entries and file metadata, not source contents. Paths
 /// may change before the caller loads them; containment is checked at traversal
 /// time only. The source limits apply before any test-source filter is applied.
+/// In-root symlinks are followed; selected aliases are not collapsed. Selection
+/// excludes directories but does not otherwise require a regular-file type.
 ///
 /// # Errors
 ///
@@ -210,6 +216,7 @@ pub fn package_source_files(
 ///
 /// The canonical root identifies the failed traversal rather than blaming the
 /// last file visited, whose position depends on directory iteration order.
+/// On byte-count overflow, `observed` is the `u64::MAX` sentinel, not an exact sum.
 fn package_source_limit_diagnostic(
     source_root: &Path,
     issue: &str,
@@ -260,17 +267,22 @@ mod source_files_test;
 /// does not check the path's extension or canonical containment; discovery and
 /// import-resolution callers own those checks.
 ///
-/// Reader selection is explicit config first, then file frontmatter, then a
-/// configured pack, then `locale_loader(path, None)`, then the driver's English
-/// default. A declared frontmatter locale must yield a pack from the loader;
-/// it may not silently select the default. Manifest locale selection itself is
-/// the caller/configuration loader's responsibility, not a lookup here.
+/// Reader selection first honors `config.locale_pack_explicit`, taking its pack
+/// and bypassing frontmatter locale checks. Without that override, selection is
+/// file frontmatter, then a configured pack, then `locale_loader(path, None)`.
+/// Any pack-less success, including an explicit config with no pack, is resolved
+/// to the driver's English default: `None` does not request bare Latin lexing.
+/// A declared frontmatter locale must yield a pack from the loader; it may not
+/// silently select the default. Manifest locale selection itself is the
+/// caller/configuration loader's responsibility, not a lookup here.
 ///
-/// Appends this file's diagnostics without clearing existing entries. Lexer
-/// and parser spans remain body-relative; newly produced diagnostic line
-/// numbers are adjusted for frontmatter. Warnings and locale advisories can
-/// accompany `Some`, so success does not imply an empty diagnostic collection.
-/// Import binding, semantic analysis, and HIR construction happen later.
+/// Appends this file's diagnostics without clearing existing entries. Existing
+/// errors do not prevent a successful return for this file. Lexer and parser
+/// spans remain body-relative; newly produced diagnostic line numbers are
+/// adjusted for frontmatter, leaving prior diagnostics untouched. Warnings and
+/// locale advisories can accompany `Some`, so success does not imply an empty
+/// diagnostic collection. Import binding, semantic analysis, and HIR construction
+/// happen later; the returned syntax has not had package import names filled in.
 ///
 /// # Errors
 ///
@@ -366,6 +378,8 @@ pub fn load_package_source(
         .iter()
         .map(|suggestion| Diagnostic::from_locale_suggestion(&display_name, &body, suggestion))
         .collect();
+    // Mixed-script advice survives failed lexing. Edit-distance guesses need a supporting
+    // syntax/name error at their span; accent/width variants can survive without one.
     diagnostics.extend(
         lex_result
             .mixed_script_advisories
@@ -454,8 +468,9 @@ pub fn load_package_source(
 /// The outer `None` means a diagnostic was appended and loading must stop;
 /// `Some(None)` means no pack was supplied and the caller must load the default.
 /// An explicit config selection bypasses frontmatter locale validation, even
-/// when that explicit selection contains no pack. Otherwise a frontmatter
-/// declaration must load successfully, and loader diagnostics are preserved.
+/// when that explicit selection contains no pack. This selection step does not
+/// perform the caller's default-pack lookup. Otherwise a frontmatter declaration
+/// must load successfully, and loader diagnostics are preserved without relabeling.
 fn resolve_locale_pack(
     path: &Path,
     config: &Config,

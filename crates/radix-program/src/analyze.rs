@@ -36,7 +36,7 @@ use radix_module::driver::{
     analyze_source_with_kernel_template_admissions,
 };
 use radix_module::lexer::Interner;
-use radix_module::program::provider_unit_for_target;
+use radix_module::program::{provider_unit_for_peeled_target, provider_unit_for_target};
 use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 use radix_module::syntax::{ImportDecl, ImportKind, StmtKind};
 
@@ -678,7 +678,8 @@ fn analyze_package_spec_with_deadline(
     let mut failed_interface_paths = BTreeSet::new();
     // Provider emission needs its own analysis contract. Share that carried
     // result (including failure markers) across every edge to the same path.
-    let mut provider_carriage_minted: BTreeMap<PathBuf, CarriedProviderUnit> = BTreeMap::new();
+    let mut provider_carriage_minted: BTreeMap<(PathBuf, bool), CarriedProviderUnit> =
+        BTreeMap::new();
     // Native-binding crates are derived from the package root and lockfile at
     // the compiler-owned consumer; no product seam or analyzed-package shell
     // is needed to carry this artifact-plan fact.
@@ -994,7 +995,7 @@ fn analyze_package_spec_with_deadline(
             // cannot reproduce this package-level fold in isolation, so carry
             // the evaluated unit, including its nested provider view.
             provider_carriage_minted.insert(
-                file.path.clone(),
+                (file.path.clone(), false),
                 carried_provider_unit_from_evaluated(analysis.clone()),
             );
             // The interface extracted above predates the fold: an exported
@@ -1851,8 +1852,8 @@ fn visit_package_analysis_file<'a>(
 
 /// Build an import-path-keyed view of direct providers for later emission.
 ///
-/// `minted` shares each target path's first result across the package, including
-/// a `CarriedProviderUnit::Failed` marker. `provider_unit_for_target` owns the
+/// `minted` shares each target path/source-form pair's first result across the package, including
+/// a `CarriedProviderUnit::Failed` marker. The provider entry point owns the
 /// provider config/analysis contract; it can differ from the local node contract.
 /// Local targets use the already-loaded raw source, including frontmatter;
 /// libraries use the cached peeled interface body. Unresolved, unloaded,
@@ -1865,7 +1866,7 @@ fn provider_carriage_for_file(
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
     session: &Session,
-    minted: &mut BTreeMap<PathBuf, CarriedProviderUnit>,
+    minted: &mut BTreeMap<(PathBuf, bool), CarriedProviderUnit>,
 ) -> ProviderUnitView {
     let mut view = ProviderUnitView::default();
     for stmt in &file.program.statements {
@@ -1876,28 +1877,35 @@ fn provider_carriage_for_file(
             continue;
         }
         let import_path = file.interner.resolve(decl.path);
-        let (target_path, target_source) =
+        let (target_path, target_source, source_is_peeled) =
             match resolve_import(spec, library_resolver, &file.path, import_path) {
                 ImportResolution::Local(target) => {
                     let Some(target_file) = files_by_path.get(&target) else {
                         continue;
                     };
-                    (target, target_file.raw_source.clone())
+                    (target, target_file.raw_source.clone(), false)
                 }
                 ImportResolution::Library(module) => {
                     let Some(import) = library_import_binding(&file.interner, decl, module) else {
                         continue;
                     };
                     match library_interface_source(&import.module, library_cache) {
-                        Ok(source) => (import.module.interface_path.clone(), source),
+                        Ok(source) => (import.module.interface_path.clone(), source, true),
                         Err(_) => continue,
                     }
                 }
                 ImportResolution::Unsupported | ImportResolution::Error(_) => continue,
             };
+        let minted_key = (target_path, source_is_peeled);
         let carried = minted
-            .entry(target_path)
-            .or_insert_with_key(|path| provider_unit_for_target(session, path, &target_source));
+            .entry(minted_key)
+            .or_insert_with_key(|(path, is_peeled)| {
+                if *is_peeled {
+                    provider_unit_for_peeled_target(session, path, &target_source)
+                } else {
+                    provider_unit_for_target(session, path, &target_source)
+                }
+            });
         view.insert(import_path, carried.clone());
     }
     view

@@ -40,7 +40,7 @@ pub const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
 /// Diagnostic issue for specialized binding, shape, layout, argument, mode, target, return,
 /// or effect failures; the diagnostic's `reason` selects the failed check.
 pub const ISSUE_TYPE: &str = "nucleum_fragment_type";
-/// Diagnostic issue when a TryCall to a text-error device callee has no matching caller channel.
+/// Diagnostic issue when a `TryCall` to a text-error device callee has no matching caller channel.
 /// Composition can retain a callee's error return inside the caller, so the caller must also
 /// declare the direct primitive text error type recognized by this checker.
 pub const ISSUE_THROW_CALLER: &str = "nucleum_fragment_throw_caller";
@@ -55,7 +55,7 @@ pub struct FragmentInstantiationError {
     pub issue: &'static str,
     /// Failed obligation, such as `bindings`, `shape`, `argument`, or `caller_not_failable`.
     pub reason: &'static str,
-    /// Primary span of the ordinary call statement or TryCall terminator.
+    /// Primary span of the ordinary call statement or `TryCall` terminator.
     pub span: Span,
     /// Resolved callee's definition span; `None` when no concrete definition was available.
     pub definition_span: Option<Span>,
@@ -176,7 +176,7 @@ impl RoleKind {
 ///
 /// # Errors
 /// Returns diagnostics in function/block traversal order, with statement calls before each
-/// block's TryCall terminator. Usually only the first failing obligation per call is reported.
+/// block's `TryCall` terminator. Usually only the first failing obligation per call is reported.
 /// No diagnostics means the implemented context/signature checks passed, not that MIR is valid:
 /// unresolved direct targets are skipped, indirect device calls are rejected, and projected
 /// places/constants defer type checking to general validation. The target-type allowlist is
@@ -247,7 +247,7 @@ struct InstantiationChecker<'a> {
 }
 
 impl<'a> InstantiationChecker<'a> {
-    /// Visit only ordinary Call statements and TryCall terminators, not runtime intrinsics or
+    /// Visit only ordinary Call statements and `TryCall` terminators, not runtime intrinsics or
     /// calls nested inside value descriptors. General validation owns those representations.
     fn check_program(&mut self) {
         for function in self.functions {
@@ -286,7 +286,9 @@ impl<'a> InstantiationChecker<'a> {
         span: Span,
     ) {
         let Some((callee_id, callee_role, definition_span)) = self.resolve_callee(target) else {
-            if matches!(caller, RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel)
+            if let Some((callee_role, definition_span)) = self.uninstantiated_definition_role(target) {
+                self.check_uninstantiated_role(caller, callee_role, span, definition_span);
+            } else if matches!(caller, RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel)
                 && matches!(target, MirCallee::Closure(_) | MirCallee::Value(_))
             {
                 self.context(caller, "host_callable", span, None);
@@ -449,7 +451,7 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     /// Compare same-kind tensor/vector/matrix/sparse shapes by semantic index equality,
-    /// not numerical IndexId equality. Unknown operand types are deferred, not defaulted.
+    /// not numerical `IndexId` equality. Unknown operand types are deferred, not defaulted.
     fn shape_mismatch(
         &self,
         caller_fn: &MirFunction,
@@ -550,6 +552,52 @@ impl<'a> InstantiationChecker<'a> {
                     | DeviceEffectKind::DeviceIntrinsic
             )
         })
+    }
+
+    /// Classify an explicit definition even when its requested specialization was
+    /// not instantiated. The source body is consulted only for its role and
+    /// definition location, never as a substitute signature.
+    fn uninstantiated_definition_role(&self, callee: &MirCallee) -> Option<(RoleKind, Option<Span>)> {
+        let MirCallee::Definition { source, type_args } = callee else {
+            return None;
+        };
+        if type_args.is_empty() {
+            return None;
+        }
+        if let Some(function) = self.functions_by_source.get(source) {
+            return Some((self.role_of_function(function), Some(function.span)));
+        }
+        let role = match self.roles.get(source)? {
+            MirDeviceRole::Kernel => RoleKind::Entry,
+            MirDeviceRole::Fragment => RoleKind::Fragment,
+        };
+        Some((role, None))
+    }
+
+    /// Apply role-only prohibitions when an explicit specialization is absent.
+    /// Signature obligations require the exact requested instance and are not
+    /// inferred from a different same-source body.
+    fn check_uninstantiated_role(
+        &mut self,
+        caller: RoleKind,
+        target_role: RoleKind,
+        span: Span,
+        definition_span: Option<Span>,
+    ) {
+        let reason = match (caller, target_role) {
+            (RoleKind::Fragment, RoleKind::Entry) => Some("entry_callee"),
+            (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Graphics) => {
+                Some("graphics_stage")
+            }
+            (RoleKind::Ordinary | RoleKind::Graphics, RoleKind::Fragment)
+            | (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Ordinary) => {
+                Some("host_callable")
+            }
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            self.context(caller, reason, span, definition_span);
+        }
     }
 
     /// Prefer the first source/type-argument monomorphization, then the first same-source body.

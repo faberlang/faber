@@ -614,8 +614,11 @@ impl Lowerer<'_> {
         self.push_scope();
         let mut params = Vec::new();
         for (ordinal, param) in decl.params.iter().enumerate() {
-            let lowered =
-                self.lower_param(param, true, Some(HirTypeSlot::Parameter(ordinal as u32)));
+            let lowered = self.lower_param(
+                param,
+                true,
+                Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
+            );
             self.bind_local(lowered.name, lowered.def_id);
             self.parameter_ordinals
                 .insert(lowered.def_id, u32::try_from(ordinal).unwrap_or(u32::MAX));
@@ -933,7 +936,7 @@ impl Lowerer<'_> {
             params.push(self.lower_param(
                 param,
                 true,
-                Some(HirTypeSlot::Parameter(ordinal as u32)),
+                Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
             ));
         }
 
@@ -1225,7 +1228,11 @@ impl Lowerer<'_> {
                 .iter()
                 .enumerate()
                 .map(|(ordinal, param)| {
-                    self.lower_param(param, false, Some(HirTypeSlot::Parameter(ordinal as u32)))
+                    self.lower_param(
+                        param,
+                        false,
+                        Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
+                    )
                 })
                 .collect(),
             ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
@@ -1366,10 +1373,11 @@ impl Lowerer<'_> {
                     .source_alias
                     .as_ref()
                     .map_or(name, |ident| ident.name);
+                let ordinal = crate::ordinal_u32(order);
                 let ty = self.lower_authored_type(
                     radix_hir::HirTypeSite {
                         owner: radix_hir::HirOwnerRef::Def(def_id),
-                        slot: HirTypeSlot::Field(order as u32),
+                        slot: HirTypeSlot::Field(ordinal),
                     },
                     &column.ty,
                     false,
@@ -1381,7 +1389,7 @@ impl Lowerer<'_> {
                     source,
                     ty,
                     nullable,
-                    order: u32::try_from(order).expect("schema column count exceeds u32::MAX"),
+                    order: ordinal,
                 }
             })
             .collect();

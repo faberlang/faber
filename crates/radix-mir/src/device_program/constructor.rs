@@ -1874,31 +1874,30 @@ fn dependency_ordered_launches(
     }
     // A later host call may overwrite a value an earlier call read even when
     // no produced value connects the two launches. Preserve that call order in
-    // the serialized launch list; only retained value flows enter semantic dependencies.
-    for first in &program.launches {
-        let Some(first_function) = program
-            .kernels
-            .get(first.kernel_index)
-            .map(|kernel| kernel.function)
-        else {
+    // the serialized launch list, but only for pairs sharing a buffer where
+    // at least one side writes it; only retained value flows enter semantic dependencies.
+    let host_order_candidates = host_order_candidate_pairs(program);
+    let launch_functions: BTreeMap<LaunchId, MirFunctionId> = program
+        .launches
+        .iter()
+        .filter_map(|launch| {
+            program
+                .kernels
+                .get(launch.kernel_index)
+                .map(|kernel| (launch.id, kernel.function))
+        })
+        .collect();
+    for &(first_id, second_id) in &host_order_candidates {
+        let (Some(&first_function), Some(&second_function)) = (
+            launch_functions.get(&first_id),
+            launch_functions.get(&second_id),
+        ) else {
             continue;
         };
-        for second in &program.launches {
-            if first.id == second.id {
-                continue;
-            }
-            let Some(second_function) = program
-                .kernels
-                .get(second.kernel_index)
-                .map(|kernel| kernel.function)
-            else {
-                continue;
-            };
-            if wiring.is_before(first_function, second_function)
-                && !wiring.is_before(second_function, first_function)
-            {
-                ordering_edges.insert((first.id, second.id));
-            }
+        if wiring.is_before(first_function, second_function)
+            && !wiring.is_before(second_function, first_function)
+        {
+            ordering_edges.insert((first_id, second_id));
         }
     }
     let mut indegree: BTreeMap<LaunchId, usize> = BTreeMap::new();
@@ -1950,6 +1949,50 @@ fn dependency_ordered_launches(
     let mut sorted = program.launches.clone();
     sorted.sort_by_key(|launch| position.get(&launch.id).copied().unwrap_or(usize::MAX));
     Ok(sorted)
+}
+
+/// Return directed candidate pairs for host ordering, indexed by buffer identity.
+///
+/// Read/read sharing is not a hazard. A shared buffer contributes candidate orderings only when
+/// at least one launch writes it; disjoint launches are never compared by the host-order pass.
+#[must_use]
+pub(super) fn host_order_candidate_pairs(
+    program: &DeviceProgram,
+) -> BTreeSet<(LaunchId, LaunchId)> {
+    let mut accesses: BTreeMap<BufferId, BTreeMap<LaunchId, bool>> = BTreeMap::new();
+    for launch in &program.launches {
+        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+            continue;
+        };
+        for resource in &kernel.resources {
+            let writes = matches!(
+                resource.access,
+                MirKernelResourceAccess::Write | MirKernelResourceAccess::ReadWrite
+            );
+            accesses
+                .entry(resource.buffer.id)
+                .or_default()
+                .entry(launch.id)
+                .and_modify(|already_writes| *already_writes |= writes)
+                .or_insert(writes);
+        }
+    }
+
+    let mut candidates = BTreeSet::new();
+    for launches in accesses.values() {
+        for (&writer, &writes) in launches {
+            if !writes {
+                continue;
+            }
+            for &other in launches.keys() {
+                if writer != other {
+                    candidates.insert((writer, other));
+                    candidates.insert((other, writer));
+                }
+            }
+        }
+    }
+    candidates
 }
 
 /// The raw cycle extracted when the launch ordering fails: the launch path
@@ -2125,11 +2168,10 @@ fn cycle_witness(
         ),
     };
     let buffer = cycle.flow_edge.map(|edge| {
-        let name = program
-            .buffer_registry()
-            .buffer(edge.buffer)
-            .map(|entry| entry.identity.name.clone())
-            .unwrap_or_else(|| edge.buffer.0.to_string());
+        let name = program.buffer_registry().buffer(edge.buffer).map_or_else(
+            || edge.buffer.0.to_string(),
+            |entry| entry.identity.name.clone(),
+        );
         (edge.buffer, name)
     });
     DependencyCycleWitness {

@@ -45,8 +45,9 @@ pub use d64_fault::{D64_FAULT_TEXT, d64_fault_site, is_d64_type};
 pub use error::*;
 /// Guard selection, fault-site forms, and transfer-slice analysis; owned by `lane_index.rs`.
 pub use lane_index::{
-    IndexGuard, LaneIndexProof, LaneWriteMap, LaneWriteSelector, UnprovenIndex,
-    UnprovenVectorIndex, lane_write_maps, unproven_indexes, unproven_vector_indexes,
+    IndexGuard, LaneIndexProof, LaneReadMap, LaneWriteMap, LaneWriteSelector, UnprovenIndex,
+    UnprovenVectorIndex, lane_identity_sum, lane_read_maps, lane_write_maps, unproven_indexes,
+    unproven_vector_indexes,
 };
 /// Host launch/graphics descriptions and descriptor projections; owned by `launch.rs`.
 pub use launch::*;
@@ -56,8 +57,9 @@ pub use resource::*;
 pub use signature::{ParameterAliases, grid_reduce_helper_tensors};
 /// Signature assembly details shared within MIR, not additional public entry recognition APIs.
 pub(crate) use signature::{
-    append_gather_axis_extent_resources, append_matmul_runtime_extent_resources, grid_reduce_node,
-    grid_reduce_partial_layout, scan_node, scan_partial_layout,
+    append_gather_axis_extent_resources, append_matmul_runtime_extent_resources,
+    append_tensor_axis_extent_resources, grid_reduce_node, grid_reduce_partial_layout, scan_node,
+    scan_partial_layout,
 };
 /// Constant-throw site recovery in MIR order; owned by `throw_sites.rs`.
 pub use throw_sites::{ThrowSite, throw_sites};

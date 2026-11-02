@@ -798,6 +798,75 @@ fn constructor_decomposes_a_runtime_shaped_elementwise_tail() {
             .any(|resource| resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT),
         "the matmul resources carry the runtime marker"
     );
+    let emitted_resource_names: std::collections::BTreeSet<_> = matmul_kernel
+        .resources
+        .iter()
+        .map(|resource| resource.buffer.name.as_str())
+        .collect();
+    assert!(
+        ["a", "b", "m"]
+            .into_iter()
+            .all(|name| emitted_resource_names.contains(name)),
+        "the decomposed matmul keeps each operand/output resource identity: {emitted_resource_names:?}"
+    );
+    assert!(
+        matmul_kernel.resources.iter().all(|resource| {
+            resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
+                && resource.version.shape.is_none()
+        }),
+        "every emitted matmul storage resource remains run-time shaped"
+    );
+
+    // The emission signature carries each runtime axis separately, even
+    // though the device-program storage buffers retain only the flattened
+    // launch-time marker.
+    let source = &validated.program().functions[0];
+    let runtime_parameters = |ty: MirType| {
+        let Type::Tensor(_, shape) = types.get(ty.semantic_id()) else {
+            panic!("expected tensor type")
+        };
+        let IndexExpr::Tuple(dims) = types.get_index(*shape) else {
+            panic!("expected rank-two tuple shape")
+        };
+        dims.iter()
+            .map(|&dim| match types.get_index(dim) {
+                IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter { parameter }) => {
+                    *parameter
+                }
+                other => panic!("expected runtime scalar parameter axis, got {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(runtime_parameters(source.params[0].ty), vec![0, 1]);
+    assert_eq!(runtime_parameters(source.params[1].ty), vec![1, 2]);
+    assert_eq!(runtime_parameters(source.locals[3].ty), vec![0, 2]);
+    let decomposition =
+        crate::kernel_decomposition::decompose_kernel_function(source, validated.validation())
+            .expect("the runtime fixture decomposes into recipe subchains");
+    let first_subchain = &decomposition.subchains[0];
+    let subchain = decomposition.subchain_function(source, 0, &types);
+    let contract = crate::abi::collection_op_contract(&subchain, validated.validation())
+        .expect("the decomposed matmul contract resolves")
+        .expect("the subchain has a matmul contract");
+    let signature = crate::device_program_plans::subchain_signature_for_emission_with_source(
+        &subchain,
+        &contract,
+        validated.validation(),
+        &first_subchain.outputs,
+        Some(source),
+    )
+    .expect("the runtime matmul subchain emission signature resolves");
+    let runtime_axes: Vec<_> = signature
+        .resources()
+        .filter_map(|resource| match resource.kind {
+            MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding,
+                axis,
+            } => Some((tensor_binding, axis)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runtime_axes, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
 
     let tail = program
         .kernels
@@ -1296,7 +1365,11 @@ fn build_in_place_update(
 /// A reader writes an unrelated result, then a later writer replaces its
 /// input. The writer is declared first so only host call order can put the
 /// read before the overwrite; no data-flow edge connects the two launches.
-fn independent_reuse_functions(types: &mut TypeTable, interner: &mut Interner) -> Vec<MirFunction> {
+fn independent_reuse_functions(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    writer_output_local: u32,
+) -> Vec<MirFunction> {
     let r4 = rank1_tensor_ty(types, 4);
     let vacuum = vacuum_ty(types);
     let writer = device_function(
@@ -1337,9 +1410,17 @@ fn independent_reuse_functions(types: &mut TypeTable, interner: &mut Interner) -
         3,
         interner,
         "main",
-        &[(20, "old", r4), (21, "replacement", r4), (22, "stage", r4)],
+        &[
+            (20, "old", r4),
+            (21, "replacement", r4),
+            (22, "stage", r4),
+            (23, "new", r4),
+        ],
         &[],
-        vec![host_call_into(2, &[20], 22), host_call_into(1, &[21], 20)],
+        vec![
+            host_call_into(2, &[20], 22),
+            host_call_into(1, &[21], writer_output_local),
+        ],
         None,
         Vec::new(),
         vacuum,
@@ -1352,7 +1433,25 @@ fn build_independent_reuse()
 -> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
-    let functions = independent_reuse_functions(&mut types, &mut interner);
+    let functions = independent_reuse_functions(&mut types, &mut interner, 20);
+    let validated = validated(&types, functions);
+    build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .map(|(program, semantics, _)| (program, semantics))
+}
+
+fn build_disjoint_host_order()
+-> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = independent_reuse_functions(&mut types, &mut interner, 23);
     let validated = validated(&types, functions);
     build_device_program(
         &validated,
@@ -1417,6 +1516,58 @@ fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
     program
         .validate_with_semantics(&semantics)
         .expect("the ordered roots and their initialization validate together");
+}
+
+#[test]
+fn host_order_candidates_require_a_shared_buffer_with_a_write() {
+    let (mut program, _) = build_independent_reuse().expect("shared-buffer fixture builds");
+    assert_eq!(
+        super::constructor::host_order_candidate_pairs(&program),
+        BTreeSet::from([(LaunchId(1), LaunchId(2)), (LaunchId(2), LaunchId(1))]),
+        "shared read/write access is a host-order candidate"
+    );
+
+    let reader = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("reader kernel");
+    let shared_buffer = reader
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("reader consumes old")
+        .buffer
+        .id;
+    let writer = program
+        .kernels
+        .iter_mut()
+        .find(|kernel| kernel.function == MirFunctionId(1))
+        .expect("writer kernel");
+    writer
+        .resources
+        .iter_mut()
+        .find(|resource| resource.buffer.id == shared_buffer)
+        .expect("writer overwrites old")
+        .access = MirKernelResourceAccess::Read;
+    assert!(
+        super::constructor::host_order_candidate_pairs(&program).is_empty(),
+        "read/read sharing is not an overwrite hazard"
+    );
+}
+
+#[test]
+fn host_call_order_does_not_order_disjoint_buffers() {
+    let (program, _) = build_disjoint_host_order().expect("disjoint calls build");
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(1, 0), (2, 1)],
+        "disjoint calls retain deterministic declaration order, not host-call order"
+    );
 }
 
 /// `fwd(w, y)` then `upd(y, w)` in a host loop: `fwd` reads the `w` that `upd`

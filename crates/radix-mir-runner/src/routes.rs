@@ -94,7 +94,9 @@ fn exit_process<H: Host + ?Sized>(
 ) -> Result<Vec<Value>, Value> {
     let args = opener_args(opener);
     let [Value::Int(code)] = args.as_slice() else {
-        return Err(Value::Str("processus:exi code must be numerus".to_owned()));
+        return Err(Value::Str(
+            "processus:exi code must be numerus".to_owned().into(),
+        ));
     };
     #[allow(clippy::cast_possible_truncation)]
     host.exit(*code as i32);
@@ -154,7 +156,7 @@ fn unsigned_byte_list(opener: &Value) -> Option<Vec<u8>> {
 fn value_to_arg(value: &Value) -> Option<Arg> {
     match value {
         Value::Nil | Value::Unit => Some(Arg::Nil),
-        Value::Str(text) => Some(Arg::Str(text.clone())),
+        Value::Str(text) => Some(Arg::Str(text.to_string())),
         Value::Int(n) => Some(Arg::Int(*n)),
         Value::Float(value) => Some(Arg::Float(*value)),
         Value::Bool(value) => Some(Arg::Bool(*value)),
@@ -166,7 +168,7 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
                     items
                         .iter()
                         .filter_map(|item| match item {
-                            Value::Str(text) => Some(text.clone()),
+                            Value::Str(text) => Some(text.to_string()),
                             _ => None,
                         })
                         .collect(),
@@ -192,7 +194,7 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
                 let Value::Str(text) = value else {
                     continue;
                 };
-                fields.push((name.clone(), text.clone()));
+                fields.push((name.clone(), text.to_string()));
             }
             Some(Arg::Map(fields))
         }
@@ -205,7 +207,7 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
                 let Value::Str(text) = value else {
                     continue;
                 };
-                fields.push((name.clone(), text.clone()));
+                fields.push((name.clone(), text.to_string()));
             }
             Some(Arg::Map(fields))
         }
@@ -243,7 +245,10 @@ fn reply_to_values(reply: Reply) -> Vec<Value> {
         Reply::Unit => Vec::new(),
         // `Strs` is the only terminal that expands to several content items;
         // every other reply maps to at most one value.
-        Reply::Strs(values) => values.into_iter().map(Value::Str).collect(),
+        Reply::Strs(values) => values
+            .into_iter()
+            .map(|value| Value::Str(value.into()))
+            .collect(),
         other => reply_to_value(other).into_iter().collect(),
     }
 }
@@ -261,10 +266,13 @@ fn reply_to_value(reply: Reply) -> Option<Value> {
         Reply::Bool(value) => Some(Value::Bool(value)),
         Reply::Int(value) => Some(Value::Int(value)),
         Reply::Float(value) => Some(Value::Float(value)),
-        Reply::Str(value) => Some(Value::Str(value)),
+        Reply::Str(value) => Some(Value::Str(value.into())),
         Reply::Bytes(value) => Some(Value::Octeti(value)),
         Reply::Strs(values) => Some(Value::Array(Rc::new(RefCell::new(
-            values.into_iter().map(Value::Str).collect(),
+            values
+                .into_iter()
+                .map(|value| Value::Str(value.into()))
+                .collect(),
         )))),
         Reply::Map(fields) => {
             let mut map = FxHashMap::default();
@@ -316,7 +324,7 @@ fn db_value_to_arg(value: &Value) -> Result<Arg, &'static str> {
         Value::Bool(value) => Ok(Arg::Bool(*value)),
         Value::Int(value) => Ok(Arg::Int(*value)),
         Value::Float(value) => Ok(Arg::Float(*value)),
-        Value::Str(value) => Ok(Arg::Str(value.clone())),
+        Value::Str(value) => Ok(Arg::Str(value.to_string())),
         Value::Octeti(value) => Ok(Arg::Bytes(value.clone())),
         Value::Array(values) => values
             .borrow()
@@ -375,8 +383,14 @@ fn db_tagged_blob(fields: &Rc<RefCell<FxHashMap<MapKey, Value>>>) -> Result<Arg,
 /// stored as strings in a fresh map. Database faults use their own record instead.
 pub(crate) fn fault_record_value(kind: &str, path: &str) -> Value {
     let mut map = FxHashMap::default();
-    map.insert(MapKey::Str("kind".to_owned()), Value::Str(kind.to_owned()));
-    map.insert(MapKey::Str("path".to_owned()), Value::Str(path.to_owned()));
+    map.insert(
+        MapKey::Str("kind".to_owned()),
+        Value::Str(kind.to_owned().into()),
+    );
+    map.insert(
+        MapKey::Str("path".to_owned()),
+        Value::Str(path.to_owned().into()),
+    );
     Value::Map(Rc::new(RefCell::new(map)))
 }
 

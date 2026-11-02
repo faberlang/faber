@@ -1,15 +1,21 @@
-//! Package Python builds: write the compiler's planned module set and the
-//! entry, then print the entry path.
+//! Persist the Python entry and sibling modules returned by package compilation.
 //!
-//! The assembly (`package`) emits every sibling unit as its own importable
-//! module file with the imports the per-unit emitter spells
-//! (`import planum as geometry`) and travels to the dispatch through the
-//! [`radix::program::emit::EmissionSeams::emit_python`] seam; this module
-//! writes the set under `target/faber/python` — an explicit `--out-dir`
-//! relocates it — with the entry as `main.py`, so running `python3 main.py`
-//! resolves the sibling imports from the same directory (or a nested package
-//! directory, which Python 3 treats as a namespace package).
+//! `python_build::package` assembles analyzed HIR through the Python emission seam in
+//! `faber_emission_seams`; this module owns only delivery of that result. It requires Python
+//! output with compiler-planned relative sibling paths and writes `main.py`, those siblings,
+//! and `.faber-python-modules.json`. The default root is the layout's `target/faber/python`;
+//! an explicit output directory relocates the whole set. Python resolves sibling imports from
+//! the entry's directory, including nested namespace packages; no stream concatenation occurs.
+//!
+//! Absent or wrong-family output is refused before any output-directory mutation. Compilation
+//! diagnostics are printed; write/cleanup failures are returned as package diagnostics. Stale
+//! recorded modules are removed before new files are written, with the ownership record last.
+//! Cleanup checks recorded paths, but writes trust compiler paths and the output tree. Updates
+//! are neither transactional nor locked: a failed build can leave a partial set, and callers
+//! must serialize builds sharing a directory. Python postprocessing currently launches no tools;
+//! this builder neither checks Python syntax nor runs the entry. `package::cmd` reports its path.
 
+/// In-memory assembly behind the compiler's Python package-emission callback.
 pub(crate) mod package;
 
 use std::collections::BTreeSet;
@@ -22,16 +28,32 @@ use serde_json::json;
 
 use super::faber_emission_seams;
 
+/// Target passed to shared source postprocessing; callers must also configure Python emission.
 const PYTHON_TARGET: radix::module::codegen::Target = radix::module::codegen::Target::HirPython;
 
 /// The entry file every Python package writes: the compiler's assembly
 /// constant (it refuses sibling modules whose identity writes this file).
 const ENTRY_FILE: &str = radix::program::PYTHON_ENTRY_FILE;
 
-/// Write the package's Python module set and return the entry path.
+/// Compile and write a Python module set, returning its `main.py` path without running it.
 ///
-/// Compilation diagnostics are printed here (the Go adapter's shape) so the
-/// caller only reports the failure exit.
+/// The caller supplies a Python-target configuration, discovery layout, and output directory;
+/// `.` selects the layout-owned default. `format` and `linter` pass through shared
+/// postprocessing. The optional locale pack affects diagnostic rendering only. Compilation
+/// diagnostics are printed before inspecting output; on absent output, those same diagnostics
+/// are also returned. A caller that renders the returned batch will therefore print it again.
+/// An empty sibling list is valid and writes only the entry and ownership record. The returned
+/// path keeps the output root's spelling and may be relative; success proves the writes finished,
+/// not that an interpreter has accepted the source. Sibling paths and names must already have
+/// passed assembly's collision checks, and the output tree must be trusted against symlink
+/// redirection during writes. Only stale-file deletion uses the confinement checks below.
+///
+/// # Errors
+/// Returns compiler diagnostics when output is absent, one package diagnostic for a wrong
+/// output family, or one filesystem diagnostic for writing/cleanup failure. Filesystem errors
+/// carry the cannot-create exit classification. No rollback is attempted after partial writes.
+///
+/// Diagnostic rendering in expanded mode may terminate the process on a rendering failure.
 pub(crate) fn build_python_program(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -49,6 +71,8 @@ pub(crate) fn build_python_program(
         diagnostic_mode,
         locale_pack,
     );
+    // Warning policy can suppress the primary output while leaving sibling files in the
+    // envelope. Never publish those siblings unless the primary result is usable too.
     let Some(output) = result.compile_result.output else {
         return Err(result.compile_result.diagnostics);
     };
@@ -89,10 +113,14 @@ fn python_output_dir(layout: &BuildLayout, out_dir: &Path) -> PathBuf {
     }
 }
 
-/// Write the entry and every sibling module file, then record the set as
-/// this build's owned files. Stale files from the previous build (a unit
-/// renamed or removed since) go first, deleted only when the previous
-/// build's record names them.
+/// Remove stale recorded modules, write siblings and entry, then replace the ownership record.
+///
+/// Compiler-supplied paths are trusted for writes. The ownership set normalizes `\` to `/`
+/// only for recording/comparison; it is not a write-path validator. Cleanup precedes writes so
+/// renamed modules cannot shadow the new package. The old record stays until all writes
+/// succeed, but neither files nor record replacement are transactional or locked. Module bodies
+/// are UTF-8 source, and list order determines overwrite order if the assembly contract is broken;
+/// the ownership set deduplicates names for cleanup, not for write validation.
 fn write_python_module_set(
     output_dir: &Path,
     entry_code: &str,
@@ -140,8 +168,10 @@ fn write_python_module_set(
     Ok(())
 }
 
-/// One emitted Python file, through the shared postprocess seam (a no-op for
-/// Python until a formatter or linter joins the target).
+/// Postprocess one emitted file and overwrite its destination.
+///
+/// Python currently passes through shared postprocessing unchanged. That seam owns any tool
+/// warnings; a write failure here returns a cannot-create package diagnostic without printing.
 fn write_python_file(
     path: &Path,
     code: &str,
@@ -160,16 +190,19 @@ fn write_python_file(
     })
 }
 
-/// Delete the previous build's files this build no longer writes, then the
-/// directories it emptied (best effort: a non-owned leftover such as
-/// `__pycache__` keeps its directory).
+/// Delete stale recorded `.py` names, then attempt to remove their empty parent directories.
 ///
-/// The record — not the directory listing — names what may go: a `.py` the
-/// record does not list (a user's file in a shared `--out-dir`) is never
-/// touched, a record this build cannot read cleans nothing, a recorded
-/// name cleanup cannot confine to the output root (absolute, `..`, or
-/// symlinked out of it) deletes nothing, and a recorded name that has
-/// become a symlink unlinks the link itself, never the file it points at.
+/// Only names absent from `owned` are considered; no readable record or canonical output root
+/// means no cleanup. Candidate paths must pass `confined_owned_file`. Regular files and
+/// symlinks are unlinked by recorded name, never by canonical target; other entry kinds stay.
+/// A recorded name that is still in `owned` is not inspected here; subsequent writes overwrite
+/// it under the compiler-path trust contract rather than reusing this deletion check.
+/// A dangling symlink or one whose target is outside the root fails the candidate check and
+/// stays. Files absent from the record are not enumerated for deletion.
+///
+/// Directory cleanup considers immediate parents only, deepest first, and tolerates nonempty
+/// or missing directories. Other removal errors stop the build; prior deletions are not undone.
+/// Canonicalization and deletion are separate operations, not a race-free filesystem boundary.
 fn remove_previously_owned_python_files(
     output_dir: &Path,
     owned: &BTreeSet<String>,
@@ -188,11 +221,8 @@ fn remove_previously_owned_python_files(
         if owned.contains(&file) {
             continue;
         }
-        // WHY: the record is this build's own output, so a recorded name
-        // may delete only what [`confined_owned_file`] can confine to the
-        // output root — a hand-edited record naming anything else (a
-        // `C:\victim.py`, a `link/victim.py` under a planted parent
-        // symlink) deletes nothing.
+        // The record can be hand-edited; do not treat every stored string as an owned path.
+        // Check lexical form and canonical candidate location before unlinking the name.
         let Some((path, parent)) = confined_owned_file(&root, output_dir, &file) else {
             continue;
         };
@@ -219,8 +249,8 @@ fn remove_previously_owned_python_files(
         })?;
         emptied_dirs.push(parent);
     }
-    // Deepest first, so a nested module directory disappears before its
-    // parent is judged empty. The output root itself is never removed.
+    // Order candidate parents deepest first if several levels are represented in the record.
+    // Only immediate parents collected above are tried; no recursive ancestor pruning occurs.
     emptied_dirs.sort_by(|a, b| b.components().cmp(a.components()));
     emptied_dirs.dedup();
     for dir in emptied_dirs {
@@ -252,15 +282,15 @@ fn remove_previously_owned_python_files(
     Ok(())
 }
 
-/// Resolve one recorded file to what cleanup may delete: a plain relative
-/// `.py` name — every component `Normal`, no backslash — whose canonical
-/// location stays inside the canonical output root. Returns the recorded
-/// path itself, so a name turned into a symlink unlinks the link and never
-/// what it points at, plus the canonical directory the link lives in for
-/// empty-directory cleanup. Anything else a hand-edited record might name
-/// (an absolute path, a `..` walk, a Windows drive such as `C:\victim.py`,
-/// or a segment such as `link/` that symlinks out of the root) is not this
-/// build's output and deletes nothing.
+/// Check a recorded name and return its lexical path plus canonical immediate parent.
+///
+/// Requires a nonempty `.py` suffix, no backslashes, only normal path components, and an
+/// existing candidate whose canonical target is under canonical `root`. Returns `None` on
+/// any failed check or canonicalization, including dangling symlinks. The returned deletion
+/// path preserves a final symlink so cleanup unlinks the name rather than its target.
+/// The parent is canonicalized separately for directory cleanup; only the candidate target
+/// receives the root-prefix check in this function. These checks apply to stale deletions,
+/// not to module writes or the ownership record's own path.
 fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<(PathBuf, PathBuf)> {
     if file.is_empty() || !file.ends_with(".py") || file.contains('\\') {
         return None;
@@ -278,17 +308,20 @@ fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<(Pa
     Some((path, parent))
 }
 
-/// The owned-file record's path inside the output directory:
-/// `.faber-python-modules.json`, the JSON list of files the previous build
-/// of this package wrote. Cleanup deletes only files the record names, so a
-/// build never touches a `.py` it did not write — the output directory can
-/// be a user-supplied `--out-dir`.
+/// Path of `.faber-python-modules.json`, which records intended ownership for stale cleanup.
+///
+/// The record, rather than a directory listing, supplies deletion candidates so a shared
+/// `--out-dir` can contain unrelated files. It is ordinary editable JSON, not an authenticated
+/// ownership proof; cleanup separately checks candidate names and canonical targets.
 fn owned_record_path(output_dir: &Path) -> PathBuf {
     output_dir.join(".faber-python-modules.json")
 }
 
-/// The files the previous build recorded, or `None` when no readable record
-/// exists (first build, or a record another writer clobbered).
+/// Read string entries from the previous record's `files` array.
+///
+/// `None` means a missing/unreadable file, invalid JSON, or a missing/non-array `files` field;
+/// cleanup then does nothing. Non-string array elements are silently ignored, so `Some([])`
+/// is also possible. Names are checked for deletion only by the cleanup consumer.
 fn read_owned_record(output_dir: &Path) -> Option<Vec<String>> {
     let raw = fs::read_to_string(owned_record_path(output_dir)).ok()?;
     let record = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
@@ -301,7 +334,12 @@ fn read_owned_record(output_dir: &Path) -> Option<Vec<String>> {
     )
 }
 
-/// Record this build's owned files, so the next build can clean exactly them.
+/// Overwrite the JSON ownership record with a deterministic, sorted `files` array.
+///
+/// Called after module writes succeed. Returns a cannot-create diagnostic on failure; the
+/// record is written directly rather than atomically replaced, so interruption can invalidate it.
+/// It records names only, not file hashes: later cleanup cannot distinguish a generated file from
+/// user edits at the same recorded name.
 fn write_owned_record(output_dir: &Path, owned: &BTreeSet<String>) -> Result<(), Diagnostic> {
     let record = json!({"files": owned.iter().collect::<Vec<_>>()});
     fs::write(owned_record_path(output_dir), format!("{record}\n")).map_err(|err| {

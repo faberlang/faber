@@ -349,10 +349,9 @@ impl FunctionBuilder<'_> {
         for arm in arms {
             let pattern = self.discerne_switch_arm_pattern(arm)?;
             match pattern {
-                HirPattern::Variant(variant, fields) => {
+                HirPattern::Variant(variant, _) => {
                     self.lower_unit_variant_arm(
                         *variant,
-                        fields,
                         pattern,
                         value,
                         &scrutinee_place,
@@ -362,10 +361,9 @@ impl FunctionBuilder<'_> {
                         &mut reaches_join,
                     )?;
                 }
-                HirPattern::Alias(_, _, inner) if let HirPattern::Variant(variant, fields) = inner.as_ref() => {
+                HirPattern::Alias(_, _, inner) if let HirPattern::Variant(variant, _) = inner.as_ref() => {
                     self.lower_unit_variant_arm(
                         *variant,
-                        fields,
                         pattern,
                         value,
                         &scrutinee_place,
@@ -476,9 +474,9 @@ impl FunctionBuilder<'_> {
                             hits.push((pattern, place, *ty));
                         }
                     }
-                    HirPattern::Variant(variant, fields) => {
+                    HirPattern::Variant(variant, _) => {
                         let then_id = self.fresh_block(arm.span);
-                        let condition = self.variant_probe_condition(*variant, fields, value, place, *ty, arm.span)?;
+                        let condition = self.variant_probe_condition(*variant, value, arm.span)?;
                         self.terminate_current(
                             MirTerminatorKind::Branch { condition, then_block: then_id, else_block: else_id },
                             arm.span,
@@ -551,7 +549,6 @@ impl FunctionBuilder<'_> {
     fn lower_unit_variant_arm(
         &mut self,
         variant: DefId,
-        fields: &[HirPattern],
         payload_pattern: &HirPattern,
         value: &MirOperand,
         scrutinee_place: &MirPlace,
@@ -562,8 +559,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         let then_id = self.fresh_block(arm.span);
         let else_id = self.fresh_block(arm.span);
-        let condition =
-            self.variant_probe_condition(variant, fields, value, scrutinee_place, scrutinee_ty, arm.span)?;
+        let condition = self.variant_probe_condition(variant, value, arm.span)?;
         self.terminate_current(
             MirTerminatorKind::Branch { condition, then_block: then_id, else_block: else_id },
             arm.span,
@@ -605,7 +601,7 @@ impl FunctionBuilder<'_> {
                 HirPattern::Alias(_, _, inner) => inner.as_ref(),
                 other => other,
             };
-            let HirPattern::Variant(variant, fields) = variant_pattern else {
+            let HirPattern::Variant(variant, _) = variant_pattern else {
                 self.errors.push(MirError::unsupported(
                     arm.span,
                     "variant alternative that is not a variant pattern",
@@ -618,8 +614,7 @@ impl FunctionBuilder<'_> {
             } else {
                 self.fresh_block(arm.span)
             };
-            let condition =
-                self.variant_probe_condition(*variant, fields, value, scrutinee_place, scrutinee_ty, arm.span)?;
+            let condition = self.variant_probe_condition(*variant, value, arm.span)?;
             self.terminate_current(
                 MirTerminatorKind::Branch { condition, then_block: hit_id, else_block: miss_id },
                 arm.span,
@@ -640,65 +635,29 @@ impl FunctionBuilder<'_> {
     }
 
     /// Branch condition for "the scrutinee is this variant".
-    fn variant_probe_condition(
-        &mut self,
-        variant: DefId,
-        fields: &[HirPattern],
-        value: &MirOperand,
-        scrutinee_place: &MirPlace,
-        scrutinee_ty: MirType,
-        span: Span,
-    ) -> Option<MirOperand> {
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let fields = if fields.is_empty()
-            && self
-                .context
-                .variant_fields
-                .get(&variant)
-                .is_none_or(Vec::is_empty)
-        {
-            // A unit variant probes as the empty ordered aggregate: its
-            // payload map is empty, so equality is variant identity.
-            MirAggregateFields::Ordered(Vec::new())
-        } else {
-            // A bare arm on a payload variant (`casu Moveo ut totum`) probes
-            // by re-reading every declared field from the scrutinee — the
-            // same aggregate a wildcard-destructuring arm builds. Runner
-            // equality on `EnumVariant` compares the payload map too, so an
-            // empty aggregate would never match a populated scrutinee.
-            self.variant_pattern_probe_fields(variant, scrutinee_place, span)?
-        };
-        let variant = self.construct_temp(MirAggregateKind::EnumVariant(variant), fields, scrutinee_ty, span);
-        Some(self.assign_temp(
-            MirValueKind::Binary { op: MirBinOp::Eq, lhs: value.clone(), rhs: variant },
-            bool_ty,
-            span,
-        ))
-    }
-
-    fn variant_pattern_probe_fields(
-        &mut self,
-        variant: DefId,
-        scrutinee: &MirPlace,
-        span: Span,
-    ) -> Option<MirAggregateFields> {
-        let Some(field_names) = self.context.variant_fields.get(&variant).cloned() else {
+    ///
+    /// The probe is a tag test, not a value test: a positive runtime type
+    /// check against the candidate's variant member type compares definition
+    /// IDs only (`Value::EnumVariant(def, _)` against `Type::Struct(def)`), so
+    /// recognition never reads the payload. Equality-based recognition would
+    /// rebuild the candidate from the scrutinee's fields and compare whole
+    /// values, and runner equality treats NaN as unequal to itself, so a NaN
+    /// payload failed its own probe and lowering reached the sealed
+    /// `Unreachable` fallthrough. Payload binding stays on the taken branch
+    /// through `bind_variant_payload`; the member type itself is interned
+    /// before body lowering by `ensure_discerne_variant_member_types`.
+    fn variant_probe_condition(&mut self, variant: DefId, value: &MirOperand, span: Span) -> Option<MirOperand> {
+        let Some(member_ty) = self.types.find_struct(variant) else {
             self.errors
-                .push(MirError::unsupported(span, "variant payload pattern is missing field metadata"));
+                .push(MirError::missing_type(span, "variant member type"));
             return None;
         };
-
-        Some(MirAggregateFields::Named(
-            field_names
-                .into_iter()
-                .map(|field| {
-                    let mut place = scrutinee.clone();
-                    place
-                        .projections
-                        .push(MirProjection::VariantField { variant, field });
-                    MirNamedOperand { name: field, value: MirOperand::Place(place) }
-                })
-                .collect(),
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        Some(self.runtime_call_value(
+            MirIntrinsic::TypeCheck(MirTypeCheckOp { positive: true, ty: MirType::semantic(member_ty) }),
+            vec![value.clone()],
+            bool_ty,
+            span,
         ))
     }
 

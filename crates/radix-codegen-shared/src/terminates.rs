@@ -36,6 +36,10 @@ pub fn block_always_terminates(block: &HirBlock) -> bool {
     }
     match block.statements.last() {
         Some(stmt) => match &stmt.kind {
+            // `Redde` is the only statement kind that ends the function
+            // outright: `rumpe` and `perge` exit into loop machinery that can
+            // run again, a lane return does not end the function, and the
+            // remaining kinds prove nothing on their own.
             HirStatementKind::Redde(_) => true,
             HirStatementKind::Expr(expr) => expression_always_terminates(expr),
             _ => false,
@@ -51,6 +55,9 @@ fn expression_always_terminates(expr: &HirExpression) -> bool {
     match &expr.kind {
         HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
         HirExpressionKind::Block(block) => block_always_terminates(block),
+        // A conditional needs both arms present and terminating: without an
+        // `else` arm the untaken condition still produces a value and control
+        // continues past the expression.
         HirExpressionKind::Si {
             then_block,
             then_catch: None,

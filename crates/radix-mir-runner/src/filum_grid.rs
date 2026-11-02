@@ -1,4 +1,4 @@
-//! Sequential interpretation of whole-grid `FilumReduce` runtime calls.
+//! Sequential interpretation of whole-grid and nested `FilumReduce` runtime calls.
 //!
 //! `runtime.rs` dispatches grid-form MIR here with a source tensor, logical extents, optional
 //! scalar empty-grid identity, and captured helper operands. Function IDs, coordinate metadata,
@@ -26,7 +26,8 @@ use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
-    /// Evaluate a grid-form reduction, delegating grouped metadata to bucket accumulation.
+    /// Evaluate a grid- or nested-form reduction, delegating grouped metadata to bucket
+    /// accumulation. The reference runner folds either form serially in row-major order.
     ///
     /// Scalar `args` are source tensor, one extent per coordinate axis, optional identity, then
     /// term captures and a function constant when `term_captures` is `Some`. `Some(0)` still needs
@@ -513,7 +514,10 @@ fn same_value(a: &Value, b: &Value) -> bool {
 /// rounding posture (for example, scan execution uses its result element type).
 fn round_term(value: Value, round_f32: bool) -> Value {
     match value {
-        Value::Float(v) if round_f32 => Value::Float(f64::from(v as f32)),
+        Value::Float(v) if round_f32 => {
+            // cast: reduction results explicitly round through binary32 when requested.
+            Value::Float(f64::from(v as f32))
+        }
         other => other,
     }
 }

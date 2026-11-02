@@ -5,10 +5,23 @@
 use super::*;
 
 impl<H: super::super::Host + ?Sized> super::super::Runner<'_, H> {
-    /// The `tensor_get` ladder over already-materialized index cells: offset
-    /// computation, dense fast read with residency error surfacing, view
-    /// fallback, and the checked/optional miss contract. The intrinsic and
-    /// the pre-decoded fast path share this core so their behavior agrees.
+    /// Validate already-materialized tensor coordinates as the generic
+    /// intrinsic validates cells in its index list. Fused reads use this
+    /// before delegating to the shared bounds/read implementation.
+    pub(crate) fn validate_tensor_index_cells(
+        &self,
+        cells: &[Value],
+        span: Span,
+    ) -> Result<(), RunnerError> {
+        for cell in cells {
+            shape_element(cell, span, ERR_ACCIPE_INVALID_INDEX)?;
+        }
+        Ok(())
+    }
+
+    /// The `tensor_get` ladder over already-materialized, validated index
+    /// cells: offset computation, dense fast read with residency error
+    /// surfacing, view fallback, and the checked/optional miss contract.
     pub(crate) fn tensor_get_at_cells(
         &mut self,
         tensor: &Rc<RefCell<TensorValue>>,

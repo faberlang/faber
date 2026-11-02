@@ -1,44 +1,51 @@
-//! Lexical name binding and semantic definition metadata for one analyzed module.
+//! Lexical name binding and semantic definition metadata for one module analysis.
 //!
-//! Collection and resolution in `crate::passes` populate this resolver; HIR lowering in
-//! `crate::lower` and subsequent analyses read the same definition and import facts. This module
-//! owns the scope arena, name indexes, variant membership, conversion rows, and consumer-local
-//! file-interface metadata. It does not walk syntax, typecheck bodies, or decide phase admission.
-//! Portable type remapping lives in `crate::file_interface`; source spelling projection uses
-//! `crate::locale`, and import visibility policy lives in `crate::passes::import_seam`.
+//! [`crate::passes::collect`] reserves declarations; [`crate::passes::resolve`] uses these
+//! frames while walking syntax. [`crate::lower`] then builds HIR with its own local environments,
+//! retaining this resolver for module definitions and side tables. An AST-local definition here
+//! is not necessarily the corresponding HIR-local identity. This module owns binding indexes,
+//! variant membership, conversion rows, and consumer-local import metadata, not syntax traversal,
+//! expression typing, or the decision to admit analysis results to a backend.
 //!
-//! Callers supply symbols from one interner, types from the accompanying type table, and explicit
-//! namespace visibility/package metadata. Keep those tables with the resolver: [`ScopeId`] is an
-//! arena index, [`DefId`] identifies a definition within the analysis, and [`TypeId`] is not a
-//! portable type number. Imported nominal shells are installed across all namespaces before
-//! payloads are remapped, allowing signatures and fields to refer to later namespaces.
+//! Callers supply names from one interner, types from its companion type table, and explicit
+//! namespace visibility/package metadata. Keep those tables together: [`ScopeId`] indexes this
+//! resolver's arena, [`DefId`] identifies an analysis-local definition, and [`TypeId`] is not a
+//! portable type number. Import installation creates all nominal shells before remapping payloads
+//! across namespaces. Portable type remapping belongs to [`crate::file_interface`], spelling
+//! projection to [`crate::locale`], and visibility policy to [`crate::passes::import_seam`].
 //!
-//! Resolver-managed scopes form an append-only tree rooted at index zero. Entering creates a
-//! child; exiting restores the nearest-name index but retains definitions and frames for later
-//! consumers. Value lookup uses that index; type lookup walks frames independently. Function
-//! boundaries stop loop/breakable-context searches, but not lexical name lookup. Callers must
-//! keep bound identities, cached binding kinds, and symbol metadata consistent; the separate
-//! binding and metadata APIs do not enforce that relationship.
+//! Resolver-created frames form an append-only tree rooted at index zero. Enter/exit calls must
+//! balance: exit restores the nearest-name index, retaining frames and metadata for later queries.
+//! Type lookup walks frames independently of that index; variant lookup has a separate namespace.
+//! Function boundaries stop loop/breakable searches, not lexical name lookup. Binding and symbol
+//! metadata can be registered separately, so callers must keep IDs and cached kinds coherent.
+//! Neither successful lookup nor stored metadata certifies that typechecking has completed.
 //!
-//! This module mutates only in-memory state and the supplied interner/type table. Duplicate
-//! bindings and conversion conflicts return data for caller-owned diagnostics. File-interface
-//! installation normally reports unsupported members as skipped records while retaining usable
-//! siblings; some partial-import helpers silently omit unsupported metadata. Allocation limits
-//! are described on the allocation methods. No files are read and no tools are launched.
+//! Mutations affect only in-memory state and the supplied interner/type table. Duplicate bindings
+//! and conversion conflicts return data for caller-owned diagnostics. Interface installation
+//! retains usable siblings when a member cannot be remapped; skipped records are not a complete
+//! inventory of omissions. Allocation limits and partial-import behavior are documented below.
+//! There is no filesystem access, process launch, diagnostic emission, or transactional rollback.
 //!
-//! With `hir-fhir`, snapshots retain an emission-facing subset, not a resumable resolution walk:
-//! visibility tiers and several semantic side tables are lost. Restored resolvers must accompany
-//! the artifact's matching arenas and must not allocate new source definitions or resolve imports.
+//! With `hir-fhir`, snapshots preserve an emission-facing subset, not a resumable resolution walk.
+//! Restored resolvers require the artifact's matching arenas and cannot safely allocate new source
+//! identities or resolve new imports. [`crate::analyze_with_cli`] owns phase sequencing; callers
+//! must check [`crate::SemanticResult::success`] before treating returned HIR and companion facts
+//! as successfully analyzed input.
 
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
     FileExportKind, FileInterface, FileInterfaceError, InterfaceBodyChannel,
-    InterfaceBuiltinNominal, InterfaceCanonicalBody, InterfaceConstValue, InterfaceDeviceContract,
-    InterfaceDeviceRole, InterfaceDeviceVisibility, InterfaceEligibilityContract,
-    InterfaceEligibilityProof, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceBuiltinNominal, InterfaceConstValue, InterfaceDeviceContract,
+    InterfaceEligibilityContract, InterfaceGenericParam, InterfaceLibraryIdentity,
     InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
     InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
     import_interface_type_with_resolver,
+};
+#[cfg(feature = "hir-fhir")]
+use crate::file_interface::{
+    InterfaceCanonicalBody, InterfaceDeviceRole, InterfaceDeviceVisibility,
+    InterfaceEligibilityProof,
 };
 use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;
@@ -53,6 +60,10 @@ use std::collections::BTreeMap;
 /// The installer returns these records instead of emitting diagnostics itself. An empty identity
 /// component means the portable interface did not supply it, not that it names the current module.
 /// `export`/`canonical_name` and `reason`/`remap_reason` are duplicate diagnostic argument pairs.
+/// Records cover top-level admission/remapping and struct-field/method omissions. Enum payload
+/// failures instead set `ImportedEnumVariant::payload_unresolved`; routes, shared fields, and
+/// implemented contracts can be omitted without a record. See
+/// [`Resolver::set_file_interfaces_from_snapshots_with_locale`] for the installation boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileInterfaceSkippedExport {
     /// Import binding name retained for the existing WARN014 surface.
@@ -347,8 +358,9 @@ pub struct ScopeId(pub u32);
 
 /// Semantic role for a lexical scope.
 ///
-/// The role is used both for name-binding shape and for context-sensitive
-/// validation such as loop-only control flow.
+/// The role records declaration/control context, not an enforced nesting grammar. The resolver
+/// accepts any role on entry; the syntax walker chooses the appropriate role and uses context
+/// queries to validate control flow. Ordinary name lookup does not stop at a function boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeKind {
     /// Root scope for declarations visible at compilation-unit level.
@@ -357,7 +369,7 @@ pub enum ScopeKind {
     /// Declaration container used for nominal members and module-like resolution contexts.
     Module,
 
-    /// Function body boundary; loop checks do not search past it.
+    /// Function or closure body boundary; loop and breakable checks do not search past it.
     Function,
 
     /// Ordinary lexical block for local bindings.
@@ -377,6 +389,8 @@ pub enum ScopeKind {
 ///
 /// `kind` is stored at binding time so type lookup can classify a candidate without probing
 /// the heavier symbol-metadata map. Saved reader-pack aliases use a separate per-frame map.
+/// Binding alone does not create a symbol record: until the caller supplies one, name lookup can
+/// return this identity while `Resolver::get_symbol` returns `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScopeEntry {
     /// Definition whose metadata is held separately in the resolver's symbol table.
@@ -389,7 +403,8 @@ pub struct ScopeEntry {
 ///
 /// `symbols` maps source-level interned names to definition identities. The
 /// heavier symbol metadata lives in [`Resolver`] so callers can retain a
-/// `DefId` after leaving the scope where it was declared.
+/// `DefId` after leaving the scope where it was declared. Exited frames retain their local maps,
+/// but their undo logs are consumed; they are historical records, not reusable stack frames.
 #[derive(Clone, Debug)]
 pub struct Scope {
     /// This frame's index in its owning resolver; standalone construction does not reserve it.
@@ -556,7 +571,8 @@ pub struct ImportedFileInterfaceMethod {
     pub def_id: DefId,
     /// Canonical library method identity.
     pub name: LexSymbol,
-    /// Consumer-locale spelling accepted at the source boundary.
+    /// First projected method spelling in the consumer interner; additional locale aliases are
+    /// not retained in this descriptor.
     pub surface_name: LexSymbol,
     /// Remapped parameter/result contract in the consumer type table.
     pub sig: FuncSig,
@@ -565,7 +581,8 @@ pub struct ImportedFileInterfaceMethod {
     pub axis: Vec<bool>,
     /// Member visibility for `genus` methods; public elsewhere.
     pub visibility: radix_syntax::MemberVisibility,
-    /// `@ nondum` gates of a `genus` method; every call is refused (SEM017).
+    /// `@ nondum` gates of a `genus` method; the checker refuses a call when a gate applies
+    /// to the selected target. An empty list imposes no availability restriction.
     pub unavailable: Vec<InterfaceUnavailable>,
 }
 
@@ -760,6 +777,9 @@ fn export_contains_def_id(export: &ImportedFileExport, def_id: DefId) -> bool {
 }
 
 /// Choose listed locale surfaces, falling back to the canonical name outside admission checks.
+///
+/// Pack surfaces retain declaration order. Installers use the first entry for their projection
+/// index; this need not be the pack's preferred emission spelling from `library_member_surface`.
 fn projected_member_names(
     locale_pack: Option<&LocalePack>,
     identity: Option<&InterfaceLibraryIdentity>,
@@ -960,6 +980,9 @@ impl SymbolKind {
 }
 
 /// Result of a bare-name variant lookup through the per-union namespace.
+///
+/// Ordinary lexical bindings are not considered here. Local and builtin parents take precedence
+/// over imported parents; ambiguity counts registered candidates, not active lexical frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BareVariantLookup {
     /// No registered candidate defines this variant name.
@@ -1021,9 +1044,25 @@ const BUILTIN_DEF_ID_BASE: u32 = 0x0000_0001;
 /// import queries distinguish source surfaces from post-HIR canonical names. Enumeration APIs
 /// over hash maps have unspecified order and may repeat identities installed under aliases
 /// unless their own contract says otherwise. No query emits diagnostics or performs I/O.
+///
+/// Choose a query for the fact required, rather than treating all lookups as name resolution:
+///
+/// | Query family | Fact established |
+/// | --- | --- |
+/// | `lookup` / `lookup_type` | A binding in the active lexical chain; no type validity proof. |
+/// | `get_symbol` | Stored metadata by identity, independent of lexical visibility. |
+/// | `variant_child` / `lookup_variant_bare` | Parent-qualified membership or bare candidates. |
+/// | `namespace_file_*` | Installed import payload, with policy varying by accessor. |
+/// | `imported_nominal_*` | Imported identity in consumer arenas, not a source name binding. |
+///
+/// Source-facing import queries take admitted surface spellings; `_canonical` queries are for
+/// names already normalized in HIR. Neither family alone proves target availability. Declaration
+/// visibility, source spelling, export membership, and availability are separate checks.
 #[derive(Clone)]
 pub struct Resolver {
+    /// Append-only frames; each resolver-created `Scope.id` equals its vector index.
     scopes: Vec<Scope>,
+    /// Definition metadata outlives the scope walk and need not have a lexical binding.
     symbols: FxHashMap<DefId, Symbol>,
     /// Ordered declaration-identity metadata for applied type arguments.
     /// Kept separate from identifier spellings so kind selection is never
@@ -1033,8 +1072,11 @@ pub struct Resolver {
     /// named types. HIR lowering uses this identity-keyed row when applying a
     /// trailing default suffix to a type application.
     generic_param_descriptors: FxHashMap<DefId, Vec<radix_types::GenericParamDescriptor>>,
+    /// Active chain endpoint; only entering and exiting scopes change it.
     current_scope: ScopeId,
+    /// Allocation is independent of symbol insertion; unbound imports consume IDs too.
     next_def_id: u32,
+    /// Separate low-band counter keeps builtin registration from shifting user identities.
     next_builtin_def_id: u32,
     builtin_forma_def_id: Option<DefId>,
     builtin_forma_template_field: Option<LexSymbol>,
@@ -1053,8 +1095,11 @@ pub struct Resolver {
     /// Conversation types of `@ ad` routes served by imported files.
     imported_ad_routes: Vec<ImportedAdRoute>,
     builtin_status_variants: Vec<(DefId, LexSymbol)>,
+    /// Parent links include imported variants whose payloads failed to remap.
     variant_parents: FxHashMap<DefId, DefId>,
+    /// First registered variant for each parent/name pair; imported admission uses payload rows.
     variants_by_parent_name: FxHashMap<(DefId, LexSymbol), DefId>,
+    /// Candidate lists preserve registration order and require once-per-variant insertion.
     variants_by_name: FxHashMap<LexSymbol, Vec<DefId>>,
     /// O(1) GPU builtin lookup by definition id (hot path in call checking).
     gpu_builtins: FxHashMap<DefId, radix_types::MirKernelBuiltin>,
@@ -1158,8 +1203,8 @@ pub struct Resolver {
     /// snapshots (type positions are resolved before the artifact is cut).
     selective_type_imports: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
     /// Selective-import bindings that name an exported function marked
-    /// `@ nondum`, keyed by the caller-owned binding `DefId`. Every use of the
-    /// binding is refused (SEM017). Runtime-only; excluded from snapshots.
+    /// `@ nondum`, keyed by the caller-owned binding `DefId`. The checker refuses
+    /// uses when a stored gate applies to the target. Runtime-only; excluded from snapshots.
     unavailable_bindings: FxHashMap<DefId, Vec<InterfaceUnavailable>>,
     /// Declaration parameter names of imported implendum exports.
     imported_contract_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
@@ -1364,6 +1409,9 @@ impl Resolver {
     /// imports under different aliases reuse nominal identities; ambiguous short nominal names
     /// are removed from name-only lookup. The supplied interner and type table must be those used
     /// by this resolver. Register any required builtin frame types before installing interfaces.
+    /// Install package seam flags first: they determine whether unlisted nested methods survive
+    /// locale admission. This operation creates no lexical module bindings, export-tier table,
+    /// or declaration-tier table; the caller supplies those separately.
     ///
     /// Replaces the installed namespace map and imported route list, but adds to existing nominal,
     /// symbol, and other side tables; this is analysis setup, not a transactional refresh API.
@@ -1387,12 +1435,10 @@ impl Resolver {
         types: &mut TypeTable,
         locale_pack: Option<&LocalePack>,
     ) -> Result<Vec<FileInterfaceSkippedExport>, FileInterfaceError> {
-        // Imported interface snapshots can contain builtin frame nominals, but
-        // interface availability is not a source-level use. The analysis setup
-        // registers frame identities when the program uses frame syntax or
-        // imports `norma:db`; registering here would leak the unqualified
-        // status variants (notably `item`) into every consumer's scope and
-        // collide with ordinary user/import bindings.
+        // Interface availability is not a source-level use of frame syntax. Registration is
+        // gated by the program's syntax and `norma:db` imports during analysis setup; importing
+        // a descriptor here must not make frame declarations available in an unrelated module.
+        // Missing frame identities are handled by the remapper like other unsupported payloads.
         let mut imported_interfaces = FxHashMap::default();
         let mut skipped = Vec::new();
 
@@ -2082,7 +2128,11 @@ impl Resolver {
         self.commune_fields.insert(enum_def, commune);
     }
 
-    /// Import methods, skipping signatures that cannot be remapped.
+    /// Import methods in declaration order, recording locale omissions and signature failures.
+    ///
+    /// Same-package imports bypass the locale omission gate, not signature remapping. Only the
+    /// first projected surface is retained beside the canonical name. Successful methods receive
+    /// fresh callback IDs, but no symbol records or lexical bindings are installed for those IDs.
     fn import_interface_methods_partial(
         &mut self,
         namespace: &str,
@@ -2566,11 +2616,12 @@ impl Resolver {
         }
     }
 
-    /// Declared `axis` markers of the imported function a post-HIR canonical
-    /// member names, in parameter order. `None` when the member is not an
-    /// imported function; a shorter vector than the signature's parameter
-    /// count is treated as all-false by the call checker. Missing namespaces/members and known
-    /// visibility rejections also return `None`; artifact-restored functions have empty flags.
+    /// Declared `axis` markers of an imported function, keyed by its post-HIR canonical name.
+    ///
+    /// Flags follow parameter order. The call checker treats each missing position as `false`,
+    /// retaining any flags present earlier in a short vector. Artifact-restored functions supply
+    /// an empty vector. Returns `None` for a missing namespace/member, a non-function, or known
+    /// visibility rejection; this does not apply availability gates.
     #[must_use]
     pub fn namespace_file_axis_params_canonical(
         &self,
@@ -2862,10 +2913,11 @@ impl Resolver {
         interface.canonical_exports.get(&member).copied()
     }
 
-    /// All member names exported by an installed file interface (types + functions).
+    /// All installed consumer surface keys for a file interface, including types, functions,
+    /// and consts.
     ///
-    /// Includes consts as well as types/functions and uses installed consumer surface keys. Returns
-    /// an empty list for an unknown namespace; order is unspecified and visibility is not filtered.
+    /// Returns an empty list for an unknown namespace; order is unspecified and visibility is not
+    /// filtered. Aliases are distinct keys even when their payloads share an identity.
     #[must_use]
     pub fn namespace_file_export_names(&self, namespace: LexSymbol) -> Vec<LexSymbol> {
         self.file_interfaces
@@ -3969,8 +4021,9 @@ impl Resolver {
 
     /// Consumer-locale surface for a canonical `FileInterface` export name.
     ///
-    /// Package-MIR linking keys library call targets by the library's native
-    /// (canonical) export name. The consumer HIR uses the projected surface.
+    /// Package-MIR linking uses the library's native (canonical) name for call targets but may
+    /// need the consumer interface's surface key to find the corresponding installed export.
+    /// HIR member lowering normally canonicalizes the source spelling before typechecking.
     ///
     /// Returns the canonical input unchanged when the namespace/projection is absent. The result
     /// is the primary installed surface where a projection exists, not all accepted aliases.
@@ -4580,7 +4633,12 @@ impl Resolver {
         id
     }
 
-    /// Enter a child scope and make it current until [`Self::exit_scope`].
+    /// Enter a fresh, empty child frame and make it current until [`Self::exit_scope`].
+    ///
+    /// Returns its stable arena index. Inherited bindings remain visible; `kind` affects control
+    /// queries, not name visibility. No nesting grammar is checked. This is not a scope guard:
+    /// callers must arrange a matching exit on every normal traversal path, including recovery.
+    /// Exited frames are retained and never re-entered by this API.
     ///
     /// # Panics
     ///
@@ -4605,6 +4663,8 @@ impl Resolver {
         if let Some(parent) = self.scopes[dropped_scope.0 as usize].parent {
             self.current_scope = parent;
             let deltas = std::mem::take(&mut self.scopes[dropped_scope.0 as usize].shadow_deltas);
+            // A type spelling can be replaced more than once in one frame. Undo must therefore
+            // be LIFO: replaying forwards could leave an intermediate, now-exited binding visible.
             for (name, previous) in deltas.into_iter().rev() {
                 match previous {
                     Some(def_id) => {
@@ -4638,15 +4698,15 @@ impl Resolver {
 
     /// Register a compiler-managed symbol without binding its name in any scope.
     ///
-    /// Used for the body-visible `magnitudo` parameters minted during HIR
-    /// lowering: their names resolve through the lowerer's lexical scopes, and
-    /// the symbols-map entry exists only so `check_path` can read the stored
-    /// type by `DefId`. Unlike [`Self::define`], a same-name binding elsewhere
-    /// is not an error — each minted parameter owns a fresh def.
+    /// HIR lowering uses this for typed shader-stage locals whose lexical bindings live in the
+    /// lowerer's own environment. Builtin status variants and snapshot-restored module symbols
+    /// also use it: a metadata record alone must not claim a bare lexical name. Parent/variant
+    /// indexes, when required, are installed separately by the caller.
     ///
     /// The supplied ID must belong to this analysis. An existing record with that ID is replaced;
-    /// no nearest-name index or cached scope category is updated. Consumers can query the record
-    /// after its original scope has been exited.
+    /// no nearest-name index, cached scope category, or allocation counter is updated. Unlike
+    /// [`Self::define`], a same-name binding is never a collision. The returned ID remains
+    /// queryable through `get_symbol` after the binding's original scope has been exited.
     pub fn register_unbound_symbol(&mut self, symbol: Symbol) -> DefId {
         let def_id = symbol.def_id;
         self.symbols.insert(def_id, symbol);
@@ -4670,7 +4730,10 @@ impl Resolver {
         self.shadowed_builtins.insert(node, def_id);
     }
 
-    /// Return the value binding that shadows a builtin-claimed expression, if any.
+    /// Return the recorded value binding that shadows a builtin-claimed expression.
+    ///
+    /// `None` means no shadow decision was stored for this AST node; it does not independently
+    /// establish that the node is a valid builtin use or that the recorded definition is typed.
     #[must_use]
     pub fn shadowed_builtin(&self, node: radix_syntax::NodeId) -> Option<DefId> {
         self.shadowed_builtins.get(&node).copied()
@@ -4837,7 +4900,10 @@ impl Resolver {
         self.schemas.insert(def_id, schema);
     }
 
-    /// Return the resolved relational schema metadata for a definition, if any.
+    /// Return resolved relational schema metadata stored for this definition.
+    ///
+    /// `None` means no row was registered, including for non-schema definitions. Presence alone
+    /// does not prove that resolution succeeded: callers must still honor its diagnostics.
     #[must_use]
     pub fn schema_def(&self, def_id: DefId) -> Option<&crate::SchemaDef> {
         self.schemas.get(&def_id)
@@ -4873,7 +4939,10 @@ impl Resolver {
             .collect()
     }
 
-    /// Return the current lexical scope.
+    /// Borrow the active lexical frame without exposing mutation of resolver-maintained indexes.
+    ///
+    /// The root is always present. Its local maps do not include inherited names; use `lookup`
+    /// and `lookup_type` for visible bindings, rather than searching only this frame.
     #[must_use]
     pub fn current(&self) -> &Scope {
         &self.scopes[self.current_scope.0 as usize]
@@ -4904,10 +4973,9 @@ impl Resolver {
 
     /// Return whether `rumpe` may target an enclosing breakable scope.
     ///
-    /// Loops and breakable blocks both qualify; `perge` still requires `in_loop`.
-    ///
-    /// Like `in_loop`, stops at the first function frame, so an enclosing function's loop or
-    /// breakable block cannot authorize control transfer out of a nested function/closure.
+    /// Loops and breakable blocks both qualify; `perge` still requires `in_loop`. The search stops
+    /// at the nearest function/closure boundary so a nested callable cannot break its caller's
+    /// loop. Returns false when no eligible scope occurs before that boundary or the root.
     #[must_use]
     pub fn in_breakable(&self) -> bool {
         let mut scope_id = Some(self.current_scope);
@@ -4958,6 +5026,8 @@ impl Resolver {
     /// nominal indexes, enum payload tables, shared fields, routes, device/edge-policy contracts,
     /// and generic declaration metadata are not restored. Callers must not allocate against
     /// these reset counters or perform new import resolution with the degraded state.
+    /// Duplicate snapshot map keys are collected with last-entry-wins behavior, not rejected.
+    /// The artifact decoder, not this constructor, owns wire/reference integrity validation.
     #[cfg(feature = "hir-fhir")]
     #[must_use]
     pub fn from_snapshot(snapshot: radix_hir_fhir::ResolverSnapshot) -> Self {
@@ -5025,10 +5095,8 @@ impl Resolver {
                     .map(|(member, export)| {
                         let imported = match export {
                             FileExportSnapshot::Function(sig) => {
-                                // The wire snapshot predates the axis flag and
-                                // must not grow a schema field for it
-                                // (RESOLVER_SCHEMA is frozen); restored
-                                // interfaces keep all-false flags.
+                                // The wire carries no axis flags. Keep the vector empty so
+                                // the checker uses false for each missing parameter position.
                                 ImportedFileExport::Function(sig, Vec::new())
                             }
                             FileExportSnapshot::Type { ty, def_id } => {
@@ -5191,6 +5259,9 @@ impl Resolver {
     /// builtin registrations, package/visibility policy, method axis flags, semantic side tables,
     /// and canonical nominal unification indexes. [`Self::from_snapshot`] does not rebuild those
     /// analysis facts. Conversion scope IDs are omitted, so all restored rows become global.
+    /// Struct exports retain remapped fields/defaults, methods, and implemented contracts. Other
+    /// type exports retain only a type and optional definition ID: interface methods, enum
+    /// variants, and shared union fields do not survive through those payloads.
     #[cfg(feature = "hir-fhir")]
     #[must_use]
     pub fn to_snapshot(&self) -> radix_hir_fhir::ResolverSnapshot {

@@ -42,7 +42,8 @@ use super::{
 /// Source-built images copy these facts from validated lowering. Text/binary FMIR codecs do not
 /// serialize them, so decoded images receive `Default`: empty maps, sets, vectors, and display
 /// attribution. Empty metadata means no facts were carried, not that missing declarations may be
-/// inferred. Programs requiring aggregate or closure metadata can therefore fail revalidation.
+/// inferred. Programs requiring aggregate, closure, or intrinsic-receiver metadata can therefore
+/// fail revalidation.
 #[derive(Debug, Clone, Default)]
 pub struct FmirValidationMetadata {
     /// Struct definition to instance-field types, keyed by merged-interner field symbols.
@@ -71,6 +72,11 @@ pub struct FmirValidationMetadata {
     pub nullable_struct_fields: HashMap<DefId, HashSet<Symbol>>,
     /// Nominal struct definitions flagged as opaque runtime carriers by lowering.
     pub opaque_structs: HashSet<DefId>,
+    /// Canonical sermo definition IDs used to revalidate receiver-checked runtime operations.
+    /// Missing IDs disable proof of the matching receiver family; storage release is exempt.
+    pub sermo_def: Option<DefId>,
+    pub meus_def: Option<DefId>,
+    pub tuus_def: Option<DefId>,
     /// Per-struct field-name overrides for JSON/wire conversion. Absence selects the interned field
     /// spelling; an explicitly empty string is still an override.
     pub json_struct_field_keys: HashMap<DefId, HashMap<Symbol, String>>,
@@ -148,6 +154,9 @@ pub(super) fn snapshot_validation_metadata(
             .map(|(def, fields)| (*def, fields.iter().copied().collect()))
             .collect(),
         opaque_structs: validation.opaque_structs.iter().copied().collect(),
+        sermo_def: validation.sermo_def,
+        meus_def: validation.meus_def,
+        tuus_def: validation.tuus_def,
         json_struct_field_keys: validation
             .json_struct_field_keys
             .iter()
@@ -240,6 +249,9 @@ pub(super) fn apply_validation_metadata(
         .map(|(def, fields)| (*def, fields.iter().copied().collect()))
         .collect();
     context.opaque_structs = metadata.opaque_structs.iter().copied().collect();
+    context.sermo_def = metadata.sermo_def;
+    context.meus_def = metadata.meus_def;
+    context.tuus_def = metadata.tuus_def;
     context.json_struct_field_keys = metadata
         .json_struct_field_keys
         .iter()

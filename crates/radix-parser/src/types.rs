@@ -1,22 +1,32 @@
-//! Type-position grammar for declaration and signature parsing.
+//! Type, applied-argument, range, and shape syntax over the shared parser cursor.
 //!
-//! This module is the parser boundary for syntax that is known to be in type
-//! position: variable and field declarations, parameters, aliases, function
-//! signatures, casts, and annotation schemas. It does not decide whether a type
-//! exists or whether generic arity is valid; it only builds the source shape that
-//! later phases resolve.
+//! `decl.rs`, `expr.rs`, and `pattern.rs` enter here in known type or extent positions.
+//! This module constructs `radix_syntax::TypeExpr` and related syntax values, not semantic
+//! `TypeId`s or layouts. Name resolution, general generic-kind/arity checks, range validity,
+//! and shape arithmetic belong to `radix-semantic` before and during HIR analysis. Local
+//! syntactic restrictions, such as one `atomic` element and the named `iuncta` arity limit,
+//! are enforced here. Declaration-level optional slots remain in `decl.rs`.
 //!
-//! Faber type syntax is explicit and conservative. Ownership modes are prefix
-//! markers (`de`, `in`, `own`, `copy`), arrays use `lista<T>`, function types use arrow
-//! syntax, and nullable value slots are expressed by unioning with `nihil`.
-//! Optional declaration slots are not type suffixes; they are parsed as
-//! post-name `sponte` markers by declaration parsers.
+//! Input tokens must share the enclosing parser's interner and EOF-terminated stream.
+//! Entry points consume one construct, leaving its enclosing separator to the caller unless
+//! the helper explicitly finishes a list. Errors do not roll back consumption or interning;
+//! callers doing lookahead must supply their own checkpoint. Symbols and source byte spans
+//! in the result belong to that parse. Type syntax has no allocated node IDs or side tables:
+//! authored form levels and element labels are carried directly on `TypeExpr`.
 //!
-//! - There is no `Type?` grammar and no nullable prefix shorthand.
-//! - `ignotum` is just a named type at this layer, not a nullability marker.
-//! - `nihil` may appear as a type member because it is accepted in type position.
-//! - Union parsing flattens nested union ASTs when no member-level mode or legacy
-//!   nullable flag would be lost.
+//! New nodes set `nullable = false`; nullable value types use a union with the ordinary
+//! null type name `nihil`, not the null value keyword. `mode = None` means no prefix was
+//! written, and `iuncta_label = None` means no element label. Intersection binds tighter
+//! than union; flattening preserves order and refuses to erase a mode or nullable wrapper.
+//! An opening parenthesis in type position starts a function type, not grouped type syntax.
+//!
+//! Failures return structured `ParseError`s for the enclosing statement recovery loop.
+//! Wrong-locale type words and retired numeric wrappers can instead record diagnostics and
+//! return recovered syntax, so `Ok` alone is not acceptance. `parse_type` and nested shape
+//! entries charge the shared depth budget; intersection-tail recursion does not charge it.
+//! Effects are limited to cursor/parser state, allocation, interning, and diagnostics; no
+//! files or processes are accessed. See `lib.rs` for whole-phase recovery and `radix-syntax`
+//! for the syntax carriers consumed by semantic collection, resolution, and lowering.
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{KeywordOwner, Span, Symbol, TokenKind};
@@ -44,6 +54,8 @@ impl Parser {
     /// This helper is intentionally conservative: it only enters type parsing on
     /// tokens that can begin canonical type syntax. Callers that know they are in
     /// type position should call `parse_type` and receive a diagnostic instead.
+    /// `Ok(None)` leaves input untouched. Once a candidate start is recognized, errors
+    /// propagate with consumption intact; this is not a transactional lookahead parser.
     #[allow(dead_code)]
     pub(super) fn try_parse_type(&mut self) -> Result<Option<TypeExpr>, ParseError> {
         if self.check_keyword_ident(TokenKind::De)
@@ -65,20 +77,23 @@ impl Parser {
 
     /// Parse a required type expression.
     ///
-    /// GRAMMAR:
-    ///   type := [de|in|own|copy] (func-type | named-type | union-type)
-    ///   func-type := ( type-list ) arrow type
-    ///   named-type := ident [ < type-argument (, type-argument)* > ]
-    ///   type-argument := type | NATURAL
-    ///   union-type := type cup type (cup type)*
+    /// The precedence skeleton is union of intersections of mode-prefixed atoms.
+    /// Atoms include names/paths and applications, `_`, a standalone union hole `∪`,
+    /// and function types beginning with `(`. A prefix applies to its atom, not to the
+    /// entire following union. Element labels are added only by the enclosing list parser.
     ///
-    /// Nullable value types are represented in pure type syntax as `T ∪ nihil`.
-    /// Declaration-level optional slots are parsed outside this module as
-    /// `sponte` markers after the binding name. `nihil` is accepted here as a
-    /// keyword-backed type name because it also exists as a value literal.
+    /// Nullable value types use `T ∪ nihil`, with `nullable` left false. The null type
+    /// word is an ordinary name after locale canonicalization; the null value keyword
+    /// is rejected. Declaration-level `sponte` after a binding name is parsed elsewhere.
     ///
-    /// Nested types (function-type parameters, generic arguments) re-enter
-    /// here, so the depth budget is charged at this entry point.
+    /// Nested type entries share the parser depth budget. Returned syntax preserves
+    /// authored form metadata but proves neither name resolution nor semantic validity.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured errors for missing type components, malformed lists/shapes,
+    /// invalid local forms, or exhausted depth. Recoverable locale and numeric-wrapper
+    /// diagnostics may also be appended while returning a type; callers must retain them.
     pub(super) fn parse_type(&mut self) -> Result<TypeExpr, ParseError> {
         let start = self.current_span();
         self.nested(ParseErrorKind::TypeInvalid, start, |parser| {
@@ -86,14 +101,17 @@ impl Parser {
         })
     }
 
-    /// Parse the right-hand side of `est` / `non est` (DECISIONS D23.1).
+    /// Parse the type-position right-hand side of `est` / `non est`.
     ///
-    /// The right-hand side is always a type, so this is the ordinary type
-    /// parse with one exception: a boolean literal keyword (`verum`/`falsum`)
-    /// is not type syntax, but it still parses so the semantic layer can name
-    /// the equality operator instead. It is recorded under its canonical latin
-    /// spelling, exactly as `nihil` is, so the diagnostic does not depend on
-    /// the reader locale.
+    /// Boolean literal keywords are retained as canonical `verum`/`falsum` named types
+    /// so semantic analysis can diagnose value equality rather than an unknown authored
+    /// spelling. That recovery carrier has no arguments, mode, label, or nullable flag.
+    /// Other inputs use ordinary type parsing after the literal misuse check.
+    ///
+    /// # Errors
+    ///
+    /// Null-value, numeric, and ordinary string literals receive the targeted equality
+    /// diagnostic without consumption. Other malformed type syntax propagates errors.
     pub(super) fn parse_est_type_rhs(&mut self) -> Result<TypeExpr, ParseError> {
         if let Some(error) = self.est_value_literal_error() {
             return Err(error);
@@ -121,9 +139,12 @@ impl Parser {
         })
     }
 
-    /// A null, number or string literal on the right of `est` / `non est`
-    /// (D23-V1): the literal is a value, so the diagnostic names the equality
-    /// family (`≡`, `≅`, `≈`) and, for the null value, the null type.
+    /// Detect null-value, numeric, or ordinary string literals without consuming input.
+    ///
+    /// The diagnostic carries the value and active null-type spelling so rendering can
+    /// suggest equality. `None` means no supported literal misuse was recognized here,
+    /// not that the token is a valid type. A leading minus extends the value text but
+    /// the diagnostic span remains the current token's span.
     fn est_value_literal_error(&self) -> Option<ParseError> {
         let (value, span) = if self.check_keyword_ident(TokenKind::Nihil) {
             (self.current_ident_source(), self.current_span())
@@ -150,7 +171,7 @@ impl Parser {
         )
     }
 
-    /// Type body beneath the depth budget; see [`Parser::parse_type`].
+    /// Apply intersection then union precedence beneath the `parse_type` depth guard.
     fn parse_type_body(&mut self, start: Span) -> Result<TypeExpr, ParseError> {
         let core = self.parse_type_atom(start)?;
         let core = self.parse_intersection_tail(core, start)?;
@@ -160,14 +181,19 @@ impl Parser {
     /// Parse a union-member type: core plus any `∩` chain, but no `∪` tail.
     ///
     /// `∩` binds tighter than `∪`, so a cup member is itself an
-    /// intersection-level expression (`A ∩ B ∪ C` is `(A ∩ B) ∪ C`).
+    /// intersection-level expression (`A ∩ B ∪ C` is `(A ∩ B) ∪ C`). This entry does
+    /// not add a depth charge, even when called recursively by the intersection tail.
     fn parse_union_member(&mut self) -> Result<TypeExpr, ParseError> {
         let start = self.current_span();
         let core = self.parse_type_atom(start)?;
         self.parse_intersection_tail(core, start)
     }
 
-    /// Parse one mode-prefixed, tail-free type core.
+    /// Parse one mode-prefixed atom and attach its complete source span.
+    ///
+    /// Locale keyword identity selects the mode (`Varia` maps to `TypeMode::In`). A
+    /// missing prefix leaves `mode = None`. Policy spelling metadata is adjusted here
+    /// after the kind parser, where both the canonical head and first argument exist.
     fn parse_type_atom(&mut self, start: Span) -> Result<TypeExpr, ParseError> {
         // Access marker: de/in/own/copy (prefix). Nullable is no longer a prefix; use T ∪ nihil.
         let mode = if self.eat_keyword_ident(TokenKind::De) {
@@ -207,8 +233,8 @@ impl Parser {
         {
             form = TypeFormLevel::POLICY;
         }
-        // `wrapping<inf>` / `saturating<inf>` denote bare `inf` (ruling 32);
-        // the level keeps which policy word the author wrote (ruling 49).
+        // These policy spellings share the bare `inf` width meaning downstream,
+        // but form metadata must retain which policy word the author wrote.
         if let TypeExprKind::Named(head, args) = &kind
             && args
                 .first()
@@ -236,9 +262,9 @@ impl Parser {
     /// Parse the kind of one tail-free, mode-stripped type core.
     ///
     /// Authored compression capture: sugar roots and bare width markers carry
-    /// SHORT; every other spelling is LONG. Child levels come from each branch's
-    /// own parse (width children are always bare widths). The head word's
-    /// authored spelling is kept for the retired-wrapper diagnostic.
+    /// SHORT; other spellings start as LONG before policy adjustments in the caller.
+    /// Child levels come from each branch's own parse (width children are bare widths).
+    /// The head word's authored spelling is kept for the retired-wrapper diagnostic.
     fn parse_type_atom_kind(&mut self) -> Result<(TypeExprKind, TypeFormLevel), ParseError> {
         let mut form = TypeFormLevel::LONG;
         let kind = if matches!(self.peek().kind, TokenKind::Underscore(_)) {
@@ -302,18 +328,18 @@ impl Parser {
 
     /// Parse a type head word and its dotted path.
     ///
-    /// Returns the final path segment as the head [`Ident`], the full path, the
-    /// head's resolved spelling, and the head's authored spelling (kept for the
-    /// retired-wrapper diagnostic; canonicalization rewrites it to its latin
-    /// identity).
+    /// Returns the final segment as an `Ident`, a nonempty full path, the final segment's
+    /// interned spelling, and the initially parsed word's authored spelling. The last
+    /// string is populated on the ordinary-identifier branch and otherwise stays empty;
+    /// it is used for unqualified retired-wrapper diagnostics, not path reconstruction.
+    /// Only an unqualified ordinary head is locale-canonicalized. A qualified namespace
+    /// prefix must retain its binding spelling even when it resembles a built-in type.
     fn parse_type_head(&mut self) -> Result<(Ident, Vec<Ident>, String, String), ParseError> {
         let mut authored_word = String::new();
         let name = if self.check_keyword_ident(TokenKind::Nihil) {
-            // The null *type* is `nihil` (D23.2) and reaches the type
-            // grammar as an ordinary type word. The null *value* literal
-            // (`null` / `nulla`) is the only word claiming the `Nihil`
-            // identity, so seeing it where a type is required is an error
-            // (D23.1/D23.2).
+            // The null type is an ordinary type word. `Nihil` keyword identity
+            // instead denotes the null value, so accepting it here would erase
+            // the distinction and hide the targeted type-position diagnostic.
             let span = self.peek().span;
             let source = self.current_ident_source();
             self.advance();
@@ -370,7 +396,13 @@ impl Parser {
         Ok((name, path, name_str, authored_word))
     }
 
-    /// Parse the angle-bracketed arguments of an already-consumed type head.
+    /// Finish an application after its head and opening `<` have been consumed.
+    ///
+    /// `name_str` is the final head spelling. Special heads build dedicated atomic,
+    /// failable-promise, or shaped-container nodes; other heads retain named/qualified
+    /// applications. The special-head dispatch uses the final spelling even for paths.
+    /// Consumes the closing `>` and returns errors for extra atomic elements, comma-style
+    /// promise alternates, missing shapes, or malformed arguments/delimiters.
     fn parse_angle_type_args(
         &mut self,
         name: Ident,
@@ -444,7 +476,13 @@ impl Parser {
         }
     }
 
-    /// Parse the generic argument list of a named or qualified type.
+    /// Finish a named/qualified application after `<`, consuming the closing `>`.
+    ///
+    /// A first argument is required except for the separately recognized `ratio<*>`
+    /// field-list hole. Per-list label uniqueness is checked for `iuncta` and `ratio`.
+    /// The named `iuncta` path also rejects more than 16 arguments; other general arity
+    /// and kind constraints remain for analysis. Range recognition precedes ordinary
+    /// argument parsing so its endpoints cannot be mistaken for separate type arguments.
     fn parse_named_type_params(
         &mut self,
         name: Ident,
@@ -519,8 +557,11 @@ impl Parser {
 
     /// Consume a trailing intersection chain after a core type.
     ///
-    /// Mirrors [`Self::parse_union_tail`]: nested intersection members are
-    /// flattened so `A ∩ (B ∩ C)` and `A ∩ B ∩ C` share one AST shape.
+    /// Leaves `first` unchanged when there is no `∩`. Same-kind nested members are
+    /// flattened unless their mode or nullable wrapper must be preserved. The right
+    /// member parser includes its own intersection tail, so a chain uses recursive
+    /// descent before flattening rather than only this function's loop. Parentheses
+    /// are not a grouping production for types. A leading union hole is rejected.
     fn parse_intersection_tail(
         &mut self,
         first: TypeExpr,
@@ -553,7 +594,10 @@ impl Parser {
         })
     }
 
-    /// Whether a generic argument is the bare `inf` width marker.
+    /// Whether an argument names `inf` with no nested arguments.
+    ///
+    /// Accepts either a `Name` carrier or a named `Type`; other type metadata is not
+    /// tested. This is a spelling/presentation check, not semantic width resolution.
     fn generic_arg_is_inf_marker(&self, arg: &GenericArgExpr) -> bool {
         let ident = match arg {
             GenericArgExpr::Name(ident) => ident,
@@ -568,9 +612,10 @@ impl Parser {
 
     /// Consume a trailing union chain after a core type.
     ///
-    /// The parser flattens nested union members so later phases do not need to
-    /// distinguish `A ∪ (B ∪ C)` from `A ∪ B ∪ C`. Member-level mode/nullable
-    /// state is preserved by declining to flatten when it would change meaning.
+    /// Leaves `first` unchanged without `∪`; otherwise collects members in source
+    /// order, flattening same-kind nested AST members that carry no mode or nullable
+    /// wrapper. This is AST normalization, not support for parenthesized type grouping.
+    /// A standalone union hole cannot be the first or a direct subsequent union member.
     fn parse_union_tail(&mut self, first: TypeExpr, start: Span) -> Result<TypeExpr, ParseError> {
         if !self.eat(&TokenKind::Cup) {
             return Ok(first);
@@ -610,11 +655,16 @@ impl Parser {
 
     /// Parse a function type: `(A, B) → C ⇥ E`.
     ///
-    /// GRAMMAR:
-    ///   func-type := `(` [type (',' type)*] `)` '→' type ['⇥' type]
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// func-type := `(` [type (',' type)*] `)` '→' type ['⇥' type]
+    /// ```
     ///
     /// Function type syntax is only recognized after an opening parenthesis in a
-    /// known type position, avoiding ambiguity with parenthesized expressions.
+    /// known type position, avoiding ambiguity with parenthesized expressions. Empty
+    /// parameters are allowed, the return type is mandatory, and `err = None` means no
+    /// authored alternate exit. Missing arrows, types, or delimiters return errors.
     fn parse_func_type(&mut self) -> Result<FuncTypeExpr, ParseError> {
         self.expect_issue(&TokenKind::LParen, "function_type_start")?;
 
@@ -639,6 +689,10 @@ impl Parser {
         Ok(FuncTypeExpr { params, ret, err })
     }
 
+    /// Expand an already-consumed list-width head into `lista` with one bare-width element.
+    ///
+    /// Reject both `<...>` and bracket suffixes rather than silently ignoring an authored
+    /// capacity. Interned synthetic names and the element span use the original head's span.
     fn parse_lista_width_sugar(
         &mut self,
         name: &Ident,
@@ -655,6 +709,10 @@ impl Parser {
         ))
     }
 
+    /// Expand a tensor-width head, reading a bracketed shape when present.
+    ///
+    /// Without brackets the shape is `FiguraExpr::Infer`, not an empty tuple. Angle arguments
+    /// are rejected because the element width is already encoded in the consumed head.
     fn parse_tensor_width_sugar(
         &mut self,
         name: &Ident,
@@ -670,6 +728,9 @@ impl Parser {
         Ok(TypeExprKind::Tensor(Box::new(elem), shape))
     }
 
+    /// Expand a vector-width head with an optional bracketed shape, otherwise an inferred one.
+    ///
+    /// Reject angle arguments; shape parsing failures propagate without undoing the head.
     fn parse_vector_width_sugar(
         &mut self,
         name: &Ident,
@@ -685,6 +746,10 @@ impl Parser {
         Ok(TypeExprKind::Vector(Box::new(elem), shape))
     }
 
+    /// Expand a matrix-width head only when an explicit bracketed shape follows.
+    ///
+    /// Unlike tensor/vector/sparse sugar, an omitted shape is a named parse error, not Infer.
+    /// Rank and extent validity are not checked here; even the bracketed list may be empty.
     fn parse_matrix_width_sugar(
         &mut self,
         name: &Ident,
@@ -699,6 +764,9 @@ impl Parser {
         Ok(TypeExprKind::Matrix(Box::new(elem), shape))
     }
 
+    /// Expand a sparse-width head with a bracketed shape or `FiguraExpr::Infer` if omitted.
+    ///
+    /// Reject angle arguments; do not infer a sparse rank or storage representation here.
     fn parse_sparsa_width_sugar(
         &mut self,
         name: &Ident,
@@ -721,9 +789,12 @@ impl Parser {
     /// (`numerus<f32>`) are all retired. The policy words (`saturatus<W>`,
     /// `modulus<W>`, `exactus<W>`) keep their argument and never reach here.
     ///
-    /// WHY: the whole wrapper is consumed and the error is recorded without
-    /// failing the parse, so the type recovers as the bare marker (or the bare
-    /// `numerus`/`fractus` word for a hole) and later diagnostics stay sensible.
+    /// Once the complete wrapper parses, its migration diagnostic is accumulated rather
+    /// than returned as an error. A single recognized standalone marker recovers as that
+    /// SHORT named type; all other argument lists recover as the original LONG bare head.
+    /// This keeps subsequent diagnostics useful without admitting the retired spelling.
+    /// Deduplication compares the full wrapper span and existing argument values. Malformed
+    /// arguments or delimiters still return an error before that recovery is constructed.
     fn parse_retired_numeric_wrapper(
         &mut self,
         name: Ident,
@@ -776,7 +847,10 @@ impl Parser {
         })
     }
 
-    /// Authored spelling of one wrapped-numeric argument, for the diagnostic.
+    /// Render a simple wrapper argument from its interned name, or `_` for a type hole.
+    ///
+    /// Complex arguments become `…`; this is a diagnostic summary, not a source round-trip.
+    /// A name may already have been locale-canonicalized by type parsing.
     fn render_wrapper_arg(&self, arg: &GenericArgExpr) -> String {
         match arg {
             GenericArgExpr::Name(ident) => self.interner.resolve(ident.name).to_owned(),
@@ -792,6 +866,10 @@ impl Parser {
         }
     }
 
+    /// Reject `<` after a width-sugar head without consuming the bracket.
+    ///
+    /// List and vector sugar have distinct issue names; other families attach `sugar` to the
+    /// shared issue. No following `<` returns success without changing parser state.
     fn reject_type_sugar_angle_bracket(&mut self, sugar: &'static str) -> Result<(), ParseError> {
         if self.check(&TokenKind::LtAscii) {
             let issue = match sugar {
@@ -808,11 +886,16 @@ impl Parser {
         Ok(())
     }
 
+    /// Build a type-invalid diagnostic at the current token with no cursor or error-list change.
     fn invalid_type_error(&self, issue: &'static str) -> ParseError {
         ParseError::structured(ParseErrorKind::TypeInvalid, self.current_span())
             .with_arg("issue", issue)
     }
 
+    /// Intern a synthetic bare-width element for an already-recognized width-sugar head.
+    ///
+    /// The caller supplies the valid width marker and source head span. The result is SHORT,
+    /// non-nullable, unlabeled, and mode-free, with no type arguments.
     fn width_element_type_expr(&mut self, width: &str, span: Span) -> TypeExpr {
         TypeExpr {
             nullable: false,
@@ -830,7 +913,10 @@ impl Parser {
     /// Construction type arguments use the same labeled-element production as
     /// declaration type positions. Keeping the label set local to the list
     /// preserves the per-tuple uniqueness rule without changing erased type
-    /// identity.
+    /// identity. The construction caller has already consumed `iuncta<`; this helper
+    /// requires at least one element and consumes `>`, rejecting trailing commas.
+    /// Unlike the named-type argument path, this helper applies no 16-element limit.
+    /// Malformed types, missing delimiters, or duplicate labels return errors.
     pub(super) fn finish_iuncta_type_args_list(&mut self) -> Result<Vec<TypeExpr>, ParseError> {
         let mut args = Vec::new();
         let mut labels = HashSet::new();
@@ -849,7 +935,9 @@ impl Parser {
     /// The label rides `TypeExpr::iuncta_label` so later phases can build a
     /// checker-side table without changing `TypeExprKind` identity. `_` is
     /// deliberately excluded from the label lookahead: an unlabeled element is
-    /// represented by absence.
+    /// represented by absence. `labels` must be the set for this list and this interner;
+    /// a new label is inserted before its colon/type are parsed, and is not rolled back
+    /// if the element fails. Duplicate labels return a structured expectation error.
     fn parse_iuncta_type_argument(
         &mut self,
         labels: &mut HashSet<Symbol>,
@@ -876,7 +964,10 @@ impl Parser {
     /// Parse one `ratio` element, which must have its contextual label.
     ///
     /// The label rides the same per-position syntax carrier as `iuncta`, while
-    /// the ratio grammar rejects the unlabeled inverse form at parse time.
+    /// the ratio grammar rejects the unlabeled inverse form at parse time. The caller
+    /// must share `labels` across this one list, using symbols from this parse's interner.
+    /// Insertion precedes type parsing and is not undone on failure. Missing labels,
+    /// duplicate labels, misplaced `*`, or invalid element types return errors.
     pub(super) fn parse_ratio_type_argument(
         &mut self,
         labels: &mut HashSet<Symbol>,
@@ -914,8 +1005,10 @@ impl Parser {
     /// Number of tokens the range bound starting `offset` tokens ahead
     /// occupies, or `None` when no bound starts there.
     ///
-    /// A bound is a natural literal, `∞`, either one negated, or a name
-    /// (optionally spelled as a `size` lift).
+    /// A bound is a natural literal, `∞`, either one negated, a name, or a name
+    /// plus/minus a natural literal (optionally preceded by a `size` lift). Length
+    /// counts non-trivia tokens. This read-only prefix check does not require or
+    /// validate the range's upper endpoint.
     fn range_bound_len(&self, offset: usize) -> Option<usize> {
         let negative = matches!(self.peek_at(offset).kind, TokenKind::Minus);
         let at = offset + usize::from(negative);
@@ -923,11 +1016,21 @@ impl Parser {
             TokenKind::Integer(_) => Some(at + 1 - offset),
             TokenKind::Float(value) if value.is_infinite() => Some(at + 1 - offset),
             TokenKind::Ident(_) if !negative => {
-                if self.keyword_ident_at(at) == Some(TokenKind::Magnitudo) {
-                    matches!(self.peek_at(at + 1).kind, TokenKind::Ident(_))
-                        .then_some(at + 2 - offset)
+                let name_at = if self.keyword_ident_at(at) == Some(TokenKind::Magnitudo) {
+                    if !matches!(self.peek_at(at + 1).kind, TokenKind::Ident(_)) {
+                        return None;
+                    }
+                    at + 1
                 } else {
-                    Some(at + 1 - offset)
+                    at
+                };
+                let end = name_at + 1;
+                if matches!(self.peek_at(end).kind, TokenKind::Plus | TokenKind::Minus)
+                    && matches!(self.peek_at(end + 1).kind, TokenKind::Integer(_))
+                {
+                    Some(end + 2 - offset)
+                } else {
+                    Some(end - offset)
                 }
             }
             _ => None,
@@ -960,12 +1063,19 @@ impl Parser {
 
     /// Parse the range argument of a ranged store policy.
     ///
-    /// GRAMMAR:
-    ///   range-argument := range-bound ('‥' | '…') range-bound
-    ///   range-bound    := [`-`] NATURAL | [`-`] `∞` | [`size`] IDENTIFIER
+    /// Grammar (canonical spellings):
+    ///
+    /// ```text
+    /// range-argument := range-bound ('‥' | '…') range-bound
+    /// range-bound    := optional-minus NATURAL | optional-minus `∞`
+    ///                  | optional-size IDENTIFIER [ ('+' | '-') NATURAL ]
+    /// ```
     ///
     /// Both ends are always written: `0…` alone is refused by name, and `∞` /
-    /// `-∞` write "no bound on this side".
+    /// `-∞` write an unbounded endpoint with its authored sign retained. The result is
+    /// initially `sized = false`; only the surrounding count-range branch sets it true.
+    /// Endpoint order, sign legality for each side, and policy compatibility are deferred.
+    /// A missing endpoint or range operator returns a structured parse error.
     fn parse_range_arg(&mut self) -> Result<RangeArgExpr, ParseError> {
         let start = self.current_span();
         let lo = self.parse_range_type_bound()?;
@@ -985,6 +1095,13 @@ impl Parser {
         })
     }
 
+    /// Consume one literal, infinity marker, name, or name adjusted by an integer literal.
+    ///
+    /// A minus is legal on literals and infinity, never before a name. Affine name bounds
+    /// are deliberately limited to one size name plus or minus one natural literal; this
+    /// parser does not admit arbitrary expressions. Name resolution and size-witness checks
+    /// are deferred. Missing bounds return `range_bound_required`, possibly after a minus
+    /// was consumed.
     fn parse_range_type_bound(&mut self) -> Result<RangeBoundExpr, ParseError> {
         let start = self.current_span();
         let negative = self.eat(&TokenKind::Minus);
@@ -1007,6 +1124,25 @@ impl Parser {
             TokenKind::Ident(_) if !negative => {
                 let lifted = self.eat_keyword_ident(TokenKind::Magnitudo);
                 let name = self.parse_ident()?;
+                let adjustment = match self.peek().kind {
+                    TokenKind::Plus => Some(1_i8),
+                    TokenKind::Minus => Some(-1_i8),
+                    _ => None,
+                };
+                if let Some(sign) = adjustment
+                    && let TokenKind::Integer(value) = self.peek_at(1).kind
+                {
+                    self.advance();
+                    self.advance();
+                    let magnitude = i128::from(value);
+                    let offset = if sign < 0 { -magnitude } else { magnitude };
+                    return Ok(RangeBoundExpr::Affine {
+                        name,
+                        lifted,
+                        offset,
+                        span: start.merge(self.previous_span()),
+                    });
+                }
                 Ok(RangeBoundExpr::Name {
                     name,
                     lifted,
@@ -1024,7 +1160,10 @@ impl Parser {
     ///
     /// Natural literals and shape tuples are compile-time size expressions.
     /// Explicit `_` remains a type hole here; a checked magnitudo slot
-    /// reclassifies it as an index hole later.
+    /// reclassifies it as an index hole later. Bare names currently remain `Type`
+    /// carriers; this entry does not emit `GenericArgExpr::Name`. Names/naturals followed
+    /// by `+`, `-`, or `/`, bracket shapes, and explicit size lifts use the shape parser.
+    /// Malformed type or size syntax returns an error; no declaration metadata is read.
     pub(super) fn parse_type_argument(&mut self) -> Result<GenericArgExpr, ParseError> {
         if let TokenKind::Integer(value) = self.peek().kind {
             if matches!(
@@ -1058,7 +1197,10 @@ impl Parser {
     ///
     /// These positions are unambiguously `typeArguments` in the grammar, so a
     /// bare name stays a `Type` and NATURAL interns as a named type — the
-    /// kinded reclassification of generic heads must not swallow either.
+    /// kinded reclassification of generic heads must not swallow either. Arithmetic,
+    /// bracket shapes, and explicit size lifts still produce `Size` carriers. Returns
+    /// errors from their grammar or ordinary type parsing; a bare natural's decimal name
+    /// is interned into this parser's table rather than interpreted as a semantic type.
     pub(super) fn parse_explicit_type_argument(&mut self) -> Result<GenericArgExpr, ParseError> {
         if let TokenKind::Integer(value) = self.peek().kind {
             if matches!(
@@ -1095,11 +1237,19 @@ impl Parser {
         Ok(GenericArgExpr::Type(self.parse_type()?))
     }
 
-    /// Parse a tensor `Figura` in type position.
+    /// Parse a shape/size expression without evaluating or resolving it.
     ///
-    /// GRAMMAR: figura := `_` | natural | ident | figura `/` natural
-    ///                       | figura (`+` | `-`) natural
-    ///                       | [ figura (, figura)* ]
+    /// `_` is an inference hole; `[]` is an explicit empty dimension tuple, not Infer.
+    /// Bracket lists recurse into shape expressions. Arithmetic permits natural/name/
+    /// parenthesized left operands, division before addition/subtraction, and literal
+    /// natural right operands. An explicit `magnitudo` lift wraps one primary payload;
+    /// a bare negative literal is accepted only inside that lift payload.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured errors for invalid atoms, nonliteral arithmetic operands,
+    /// missing delimiters, or exhausted nested depth. Does not check positive extents,
+    /// rank, arithmetic overflow, or division by zero; the syntax is not a checked shape.
     pub(super) fn parse_figura(&mut self) -> Result<FiguraExpr, ParseError> {
         if self.eat_keyword_ident(TokenKind::Magnitudo) {
             // Spelled lift: `size <primary>` (la `magnitudo <primary>`) in an
@@ -1140,6 +1290,10 @@ impl Parser {
         Ok(dims)
     }
 
+    /// Fold additions/subtractions left-to-right after parsing the higher-precedence division.
+    ///
+    /// Right operands must be literal natural constants, not arbitrary shape expressions;
+    /// the AST records operations without computing them or checking underflow.
     fn parse_figura_additive(&mut self) -> Result<FiguraExpr, ParseError> {
         let mut value = self.parse_figura_product()?;
         loop {
@@ -1163,6 +1317,10 @@ impl Parser {
         Ok(value)
     }
 
+    /// Fold division chains left-to-right without evaluating them.
+    ///
+    /// Only literal natural divisors are accepted. Zero is retained for later validation,
+    /// not diagnosed or divided by during parsing.
     fn parse_figura_product(&mut self) -> Result<FiguraExpr, ParseError> {
         let mut value = self.parse_figura_atom()?;
         while self.eat(&TokenKind::Slash) {
@@ -1174,7 +1332,8 @@ impl Parser {
 
     /// Parse the primary payload of a spelled lift: an integer literal
     /// (optionally negated), a name, a parenthesized figura term, or a
-    /// bracketed shape.
+    /// bracketed shape. A negative payload retains its magnitude and the integer
+    /// token's span for later diagnostics rather than computing a negative size here.
     fn parse_figura_lift_extent(&mut self) -> Result<LiftExtent, ParseError> {
         if self.check(&TokenKind::LBracket) {
             return Ok(LiftExtent::Shape(self.parse_figura_dimensions()?));
@@ -1202,6 +1361,10 @@ impl Parser {
         Ok(LiftExtent::Name(self.parse_ident()?))
     }
 
+    /// Parse a natural, a name, or a parenthesized shape term beneath arithmetic.
+    ///
+    /// Parentheses re-enter `parse_figura` under the shared depth guard. Bare `_` and bracket
+    /// shapes are handled by that outer entry; they are not arithmetic atoms here.
     fn parse_figura_atom(&mut self) -> Result<FiguraExpr, ParseError> {
         if self.eat(&TokenKind::LParen) {
             let span = self.current_span();
@@ -1220,6 +1383,10 @@ impl Parser {
         Ok(FiguraExpr::Var(self.parse_ident()?))
     }
 
+    /// Require an integer-token payload for a shape arithmetic right operand.
+    ///
+    /// Zero is syntactically valid. A non-integer returns the natural-constant issue without
+    /// consumption, keeping evaluation and divisor validity separate from grammar.
     fn parse_figura_natural_operand(&mut self) -> Result<u64, ParseError> {
         if let TokenKind::Integer(value) = self.peek().kind {
             self.advance();
@@ -1229,10 +1396,12 @@ impl Parser {
     }
 }
 
+/// Append one union member, recursively splicing only unwrapped same-kind AST children.
 fn flatten_union_member(member: TypeExpr, members: &mut Vec<TypeExpr>) {
     flatten_members(member, members, true);
 }
 
+/// Append one intersection member without flattening through a union or wrapped node.
 fn flatten_intersection_member(member: TypeExpr, members: &mut Vec<TypeExpr>) {
     flatten_members(member, members, false);
 }
@@ -1240,7 +1409,10 @@ fn flatten_intersection_member(member: TypeExpr, members: &mut Vec<TypeExpr>) {
 /// Flatten one nested union or intersection member in place.
 ///
 /// `is_union` selects which associative kind is spliced; the other kind stays
-/// an ordinary member because `∪` and `∩` do not nest through each other.
+/// an ordinary member because `∪` and `∩` do not flatten through each other. Members
+/// retain source order without sorting or deduplication. A nullable flag or mode keeps
+/// the entire node intact; otherwise a spliced parent's span/form/label are discarded,
+/// while its descendants retain their own metadata. Mutation affects only `members`.
 fn flatten_members(member: TypeExpr, members: &mut Vec<TypeExpr>, is_union: bool) {
     if member.nullable || member.mode.is_some() {
         members.push(member);

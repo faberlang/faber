@@ -71,12 +71,13 @@ fn lower_range_walk(
         })
         .unwrap_or_else(|| HirBlock::simple(Vec::new(), None, Span::default()));
 
+    let range_ty = binder_ty.unwrap_or(numerus);
     let iter = HirExpression {
         id: HirId(3),
         kind: HirExpressionKind::Intervallum {
-            start: Box::new(int_literal(start, numerus, HirId(1))),
-            end: Box::new(int_literal(end, numerus, HirId(2))),
-            step: step.map(|stride| Box::new(int_literal(stride, numerus, HirId(5)))),
+            start: Box::new(int_literal(start, range_ty, HirId(1))),
+            end: Box::new(int_literal(end, range_ty, HirId(2))),
+            step: step.map(|stride| Box::new(int_literal(stride, range_ty, HirId(5)))),
             kind,
         },
         ty: Some(binder_ty.unwrap_or(numerus)),
@@ -497,6 +498,50 @@ fn range_increment_guards_at_the_counter_s_own_carrier_width() {
     assert_guarded_at_edges(&walk, i64::from(i32::MIN), i64::from(i32::MAX));
 }
 
+#[test]
+fn range_increment_guards_at_the_unsigned_u64_edge() {
+    let mut types = TypeTable::new();
+    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    for step in [None, Some(2)] {
+        let walk = lower_range_walk(
+            &types,
+            u64::MAX - 1,
+            u64::MAX,
+            step,
+            HirRangeKind::Inclusive,
+            Some(u64_ty),
+            true,
+        );
+        let (advance, counter, stride) = advance_block(&walk);
+        assert_ne!(counter, stride);
+        let (guards, brink) = guards_of(&walk, advance, counter);
+        assert_eq!(guards.len(), 2, "both stride directions guard the add");
+        let edges = walk
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Local(local), projections },
+                    value: MirValue { kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(edge))), .. },
+                } if *local == brink && projections.is_empty() => Some(*edge),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut edges = edges;
+        edges.sort_unstable();
+        assert_eq!(edges, [0, u64::MAX], "u64 edges must use unsigned MIR constants");
+        assert!(
+            !reaches(
+                &walk,
+                advance,
+                brink_reduction(&walk, brink, stride).expect("one brink reduction")
+            ),
+            "the guard setup stays outside the increment cycle"
+        );
+    }
+}
+
 /// Whether any block of the walk materializes an `i64::MAX`/`i64::MIN`
 /// constant (the hoisted brink's edge operands).
 fn mentions_i64_edge(builder: &FunctionBuilder<'_>) -> bool {
@@ -711,10 +756,10 @@ fn trap_error_edge_releases_body_resources_without_popping_normal_path_state() {
 
     builder.store_trapped_error(&trap, MirOperand::Temp(payload), MirType::semantic(text_ty), Span::default());
 
-    let releases = builder.blocks[error_block.0 as usize]
+    let released_at = builder.blocks[error_block.0 as usize]
         .statements
         .iter()
-        .filter(|statement| {
+        .position(|statement| {
             matches!(
                 &statement.kind,
                 MirStatementKind::RuntimeCall {
@@ -727,13 +772,204 @@ fn trap_error_edge_releases_body_resources_without_popping_normal_path_state() {
                 } if args == &[MirOperand::Temp(resource_temp)]
             )
         })
-        .count();
-    assert_eq!(releases, 1, "the trap edge releases the resource exactly once");
+        .expect("the trap edge releases the resource");
+    let stored_at = builder.blocks[error_block.0 as usize]
+        .statements
+        .iter()
+        .position(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
+                    value: MirValue {
+                        kind: MirValueKind::Operand(MirOperand::Temp(value)),
+                        ..
+                    },
+                } if *temp == destination && projections.is_empty() && *value == payload
+            )
+        })
+        .expect("the trapped payload is assigned to its destination");
+    assert!(
+        stored_at < released_at,
+        "store the trapped payload before releasing its source storage"
+    );
     assert_eq!(
         builder.resource_scopes.len(),
         1,
         "edge cleanup must preserve normal-path scope state"
     );
+}
+
+#[test]
+fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
+    let mut types = TypeTable::new();
+    let resource_def = DefId(941);
+    let local_def = DefId(942);
+    let resource_ty = types.intern(Type::Struct(resource_def));
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.sermo_def = Some(resource_def);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let destination = builder.push_temp(MirType::semantic(resource_ty), Span::default());
+    let trap_join = builder.fresh_block(Span::default());
+    builder.traps.push(TrapContext {
+        destination: MirPlace::temp(destination),
+        join_block: trap_join,
+        error_paths: false,
+        depth: 1,
+        carrier: TrapCarrier::RawError,
+        resource_depth: 0,
+    });
+
+    let local = HirLocal {
+        def_id: local_def,
+        name: Symbol(943),
+        ty: Some(resource_ty),
+        init: None,
+        mutable: false,
+        is_await: false,
+        runtime_provided: false,
+        await_store: None,
+        size_decl: false,
+        size_static: false,
+    };
+    let payload = HirExpression {
+        id: HirId(944),
+        kind: HirExpressionKind::Path(local_def),
+        ty: Some(resource_ty),
+        span: Span::default(),
+    };
+    let thrown = HirExpression {
+        id: HirId(946),
+        kind: HirExpressionKind::Throw(Box::new(payload)),
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(
+        vec![
+            HirStatement { id: HirId(945), kind: HirStatementKind::Local(local), span: Span::default() },
+            HirStatement { id: HirId(947), kind: HirStatementKind::Expr(thrown), span: Span::default() },
+        ],
+        None,
+        Span::default(),
+    );
+    let unused_destination = builder.push_temp(MirType::semantic(vacuum), Span::default());
+
+    builder
+        .lower_block_to_destination_in_resource_scope(
+            &body,
+            MirPlace::temp(unused_destination),
+            MirType::semantic(vacuum),
+            Span::default(),
+        )
+        .expect("trap body lowering succeeds");
+    let trap = builder
+        .traps
+        .pop()
+        .expect("trap context remains installed while lowering its body");
+    builder.drop_inner_resource_scopes(trap.resource_depth);
+
+    let local_slot = builder.bindings[&local_def].local;
+    let statements = &builder.blocks[entry.0 as usize].statements;
+    let store = statements
+        .iter()
+        .position(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
+                    value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(MirPlace { base: MirPlaceBase::Local(source), projections: source_projections })), .. },
+                } if *temp == destination && projections.is_empty() && *source == local_slot && source_projections.is_empty()
+            )
+        })
+        .expect("the resource payload is stored into the trap destination");
+    let release = statements
+        .iter()
+        .position(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall {
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                        args,
+                        ..
+                    },
+                    ..
+                } if args == &[MirOperand::Place(MirPlace::local(local_slot))]
+            )
+        })
+        .expect("the trap edge releases its inner resource local");
+    assert!(
+        store < release,
+        "trap-edge cleanup must not clear its payload before storing it"
+    );
+    assert_eq!(
+        builder.resource_scopes.len(),
+        0,
+        "the completed capture drops body scope records"
+    );
+}
+
+#[test]
+fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
+    let mut types = TypeTable::new();
+    let resource_def = DefId(951);
+    let resource_ty = types.intern(Type::Struct(resource_def));
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.sermo_def = Some(resource_def);
+    let first_iteration = builder.fresh_block(Span::default());
+    let second_iteration = builder.fresh_block(Span::default());
+    builder.switch_to(first_iteration);
+
+    builder.begin_resource_scope();
+    let enclosing_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
+    let loop_depth = builder.resource_scopes.len();
+    builder.begin_resource_scope();
+    let body_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
+    builder.breakables.push(BreakableContext {
+        perge_target: Some(second_iteration),
+        rumpe_target: second_iteration,
+        rumpe_used: false,
+        resource_depth: loop_depth,
+    });
+
+    builder.lower_perge(Span::default());
+    assert_eq!(
+        builder.resource_scopes.len(),
+        2,
+        "continue emission must retain lexical records"
+    );
+    assert_eq!(builder.resource_scopes[0].temps, vec![enclosing_temp]);
+    assert_eq!(builder.resource_scopes[1].temps, vec![body_temp]);
+
+    builder.switch_to(second_iteration);
+    builder.lower_rumpe(Span::default());
+    assert_eq!(
+        builder.resource_scopes.len(),
+        2,
+        "the later exit still sees the same body records"
+    );
+    for block in [first_iteration, second_iteration] {
+        let released = builder.blocks[block.0 as usize]
+            .statements
+            .iter()
+            .filter(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall {
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                            args,
+                            ..
+                        },
+                        ..
+                    } if args == &[MirOperand::Temp(body_temp)]
+                )
+            })
+            .count();
+        assert_eq!(released, 1, "each distinct loop exit releases the body resource once");
+    }
 }
 
 /// A lowering without `i64` edge constants (the BASIC target: its floats

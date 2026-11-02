@@ -960,6 +960,9 @@ impl FunctionBuilder<'_> {
         }
 
         let mut lowered_receiver = self.lower_expr_value(receiver)?;
+        if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
+            lowered_receiver = self.adapt_lane_coordinate_operand(lowered_receiver, receiver);
+        }
         let expr_ty = self.expr_ty(expr)?;
         if matches!(
             op,
@@ -1041,7 +1044,11 @@ impl FunctionBuilder<'_> {
                 lowered_args.push(flat.clone());
                 continue;
             }
-            lowered_args.push(self.lower_collection_call_arg(op, index, &arg.expr)?);
+            let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
+            if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
+                lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
+            }
+            lowered_args.push(lowered_arg);
         }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
         // Restore the optional carrier only after the checked read has produced its element.
@@ -4798,6 +4805,37 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Present an admitted lane coordinate using the semantic `i32` carrier when an intrinsic's
+    /// contract is expressed in the HIR numeric type rather than the device's `Numerus` storage.
+    ///
+    /// The lane-region identity and exact HIR type guards preserve the admission proof: arbitrary
+    /// integer locals are not retyped, and the checked coordinate range fits the signed carrier.
+    fn adapt_lane_coordinate_operand(&mut self, operand: MirOperand, source: &HirExpression) -> MirOperand {
+        let Some(source_ty) = source.ty else {
+            return operand;
+        };
+        let is_coordinate = if let MirOperand::Place(place) = &operand
+            && place.projections.is_empty()
+            && let MirPlaceBase::Local(local) = place.base
+            && self
+                .lane_region
+                .and_then(|region| region.coordinate_locals)
+                .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
+        {
+            matches!(
+                self.types.get(source_ty),
+                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
+            )
+        } else {
+            false
+        };
+        if is_coordinate {
+            self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(source_ty), source.span)
+        } else {
+            operand
+        }
+    }
+
     /// Preserve JSON literal target typing and admitted i32 lane-coordinate views at conversion
     /// sites.
     ///
@@ -4810,23 +4848,7 @@ impl FunctionBuilder<'_> {
             return self.lower_json_valor_literal(value, Some(target), source.span);
         }
         let operand = self.lower_expr_value(source)?;
-        if let MirOperand::Place(place) = &operand
-            && place.projections.is_empty()
-            && let MirPlaceBase::Local(local) = place.base
-            && self
-                .lane_region
-                .and_then(|region| region.coordinate_locals)
-                .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
-            && let Some(source_ty) = source.ty
-            && matches!(
-                self.types.get(source_ty),
-                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
-            )
-        {
-            // Admission proves i32 fits; only conversion needs this typed view of the coordinate.
-            return Some(self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(source_ty), source.span));
-        }
-        Some(operand)
+        Some(self.adapt_lane_coordinate_operand(operand, source))
     }
 
     /// Lower call-free fallbacks eagerly; isolate call-containing fallbacks from normal control
@@ -4950,8 +4972,8 @@ impl FunctionBuilder<'_> {
         Some(sermo)
     }
 
-    /// Collect construction defaults for a `valor` conversion target; other sources return an empty
-    /// set.
+    /// Collect construction defaults for a `valor` or `json` conversion target; other sources
+    /// return an empty set.
     ///
     /// Defaults lower in the caller; failures propagate as `None`.
     fn valor_genus_struct_defaults(
@@ -4975,8 +4997,8 @@ impl FunctionBuilder<'_> {
     /// Walk supported struct/container target types, accumulating per-definition defaults.
     ///
     /// Every `Alias`/`Ref` layer is peeled, not just one: a target may be reached
-    /// through an alias of an alias. Only array, map-value, set, tensor, and option
-    /// wrappers recurse; other type families stop.
+    /// through an alias of an alias. Collection wrappers and nullable payloads recurse;
+    /// other type families stop.
     fn collect_type_struct_defaults(
         &mut self,
         ty: TypeId,
@@ -4990,6 +5012,10 @@ impl FunctionBuilder<'_> {
         }
         match self.types.get(ty).clone() {
             Type::Struct(def_id) => self.collect_struct_defaults(def_id, seen, defaults, span),
+            Type::Union(_) => match self.types.nullable_inner(ty) {
+                Some(inner) => self.collect_type_struct_defaults(inner, seen, defaults, span),
+                None => Some(()),
+            },
             Type::Array(inner)
             | Type::Queue(inner)
             | Type::Stack(inner)
@@ -5445,12 +5471,11 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(MirPlace::local(binding.local)))
     }
 
-    /// Build a shape operand from a value binding, literal axes, symbolic axes, or inferred 1-D
-    /// length.
+    /// Build a shape operand from a value binding, literal axes, symbolic axes, or inferred 1-D length.
     ///
     /// `flat` supplies length only for the inferred case, never a replacement for symbolic axes.
     /// `expression_value` makes one HIR expression available as a runtime witness. The flag permits
-    /// witnessed size parameters to become reads only for byte-source conversions. ShapeSize terms
+    /// witnessed size parameters to become reads only for byte-source conversions. `ShapeSize` terms
     /// and runtime reads use `fractus` scalars, then convert to integer-list elements; direct
     /// literal and scalar-binding axes already use integer operands. Missing shape types/sources
     /// diagnose; unsupported target classification or unrepresentable dimensions can return `None`
@@ -6940,3 +6965,7 @@ mod alias_chain_defaults_test;
 #[cfg(test)]
 #[path = "omitted_optional_test.rs"]
 mod omitted_optional_test;
+
+#[cfg(test)]
+#[path = "lane_coordinate_test.rs"]
+mod lane_coordinate_test;

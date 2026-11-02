@@ -6,9 +6,10 @@
 //! `run_stats` meter rows. No HIR/MIR arenas or linker identities are needed after reporting.
 //!
 //! Construction sorts cases by rendered path and host rows by module/name or intrinsic name.
-//! Missing case durations become zero; missing meter snapshots become empty arrays, not proof
-//! of no work. Outcome counts come from the report, not the supplied exit code. Serde rejects
-//! unknown fields but does not validate labels, path uniqueness, ordering, or count consistency.
+//! Sorting stabilizes row order, not timestamps or measured durations. Missing case durations
+//! become zero; missing meter snapshots become empty arrays, not proof of no work. Outcome counts
+//! come from the report, not the supplied exit code. Serde rejects unknown fields but does not
+//! validate labels, path uniqueness, ordering, or count consistency on deserialization.
 //!
 //! Artifacts are diagnostic-only. Construction reads the timestamp clock but does not execute
 //! cases. Emission serializes before writing the optional unframed file, then optional framed
@@ -31,7 +32,9 @@ pub(crate) const STATS_MARKER: &str = "--- faber-test-stats ---";
 ///
 /// The constructor supplies current schema labels and stable row ordering. Deserialization and
 /// direct field construction do not enforce those conventions. This is distinct from the normal
-/// JSON test report: it carries meter observations rather than the blocked-case census.
+/// JSON test report: it carries meter observations rather than the blocked-case census. Captured
+/// stdout/stderr are not serialized here. Timing fields use milliseconds for run/case wall time
+/// and nanoseconds for shared meter durations; those intervals can overlap and are not additive.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TestStatsArtifact {
@@ -48,6 +51,7 @@ pub(crate) struct TestStatsArtifact {
     /// Historical runner label `scena`; not a product-output choice or a claim of GPU execution.
     pub(crate) route: String,
     /// Whole-run wall duration, intended exit code, and report-derived outcome counts.
+    /// Fail-fast counts only rows produced before stopping; unvisited cases have no rows.
     pub(crate) run: TestRunMetadata,
     /// Interpretation of the shared host function/intrinsic observations.
     pub(crate) meter: MeterMetadata,
@@ -57,14 +61,17 @@ pub(crate) struct TestStatsArtifact {
 
 /// Caller-defined wall window and process status with outcome counts from the report.
 ///
-/// The CLI measures its window after configuration through report printing, before serialization.
-/// Zero cases can still produce a zero exit status when the caller allows an empty run.
+/// The CLI starts its window after configuration and samples it after report printing and package
+/// metadata lookup, before artifact construction or sink writes. Per-unit linking and case setup
+/// are included. Zero cases can still produce a zero exit status when the caller allows an empty
+/// run; this does not change the underlying empty report's unsuccessful `success()` predicate.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TestRunMetadata {
     /// Caller-measured whole-run elapsed wall milliseconds, not a sum of case times.
     pub(crate) wall_ms: u64,
-    /// Intended command exit status, independent of the counts below.
+    /// Intended command exit status, independent of the counts below. A later sink failure can
+    /// replace this status, so it is not a record of the final observed process exit.
     pub(crate) exit: i32,
     /// Number of report results with a passed outcome.
     pub(crate) passed: usize,
@@ -80,7 +87,9 @@ pub(crate) struct TestRunMetadata {
 ///
 /// Function and intrinsic rows may be empty for a skipped/blocked case or a case with no snapshot;
 /// the schema does not distinguish an absent collector from an empty one. Paths are display keys,
-/// not validated unique identities, and timings need not add up to whole-run wall time.
+/// not validated unique identities, and timings need not add up to whole-run wall time. Repeated
+/// cases carry only their last attempted execution's meter snapshot, while `duration_ms` can
+/// include every attempted repetition. This module does not merge observations across attempts.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TestCaseStats {
@@ -92,9 +101,11 @@ pub(crate) struct TestCaseStats {
     pub(crate) suite: String,
     /// Outcome spelling: `passed`, `failed`, `blocked`, or `skipped`.
     pub(crate) status: String,
-    /// Caller-measured case-batch wall milliseconds; zero if no duration key was found.
+    /// Caller-measured case-batch wall milliseconds, including setup and repetitions; zero if
+    /// no duration key was found. Zero is also a valid sub-millisecond measurement.
     pub(crate) duration_ms: u128,
     /// `None` for passed cases; failure message, blocking explanation, or skip reason otherwise.
+    /// Absence is serialized as JSON null rather than omitting the field.
     pub(crate) reason: Option<String>,
     /// Module/name-sorted aggregates copied from the case snapshot; empty when unavailable.
     pub(crate) functions: Vec<FunctionMetadata>,
@@ -111,6 +122,12 @@ impl TestStatsArtifact {
     /// supplied. Cases sort by path, preserving original order among equal paths.
     ///
     /// This reads the system clock for metadata and copies snapshots; it does not execute tests.
+    /// An empty report is accepted. Duration keys need not be unique: matching case rows then
+    /// receive the same stored duration, and unused map entries do not appear in the artifact.
+    ///
+    /// # Panics
+    ///
+    /// A panic from the caller-supplied `result_key` callback propagates unchanged.
     pub(crate) fn new(
         package: PackageMetadata,
         report: &ProbaReport,
@@ -127,6 +144,8 @@ impl TestStatsArtifact {
                 TestCaseStats::from_result(result, durations_ms.get(&key).copied().unwrap_or(0))
             })
             .collect::<Vec<_>>();
+        // Sort copies rather than the execution report: ordinary reports retain execution order,
+        // while consumers of this artifact need stable lookup order even after failures.
         cases.sort_by(|left, right| left.path.cmp(&right.path));
         Self {
             kind: "faber-test-stats".to_owned(),
@@ -208,6 +227,8 @@ impl TestCaseStats {
 /// `None` disables the file sink; `stdout=false` disables marker-framed stdout. Serialization
 /// still occurs if both are disabled. The file is created/truncated first without a newline;
 /// stdout then receives the marker and JSON on separate newline-terminated lines and is flushed.
+/// The same encoded bytes feed both sinks, so a dual-sink call cannot acquire a second timestamp
+/// or different row order. These are ordinary writes, not atomic file replacement.
 ///
 /// # Errors
 ///

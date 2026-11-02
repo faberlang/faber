@@ -2581,7 +2581,10 @@ fn validate_diagnostic_row(
     known_codes: &BTreeSet<String>,
     issues: &mut Vec<LocalePackIssue>,
 ) {
-    if !known_codes.contains(code) {
+    // CODEGEN001 is an intentionally uncatalogued backend envelope. Reader
+    // packs may localize its structured issue rows without making the
+    // envelope a selectable warning-policy code.
+    if !known_codes.contains(code) && code != "CODEGEN001" {
         issues.push(LocalePackIssue::UnknownDiagnosticCode {
             code: code.to_string(),
         });
@@ -2831,7 +2834,7 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
 ///
 /// Issue overrides remain empty so missing specialized wording stays observable.
 fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
-    all_diagnostic_specs()
+    let mut templates: BTreeMap<_, _> = all_diagnostic_specs()
         .into_iter()
         .map(|spec| {
             (
@@ -2843,7 +2846,20 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
                 },
             )
         })
-        .collect()
+        .collect();
+
+    // CODEGEN001 is an intentionally uncatalogued backend envelope. Include
+    // its stable code-only parent so the scaffold matches the installed Latin
+    // pack without claiming the envelope belongs to the general catalog.
+    templates.insert(
+        "CODEGEN001".to_string(),
+        DiagnosticTemplate {
+            message: "CODEGEN001".to_string(),
+            help: None,
+            issues: BTreeMap::new(),
+        },
+    );
+    templates
 }
 
 /// Deserialization schema shared by full reader packs and member fragments.
@@ -3177,6 +3193,9 @@ impl SurfaceToml {
 /// Recursive TOML message/help rows, projected without requiring issue-name registration.
 #[derive(Debug, Deserialize)]
 struct DiagnosticTemplateToml {
+    /// A code group may be an implicit TOML parent for issue-specific rows only.
+    /// Empty messages are valid, so an omitted parent message has the same representation.
+    #[serde(default)]
     message: String,
     help: Option<String>,
     #[serde(default)]
@@ -3267,3 +3286,7 @@ impl radix_lexer::KeywordPack for LocalePack {
 #[cfg(test)]
 #[path = "locale_suggestion_test.rs"]
 mod suggestion_tests;
+
+#[cfg(test)]
+#[path = "locale_diagnostics_test.rs"]
+mod diagnostic_tests;

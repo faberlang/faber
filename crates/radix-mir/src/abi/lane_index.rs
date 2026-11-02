@@ -400,12 +400,19 @@ impl<'a> LaneIndexProof<'a> {
                 if let (Sym::Const(a), Sym::Const(b)) = (&lhs, &rhs) {
                     match op {
                         MirBinOp::Add => return a.checked_add(*b).map_or(Sym::Opaque, Sym::Const),
+                        MirBinOp::Sub => return a.checked_sub(*b).map_or(Sym::Opaque, Sym::Const),
                         MirBinOp::Mul => return a.checked_mul(*b).map_or(Sym::Opaque, Sym::Const),
                         _ => {}
                     }
                 }
                 match op {
                     MirBinOp::Add => simplify_add(lhs, rhs),
+                    MirBinOp::Sub => match rhs {
+                        Sym::Const(value) => value
+                            .checked_neg()
+                            .map_or(Sym::Opaque, |offset| simplify_add(lhs, Sym::Const(offset))),
+                        _ => Sym::Opaque,
+                    },
                     MirBinOp::Mul => Sym::Mul(Box::new(lhs), Box::new(rhs)),
                     MirBinOp::Div => Sym::Div(Box::new(lhs), Box::new(rhs)),
                     MirBinOp::Mod => Sym::Mod(Box::new(lhs), Box::new(rhs)),
@@ -956,3 +963,7 @@ fn tensor_type_dims(ty: MirType, validation: &MirValidationContext<'_>) -> Optio
 mod write_map;
 /// Transfer-slice facts and recognition owned by `lane_index_write_map.rs`.
 pub use write_map::{LaneWriteMap, LaneWriteSelector, lane_write_maps};
+
+#[path = "lane_index_read_map.rs"]
+mod read_map;
+pub use read_map::{LaneReadMap, lane_identity_sum, lane_read_maps};

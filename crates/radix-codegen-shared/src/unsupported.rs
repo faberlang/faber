@@ -74,6 +74,9 @@ pub fn reject_genus_collection_keys(
                 parts.iter().any(|part| contains_genus(types, *part, seen))
             }
             radix_types::Type::Applied(base, args) => {
+                // The constructor is followed too: an applied generic whose
+                // head resolves to a struct is a struct-bearing key regardless
+                // of its arguments.
                 contains_genus(types, *base, seen)
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(inner) => contains_genus(types, *inner, seen),
@@ -84,6 +87,9 @@ pub fn reject_genus_collection_keys(
         }
     }
 
+    // The issue is chosen by canonical target spelling; a spelling absent
+    // from this match returns `Ok(())` below, so this list is the gate's
+    // entire target policy.
     let issue = match target.as_str() {
         "ts" => "ts_genus_collection_key_unsupported",
         "python" => "python_genus_collection_key_unsupported",
@@ -93,6 +99,8 @@ pub fn reject_genus_collection_keys(
         _ => return Ok(()),
     };
     for index in 0..types.type_count() {
+        // `TypeId` is u32 by design and `type_count` is bounded by `u32::MAX`,
+        // so the narrowing cast cannot truncate.
         let type_id = radix_types::TypeId(index as u32);
         let key = match types.get(type_id) {
             radix_types::Type::Map(key, _) | radix_types::Type::Set(key) => *key,
@@ -251,4 +259,6 @@ pub fn scalar_math_function(
     }
 }
 
+// Module-scope import; its position at the foot of the file is stylistic;
+// Rust resolves it for the whole module regardless of placement.
 use crate::CodegenError;

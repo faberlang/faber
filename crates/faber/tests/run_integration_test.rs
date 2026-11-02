@@ -41,17 +41,6 @@ fn reader_locale_example_root(locale: &str) -> PathBuf {
         .join(locale)
 }
 
-/// Library home holding Norma: the in-tree `lib/` (`lib/norma/src`).
-fn norma_library_home() -> PathBuf {
-    let home = repo_root().join("lib");
-    assert!(
-        home.join("norma/src").exists(),
-        "could not find lib/norma/src under {}",
-        repo_root().display()
-    );
-    home
-}
-
 fn run_faber(args: &[&str]) -> (String, String, bool) {
     let (stdout, stderr, status) = run_faber_status(args);
     (stdout, stderr, status.success())
@@ -179,51 +168,51 @@ fn run_faber_status_with_env(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .envs(envs.iter().map(|(key, value)| (*key, value)));
-    let mut child = command.spawn().expect("spawn faber run");
+    run_command_with_output(&mut command, None)
+}
 
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_string(&mut stdout)
-        .expect("read stdout");
+/// Capture both output streams while the child runs. Reading one pipe to EOF
+/// before the other can deadlock when the child fills the unread pipe; stdin
+/// must also be written concurrently because the child may write output before
+/// it consumes all input.
+fn run_command_with_output(
+    command: &mut Command,
+    stdin: Option<&[u8]>,
+) -> (String, String, std::process::ExitStatus) {
+    let mut child = command.spawn().expect("spawn subprocess");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let stdout_reader = std::thread::spawn(move || {
+        let mut output = String::new();
+        stdout
+            .read_to_string(&mut output)
+            .expect("read subprocess stdout");
+        output
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut output = String::new();
+        stderr
+            .read_to_string(&mut output)
+            .expect("read subprocess stderr");
+        output
+    });
+    let stdin_writer = stdin.map(|bytes| {
+        let mut input = child.stdin.take().expect("piped stdin");
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            // A child that exits early may close stdin before consuming all
+            // bytes; its exit status is the useful failure signal in that case.
+            let _ = input.write_all(&bytes);
+        })
+    });
 
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
+    let status = child.wait().expect("wait for subprocess");
+    if let Some(writer) = stdin_writer {
+        writer.join().expect("stdin writer thread");
     }
-    let status = child.wait().expect("wait");
+    let stdout = stdout_reader.join().expect("stdout reader thread");
+    let stderr = stderr_reader.join().expect("stderr reader thread");
     (stdout, stderr, status)
-}
-
-fn run_faber_with_env(args: &[&str], envs: &[(&str, &Path)]) -> (String, String, bool) {
-    let (stdout, stderr, status) = run_faber_status_with_env(args, envs);
-    (stdout, stderr, status.success())
-}
-
-fn run_executable(path: &Path, args: &[&str]) -> (String, String, bool) {
-    let mut child = Command::new(path)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn executable");
-
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_string(&mut stdout)
-        .expect("read stdout");
-
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
-    }
-    let status = child.wait().expect("wait");
-    (stdout, stderr, status.success())
 }
 
 fn write_numeric_package(label: &str) -> TempDir {
@@ -2734,26 +2723,59 @@ fn run_faber_with_stdin(args: &[&str], stdin: &[u8]) -> (String, String, bool) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().expect("spawn faber run");
-    {
-        let mut input = child.stdin.take().expect("stdin");
-        input.write_all(stdin).expect("write stdin");
-    }
-
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_string(&mut stdout)
-        .expect("read stdout");
-
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
-    }
-    let status = child.wait().expect("wait");
+    let (stdout, stderr, status) = run_command_with_output(&mut command, Some(stdin));
     (stdout, stderr, status.success())
+}
+
+#[test]
+fn subprocess_capture_child_writes_before_reading_stdin() {
+    if std::env::var_os("FABER_CAPTURE_TEST_CHILD").is_none() {
+        return;
+    }
+
+    let mut stderr = std::io::stderr().lock();
+    stderr
+        .write_all(b"capture-child-begin:")
+        .expect("write child stderr prefix");
+    stderr
+        .write_all(&vec![b'e'; 1024 * 1024])
+        .expect("write child stderr payload");
+    stderr
+        .write_all(b":capture-child-end\n")
+        .expect("write child stderr suffix");
+    drop(stderr);
+
+    let mut input = Vec::new();
+    std::io::stdin()
+        .read_to_end(&mut input)
+        .expect("read child stdin");
+    writeln!(std::io::stdout(), "received:{}", input.len()).expect("write child stdout");
+}
+
+#[test]
+fn subprocess_capture_drains_output_while_sending_input() {
+    let executable = std::env::current_exe().expect("integration test executable");
+    let mut command = Command::new(executable);
+    command
+        .args([
+            "--exact",
+            "subprocess_capture_child_writes_before_reading_stdin",
+            "--nocapture",
+        ])
+        .env("FABER_CAPTURE_TEST_CHILD", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let input = vec![b'i'; 1024 * 1024];
+    let (stdout, stderr, status) = run_command_with_output(&mut command, Some(&input));
+    assert!(status.success(), "capture child failed:\n{stderr}");
+    assert!(
+        stdout.contains(&format!("received:{}", input.len())),
+        "{stdout}"
+    );
+    assert!(stderr.contains("capture-child-begin:"));
+    assert!(stderr.contains(":capture-child-end"));
 }
 
 #[test]
@@ -3814,17 +3836,46 @@ fn run_cpu_device_caught_kernel_errors_match_the_reference() {
     }
 }
 
-/// The `error:` lines of a failed run's stderr.
-fn error_lines(stderr: &str) -> Vec<&str> {
+/// The error headers of a failed run's stderr, in either plain or packaged form.
+fn error_headers(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
-        .filter(|line| line.starts_with("error:"))
+        .filter(|line| line.starts_with("error:") || line.starts_with("error["))
         .collect()
 }
 
-/// An unhandled kernel fault ends the run once, with the stable code first and
-/// the faulting lane in the text; the wording after the code is only the
-/// rendered diagnostic. The one-lane kernel reads past its row at `1 0 0`.
+/// Default-mode device faults use the expanded packaged diagnostic: identity is
+/// in the header and the faulting lane is in its `message:` detail.
+fn assert_one_packaged_kernel_fault(stderr: &str, lane_detail: &str) {
+    let errors = error_headers(stderr);
+    assert_eq!(errors.len(), 1, "one error header:\n{stderr}");
+    assert!(
+        errors[0].starts_with("error[PKG001:E_DEVICE_KERNEL_FAULT]"),
+        "expected the packaged kernel-fault identity in the header:\n{stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("message:") && line.contains(lane_detail)),
+        "expected lane detail {lane_detail:?} in the diagnostic message:\n{stderr}"
+    );
+}
+
+#[test]
+fn error_headers_include_plain_and_packaged_diagnostics() {
+    let stderr = "error[PKG001:E_DEVICE_KERNEL_FAULT] execution file: source\nmessage: lane [0, 0, 0]\nerror: E_DEVICE_KERNEL_FAULT: lane [0, 0, 0]\n";
+    assert_eq!(
+        error_headers(stderr),
+        [
+            "error[PKG001:E_DEVICE_KERNEL_FAULT] execution file: source",
+            "error: E_DEVICE_KERNEL_FAULT: lane [0, 0, 0]",
+        ]
+    );
+}
+
+/// An unhandled kernel fault ends the run once, with the stable code in the
+/// packaged diagnostic header and the faulting lane in its message. The
+/// one-lane kernel reads past its row at `1 0 0`.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_kernel_fault_prints_one_coded_error() {
@@ -3851,13 +3902,7 @@ fn run_cpu_device_kernel_fault_prints_one_coded_error() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
-    assert!(errors[0].contains("lane [0, 0, 0]"), "{stderr}");
+    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
 }
 
 /// The same fatal fault inside the checked region `do device { } catch`: the
@@ -3890,13 +3935,7 @@ fn run_cpu_device_region_fault_ends_the_run_once() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
-    assert!(errors[0].contains("lane [0, 0, 0]"), "{stderr}");
+    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
 
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
@@ -3949,13 +3988,7 @@ fn assert_single_lane_device_fault_classes_match_reference(
             Some(70),
             "{device} {read} {write} {mode}: {stderr}"
         );
-        let errors = error_lines(&stderr);
-        assert_eq!(errors.len(), 1, "one {device} error line:\n{stderr}");
-        assert!(
-            errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-            "{device}: {stderr}"
-        );
-        assert!(errors[0].contains("(lane 0)"), "{device}: {stderr}");
+        assert_one_packaged_kernel_fault(&stderr, "(lane 0)");
 
         let reference_args = [
             "run",
@@ -3984,7 +4017,8 @@ fn assert_single_lane_device_fault_classes_match_reference(
 }
 
 /// [`run_cpu_device_kernel_fault_prints_one_coded_error`] on Metal. The fault
-/// cases must match reference's sysexits class; this test skips without Metal.
+/// cases must match reference's sysexits class and packaged diagnostic;
+/// this test skips without Metal.
 #[test]
 fn run_metal_device_kernel_fault_prints_one_coded_error() {
     if !cfg!(target_os = "macos")
@@ -4012,7 +4046,7 @@ fn run_cuda_device_kernel_fault_exits_with_the_reference_class() {
 
 /// A device run that faults after it started executing still writes its
 /// `--stats-file`, with exit 70 in the artifact, the device section present,
-/// and the one coded error on stderr.
+/// and one packaged kernel-fault diagnostic on stderr.
 fn assert_faulting_device_run_writes_stats(device: &str, receipt_prefix: &str) {
     let path = repo_root()
         .join(SINGLE_LANE_INDEX_FAULT)
@@ -4038,12 +4072,12 @@ fn assert_faulting_device_run_writes_stats(device: &str, receipt_prefix: &str) {
         return;
     }
     assert_eq!(status.code(), Some(70), "{stderr}");
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
+    let lane_detail = if device == "cpu" {
+        "lane [0, 0, 0]"
+    } else {
+        "(lane 0)"
+    };
+    assert_one_packaged_kernel_fault(&stderr, lane_detail);
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(&stats).expect("a failed device run writes its stats"))
             .expect("stats file is JSON");
@@ -4123,12 +4157,7 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
         1,
         "{stderr}"
     );
-    let errors = error_lines(&stderr);
-    assert_eq!(errors.len(), 1, "one error line:\n{stderr}");
-    assert!(
-        errors[0].starts_with("error: E_DEVICE_KERNEL_FAULT:"),
-        "{stderr}"
-    );
+    assert_one_packaged_kernel_fault(&stderr, "(lane 0)");
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(&stats).expect("a failed device run writes its stats"))
             .expect("stats file is JSON");

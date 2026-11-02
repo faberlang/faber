@@ -634,7 +634,9 @@ fn filum_declaration_launch_facts(
     Ok(None)
 }
 
-/// Resolve the first supported collection launch contract in stored block/statement order.
+/// Detect a collection-op kernel and resolve its dispatch contract from the
+/// operand MIR types (statement scan analogous to
+/// `called_builtins_for_function`).
 ///
 /// `validation` must contain the type/layout tables for `function`. The scan does not follow
 /// control flow or callees, compare multiple contracts, or mutate inputs. A later operation is
@@ -1021,9 +1023,9 @@ fn row_reduction_contract(
     op: MirCollectionOp,
     admission: fn(u64, u64) -> Option<crate::kernel_plan::RowReductionFacts>,
 ) -> Option<CollectionOpContract> {
-    // `transformer_recipe_shape` resolves the additive-idiom softmax's
-    // elementwise temp (`(x + mask)`) as well as a direct operand, so its
-    // dims are the row-reduction dims here.
+    // `transformer_recipe_shape` resolves the additive-idiom softmax's elementwise temp
+    // (`(x + mask)`) as well as a direct operand. The specialized recipes currently carry
+    // rank-2 row facts.
     let (dims, _) = crate::kernel_plan::transformer_recipe_shape(function, validation, op)?;
     if dims.len() != 2 {
         return None;

@@ -530,6 +530,23 @@ fn validation_metadata_survives_apply_then_snapshot() {
 }
 
 #[test]
+fn validation_metadata_preserves_canonical_sermo_definitions() {
+    let types = radix_types::TypeTable::new();
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    source.sermo_def = Some(DefId(20));
+    source.meus_def = Some(DefId(21));
+    source.tuus_def = Some(DefId(22));
+
+    let metadata = snapshot_validation_metadata(&source);
+    let mut reconstructed = radix_mir::MirValidationContext::new(&types);
+    apply_validation_metadata(&mut reconstructed, &metadata);
+
+    assert_eq!(reconstructed.sermo_def, source.sermo_def);
+    assert_eq!(reconstructed.meus_def, source.meus_def);
+    assert_eq!(reconstructed.tuus_def, source.tuus_def);
+}
+
+#[test]
 fn source_fmir_profiles_preserve_scope_markers_and_variant_provenance() {
     use radix_mir::{MirEligibilityScopeOp, MirFunctionOrigin, MirIntrinsic, MirStatementKind};
     use radix_types::DeviceMode;

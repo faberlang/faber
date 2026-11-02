@@ -115,6 +115,32 @@ fn two_file_package_binary_output_matches_the_runner() {
 }
 
 #[test]
+fn same_width_list_conversion_evaluates_a_call_source_once() {
+    if host_c_compiler().is_none() {
+        return;
+    }
+    let dir = test_temp_dir("c-list-conversion-once");
+    let source = "class Alpha {\n    const list<int> FIRST = Alpha.SECOND\n    const list<int> SECOND = Beta.VALUE\n}\nclass Beta {\n    const list<int> VALUE = [7]\n}\nfn source() → list<b8> {\n    print \"source\"\n    return [1, 2]\n}\nmain {\n    print Alpha.FIRST\n    let list<u8> result ← source() ↦ list<u8>\n    print result\n}\n";
+    let entry = write_package(&dir, "", source);
+    let layout = discover_build_layout(&entry).expect("layout");
+    let config = Config::default().with_target(Target::HirC);
+    let program = build_c_program(&config, &entry, &layout, false, None, Default::default())
+        .expect("C package build");
+    let output = Command::new(&program.binary)
+        .output()
+        .expect("run C binary");
+    assert!(
+        output.status.success(),
+        "C binary failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[7]\nsource\n[1, 2]\n"
+    );
+}
+
+#[test]
 fn an_import_declaring_entry_file_is_package_shaped_for_a_c_build() {
     let dir = test_temp_dir("c-routing");
     let entry = write_package(&dir, C_UTIL, C_MAIN);

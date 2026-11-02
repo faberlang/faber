@@ -1,4 +1,21 @@
-//! Type classification for the scalar-and-print subset.
+//! Classify semantic types into the C emitter's storage representations.
+//!
+//! Callers supply analyzed `TypeId`s and the matching `TypeTable`; aliases and
+//! access wrappers are followed recursively. IDs and their referents must be valid
+//! in that table, and recursive wrapper chains must terminate. Out-of-range IDs can
+//! panic in `TypeTable::get`; this module does not validate arena integrity.
+//!
+//! `Ty` describes a stored cell, `Elem` a collection element family, and `Inner`
+//! an optional payload representation. These are not expression carriers: `expr.rs`
+//! widens integer reads and tracks exact intermediates separately. `genus.rs` owns
+//! declaration-dependent C spellings, `option.rs` owns presence tests, and numeric
+//! stores in `expr.rs` enforce range, wrapping, and saturating policies.
+//!
+//! Classification neither mutates the type arena nor requests runtime support.
+//! Unsupported representations return named `CodegenError` values; predicate-style
+//! probes explicitly use `None` or `false` instead. Accepting a type does not prove
+//! every operation on it is implemented, or that a referenced genus was collected.
+//! There is no file I/O, tool execution, or diagnostic rendering here.
 
 use crate::error::unsupported;
 use radix_codegen_shared::CodegenError;
@@ -6,18 +23,25 @@ use radix_types::{
     BitsWidth, DefId, FuncSig, NumericWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable,
 };
 
-/// The sized integer widths other than `i64`, which is [`Ty::Int`].
+/// Integer storage widths other than the signed 64-bit `Ty::Int` cell.
 ///
-/// A sized cell is a plain C integer of that width; the value in it is
-/// always in range, because the only way in is a store that checks it.
+/// The same width can serve checked, modular, or saturating storage. Width alone
+/// specifies the C cell and inclusive range, not the policy used to store into it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum IntWidth {
+    /// Signed 8-bit cell.
     I8,
+    /// Signed 16-bit cell.
     I16,
+    /// Signed 32-bit cell.
     I32,
+    /// Unsigned 8-bit cell.
     U8,
+    /// Unsigned 16-bit cell.
     U16,
+    /// Unsigned 32-bit cell.
     U32,
+    /// Unsigned 64-bit cell; its full range needs an exact expression carrier.
     U64,
 }
 
@@ -36,6 +60,7 @@ impl IntWidth {
         }
     }
 
+    /// Return the fixed-width C integer typedef, without requesting its header.
     pub(crate) fn c_type(self) -> &'static str {
         match self {
             IntWidth::I8 => "int8_t",
@@ -48,6 +73,7 @@ impl IntWidth {
         }
     }
 
+    /// Return inclusive cell bounds as `i128`, including the full `u64` maximum.
     pub(crate) fn range(self) -> (i128, i128) {
         match self {
             IntWidth::I8 => (i128::from(i8::MIN), i128::from(i8::MAX)),
@@ -61,24 +87,32 @@ impl IntWidth {
     }
 }
 
-/// What an optional (`T ∪ none`) carries. Text, lists and genera are already
-/// pointers, so `NULL` is their none; the scalars carry a presence flag in a
-/// small struct (`faber_opt_i64`).
+/// Payload classes that have an optional (`T ∪ none`) representation.
+///
+/// Text, lists, genera, and maps are nullable pointers: `NULL` is absence, not an
+/// empty value. Scalars use a presence flag plus a runtime struct payload. This
+/// describes storage only; `option.rs` constructs and reads these representations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Inner {
+    /// Signed 64-bit integer in `faber_opt_i64`.
     Int,
+    /// Nullable counted UTF-8 text pointer.
     Text,
+    /// Truth value in `faber_opt_bool`.
     Bool,
+    /// Binary64 payload in `faber_opt_f64`.
     Float,
-    /// `f32`: a binary32. It shares the `faber_opt_f64` slot (widened) and is
-    /// narrowed back on a read.
+    /// Binary32 payload sharing the binary64 `faber_opt_f64` slot; reads retain
+    /// the binary32 expression value class despite the wider physical slot.
     Float32,
     /// `wrapping<W>`: a modular word, widened on read and reduced at the
     /// store. `u64` carries its value in a `uint64_t` optional slot.
     Modular(IntWidth),
-    /// `bN`: raw bits, held in the unsigned C cell of its width.
+    /// Raw bits, using a signed 64-bit optional slot below `b64`, unsigned at `b64`.
     Bits(BitsWidth),
+    /// Nullable list pointer with the same element family as a present list.
     List(Elem),
+    /// Nullable genus/enum pointer identified in the current module's `DefId` space.
     Genus(DefId),
     /// A map (`tabula`) behind a pointer, so `NULL` is none.
     Map(Elem, Elem),
@@ -101,6 +135,11 @@ impl Inner {
         }
     }
 
+    /// Select an optional payload representation for an already-classified cell.
+    ///
+    /// `None` means no representation is implemented here: checked sized integers,
+    /// saturating words, nested optionals, bare none, decimals, sets, and functions
+    /// are excluded. It does not mean that the type's only value is absent.
     pub(crate) fn from_ty(ty: Ty) -> Option<Inner> {
         match ty {
             Ty::Int => Some(Inner::Int),
@@ -131,8 +170,10 @@ impl Inner {
         )
     }
 
-    /// The runtime's option struct for a scalar. A modular word below `u64`
-    /// fits `faber_opt_i64`; `u64` needs its own unsigned slot.
+    /// Return the scalar option struct name, or `None` for nullable pointers.
+    ///
+    /// Modular words and bits below 64 unsigned bits fit `faber_opt_i64`; `u64`
+    /// and `b64` use `faber_opt_u64`. Binary32 shares the binary64 slot.
     pub(crate) fn scalar_struct(self) -> Option<&'static str> {
         match self {
             Inner::Modular(IntWidth::U64) | Inner::Bits(BitsWidth::B64) => Some("faber_opt_u64"),
@@ -144,7 +185,11 @@ impl Inner {
     }
 }
 
-/// The classes the subset can carry.
+/// Stored-cell classes accepted by `classify`, not a general C type system.
+///
+/// Aggregate payload IDs retain module/type-arena identity; classification alone
+/// does not resolve their declarations. Pointer bindings normally alias existing
+/// objects; an explicit copy is handled by the emitter rather than this enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ty {
     /// `T ∪ none` over a class that has one.
@@ -169,8 +214,9 @@ pub(crate) enum Ty {
     /// widening, and every operator outside the type's own domain is refused
     /// by name rather than emitted through a promoted integer carrier.
     Bits(BitsWidth),
-    /// `string`: a NUL-terminated C string of UTF-8 bytes. Text literals
-    /// containing NUL are rejected, so the terminator is never ambiguous.
+    /// `string`: a `const char *` into NUL-terminated UTF-8 bytes with a runtime
+    /// count header immediately before them. Text literals containing NUL are
+    /// rejected by `c_string` in `expr.rs`. This is not an arbitrary C string.
     Text,
     /// `bool`: C `bool` from `<stdbool.h>`.
     Bool,
@@ -179,19 +225,17 @@ pub(crate) enum Ty {
     /// `f32` (binary32): C `float`. Arithmetic and display round at the
     /// binary32 width; a literal is the front end's folded binary32 value.
     Float32,
-    /// `list<int>`, `list<string>` or `list<bool>`: a pointer to an
-    /// arena-allocated `faber_list_<elem>`, so every bind aliases (R1).
+    /// A pointer to an arena-allocated `faber_list_<elem>` family; ordinary
+    /// bindings alias it. `Elem` retains the element's storage width and identity.
     List(Elem),
-    /// `set<int>`, `set<string>` or `set<bool>`: the same list storage with
-    /// the set contract (`add` is unique, `delete` by value), so a set is a
-    /// `faber_list_<elem> *` too.
+    /// Set semantics over list-family storage (`add` unique, `delete` by value).
+    /// Only the element classes accepted by the `Type::Set` classification apply.
     Set(Elem),
-    /// `map<K, V>` (`tabula`): an arena-allocated `faber_map_<k>_<v>` handled
-    /// by pointer, so every bind aliases (R1). Keys and values are `int` or
-    /// `text`, the classes the corpus maps use.
+    /// Arena map pointer, with key and value classes in that order. Classification
+    /// restricts both to integer or text and ordinary bindings alias the map.
     Map(Elem, Elem),
-    /// A genus (`class`): a pointer to an arena-allocated C struct, so every
-    /// bind aliases (R1).
+    /// Genus or enumeration pointer, keyed by its module-local declaration `DefId`.
+    /// Ordinary bindings alias the arena object rather than copy its fields.
     Genus(DefId),
     /// A bare `none` value (the type is `none`): the only value is `null`, and
     /// it prints as the locale's none word. C carries a dummy `int` 0.
@@ -202,12 +246,20 @@ pub(crate) enum Ty {
     Func(u32),
 }
 
-/// The element kinds a list carries in this subset.
+/// Collection element storage families, also used when selecting runtime helpers.
+///
+/// An `Elem` can describe more families than a particular collection accepts;
+/// `classify` applies the list/set/map-specific restrictions. Ordering groups
+/// families first, then compares widths or genus IDs for deterministic helper sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Elem {
+    /// Signed 64-bit element cell.
     Int,
+    /// Pointer to immutable counted UTF-8 text.
     Text,
+    /// C `bool` cell.
     Bool,
+    /// C `double` cell and binary64 helper family.
     Float,
     /// `f32`: the stored cell is a `float`, and its helpers are the f32 list
     /// family.
@@ -233,6 +285,10 @@ impl PartialOrd for Elem {
 }
 
 impl Ord for Elem {
+    /// Order families explicitly, then distinguish payloads within each family.
+    ///
+    /// Genus IDs are compared only within the current emission's identity space;
+    /// this is a stable traversal order, not a semantic or cross-module type order.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         use std::cmp::Ordering;
         let tag = |elem: &Self| match elem {
@@ -248,8 +304,8 @@ impl Ord for Elem {
         };
         match tag(self).cmp(&tag(other)) {
             Ordering::Equal => match (self, other) {
-                (Self::Sized(left), Self::Sized(right)) => left.cmp(right),
-                (Self::Modular(left), Self::Modular(right)) => left.cmp(right),
+                (Self::Sized(left), Self::Sized(right))
+                | (Self::Modular(left), Self::Modular(right)) => left.cmp(right),
                 (Self::Bits(left), Self::Bits(right)) => left.cmp(right),
                 (Self::Genus(left), Self::Genus(right)) => left.0.cmp(&right.0),
                 _ => Ordering::Equal,
@@ -260,7 +316,7 @@ impl Ord for Elem {
 }
 
 impl Elem {
-    /// The scalar class an element reads as.
+    /// Return the element's stored-cell class, before expression-read widening.
     pub(crate) fn ty(self) -> Ty {
         match self {
             Elem::Int => Ty::Int,
@@ -277,9 +333,13 @@ impl Elem {
 }
 
 impl Ty {
-    /// The C type of a class whose spelling needs no declaration lookup;
-    /// `None` for a genus, which the emitter spells by name
-    /// ([`crate::Emitter::c_type`]).
+    /// Return a fixed C spelling when no emitter context is needed.
+    ///
+    /// `None` delegates to `Emitter::c_type` in `genus.rs`: genera, functions,
+    /// lists/sets, and optional genera/lists need contextual spelling. Map families
+    /// outside integer/text also return `None`, even if manually constructed.
+    /// Scalar optionals use a runtime struct; pointer optionals reuse the inner
+    /// spelling. This method does not request headers or check declarations.
     pub(crate) fn builtin_c_type(self) -> Option<&'static str> {
         match self {
             Ty::Int => Some("int64_t"),
@@ -309,9 +369,14 @@ impl Ty {
     }
 }
 
-/// Whether a slot's declared type carries the value-side `copy` marker (R7).
-/// A declaration initializer's `copy` lands on the declared type, so the
-/// local's own type says the bind deep-duplicates its source.
+/// Test for a declared `copy` access wrapper, following aliases only.
+///
+/// A declaration initializer's copy marker is stored on its declared type; the
+/// caller uses this result to request duplication before binding the value. Other
+/// reference modes are not traversed and return `false`.
+///
+/// # Panics
+/// Panics if a visited type ID is outside `types`; alias chains must terminate.
 pub(crate) fn is_copy_marker(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Alias(_, inner) => is_copy_marker(types, *inner),
@@ -320,8 +385,10 @@ pub(crate) fn is_copy_marker(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// The [`IntWidth`] of a numeric width marker, when it is an integer or
-/// word width. `f32`/`f64`/`d64`/`inf` are not.
+/// Convert an integer/word numeric-width marker to `IntWidth`.
+///
+/// `None` includes `i64` (represented by `Ty::Int` for ordinary integers) and all
+/// floating, decimal, and unbounded widths; callers decide whether that is an error.
 fn int_width(width: NumericWidth) -> Option<IntWidth> {
     match width {
         NumericWidth::I8 => Some(IntWidth::I8),
@@ -346,10 +413,17 @@ pub(crate) fn int_width_of_bits(width: BitsWidth) -> IntWidth {
     }
 }
 
-/// Refuse an operator whose operand is raw bits. A `bN` is exactly N bits and
-/// has no arithmetic, so every operator this leaf would emit through the
-/// promoted integer carrier (arithmetic, C equality, width-blind bitwise) is a
-/// wrong program rather than a missing one (operator ruling 2026-10-10).
+/// Reject a known raw-bits operand on a path without width-aware bit handling.
+///
+/// Missing type information and classification failures return `Ok(())`: this
+/// guard is not a general type validator. Dedicated raw-bits operations in
+/// `expr.rs` preserve width instead of using ordinary numeric promotion.
+///
+/// # Errors
+/// Returns the caller's named `construct` rejection only when `ty` classifies as bits.
+///
+/// # Panics
+/// Panics if a supplied or recursively visited type ID is outside `types`.
 pub(crate) fn refuse_bits_operand(
     types: &TypeTable,
     ty: Option<TypeId>,
@@ -370,19 +444,31 @@ fn map_elem(ty: Ty) -> Option<Elem> {
     }
 }
 
-/// Classify a semantic type, rejecting everything outside the subset by name.
+/// Classify an analyzed semantic type into its C stored-cell class.
+///
+/// The ID and all referents must belong to `types`, with terminating wrapper
+/// chains. Aliases and copy wrappers are transparent; noncopy references retain
+/// only already-pointer-based list/genus/text forms. Scalar parameter references
+/// have a separate path through `classify_ref`. Collection payloads and function
+/// signatures are recursively checked, but genus declarations are not looked up.
+///
+/// # Errors
+/// Returns a named unsupported-type rejection for unimplemented types, element or
+/// optional payload classes, scalar references, or function-value signatures.
+/// No fallback C type is invented for missing analysis or unsupported storage.
+///
+/// # Panics
+/// Panics if any visited type ID is outside `types`.
 pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError> {
     match types.get(ty) {
-        // An alias is its aliased type. A `copy` parameter's storage is its
-        // declared class: the caller passes a deep duplicate (the call-site
-        // marker drives `copy_value`), so the callee sees an ordinary value.
+        // A copy wrapper changes duplication at the binding/call site, not the
+        // callee's stored class, so it can share alias unwrapping here.
         Type::Alias(_, inner) | Type::Ref(SemanticMutability::Copy, inner) => {
             classify(types, *inner)
         }
-        // A `ref` or `mut` view of a list, a genus or text is the same
-        // pointer: all three already alias (R1). A view of a scalar is a
-        // pointer to the caller's cell, which `classify_ref` spells for a
-        // parameter; anywhere else it is still rejected by name.
+        // These reference forms already pass an object pointer. Scalar views
+        // instead need a pointer to a cell, handled only by `classify_ref` at
+        // signature boundaries; treating them as scalar values would lose writes.
         Type::Ref(_, inner) => match classify(types, *inner)? {
             shared @ (Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text) => {
                 Ok(shared)
@@ -411,10 +497,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             None => Err(unsupported(describe(types.get(ty)))),
         },
         Type::Bits(width) => Ok(Ty::Bits(*width)),
-        // `ascii` is an ASCII-only text with no capacity; `ascii<N>` and
-        // `string<N>` are bounded text whose capacity the typechecker proves a
-        // literal fits and whose runtime conversion checks the rest. All are
-        // the counted UTF-8 text value the target already emits.
+        // Capacity and ASCII restrictions do not select a different C cell;
+        // conversion emission and the runtime own the checks on these texts.
         Type::Primitive(Primitive::Textus | Primitive::Ascii)
         | Type::BoundedAscii { .. }
         | Type::BoundedTextus { .. } => Ok(Ty::Text),
@@ -423,8 +507,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Primitive(Primitive::Bivalens) => Ok(Ty::Bool),
         Type::Primitive(Primitive::Fractus)
         | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Ok(Ty::Float),
-        // `f32`: a binary32 whose operations round per operation, the runner's
-        // declared-width rule (2026-10-15T1445 ruling).
+        // Keeping binary32 distinct lets arithmetic and display choose the
+        // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
         // A bounded list is a list whose value carries its capacity at run
         // time (`fixed`), so it is the same class.
@@ -472,8 +556,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::Map(..) => Err(unsupported("set of maps")),
             Ty::Func(_) => Err(unsupported("set of function values")),
         },
-        // A map carries `int` or `text` keys and values (the corpus classes),
-        // backed by parallel lists in `faber_map_<k>_<v>`.
+        // The runtime map families use parallel lists and implement only these
+        // key/value classes; accepting other `Elem`s would leave no C spelling.
         Type::Map(key, value) => {
             let k = map_elem(classify(types, *key)?)
                 .ok_or_else(|| unsupported("map with a key class outside int/text"))?;
@@ -495,8 +579,11 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
     }
 }
 
-/// A function value's class: validate its signature and keep the `Type::Func`
-/// id so a mismatched assignment fails the store check.
+/// Validate a function-value signature and retain its original `Type::Func` ID.
+///
+/// Generic, alternate-exit, async, and generator signatures are rejected. Parameter
+/// and return representations must classify; hidden arena parameters and the final
+/// C declarator are decided later by the emitter. The raw ID remains table-local.
 fn classify_func(types: &TypeTable, sig: &FuncSig, id: u32) -> Result<Ty, CodegenError> {
     if !sig.type_params.is_empty() || sig.err.is_some() || sig.is_async || sig.is_generator {
         return Err(unsupported("function value outside the subset"));
@@ -508,9 +595,18 @@ fn classify_func(types: &TypeTable, sig: &FuncSig, id: u32) -> Result<Ty, Codege
     Ok(Ty::Func(id))
 }
 
-/// The class of a `ref`/`mut` parameter whose C storage is a pointer to the
-/// caller's cell. `None` when `ty` is not such a view: an ordinary parameter,
-/// or a view of a list, genus or text (each already passes its pointer).
+/// Determine whether a parameter needs a pointer to the caller's stored cell.
+///
+/// `Some(class)` describes the pointee, not the C pointer itself. `None` means an
+/// ordinary/copy parameter, or a list/genus/text reference whose existing pointer
+/// already supplies its representation. Alias wrappers are followed recursively.
+/// This does not verify that a call supplies the required access marker.
+///
+/// # Errors
+/// Propagates classification failures for a noncopy reference's inner type.
+///
+/// # Panics
+/// Panics if a visited type ID is outside `types`.
 pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, CodegenError> {
     match types.get(ty) {
         Type::Alias(_, inner) => classify_ref(types, *inner),
@@ -523,8 +619,14 @@ pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, 
     }
 }
 
-/// The class a guard-proved read narrows to: strip an alias and a `ref`/`mut`
-/// view, then classify.
+/// Probe the class of a read after removing aliases and all reference wrappers.
+///
+/// Used to compare a read's analyzed type with an optional's payload when analysis
+/// has proved presence. This routine itself proves no guard: `None` merely means
+/// classification failed, with its diagnostic intentionally discarded.
+///
+/// # Panics
+/// Panics if a visited type ID is outside `types`.
 pub(crate) fn read_class(types: &TypeTable, ty: TypeId) -> Option<Ty> {
     match types.get(ty) {
         Type::Alias(_, inner) | Type::Ref(_, inner) => read_class(types, *inner),
@@ -532,7 +634,17 @@ pub(crate) fn read_class(types: &TypeTable, ty: TypeId) -> Option<Ty> {
     }
 }
 
-/// The class of a function result: `None` for a function with no result.
+/// Classify a function result, distinguishing no C result from a bare none value.
+///
+/// `Ok(None)` covers vacuum, nihil, and never after alias expansion; it selects a
+/// C `void` result. A nihil *value* still has `Ty::None` when classified normally.
+/// `Some` is the result's stored class, not evidence that a body actually returns.
+///
+/// # Errors
+/// Propagates unsupported result-type classifications.
+///
+/// # Panics
+/// Panics if a visited type ID is outside `types`.
 pub(crate) fn returns(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, CodegenError> {
     match types.get(ty) {
         Type::Alias(_, inner) => returns(types, *inner),
@@ -544,10 +656,11 @@ pub(crate) fn returns(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, Codeg
     }
 }
 
-/// Whether the class names a module-local declaration (a genus): the C type
-/// is defined only in the translation unit that declares the class, so a
-/// cross-unit signature that carries one refuses by name instead of spelling
-/// a type the importer never declared.
+/// Test whether a class directly contains a module-local genus declaration.
+///
+/// Covers genus cells and optional/collection payloads. Imported-call signature
+/// checks use this to avoid naming a C struct absent from the importing translation
+/// unit. Function signature IDs are not traversed here; `Ty::Func` returns `false`.
 pub(crate) fn mentions_genus(class: Ty) -> bool {
     match class {
         Ty::Genus(_) => true,
@@ -569,6 +682,10 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
     }
 }
 
+/// Choose a static construct label for a type rejected by classification.
+///
+/// This is diagnostic identity text, not a supported-type inventory: some cases
+/// describe types that another, more specific classification branch accepts.
 fn describe(ty: &Type) -> &'static str {
     match ty {
         Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
@@ -583,7 +700,8 @@ fn describe(ty: &Type) -> &'static str {
         Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => "time instant type",
         Type::Primitive(Primitive::Ignotum) => "unknown (ignotum) type",
         Type::Primitive(Primitive::Nihil | Primitive::Numquam) => "null or never type",
-        // `inf` needs an arena-backed bignum (a C port of `Magnus`); goal unit C6.
+        // Unbounded integers need an arena-backed arbitrary-precision runtime
+        // representation; the fixed-width exact carrier cannot stand in for one.
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf) => "unbounded integer type (inf)",
         Type::SizedNumeric(..) => "sized integer type",
         Type::ModularWord(_) | Type::SaturatingWord(_) | Type::PolicyFloat(..) => {

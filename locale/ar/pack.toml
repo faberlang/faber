@@ -1638,8 +1638,12 @@ message = "لا تستطيع منطقة '{fac} {machina}' تخصيص tensor بع
 help = "خصص الـ tensor قبل المنطقة واستخدمه داخلها"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ التحكم بالحلقات على الجهاز لم يُبنَ بعد"
-help = "اجعل الشروط والحدود والوسائط العددية من قيم معروفة قبل المنطقة، واقرأ نتائج الجهاز بعدها"
+message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ مزامنة المضيف داخل المنطقة غير مبنية"
+help = "استخدم قيما معروفة قبل المنطقة واقرأ نتائج الجهاز بعدها"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "التحكم بالحلقات المعتمد على الجهاز في منطقة '{fac} {machina}' غير مبني لهذا الهدف"
+help = "استخدم شرط حلقة معروفا قبل المنطقة أو اختر هدفا يدعم التحكم بالحلقات على الجهاز"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "امتداد القيمة الوسيطة للنواة {extent} يتجاوز مدى الأعداد الصحيحة المحمول"
@@ -1995,10 +1999,6 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "عدم تطابق في intervallum clamp operand type"
-help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "{intra} يتطلب intervallum range"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -4477,6 +4477,58 @@ help = "أغلق استدعاء `{scriptum}` بـ ')' بعد وسائطه."
 # shows a PKG001 diagnostic from the pack only when its own issue row exists.
 [diagnostics.PKG001]
 message = "فشل بناء الحزمة"
+
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "تكوين المجموعة غير صالح: {detail}"
+help = "تحقق من هويات العمال وفئات الأجهزة وأعداد التقسيمات وميزانيات الموارد."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
 
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host لا يدعم المضيف {arch}-{os}"

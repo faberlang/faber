@@ -1,25 +1,30 @@
 //! Explicit conversion planning and emission, runtime type tests, and scalar formatting.
 //!
 //! Pure classifiers inspect semantic type IDs in the input `TypeTable` and return scalar or
-//! sequence plans. `lower.rs` selects these plans for MIR conversions after its representation
-//! special cases; general text rendering and implicit store conversions remain there. Plans
-//! describe the implemented subset, not a second typechecker or proof that all hints are valid.
+//! sequence plans. Both `capability.rs` and `lower.rs` reuse these classifiers so preflight and
+//! emission agree on the type-pair subset. `lower.rs` selects plans for MIR conversions after its
+//! representation special cases; general text rendering and implicit store conversions remain
+//! there. Plans are not a second typechecker or proof that all hints are valid.
 //!
 //! Emission takes an already-lowered value, its `MirConversion`, and a destination variable of
-//! the target representation. Hints and format specs resolve through the matching interner.
-//! Integer policies use a signed `i64` carrier, with some full-range `u64` cases refused rather
-//! than approximated. Runtime handles carry text, collections, boxes, and extended numeric values.
-//! Runtime type tests erase widths/element types and use tags or carried definition names.
+//! the target representation. Function setup must have installed the arena, slots, and MIR-to-CLIF
+//! block map; runtime-call helpers expect the arena to be present. Hints and format specs resolve
+//! through the matching interner. Integer policies use a signed `i64` carrier, with some full-range
+//! `u64` cases refused rather than approximated. Runtime handles carry text, collections, boxes,
+//! and extended numeric values. Runtime type tests erase widths/element types and use tags or
+//! carried definition names.
 //!
 //! A conversion produces both a payload and, when needed, a failure flag plus message source.
-//! Recovery usually selects an available default or branches to lazy recovery blocks identified
-//! by `lower.rs`; the map-unboxing path has a null-source exception documented at its emitter.
+//! Recovery selects an available default or branches to lazy recovery blocks identified by
+//! `lower.rs`. Failure flags keep even sentinel payloads from reaching the success path; map and
+//! scalar unboxing use fallback payload bits for null sources so recovery needs no unwrap.
 //! Without recovery, generated code returns a text alternate exit, traps when the function has no
 //! alternate exit, or declines emission for an unsupported error-channel type.
 //! `Decline` also reports unsupported shapes, missing runtime results, and Cranelift failures;
 //! it is separate from a generated conversion failure. Partial CLIF emission is not rolled back.
 //!
 //! This module constructs code and constant data, not runtime values in the compiler process.
+//! It returns refusals rather than printing diagnostics, and does not write files or launch tools.
 //! `abi.rs` defines the imported signatures; `runtime/clif` implements parsing, encoding, boxing,
 //! formatting, and traps. `jit.rs` packages the generated definitions into an object or JIT image.
 
@@ -72,7 +77,7 @@ pub(crate) enum Num {
     Bool,
     /// Text or ASCII sharing the runtime text-handle representation.
     Text,
-    /// A `littera`: a text handle of one letter.
+    /// A `littera`: a text handle containing one Unicode scalar, not an integer code point.
     Char,
     /// A `regex`: a compiled program behind a handle.
     Regex,
@@ -200,8 +205,10 @@ fn signed_width(width: NumericWidth) -> bool {
     )
 }
 
-/// Whether a trapping integer cell of `width` can hold a text or float
-/// result: a u64 cell reaches beyond the `i64` carrier.
+/// Whether a fixed integer cell's declared interval fits the signed `i64` carrier.
+///
+/// This range predicate is independent of policy; planning separately requires a trapping target
+/// for float/text inputs. A `u64` descriptor's capped upper bound is not its full declared range.
 fn carrier_exact(kind: IntKind) -> bool {
     kind.width != NumericWidth::U64
 }
@@ -247,8 +254,8 @@ pub(crate) fn numeric_conversion(
         // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
         (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && to.width == NumericWidth::I64,
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
-        // A signed integer or an unsigned one below 64 bits reads and writes
-        // a same-width pattern; a u64 pattern would leave the carrier.
+        // A trapping integer can expose a same-width pattern, including u64 to b64. The reverse
+        // u64 conversion is refused below because it would promise the whole unsigned domain.
         (Num::Int(from), Num::Bits(width)) => {
             from.policy == IntPolicy::Trap && width.bits() == int_bits(from.width)
         }
@@ -451,7 +458,7 @@ fn rewidth(table: &TypeTable, source: TypeId, target_element: TypeId) -> Option<
 /// map projections prefer keys when both sides match. `None` means no plan in this subset.
 ///
 /// Plans defer byte-order/radix hints, runtime symbol availability, and dynamic length/content
-/// checks to emission or execution. A plan is not proof that converting a particular value succeeds.
+/// checks to emission or execution. A plan does not prove a particular value converts successfully.
 pub(crate) fn sequence_conversion(
     table: &TypeTable,
     source: TypeId,
@@ -597,9 +604,10 @@ fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Optio
 pub(super) enum Failure {
     /// Compiler-known text materialized only if the emitted failure branch needs it.
     Static(&'static str),
-    /// A runtime status code (see `abi::CONVERT_MESSAGE`).
+    /// A snapshotted `i32` runtime status code, rendered through `abi::CONVERT_MESSAGE` only when
+    /// `raise` needs the text. Later status-setting calls cannot replace this captured value.
     Code(Value),
-    /// A message text already built.
+    /// A runtime text handle already produced alongside the failed operation.
     Message(Value),
 }
 
@@ -614,9 +622,13 @@ impl FunctionLower<'_, '_> {
     ///
     /// `value` must use the plan's source representation; the destination variable must already
     /// have the target's CLIF type. Recovery operands use this function's slot/value tables.
+    /// Truthiness conversions with an eager default use it for false even without a failure flag.
+    /// Lazy regions require a failure flag; a falsy successful result does not enter them.
+    ///
+    /// # Errors
+    ///
     /// Unsupported cases, representation coercions, runtime imports, or failure-channel emission
     /// return `Decline`. A generated failure takes recovery, returns a text error, or traps.
-    /// Truthiness conversions with an eager default use it for a false result even without failure.
     pub(super) fn numeric_convert(
         &mut self,
         plan: Plan,
@@ -667,7 +679,9 @@ impl FunctionLower<'_, '_> {
     /// Resolve a temporary recovery operand to a lazy fallback block, when one was discovered.
     ///
     /// `None` means absent recovery, a non-temp recovery, or no mapped CLIF entry; the caller then
-    /// treats an existing recovery operand as a value. `lower.rs` builds both maps before emission.
+    /// treats an existing recovery operand as a value. `lower.rs` builds the block map and records
+    /// recovery temps while recognizing reachable MIR conversion branches. Temp/block identities
+    /// are local to this function; they are not resolved in any other function's maps.
     pub(super) fn recovery_region(
         &self,
         conversion: &MirConversion,
@@ -683,8 +697,17 @@ impl FunctionLower<'_, '_> {
     ///
     /// A lazy region has priority and must store the conversion destination along its own path;
     /// the returned value is for the success continuation only. An eager default is coerced to
-    /// `want`. With no failure check, neither recovery form changes the payload. Coercion and
-    /// failure emission may decline; a runtime failure is not itself a compiler error.
+    /// `want`. With no failure check, neither recovery form changes the payload. The returned CLIF
+    /// value belongs to the current success continuation, which may be a newly made block.
+    ///
+    /// # Errors
+    ///
+    /// Coercion and failure emission may return `Decline`; a generated conversion failure is not
+    /// itself a compiler error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if failure emission needs runtime calls before setup installs the arena.
     pub(super) fn finish_conversion(
         &mut self,
         converted: Value,
@@ -713,12 +736,17 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Emit a sequence/text/byte plan and define the target-typed `variable` after failure handling.
+    /// Emit a sequence/text/byte plan, defining the target-typed variable after failure handling.
     ///
     /// `value` must match the plan's source carrier. Runtime calls produce the planned target rep;
     /// capacity, malformed input, or sentinel failures use the conversion's recovery/error route.
-    /// Copies and retags create runtime lists; `Release` reuses the text handle unchanged.
-    /// Missing hints, unsupported capacities/coercions, or runtime-result failures return `Decline`.
+    /// Copies and retags create runtime lists before testing the original list's length; their
+    /// runtime allocation is not undone when recovery is selected. `Release` reuses a text handle.
+    ///
+    /// # Errors
+    ///
+    /// Missing hints, unsupported capacities/coercions, or runtime-result failures return
+    /// `Decline`.
     pub(super) fn sequence_convert(
         &mut self,
         plan: Seq,
@@ -816,10 +844,14 @@ impl FunctionLower<'_, '_> {
     /// Unbox an open-data handle into a map variable, routing a tag mismatch as conversion failure.
     ///
     /// The caller must establish an open-data source and map destination. The payload tag is
-    /// checked, but key/value types are not checked per entry. Recovery follows the usual
-    /// lazy/eager policy for non-null boxes. A null source currently reaches `OPT_BITS` before
-    /// failure routing and aborts in the runtime instead of taking recovery. Import/result,
-    /// coercion, and unsupported error-channel failures decline during emission.
+    /// checked, but key/value types are not checked per entry. A null source fails the tag test
+    /// and yields zero payload bits from `OPT_BITS_OR`; recovery or `raise` handles it just like
+    /// other tag mismatches, without dereferencing those bits as a map on the failed path.
+    ///
+    /// # Errors
+    ///
+    /// Import/result, coercion, and unsupported error-channel failures return `Decline` during
+    /// emission. A generated mismatch follows the conversion's lazy/eager recovery or error route.
     pub(super) fn open_map_convert(
         &mut self,
         conversion: &MirConversion,
@@ -837,9 +869,8 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("map tag result"))?;
         let zero = self.builder.ins().iconst(types::I8, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero);
-        // A nihil box is not a map, so the failed flag already decides the
-        // outcome; the payload read answers a dead zero for it instead of
-        // trapping under the nil — the failed path never observes it.
+        // The tag test owns failure routing. A null source still needs defined candidate bits
+        // before a CLIF select or recovery branch, so extracting it must not unwrap and trap.
         let none = self.builder.ins().iconst(types::I64, 0);
         let bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, none])?
@@ -907,7 +938,7 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Decode bytes into an integer or `f64` carrier, reporting an exact-length mismatch separately.
+    /// Decode bytes into an integer or `f64` carrier, reporting exact-length mismatch separately.
     ///
     /// The runtime reader tolerates short/long input while assembling a defined payload; the
     /// explicit length flag prevents that payload being accepted as a successful conversion.
@@ -1053,8 +1084,13 @@ impl FunctionLower<'_, '_> {
 
     /// Emit a list-length failure flag for a literal bound; `None` means an unbounded target.
     ///
-    /// Capacity counts elements and must fit `i64`. An overlong list is a generated failure, while
-    /// an unrepresentable bound or missing runtime length result declines compilation.
+    /// Capacity counts elements and must fit `i64`. `Some` contains an `i8` failure flag and its
+    /// deferred message source; it does not mean this particular list is known to be overlong.
+    ///
+    /// # Errors
+    ///
+    /// An unrepresentable bound or missing runtime length result declines compilation. An overlong
+    /// list instead sets the generated flag and is handled by the caller's recovery/error route.
     pub(super) fn over_capacity(
         &mut self,
         list: Value,
@@ -1349,9 +1385,9 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Narrow an unbounded integer under the target bounds, reading failure from runtime status.
+    /// Narrow an unbounded integer under target bounds, reading failure from runtime status.
     ///
-    /// Status must be captured immediately after the conversion, before another status-setting call.
+    /// Capture status immediately after conversion, before another status-setting call.
     fn convert_inf_int(
         &mut self,
         value: Value,
@@ -1416,7 +1452,11 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Convert a decimal to an `f64` carrier, asking the runtime to narrow any non-`F64` target.
+    /// Convert a decimal to an `f64` carrier, narrowing through `f32` for any non-`F64` target.
+    ///
+    /// The runtime receives only a narrow flag, not the declared width: `F16` and `BF16` are not
+    /// rounded to their distinct formats on this path. There is no generated failure flag;
+    /// runtime import/result failures return `Decline`.
     fn convert_dec_float(
         &mut self,
         value: Value,
@@ -1557,6 +1597,8 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Emit float truthiness as nonzero, without a conversion failure check.
+    ///
+    /// Both signed zeros are false; NaN compares unequal to zero and is therefore true.
     fn convert_float_bool(&mut self, value: Value) -> (Value, Option<(Value, Failure)>) {
         let zero = self.builder.ins().f64const(0.0);
         (
@@ -1631,7 +1673,7 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Reinterpret IEEE bits after narrowing an `F32` source; the plan must pair `F32/B32` or `F64/B64`.
+    /// Reinterpret IEEE bits after narrowing `F32`; the plan pairs `F32/B32` or `F64/B64`.
     fn convert_float_bits(
         &mut self,
         value: Value,
@@ -1683,7 +1725,9 @@ impl FunctionLower<'_, '_> {
         )
     }
 
-    /// Whether a conversion names the `Code` hint.
+    /// Test for a recognized code-point hint using symbols from the input interner.
+    ///
+    /// Hint spelling is centralized in `radix_types::is_code_point_hint`; other hints are ignored.
     fn has_code_point_hint(&self, params: &[radix_lexer::Symbol]) -> bool {
         params
             .iter()
@@ -1840,7 +1884,11 @@ impl FunctionLower<'_, '_> {
         self.rounding_mode_or(params, Rounding::Trunc)
     }
 
-    /// A decimal or text converting in: the handle, or a failure by status.
+    /// Emit an integer, float, or text conversion to a stored decimal handle.
+    ///
+    /// `symbol` must be the matching `DEC_FROM_*` import for `value`'s carrier. Its runtime status
+    /// is read immediately and returned with the candidate handle; null payloads on failure must
+    /// reach `finish_conversion` before use. Import/result/status failures return `Decline`.
     fn decimal_in(
         &mut self,
         symbol: &'static abi::RuntimeSymbol,
@@ -1855,7 +1903,7 @@ impl FunctionLower<'_, '_> {
         Ok((decimal, Some((failed, Failure::Code(status)))))
     }
 
-    /// Resolve the first recognized rounding hint, ignoring other hints and using `default` if absent.
+    /// Resolve the first recognized rounding hint, ignoring others; use `default` if none match.
     ///
     /// Hint legality belongs upstream; this helper does not diagnose unknown or conflicting names.
     fn rounding_mode_or(&self, params: &[radix_lexer::Symbol], default: Rounding) -> Rounding {
@@ -1957,9 +2005,13 @@ impl FunctionLower<'_, '_> {
 /// Rounding choices translated to CLIF instructions or the decimal runtime's mode codes.
 #[derive(Clone, Copy)]
 enum Rounding {
+    /// Round toward negative infinity.
     Floor,
+    /// Round toward positive infinity.
     Ceil,
+    /// Round to nearest, choosing the even integer on an exact halfway case.
     HalfEven,
+    /// Discard the fractional part, rounding toward zero.
     Trunc,
 }
 
@@ -2030,7 +2082,11 @@ impl FunctionLower<'_, '_> {
     /// Integer formatting preserves the wide carrier by passing low/high halves. Float formatting
     /// also passes the operand's narrow-width flag. Text, decimal, unbounded integer, and instant
     /// reps use their dedicated runtime renderers. The returned CLIF value is a text handle.
-    /// Spec parsing and its runtime failures belong to the renderer, not to this emitter.
+    /// Spec parsing and its runtime failures belong to the renderer, not to this emitter. The
+    /// caller must supply a supported scalar; formatting does not reuse conversion recovery.
+    ///
+    /// # Errors
+    ///
     /// Unsupported reps, operand lowering, or missing runtime results return `Decline`.
     pub(super) fn format_value(
         &mut self,
@@ -2066,6 +2122,8 @@ impl FunctionLower<'_, '_> {
     /// records are tested by name and variant posture. Other scalar reps use their statically
     /// known member tests, as can occur after monomorphization. The result is an `i8` boolean.
     /// Definition display names must be supplied in `StructMeta::names` when needed.
+    ///
+    /// # Errors
     ///
     /// Unsupported targets, unknown source categories, empty dynamic test sets, missing definition
     /// names, and runtime import/result failures decline. This is erased membership testing, not
