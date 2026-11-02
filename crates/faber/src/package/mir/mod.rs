@@ -5,7 +5,7 @@
 //! manifest writer + test support). This module keeps the faber product
 //! surface:
 //!
-//! - [`faber_mir_seams`] — the faber-supplied seam bundle (executed-lane
+//! - `faber_mir_seams` — the faber-supplied seam bundle (executed-lane
 //!   target, library resolver/cache, `[device]` projection, device-section
 //!   builder, host-route policy, runner writer, toolchain version) that the
 //!   compiler subset receives.
