@@ -12,8 +12,10 @@
 //! registered imports, not dynamic implementor discovery. Dispatch enters on an open builder
 //! frontier; type/symbol/definition IDs must match its arenas and context maps. Receiver and
 //! argument HIR are lowered before the type tests, but existing places are reused, not snapshotted
-//! against later mutation. Successful arms carry non-vacuum results through shared temporary
-//! storage rather than block-local value IDs.
+//! against later mutation. Target lookup is completed before method-call evaluation starts, so a
+//! missing target declines the route without emitting a partial receiver/argument evaluation.
+//! Successful arms carry non-vacuum results through shared temporary storage rather than
+//! block-local value IDs.
 //!
 //! Field writes update the narrowed value and then write it back to the receiver place, preserving
 //! stores when narrowing copies a value. Entry points return nested options so callers distinguish
@@ -62,7 +64,7 @@ impl FunctionBuilder<'_> {
             .collect()
     }
 
-    /// Read the collected nominal implementors of an interface receiver, preserving map order.
+    /// Read the collected nominal implementors of an interface receiver, preserving vector order.
     ///
     /// Access markers, aliases at the receiver boundary, and an applied interface base are handled
     /// before lookup. `None` means non-interface input or a missing map entry. Existing entries are
@@ -182,7 +184,9 @@ impl FunctionBuilder<'_> {
     /// type), so the caller may try other routes. `Some(None)` means the route was selected but
     /// receiver, argument, result-type, or arm lowering failed; do not retry another route.
     /// `Some(Some(value))` is the shared result, or unit for vacuum. Child errors and partial MIR
-    /// are retained; lookup failures before selection do not themselves add a diagnostic.
+    /// are retained; lookup failures before selection do not themselves add a diagnostic. Methods
+    /// use ordinary definition-call error routing inside each arm, so a failable method can add
+    /// normal/error CFG edges before its successful result rejoins the dispatch chain.
     pub(super) fn lower_union_method_call(
         &mut self,
         receiver: &HirExpression,

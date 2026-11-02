@@ -112,8 +112,9 @@ fn materialize_proven_with_roots(
         let reason = rejections
             .iter()
             .find(|rejection| rejection.function == Some(*parent))
-            .map(|rejection| rejection.reason.clone())
-            .unwrap_or(KernelEligibilityRejectionReason::NotProven);
+            .map_or(KernelEligibilityRejectionReason::NotProven, |rejection| {
+                rejection.reason.clone()
+            });
         rejections.push(KernelEligibilityRejection {
             source: parent_function.and_then(|function| function.source),
             function: Some(*parent),
@@ -379,7 +380,7 @@ fn tensor_sources(unit: AnalyzedModuleApplicationView<'_>, types: &TypeTable) ->
             (unit
                 .kernel_eligibility
                 .get(item.def_id)
-                .is_some_and(|row| row.is_eligible())
+                .is_some_and(radix_semantic::passes::kernel_eligibility::FunctionEligibility::is_eligible)
                 && radix_semantic::passes::kernel_eligibility::fixed_tensor_signature(function, types))
             .then_some(item.def_id)
         })
@@ -708,7 +709,7 @@ fn scalar_operand(operand: &MirOperand) -> bool {
     match operand {
         MirOperand::Place(place) => place.projections.is_empty(),
         MirOperand::Temp(_) | MirOperand::Value(_) | MirOperand::Constant(MirConstant::Float(_)) => true,
-        _ => false,
+        MirOperand::Constant(_) => false,
     }
 }
 

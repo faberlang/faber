@@ -327,7 +327,7 @@ impl ContractCollector<'_> {
     }
 
     /// Record the declaration identity and call site rather than inventing backend provenance.
-    fn provenance(&self, callee: DefId, span: Span) -> ContractProvenance {
+    fn provenance(callee: DefId, span: Span) -> ContractProvenance {
         ContractProvenance { source: Some(callee), span }
     }
 
@@ -508,7 +508,7 @@ impl ContractCollector<'_> {
             stride_bytes,
             step_mode,
             role: io_role,
-            provenance: self.provenance(callee, span),
+            provenance: Self::provenance(callee, span),
         });
     }
 
@@ -558,7 +558,7 @@ impl ContractCollector<'_> {
             format,
             interpolation,
             role: io_role,
-            provenance: self.provenance(callee, span),
+            provenance: Self::provenance(callee, span),
         });
     }
 
@@ -597,7 +597,7 @@ impl ContractCollector<'_> {
             location,
             format,
             role: io_role,
-            provenance: self.provenance(callee, span),
+            provenance: Self::provenance(callee, span),
         });
     }
 
@@ -660,7 +660,7 @@ impl ContractCollector<'_> {
             color_target_formats: vec![color_target],
             depth_stencil,
             vertex_count: u32::try_from(vertex_count).unwrap_or(u32::MAX),
-            provenance: self.provenance(callee, span),
+            provenance: Self::provenance(callee, span),
         });
     }
 
@@ -693,7 +693,7 @@ impl ContractCollector<'_> {
                 group,
                 binding,
                 source_name,
-                provenance: self.provenance(callee, span),
+                provenance: Self::provenance(callee, span),
             });
     }
 
@@ -773,7 +773,7 @@ impl ContractCollector<'_> {
             element_count,
             source_name: Some(source_name),
             stage_io_role,
-            provenance: self.provenance(callee, span),
+            provenance: Self::provenance(callee, span),
         });
     }
 }

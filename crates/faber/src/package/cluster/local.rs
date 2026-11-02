@@ -1,17 +1,39 @@
-//! Private local endpoints use the native worker's prepared-entry dispatcher.
+//! In-process protocol adapter for private CPU stores.
+//!
+//! `LocalClient` sends the same artifact, allocation, launch, and transfer messages as the
+//! network client to `worker::LocalWorker`; it does not bypass the worker's validation or
+//! prepared-entry dispatcher. No socket, TLS handshake, or subprocess is created here.
+//! Ownership and version choices remain in `runtime`.
+//!
+//! The dispatcher executes requests synchronously. Separate bounded FIFO receipt queues
+//! retain launch and transfer completions so callers can still split submission from
+//! observation. Methods check expected response shapes and return strings; a worker request
+//! failure closes its local state. Queue errors are not transactional: already-observed
+//! receipts and completed native effects are not restored.
 
 use super::{config::ClusterWorkerConfig, worker::LocalWorker};
 use radix_device_cluster as wire;
 use std::collections::VecDeque;
 use wire::{CompletionId, Message};
 
+/// One local worker store with bounded, ordered launch and transfer receipt queues.
+///
+/// Completion IDs are supplied by the runtime; empty queues mean there are no unobserved
+/// receipts in that category, not that the worker has never executed work.
 pub(crate) struct LocalClient {
     worker: LocalWorker,
+    // Completed native launches awaiting coordinator observation, in submission order.
     completions: VecDeque<CompletionId>,
+    // Independent FIFO so transfer observation cannot consume a launch receipt.
     transfers: VecDeque<CompletionId>,
 }
 
 impl LocalClient {
+    /// Validate a declaration and create private worker state, without admission over TLS.
+    ///
+    /// # Errors
+    /// Returns configuration validation or worker-state initialization errors, including
+    /// refused native CPU partition/resource setup. Credential files are not loaded.
     pub fn new(config: ClusterWorkerConfig) -> Result<Self, String> {
         Ok(Self {
             worker: LocalWorker::new(config)?,
@@ -19,12 +41,19 @@ impl LocalClient {
             transfers: VecDeque::new(),
         })
     }
+
+    /// Close local worker state and discard queued receipts without waiting for acknowledgement.
     pub fn abort(&mut self) {
         self.worker.abort();
         self.completions.clear();
         self.transfers.clear();
     }
 
+    /// Upload bounded artifact chunks through the local dispatcher and require preparation.
+    ///
+    /// # Errors
+    /// Returns worker errors, unexpected response shapes, or absence of a matching prepared ID.
+    /// Empty bytes do not produce a prepared receipt in this implementation.
     pub fn prepare(&mut self, id: wire::ArtifactId, bytes: &[u8]) -> Result<(), String> {
         let response = self.worker.request(Message::Prepare(wire::ArtifactSpec {
             id,
@@ -54,6 +83,10 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Allocate a private buffer in the global partition at 16-byte alignment under `handle`.
+    ///
+    /// # Errors
+    /// Returns worker allocation/validation errors or a mismatched allocation acknowledgement.
     pub fn allocate(
         &mut self,
         partition: u32,
@@ -72,6 +105,11 @@ impl LocalClient {
         }
     }
 
+    /// Publish bytes in bounded chunks at a byte offset and version; an empty slice does nothing.
+    ///
+    /// # Errors
+    /// Returns offset overflow, worker failures, or a non-completion response. Earlier chunks
+    /// remain published if a later chunk fails.
     pub fn write(
         &mut self,
         handle: wire::RemoteHandle,
@@ -96,6 +134,13 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Read a byte range at the requested version after a producer completion (`0` means ready).
+    ///
+    /// Success requires contiguous chunks, matching handle/version, exact length, and a final
+    /// chunk marker. No final chunk is returned for an empty range by the current dispatcher.
+    ///
+    /// # Errors
+    /// Returns worker failures, malformed receipts, excess bytes, or incomplete reads.
     pub fn read(
         &mut self,
         handle: wire::RemoteHandle,
@@ -141,7 +186,15 @@ impl LocalClient {
         Ok(result)
     }
 
+    /// Execute an ordered batch locally, queueing its completions for later observation.
+    ///
+    /// Unlike the network adapter, native execution finishes before this method returns.
+    ///
+    /// # Errors
+    /// Returns a full receipt queue, worker failure, or unexpected acceptance/completion response.
     pub fn submit(&mut self, launches: Vec<wire::Launch>) -> Result<(), String> {
+        // Native execution is synchronous, but receipt memory must stay bounded until the
+        // coordinator observes it; reserve room for every possible completion before effects.
         if self.completions.len().saturating_add(launches.len())
             > wire::Limits::default().max_inflight_commands as usize
         {
@@ -161,6 +214,11 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Consume the requested launch completion IDs from the FIFO; an empty list does nothing.
+    ///
+    /// # Errors
+    /// Returns an error on the first missing or out-of-order receipt. A mismatched receipt has
+    /// already been removed, so the error cannot be retried as if nothing happened.
     pub fn complete(&mut self, ids: &[CompletionId]) -> Result<(), String> {
         for id in ids {
             if self.completions.pop_front() != Some(*id) {
@@ -170,6 +228,12 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Copy between stores belonging to this local worker and observe completion immediately.
+    ///
+    /// Cross-worker copies for in-process topologies are staged by `runtime::buffers` instead.
+    ///
+    /// # Errors
+    /// Returns worker transfer/dependency errors or a mismatched completion receipt.
     pub fn transfer(&mut self, transfer: wire::PeerRange) -> Result<(), String> {
         let completion = transfer.completion;
         let response = self.worker.request(Message::Transfer(transfer))?;
@@ -179,6 +243,12 @@ impl LocalClient {
         }
     }
 
+    /// Execute a local transfer and retain its receipt in the bounded transfer FIFO.
+    ///
+    /// This preserves the split-phase API, not asynchronous local execution.
+    ///
+    /// # Errors
+    /// Returns a full queue, worker failure, or an unexpected acceptance/completion pair.
     pub fn begin_transfer(&mut self, transfer: wire::PeerRange) -> Result<(), String> {
         if self.transfers.len() >= wire::Limits::default().max_inflight_commands as usize {
             return Err("local transfer receipt queue full".to_owned());
@@ -193,6 +263,10 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Consume transfer completions in FIFO order; an empty list is a no-op.
+    ///
+    /// # Errors
+    /// Returns an error for missing or out-of-order receipts; earlier and mismatched pops persist.
     pub fn finish_transfers(&mut self, ids: &[CompletionId]) -> Result<(), String> {
         for id in ids {
             if self.transfers.pop_front() != Some(*id) {
@@ -202,6 +276,13 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Sum `elements` little-endian i32 cells at a byte offset into an i64 worker partial.
+    ///
+    /// The worker checks the version and producer dependency (`after == 0` means ready). The
+    /// caller supplies a fresh completion ID.
+    ///
+    /// # Errors
+    /// Returns worker range/version/arithmetic failures or a mismatched reduction receipt.
     pub fn reduce(
         &mut self,
         handle: wire::RemoteHandle,
@@ -230,6 +311,10 @@ impl LocalClient {
         }
     }
 
+    /// Release one private allocation and verify the returned handle.
+    ///
+    /// # Errors
+    /// Returns worker release failures or a mismatched release receipt.
     pub fn release(&mut self, handle: wire::RemoteHandle) -> Result<(), String> {
         let response = self.worker.request(Message::Release { handle })?;
         match response.as_slice() {
@@ -238,6 +323,10 @@ impl LocalClient {
         }
     }
 
+    /// Retire dependency IDs through `through` only after both receipt queues have drained.
+    ///
+    /// # Errors
+    /// Returns an error for unobserved receipts, worker barrier refusal, or a mismatched frontier.
     pub fn retire_completed(&mut self, through: CompletionId) -> Result<(), String> {
         if !self.completions.is_empty() || !self.transfers.is_empty() {
             return Err(
@@ -252,6 +341,10 @@ impl LocalClient {
         }
     }
 
+    /// Return the first local worker statistics receipt without aggregating it.
+    ///
+    /// # Errors
+    /// Returns worker failures or an absent/non-statistics first response.
     pub fn inspect(&mut self) -> Result<wire::WorkerStats, String> {
         let response = self.worker.request(Message::Inspect)?;
         match response.into_iter().next() {
@@ -260,6 +353,10 @@ impl LocalClient {
         }
     }
 
+    /// Close local worker state and clear both receipt queues after the request succeeds.
+    ///
+    /// # Errors
+    /// Returns worker failures or a non-closure receipt. A shape error still leaves queues cleared.
     pub fn close(&mut self) -> Result<(), String> {
         let response = self.worker.request(Message::Close)?;
         self.completions.clear();

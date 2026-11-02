@@ -119,6 +119,9 @@ fn detached_fields_are_send(context: MirValidationContext<'static>, program: Mir
         optional_struct_fields,
         nullable_struct_fields,
         opaque_structs,
+        sermo_def,
+        meus_def,
+        tuus_def,
         json_struct_field_keys,
         variant_parents,
         enum_variants,
@@ -146,6 +149,9 @@ fn detached_fields_are_send(context: MirValidationContext<'static>, program: Mir
     assert_send(&optional_struct_fields);
     assert_send(&nullable_struct_fields);
     assert_send(&opaque_structs);
+    assert_send(&sermo_def);
+    assert_send(&meus_def);
+    assert_send(&tuus_def);
     assert_send(&json_struct_field_keys);
     assert_send(&variant_parents);
     assert_send(&enum_variants);

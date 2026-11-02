@@ -1883,8 +1883,12 @@ message = "regio '{fac} {machina}' tensorem nondum assignare potest ({construct}
 help = "tensorem ante regionem assigna et intus utere"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' in regione '{fac} {machina}' valorem in machina computatum legit; imperium ansae in machina nondum efficitur"
-help = "condiciones, limites et argumenta scalaria ad valores ante regionem notos restringe, et eventus machinae post eam lege"
+message = "'{construct}' in regione '{fac} {machina}' valorem machina computatum legit; synchronizatio hospitis intra regionem nondum efficitur"
+help = "valores ante regionem notos utere et eventus machinae post eam lege"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "imperium ansae ex valore machina computato in regione '{fac} {machina}' nondum efficitur pro hoc scopo"
+help = "condicione ansae ante regionem nota utere aut scopum imperium ansae in machina sustinentem elige"
 
 [diagnostics.SEM008.issues.nucleum_saturating_float_not_built]
 message = "nucleum fractum saturatum nondum adhibere potest ({site}); nucleorum structio fractorum saturatorum nondum efficitur"
@@ -2516,10 +2520,6 @@ help = "make the expression type match the expected type"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp operand type mismatch"
-help = "make the expression type match the expected type"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra requires an intervallum range"
 help = "make the expression type match the expected type"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]

@@ -97,7 +97,7 @@ pub mod value;
 /// Classification APIs owned by [`capability`]; a structural verdict does not execute MIR.
 pub use capability::{RunnerDispatchStatus, classify_runner_lowerability, runner_dispatch_status};
 /// Bounded behavioral classifier implemented in `run_tier`, using a trapping host.
-pub use run_tier::classify_run_tier;
+pub use run_tier::{classify_run_tier, classify_run_tier_with_kernel_execution};
 
 /// Host capability contract and buffered/process implementations, defined in `host.rs`.
 pub use host::{BufferHost, Host, StdioHost};
@@ -122,7 +122,7 @@ pub use shuffle::configure_shuffle_seed;
 /// Execution measurement carriers defined in [`stats`].
 pub use stats::{FunctionStats, IntrinsicStats, RunnerStats};
 /// Runtime carriers and display context defined in [`value`].
-pub use value::{FieldOrder, MapKey, Value};
+pub use value::{FieldOrder, MapKey, Text, Value};
 
 use fast_plan::{FastBlock, FastOp, FastOpKind, FastOperand, PlanSlot};
 use handroll::{FxHashMap, FxHashSet};
@@ -926,7 +926,14 @@ impl WidthFacts {
         let mut modular = Vec::with_capacity(count);
         let mut bits = Vec::with_capacity(count);
         for index in 0..count {
-            let ty = TypeId(index as u32);
+            let Ok(type_index) = u32::try_from(index) else {
+                // IDs cannot address arena entries beyond the u32 index space.
+                effective.push(None);
+                modular.push(None);
+                bits.push(None);
+                continue;
+            };
+            let ty = TypeId(type_index);
             effective.push(value::effective_width(types, ty));
             modular.push(modular_word_aliased(types, ty));
             bits.push(match types.get(ty) {
@@ -1016,8 +1023,7 @@ impl RunnerPrepared {
             }
             let slots = slot_types
                 .get(&function.id)
-                .map(std::rc::Rc::clone)
-                .unwrap_or_else(|| Rc::new(FunctionSlots::empty()));
+                .map_or_else(|| Rc::new(FunctionSlots::empty()), std::rc::Rc::clone);
             for block in &function.blocks {
                 let fast =
                     fast_plan::decode_fast_block(function, block, &slots, types, &width_facts);
@@ -2274,6 +2280,7 @@ pub(crate) fn f16_round_f64(v: f64) -> f64 {
 
 /// Round the runner's f64 carrier to bfloat16 using round-to-nearest-even.
 pub(crate) fn bf16_round_f64(v: f64) -> f64 {
+    // cast: bfloat16 rounding is defined through an intermediate binary32 value.
     let bits = (v as f32).to_bits();
     let rounded = if v.is_nan() {
         (bits >> 16) | 0x0040
@@ -2875,7 +2882,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             error_place,
                             terminator.span,
                         ) {
-                            Ok(true) => Ok(CallOutcome::Err(Value::Str(error.message))),
+                            Ok(true) => Ok(CallOutcome::Err(Value::Str(error.message.into()))),
                             Ok(false) => {
                                 self.fail(RunnerError::internal(
                                     terminator.span,
@@ -3111,7 +3118,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     // Validate each coordinate with the generic tensor_get
                     // index-cell rule before the optional-miss bounds check.
                     let mut cells = Vec::with_capacity(coords.len());
-                    for coord in coords.iter() {
+                    for coord in coords {
                         cells.push(self.read_fast_operand(frame_index, *coord, op.span)?);
                     }
                     self.validate_tensor_index_cells(&cells, op.span)?;
@@ -3227,6 +3234,16 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     call.intrinsic,
                     radix_mir::MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage)
                 ) {
+                    // This storage-cleanup fast path bypasses generic runtime-call dispatch;
+                    // keep its effects visible in execution statistics as well.
+                    let intrinsic_name = self
+                        .stats
+                        .as_ref()
+                        .map(|_| stats::intrinsic_name(&call.intrinsic));
+                    let intrinsic_started = self
+                        .stats
+                        .as_ref()
+                        .map(|_| stats::StatsCollector::begin_intrinsic());
                     let base = match call.args.first() {
                         Some(MirOperand::Place(place)) if place.projections.is_empty() => {
                             place.base.clone()
@@ -3240,6 +3257,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         }
                     };
                     self.release_storage_slot(base, statement.span)?;
+                    if let (Some(name), Some(started)) = (intrinsic_name, intrinsic_started)
+                        && let Some(stats) = self.stats.as_mut()
+                    {
+                        stats.record_intrinsic(name, started);
+                    }
                     if let Some(destination) = destination {
                         self.write_place(destination, Value::Unit, statement.span)?;
                     }
@@ -3403,7 +3425,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "local",
             )?,
             MirPlaceBase::Temp(temp) => {
-                write_slot(&mut frame.temps, temp.0 as usize, Value::Unit, span, "temp")?
+                write_slot(&mut frame.temps, temp.0 as usize, Value::Unit, span, "temp")?;
             }
         }
         Ok(())
@@ -3662,7 +3684,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 self.flush_dispatcher()?;
                 if let Some(fault) = self.take_dispatcher_fault(span)? {
                     if fault.owner == owner {
-                        return Ok(CallOutcome::Err(Value::Str(fault.text)));
+                        return Ok(CallOutcome::Err(Value::Str(fault.text.into())));
                     }
                     // An earlier launch of an outer block failed first: it
                     // unwinds to that block at the next delivery point.
@@ -3724,6 +3746,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         Value::Float(v)
                             if callee_slots.is_some_and(|slots| slots.local_is_f32(local)) =>
                         {
+                            // cast: assignment to a bare f32 parameter must round to binary32.
                             Value::Float(f64::from(v as f32))
                         }
                         other => other.copied_register_class(),
@@ -4150,12 +4173,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirConstant::UInt(value) => Value::UInt(*value),
             MirConstant::Float(value) => Value::Float(*value),
             MirConstant::Bool(value) => Value::Bool(*value),
-            MirConstant::String(symbol) => Value::Str(self.interned_textus(*symbol)),
+            MirConstant::String(symbol) => Value::Str(self.interned_textus(*symbol).into()),
             MirConstant::Ascii(symbol) => {
                 let text = self.interned_ascii(*symbol);
                 match text.as_bytes() {
                     [b] => Value::Ascii(*b),
-                    _ => Value::Str(text),
+                    _ => Value::Str(text.into()),
                 }
             }
             MirConstant::Nil => Value::Nil,
@@ -4566,7 +4589,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 MirPlaceBase::Temp(id) => frame.slots.temp_is_f32(*id),
             };
         let value = match value {
-            Value::Float(v) if narrows_to_f32 => Value::Float(f64::from(v as f32)),
+            Value::Float(v) if narrows_to_f32 => {
+                // cast: storing in an f32 cell must round to binary32.
+                Value::Float(f64::from(v as f32))
+            }
             other => other,
         };
         // A register-class store owns its storage: a
@@ -5356,11 +5382,11 @@ fn failure_channel_value(
 ) -> Value {
     match (database_fault, fault, channel) {
         (Some(facts), _, Primitive::Ignotum | Primitive::Valor) => database_fault_value(&facts),
-        (Some(_), _, _) => Value::Str(message),
+        (Some(_), _, _) => Value::Str(message.into()),
         (_, Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
             routes::fault_record_value(&kind, &path)
         }
-        (_, _, _) => Value::Str(message),
+        (_, _, _) => Value::Str(message.into()),
     }
 }
 
@@ -5386,9 +5412,8 @@ fn database_fault_value(facts: &[(String, String)]) -> Value {
         let item = match key.as_str() {
             "row" | "primary_code" | "extended_code" => value
                 .parse::<i64>()
-                .map(Value::Int)
-                .unwrap_or_else(|_| Value::Str(value.clone())),
-            _ => Value::Str(value.clone()),
+                .map_or_else(|_| Value::Str(value.clone().into()), Value::Int),
+            _ => Value::Str(value.clone().into()),
         };
         fields.insert(MapKey::Str(key.clone()), item);
     }
@@ -5427,10 +5452,11 @@ fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Inter
             handroll::Magnus::parse_decimal(digits).is_ok_and(|left| left == **right)
         }
         (MirConstant::String(symbol), Value::Str(right)) => {
-            radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol)) == *right
+            radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol)).as_str()
+                == right.as_str()
         }
         (MirConstant::Ascii(symbol), Value::Str(right)) => {
-            decode_ascii_payload(interner.resolve(*symbol)) == *right
+            decode_ascii_payload(interner.resolve(*symbol)).as_str() == right.as_str()
         }
         (MirConstant::Ascii(symbol), Value::Ascii(right)) => {
             decode_ascii_payload(interner.resolve(*symbol)).as_bytes() == [*right]

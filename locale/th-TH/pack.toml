@@ -1650,8 +1650,12 @@ message = "ขอบเขต '{fac} {machina}' ยังจัดสรร tens
 help = "จัดสรร tensor ก่อนขอบเขตแล้วใช้ภายใน"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' ในขอบเขต '{fac} {machina}' อ่านค่าที่คำนวณบนอุปกรณ์ การควบคุมลูปบนอุปกรณ์ยังไม่ได้สร้าง"
-help = "ให้เงื่อนไข ขอบเขต และอาร์กิวเมนต์สเกลาร์ใช้ค่าที่รู้ก่อนขอบเขต และอ่านผลจากอุปกรณ์หลังขอบเขต"
+message = "'{construct}' ในบริเวณ '{fac} {machina}' อ่านค่าที่คำนวณบนอุปกรณ์; ยังไม่มีการสร้างการซิงโครไนซ์โฮสต์ภายในบริเวณ"
+help = "ใช้ค่าที่ทราบก่อนเข้าบริเวณ และอ่านผลจากอุปกรณ์หลังจากนั้น"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "ยังไม่มี loop control ที่ขึ้นกับอุปกรณ์ในบริเวณ '{fac} {machina}' สำหรับเป้าหมายนี้"
+help = "ใช้เงื่อนไขลูปที่ทราบก่อนเข้าบริเวณ หรือเลือกเป้าหมายที่รองรับ loop control บนอุปกรณ์"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "extent ตัวกลางของเคอร์เนล {extent} เกินช่วงจำนวนเต็มที่ย้ายพอร์ตได้"
@@ -2007,10 +2011,6 @@ help = "ทำให้ชนิดของนิพจน์ตรงกับ
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "ชนิดตัวถูกดำเนินการสำหรับการจำกัดค่า intervallum ไม่ตรงกัน"
-help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra ต้องใช้ช่วง intervallum"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -4345,6 +4345,58 @@ help = "ปิดการเรียก `{scriptum}` ด้วย ')' หล�
 # shows a PKG001 diagnostic from the pack only when its own issue row exists.
 [diagnostics.PKG001]
 message = "สร้างแพ็กเกจไม่สำเร็จ"
+
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "การกำหนดค่าคลัสเตอร์ไม่ถูกต้อง: {detail}"
+help = "โปรดตรวจสอบข้อมูลประจำตัวของเวิร์กเกอร์ ประเภทอุปกรณ์ จำนวนพาร์ทิชัน และงบประมาณทรัพยากร"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
 
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host ไม่รองรับโฮสต์ {arch}-{os}"

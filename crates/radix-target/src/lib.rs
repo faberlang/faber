@@ -67,7 +67,7 @@ pub enum Target {
     /// Free Pascal source from analyzed HIR (`pascal`).
     /// The `hir-pascal` feature is outside the consumer `full-targets` sets.
     HirPascal,
-    /// GnuCOBOL free-format source from analyzed HIR (`cobol`).
+    /// `GnuCOBOL` free-format source from analyzed HIR (`cobol`).
     /// The `hir-cobol` feature is outside the consumer `full-targets` sets.
     HirCobol,
     /// Fortran 2008 source from analyzed HIR (`fortran`).
@@ -621,8 +621,8 @@ impl Target {
             | Target::MirFmir
             | Target::MirFmirBinary
             | Target::HirFaber
-            | Target::HirFhir
-            | Target::HirGo => Leaf::ALL,
+            | Target::HirFhir => Leaf::ALL,
+            Target::HirGo => Leaf::ALL,
             Target::MirWasm => &[Leaf::Stdio],
             Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
             Target::HirTypeScript

@@ -821,6 +821,9 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
     r#gen.set_imported_constants(go_imported_constants(analysis, hir));
     r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
+    if hir.entry.is_some() {
+        r#gen.set_imported_ad_routes(go_imported_ad_routes(analysis)?);
+    }
     r#gen.set_imported_failable_members(go_imported_failable_members(analysis, hir));
     register_go_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
     let mut statics = handroll::FxHashMap::default();
@@ -850,6 +853,53 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
     r#gen.set_imported_structs(imported_structs);
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     Ok(crate::Output::Go(crate::GoOutput { code: output.code }))
+}
+
+/// Collect provider-owned route and handler names without interpreting their IDs
+/// in the consumer's arenas. Repeated import edges contribute one table entry;
+/// package analysis owns duplicate-route validation across distinct providers.
+#[cfg(feature = "hir-go")]
+fn go_imported_ad_routes(analysis: &dyn CodegenAnalysis) -> Result<Vec<(String, String)>, CodegenError> {
+    fn collect(
+        analysis: &dyn CodegenAnalysis,
+        routes: &mut std::collections::BTreeSet<(String, String)>,
+    ) -> Result<(), CodegenError> {
+        let mut keys = analysis.provider_keys();
+        keys.sort();
+        for key in keys {
+            match analysis.provider(&key) {
+                Some(CodegenProvider::Unit(provider)) => {
+                    for item in &provider.hir().items {
+                        let crate::hir::HirItemKind::Function(func) = &item.kind else {
+                            continue;
+                        };
+                        if let Some(route) = item
+                            .annotations
+                            .iter()
+                            .find_map(|a| a.ad_route(provider.interner()))
+                        {
+                            routes.insert((
+                                provider.interner().resolve(route).to_owned(),
+                                provider.interner().resolve(func.name).to_owned(),
+                            ));
+                        }
+                    }
+                    collect(&*provider, routes)?;
+                }
+                Some(CodegenProvider::Failed { message }) => {
+                    return Err(CodegenError {
+                        message: format!("cannot collect Go routes from `{key}`: {message}"),
+                        args: vec![DiagnosticArg::new("issue", "go_route_provider_failed")],
+                    });
+                }
+                None => {}
+            }
+        }
+        Ok(())
+    }
+    let mut routes = std::collections::BTreeSet::new();
+    collect(analysis, &mut routes)?;
+    Ok(routes.into_iter().collect())
 }
 
 /// Folded imported module constants read as `module.NAME` in `hir`.

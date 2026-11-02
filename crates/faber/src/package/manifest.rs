@@ -2,19 +2,23 @@
 //!
 //! Combines compiler-owned identity, source-layout, target, and locale types from
 //! `radix::program::manifest` with device, packaging, provider, check, and format settings.
-//! Package discovery and compiler analysis remain in `radix::program`; this module does not
-//! discover source graphs, select an executable backend, or build artifacts.
+//! Package graph discovery and analysis remain in `radix::program`; locale pack loading is
+//! in `locale.rs`, and `mir/manifest.rs` projects device-image inputs for MIR preparation.
+//! Naming a target here establishes neither compiled-in availability nor a runnable route.
 //!
 //! `read_manifest` reads UTF-8 TOML, rejects unknown fields and the retired device key, and
 //! returns owned configuration. It does not establish semantic validity: `validate_manifest`
-//! checks cross-field constraints, supported source roots, and product paths, returning the
-//! first diagnostic. Runner-specific device checks are compiled only with `runner`.
+//! checks cross-field constraints, supported source roots, and lexical product paths, returning
+//! the first diagnostic without rewriting values. Runner-specific device checks require `runner`.
 //!
-//! Input-path resolvers rediscover the governing manifest and return defaults when discovery
-//! fails or the file is absent. Most propagate read errors once a file is found; the locale,
-//! check-budget, and safe-kernel probes deliberately suppress them. CLI short-circuiting is
-//! documented at each resolver. These helpers read files but do not write them or launch tools;
-//! callers render diagnostics and apply the resolved settings to analysis or execution.
+//! Input-path resolvers use build-layout discovery, which itself reads the compiler manifest
+//! projection. Discovery errors become defaults in these resolvers, even when caused by a
+//! present but unreadable or malformed manifest. After successful discovery, strict product
+//! reads generally propagate errors; locale, check-budget, and safe-kernel probes suppress
+//! those too. Defaults are therefore not validation proofs. CLI short-circuits are documented
+//! per resolver. Reads are not a shared snapshot; package loading must enforce its own checks.
+//! This module does not write files, print diagnostics, or launch tools; callers apply settings
+//! to analysis, image construction, packaging, or execution.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -35,8 +39,11 @@ use radix::program::mir::DeviceSelection;
 /// Strict product projection of a package manifest, including compiler configuration.
 ///
 /// Missing optional sections use their field defaults; `[package]` remains required. Direct
-/// deserialization checks shape, not cross-field validity. Product loaders must also call
+/// deserialization checks shape, not cross-field validity, and even accepts the retired
+/// `device.backend` field; `read_manifest` adds its rejection. Product loaders must also call
 /// `validate_manifest` before relying on package identity, build-kind, or path constraints.
+/// All strings and paths are stored as deserialized/defaulted, without normalization or
+/// filesystem resolution.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaberManifest {
@@ -85,7 +92,8 @@ pub struct FaberManifest {
     #[serde(default)]
     pub dispatch: ManifestDispatch,
 
-    /// Check-command settings (`[check]`): the complexity warning budget.
+    /// Check-command warning budgets (`[check]`), independently defaulted for ordinary
+    /// control flow and kernel-entry complexity; absence changes neither driver default.
     #[serde(default)]
     pub check: ManifestCheck,
 
@@ -187,15 +195,16 @@ pub struct ManifestDevice {
     #[serde(default)]
     pub device: Option<String>,
 
-    /// Retired spelling of `Self::device`. Parsed only so `read_manifest`
-    /// can refuse it with a diagnostic naming the new key; never read
-    /// otherwise.
+    /// Retired spelling of `device`, retained only for a targeted rename diagnostic.
+    /// `None` means the key was absent. Direct deserialization accepts a raw value of any
+    /// TOML type; `read_manifest` rejects its presence before returning a manifest.
     #[serde(default)]
     pub backend: Option<toml::Value>,
 
     /// Host inputs keyed by device buffer name, stored as flat row-major element lists.
-    /// The image projection casts each `f64` to `f32`, with rounding and possible overflow;
-    /// this model does not check tensor lengths or finiteness. Empty means no external inputs.
+    /// The image projection preserves name order and casts each `f64` to `f32`, with rounding
+    /// and possible overflow. No shape, finiteness, or resource-name checks occur here.
+    /// An empty map supplies no external inputs; a named empty list still declares an input.
     #[serde(default)]
     pub inputs: BTreeMap<String, Vec<f64>>,
 
@@ -221,7 +230,7 @@ pub struct ManifestDevice {
     pub cuda_libdevice: Option<String>,
 
     /// Request default-tier kernels regardless of authored relaxed or unsafe tiers.
-    /// Defaults to false; the effective value is ORed with the command's `--safe` flag.
+    /// Defaults to `false`; the effective value is ORed with the command's `--safe` flag.
     /// This stores policy only: analysis applies the tier restriction.
     #[serde(default)]
     pub safe: bool,
@@ -244,8 +253,9 @@ pub struct ManifestProductShaders {
 ///
 /// This selects a faber-owned product recipe. It deliberately does not add a
 /// Radix `web` backend: browser controllers emit TypeScript and packaging owns
-/// assets plus product manifests. Validation requires nonempty slash-separated relative
-/// paths without empty, `.` or `..` segments; it does not inspect files or symlinks.
+/// assets plus product manifests. Validation rejects blank text, a leading slash, and
+/// empty, `.` or `..` slash-separated segments. It checks trimmed text but leaves the stored
+/// strings unchanged and does not inspect files or symlinks; this is not a filesystem sandbox.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestProduct {
@@ -298,9 +308,10 @@ pub enum ManifestProductEmit {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManifestDispatch {
-    /// Explicit provider additions; route analysis still supplies inferred
-    /// providers, so an empty list removes nothing. Validation accepts only provider-name
-    /// segments and permits nonempty additions only with explicit `[build] target = "rust"`.
+    /// Explicit provider additions; route analysis still supplies inferred providers, so an
+    /// empty list removes nothing. Validation accepts only provider-name segments and requires
+    /// the raw `[build] target` value to equal `"rust"` when this list is nonempty; unlike target
+    /// identity resolution, that comparison does not trim whitespace or apply aliases.
     pub providers: Vec<String>,
 }
 
@@ -355,12 +366,17 @@ product_path_default!(default_product_public, "public");
 product_path_default!(default_product_assets_manifest, "assets.json");
 product_path_default!(default_product_controllers_json, "controllers.json");
 
-/// Read the manifest governing an input path. `Ok(None)` only when no package
-/// layout is discoverable or no `faber.toml` exists; a manifest that exists but
-/// cannot be read is an error (fail closed).
+/// Read the product manifest after a successful build-layout lookup.
+///
+/// `Ok(None)` means discovery failed or the resulting manifest path did not pass `exists`.
+/// Discovery reads the compiler projection, so it can fail even for an existing manifest.
+/// Only errors from the subsequent product read are propagated. This is a settings probe,
+/// not the strict package-validation seam, and it does not call `validate_manifest`.
 fn input_manifest(
     input: &Path,
 ) -> Result<Option<(FaberManifest, std::path::PathBuf)>, Box<Diagnostic>> {
+    // A default from this probe is not evidence that the manifest is valid: layout lookup
+    // can reject compiler metadata before the stricter product reader below is reached.
     let Ok(layout) = super::discover_build_layout(input) else {
         return Ok(None);
     };
@@ -371,18 +387,20 @@ fn input_manifest(
     Ok(Some((manifest, layout.manifest_path)))
 }
 
-/// The one resolver for "what `Target` does this package's `faber.toml`
-/// declare?", shared by `faber build`, `faber check`, `faber check-library`
-/// and interpreted execution. `Ok(None)` means discovery failed or found no manifest;
-/// each caller then applies its own no-manifest default. A manifest that
-/// names an unsupported target, or cannot be parsed, is an error: a declared
-/// target is not silently ignored. A manifest naming no target resolves to the
-/// portable FHIR target. This resolves identity, not compiled-in availability or
-/// executable package-route support; it does not run full manifest validation.
+/// Resolve the package build-target identity, substituting FHIR for an omitted target.
+///
+/// Shared by build, check, library checking, and interpreted execution. `Ok(None)` means
+/// layout discovery failed or the resulting manifest path was absent; each caller applies
+/// its own no-manifest policy. Discovery failures include compiler-manifest read/parse
+/// failures and are suppressed by `input_manifest`. After successful discovery, invalid
+/// product fields and unsupported target spellings are errors rather than defaults.
+/// A present manifest with no target resolves to the portable FHIR identity. This neither
+/// runs full manifest validation nor checks backend availability or package-route support.
 ///
 /// # Errors
-/// Fails when a discoverable manifest exists but cannot be read, or when it
-/// names an unsupported build target.
+///
+/// Propagates strict product-read failures after layout discovery, or a build-target mapping
+/// diagnostic for an unsupported spelling or a compiler-internal target.
 pub fn manifest_package_build_target(input: &Path) -> Result<Option<Target>, Box<Diagnostic>> {
     let Some((manifest, path)) = input_manifest(input)? else {
         return Ok(None);
@@ -390,15 +408,19 @@ pub fn manifest_package_build_target(input: &Path) -> Result<Option<Target>, Box
     manifest_build_target(manifest.build.target.as_deref(), &path).map(Some)
 }
 
-/// The `[build] target` a package manifest explicitly declares for an input
-/// path. `Ok(None)` when no manifest is discoverable or its `[build]` table
-/// names no target: unlike `manifest_package_build_target`, the implicit
-/// portable default is not substituted, so callers can tell "declared" from
-/// "defaulted" (plain `faber check` compiles against a declared target only).
+/// The `[build] target` explicitly declared for an input's package.
+///
+/// `Ok(None)` means layout discovery failed, no manifest passed the existence probe, or
+/// `[build]` named no target. Discovery errors, including compiler-manifest read/parse
+/// failures, are suppressed. Unlike `manifest_package_build_target`, this does not substitute
+/// FHIR for an omitted target, so callers can distinguish declared from defaulted identity.
+/// Plain `faber check` uses a declared target only. No full validation or availability check
+/// occurs here.
 ///
 /// # Errors
-/// Fails when a discoverable manifest exists but cannot be read, or when it
-/// names an unsupported build target.
+///
+/// Propagates strict product-read failures after successful layout discovery, or target
+/// mapping diagnostics for unsupported or compiler-internal targets.
 pub fn manifest_declared_build_target(input: &Path) -> Result<Option<Target>, Box<Diagnostic>> {
     let Some((manifest, path)) = input_manifest(input)? else {
         return Ok(None);
@@ -411,13 +433,14 @@ pub fn manifest_declared_build_target(input: &Path) -> Result<Option<Target>, Bo
 
 /// Test whether the governing manifest has exact `[build] kind = "lib"`.
 ///
-/// `Ok(false)` when no manifest is discoverable, the kind defaults to `bin`, or the kind
-/// has any other spelling. This is a read-only declaration probe, not build-kind validation;
-/// it does not check required provider metadata, supported target lists, or entry shape.
+/// `Ok(false)` when layout discovery fails, the manifest path is absent, the kind defaults
+/// to `bin`, or the kind has any other spelling. This is a read-only declaration probe, not
+/// build-kind validation; it does not check required provider metadata, supported target
+/// lists, or entry shape. Like the target probes, it suppresses discovery diagnostics.
 ///
 /// # Errors
-/// Fails when a discoverable manifest exists but cannot be read, so callers
-/// fail closed exactly as they do for the declared target.
+///
+/// Propagates strict product-read failures only after successful layout discovery.
 pub fn manifest_declares_library(input: &Path) -> Result<bool, Box<Diagnostic>> {
     let Some((manifest, _)) = input_manifest(input)? else {
         return Ok(false);
@@ -444,10 +467,10 @@ pub(crate) fn manifest_check_section(input: &Path) -> Option<ManifestCheck> {
 
 /// The `[locale] locale` a package manifest declares for an input path.
 ///
-/// `None` when no package layout is discoverable, no manifest exists, the
-/// manifest cannot be read, or it names no locale: the caller applies the
-/// product default. Reference lookup (`faber explain`) uses this to follow the
-/// current package's reader locale without requiring a package.
+/// `None` when layout discovery fails, no manifest passes the existence probe, the product
+/// read fails, or the locale is absent/blank. Returns a trimmed id without checking that a
+/// pack exists. Reference lookup (`faber explain`) uses it as a best-effort reader preference,
+/// then chooses the product default. It does not read `[locale] pack` or source frontmatter.
 pub(crate) fn manifest_locale(input: &Path) -> Option<String> {
     input_manifest(input)
         .ok()
@@ -457,11 +480,13 @@ pub(crate) fn manifest_locale(input: &Path) -> Option<String> {
         .filter(|locale| !locale.is_empty())
 }
 
-/// Map a manifest `[format] width` value to a wrap width. `None` when the key
-/// is absent: no wrapping. A value that is not a positive integer fails closed
-/// (never silently ignored).
+/// Map `[format] width` to a manifest wrap-width preference.
+///
+/// `None` means the key is absent, not that a CLI width must be disabled. This is a pure
+/// value check: `path` attributes diagnostics and is not read. The caller resolves precedence.
 ///
 /// # Errors
+///
 /// Fails when the width is zero, negative, not an integer, or above `u32::MAX`.
 pub fn manifest_format_width(
     format: &ManifestFormat,
@@ -489,13 +514,16 @@ pub fn manifest_format_width(
 }
 
 /// Resolve the effective `faber format` wrap width for an input path: CLI
-/// `--width N` > manifest `[format] width` > `None` (no wrapping; there is no
-/// built-in default). Unlike device selection, reads and validates a found manifest
-/// before applying the flag: an invalid width is an error even when the flag would win.
+/// `--width N` > manifest `[format] width` > `None` (no wrapping; no built-in default).
+/// Layout discovery failure or an absent manifest returns the CLI value. After successful
+/// discovery, reads and validates the manifest width before applying the flag: unlike device
+/// selection, an invalid width is an error even when the flag would win. This validates only
+/// the width, not the full manifest.
 ///
 /// # Errors
-/// Fails when the discovered manifest cannot be read, or when its `[format]
-/// width` value is invalid (`manifest_format_width`).
+///
+/// Propagates product-read failures after successful layout discovery, or invalid widths
+/// from `manifest_format_width`. Compiler-manifest discovery errors are suppressed.
 pub fn resolve_format_width(
     cli: Option<std::num::NonZeroU32>,
     input_path: &Path,
@@ -509,10 +537,11 @@ pub fn resolve_format_width(
 
 /// Map a manifest `[device] device` value to a device choice after trimming it. `None`
 /// when the key is absent — the caller applies the portable default `auto`.
-/// An unsupported spelling fails closed with a structured diagnostic (never
-/// silently ignored).
+/// An unsupported spelling, including an empty string, returns a structured diagnostic.
+/// The path only attributes that diagnostic; no file or device is opened.
 ///
 /// # Errors
+///
 /// Fails when the manifest names a device spelling outside the supported set
 /// (`auto`, `reference`, `cpu`, `metal`, `cuda`).
 #[cfg(feature = "runner")]
@@ -540,12 +569,14 @@ pub fn manifest_device_choice(
 /// Resolve a device request: CLI `--device` > manifest `[device] device` > `auto`.
 ///
 /// A CLI choice returns immediately without reading the manifest. Without it, failed
-/// discovery or an absent manifest chooses `auto`; a found manifest is read strictly.
-/// This does not probe capability or open a device.
+/// discovery or an absent manifest chooses `auto`. Discovery includes a compiler-view read,
+/// whose errors are suppressed; only after that succeeds is the product view read strictly.
+/// This resolves a request, not a capability probe, admission decision, or open device.
 ///
 /// # Errors
-/// Without a CLI override, returns diagnostics for manifest read/parse failures or an
-/// unsupported `[device] device` value. Other semantic validation belongs to package loading.
+///
+/// Without a CLI override, propagates product-read failures after successful discovery, or an
+/// unsupported `[device] device` diagnostic. Other validation belongs to package loading.
 #[cfg(feature = "runner")]
 pub fn resolve_device_selection(
     cli: Option<DeviceChoice>,
@@ -570,7 +601,8 @@ pub fn resolve_device_selection(
 ///
 /// `None` when the key is absent: the caller applies the device default, and this helper
 /// does not validate the selection. A present count requires a positive integer and an
-/// absent or explicit `cpu` selection; otherwise returns a diagnostic.
+/// absent or explicit `cpu` selection; even explicit `auto` is rejected. Numeric validation
+/// precedes device validation, so a bad count takes diagnostic priority. No file is read.
 ///
 /// # Errors
 /// Fails when the count is zero, negative, not an integer or above `u32::MAX`,
@@ -621,7 +653,8 @@ pub fn manifest_device_threads(
 /// verbatim without canonicalization, whitespace removal, or existence checks.
 ///
 /// # Errors
-/// Fails when the key is present but empty.
+/// Fails when the key is present but blank after trimming. `manifest_path` supplies both
+/// the relative-path base and diagnostic attribution; neither it nor the result is opened.
 pub fn manifest_device_cuda_libdevice(
     device: &ManifestDevice,
     manifest_path: &Path,
@@ -659,11 +692,14 @@ pub fn resolve_safe_kernels(cli_safe: bool, input_path: &Path) -> bool {
 }
 
 /// Resolve the explicit CUDA libdevice path for the package that owns
-/// `input_path`: the `[device] cuda_libdevice` key of its discovered
-/// `faber.toml`. `None` when there is no manifest or the key is absent.
+/// `input_path`: the `[device] cuda_libdevice` key of its discovered `faber.toml`.
+/// `None` means discovery failed, no manifest passed the existence probe, or the key is
+/// absent. The resulting path need not exist; only nonblank text is required here.
 ///
 /// # Errors
-/// Fails when the discovered manifest cannot be read or the key is invalid.
+///
+/// Propagates product-read failures after successful discovery or a blank-path diagnostic.
+/// Discovery's own compiler-manifest read/parse errors are suppressed.
 pub fn resolve_cuda_libdevice(
     input_path: &Path,
 ) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
@@ -686,8 +722,9 @@ pub fn resolve_cuda_libdevice(
 ///
 /// # Errors
 /// Returns `E_THREADS_REQUIRES_CPU` for a flag with a non-CPU selection. On CPU without
-/// a flag, propagates manifest read/parse errors and invalid worker defaults from
-/// `manifest_device_threads`. Discovery failure or an absent manifest returns `None`.
+/// a flag, propagates product-read failures after successful discovery and invalid worker
+/// defaults from `manifest_device_threads`. Discovery failure (including its compiler-view
+/// read/parse errors) or an absent manifest returns `None`, not proof of a valid default.
 #[cfg(feature = "runner")]
 pub fn resolve_cpu_threads(
     cli: Option<u32>,
@@ -749,11 +786,14 @@ pub(crate) fn manifest_device_inputs(
 /// Unknown manifest fields are rejected by the manifest structs so spelling
 /// mistakes become diagnostics rather than silently ignored configuration. Success proves
 /// deserialization and absence of `[device] backend`, not semantic or cross-field validity;
-/// the package loader calls `validate_manifest` separately. Reads only the named file.
+/// the package loader calls `validate_manifest` separately. Reads only the named file and
+/// performs no discovery, path normalization, pack loading, or device admission.
 ///
 /// # Errors
-/// Fails when the file cannot be read, when the TOML does not parse as a
-/// manifest, or when it uses the retired `[device] backend` key.
+///
+/// Returns an I/O diagnostic for unreadable/non-UTF-8 text, `invalid_package_manifest` for
+/// rejected TOML or fields, or `package_device_backend_renamed` for the retired key. These
+/// diagnostics carry `path`; no partial manifest is returned.
 pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     let source =
         fs::read_to_string(path).map_err(|err| Box::new(Diagnostic::io_error(path, &err)))?;
@@ -784,6 +824,8 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
 /// must keep its manifest: a later missing or unreadable manifest is a
 /// diagnostic, never a silent `None` default. Success establishes the read/parse contract
 /// only; it does not repeat semantic validation if the file changed after discovery.
+/// The lookup probes `spec.source_root` and its immediate parent, in that order, rather
+/// than opening a saved handle to the original manifest. Discovery/reading is not atomic.
 ///
 /// # Errors
 /// Returns a missing-after-discovery diagnostic or propagates strict read/parse failures.
@@ -816,6 +858,10 @@ pub(super) fn manifest_for_spec(
 /// before build-kind requirements, then target tables and product settings. Device selection
 /// and worker-count validation require `runner`; CUDA path and positive-step checks do not.
 /// Dependency version syntax, backend availability, and artifact existence are not checked.
+/// Locale validation requires nonblank ids and a locale alongside a pack path; it does not
+/// load the pack or check its metadata id. Binary/library rules deliberately differ: a
+/// binary needs `paths.entry` and no target list, whereas a library needs provider metadata
+/// and a nonempty target list, without requiring an executable entry.
 ///
 /// # Errors
 /// Returns a file-attributed package diagnostic for the first unsupported or inconsistent value.
@@ -904,7 +950,9 @@ pub(crate) fn validate_manifest(
 }
 
 /// Check nonempty dependency pins, provider-name syntax, and target-specific host policy.
-/// No dependency resolution or version parsing occurs; provider additions require Rust.
+/// No dependency resolution or version parsing occurs; provider additions require the raw
+/// target string `rust`. Ordered maps give deterministic first-failure order within dependency
+/// and target tables; provider entries retain authored list order.
 fn validate_dependencies_and_dispatch(
     manifest: &FaberManifest,
     path: &Path,
@@ -1148,7 +1196,9 @@ fn validate_binary_build(manifest: &FaberManifest, path: &Path) -> Result<(), Bo
 }
 
 /// Require provider metadata and a nonempty list of accepted consumer targets.
-/// This does not require a binary entry or check that each backend is compiled in.
+/// This does not require a binary entry or check that each backend is compiled in. Only
+/// `build.targets` is mapped here; an optional singular `build.target` is not checked by this
+/// library-specific validator, so successful validation is not a general target-resolution proof.
 fn validate_library_build(manifest: &FaberManifest, path: &Path) -> Result<(), Box<Diagnostic>> {
     if manifest.library.is_none() {
         return Err(Box::new(

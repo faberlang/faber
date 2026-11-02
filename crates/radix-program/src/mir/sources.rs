@@ -316,7 +316,7 @@ pub(super) fn rewrite_place_sources(
     }
 }
 
-/// Leave constants unchanged: function constants contain MIR function IDs, not source DefIds.
+/// Leave constants unchanged: function constants contain MIR function IDs, not source `DefIds`.
 ///
 /// Kept as a traversal hook so callers need not distinguish constant payload shapes themselves.
 pub(super) fn rewrite_constant_sources(

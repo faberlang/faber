@@ -2161,8 +2161,12 @@ message = "a '{fac} {machina}' region cannot allocate a tensor yet ({construct})
 help = "allocate the tensor before the region and use it inside"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' in a '{fac} {machina}' region reads a value computed on the device; device-side loop control is not built"
-help = "keep conditions, bounds and scalar arguments to values known before the region, and read device results after it"
+message = "'{construct}' in a '{fac} {machina}' region reads a value computed on the device; host synchronization inside the region is not built"
+help = "use values known before the region, and read device results after it"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "device-dependent loop control in a '{fac} {machina}' region is not built for this target"
+help = "use a loop condition known before the region, or select a target that supports device-side loop control"
 
 [diagnostics.SEM008.issues.nucleum_saturating_float_not_built]
 message = "a kernel cannot use a saturating float yet ({site}); device lowering of saturating floats is not built"
@@ -2843,10 +2847,6 @@ help = "Use {numerus} or {instans} bounds; sized {numerus} and {instans} types a
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "range clamp operand type mismatch"
 help = "Use the same numeric type for the value and both range bounds; convert the value with `↦` first if needed"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra requires a range"
-help = "Use `∈` or `∉` with a range on the right, such as `value ∈ 0 ‥ 10`"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
@@ -5747,10 +5747,6 @@ help = "write `{reducta} {via} {prima} {ex} source` followed by a binder and a b
 [diagnostics.SEM010.issues.reducta_requires_shaped_iterable]
 message = "reduction source is not a shaped iterable"
 help = "Use a tensor or matrix as the reduction source; lists are not supported"
-
-[diagnostics.SEM010.issues.reducta_tail_not_aligned]
-message = "reduction tail is not aligned"
-help = "For `{filum}` reductions, make the total element count a multiple of 32"
 
 [diagnostics.SEM010.issues.reducta_term_type_non_scalar]
 message = "reduction term type is not scalar"

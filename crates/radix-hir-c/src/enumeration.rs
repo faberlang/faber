@@ -497,7 +497,7 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects incompatible source/row classes, missing collected definitions, empty usable
     /// routes, missing outward numeric discriminants, or non-unit inward members. Expression
-    /// emission errors propagate. The returned effect flag is copied from the source.
+    /// emission errors propagate. The returned effect flag combines source and recovery effects.
     pub(crate) fn ordo_conversion(
         &mut self,
         source: &HirExpression,
@@ -547,11 +547,13 @@ impl Emitter<'_> {
                 Ok(Operand::new(body, form).with_effect(effect))
             }
             (HirOrdoRow::FromNumerus, Value::Int | Value::Exact) => {
+                let mut effect = effect;
                 let mut chain = if let Some(recovery) = recovery {
                     let fallback = self.expr(recovery)?;
                     let Value::Genus(_) = fallback.value else {
                         return Err(unsupported("recovery value of a different class"));
                     };
+                    effect |= fallback.effect;
                     fallback.text
                 } else {
                     self.support.need(Helper::Trap);

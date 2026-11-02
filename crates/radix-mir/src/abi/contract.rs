@@ -1023,9 +1023,9 @@ fn row_reduction_contract(
     op: MirCollectionOp,
     admission: fn(u64, u64) -> Option<crate::kernel_plan::RowReductionFacts>,
 ) -> Option<CollectionOpContract> {
-    // `transformer_recipe_shape` resolves the additive-idiom softmax's
-    // elementwise temp (`(x + mask)`) as well as a direct operand, so its
-    // dims are the row-reduction dims here.
+    // `transformer_recipe_shape` resolves the additive-idiom softmax's elementwise temp
+    // (`(x + mask)`) as well as a direct operand. The specialized recipes currently carry
+    // rank-2 row facts.
     let (dims, _) = crate::kernel_plan::transformer_recipe_shape(function, validation, op)?;
     if dims.len() != 2 {
         return None;

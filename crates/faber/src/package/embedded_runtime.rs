@@ -10,12 +10,16 @@
 //! checks only that the marker is a file, not its contents or the extracted files' integrity.
 //! I/O failures yield no root unless a concurrent caller has published one. Extraction uses
 //! separate staging directories; callers own diagnostics for failure to obtain a ready tree.
+//! The build-time FNV-1a digest is a content-derived cache key, not an authentication guarantee.
+//! Generated relative paths and the selected cache parent are trusted: this is not an archive
+//! extractor for untrusted input, nor does it confine symlinks already present in the cache.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// `build.rs` supplies EMBEDDED_RUNTIME as path/byte pairs and EMBEDDED_RUNTIME_DIGEST as a key.
 // Generated paths must be relative and remain beneath the extraction root when joined.
 include!(concat!(env!("OUT_DIR"), "/runtime_embedded.rs"));
 
@@ -28,6 +32,8 @@ const COMPLETE_MARKER: &str = ".faber-runtime-complete";
 /// be absent from the embedded table, so consumers must check their required paths separately.
 /// The cache is not rehashed or repaired on reuse. Directory creation, file writes, and rename
 /// are possible on a miss; `None` means extraction failed or no marker was found afterward.
+/// Errors are deliberately collapsed to `None`, without printing a diagnostic. Readiness follows
+/// filesystem metadata (including symlinks); it does not prove that the tree is unmodified.
 pub(crate) fn embedded_runtime_root() -> Option<PathBuf> {
     embedded_runtime_root_in(&cache_dir())
 }
@@ -64,12 +70,15 @@ pub(crate) fn cache_dir() -> PathBuf {
 /// No reader is directed to the partially written staging tree. On write or rename failure,
 /// discard staging best-effort and accept an already marked destination as a concurrent winner.
 /// Otherwise return the original I/O error; no in-place repair of an unmarked root is attempted.
-/// There is no fsync or crash-durability guarantee.
+/// There is no fsync or crash-durability guarantee. Successful concurrent publication suppresses
+/// the losing caller's I/O error; the marker, not the loser having written every file, is decisive.
 fn materialize(parent: &Path, root: &Path) -> io::Result<()> {
     // Unique per call: concurrent callers in one process (parallel tests,
     // threads) must not share, write into, or discard each other's staging.
     static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(parent)?;
+    // The sequence only distinguishes names; it does not publish memory to other threads.
+    // Readiness is established by the completed directory rename and marker on the filesystem.
     let staging = parent.join(format!(
         ".faber-runtime-{EMBEDDED_RUNTIME_DIGEST}.{}.{}.tmp",
         std::process::id(),
@@ -97,7 +106,9 @@ fn discard_staging(staging: &Path) {
 /// Write trusted generated paths verbatim and add the completion marker last.
 ///
 /// The caller owns this staging directory. Partial writes propagate an I/O error for caller
-/// cleanup; no per-file rollback or path sanitization is performed here.
+/// cleanup; no per-file rollback or path sanitization is performed here. Payload bytes are
+/// copied verbatim, and the marker contains the digest text without a newline. File permissions
+/// are left to filesystem defaults and the process umask; executable bits are not restored.
 fn write_table(dir: &Path) -> io::Result<()> {
     for (relative, bytes) in EMBEDDED_RUNTIME {
         let path = dir.join(relative);

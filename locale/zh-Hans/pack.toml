@@ -1682,8 +1682,12 @@ message = "'{fac} {machina}' 区域暂不能分配 tensor ({construct})"
 help = "在区域之前分配 tensor，再在区域内使用"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' 区域中的 '{construct}' 读取了设备上计算的值；设备端循环控制尚未实现"
-help = "条件、边界和标量实参只用区域之前已知的值，并在区域之后读取设备结果"
+message = "'{construct}' 在 '{fac} {machina}' 区域中读取设备上计算的值；区域内的主机同步尚未实现"
+help = "使用区域前已知的值，并在区域之后读取设备结果"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "此目标尚未实现 '{fac} {machina}' 区域中的设备依赖循环控制"
+help = "使用区域前已知的循环条件，或选择支持设备端循环控制的目标"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} 超出 portable integer range"
@@ -2039,10 +2043,6 @@ help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp operand 类型不匹配"
-help = "使表达式类型与期望类型一致"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra 需要一个 intervallum range"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -4333,6 +4333,58 @@ help = "参数后用 ')' 闭合 `{scriptum}` 调用。"
 # shows a PKG001 diagnostic from the pack only when its own issue row exists.
 [diagnostics.PKG001]
 message = "包构建失败"
+
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "集群配置无效：{detail}"
+help = "请检查工作节点身份、设备类别、分区数量和资源预算。"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
 
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host 不支持主机 {arch}-{os}"

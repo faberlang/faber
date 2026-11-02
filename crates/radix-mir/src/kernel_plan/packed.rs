@@ -7,7 +7,7 @@
 //! these admission constructors copy dimensions without validating them or block alignment.
 //!
 //! Layout admission is broader than reference decoding: [`dequant_packed_block`] implements
-//! only Q8_0, Q4_K, Q5_K, and Q6_K, with the latter two formulas in `packed_dequant.rs`.
+//! only `Q8_0`, `Q4_K`, `Q5_K`, and `Q6_K`, with the latter two formulas in `packed_dequant.rs`.
 //! [`QuantizedGatherPlan`] is a separate admission record; the carried collection recipe is
 //! still [`CollectionKernelPlan::Gather`] and contains no packed-layout discriminator.
 //!
@@ -41,7 +41,7 @@ pub enum PackedDequantKind {
     NativeF16Convert,
     /// Native 2-byte bfloat16; in-kernel f32 convert.
     NativeBf16Convert,
-    /// Q8_0/Q5_0 blocks: an f16 scale and packed integers for 32 logical elements.
+    /// `Q8_0/Q5_0` blocks: an f16 scale and packed integers for 32 logical elements.
     Block,
     /// Superblock dequant (`Q4_K`, `Q5_K`, `Q6_K`): 256 elements.
     Superblock,
@@ -160,7 +160,7 @@ impl PackedDequantResolution {
 
 /// Map a GGML type ID to the closed layout set defined by the ABI.
 ///
-/// Admits F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, Q5_0, and MXFP4. No file-name inference or
+/// Admits F32, F16, BF16, `Q8_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q5_0`, and MXFP4. No file-name inference or
 /// substitution occurs; [`PackedStorageLayout::from_ggml_type_id`] owns the numeric mapping.
 ///
 /// # Errors
@@ -488,7 +488,7 @@ pub fn ggml_half_to_f32(bits: u16) -> f32 {
     f32::from_bits(bits32)
 }
 
-/// Decode one little-endian Q8_0 block into 32 logical f32 values.
+/// Decode one little-endian `Q8_0` block into 32 logical f32 values.
 ///
 /// The first two bytes hold an f16 scale `d`; the remaining bytes are signed i8 quants.
 /// Output `j` is `f32(qs[j]) * d` in logical element order. The scale is not required to be
@@ -512,7 +512,7 @@ pub fn dequant_q8_0_block(block: &[u8]) -> Result<[f32; 32], PackedDequantError>
     Ok(y)
 }
 
-/// Unpack a Q4_K subgroup's 6-bit scale and minimum from the 12-byte scale table.
+/// Unpack a `Q4_K` subgroup's 6-bit scale and minimum from the 12-byte scale table.
 ///
 /// The first four groups use low six-bit fields; later groups combine the remaining high
 /// bits with packed nibbles. Callers provide `index` in `0..8` and at least 12 bytes, ensured
@@ -528,7 +528,7 @@ fn get_scale_min_k4(index: usize, scales: &[u8]) -> (u8, u8) {
     }
 }
 
-/// Decode one little-endian Q4_K superblock into 256 logical f32 values.
+/// Decode one little-endian `Q4_K` superblock into 256 logical f32 values.
 ///
 /// The 144-byte record contains f16 `d` and `dmin`, 12 packed scale/min bytes, then 128 quant
 /// bytes. Each 64-value chunk uses two subgroup scale/min pairs: low nibbles produce its
@@ -571,16 +571,16 @@ pub fn dequant_q4_k_block(block: &[u8]) -> Result<[f32; 256], PackedDequantError
     Ok(y)
 }
 
-/// Decode one complete Q8_0, Q4_K, Q5_K, or Q6_K block into owned logical f32 values.
+/// Decode one complete `Q8_0`, `Q4_K`, `Q5_K`, or `Q6_K` block into owned logical f32 values.
 ///
-/// The result has the layout's logical block length (32 or 256), in element order. Q5_K and
-/// Q6_K delegate to `packed_dequant.rs`. The layout selects the formula; bytes are not
+/// The result has the layout's logical block length (32 or 256), in element order. `Q5_K` and
+/// `Q6_K` delegate to `packed_dequant.rs`. The layout selects the formula; bytes are not
 /// self-describing, so a same-sized block of another format cannot be detected here.
 ///
 /// # Errors
 /// Returns [`PackedDequantError::BlockBytesMismatch`] for a wrong-sized supported block.
 /// Returns [`PackedDequantError::UnrepresentableLayout`] for every other layout, including
-/// admitted F32/F16/BF16, Q5_0, and MXFP4. Layout admission is not decoding support.
+/// admitted F32/F16/BF16, `Q5_0`, and MXFP4. Layout admission is not decoding support.
 pub fn dequant_packed_block(
     layout: PackedStorageLayout,
     block: &[u8],

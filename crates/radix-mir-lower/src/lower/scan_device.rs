@@ -9,9 +9,11 @@
 //! the source, term captures, term function, then each group axis's captures and key function.
 //! Helpers take owned captures before coordinates, with an additional source element for the term.
 //! Capture counts delimit these operand segments; they do not include the coordinates or element
-//! supplied by the collective. Their MIR, nested closure environments, and private compute-kernel
-//! metadata are added to the parent builder together. Function IDs use offsets from the parent
-//! function ID; each helper's block, local, and temporary IDs belong only to that helper.
+//! supplied by the collective. Group keys are separate helpers in group-axis order, not one
+//! tuple-returning helper; each axis retains its own minimum, extent, type, and capture count.
+//! Term/key MIR, nested closure environments, and private compute-kernel metadata are added to
+//! the parent builder together. Function IDs use offsets from the parent function ID; each
+//! helper's block, local, and temporary IDs belong only to that helper.
 //!
 //! Tensor sources and positive coordinate ranks fitting `u8` are required. Semantic analysis must
 //! establish coordinate arity and term/result compatibility; this file does not recheck them fully.
@@ -39,6 +41,8 @@ impl FunctionBuilder<'_> {
     /// lowered before helper capture operands are assembled. A `group_domain` without `group` is
     /// ignored; a group without its finite-domain facts is rejected. Returned storage has the
     /// analyzed tensor result type; this does not establish backend support for the collective.
+    /// Unlike the host route's sparse key map, device-form grouping records a dense Cartesian key
+    /// domain for planning; both its cardinality and the capped partial-summary count must fit `u32`.
     ///
     /// # Errors
     /// Returns `None` for non-scan input, missing types, overflow in rank/capture/ID conversion,
@@ -158,6 +162,8 @@ impl FunctionBuilder<'_> {
                         .map(|capture| MirOperand::Place(capture.source_place.clone())),
                 );
                 args.push(MirOperand::Constant(MirConstant::Function(function)));
+                // The emitted operands and this count must describe exactly the same captures;
+                // planners use the count to find the next axis's operand segment.
                 axes.push(MirScanGroupAxis { min, extent, key_ty, captures: u32::try_from(captures.len()).ok()? });
             }
             // Bound both the key Cartesian product and its worst-case partial-summary table;
@@ -429,7 +435,7 @@ fn scan_closure_metadata(parent: MirFunctionId, id: MirFunctionId) -> MirDeviceF
         visibility: MirFunctionVisibility::Private,
         origin: MirFunctionOrigin::SyntheticKernelClosure,
         lane_domain_local: None,
-        refused_backends: Default::default(),
+        refused_backends: radix_mir::device::MirRefusedBackends::default(),
         tier: radix_mir::device::KernelTier::Default,
     }
 }
@@ -466,12 +472,15 @@ fn scan_device_term_is_total(body: &HirBlock) -> bool {
     /// Record explicit loop escapes, excluding the nested callable/collective return scopes below.
     struct Escapes(bool);
     impl HirVisitor for Escapes {
+        /// Keep device admission aligned with the host rule, including escapes in inner loops.
         fn visit_stmt(&mut self, statement: &HirStatement) {
             if matches!(statement.kind, HirStatementKind::Perge | HirStatementKind::Rumpe) {
                 self.0 = true;
             }
             radix_hir::visit::walk_stmt(self, statement);
         }
+
+        /// Do not let a nested callable/collective's own escape invalidate its enclosing term.
         fn visit_expr(&mut self, expr: &HirExpression) {
             if matches!(
                 expr.kind,

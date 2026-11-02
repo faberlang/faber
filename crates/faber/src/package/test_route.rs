@@ -1,9 +1,11 @@
 //! Package-test source selection and a timed wait for package analysis.
 //!
 //! The test command supplies a source path plus include/exclude filters. An explicit `.proba`
-//! path replaces includes but preserves excludes, restricting loaded test sources rather than
-//! merely filtering already-loaded test cases. `radix::program::analyze` owns graph discovery
-//! and semantic analysis; this adapter supplies product seams and returns its analyzed package.
+//! path replaces includes but preserves excludes, selecting loaded test-source roots rather
+//! than merely filtering already-loaded cases. This still uses pattern matching, not exact file
+//! identity: a root-level basename can also admit a same-named nested suite. Production imports
+//! remain available to the compiler. `radix::program::analyze` owns graph discovery and semantic
+//! analysis; this adapter supplies product seams and returns its analyzed package.
 //!
 //! Before starting the timed worker, a best-effort discovery snapshot records selected and
 //! discovered test names for diagnostics. That snapshot is outside the budget. The worker uses
@@ -38,9 +40,10 @@ const MAX_DESCENT_NAMES: usize = 24;
 
 /// Build the `*.proba` load filter for a `faber test` input.
 ///
-/// A named `.proba` file replaces `--include` so the package route cannot
-/// walk sibling suites. `--exclude` is preserved. Directory / package-root
-/// inputs keep the caller's include/exclude as given.
+/// A named `.proba` file replaces `--include` with its source-root-relative spelling, preserving
+/// `--exclude`. Directory/package-root inputs keep the caller's patterns as given. Selection is
+/// delegated to `TestSourceFilter`: `*` is a wildcard and a bare root-level filename also matches
+/// that basename below nested directories. An explicit path is not an exact-file identity check.
 ///
 /// Returns `None` only for a non-`.proba` input with both lists empty, meaning no source filter.
 /// An explicit file always produces `Some`, even if an exclusion subsequently rejects it.
@@ -75,7 +78,9 @@ pub fn test_source_filter_for_input(
 /// unrestricted, but an explicit `.proba` input is restricted even without a filter. Excludes
 /// survive that restriction. Reads package/source files and uses a worker thread; does not
 /// run test bodies. Success returns the compiler's coherent analyzed package and companion
-/// arenas, not a claim that any test passed.
+/// arenas, not a claim that any test passed. The restriction is a source-path pattern, with
+/// the basename/wildcard behavior described by `test_source_filter_for_input`; it does not
+/// filter individual test names or prevent loading production modules needed by imports.
 ///
 /// # Errors
 /// Returns analysis diagnostics on compiler failure. Timeout or worker-spawn failure returns
@@ -97,7 +102,9 @@ pub fn analyze_package_for_tests(
 ///
 /// Intended for focused timeout tests. The cloned configuration and filter belong to the
 /// worker so it may outlive this call. Caller-thread local state is not cloned into that
-/// thread; product analysis seams are constructed inside the worker.
+/// thread; product analysis seams are constructed inside the worker. A zero budget is still
+/// passed to `recv_timeout` after spawning: it is not a synchronous skip and can accept a result
+/// that is already queued.
 ///
 /// # Errors
 /// Returns compiler diagnostics or the same budget/spawn refusal as `analyze_package_for_tests`.
@@ -136,7 +143,8 @@ pub(crate) fn analyze_package_for_tests_with_budget(
 /// receiver timeout, so `budget` is not a strict elapsed-time bound for this function. On
 /// timeout the join handle is dropped, not cancelled: the worker may continue effects after
 /// this function returns. Each call has its own worker and budget, with no shared concurrency
-/// limit. The owned closure must be safe to finish even if its result is never observed.
+/// limit. The owned closure must be safe to finish even if its result is never observed. After
+/// timeout, a later panic is not resumed on the caller because its join handle has been dropped.
 ///
 /// # Errors
 /// `Err(())` conflates timeout, spawn failure, and disconnection after a normal worker exit.
@@ -176,6 +184,7 @@ where
 /// Best-effort source-discovery snapshot used only to explain an analysis refusal.
 ///
 /// Empty name lists may mean no test files or a discovery error; this is not an analysis log.
+/// The snapshot is neither synchronized with later source changes nor updated by the worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TestRouteDescent {
     /// Display-form input path after product normalization, normally absolute.
@@ -257,8 +266,9 @@ pub(crate) fn bounded_analyze_diagnostic(
     .with_arg("discovered", join_capped(&descent.discovered))
 }
 
-/// Reassert explicit-file selection at analysis entry, even when the caller skipped filtering.
+/// Reassert an explicit file's inclusion pattern even when the caller skipped filtering.
 ///
+/// This uses the same pattern conversion as the public filter builder, not canonical identity.
 /// `None` means the input is not a `.proba` file and the existing filter should be reused.
 fn merge_explicit_proba_filter(
     input: &Path,

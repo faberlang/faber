@@ -231,6 +231,7 @@ fn mir_reduce_op(op: radix_hir::HirReductionOp) -> Option<MirReduceOp> {
 /// Grid-term request; source/extents/identity precede capture/function/key operands.
 struct FilumTermFunction<'a> {
     op: MirReduceOp,
+    form: MirFilumForm,
     coordinates: &'a [(DefId, Symbol)],
     filum: &'a (DefId, Symbol),
     /// Absent for an unnamed element parameter; a local is still allocated.
@@ -350,7 +351,7 @@ pub(super) enum CollectionIteraKind {
 pub(super) struct FilumReduceLowering<'a> {
     /// Source reduction operator; device `First` is rejected rather than substituted.
     pub(super) op: radix_hir::HirReductionOp,
-    /// Declared recipe or grid node; determines helper and operand representation.
+    /// Declared recipe, whole-grid node, or nested lane-region collective.
     pub(super) form: MirFilumForm,
     /// Typed tensor source, evaluated in the enclosing flow.
     pub(super) source: &'a HirExpression,
@@ -559,7 +560,12 @@ impl FunctionBuilder<'_> {
             carrier,
             resource_depth,
         });
-        self.lower_block_to_destination(body, MirPlace::temp(success_temp), MirType::semantic(success_ty), span)?;
+        self.lower_block_to_destination_in_resource_scope(
+            body,
+            MirPlace::temp(success_temp),
+            MirType::semantic(success_ty),
+            span,
+        )?;
         let Some(trap) = self.traps.pop() else {
             self.errors.push(MirError::validation(
                 span,
@@ -641,13 +647,12 @@ impl FunctionBuilder<'_> {
                 .push(MirError::missing_type(span, "capta trap success slot"));
             return None;
         };
-        match args.first() {
-            Some(radix_types::AppliedArg::Type(success)) => Some(*success),
-            _ => {
-                self.errors
-                    .push(MirError::missing_type(span, "capta trap success slot"));
-                None
-            }
+        if let Some(radix_types::AppliedArg::Type(success)) = args.first() {
+            Some(*success)
+        } else {
+            self.errors
+                .push(MirError::missing_type(span, "capta trap success slot"));
+            None
         }
     }
 
@@ -662,7 +667,6 @@ impl FunctionBuilder<'_> {
         payload_ty: MirType,
         span: Span,
     ) {
-        self.emit_inner_resource_scope_releases(trap.resource_depth, span);
         match &trap.carrier {
             TrapCarrier::Tagged { ty, thrown_variant, returned_variant: _ } => {
                 let thrown_fields = self.variant_payload(*thrown_variant, vec![payload], span);
@@ -674,6 +678,10 @@ impl FunctionBuilder<'_> {
                 self.assign(trap.destination.clone(), payload, payload_ty, span);
             }
         }
+        // Store first: lowering may have allocated `payload` in one of the scopes
+        // released on this edge. The destination must own its value before its
+        // source storage is cleared.
+        self.emit_inner_resource_scope_releases(trap.resource_depth, span);
     }
 
     /// Join a call block's success value with a lazily evaluated failure default.
@@ -717,7 +725,7 @@ impl FunctionBuilder<'_> {
             carrier: TrapCarrier::RawError,
             resource_depth,
         });
-        self.lower_block_to_destination(body, destination.clone(), ty, span);
+        self.lower_block_to_destination_in_resource_scope(body, destination.clone(), ty, span);
         let error_paths = self.traps.pop().is_some_and(|trap| {
             self.drop_inner_resource_scopes(trap.resource_depth);
             trap.error_paths
@@ -1405,30 +1413,18 @@ impl FunctionBuilder<'_> {
             && self.is_device_lowering()
             && (group.is_none() || matches!(op, Op::Sum | Op::Count))
         {
-            if self.is_lane_region(expr) {
+            let form = if self.is_lane_region(expr) {
+                MirFilumForm::Grid
+            } else if self.lane_region.is_some() {
+                MirFilumForm::Nested
+            } else {
+                MirFilumForm::Declared
+            };
+            if form != MirFilumForm::Declared {
                 return self.lower_filum_reduce_expr(
-                    &FilumReduceLowering {
-                        op,
-                        form: MirFilumForm::Grid,
-                        source,
-                        group,
-                        coordinates,
-                        filum,
-                        binding,
-                        body,
-                        identity,
-                    },
+                    &FilumReduceLowering { op, form, source, group, coordinates, filum, binding, body, identity },
                     expr,
                 );
-            }
-            if self.lane_region.is_some() {
-                self.errors.push(MirError {
-                    message: "lane kernel: nested reduce is not lowered yet (C4-8 nested)".to_owned(),
-                    issue: super::lane_form::LANE_FORM_NESTED_REDUCE_ISSUE.to_owned(),
-                    span: expr.span,
-                    definition_span: self.lane_region.map(|region| region.span),
-                });
-                return None;
             }
         }
         if self.is_device_lowering() && filum.is_some() && group.is_some() {
@@ -1774,6 +1770,10 @@ impl FunctionBuilder<'_> {
         dims: &[usize],
         span: Span,
     ) -> Option<MirOperand> {
+        let dimensions = dims
+            .iter()
+            .map(|dim| i64::try_from(*dim).ok())
+            .collect::<Option<Vec<_>>>()?;
         let flat_ty =
             MirType::semantic(self.require_array(element_ty.semantic_id(), span, "reduction tensor element list")?);
         let integer = self.types.primitive(Primitive::Numerus);
@@ -1792,8 +1792,9 @@ impl FunctionBuilder<'_> {
         let dimensions = self.construct_temp(
             MirAggregateKind::Array,
             MirAggregateFields::Ordered(
-                dims.iter()
-                    .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(*dim as i64))))
+                dimensions
+                    .into_iter()
+                    .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(dim))))
                     .collect(),
             ),
             dimensions_ty,
@@ -1926,8 +1927,8 @@ impl FunctionBuilder<'_> {
                     self.switch_to(block);
                     let mut cell = source.clone();
                     cell.projections.push(MirProjection::MatrixCell {
-                        row: (offset / usize::from(columns)) as u8,
-                        column: (offset % usize::from(columns)) as u8,
+                        row: u8::try_from(offset / usize::from(columns)).ok()?,
+                        column: u8::try_from(offset % usize::from(columns)).ok()?,
                     });
                     self.assign(MirPlace::local(element_local), MirOperand::Place(cell), element_ty, span);
                     self.terminate_current(MirTerminatorKind::Goto(ready), span);
@@ -2041,10 +2042,15 @@ impl FunctionBuilder<'_> {
                 }
                 let mut condition: Option<MirOperand> = None;
                 for (key, coordinate) in keys.iter().zip(coordinates) {
+                    let Ok(coordinate) = i64::try_from(coordinate) else {
+                        self.errors
+                            .push(MirError::unsupported(span, "reduction coordinate exceeds integer range"));
+                        return;
+                    };
                     let matches = self.binary_temp(
                         MirBinOp::Eq,
                         key.clone(),
-                        MirOperand::Constant(MirConstant::Int(coordinate as i64)),
+                        MirOperand::Constant(MirConstant::Int(coordinate)),
                         boolean,
                         span,
                     );
@@ -2263,6 +2269,7 @@ impl FunctionBuilder<'_> {
             });
             return None;
         };
+        let device_form = form != MirFilumForm::Declared;
         let grid = form == MirFilumForm::Grid;
         let Some(result_ty) = expr.ty else {
             self.errors
@@ -2281,7 +2288,7 @@ impl FunctionBuilder<'_> {
         match self.types.get(result_ty) {
             Type::Primitive(Primitive::Fractus | Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => {}
-            Type::Primitive(Primitive::Bivalens) if grid => {}
+            Type::Primitive(Primitive::Bivalens) if device_form => {}
             Type::Tensor(_, _) if grid && group.is_some() && matches!(op, Op::Sum | Op::Count) => {}
             _ => {
                 self.errors.push(MirError::unsupported(
@@ -2309,7 +2316,7 @@ impl FunctionBuilder<'_> {
         let source_operand = self.lower_expr_value(source)?;
         let source_operand = self.materialize_operand_place(source_operand, MirType::semantic(source_ty), source.span);
         let mut args = vec![MirOperand::Place(source_operand.clone())];
-        if grid {
+        if device_form {
             args.extend(self.lane_form_extents(&source_operand, source_ty, coordinates.len(), source.span)?);
             if let Some(identity) = identity {
                 args.push(self.lower_expr_value(identity)?);
@@ -2317,6 +2324,7 @@ impl FunctionBuilder<'_> {
             if let Some(body) = body {
                 return self.lower_filum_term_function(FilumTermFunction {
                     op: reduce_op,
+                    form,
                     coordinates,
                     filum,
                     binding,
@@ -2370,7 +2378,7 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        let term_mir_ty = if grid {
+        let term_mir_ty = if device_form {
             match body {
                 Some(body) => filum_term_type(body)?,
                 None => binder_ty,
@@ -2413,7 +2421,7 @@ impl FunctionBuilder<'_> {
             term_binder: binder_local,
             term_binder_name: binder_name,
             coordinates: coordinate_facts,
-            lane_width: if grid {
+            lane_width: if device_form {
                 GRID_REDUCE_WORKGROUP
             } else {
                 Self::FILUM_LANE_WIDTH
@@ -2525,19 +2533,6 @@ impl FunctionBuilder<'_> {
         key_ty: MirType,
         span: Span,
     ) -> Option<MirFunctionId> {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
-        )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
-        let mut nested = FunctionBuilder::for_function(
-            self.types,
-            None,
-            Self::clone_context(&self.context),
-            id,
-            self.device_role,
-            None,
-        );
         // The helper has no lane context; carry admission-proven index IDs explicitly.
         struct ProvenReads<'a> {
             types: &'a TypeTable,
@@ -2555,6 +2550,19 @@ impl FunctionBuilder<'_> {
                 radix_hir::visit::walk_expr(self, expr);
             }
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
+        )]
+        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            None,
+            Self::clone_context(&self.context),
+            id,
+            self.device_role,
+            None,
+        );
         let mut reads = ProvenReads { types: self.types, ids: Vec::new() };
         reads.visit_expr(key);
         Arc::make_mut(&mut nested.context.proven_indexes).extend(reads.ids);
@@ -2619,19 +2627,20 @@ impl FunctionBuilder<'_> {
                 visibility: MirFunctionVisibility::Private,
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
-                refused_backends: Default::default(),
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 tier: radix_mir::device::KernelTier::Default,
             },
         );
         Some(id)
     }
 
-    /// Build a grid term helper with captures, coordinates, then element parameters.
+    /// Build a grid or nested term helper with captures, coordinates, then element parameters.
     /// Reject shared captures; append capture/function operands before group operands.
     /// Register private device metadata, not an inferred source-less entry role.
     fn lower_filum_term_function(&mut self, request: FilumTermFunction<'_>) -> Option<MirOperand> {
         let FilumTermFunction {
             op,
+            form,
             coordinates,
             filum,
             binding,
@@ -2752,13 +2761,13 @@ impl FunctionBuilder<'_> {
                 visibility: MirFunctionVisibility::Private,
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
-                refused_backends: Default::default(),
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 tier: radix_mir::device::KernelTier::Default,
             },
         );
         let declaration = MirFilumReduceOp {
             op,
-            form: MirFilumForm::Grid,
+            form,
             filum_binder: Some(filum.1),
             term_binder: binder_local,
             term_binder_name: binder_name,
@@ -2817,6 +2826,26 @@ impl FunctionBuilder<'_> {
         self.blocks.truncate(blocks_mark);
         self.current = saved_current;
         term_body
+    }
+
+    /// Lower a block into a destination while giving its temporaries and locals a lexical
+    /// resource scope. Normal fallthrough releases the scope after the destination store;
+    /// sealed trap/handler edges retain its records until their edge-specific cleanup runs.
+    /// The caller rebalances the retained records after finishing the capture context.
+    fn lower_block_to_destination_in_resource_scope(
+        &mut self,
+        block: &HirBlock,
+        destination: MirPlace,
+        ty: MirType,
+        span: Span,
+    ) -> Option<()> {
+        let resource_depth = self.resource_scope_depth();
+        self.begin_resource_scope();
+        let lowered = self.lower_block_to_destination(block, destination, ty, span);
+        if self.current_is_open() {
+            self.release_inner_resource_scopes(resource_depth, span);
+        }
+        lowered
     }
 
     /// Lower a block into a destination place, preserving early terminators.
@@ -3771,11 +3800,13 @@ impl FunctionBuilder<'_> {
 
     /// Select a collection walk from its analyzed type, mode, and coordinate count.
     ///
-    /// Peels reference markers recursively. Tensor rank must be known; coordinates
-    /// must match it, or be absent for rank one. Matrices need two literal `u8` axes.
-    /// Small bounded lists/buffers may split by length; maps/sets use snapshots,
-    /// cursors use their dedicated path. Does not allocate or diagnose: `Unsupported`
-    /// means this type/mode/coordinate combination has no represented route here.
+    /// Peels reference markers recursively. Arrays support value/index walks; bounded
+    /// arrays also split small literal capacities, and bounded byte/text buffers split
+    /// capacities through ten. Byte/text values, queues, stacks, sets, maps/ledgers,
+    /// and sync/async cursors have their dedicated `ex`/`de` paths. Tensors support rank
+    /// one or matching coordinates; matrices require two coordinates and literal `u8` axes.
+    /// Unsupported type/mode/coordinate combinations return `Unsupported`; the caller
+    /// rejects them with `MirError::unsupported` rather than emitting partial iteration MIR.
     pub(super) fn classify_collection_itera(
         &self,
         ty: TypeId,
@@ -3942,7 +3973,10 @@ impl FunctionBuilder<'_> {
         for axis in 0..rank {
             let bound = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
-                vec![shape_value.clone(), MirOperand::Constant(MirConstant::Int(axis as i64))],
+                vec![
+                    shape_value.clone(),
+                    MirOperand::Constant(MirConstant::Int(i64::try_from(axis).ok()?)),
+                ],
                 option_ty,
                 span,
             );
@@ -4176,6 +4210,15 @@ impl FunctionBuilder<'_> {
                 self.normalized_type(collection_semantic),
                 Type::BoundedAscii { .. } | Type::BoundedTextus { .. }
             );
+            if self.is_device_lowering() {
+                return self.lower_bounded_array_itera_kernel_reduction(
+                    iter,
+                    iteration_place,
+                    binding_ty,
+                    *capacity,
+                    text,
+                );
+            }
             return self.lower_bounded_array_itera_split(iter, iteration_place, binding_ty, *capacity, text);
         }
 
@@ -4869,6 +4912,114 @@ impl FunctionBuilder<'_> {
         Some(self.materialize_operand_place(snapshot, array_ty, span))
     }
 
+    /// Lower a supported bounded-list reduction in a device body as N straight-line steps.
+    /// The lane value is selected against the reduction identity before the body runs, so dead
+    /// slots cannot affect the accumulator. Other bodies fail closed until their effects can be
+    /// represented safely without control flow.
+    fn lower_bounded_array_itera_kernel_reduction(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: MirPlace,
+        binding_ty: MirType,
+        capacity: i64,
+        text: bool,
+    ) -> Option<()> {
+        let Some((accumulator, identity, reduction)) = bounded_kernel_reduction_identity(iter, binding_ty, self.types)
+        else {
+            self.errors.push(MirError::unsupported(
+                iter.span,
+                "device bounded-list iteration requires a supported pure reduction body",
+            ));
+            return None;
+        };
+        if text || !(0..=10).contains(&capacity) {
+            self.errors.push(MirError::unsupported(
+                iter.span,
+                "device bounded-list reduction capacity must be between 0 and 10",
+            ));
+            return None;
+        }
+
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let length = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![MirOperand::Place(collection.clone())],
+            numerus,
+            iter.iter.span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+
+        let binding = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: binding,
+            name: Some(iter.name),
+            ty: binding_ty,
+            mutable: true,
+            span: iter.span,
+        });
+        self.bindings
+            .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
+
+        for lane in 0..capacity {
+            let live = self.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Constant(MirConstant::Int(lane)),
+                length.clone(),
+                boolean,
+                iter.span,
+            );
+            let mut indexed = collection.clone();
+            indexed
+                .projections
+                .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(lane))));
+            let selected = self.runtime_call_value(
+                MirIntrinsic::TensorLift(MirLiftOp::Select),
+                vec![
+                    live.clone(),
+                    MirOperand::Place(indexed),
+                    MirOperand::Constant(identity.clone()),
+                ],
+                binding_ty,
+                iter.span,
+            );
+            self.assign(MirPlace::local(binding), selected, binding_ty, iter.span);
+
+            // Input selection makes eager evaluation safe; selecting the result as well keeps the
+            // accumulator unchanged for dead lanes, including signed-zero edge cases.
+            let reduced = self.lower_expr_value(reduction)?;
+            let Some(accumulator_binding) = self.bindings.get(&accumulator).copied() else {
+                self.errors.push(MirError::validation(
+                    iter.span,
+                    "bounded-list reduction accumulator binding is unavailable",
+                ));
+                return None;
+            };
+            let selected_result = self.runtime_call_value(
+                MirIntrinsic::TensorLift(MirLiftOp::Select),
+                vec![
+                    live,
+                    reduced,
+                    MirOperand::Place(MirPlace::local(accumulator_binding.local)),
+                ],
+                accumulator_binding.ty,
+                iter.span,
+            );
+            self.assign(
+                MirPlace::local(accumulator_binding.local),
+                selected_result,
+                accumulator_binding.ty,
+                iter.span,
+            );
+            if !self.current_is_open() {
+                return None;
+            }
+        }
+        Some(())
+    }
+
     /// Split runtime length into `capacity + 1` unrolled arms; capacity must be 0..=10.
     /// Arm k reads k live lanes; continue skips a lane, break exits all arms. Text uses
     /// a scalar snapshot. Invalid lengths take default exit; valid length is assumed.
@@ -4923,7 +5074,8 @@ impl FunctionBuilder<'_> {
         let mut reaches_after = false;
         for (k, arm_id) in arm_blocks.into_iter().enumerate() {
             self.switch_to(arm_id);
-            for lane in 0..k as i64 {
+            let arm_length = i64::try_from(k).ok()?;
+            for lane in 0..arm_length {
                 // Length arm k proves this literal lane is live.
                 let mut indexed = reads.clone();
                 indexed
@@ -5649,7 +5801,7 @@ impl FunctionBuilder<'_> {
         let resource_depth = context.resource_depth;
         let target_len = self.breakables.len();
         // Break releases scopes opened inside its target, not scopes retained by the loop.
-        self.release_inner_resource_scopes(resource_depth, span);
+        self.emit_inner_resource_scope_releases(resource_depth, span);
         self.emit_device_exits_to(target_len, span);
         self.emit_eligibility_exits_to(target_len, span);
         self.terminate_current(MirTerminatorKind::Goto(target), span);
@@ -5675,7 +5827,7 @@ impl FunctionBuilder<'_> {
             loop_index -= 1;
         }
         let resource_depth = self.breakables[loop_index].resource_depth;
-        self.release_inner_resource_scopes(resource_depth, span);
+        self.emit_inner_resource_scope_releases(resource_depth, span);
         self.emit_device_exits_to(loop_index + 1, span);
         self.emit_eligibility_exits_to(loop_index + 1, span);
         self.terminate_current(MirTerminatorKind::Goto(perge_target), span);
@@ -5741,6 +5893,64 @@ impl FunctionBuilder<'_> {
             self.visit_expr(expr);
         }
     }
+}
+
+/// Recognize the deliberately small pure-reduction subset that can safely run through every
+/// bounded-list lane. The accumulator is read exactly once and the other operand is the iteration
+/// binding; calls, control flow, and unrelated effects are rejected by omission.
+fn bounded_kernel_reduction_identity<'a>(
+    iter: &ArrayIteraLowering<'a>,
+    binding_ty: MirType,
+    types: &TypeTable,
+) -> Option<(DefId, MirConstant, &'a HirExpression)> {
+    let [statement] = iter.body.statements.as_slice() else {
+        return None;
+    };
+    if iter.body.expr.is_some() {
+        return None;
+    }
+    let radix_hir::HirStatementKind::Expr(expression) = &statement.kind else {
+        return None;
+    };
+    let HirExpressionKind::Assign(target, value) = &expression.kind else {
+        return None;
+    };
+    let HirExpressionKind::Path(accumulator) = target.kind else {
+        return None;
+    };
+    let HirExpressionKind::Binary(op, lhs, rhs) = &value.kind else {
+        return None;
+    };
+    let reduction_shape_matches = matches!(
+        (&lhs.kind, &rhs.kind),
+        (HirExpressionKind::Path(left), HirExpressionKind::Path(right))
+            if *left == accumulator && *right == iter.binding
+    ) || matches!(
+        (&lhs.kind, &rhs.kind),
+        (HirExpressionKind::Path(left), HirExpressionKind::Path(right))
+            if *right == accumulator && *left == iter.binding
+    );
+    if !reduction_shape_matches {
+        return None;
+    }
+    let (float_identity, integer_identity) = match op {
+        HirBinOp::Add => (0.0, 0),
+        HirBinOp::Mul => (1.0, 1),
+        _ => return None,
+    };
+    Some((
+        accumulator,
+        match types.get(binding_ty.semantic_id()) {
+            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+                MirConstant::Float(float_identity)
+            }
+            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+                MirConstant::Int(integer_identity)
+            }
+            _ => return None,
+        },
+        value.as_ref(),
+    ))
 }
 
 /// Recognize only literal true, without folding.

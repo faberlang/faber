@@ -328,6 +328,9 @@ impl<'a> LoweringContextMaps<'a> {
                 optional_struct_fields: FxHashMap::default(),
                 nullable_struct_fields: FxHashMap::default(),
                 opaque_structs: FxHashSet::default(),
+                sermo_def: None,
+                meus_def: None,
+                tuus_def: None,
                 json_struct_field_keys: FxHashMap::default(),
                 variant_parents: FxHashMap::default(),
                 enum_variants: FxHashMap::default(),
@@ -579,14 +582,17 @@ impl<'a> LoweringContextMaps<'a> {
         match self.interner.resolve(strukt.name) {
             "sermo" => {
                 self.sermo_def = Some(def_id);
+                self.validation.sermo_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "meus" => {
                 self.meus_def = Some(def_id);
+                self.validation.meus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "tuus" => {
                 self.tuus_def = Some(def_id);
+                self.validation.tuus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "scrinium" => {
@@ -657,7 +663,7 @@ impl<'a> LoweringContextMaps<'a> {
                     .push((def_id, receiver_ty));
             }
             for method in &strukt.methods {
-                self.record_method_item(def_id, receiver_ty, method);
+                self.record_method_item(def_id, strukt.name, receiver_ty, method);
             }
         }
     }
@@ -835,6 +841,7 @@ impl<'a> LoweringContextMaps<'a> {
         let Some(package_identities) = unit.package_import_identities else {
             return;
         };
+        let nominal_names = unit.resolver.imported_file_nominal_names();
         for item in &unit.hir.items {
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
@@ -847,13 +854,19 @@ impl<'a> LoweringContextMaps<'a> {
                 // up once and use it for both so an aliased import registers
                 // its implementors like the plain spelling does.
                 let binding = import_item.alias.unwrap_or(import_item.name);
-                if !package_identities
+                let Some(target_segments) = package_identities
                     .imports
-                    .contains_key(self.interner.resolve(binding))
-                {
+                    .get(self.interner.resolve(binding))
+                else {
                     continue;
-                }
+                };
                 for (def_id, _, methods, type_params) in unit.resolver.imported_file_structs_for_namespace(binding) {
+                    let Some((_, owner_name)) = nominal_names
+                        .iter()
+                        .find(|(nominal_def, _)| *nominal_def == def_id)
+                    else {
+                        continue;
+                    };
                     let Some((_, declared)) = contracts.iter().find(|(def, _)| *def == def_id) else {
                         continue;
                     };
@@ -865,7 +878,14 @@ impl<'a> LoweringContextMaps<'a> {
                         continue;
                     };
                     for method in &methods {
-                        self.record_imported_method_target(def_id, receiver_ty, method);
+                        self.record_imported_method_target(
+                            def_id,
+                            *owner_name,
+                            receiver_ty,
+                            method,
+                            &package_identities.product,
+                            target_segments,
+                        );
                     }
                     for contract in declared {
                         let implementors = self
@@ -885,13 +905,17 @@ impl<'a> LoweringContextMaps<'a> {
     ///
     /// The owner, receiver type, method definition, and signature must already use
     /// consumer-local identities. Both canonical and surface method names resolve
-    /// to the same definition. The error channel is recorded if present; unlike
+    /// to the same definition. Its owner-qualified external identity matches the
+    /// defining package module. The error channel is recorded if present; unlike
     /// local method recording, this path adds no async/generator posture entries.
     fn record_imported_method_target(
         &mut self,
         owner_def_id: DefId,
+        owner_name: radix_lexer::Symbol,
         receiver_ty: TypeId,
         method: &radix_semantic::scope::ImportedFileInterfaceMethod,
+        product: &str,
+        module_segments: &[String],
     ) {
         let target = MethodTarget { def_id: method.def_id };
         self.method_targets
@@ -903,6 +927,14 @@ impl<'a> LoweringContextMaps<'a> {
                 .insert(method.def_id, MirType::semantic(err_ty));
         }
         self.validation.method_defs.insert(method.def_id);
+        self.validation.external_function_identities.insert(
+            method.def_id,
+            MirExternalFunctionIdentity::new(
+                product.to_owned(),
+                module_segments.to_vec(),
+                format!("{}.{}", self.interner.resolve(owner_name), self.interner.resolve(method.name)),
+            ),
+        );
         let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
             method
                 .sig
@@ -977,9 +1009,11 @@ impl<'a> LoweringContextMaps<'a> {
     ///
     /// `receiver_ty` must name the owning struct in the analyzed arena. The
     /// receiver is required, followed by declared parameters; no signature is
-    /// added without a return type. Async/generator posture and alternate exits
-    /// are still recorded, and a method named `creo` becomes the owner's hook.
-    fn record_method_item(&mut self, owner_def_id: DefId, receiver_ty: TypeId, method: &HirMethod) {
+    /// added without a return type. A package method identity includes its
+    /// owner name so equal method spellings on different classes stay distinct.
+    /// Async/generator posture and alternate exits are still recorded, and a
+    /// method named `creo` becomes the owner's hook.
+    fn record_method_item(&mut self, owner_def_id: DefId, owner_name: Symbol, receiver_ty: TypeId, method: &HirMethod) {
         self.function_async
             .insert(method.def_id, method.func.is_async);
         self.function_generator
@@ -995,6 +1029,22 @@ impl<'a> LoweringContextMaps<'a> {
             self.fault_delivery |= method.func.is_kernel;
         }
         self.validation.method_defs.insert(method.def_id);
+        if let Some(product) = &self.package_product
+            && !self.package_module_segments.is_empty()
+        {
+            self.validation.external_function_identities.insert(
+                method.def_id,
+                MirExternalFunctionIdentity::new(
+                    product.clone(),
+                    self.package_module_segments.clone(),
+                    format!(
+                        "{}.{}",
+                        self.interner.resolve(owner_name),
+                        self.interner.resolve(method.func.name)
+                    ),
+                ),
+            );
+        }
         if let Some(return_ty) = method.func.ret_ty {
             let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
                 method

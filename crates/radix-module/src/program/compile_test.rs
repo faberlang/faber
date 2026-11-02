@@ -15,6 +15,56 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[test]
+fn imported_kernel_lanes_provider_carriage_retains_typed_source_body() {
+    let (_temp, root) = temp_dir("imported-kernel-lanes-body");
+    let provider = root.join("provider.fab");
+    let consumer = root.join("consumer.fab");
+    fs::write(
+        &provider,
+        r#"
+@ public
+@ kernel
+fn double(f32 value) → f32 {
+    return value * 2.0
+}
+"#,
+    )
+    .expect("write source-backed provider");
+    let source = r#"
+import from "./provider" provider
+"#;
+    fs::write(&consumer, source).expect("write consumer");
+
+    let session = crate::driver::Session::new(english_config());
+    let analyzed = super::analyze_prepared_program_path(&session, &consumer, source)
+        .expect("consumer and source provider should analyze");
+    let carried = analyzed
+        .provider_units
+        .get("./provider")
+        .expect("provider body should be carried on the authored import edge");
+    let provider_unit = carried
+        .lock_unit()
+        .expect("source-backed provider should not be a failure marker");
+    let function = provider_unit.hir.items.iter().find_map(|item| {
+        let crate::hir::HirItemKind::Function(function) = &item.kind else {
+            return None;
+        };
+        (provider_unit.interner.resolve(function.name) == "double").then_some(function)
+    });
+    let function = function.expect("provider HIR should retain the imported helper");
+    assert!(function.is_kernel, "provider helper retains its kernel role");
+    assert!(function.ret_ty.is_some(), "provider helper return type remains typed");
+    let body = function
+        .body
+        .as_ref()
+        .expect("provider helper body is available");
+    let Some(crate::hir::HirStatementKind::Redde(Some(result))) = body.statements.first().map(|stmt| &stmt.kind) else {
+        panic!("provider body should retain its typed return expression");
+    };
+    assert!(result.ty.is_some(), "provider return expression remains typed");
+}
+
+#[test]
 fn provider_unit_memo_separates_reader_packs_for_same_path() {
     let (temp, root) = temp_dir("provider-reader-memo");
     let path = root.join("reader.fab");

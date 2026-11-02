@@ -304,8 +304,8 @@ impl Ord for Elem {
         };
         match tag(self).cmp(&tag(other)) {
             Ordering::Equal => match (self, other) {
-                (Self::Sized(left), Self::Sized(right)) => left.cmp(right),
-                (Self::Modular(left), Self::Modular(right)) => left.cmp(right),
+                (Self::Sized(left), Self::Sized(right))
+                | (Self::Modular(left), Self::Modular(right)) => left.cmp(right),
                 (Self::Bits(left), Self::Bits(right)) => left.cmp(right),
                 (Self::Genus(left), Self::Genus(right)) => left.0.cmp(&right.0),
                 _ => Ordering::Equal,

@@ -529,6 +529,73 @@ fn a_tail_inner_range_loop_lowers_as_an_ordinary_loop() {
     }
 }
 
+#[test]
+fn lane_coordinate_clamp_lowers_direct_receivers_and_arguments_at_both_ranks() {
+    let rank_one = r#"
+@ kernel
+@ public
+fn clamp(
+    tensor<i32, [4]> src,
+    mut tensor<i32, [4]> minimum,
+    mut tensor<i32, [4]> maximum,
+    mut tensor<i32, [4]> chained,
+    mut tensor<i32, [4]> argument,
+    mut tensor<i32, [4]> edge
+) → void {
+    for from src at [i] thread lane let value {
+        minimum[[i]] ← i.minimum(2)
+        maximum[[i]] ← i.maximum(2)
+        chained[[i]] ← i.maximum(1).minimum(2)
+        argument[[i]] ← i.maximum(i)
+        edge[[i]] ← i.maximum(2147483647)
+    }
+}
+main {}
+"#;
+    let (rank_one_dump, _) = lower(rank_one, KernelLowering::Device)
+        .expect("rank-one device lowering validates direct min/max receivers and arguments");
+    assert_eq!(
+        rank_one_dump.matches("runtime collection maximum").count(),
+        4,
+        "{rank_one_dump}"
+    );
+    assert_eq!(
+        rank_one_dump.matches("runtime collection minimum").count(),
+        2,
+        "{rank_one_dump}"
+    );
+
+    let rank_two = r#"
+@ kernel
+@ public
+fn clamp(
+    tensor<i32, [2, 2]> src,
+    mut tensor<i32, [2, 2]> maximum,
+    mut tensor<i32, [2, 2]> minimum,
+    mut tensor<i32, [2, 2]> chained
+) → void {
+    for from src at [i, j] thread lane let value {
+        maximum[[i, j]] ← i.maximum(j)
+        minimum[[i, j]] ← j.minimum(i)
+        chained[[i, j]] ← i.maximum(j).minimum(1)
+    }
+}
+main {}
+"#;
+    let (rank_two_dump, _) = lower(rank_two, KernelLowering::Device)
+        .expect("rank-two device lowering validates coordinate receiver and argument carriers");
+    assert_eq!(
+        rank_two_dump.matches("runtime collection maximum").count(),
+        2,
+        "{rank_two_dump}"
+    );
+    assert_eq!(
+        rank_two_dump.matches("runtime collection minimum").count(),
+        2,
+        "{rank_two_dump}"
+    );
+}
+
 /// The host form (the sequential oracle) prints one tensor line per call.
 #[cfg(feature = "runner")]
 fn host_form_lines(source: &str) -> Vec<String> {

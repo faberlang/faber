@@ -680,10 +680,12 @@ pub fn kernel_result_shape(
             .layouts
             .layout_for_type(function.return_ty)
             .ok()?;
-        matches!(
-            layout.kind,
-            MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar)
-        )
+        (!crate::tensor_type::is_default_fractus_type(function.return_ty, validation)
+            && matches!(
+                layout.kind,
+                MirLayoutKind::Scalar(scalar)
+                    if crate::tensor_type::is_kernel_element_layout(scalar)
+            ))
         .then(Vec::new)
     })
 }
@@ -858,7 +860,10 @@ pub(crate) fn buffer_element_type(
         .layout_for_type(ty)
         .map_err(|error| MirAbiError::new(error.message))?;
     match layout.kind {
-        MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar) => {
+        MirLayoutKind::Scalar(scalar)
+            if crate::tensor_type::is_kernel_element_layout(scalar)
+                && !crate::tensor_type::is_default_fractus_type(ty, validation) =>
+        {
             Ok(ty)
         }
         MirLayoutKind::Scalar(scalar) => Err(MirAbiError::with_detail(
@@ -912,7 +917,8 @@ pub(crate) fn device_view_element_type(
 ///
 /// Requires device-handle/device-locus storage, or host-owned/host-locus storage with explicit
 /// entry opt-in; sparse storage is always refused first. Views must be row-major, contiguous,
-/// zero-offset, and rank one through four. Scalar/vector lanes must be kernel elements. Record
+/// zero-offset, and rank one through four. Scalar/vector lanes must be admitted device-view
+/// elements; shared scalar-ABI `f64` support does not establish `f64` view storage. Record
 /// elements require a resolvable, nonempty struct layout with a byte size that fits `u16`.
 ///
 /// Vector width legality is assumed from layout construction, not rechecked here. The view's
@@ -973,7 +979,7 @@ pub(crate) fn require_kernel_device_view(
             return Ok(());
         }
     };
-    if !crate::tensor_type::is_kernel_element_layout(element) {
+    if !crate::tensor_type::is_kernel_device_view_element_layout(element) {
         return Err(MirAbiError::with_detail(
             format!("kernel device view element {}", element.spelling()),
             "mir_kernel_device_view_element_unsupported",
@@ -1077,10 +1083,15 @@ const ERR_RUNTIME_SHAPED_BYTE_LEN: &str =
 
 /// Reserved cell-count marker for a tensor whose extent is known only at launch.
 ///
-/// Test with [`MirKernelResource::is_runtime_shaped`] before arithmetic. Byte-length multiplication
-/// refuses the marker; tensor resource reflection instead reports zero bytes as no static minimum,
-/// leaving the host to size the actual binding. The value is reserved, not a literal allocation
-/// count. `u64::MAX` remains subject to ordinary checked byte-length overflow, not this marker.
+/// This is the settled representation: the marker carries the flattened buffer count, while
+/// [`MirKernelResourceKind::RuntimeExtent`], [`MirKernelResourceKind::TensorAxisExtent`], and
+/// [`MirKernelResourceKind::TensorElementCount`] carry the launch-time extent facts. Invariant:
+/// no literal shape product may equal this marker; checked product readers reject that collision
+/// so the marker is exclusive to launch-time extents. Test with
+/// [`MirKernelResource::is_runtime_shaped`] before arithmetic. Byte-length multiplication refuses
+/// the marker; tensor resource reflection instead reports zero bytes as no static minimum, leaving
+/// the host to size the actual binding. The value is reserved, not a literal allocation count. `u64::MAX` remains subject to ordinary
+/// checked byte-length overflow, not this marker.
 pub const RUNTIME_SHAPED_ELEMENT_COUNT: u64 = u64::MAX - 1;
 
 impl MirKernelResource {

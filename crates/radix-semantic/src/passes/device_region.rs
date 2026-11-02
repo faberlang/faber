@@ -30,6 +30,7 @@ use radix_hir::{
     HirModule, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol};
+use radix_target::Target;
 
 /// Diagnostic issue for a `fac machina` block nested inside another region.
 /// Reported through the kernel-legality sink as a lowering error, not a target capability verdict.
@@ -43,9 +44,11 @@ pub const ISSUE_LANE_LOOP_NOT_BUILT: &str = "nucleum_region_lane_loop_not_built"
 /// Diagnostic issue for tensor construction in the region's visited HIR subtree. Recognized forms
 /// are array, empty-value, type-ascription, and struct expressions typed as tensors.
 pub const ISSUE_ALLOC_NOT_BUILT: &str = "nucleum_region_alloc_not_built";
-/// Diagnostic issue for device-tainted scalar control, stores, or call arguments.
-/// This check rejects the modeled reads that would require host synchronization inside a region;
-/// it does not measure synchronization performed by a backend.
+/// Diagnostic issue for device-dependent loop control on targets without device-side control.
+/// The CPU device can evaluate this control without host synchronization.
+pub const ISSUE_LOOP_CONTROL_NOT_BUILT: &str = "nucleum_loop_control_not_built";
+/// Diagnostic issue for device-tainted conditions, bounds, scalar stores, and call arguments;
+/// loop conditions have a separate target-specific issue.
 pub const ISSUE_DEVICE_READ_NOT_BUILT: &str = "nucleum_region_device_read_not_built";
 
 /// Borrowed executable contents of one region, excluding any synthesized trailing loop test.
@@ -367,7 +370,7 @@ impl HirVisitor for ShapeScan<'_> {
 }
 
 // ---------------------------------------------------------------------------
-// Device reads (the host-sync rule)
+// Device-dependent scalar reads and loop control
 // ---------------------------------------------------------------------------
 
 /// Tensor method spellings exempt from being immediate device-content read sources.
@@ -494,10 +497,20 @@ impl TaintScan<'_, '_> {
         );
     }
 
-    /// Tensor handles can remain on device; scalar values cannot drive host-side decisions here.
+    /// Tensor handles can remain on device; scalar reads in other contexts need a host sync.
     fn check_scalar(&mut self, expr: &HirExpression, construct: &str) {
         if self.scalar(expr) && self.is_tainted(expr) {
             self.read(expr.span, construct);
+        }
+    }
+
+    fn check_loop_condition(&mut self, expr: &HirExpression) {
+        if self.scalar(expr) && self.is_tainted(expr) && self.env.target != Target::MirStepper {
+            self.sink.report(
+                ISSUE_LOOP_CONTROL_NOT_BUILT,
+                expr.span,
+                &[("construct", "condition")],
+            );
         }
     }
 
@@ -554,13 +567,13 @@ impl HirVisitor for TaintScan<'_, '_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Dum(cond, body) => {
-                self.check_scalar(cond, "condition");
+                self.check_loop_condition(cond);
                 self.visit_expr(cond);
                 self.loop_body(body);
                 // The condition is evaluated again after each iteration, so
                 // writes in the body can make a previously host-known value
                 // a device read on the next test.
-                self.check_scalar(cond, "condition");
+                self.check_loop_condition(cond);
             }
             HirExpressionKind::Loop(body) => self.loop_body(body),
             HirExpressionKind::Itera {

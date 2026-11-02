@@ -14,11 +14,17 @@
 //! execution is guaranteed to succeed. The private lowering remains the fail-closed boundary
 //! for missing representations and metadata not caught here.
 //!
+//! The classifier reads semantic type identities, not physical layout IDs or nominal-field
+//! and closure-environment side tables. Those remain inputs to the lowering. Runtime-call
+//! allowlists are family-level checks, not complete argument/signature or effect validation.
+//! A supported carrier does not imply that every operation on that carrier is supported.
+//!
 //! Gap slugs distinguish subset, policy, layout and ABI failures; shape text describes the
 //! offending construct for driver diagnostics and focused rejection fixtures. This module
 //! returns facts without printing diagnostics, changing MIR, reading files or calling tools.
-//! `emit` uses the reachable verdict before preparing lowering metadata; the product layer
-//! separately qualifies native conversation routes and supplies the runtime implementations.
+//! [`crate::emit_object`] and [`crate::emit_jit`] use the reachable verdict before preparing
+//! lowering metadata; the package layer separately qualifies native conversation routes
+//! collected by `sermo_opened_routes` and supplies the runtime implementations.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -36,6 +42,7 @@ use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTa
 
 /// Diagnostic category for MIR shapes not implemented by the CLIF lowering.
 /// Used for structural subset gaps and for later emission failures lacking a richer category.
+/// This is a diagnostic slug, not a list of supported features or a MIR validation error.
 pub const SLUG_CLIF_SUBSET: &str = "clif-subset";
 /// Diagnostic category for shapes excluded by target policy, such as device operations.
 /// Distinct from an implementation gap: adding a representation alone does not admit them.
@@ -83,6 +90,11 @@ impl Gap {
 /// callers select the appropriate facts and scope through [`classify_clif_lowerability`],
 /// [`classify_clif_reachable`] or [`classify_with_types`]. Gaps are not deduplicated, and the
 /// first collected gap is the primary shape when the emission layer renders a refusal.
+///
+/// The inherited `MirVisitor` interface walks storage order, not CFG execution order.
+/// Function-level checks precede parameters, locals, temporaries and blocks; statement
+/// operands can add further occurrences of the same gap. Classification does not stop at
+/// the first refusal, although a single recursive type check returns only its first gap.
 pub struct ClifCapability<'a> {
     /// Semantic arena in which every inspected `MirType` must be meaningful.
     types: &'a TypeTable,
@@ -133,11 +145,15 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
 /// a closure's environment operand but not its body function ID, so this collector does not
 /// discover that edge; the later lowering still checks any body it actually emits.
 struct DirectCallees<'a> {
+    /// One body per source identity; repeated sources retain the last stored function.
     sources: &'a FxHashMap<DefId, MirFunctionId>,
+    /// Encountered edges, including repeats; the reachability worklist deduplicates IDs.
     found: Vec<MirFunctionId>,
 }
 
 impl MirVisitor for DirectCallees<'_> {
+    /// Preserve statically named callees without guessing the target of an indirect call.
+    /// Continue into environment/value operands, where a function constant may add an edge.
     fn visit_callee(&mut self, callee: &MirCallee) {
         match callee {
             MirCallee::Function(id) => self.found.push(*id),
@@ -151,6 +167,7 @@ impl MirVisitor for DirectCallees<'_> {
         radix_mir::visit::walk_callee(self, callee);
     }
 
+    /// Treat any function constant as an edge, even when it is stored rather than called.
     fn visit_operand(&mut self, operand: &MirOperand) {
         if let MirOperand::Constant(MirConstant::Function(id)) = operand {
             self.found.push(*id);
@@ -158,6 +175,8 @@ impl MirVisitor for DirectCallees<'_> {
         radix_mir::visit::walk_operand(self, operand);
     }
 
+    /// Include cursor producers whose definition identity is intrinsic metadata, not a callee
+    /// node visited by the shared walker. Also inspect ordinary/recovery/default operands.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
         if let MirIntrinsic::CursorStream(stream) = &call.intrinsic
             && let Some(id) = self.sources.get(&stream.callee)
@@ -201,6 +220,10 @@ fn reachable_from(program: &MirProgram, entry: Option<MirFunctionId>) -> FxHashS
 /// A mutable union needs an addressable box with concrete-place writeback;
 /// treating the caller's concrete record handle as that box can dereference
 /// arbitrary memory. Aliases and explicit reference wrappers keep this gap.
+/// Returns false for every mode except `MutRef`, even when its type names a union.
+/// `param.ty` must belong to `types`, and alias/reference chains must terminate.
+/// Both classification and lowering's signature construction use this predicate so a
+/// fixture entry that bypasses classification still refuses the unsafe calling shape.
 pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
     if param.mode != MirParamMode::MutRef {
         return false;
@@ -235,6 +258,12 @@ impl<'a> ClifCapability<'a> {
     /// Program-wide source and conversation-handle facts are collected even for a filtered
     /// walk. Returns `Lowerability::Capable` when no gap was recorded, otherwise a nonempty
     /// `Lowerability::Rejected` vector in visitor order, including repeated gap occurrences.
+    /// This walk checks known backend exclusions, not MIR well-formedness or host routes.
+    ///
+    /// # Panics
+    ///
+    /// An inspected out-of-range semantic type ID panics in type-table lookup. Terminating
+    /// alias/reference chains are a precondition, not an invariant enforced by this walk.
     #[must_use]
     pub fn classify_program(mut self, program: &MirProgram) -> Lowerability {
         self.function_sources = program
@@ -261,6 +290,9 @@ impl<'a> ClifCapability<'a> {
     /// `None` means no gap was found, not that all uses of the type can be emitted. Nominal
     /// structs/enums are accepted without expanding their fields here; lowering reads that
     /// metadata separately. This check does not require or validate the `MirType` layout ID.
+    /// Recursion follows container members and aliases without a visited set. `Promissum`
+    /// is checked as its payload, whereas async cursors and failable promises are refused;
+    /// that distinction is a carrier decision, not evidence that asynchronous execution works.
     fn type_gap(&self, ty: MirType) -> Option<Gap> {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(
@@ -292,6 +324,8 @@ impl<'a> ClifCapability<'a> {
             Type::SizedNumeric(..) => Some(Gap::Subset("sized numeric value".to_owned())),
             Type::PolicyFloat(..) => Some(Gap::Subset("policy float value".to_owned())),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
+                // Lowering needs an already interned b8 identity for its list carrier;
+                // classification cannot extend the borrowed semantic arena to create one.
                 crate::lower::byte_element(self.types)
                     .is_none()
                     .then(|| Gap::Subset("byte buffer value".to_owned()))
@@ -394,6 +428,8 @@ impl<'a> ClifCapability<'a> {
     }
 
     /// Peel aliases before selecting a representation; unresolved targets remain layout gaps.
+    /// An iterative alias-only walk avoids growing the stack for a long chain; it still
+    /// assumes acyclic input, just like the recursive checks of container members.
     fn alias_type_gap(&self, inner: TypeId) -> Option<Gap> {
         let mut inner = inner;
         loop {
@@ -414,6 +450,8 @@ impl<'a> ClifCapability<'a> {
 
     /// Mutable references are admitted here only for the listed shared-handle containers.
     /// Other pointee kinds need a representation this type-level check does not provide.
+    /// This immediate-pointee test does not peel aliases; it is narrower than `is_mut_union`,
+    /// which intentionally detects unions through both aliases and references.
     fn mutable_reference_gap(&self, inner: TypeId) -> Option<Gap> {
         if matches!(
             self.types.get(inner),
@@ -452,7 +490,9 @@ impl<'a> ClifCapability<'a> {
         matches!(self.types.get(id), Type::Primitive(Primitive::Littera))
     }
 
-    /// Short readable type-kind name for gap shapes.
+    /// Short readable type-kind name for gap shapes, derived from the type's debug prefix.
+    /// This loses field/argument details intentionally; it is not a source spelling, a
+    /// serialization or a substitute for the semantic ID used in representation checks.
     fn kind_name(&self, ty: MirType) -> String {
         let debug = format!("{:?}", self.types.get(ty.semantic_id()));
         let end = debug.find(['(', '{', ' ']).unwrap_or(debug.len());
@@ -466,6 +506,8 @@ impl<'a> ClifCapability<'a> {
     }
 
     /// Readable intrinsic name for gap shapes (family plus operation).
+    /// Conversions include flavor, store/explicit posture and endpoint kinds. Other names
+    /// use at most 64 characters of the debug head to keep embedded metadata out of diagnostics.
     fn intrinsic_name(&self, intrinsic: &MirIntrinsic) -> String {
         match intrinsic {
             MirIntrinsic::Convert(conversion) => format!(
@@ -495,7 +537,9 @@ impl<'a> ClifCapability<'a> {
         id
     }
 
-    /// Whether `ty` is a conversation handle this program opened.
+    /// Whether `ty` resolves to a conversation-handle type this program opened.
+    /// Recognition is by semantic identity, not by tracing the operand that produced a value;
+    /// opens in filtered-out functions still contribute to this program-wide set.
     fn is_sermo_handle(&self, ty: MirType) -> bool {
         self.sermo_handles
             .contains(&self.resolve_alias(ty.semantic_id()))
@@ -832,6 +876,9 @@ impl<'a> ClifCapability<'a> {
 }
 
 impl MirVisitor for ClifCapability<'_> {
+    /// Apply function-scope exclusions before walking declarations and blocks.
+    /// Source signature metadata supplies optionality erased from the parameter's plain type;
+    /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
         if let Some(reachable) = &self.reachable
             && !reachable.contains(&function.id)
@@ -861,6 +908,7 @@ impl MirVisitor for ClifCapability<'_> {
         radix_mir::visit::walk_function(self, function);
     }
 
+    /// Check access-mode ABI hazards separately from whether the value has a carrier.
     fn visit_param(&mut self, param: &MirParam) {
         if is_mut_union(self.types, param) {
             self.record(Gap::Subset("mutable union parameter".to_owned()));
@@ -868,6 +916,7 @@ impl MirVisitor for ClifCapability<'_> {
         self.check_type(param.ty);
     }
 
+    /// Inspect declared local carriers, except unknown slots for which no storage is needed.
     // An unknown-typed slot (a catch binding on a path nothing reaches) has no
     // storage; a use of it declines when it is lowered.
     fn visit_local(&mut self, local: &MirLocal) {
@@ -876,12 +925,16 @@ impl MirVisitor for ClifCapability<'_> {
         }
     }
 
+    /// Give compiler temporaries the same unknown-slot exception as locals.
     fn visit_temp(&mut self, temp: &MirTemp) {
         if !self.is_unknown(temp.ty) {
             self.check_type(temp.ty);
         }
     }
 
+    /// Reject value forms and bit-operation result kinds before examining their operands.
+    /// This is not a general type check on every value result; declarations and targeted
+    /// operation predicates supply the representation checks used by this pre-pass.
     fn visit_value(&mut self, value: &MirValue) {
         if let Some(gap) = Self::value_gap(value) {
             self.record(gap);
@@ -920,6 +973,7 @@ impl MirVisitor for ClifCapability<'_> {
         radix_mir::visit::walk_value(self, value);
     }
 
+    /// Constants can need a refusal independent of their destination's declared type.
     fn visit_operand(&mut self, operand: &MirOperand) {
         if let MirOperand::Constant(constant) = operand
             && let Some(gap) = Self::constant_gap(constant)
@@ -929,6 +983,8 @@ impl MirVisitor for ClifCapability<'_> {
         radix_mir::visit::walk_operand(self, operand);
     }
 
+    /// Record one gap for an unsupported projection chain, then inspect its index operands.
+    /// Field identity, bounds and resulting types remain validation/lowering obligations.
     fn visit_place(&mut self, place: &MirPlace) {
         if place.projections.iter().any(|projection| {
             !matches!(
@@ -947,6 +1003,9 @@ impl MirVisitor for ClifCapability<'_> {
         radix_mir::visit::walk_place(self, place);
     }
 
+    /// Apply named exceptional refusals before broader family-level admission rules.
+    /// Every path still visits arguments and conversion recovery/default operands: accepting
+    /// an intrinsic family must not hide an unsupported constant or projection nested in it.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
         // This conversion remains an explicit refusal even for a small runtime payload;
         // accepting based on constant values would make target support depend on folding.
@@ -1021,6 +1080,7 @@ impl MirVisitor for ClifCapability<'_> {
         radix_mir::visit::walk_runtime_call(self, call);
     }
 
+    /// Classify construction policy independently of the field operands it contains.
     fn visit_aggregate(&mut self, aggregate: &MirAggregate) {
         if let Some(gap) = Self::aggregate_gap(&aggregate.kind) {
             self.record(gap);
@@ -1028,6 +1088,9 @@ impl MirVisitor for ClifCapability<'_> {
         radix_mir::visit::walk_aggregate(self, aggregate);
     }
 
+    /// Refuse a definition call unless some body in the whole program owns that source ID.
+    /// This establishes presence only, not unique specialization or signature compatibility.
+    /// Indirect calls are left to lowering; their environment/value operands are still walked.
     fn visit_callee(&mut self, callee: &MirCallee) {
         match callee {
             MirCallee::Definition { source, .. } => {
@@ -1040,6 +1103,8 @@ impl MirVisitor for ClifCapability<'_> {
         radix_mir::visit::walk_callee(self, callee);
     }
 
+    /// Retain alternate-exit call/return forms, but refuse the device thread-return marker.
+    /// Walking examines operands and destinations without following CFG successors.
     fn visit_terminator(&mut self, terminator: &MirTerminator) {
         match &terminator.kind {
             MirTerminatorKind::TryCall { .. }
@@ -1057,8 +1122,9 @@ impl MirVisitor for ClifCapability<'_> {
 
 /// Collect decoded literal conversation routes in first-occurrence storage order.
 ///
-/// Scans every function/block, including unreachable code. Only `SermoOpen` calls with exactly
-/// one constant string operand contribute; computed routes and other operand forms are skipped.
+/// Scans every function/block, including unreachable code, in program/function/block/statement
+/// vector order. Only `SermoOpen` calls with exactly one constant string operand contribute;
+/// computed routes and other operand forms are skipped.
 /// The interner must be the one owning those string symbols. Duplicate decoded strings collapse,
 /// and an empty vector means no matching literal opens were found, not that no route can open.
 ///
@@ -1119,7 +1185,9 @@ pub fn classify_clif_lowerability(validated: &ValidatedMir<'_>) -> Lowerability 
 /// is not diagnosed here. The lowering separately checks that a selected entry exists.
 ///
 /// Edges include direct function/definition calls, constant function operands and cursor-stream
-/// producers. Indirect value flow and closure body IDs are not followed by this collector.
+/// producers. Definition lookup keeps the last stored function for each source `DefId`; it
+/// does not follow every specialization with that source. Indirect value flow and closure
+/// body IDs are not followed by this collector.
 /// Within each discovered function all blocks are visited, even unreachable ones. Uses the
 /// token's matching types/signatures and returns gaps in visitor order, not call-discovery order.
 /// Acceptance is only a pre-pass verdict; lowering can still find a named refusal.

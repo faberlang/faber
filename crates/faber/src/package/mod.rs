@@ -12,7 +12,8 @@
 //! entering compiler discovery. This is lexical normalization, not filesystem
 //! canonicalization. Manifest and lockfile loading normally return diagnostics;
 //! routing predicates instead document where read/discovery failures become a
-//! conservative choice. Library resolvers combine explicit configuration,
+//! conservative choice. A successful path specification is not an analyzed or
+//! target-qualified program. Library resolvers combine explicit configuration,
 //! product-owned location probes, declared dependencies, and permitted lock rows.
 //!
 //! Submodules own build effects: generated Rust crates use `target/faber` with
@@ -21,7 +22,8 @@
 //! print diagnostics, and terminate the process. Pure configuration adapters
 //! here do not launch tools; runtime extraction may populate a cache on disk.
 //! See `cmd` for command routing, `manifest` and `locale` for policy, `mir` for
-//! execution preparation, and feature-gated builders for artifact delivery.
+//! execution preparation, and feature-gated builders for artifact delivery. The test-only
+//! `packed_projection` inventory selects kernel plans; it is not a production execution route.
 
 // Diagnostics cross a CLI boundary rather than a hot library path, so returning
 // the full error value is preferable to obscuring its structured facts.
@@ -43,6 +45,7 @@ pub(crate) mod clif_build;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 mod clif_jit;
 #[cfg(feature = "device-runtime")]
+/// Explicit cluster configuration, worker service, and package execution over opened workers.
 pub mod cluster;
 mod cmd;
 /// Typed composite application/device plans and their serialized identity facts.
@@ -107,8 +110,8 @@ pub(crate) use binding::verify_library_binding_shapes;
 /// Map a native architecture/OS pair to the embedded runtime's archive triple.
 ///
 /// Accepts Rust's architecture and OS spellings. `None` means the pair is not
-/// in the macOS/Linux aarch64/x86_64 table, not that a toolchain was probed and
-/// failed. Linux entries select GNU triples; this is not cross-compilation or
+/// in the `macOS`/`Linux` `aarch64`/`x86_64` table, not that a toolchain was probed and
+/// failed. Linux entries select `GNU` triples; this is not cross-compilation or
 /// host-environment detection.
 pub(crate) fn host_target_triple(arch: &str, os: &str) -> Option<String> {
     match (arch, os) {
@@ -125,7 +128,8 @@ pub use binding::{load_target_bindings, verify_library_bindings};
 #[cfg(feature = "hir-rust")]
 /// Rust runtime selection and package diagnostics owned by `cargo`.
 pub(crate) use cargo::{
-    RustRuntimePlan, package_host_selection_diagnostic, rust_runtime_plan_for_package,
+    RustCrateRoot, RustRuntimePlan, package_host_selection_diagnostic,
+    rust_runtime_plan_for_package,
 };
 #[cfg(feature = "hir-rust")]
 #[cfg(test)]
@@ -343,6 +347,8 @@ pub fn attach_path_diagnostic_context(mut diagnostic: Box<Diagnostic>) -> Box<Di
         return diagnostic;
     }
 
+    // This boundary recognizes an existing diagnostic format rather than rereading the pack:
+    // a second probe could observe different filesystem state and hide the original failure.
     let Some(pack_path) = locale_pack_path_from_diagnostic(&diagnostic.message) else {
         return diagnostic;
     };
@@ -661,6 +667,8 @@ pub fn library_resolver_for_package(
         for package in lock_index.values() {
             let declared = manifest.dependencies.contains_key(&package.name)
                 || PLATFORM_DEFAULT_PROVIDERS.contains(&package.name.as_str());
+            // Lock entries alone must not grant import visibility to undeclared providers.
+            // The platform provider is the only implicit exception in this product policy.
             if !declared {
                 continue;
             }
@@ -706,10 +714,11 @@ pub fn faber_analysis_seams() -> radix::program::analyze::AnalysisSeams {
 
 /// Supply analysis callbacks and feature-enabled package source assemblers.
 ///
-/// Go and TypeScript hooks own their generated multi-file shapes; shared
-/// dispatch and Rust assembly remain in `radix-program`. This only constructs
-/// callback values: compilation, file writing, and diagnostics occur when a
-/// consumer invokes the hooks under their respective contracts.
+/// Go, TypeScript, and Python hooks own their package source assembly; each is present only
+/// with its matching backend feature. Shared dispatch and Rust assembly remain in `radix-program`.
+/// This only constructs callback values: compilation, file writing, and diagnostics occur when a
+/// consumer invokes the hooks under their respective contracts. A hook's presence does not itself
+/// admit a target or provide a build/run route.
 pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
     radix::program::emit::EmissionSeams {
         analysis: faber_analysis_seams(),
@@ -747,6 +756,9 @@ mod proba_runner_test;
 #[cfg(test)]
 #[path = "../package_test.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "hir-go"))]
+mod go_struct_error_test;
 
 #[cfg(test)]
 #[path = "../package_text_contract_test.rs"]

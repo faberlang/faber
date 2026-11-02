@@ -190,7 +190,7 @@ type NamespaceDataMemberTargets = HashMap<(PathBuf, DefId, String), DefId>;
 /// Per caller, imported nominal/method to linked function source. The HIR rewrite turns a
 /// receiver call into `Path(synthetic)(receiver, args)`; each caller has its own nominal IDs.
 type MethodCallTargets = HashMap<PathBuf, HashMap<(DefId, String), DefId>>;
-/// CLI record values keyed by the TypeId in the owning unit's type table.
+/// CLI record values keyed by the `TypeId` in the owning unit's type table.
 type CliRecordFieldsByType = HashMap<TypeId, Vec<MirRuntimeRecordField>>;
 /// CLI record plans kept per unit until lowering imports their types into the merged arena.
 type CliEntryRecords = HashMap<PathBuf, CliRecordFieldsByType>;
@@ -379,7 +379,7 @@ pub struct FmirPackageImage {
     /// Optional constant CLI status applied after success. The metered path uses an integer
     /// entry return first and this field as fallback; the unmetered path applies it after running.
     pub exit_code: Option<i32>,
-    /// Serialized semantic type arena whose slots give meaning to the program's TypeIds.
+    /// Serialized semantic type arena whose slots give meaning to the program's `TypeIds`.
     pub types: TypeTableSnapshot,
     /// Symbol strings in ID order; rebuilding must preserve this ordering.
     pub interner: Vec<String>,
@@ -392,9 +392,9 @@ pub struct FmirPackageImage {
     /// only with a device payload; decoded images preserve their source-record hashes. Empty
     /// means no hashes were carried, not that source contents were independently verified.
     pub source_hashes: Vec<String>,
-    /// Aggregate, closure, and other validation side tables for the program. Source-built images
-    /// snapshot them; decoded artifacts currently use empty defaults and can fail revalidation
-    /// when their MIR requires facts that the serialized image does not restore.
+    /// Aggregate, closure, intrinsic-receiver, and other validation side tables for the program.
+    /// Source-built images snapshot them; decoded artifacts currently use empty defaults and can
+    /// fail revalidation when their MIR requires facts that the serialized image does not restore.
     pub validation: FmirValidationMetadata,
 }
 

@@ -222,8 +222,9 @@ pub fn decompose_kernel_function_with_limit(
 
     if function.blocks.len() != 1 {
         return Err(PlanMappingError::mapping(
-            "device function body has control flow and cannot decompose into subchain kernels \
-             (subchains are straight-line statement slices)",
+            "device function body contains multi-block control flow (for example, a range loop), \
+             which cannot be decomposed into subchain kernels; keep device-function bodies \
+             straight-line or express iteration in a lane-form kernel",
         ));
     }
     let block = &function.blocks[0];

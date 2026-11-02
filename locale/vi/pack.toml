@@ -1638,8 +1638,12 @@ message = "vùng '{fac} {machina}' chưa thể cấp phát tensor ({construct})"
 help = "cấp phát tensor trước vùng rồi dùng bên trong"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' trong vùng '{fac} {machina}' đọc giá trị tính trên thiết bị; điều khiển vòng lặp trên thiết bị chưa được xây dựng"
-help = "giữ điều kiện, cận và đối số vô hướng ở các giá trị biết trước vùng, và đọc kết quả thiết bị sau vùng"
+message = "'{construct}' trong vùng '{fac} {machina}' đọc giá trị được tính trên thiết bị; đồng bộ máy chủ bên trong vùng chưa được xây dựng"
+help = "dùng các giá trị đã biết trước vùng và đọc kết quả thiết bị sau vùng"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "điều khiển vòng lặp phụ thuộc thiết bị trong vùng '{fac} {machina}' chưa được xây dựng cho mục tiêu này"
+help = "dùng điều kiện vòng lặp đã biết trước vùng hoặc chọn mục tiêu hỗ trợ điều khiển vòng lặp trên thiết bị"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "phạm vi trung gian của kernel {extent} vượt quá phạm vi số nguyên di động"
@@ -1995,10 +1999,6 @@ help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầ
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "kiểu toán hạng clamp của intervallum không khớp"
-help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra yêu cầu một range intervallum"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -4333,6 +4333,58 @@ help = "viết một số nguyên hoặc một chuỗi sau '='"
 # shows a PKG001 diagnostic from the pack only when its own issue row exists.
 [diagnostics.PKG001]
 message = "xây dựng gói thất bại"
+
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "cấu hình cụm không hợp lệ: {detail}"
+help = "hãy kiểm tra danh tính worker, loại thiết bị, số lượng phân vùng và ngân sách tài nguyên"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
 
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host không hỗ trợ máy chủ {arch}-{os}"

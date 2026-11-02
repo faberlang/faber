@@ -35,6 +35,9 @@ pub(crate) const ZERO_LITERAL_DIM_MESSAGE: &str =
     "kernel tensor shape requires positive literal dimensions";
 /// Refusal when the literal factors cannot be multiplied within `u64`.
 pub(crate) const DIM_PRODUCT_OVERFLOW_MESSAGE: &str = "kernel tensor shape element count overflows";
+/// Refusal when a literal product collides with the reserved run-time-shaped marker.
+pub(crate) const DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE: &str =
+    "kernel tensor shape element count collides with the runtime-shaped marker";
 
 /// Read axis-ordered extents of a direct tensor type without evaluating index expressions.
 ///
@@ -92,14 +95,15 @@ pub(crate) fn tensor_literal_dims(
 
 /// Checked element count of a shape dim list. A run-time dim is a refusal, a
 /// zero literal dim is a refusal (no empty kernel buffer), and a product that
-/// overflows `u64` is a refusal — never a saturated count that downstream reads
-/// as a literal allocation size. An empty list has product one.
+/// overflows `u64` or collides with the reserved run-time marker is a refusal — never a saturated
+/// count that downstream reads as a literal allocation size. An empty list has product one.
 ///
 /// # Errors
-/// Returns the zero/overflow message as soon as the corresponding literal factor is seen.
-/// Runtime entries are remembered but do not stop scanning: a later zero or overflowing
-/// literal product takes precedence. Otherwise any runtime entry yields
-/// `NON_LITERAL_DIM_MESSAGE` rather than a partial product.
+/// Returns the zero/overflow message as soon as the corresponding literal factor is seen. When
+/// there are no runtime entries, the marker-collision message follows a complete literal product.
+/// Runtime entries are remembered but do not stop scanning: a later zero or overflowing literal
+/// product takes precedence. Otherwise any runtime entry yields `NON_LITERAL_DIM_MESSAGE` rather
+/// than a partial product.
 pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     let mut product: u64 = 1;
     let mut has_runtime_dim = false;
@@ -118,6 +122,8 @@ pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     }
     if has_runtime_dim {
         Err(NON_LITERAL_DIM_MESSAGE)
+    } else if product == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+        Err(DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE)
     } else {
         Ok(product)
     }
@@ -134,6 +140,7 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
         MirScalarLayout::Bool
             | MirScalarLayout::Bf16
             | MirScalarLayout::F32
+            | MirScalarLayout::F64
             | MirScalarLayout::I32
             | MirScalarLayout::U32
             | MirScalarLayout::I64
@@ -141,6 +148,30 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
             | MirScalarLayout::D64
             | MirScalarLayout::U8
     )
+}
+
+/// Whether a scalar layout is admitted as the element of a device tensor view.
+///
+/// The shared scalar ABI can describe native `f64` values, but the device-view
+/// transport has not proved their storage and target handling. Keep that path
+/// closed until it has an end-to-end representation.
+pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
+    layout != MirScalarLayout::F64 && is_kernel_element_layout(layout)
+}
+
+/// Whether a semantic type is the unsized `fractus` default, following aliases.
+///
+/// Its inferred `f64` layout is not an explicit f64 representation and must not
+/// be treated as a supported kernel storage scalar.
+pub(crate) fn is_default_fractus_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+    let mut semantic = ty.semantic_id();
+    loop {
+        match validation.types.get(semantic) {
+            Type::Alias(_, target) => semantic = *target,
+            Type::Primitive(radix_types::Primitive::Fractus) => return true,
+            _ => return false,
+        }
+    }
 }
 
 #[cfg(test)]

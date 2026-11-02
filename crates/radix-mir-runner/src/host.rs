@@ -393,9 +393,9 @@ impl BufferHost {
 /// argument, passed either bare or as a one-element list.
 fn process_env_name(opener: &Value) -> Option<String> {
     match opener {
-        Value::Str(name) => Some(name.clone()),
+        Value::Str(name) => Some(name.to_string()),
         Value::Array(items) => match items.borrow().as_slice() {
-            [Value::Str(name)] => Some(name.clone()),
+            [Value::Str(name)] => Some(name.to_string()),
             _ => None,
         },
         _ => None,
@@ -413,7 +413,7 @@ impl Host for BufferHost {
         // leaf answers `processus:sedes` from the ambient process directory,
         // which would leak the test runner's cwd into the host contract.
         if route == "processus:sedes" {
-            return Some(Ok(vec![Value::Str(self.cwd.clone())]));
+            return Some(Ok(vec![Value::Str(self.cwd.clone().into())]));
         }
         // WHY: `with_env` is the sandbox's virtual environment; a seeded name
         // answers from the host map so a test never has to mutate the real
@@ -427,7 +427,10 @@ impl Host for BufferHost {
         {
             let mut record = FxHashMap::default();
             record.insert(MapKey::Str("present".to_owned()), Value::Bool(true));
-            record.insert(MapKey::Str("value".to_owned()), Value::Str(value.clone()));
+            record.insert(
+                MapKey::Str("value".to_owned()),
+                Value::Str(value.clone().into()),
+            );
             return Some(Ok(vec![Value::Map(Rc::new(RefCell::new(record)))]));
         }
         super::routes::serve_route(self, route, opener, span)

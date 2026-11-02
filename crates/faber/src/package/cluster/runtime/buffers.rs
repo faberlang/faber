@@ -1,9 +1,36 @@
+//! Logical buffer staging, typed private layouts, halo transfers, and host observation.
+//!
+//! Allocation initially reserves zeroed coordinator bytes within the aggregate logical
+//! budget. Compiler-provided element width/count and access facts later select contiguous
+//! shards (with halo capacity) or full replicas. Successful materialization uploads initial
+//! bytes, drops staging, and retains logical handles plus private allocation metadata.
+//!
+//! Ownership and halo plans use element ranges; private offsets, capacities, and host I/O
+//! use bytes. Shards publish one authoritative version per owned range, while replicas keep
+//! byte-range versions through `versions`. Host reads gather owned shard bytes, choose the
+//! first ordinary replica, or merge aligned fault words by lowest nonzero value.
+//!
+//! Planning does not itself move bytes. `begin_halos` performs local copies or begins peer
+//! snapshots; `finish_halos` waits before publishing validity/dependencies. Errors return
+//! host results and can follow partial worker effects; callers in `launch` and the parent
+//! runtime own terminal failure policy. Removing logical state for mutation never lends
+//! worker storage into coordinator address space; mapped buffers remain unsupported.
+
 use super::{
     ClusterRuntime, DeviceHandle, DeviceHandleKind, Distributed, HostError, HostResult,
     LogicalBuffer, Physical, RangeVersion, failure, plan, wire,
 };
 
 impl ClusterRuntime {
+    /// Allocate a zero-initialized staging buffer and coordinator-owned logical handle.
+    ///
+    /// Checks the sum of live logical extents against all declared partition budgets. This is
+    /// not a reservation of every future replica/halo allocation; materialization checks those
+    /// per partition. A zero-byte handle is allowed here.
+    ///
+    /// # Errors
+    /// Returns inactive-state, byte-total overflow, logical out-of-memory, host reservation/size
+    /// conversion, or identity/handle construction errors. No worker allocation occurs.
     pub(super) fn allocate_logical(&mut self, bytes: u64) -> HostResult<DeviceHandle> {
         self.active()?;
         let budget = self
@@ -42,6 +69,10 @@ impl ClusterRuntime {
         Ok(handle)
     }
 
+    /// Require an active runtime, an exact stored handle match, and a bounded logical byte range.
+    ///
+    /// Checking the whole handle prevents a reused ID with altered kind/extent/owner metadata from
+    /// being accepted. Zero-length ranges at the end are valid at this logical boundary.
     fn validate_buffer(&self, handle: &DeviceHandle, offset: u64, bytes: u64) -> HostResult<()> {
         self.active()?;
         let buffer = self
@@ -58,6 +89,20 @@ impl ClusterRuntime {
         Ok(())
     }
 
+    /// Establish a private layout once from typed width/count and sharding facts.
+    ///
+    /// Width must be nonzero and width times elements must equal the logical extent. Reuse must
+    /// match width/count and sharding, and cannot increase the stored radius; a fault-observation
+    /// request is sticky. New shards reserve at least one halo element per side where possible,
+    /// replicas none. Empty owned ranges create no private allocation.
+    ///
+    /// All partition byte budgets are preflighted before allocation. Initial worker contents and
+    /// validity start at version zero; staging is discarded only after all uploads succeed.
+    ///
+    /// # Errors
+    /// Returns absent buffers/placement, overflow, incompatible layout, partition out-of-memory,
+    /// or worker allocation/upload errors. The logical record is reinserted on error, but remote
+    /// effects already performed are not rolled back here.
     pub(super) fn materialize(
         &mut self,
         id: u64,
@@ -99,6 +144,8 @@ impl ClusterRuntime {
             } else {
                 None
             };
+            // Preflight every partition before the first native allocation: a late budget
+            // refusal must not strand earlier allocations merely because owners were ordered.
             let mut physical = Vec::new();
             let mut valid = Vec::new();
             let placements = self.placement()?.partitions().to_vec();
@@ -211,10 +258,23 @@ impl ClusterRuntime {
             });
             Ok(())
         })();
+        // Restore coordinator identity even when a worker effect failed. Remote rollback is
+        // not implied by reinsertion; the caller decides whether the job can remain active.
         self.buffers.insert(id, buffer);
         result
     }
 
+    /// Write a checked logical byte range to staging or publish a new distributed version.
+    ///
+    /// Staged writes only change coordinator bytes. Replica writes publish the range to every
+    /// replica and update byte-range versions. Shard writes read/patch/republish each full owned
+    /// range, including owners not intersecting the write, so all owned ranges share the new
+    /// version and halos become stale. Successful writes count the requested host byte length.
+    ///
+    /// # Errors
+    /// Returns handle/range, conversion/version overflow, metadata, or worker read/write errors.
+    /// The logical record is restored to the table, but partial publications are not undone.
+    /// The caller applies host-effect failure policy.
     pub(super) fn write_logical(
         &mut self,
         handle: &DeviceHandle,
@@ -257,6 +317,8 @@ impl ClusterRuntime {
                 distributed.valid.clear();
                 return Ok(());
             }
+            // Republish complete owners, not just the patched subrange: shard metadata has
+            // one authoritative version, and halo validity must refer to that same version.
             for physical in &mut distributed.physical {
                 let owned_start = physical.owned.start;
                 let owned_end = physical.owned.end;
@@ -295,6 +357,17 @@ impl ClusterRuntime {
         result
     }
 
+    /// Observe a checked logical range without gathering redundant halo bytes.
+    ///
+    /// Before materialization, returns staging bytes. Ordinary replicas read only the first
+    /// physical store; fault replicas merge all stores as little-endian u32 words, preserving
+    /// zero when none is set and otherwise choosing the smallest nonzero value per word. Shards
+    /// read only authoritative owned intersections. Replica reads split at byte-version changes.
+    ///
+    /// # Errors
+    /// Returns invalid handle/range, conversion, absent metadata, version-coverage, fault-word
+    /// alignment, or worker read errors. Successful reads count requested bytes, not replicated
+    /// traffic. The caller applies host-effect failure policy.
     pub(super) fn read_logical(
         &mut self,
         handle: &DeviceHandle,
@@ -322,6 +395,8 @@ impl ClusterRuntime {
         let physical = distributed.physical.clone();
         let mut output = vec![0; usize::try_from(bytes).map_err(failure)?];
         for (index, physical) in physical.iter().enumerate() {
+            // Ordinary replicas are interchangeable; fault replicas instead carry distinct
+            // per-partition reports that must all participate in observation.
             if replicas && !fault && index != 0 {
                 break;
             }
@@ -377,6 +452,13 @@ impl ClusterRuntime {
         Ok(output)
     }
 
+    /// Rebuild authoritative store validity in element coordinates at the distributed version.
+    ///
+    /// Requires a materialized nonzero width and partition IDs matching admitted vector indices.
+    /// Halo validity is deliberately excluded so a new publication forces fresh halo planning.
+    ///
+    /// # Errors
+    /// Returns missing partition/placement/store or invalid element-range errors.
     pub(super) fn owned_valid_ranges(
         &self,
         distributed: &Distributed,
@@ -407,6 +489,16 @@ impl ClusterRuntime {
             .collect()
     }
 
+    /// Translate missing halo ranges into source/destination private-byte transfer requests.
+    ///
+    /// A zero radius returns no jobs without looking up the buffer; replicas also need none.
+    /// Sharded requests are planned against current element-range validity and version. Each
+    /// job receives a fresh completion ID, but this method performs no worker effects or validity
+    /// publication. The caller must begin and finish jobs before boundary consumers run.
+    ///
+    /// # Errors
+    /// Returns absent/unmaterialized buffers, invalid planner state/radius, missing source or
+    /// destination stores, byte-offset overflow, or identity exhaustion.
     pub(super) fn plan_halo_jobs(&mut self, id: u64, radius: u64) -> HostResult<Vec<HaloJob>> {
         if radius == 0 {
             return Ok(vec![]);
@@ -482,6 +574,16 @@ impl ClusterRuntime {
         Ok(jobs)
     }
 
+    /// Start planned movement without publishing destination validity.
+    ///
+    /// In-process transfers across workers stage bytes through the coordinator. Network transfers
+    /// across workers use split-phase snapshots only when `overlap` is allowed; same-worker and
+    /// non-overlapped transfers await completion immediately. `asynchronous` marks jobs needing
+    /// explicit observation by `finish_halos`.
+    ///
+    /// # Errors
+    /// Returns worker read/write/transfer errors. Earlier jobs may already have moved bytes or
+    /// left pending transfers; callers must not resume a failed launch as if no work began.
     pub(super) fn begin_halos(&mut self, jobs: &mut [HaloJob], overlap: bool) -> HostResult<()> {
         for job in jobs {
             if self.config.local && job.source_worker != job.destination_worker {
@@ -517,12 +619,22 @@ impl ClusterRuntime {
         Ok(())
     }
 
+    /// Observe all asynchronous jobs before publishing any of this slice's halo validity.
+    ///
+    /// Adds destination dependencies except for coordinator-staged local cross-worker copies,
+    /// whose writes already completed without a transfer ID on the destination. Counts bytes and
+    /// transfers per job; the method is a one-shot publication step, not idempotent accounting.
+    ///
+    /// # Errors
+    /// Returns transfer observation or missing buffer/store metadata errors. Publication can be
+    /// partial if metadata disappears during the second loop; callers own terminal failure policy.
     pub(super) fn finish_halos(&mut self, jobs: &[HaloJob]) -> HostResult<()> {
         for job in jobs.iter().filter(|job| job.asynchronous) {
             self.endpoints[job.source_worker]
                 .finish_transfers(&[job.transfer.completion])
                 .map_err(failure)?;
         }
+        // Do not advertise a halo until every asynchronous copy in the group is observed.
         for job in jobs {
             let buffer = self
                 .buffers
@@ -558,6 +670,9 @@ impl ClusterRuntime {
         Ok(())
     }
 
+    /// Exercise synchronous halo planning, movement, and publication in focused runtime tests.
+    ///
+    /// Returns the same planner/effect errors as the three individual phases.
     #[cfg(test)]
     pub(super) fn cohere(&mut self, id: u64, radius: u64) -> HostResult<()> {
         let mut jobs = self.plan_halo_jobs(id, radius)?;
@@ -565,6 +680,14 @@ impl ClusterRuntime {
         self.finish_halos(&jobs)
     }
 
+    /// Forget a logical buffer, release its materialized allocations, and refresh worker receipts.
+    ///
+    /// For an already failed runtime, forgetting an absent ID is allowed and performs no effects.
+    /// Otherwise the logical record is removed before worker release and is not restored on error.
+    ///
+    /// # Errors
+    /// Returns unknown-buffer, missing-endpoint, worker release, or statistics refresh errors.
+    /// Staging-only buffers have no private allocations to release.
     pub(super) fn release_buffer(&mut self, id: u64) -> HostResult<()> {
         if self.failed {
             self.buffers.remove(&id);
@@ -587,13 +710,25 @@ impl ClusterRuntime {
     }
 }
 
+/// One planned element-range halo copy plus its translated wire request and observation state.
+///
+/// The range/store pair is used only after successful movement to publish destination validity.
+/// This record does not itself own remote allocations or cancel an in-flight transfer.
 pub(super) struct HaloJob {
+    /// Runtime-local logical buffer ID whose validity will be updated.
     buffer: u64,
+    /// Source endpoint index in configured worker order.
     source_worker: usize,
+    /// Destination endpoint index; distinct local indices require coordinator staging.
     destination_worker: usize,
+    /// Dense global partition ID used to attach destination launch dependencies.
     destination_partition: u32,
+    /// Planner store identity receiving the newly valid element range.
     destination_store: plan::StoreLocation,
+    /// Global element range, not private byte coordinates.
     range: plan::ElementRange,
+    /// Versioned private-byte copy request, producer dependency, and fresh completion ID.
     transfer: wire::PeerRange,
+    /// True only after split-phase network acceptance; completion still needs observation.
     asynchronous: bool,
 }
