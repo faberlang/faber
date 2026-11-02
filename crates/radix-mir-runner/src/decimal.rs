@@ -10,11 +10,12 @@
 //! rescaling succeeds. Division rounds half-even to the larger operand scale. Checked carrier
 //! overflow, failed rescaling, invalid operands/operators, and division failures return
 //! `RunnerError`; unchecked division cases are documented on `binop`. A mathematically small result
-//! can still fail if a required intermediate does not fit. Slot
-//! conversion rounds half-even to scale eight and reports failure as `None` to `store.rs` and
-//! `conversio/scalar.rs`. These helpers construct values or text without diagnostics or host I/O.
-//! Arithmetic dispatch lives in `value.rs`; shared half-even quotient rounding is re-exported there
-//! from `radix_codegen_shared::decimal`.
+//! can still fail if a required intermediate does not fit. Slot conversion rounds half-even to
+//! scale eight and reports failure as `None` to `store.rs` and `conversio/scalar.rs`. Parsing and
+//! semantic-type admission live outside this module; these helpers neither parse text nor infer
+//! whether an `Int` is decimal. They construct values or text without diagnostics or host I/O.
+//! Arithmetic selection and operand normalization live in `lib.rs` and `value.rs`; the shared
+//! half-even quotient helper is re-exported by `value.rs` from `radix_codegen_shared::decimal`.
 
 use super::RunnerError;
 use crate::value::round_half_even_quotient;
@@ -59,6 +60,8 @@ pub(crate) fn parts(value: &crate::Value) -> Option<(i128, u32)> {
 /// exact rescaling to eight fits `i64`. Otherwise returns `Value::Dec`; it does not reject an
 /// intermediate just because it cannot fit a stored slot. No minimum scale is required.
 pub(crate) fn canonical(mut carrier: i128, mut scale: u32) -> crate::Value {
+    // Removing only trailing zeros keeps expression precision intact: slot rounding belongs to
+    // store_carrier, not to a successful arithmetic operation that happens to exceed scale eight.
     while scale > STORED_SCALE && carrier % 10 == 0 {
         carrier /= 10;
         scale -= 1;
@@ -98,7 +101,9 @@ fn align(a: (i128, u32), b: (i128, u32), span: Span) -> Result<(i128, i128, u32)
 /// Both values must be `Int` decimal carriers or `Dec` intermediates. Addition/subtraction and
 /// remainder align scales; multiplication adds scales; division rounds half-even at the larger
 /// input scale. The result is canonicalized without forcing it into a stored slot. Remainder has
-/// the divisor's sign when nonzero.
+/// the divisor's sign when nonzero. These are evaluated carriers: a nondecimal integer joining
+/// this path must already have been converted to an appropriate decimal representation by the
+/// caller, rather than passed as an unscaled `Int`.
 ///
 /// # Errors
 /// Returns internal `RunnerError` values for invalid operand carriers/operators, checked carrier
@@ -141,7 +146,8 @@ pub(crate) fn binop(
                 return Err(RunnerError::internal(span, DIVISION));
             }
             // (ca / 10^sa) / (cb / 10^sb) at scale s = max(sa, sb):
-            // round(ca * 10^(s + sb - sa) / cb).
+            // round(ca * 10^(s + sb - sa) / cb). Scaling precedes division, so even a
+            // representable final quotient is refused if the unreduced numerator exceeds i128.
             let scale = a.1.max(b.1);
             let numerator = pow10(scale + b.1 - a.1)
                 .and_then(|factor| a.0.checked_mul(factor))
@@ -180,8 +186,9 @@ pub(crate) fn neg(value: &crate::Value, span: Span) -> Result<crate::Value, Runn
     Ok(canonical(carrier, scale))
 }
 
-/// The decimal sign of a receiver: `-1`, `0`, or `1` exactly. A stored `d64`
-/// carrier is scale 8, so the sign must not be returned as a carrier `±1`
+/// The decimal sign of a receiver: `-1`, `0`, or `1` exactly.
+///
+/// A stored `d64` carrier is scale eight, so the sign must not be returned as a carrier `±1`
 /// (which would mean `±10^-8`); the result is constructed at scale zero and canonicalized.
 ///
 /// # Errors
@@ -208,6 +215,8 @@ pub(crate) fn compare(a: (i128, u32), b: (i128, u32)) -> Ordering {
         }
         pow10(scale - from).and_then(|f| carrier.checked_mul(f))
     };
+    // At least one input already has the target scale, so both sides cannot overflow together.
+    // The failed side therefore dominates the successfully aligned side in magnitude.
     match (up(a), up(b)) {
         (Some(x), Some(y)) => x.cmp(&y),
         // A nonzero side that overflows the shared scale dominates the other
@@ -248,6 +257,7 @@ pub(crate) fn store_carrier(carrier: i128, scale: u32) -> Option<i64> {
 /// A nonempty fraction has a decimal point; integral results have none. Zero has no sign, and
 /// negative magnitudes are handled without negating `i128::MIN`. No canonical input is required.
 /// Allocation grows with `scale`, so callers should supply a practical fractional-digit count.
+/// This formats the given intermediate exactly; it does not first round it to a stored `d64`.
 pub(crate) fn format(carrier: i128, scale: u32) -> String {
     let negative = carrier < 0;
     let magnitude = carrier.unsigned_abs();
