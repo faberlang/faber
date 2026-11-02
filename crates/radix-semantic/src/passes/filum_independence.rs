@@ -2,8 +2,9 @@
 //!
 //! This module tracks possible storage roots through aliases and views, records lane reads and
 //! writes, and compares their physical affine coordinates. A shared write must belong to its lane;
-//! reads of written storage must name the same coordinate. Unproved effects are refused; unknown
-//! provenance and exhausted budgets cannot supply missing storage or coordinate evidence.
+//! reads of written storage must name one of the recorded coordinates. Unproved effects are
+//! refused; unknown provenance and exhausted budgets cannot supply missing storage or coordinate
+//! evidence.
 //! Sequential loops alone need no independence proof, but loops inside a lane affect its accesses.
 //!
 //! `check` receives a successfully typechecked module with the type arena and interner from that
@@ -1694,39 +1695,55 @@ fn lane_invariant(loops: &[LoopCtx], coord: &Coordinate) -> bool {
 /// in scope at the write, stays inside `[0, pitch)`. The lane variable must
 /// not be named again by the rest of the address. A stride that does not
 /// cover the residual (`h[[k + j]]` with a wide `j`), an unbounded residual
-/// and a reused lane coordinate all keep the decline.
-fn flattened_row_leads(
+/// and a reused lane coordinate all keep the decline. The proved pitch is
+/// returned as part of the common ownership certificate for multiple writes.
+fn flattened_row_pitch(
     lane_coord: &Coordinate,
     leading: &Coordinate,
     rest: &[Coordinate],
     ranges: &[(DefId, (i128, i128))],
-) -> bool {
-    let Some(lane) = lane_coord.plain_variable() else {
-        return false;
-    };
+) -> Option<i128> {
+    let lane = lane_coord.plain_variable()?;
     if !rest.iter().all(|coord| !coord.names(lane)) {
-        return false;
+        return None;
     }
-    let Some(pitch) = leading.coefficient(lane) else {
-        return false;
-    };
+    let pitch = leading.coefficient(lane)?;
     if pitch < 1 {
-        return false;
+        return None;
     }
     leading
         .clone()
         .without(lane)
         .interval(ranges)
         .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)
+        .then_some(pitch)
+}
+
+/// Common ownership evidence that lets distinct physical writes share one lane-owned row.
+/// Exact-coordinate writes need no such certificate; differing addresses do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowOwnership {
+    /// The first storage axis is exactly the one-dimensional lane coordinate.
+    Leading(DefId),
+    /// A flattened row has the same positive pitch for every write in the group.
+    Flattened { lane: DefId, pitch: i128 },
+}
+
+/// Addresses written through one backing root, plus the ownership proof common to every write.
+/// The certificate is discarded as soon as any member lacks the same row ownership.
+#[derive(Default)]
+struct WrittenAccesses {
+    coordinates: Vec<Vec<Coordinate>>,
+    ownership: Option<RowOwnership>,
 }
 
 /// Collect a complete outer lane nest, then validate shared writes before shared reads.
 ///
 /// Fresh lane-owned roots bypass shared-write coordinate checks. Shared roots need a known physical
-/// address that distinguishes lanes; all writes to one root must use the same coordinate vector.
-/// Reads are checked afterward so a read preceding a write in source order still sees that write.
+/// address that distinguishes lanes; distinct writes to one root may share a common one-dimensional
+/// row certificate. Reads are checked against the complete set of written physical addresses.
 /// Empty output means this conservative proof found no refusal, not that arbitrary disjoint
-/// addresses were solved: unsupported maps, unknown identities, and inconsistent writes decline.
+/// addresses were solved: unsupported maps, unknown identities, and incompatible writes decline.
 fn prove(
     body: &HirBlock,
     source: &HirExpression,
@@ -1742,7 +1759,7 @@ fn prove(
     proof.enter_loop(own.clone(), binding, source, body);
     proof.fetch(source, own);
     proof.visit_block(body);
-    let mut writes: FxHashMap<DefId, Vec<Coordinate>> = FxHashMap::default();
+    let mut writes: FxHashMap<DefId, WrittenAccesses> = FxHashMap::default();
     for access in proof.accesses.iter().filter(|a| a.write) {
         if access.facts.unknown || access.facts.storage.is_empty() {
             proof
@@ -1797,15 +1814,29 @@ fn prove(
             // a multidimensional lane domain has concurrent lanes that share
             // the leading lane coordinate, so its writes must name every
             // lane coordinate and keep the composed-coordinate proof.
-            let flattened_lane_row = access.depth == 1
-                && access.composed.len() == 1
-                && access
+            let flattened_pitch = if access.depth == 1 && access.composed.len() == 1 {
+                access
                     .composed
                     .first()
                     .zip(physical.as_ref().and_then(|coords| coords.split_first()))
-                    .is_some_and(|(lane_coord, (leading, rest))| {
-                        flattened_row_leads(lane_coord, leading, rest, &access.ranges)
-                    });
+                    .and_then(|(lane_coord, (leading, rest))| {
+                        flattened_row_pitch(lane_coord, leading, rest, &access.ranges)
+                    })
+            } else {
+                None
+            };
+            let flattened_lane_row = flattened_pitch.is_some();
+            let ownership = if access.depth == 1 {
+                lane_variable.and_then(|lane| {
+                    if leading_lane_coordinate {
+                        Some(RowOwnership::Leading(lane))
+                    } else {
+                        flattened_pitch.map(|pitch| RowOwnership::Flattened { lane, pitch })
+                    }
+                })
+            } else {
+                None
+            };
             // One loop keeps its element fetch as the expected address (a write
             // into the storage the loop reads takes no invariant components).
             // In a nest the address must be the whole chain's composed
@@ -1838,15 +1869,31 @@ fn prove(
                     .push(issue(ISSUE, access.span, "write_not_own_coordinate"));
             }
             if let Some(physical) = physical {
-                if writes
-                    .get(&storage.root)
-                    .is_some_and(|old| *old != physical)
+                let writes_for_root = writes.entry(storage.root).or_default();
+                let had_writes = !writes_for_root.coordinates.is_empty();
+                let differing = writes_for_root
+                    .coordinates
+                    .iter()
+                    .any(|old| *old != physical);
+                if differing
+                    && writes_for_root
+                        .ownership
+                        .is_none_or(|old| Some(old) != ownership)
                 {
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "inconsistent_written_coordinate"));
                 }
-                writes.insert(storage.root, physical);
+                if !writes_for_root.coordinates.contains(&physical) {
+                    writes_for_root.coordinates.push(physical);
+                }
+                writes_for_root.ownership = if !had_writes {
+                    ownership
+                } else if writes_for_root.ownership == ownership {
+                    ownership
+                } else {
+                    None
+                };
             }
         }
     }
@@ -1874,7 +1921,10 @@ fn prove(
                     .coords
                     .clone()
                     .and_then(|coords| mapped(storage, coords));
-                if physical.as_ref() != Some(written) {
+                if !physical
+                    .as_ref()
+                    .is_some_and(|physical| written.coordinates.contains(physical))
+                {
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "written_storage_neighbor_read"));

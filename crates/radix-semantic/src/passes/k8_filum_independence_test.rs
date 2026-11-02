@@ -168,6 +168,51 @@ fn initializer_expansion_work_is_memoized_and_capped() {
 }
 
 #[test]
+fn multiple_fields_through_a_direct_alias_share_the_owned_row() {
+    accepted(
+        r"incipit {
+    varia tensor<numerus, [4, 3]> grid ← vacua
+    varia tensor<numerus, [4, 3]> alias ← grid
+    varia tensor<numerus, [4]> lanes ← vacua
+    itera ex lanes apud [i] filum lane sit value {
+        grid[[i, 0]] ← value
+        alias[[i, 1]] ← value + 1
+        sit numerus total ← grid[[i, 0]] + alias[[i, 1]]
+    }
+}",
+    );
+    rejected(
+        r"incipit {
+    varia tensor<numerus, [4, 3]> grid ← vacua
+    varia tensor<numerus, [4, 3]> alias ← grid
+    varia tensor<numerus, [4]> lanes ← vacua
+    itera ex lanes apud [i] filum lane sit value {
+        grid[[i, 0]] ← value
+        alias[[i + 1, 1]] ← value + 1
+    }
+}",
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn differing_flattened_pitches_cannot_share_a_written_root() {
+    rejected(
+        r"incipit {
+    varia tensor<i32, [3]> lanes ← vacua
+    varia tensor<i32, [15]> scratch ← vacua
+    itera ex lanes apud [i] filum lane sit value {
+        itera ab 0‥4 sit j {
+            scratch[[i * 4 + j]] ← 1
+            scratch[[i * 5 + j]] ← 2
+        }
+    }
+}",
+        "inconsistent_written_coordinate",
+    );
+}
+
+#[test]
 fn same_coordinate_read_write_accepted() {
     accepted(&body("grid[i] ← grid[i] + value"));
     accepted(&body("grid.ponde([i], grid.accipe([i]) + value)"));
