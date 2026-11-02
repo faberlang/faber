@@ -34,6 +34,7 @@ fn target_admits_list_window(target: Target) -> bool {
         Target::HirFaber
             | Target::MirStepper
             | Target::MirClif
+            | Target::MirSexp
             | Target::HirGo
             | Target::HirTypeScript
             | Target::HirSwift
