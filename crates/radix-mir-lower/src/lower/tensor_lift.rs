@@ -8,7 +8,8 @@
 //! This file recognizes tensor operands through access markers and aliases, then emits a typed
 //! runtime intrinsic. Lift operands are lowered in operator order; select lowers mask, then value,
 //! then else value, without introducing a branch to skip either value. Neither path short-circuits.
-//! Whole-value equality returns the analyzed scalar boolean type, not an elementwise mask.
+//! Whole-value equality returns the analyzed scalar boolean type, not an elementwise mask;
+//! approximate-equality HIR operators select the elementwise equality/not-equality lifts instead.
 //! Tensor-pair arithmetic not selected here continues through the arithmetic/glyph routes in
 //! `lower.rs`; register vectors and matrices have separate classifiers in `register_lift.rs`.
 //! No element loop, scalar broadcast, or element conversion is expanded here. The intrinsic and
@@ -43,8 +44,10 @@ impl FunctionBuilder<'_> {
     /// tensor; whole equality requires two. True division, comparisons, logic, and coalescing use
     /// their listed lift forms with either combination. `None` requests another lowering route, not
     /// a diagnostic: it includes scalar-only input, missing operand types that prevent recognition,
-    /// and tensor arithmetic handled elsewhere. The caller must supply an analyzed valid pair;
-    /// this classifier does not require a non-tensor peer to be scalar or reject a mixed aggregate.
+    /// and tensor arithmetic handled elsewhere. Strict and ordinary equality share a whole-value
+    /// lift; approximate equality selects an elementwise lift. The caller must supply an analyzed
+    /// valid pair; this classifier does not require a non-tensor peer to be scalar or reject a mixed
+    /// aggregate.
     pub(super) fn tensor_lift_binary_op(
         &self,
         op: HirBinOp,
@@ -133,7 +136,8 @@ impl FunctionBuilder<'_> {
     ///
     /// The caller supplies a checked boolean mask, compatible result type, and branches containing
     /// only tail expressions. Only those tails are lowered here: mask first, then the then-value,
-    /// then the else-value, regardless of mask contents. Both branches may therefore have effects.
+    /// then the else-value, regardless of mask contents. Both branches may therefore have effects,
+    /// even when every mask element selects the same branch.
     /// A scalar branch is passed directly for intrinsic broadcasting; this helper does not require
     /// two tensor branch values. Destination storage must accept `ty`; success emits the select call
     /// and assignment without constructing a conditional CFG of its own.

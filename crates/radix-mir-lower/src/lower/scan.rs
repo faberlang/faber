@@ -10,7 +10,9 @@
 //! source expression is lowered once and made addressable; existing source storage is reused,
 //! not snapshotted. Each visited cell contributes one prefix stored at its original coordinate,
 //! even for reverse traversal. A zero-sized source produces an allocated empty result without
-//! executing the term. Group-domain presence is checked, but host state stores only observed keys.
+//! executing the term. Group-domain presence is checked, but host state stores only observed keys;
+//! the recorded domain's extents and minima are not used to lay out that state. A tuple key keeps
+//! group-axis order, whereas scan coordinates follow last-axis-fastest source order.
 //!
 //! Terms pass the structural totality gate below. `stmt.rs` redirects their valued returns into a
 //! local so the loop can combine and store them; `control.rs` owns the shared bucket combination.
@@ -82,6 +84,8 @@ impl FunctionBuilder<'_> {
     /// is made addressable once; the output has source-axis bounds and one stored prefix per visited
     /// cell. Grouped state is sparse even though a finite `group_domain` is required for admission.
     /// The term type and accumulator type are distinct: a count consumes booleans and stores integers.
+    /// The domain is an admission fact, not a host bucket-allocation recipe. Prefix state is keyed
+    /// by each evaluated key, so recurrent keys resume their own prefix even when visits interleave.
     ///
     /// # Errors
     /// Returns `None` for non-scan input, absent required facts, child failure, or a rejected scan.
@@ -194,6 +198,8 @@ impl FunctionBuilder<'_> {
         });
         self.bindings
             .insert(binding.0, LocalBinding { local: element_local, ty: MirType::semantic(element) });
+        // Only redirected value returns in `stmt.rs` initialize the term-result local. The
+        // structural totality gate admits its later read without seeding a default term value.
         let term_local = self.next_local_id();
         self.locals
             .push(MirLocalDecl { id: term_local, name: None, ty: term_ty, mutable: true, span });
@@ -501,12 +507,15 @@ fn scan_term_is_total(body: &HirBlock) -> bool {
     /// Record explicit loop escapes, excluding the nested callable/collective return scopes below.
     struct Escapes(bool);
     impl HirVisitor for Escapes {
+        /// Reject explicit loop escapes even when an inner loop could consume them.
         fn visit_stmt(&mut self, statement: &HirStatement) {
             if matches!(statement.kind, HirStatementKind::Perge | HirStatementKind::Rumpe) {
                 self.0 = true;
             }
             radix_hir::visit::walk_stmt(self, statement);
         }
+
+        /// Nested callable/collective bodies own their escapes, so do not inspect them here.
         fn visit_expr(&mut self, expr: &HirExpression) {
             if matches!(
                 expr.kind,
