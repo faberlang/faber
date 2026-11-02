@@ -15,6 +15,7 @@
 
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
+use std::fmt::Write as _;
 
 /// Diagnostic issue name for a target that this faber build does not contain.
 pub const TARGET_NOT_IN_THIS_BUILD: &str = "target_not_in_this_build";
@@ -160,7 +161,7 @@ fn render_gate_refusal(diag: &Diagnostic) -> String {
     let label = diag.display_label().unwrap_or_else(|| "PKG001".to_owned());
     let mut out = format!("error[{label}]: {}", diag.message);
     if let Some(help) = &diag.help {
-        out.push_str(&format!("\n  = help: {help}"));
+        write!(&mut out, "\n  = help: {help}").ok();
     }
     out
 }
