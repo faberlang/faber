@@ -161,18 +161,21 @@ fn materialize_proven_with_roots(
         .filter(|(parent, _)| !candidates.contains(parent))
         .collect();
     for (parent, _) in &rejected_variants {
-        let parent_function = program.functions.iter().find(|f| f.id == *parent);
-        let reason = rejections
+        // The guard already attributes representation and dependency failures
+        // to the original function. Removing its prepared variant must not
+        // duplicate that report or discard any of its dependency edges.
+        if rejections
             .iter()
-            .find(|rejection| rejection.function == Some(*parent))
-            .map_or(KernelEligibilityRejectionReason::NotProven, |rejection| {
-                rejection.reason.clone()
-            });
+            .any(|rejection| rejection.function == Some(*parent))
+        {
+            continue;
+        }
+        let parent_function = program.functions.iter().find(|f| f.id == *parent);
         rejections.push(KernelEligibilityRejection {
             source: parent_function.and_then(|function| function.source),
             function: Some(*parent),
             span: parent_function.map_or(Span::default(), |function| function.span),
-            reason,
+            reason: KernelEligibilityRejectionReason::NotProven,
         });
     }
     let rejected: FxHashSet<_> = rejected_variants
