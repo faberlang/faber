@@ -24,7 +24,7 @@
 //! returns facts without printing diagnostics, changing MIR, reading files or calling tools.
 //! [`crate::emit_object`] and [`crate::emit_jit`] use the reachable verdict before preparing
 //! lowering metadata; the package layer separately qualifies native conversation routes
-//! collected by [`sermo_opened_routes`] and supplies the runtime implementations.
+//! collected by `sermo_opened_routes` and supplies the runtime implementations.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
