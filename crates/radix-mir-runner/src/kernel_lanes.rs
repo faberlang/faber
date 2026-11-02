@@ -9,9 +9,11 @@
 //! Input is a [`ValidatedMir`] program with its matching type/context tables and an interner.
 //! The caller supplies device-form builtin metadata from that same function and correctly typed
 //! argument values; this module checks function existence and argument count, not those semantic
-//! relationships. Prepared entry points additionally require [`RunnerPrepared`] indexes from the
-//! exact same program/context snapshot. Builtin entries are matched by parameter local ID: the
-//! first match wins, and entries naming no parameter are ignored.
+//! relationships or a compute-stage annotation. Parameter seeds bypass ordinary store conversion.
+//! Global axes are widened from `u32` to `Value::Int` without grid-bound or declared-width checks.
+//! Prepared entry points additionally require [`RunnerPrepared`] indexes from the exact same
+//! program/context snapshot. Builtin entries are matched by parameter local ID: the first match
+//! wins, and entries naming no parameter are ignored.
 //!
 //! Each lane starts with fresh frames at block zero. Tensor handles remain shared, so writes and
 //! [`Host`] effects survive both lane boundaries and failure; no rollback is attempted. The first
@@ -20,6 +22,9 @@
 //! [`RunnerKernelPolicy::Execute`] for nested kernels; callers must admit suitable synchronous
 //! bodies. `run_device_form_call_prepared` returns one call's value and mutable rebindings,
 //! whereas the lane-sequence wrappers discard returns and keep rebindings in a local argument copy.
+//! Setup/execution diagnostics are returned rather than rendered here, but non-returning host
+//! methods and host panics are not intercepted. This module creates no files/processes itself;
+//! invoked MIR reaches the same host, intrinsic and tensor-access effects as ordinary calls.
 
 use crate::host::Host;
 use crate::{Runner, RunnerError, RunnerKernelPolicy, RunnerPrepared, Value};
@@ -54,6 +59,9 @@ pub struct LaneRunFailure {
 /// `GlobalInvocationY` or `GlobalInvocationZ`); `args` supplies all remaining parameters in
 /// declaration order. Values must match those parameters' types, and the validation context
 /// must include an interner. These caller obligations are shared by all entry points below.
+/// Builtin entries must designate the intended parameter locals, and lane coordinates must be in
+/// the domain expected by the body: supplying coordinates is not a bounds check. Function-stage,
+/// synchronous-body and builtin/type correspondence are not verified by this API.
 ///
 /// Ordinary returns and `mut` argument rebindings are discarded. Mutations through shared
 /// handles, including tensor elements, and host effects are retained even on failure. This
@@ -63,7 +71,8 @@ pub struct LaneRunFailure {
 ///
 /// Returns runner errors for missing interner context, an unknown function, an argument-count
 /// mismatch, an unsupported builtin matched to a parameter, or body failure (including an
-/// alternate exit). An unused builtin metadata entry is not checked.
+/// alternate exit). An unused builtin metadata entry is not checked. Host panics propagate;
+/// non-returning host operations may terminate or unwind instead of producing this `Result`.
 pub fn run_device_form_lane<H: Host + ?Sized>(
     validated: &ValidatedMir<'_>,
     function_id: MirFunctionId,
@@ -93,6 +102,8 @@ pub fn run_device_form_lane<H: Host + ?Sized>(
 ///
 /// Return values are discarded. An empty iterator succeeds after setup validation without
 /// executing a body; no grid bounds, coordinate uniqueness or lane ordering are inferred.
+/// Iterator order is observable when lanes write the same shared storage or rebind a mutable
+/// argument. This serial execution is not evidence of race freedom on a parallel device.
 ///
 /// # Errors
 ///
@@ -207,8 +218,11 @@ pub fn run_device_form_call_prepared<H: Host + ?Sized>(
 /// Each lane runs as a call from a host frame: frame 0 is a frame of the same
 /// function holding the `mut` arguments, and every `mut` parameter of the lane
 /// frame aliases its cell there, as an ordinary call aliases the caller's
-/// place. After the lane, the host cells hold the final `mut` values; they are
-/// copied back into `args`, so a later lane and the caller see them.
+/// place. After the lane, the host cells hold the final `mut` values. These are copied into `args`
+/// before frames are closed, so a later lane and the caller see them even on failure.
+/// On success `on_return` receives an owned carrier after cleanup; containers may still
+/// share backing storage with arguments or host state. The callback is not called for a failed
+/// lane. No result or per-frame locals are carried into the next lane.
 #[allow(clippy::too_many_arguments)]
 fn run_lanes<H: Host + ?Sized>(
     prepared: &RunnerPrepared,
