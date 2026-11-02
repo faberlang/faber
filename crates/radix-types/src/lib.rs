@@ -39,6 +39,8 @@ pub mod numeric_range;
 pub mod numeric_width;
 /// Ordering capability classification for semantic types.
 pub mod ordering;
+/// Static source-identified record leaf selection and typed projection contracts.
+pub mod record_projection;
 mod schema;
 mod schema_subset;
 /// Strongly connected components of declaration graphs keyed by definition identity.
@@ -153,3 +155,7 @@ mod filtrum_tests;
 #[cfg(test)]
 #[path = "smoke_test.rs"]
 mod smoke_tests;
+
+#[cfg(test)]
+#[path = "record_projection_test.rs"]
+mod record_projection_tests;
