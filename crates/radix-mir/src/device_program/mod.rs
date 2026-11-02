@@ -83,14 +83,14 @@
 //!   [`MirKernelSignature`](crate::abi::MirKernelSignature) per device function
 //!   (the `storage_buffer_kernel` family in `abi.rs`), the typed
 //!   `MirCollectionOp → CollectionKernelPlan` mapping (council TB5,
-//!   [`CollectionKernelPlan::from_contract`] in `kernel_plan.rs`, which already
+//!   `CollectionKernelPlan::from_contract` in `kernel_plan.rs`, which already
 //!   consumes [`CollectionOpContract`](crate::abi::CollectionOpContract),
 //!   the typed op, and matmul shapes), and
 //!   [`MirDeviceRole`](crate::device::MirDeviceRole) /
 //!   [`MirDeviceContext`](crate::device::MirDeviceContext) (which functions are
 //!   device-resident, and — via `classify_device_safe` keying on
-//!   [`MirTensorStorageLayout::DeviceHandle`] /
-//!   [`MirTensorLocusLayout::Device`] — which tensors are device-resident).
+//!   `MirTensorStorageLayout::DeviceHandle` /
+//!   `MirTensorLocusLayout::Device` — which tensors are device-resident).
 //! - A1/A4: `to_mir.rs` remains the single CPU materialization (untouched);
 //!   typed collection calls remain valid compiler input; differentiation math
 //!   stays in `radix-air`. A constructor that folds typed facts cannot fork
@@ -113,15 +113,20 @@ mod constructor;
 mod error;
 mod helpers;
 mod host_wiring;
+/// Runtime-shape geometry and companion entry naming for supported kernel plans.
 pub mod launch_geometry;
 mod loop_carry;
 mod program;
 mod registry;
 mod types;
 
+/// Typed MIR materialization and the metadata supplied to its construction boundary.
 pub use constructor::*;
+/// Structured failures from schema and semantic consistency checks.
 pub use error::*;
+/// Derived buffer/version access records and candidate producer-consumer pairs.
 pub use registry::*;
+/// Shared device-program records, identity types, and ABI-to-schema adapters.
 pub use types::*;
 
 #[cfg(test)]

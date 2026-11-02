@@ -1,4 +1,4 @@
-//! CPU-device meaning for grouped grid `FilumReduce` nodes.
+//! CPU reference meaning for grid and nested `FilumReduce` nodes.
 
 use super::*;
 use crate::host::BufferHost;
@@ -193,6 +193,76 @@ fn run_grouped(
     frame.values.insert(MirValueId(0), source_tensor);
     frame.values.insert(MirValueId(1), key_tensor);
     runner.eval_runtime_call(&call, Span::default())
+}
+
+fn run_ungrouped(form: MirFilumForm) -> Result<Value, RunnerError> {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let _source_ty = tensor_type(&mut types, f32_ty, 3);
+    let result_ty = MirType::semantic(f32_ty);
+    let source = Value::Tensor(Rc::new(RefCell::new(TensorValue::contiguous(
+        [1.0, 4.0, 2.0].into_iter().map(Value::Float).collect(),
+        vec![3],
+    ))));
+    let filum = MirFilumReduceOp {
+        op: MirReduceOp::Sum,
+        form,
+        filum_binder: None,
+        term_binder: MirLocalId(1),
+        term_binder_name: None,
+        coordinates: vec![MirFilumCoordinate {
+            local: MirLocalId(0),
+            name: None,
+        }],
+        lane_width: radix_mir::kernel_plan::GRID_REDUCE_WORKGROUP,
+        term_body: Vec::new(),
+        term_captures: None,
+        term_result: MirLocalId(1),
+        term_ty: result_ty,
+        group: None,
+    };
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::FilumReduce(filum),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Constant(radix_mir::MirConstant::Int(3)),
+        ],
+        return_ty: result_ty,
+    };
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: Vec::new(),
+        return_ty: result_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let context = MirValidationContext::new(&types);
+    let interner = Interner::new();
+    let mut host = BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    runner
+        .frames
+        .last_mut()
+        .expect("nested reducer frame")
+        .values
+        .insert(MirValueId(0), source);
+    runner.eval_runtime_call(&call, Span::default())
+}
+
+#[test]
+fn nested_filum_reduce_executes_as_a_row_major_reference_fold() {
+    let result = run_ungrouped(MirFilumForm::Nested).expect("nested reduction");
+    assert!(matches!(result, Value::Float(value) if value == 7.0));
 }
 
 fn tensor_values(value: Value) -> Vec<Value> {

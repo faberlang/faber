@@ -1,13 +1,13 @@
 +++
 locale = "en"
 +++
-
 # fs durable-write leaf routes: write_file_durably and write_bytes_durably.
 # Both dispatch `solum:conde` (the leaf's replace_durably): stage a hidden
 # sibling temporary `.NAME.faber-conde-PID-NANOS` in the target's directory,
 # flush it, rename it over the target and remove its own temporary. Each case
 # asserts the replaced content and that no temporary sibling survives.
 import from "norma:fs" fs
+
 import from "norma:process" process
 
 main {
@@ -36,11 +36,9 @@ main {
     # No orphaned `.NAME.faber-conde-*` temporary: the directory holds exactly
     # conde.txt, conde.bin and fresh.txt. A leftover sibling makes this 4.
     assert fs.list_dir(dir).length() ≡ 3
-
     fs.delete(text)
     fs.delete(bytes)
     fs.delete(fresh)
     fs.remove_tree(dir)
-
     print "norma/fs/fs-durable ok"
 }

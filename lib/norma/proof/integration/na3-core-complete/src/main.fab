@@ -1,29 +1,47 @@
 +++
 locale = "en"
 +++
-
 # NA3: live core surfaces on one program. Zero @ unstable remains in
 # lib/norma (Q2 delete). @ future is caller posture, not a stub.
 
 import from "norma:text" text
+
 import from "norma:encoding" encoding
+
 import from "norma:csv" csv
+
 import from "norma:json" json
+
 import from "norma:toml" toml
+
 import from "norma:value" value
+
 import from "norma:crypto" crypto
+
 import from "norma:fs" fs
+
 import from "norma:process" process
+
 import from "norma:time" time
+
 import from "norma:math" math
+
 import from "norma:random" random
+
 import from "norma:console" console
+
 import from "norma:http/client" client
+
 import from "norma:http/server" server
+
 import from "norma:http/chunked" chunked
+
 import from "norma:http/sse" sse
+
 import from "norma:websocket" websocket
+
 import from "norma:net" net
+
 import from "norma:net/listener" listener
 
 main {
@@ -32,7 +50,6 @@ main {
     assert text.collapse_spaces("a  b   c") ≡ "a b c"
     assert encoding.hex(|61 62 63|) ≡ "616263"
     assert encoding.base64(|61 62 63|) ≡ "YWJj"
-
     let list<list<string>> rows ← csv.parse("name,age\nalice,30")
     assert rows.length() ≥ 2
     let json ∪ none parsed ← json.try_parse("{\"n\":1}")
@@ -43,7 +60,6 @@ main {
     assert value.is_map(tree)
     let list<b8> mac ← crypto.hmac("hmac-sha256", text.encode("key"), text.encode("data"))
     assert encoding.hex(mac) ≡ "5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0"
-
     let string dir ← fs.temp_dir()
     let string path ← fs.join([dir, "na3-core.txt"])
     fs.write_file(path, "ok")
@@ -56,7 +72,6 @@ main {
     random.seed(7)
     assert random.random_int(1, 9) ≻ 0
     console.write_partial("")
-
     let list<b8> framed ← chunked.encode(|68|)
     mut list<b8> body ← |00|
     do {
@@ -70,7 +85,6 @@ main {
     assert sse.stringify(event).length() ≻ 0
     let websocket.Socket unused ← websocket.Socket { id = 0 }
     assert unused.id ≡ 0
-
     let client.Url url ← client.split("https://127.0.0.1:443/json")
     assert url.scheme ≡ "https"
     assert url.host ≡ "127.0.0.1"
@@ -80,6 +94,5 @@ main {
     let listener.Listener tcp ← net.listen(0)
     assert tcp.port() ≻ 0
     tcp.close()
-
     print "na3-ok"
 }

@@ -1,16 +1,16 @@
-//! Fast `HIR`-to-target classification for corpus-wide coverage scanning.
+//! Lightweight target-policy classification over analyzed HIR and its semantic type arena.
 //!
-//! Mirrors the `MIR` target matrix (`radix_module::mir::coverage`) in shape but
-//! operates on **typed `HIR`** rather than lowered `MIR`. One in-process pass
-//! per exemplum, per target, no external toolchains.
+//! Coverage consumers select a `HirCoverageTarget` and supply HIR and types from the same analysis.
+//! This module returns `Lowerability` with named `CapabilityGap`s for its implemented checks; it
+//! does not lower HIR, test backend availability, emit source, or invoke external toolchains.
+//! Target identity belongs to `radix-target`; actual admission and emission belong to codegen.
 //!
-//! Each classifier inspects compiler-owned facts (`HIR` shape + type table)
-//! and returns a [`Lowerability`] verdict with named [`CapabilityGap`]s.
-//! This is the pre-emission decision layer; deep codegen still validates
-//! at emission time, but the matrix uses the classifier result.
-//!
-//! TARGET: shared lowerability seam for `HIR`-backed application-lane targets
-//! (rust, go, typescript, faber round-trip).
+//! `Capable` means no implemented check found a gap, not that a backend can compile or execute the
+//! program. TypeScript and Faber currently return it unconditionally. Rust scans the entire type
+//! arena; Go combines an arena-wide modular-word check with selected expression and referenced
+//! type scans. Callers must reject failed semantic analysis before interpreting these verdicts:
+//! missing expression types are skipped, not diagnosed here. Inputs are not mutated and no
+//! diagnostics are printed. MIR consumers use a separate classification boundary after lowering.
 
 use std::collections::VecDeque;
 
@@ -21,25 +21,24 @@ use radix_hir::{HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirL
 use radix_target::Target;
 use radix_types::{CapabilityGap, Lowerability};
 
-/// `HIR`-backed application-lane targets covered by the coverage matrix.
+/// The four target identities with policies in this HIR coverage classifier.
 ///
-/// Mirrors `radix_module::mir::MirCoverageTarget` in shape; names follow the
-/// existing backend module names. The `MIR` targets live in the systems lane
-/// and are not included here — they have their own classifier.
+/// This is a coverage domain, not an inventory of built or usable backends. Other HIR targets and
+/// all MIR targets are outside it. Variants may be classified without their emitter compiled in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HirCoverageTarget {
-    /// Native Rust source backend (primary application lane).
+    /// Rust policy: arena-wide rejection of half-precision float and atomic types.
     Rust,
-    /// TypeScript source backend.
+    /// TypeScript policy: currently no checks, so always classified as capable.
     TypeScript,
-    /// Go source backend.
+    /// Go policy: modular words, selected `ad` expressions, and referenced matrix/vector types.
     Go,
-    /// Canonical Faber source re-emission (round-trip health check).
+    /// Faber re-emission policy: currently no checks; this does not prove round-trip fidelity.
     Faber,
 }
 
 impl HirCoverageTarget {
-    /// Display name matching the `MIR` matrix `name()` convention.
+    /// Return the stable coverage-row label: `rust`, `ts`, `go`, or `faber`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -50,17 +49,16 @@ impl HirCoverageTarget {
         }
     }
 
-    /// All `HIR` coverage targets in canonical order.
+    /// Coverage iteration order: Rust, Go, TypeScript, then Faber.
+    ///
+    /// The order is explicit rather than derived from enum declaration order.
     pub const ALL: &[Self] = &[Self::Rust, Self::Go, Self::TypeScript, Self::Faber];
 
-    /// Exhaustive domain anchor for [`ALL`](Self::ALL): one arm per variant,
-    /// no wildcard (defect-audit P6-4 / B6-T3).
+    /// Return a spelling through an exhaustive match independent of [`Self::ALL`].
     ///
-    /// Adding a variant fails this match's compilation, and the coverage
-    /// tests then fail until `ALL` carries the new variant — the `ALL.len()`
-    /// assertion this replaces stayed green when `ALL` lagged the enum. The
-    /// tests pin each spelling to [`name`](Self::name) so this anchor and
-    /// the display name cannot drift apart.
+    /// This gives coverage-domain tests a second anchor: adding a variant requires reviewing this
+    /// match as well as the iteration list. A length assertion alone cannot detect a new variant
+    /// omitted from the list. Spellings are intended to agree with [`Self::name`].
     #[must_use]
     pub fn universe_spelling(self) -> &'static str {
         match self {
@@ -72,10 +70,11 @@ impl HirCoverageTarget {
     }
 }
 
-/// Map a [`Target`] to its `HIR` coverage counterpart, if one exists.
+/// Map target identity into this classifier's four-target coverage domain.
 ///
-/// `MIR`-backed targets (wasm, llvm-text, metal-text, wgsl-text, sexp) are
-/// systems-lane and classified by the `MIR` matrix. Returns `None` for them.
+/// Returns `Some` only for Rust, TypeScript, Go, and Faber HIR targets. `None` includes all MIR
+/// targets, artifact targets, and unlisted HIR targets such as C; it does not mean unsupported or
+/// unavailable. No Cargo feature or product capability check is performed.
 #[must_use]
 pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
     match target {
@@ -96,6 +95,7 @@ pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
         | Target::MirMetal
         | Target::MirWgsl
         | Target::MirSexp
+        | Target::MirEvm
         | Target::MirBasic
         | Target::MirScena
         | Target::MirFmir
@@ -108,15 +108,19 @@ pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
     }
 }
 
-/// Classify typed `HIR` against one `HIR`-backed target.
+/// Classify a successfully analyzed module against the implemented checks for one target.
 ///
-/// Returns [`Lowerability::Capable`] when the target has no known structural
-/// rejection for this `HIR`. Returns [`Lowerability::Rejected`] with the named
-/// gaps when the target policy or codegen preconditions reject surfaces
-/// present in the program.
+/// `hir` and `types` must be from the same analysis. Returns [`Lowerability::Rejected`] with
+/// named gaps when a check matches; [`Lowerability::Capable`] means only that these checks found
+/// none. This is not a semantic validator or an exhaustive model of emission preconditions.
+/// TypeScript and Faber do not inspect either input at present.
 ///
-/// This function is pure: no I/O, no mutation, no side effects. It is
-/// designed to be called once per exemplum in a corpus-wide scan.
+/// The function performs no I/O and mutates neither input. Gaps are not deduplicated: Rust can
+/// report multiple offending arena entries. Go's referenced-type set has no promised iteration
+/// order, so callers should not rely on gap ordering as a stable presentation contract.
+///
+/// # Panics
+/// Panics if a type ID visited by the selected policy is out of bounds in `types`.
 #[must_use]
 pub fn classify_hir_coverage(
     target: HirCoverageTarget,
@@ -135,13 +139,10 @@ pub fn classify_hir_coverage(
 // Rust classifier
 // ---------------------------------------------------------------------------
 
-/// Rust target rejects a small, well-known set of `HIR` type surfaces that
-/// have no Rust representation yet.
+/// Report every half-precision float or atomic entry in the supplied type arena.
 ///
-/// These rejections live in `codegen::reject_rust_unsupported_types` at
-/// emission time; this classifier reproduces the same check at the
-/// pre-emission boundary so the matrix can count them without running
-/// codegen.
+/// This policy intentionally ignores HIR reachability: even unused interned entries contribute
+/// gaps. It is a local coverage rule, not a proof that all other Rust emission checks will pass.
 fn classify_rust(_hir: &HirModule, types: &TypeTable) -> Lowerability {
     let mut gaps = Vec::new();
     for index in 0..types.type_count() {
@@ -183,15 +184,11 @@ fn classify_rust(_hir: &HirModule, types: &TypeTable) -> Lowerability {
 // Go classifier
 // ---------------------------------------------------------------------------
 
-/// Go target rejects `ad` expression usage and a handful of `HIR` surfaces
-/// that have no Go mapping.
+/// Combine Go's arena-wide modular-word rule with expression and referenced-type rules.
 ///
-/// The Go backend rejects `ad` expressions at codegen time
-/// (`HirExpressionKind::Ad` → `CodegenError { message: "cannot emit Go for
-/// ad expression; Rust-only feature" }`). It also rejects matrix and vector
-/// types that have no Go representation (`types::type_to_go` returns
-/// `unsupported` for both). Tensor and sparsa are representable in Go
-/// (`rt.TensorTensor[...]` / `rt.SparsaSparsa[...]`) and are not rejected here.
+/// Emits at most one modular-word gap and one aggregate `ad` gap, followed by one gap per
+/// referenced matrix/vector type ID. Tensor and sparse types have no direct rejection here;
+/// their element types are still followed by the referenced-type closure.
 fn classify_go(hir: &HirModule, types: &TypeTable) -> Lowerability {
     let mut gaps = Vec::new();
 
@@ -202,9 +199,8 @@ fn classify_go(hir: &HirModule, types: &TypeTable) -> Lowerability {
         });
     }
 
-    // WHY: Go target rejects `ad` expressions — the same surfaces that
-    // `codegen/go/expr/mod.rs` rejects at emission time. We scan HIR
-    // expressions so the matrix catches these without running Go codegen.
+    // Aggregate expression occurrences into a single named gap so a coverage row can distinguish
+    // this structural policy from a type-family refusal without invoking the emitter.
     let ad_count = count_ad_expressions(hir);
     if ad_count > 0 {
         gaps.push(CapabilityGap::TargetPolicyRejection {
@@ -244,19 +240,16 @@ fn classify_go(hir: &HirModule, types: &TypeTable) -> Lowerability {
     }
 }
 
-/// Collect every `TypeId` the program actually references, closed over the
-/// interned type graph.
+/// Close the explicitly collected HIR type roots over child IDs in the interned type graph.
 ///
-/// Roots are the types named by HIR declarations and expressions (function
-/// signatures, struct/enum fields, locals, constants, alias targets, and
-/// every expression `ty`). The reachability closure then follows type
-/// children, so a program that uses `lista<vector<f32,size 3>>` references both
-/// the `lista` id and the nested `vector` id.
+/// Roots include function/method signatures and bodies, declaration field and column types,
+/// aliases, constants, and the entry block. Body walks collect expression and local types when
+/// present. This is not a whole-module visitor: field initializers and parameter defaults are
+/// not independently walked. Nominal members enter as declaration roots, not type-graph edges.
 ///
-/// WHY: the per-unit `TypeTable` also interns compiler-owned types the
-/// program never names (GPU builtins' register-class `vector<f32,size N>` types).
-/// Target classifiers that reject a family must reject programs that use it,
-/// not every unit whose table happens to contain it.
+/// The queue's visited set both deduplicates roots and terminates on repeated type edges. Following
+/// children catches a vector nested inside a collection without rejecting unused builtin vector
+/// entries that merely happen to be interned in the same arena.
 fn collect_referenced_types(hir: &HirModule, types: &TypeTable) -> FxHashSet<TypeId> {
     let mut roots = FxHashSet::default();
 
@@ -324,7 +317,9 @@ fn collect_referenced_types(hir: &HirModule, types: &TypeTable) -> FxHashSet<Typ
     seen
 }
 
-/// Collect the type ids named by one function signature and body.
+/// Add explicit parameter/CLI argument/return/error types and walk a function's body if present.
+///
+/// Missing optional types add no roots. Parameter default expressions are not walked here.
 fn collect_function_types(func: &HirFunction, roots: &mut FxHashSet<TypeId>) {
     for param in &func.params {
         roots.insert(param.ty);
@@ -366,12 +361,11 @@ impl HirVisitor for TypeRefCollector<'_> {
     }
 }
 
-/// Direct child `TypeId`s of one interned type.
+/// Enumerate immediate semantic type edges, excluding size/index arguments and nominal members.
 ///
-/// Mirrors the child structure in `Type`'s `Hash` impl so the reachability
-/// closure stays in lock-step with type identity. Struct/enum/interface
-/// members are resolved through HIR declarations (collected as roots), not
-/// through the type graph.
+/// Aliases retain their inner type, applied types retain base and type arguments, and functions
+/// retain parameter, return, and error types. Struct/enum/interface fields come from HIR roots
+/// instead. New type forms must be reviewed here to keep nested unsupported families visible.
 fn type_children(ty: &Type) -> Vec<TypeId> {
     match ty {
         Type::Primitive(_)
@@ -449,17 +443,14 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
 // TypeScript classifier
 // ---------------------------------------------------------------------------
 
-/// TypeScript target rejects a small set of `HIR` surfaces that have no
-/// TypeScript representation.
+/// Leave TypeScript rows capable without inspecting HIR or types.
 ///
-/// TS is the broadest `HIR` backend in terms of accepted types; its rejections
-/// are primarily structural rather than type-surface based. `modulus<W>`
-/// words are fully supported since TS4-1 (per-width wrapping emission), so
-/// they are not rejected here.
+/// No TypeScript rejection policy is implemented here; actual emitter acceptance is separate.
 fn classify_typescript(_hir: &HirModule, _types: &TypeTable) -> Lowerability {
     Lowerability::Capable
 }
 
+/// Check all interned entries, including unused ones, for any modular-word type.
 fn has_modular_word(types: &TypeTable) -> bool {
     #[expect(
         clippy::cast_possible_truncation,
@@ -473,12 +464,9 @@ fn has_modular_word(types: &TypeTable) -> bool {
 // Faber classifier
 // ---------------------------------------------------------------------------
 
-/// Faber round-trip accepts all typed `HIR`.
+/// Leave Faber rows capable without checking recovery nodes or presentation facts.
 ///
-/// Canonical re-emission has no target-specific rejections; the only
-/// rejection path is `reject_hir_errors` which runs before this classifier
-/// is reached (the matrix only classifies exemplum rows that passed
-/// frontend analysis).
+/// Callers must establish semantic success; round-trip fidelity requires a separate emission proof.
 fn classify_faber(_hir: &HirModule, _types: &TypeTable) -> Lowerability {
     Lowerability::Capable
 }
@@ -487,12 +475,11 @@ fn classify_faber(_hir: &HirModule, _types: &TypeTable) -> Lowerability {
 // Expression counting helpers
 // ---------------------------------------------------------------------------
 
-/// Count occurrences of `HirExpressionKind::Ad` in the program.
+/// Count `Ad` nodes reachable through top-level function bodies, constants, and the entry block.
 ///
-/// Walks every function body, constants, and the entry block through the
-/// standard block walker, so every expression position is covered: statement
-/// exprs, local initializers, `redde` payloads, `custodi` clause guards and
-/// bodies, `incdec` targets, and block tail expressions.
+/// Standard expression/block walkers include nested expressions in those roots, including local
+/// initializers and block tails. Struct methods, field initializers, and signature defaults are
+/// not roots of this scan, so zero is not proof that the whole module contains no `Ad` node.
 fn count_ad_expressions(hir: &HirModule) -> usize {
     let mut counter = AdCounter { count: 0 };
     if let Some(entry) = &hir.entry {
@@ -514,6 +501,7 @@ fn count_ad_expressions(hir: &HirModule) -> usize {
     counter.count
 }
 
+/// Occurrence counter that keeps descending through an `Ad` node's children.
 struct AdCounter {
     count: usize,
 }

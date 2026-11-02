@@ -1,7 +1,7 @@
 //! File-scope behavior: storage of uncalled functions, the header a signature
 //! needs, and module constants that are built at run time.
 
-use crate::test_support::{emitted, rejected_construct};
+use crate::test_support::{emitted, rejected, rejected_construct};
 
 #[test]
 fn failable_function_carries_the_channel() {
@@ -158,6 +158,17 @@ fn access_control_annotations_are_ignored() {
     );
     assert!(code.contains("struct g_Counter"), "{code}");
     assert!(code.contains("m_total"), "{code}");
+}
+
+#[test]
+fn export_annotations_refuse_outside_package_emission() {
+    // `@ public` / `@ publica` mark the export surface an importer may name.
+    // A standalone unit has no importer, so the marker keeps its named
+    // refusal here; package emission (whose assembly resolves the surface
+    // into export facts) ignores it.
+    let construct =
+        rejected("@ public\nfn top() → int {\n    return 1\n}\nmain {\n    print top()\n}");
+    assert_eq!(construct, "annotation");
 }
 
 #[test]

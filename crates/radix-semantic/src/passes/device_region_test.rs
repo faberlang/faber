@@ -55,6 +55,12 @@ fn analyze(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, en_config())
 }
 
+fn analyze_for_target(source: &str, target: Target) -> AnalyzedFixture {
+    let mut config = en_config();
+    config.target = target;
+    analyze_source_with_config(source, config)
+}
+
 fn issues(unit: &AnalyzedFixture) -> Vec<&str> {
     unit.diagnostics
         .iter()
@@ -187,11 +193,108 @@ fn a_condition_on_a_device_read_is_refused() {
 }
 
 #[test]
-fn a_data_dependent_while_on_device_data_is_refused_by_name() {
-    assert_region_rejects(
-        "    do device {\n        while t[[0]] ≺ 1.0 {\n            bump(z, mut t, 1)\n        }\n    }",
-        "nucleum_region_device_read_not_built",
+fn a_data_dependent_while_is_target_specific() {
+    let source = region_program(
+        "    do device {\n        bump(z, mut t, 1)\n        while t[[0]] ≺ 1.0 {\n            bump(z, mut t, 1)\n        }\n    }",
     );
+    let cpu = analyze_for_target(&source, Target::MirStepper);
+    assert!(cpu.is_ok(), "CPU-device diagnostics: {:?}", cpu.diagnostics);
+
+    let gpu = analyze_for_target(&source, Target::MirWgsl);
+    assert!(
+        issues(&gpu).contains(&"nucleum_loop_control_not_built"),
+        "expected target-specific loop-control refusal, got: {:?}",
+        gpu.diagnostics
+    );
+    assert!(
+        !issues(&gpu).contains(&"nucleum_region_device_read_not_built"),
+        "loop control must not use the generic device-read refusal: {:?}",
+        gpu.diagnostics
+    );
+}
+
+#[test]
+fn other_device_reads_remain_refused_by_name_on_cpu() {
+    let preamble = r#"
+@ kernel
+@ public
+fn write_scalar(mut int value) → void {
+    value ← 1
+}
+"#;
+    let cases = [
+        (
+            "condition",
+            "write_scalar(mut state)\n        if state ≺ 2 then state ← 2",
+        ),
+        (
+            "bound",
+            "write_scalar(mut state)\n        for range 0‥state let i { }",
+        ),
+        (
+            "scalar_store",
+            "write_scalar(mut state)\n        state ← state",
+        ),
+        (
+            "kernel_argument",
+            "write_scalar(mut state)\n        write_scalar(mut state)",
+        ),
+    ];
+
+    for (construct, body) in cases {
+        let source = format!(
+            "{preamble}\nmain {{\n    mut int state ← 0\n    do device {{\n        {body}\n    }}\n}}\n"
+        );
+        let unit = analyze_for_target(&source, Target::MirStepper);
+        let diagnostic = unit.diagnostics.iter().find(|err| {
+            err.issue() == Some("nucleum_region_device_read_not_built")
+                && arg(err, "construct") == Some(construct)
+        });
+        assert!(
+            diagnostic.is_some(),
+            "CPU target should retain the {construct} refusal: {:?}",
+            unit.diagnostics
+        );
+    }
+}
+
+#[test]
+fn a_while_condition_tainted_through_loop_carried_stores_is_refused() {
+    let unit = analyze(
+        r#"
+@ kernel
+@ public
+fn write_scalar(mut int value) → void {
+    value ← 1
+}
+main {
+    mut int state ← 0
+    mut int middle ← 0
+    mut int latest ← 0
+    do device {
+        while state ≺ 1 {
+            state ← middle
+            middle ← latest
+            write_scalar(mut latest)
+        }
+    }
+}
+"#,
+    );
+    let err = unit
+        .diagnostics
+        .iter()
+        .find(|err| {
+            err.issue() == Some("nucleum_loop_control_not_built")
+                && arg(err, "construct") == Some("condition")
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "missing target-specific device-dependent while condition in {:?}",
+                unit.diagnostics
+            )
+        });
+    assert_eq!(arg(err, "construct"), Some("condition"));
 }
 
 #[test]
@@ -267,6 +370,7 @@ fn callable(device: Option<InterfaceDeviceContract>) -> InterfaceCallable {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device,
     }
 }

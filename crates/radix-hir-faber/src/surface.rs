@@ -1,18 +1,38 @@
-//! Keyword and type surface spelling for HIR→Faber emission.
+//! Output-locale spelling interface used by the Faber source re-emitter.
 //!
-//! Package `radix` implements [`KeywordSurface`] for its reader-locale pack view.
-//! The leaf does not depend on the full reader-pack machinery.
+//! `radix-module::codegen::faber::LocaleKeywordBridge` adapts the reader-locale view to
+//! `KeywordSurface`. This module owns the interface, not locale loading, keyword acceptance,
+//! or semantic identities; type identities are re-exported from `radix-semantic::locale`.
+//! Implementations must supply spellings coherent with the intended output reader. There
+//! is no validation or error channel here: rendering consumes strings and policy values,
+//! while the driver owns locale selection, diagnostics, and output I/O.
 
 use radix_lexer::TokenKind;
 
+/// Locale-neutral frame and type identities owned by `radix_semantic::locale`.
+///
+/// `FrameFamily` is the re-exported name of `FrameTypeKind`; these identities select surface
+/// spellings, not new semantic types or a locale pack to load.
 pub use radix_semantic::locale::{FrameTypeKind as FrameFamily, TypeBindingKind};
 
-/// Borrowed keyword/type surface for canonical Faber emission.
+/// Borrowed spelling and sugar policy for one output reader locale.
+///
+/// The emitter queries this interface without changing HIR or performing name resolution.
+/// Implementations must return valid, mutually consistent spellings for the identities the
+/// emitter requests. Missing-row fallback belongs to the implementation; only the provided
+/// contextual-keyword and intrinsic defaults implement identity fallback here. No method
+/// reports a diagnostic or a structured lookup failure.
 pub trait KeywordSurface {
-    /// Localized (or Latin-fallback) spelling for a keyword token kind.
+    /// Return a borrowed spelling for a keyword token identity.
+    ///
+    /// Callers supply keyword kinds, not literal or punctuation tokens. The implementation
+    /// owns fallback for missing locale rows; the trait does not check or repair the result.
     fn keyword(&self, kind: TokenKind) -> &str;
 
-    /// Localized (or Latin-fallback) spelling for a contextual keyword identity.
+    /// Return the spelling of a canonical Latin contextual-keyword key.
+    ///
+    /// Keys identify tokenless words used by emission. The default returns `latin_key`
+    /// unchanged; a localized implementation must override this where its reader requires it.
     fn contextual_keyword(&self, latin_key: &'static str) -> &str {
         latin_key
     }
@@ -20,7 +40,8 @@ pub trait KeywordSurface {
     /// Whether template application (`"template"(args)`) is emitted as the
     /// postfix sugar rather than the expanded named `scriptum("template", …)`
     /// call. Canonical emission expands (default); reader-locale emission
-    /// preserves the glyph shape while localizing surrounding keywords.
+    /// preserves the glyph shape while localizing surrounding keywords. This flag is
+    /// output policy, not evidence that an arbitrary HIR call had template syntax.
     fn preserve_template_application_sugar(&self) -> bool {
         false
     }
@@ -38,6 +59,10 @@ pub trait KeywordSurface {
         None
     }
 
-    /// Localized (or Latin-fallback) spelling for a type identity.
+    /// Return a borrowed type-head spelling for the locale-neutral binding identity.
+    ///
+    /// The type writer supplies arguments and punctuation separately. Implementations own
+    /// fallback and must cover the identities they will be asked to print; returning an empty
+    /// or placeholder string is not treated as an error by this interface.
     fn type_surface(&self, kind: TypeBindingKind) -> &str;
 }

@@ -167,7 +167,7 @@ fn decimal_conversio_matrix_rounds() {
         run_conversion(
             Type::Primitive(Primitive::Textus),
             d64.clone(),
-            Value::Str("2.000000005".to_owned()),
+            Value::Str("2.000000005".into()),
         )
         .expect("textus to d64 midpoint"),
         Value::Int(200_000_000),
@@ -176,7 +176,7 @@ fn decimal_conversio_matrix_rounds() {
         run_conversion(
             Type::Primitive(Primitive::Textus),
             d64.clone(),
-            Value::Str("2.000000015".to_owned()),
+            Value::Str("2.000000015".into()),
         )
         .expect("textus to d64 odd midpoint"),
         Value::Int(200_000_002),
@@ -211,7 +211,7 @@ fn decimal_conversio_matrix_rounds() {
             Value::Int(420_000_000),
         )
         .expect("d64 to textus display"),
-        Value::Str("4.2".to_owned()),
+        Value::Str("4.2".into()),
     );
 }
 

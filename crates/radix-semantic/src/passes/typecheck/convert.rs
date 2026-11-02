@@ -1,30 +1,49 @@
-//! Conversion, cast, and reference-shape checks.
+//! Type checking for the conversion, cast, and dereference expression forms.
 //!
-//! This file owns expression forms that intentionally change the apparent type
-//! of a value: dereference, runtime conversion (`↦` / `conversio`), and typed
-//! conversion/constructor syntax (`∷` / `verte`). The pass validates only the
-//! semantic contracts it can prove from HIR and the `TypeTable`; representation
-//! details, fallback coercions, and target-specific conversion code remain
-//! backend work.
+//! This file owns the expression forms that deliberately change the apparent
+//! type of a value: the runtime conversion (`↦` / `conversio`), the typed
+//! conversion and constructor syntax (`∷` / `verte`), and dereferencing a
+//! reference. It is one leaf of the typecheck pass: the expression walker in
+//! `expr.rs` calls the `check_*` entry points here, and the specialized
+//! conversion families with a law of their own live in sibling modules that
+//! `check_conversio` dispatches to — bit-word and bit-text rows (`bits.rs`),
+//! `littera` (`littera_conversio.rs`), built-in `ordo` units
+//! (`ordo_conversio.rs`), `sermo` materialization (`sermo_route.rs`), and
+//! constant integer operands (`integer_range.rs`) — plus the crate-root
+//! `lista_tensor_conversio` module shared with the MIR lowerer.
 //!
-//! ## `↦` (conversio)
+//! ## Boundary
 //!
-//! Operand checking is intentionally light: backends own parse/truthiness/narrowing
-//! lowering. Regex targets are the exception — no literal form, so `⊥` default
-//! is rejected here.
+//! Inputs are the HIR expression under the cursor and the checker's own state:
+//! the shared `TypeTable` (types and index expressions), the resolver
+//! (registered `@ conversio` rows), the interner (to read `via` hint names),
+//! and the active alternate-exit sink. Outputs are a `TypeId` for the
+//! expression, diagnostics on `self.errors`, and three side effects that
+//! lowerers read back: `route` (the built-in `ordo` row or registered function
+//! that serves a `↦` site), `pending_conversion` (a registered function that
+//! adapts a `sermo` failure payload to the use-site channel), and
+//! index-unification constraints that solve holes in bounded targets. Nothing
+//! here reads files, runs tools, or mutates state outside the checker.
 //!
-//! ## `∷` (verte)
+//! ## Invariants and failure policy
 //!
-//! Target shape drives validation. `valor ∷ T` is rejected for every `T` —
-//! dynamic JSON shape is not assertable at compile time; use `↦ T` (with `⊥`
-//! for recovery) instead.
+//! On success `check_conversio` returns the declared target type — never a
+//! fresh join of source and recovery — and an inline `⊥` default is checked
+//! as a value of that target. The source expression is always visited, even
+//! when its type is then refused. Refusals fail closed: the arm reports a
+//! structured diagnostic whose `issue` argument names the refusal (one of the
+//! `ISSUE_*` constants below) and returns the error type, or keeps the
+//! declared target where that prevents cascading mismatches. Checking then
+//! continues; this pass accumulates diagnostics instead of aborting. Explicit
+//! escapes (`ignotum`, broad unions) are respected where the source chose
+//! them deliberately.
 //!
-//! ERROR AND ESCAPE POLICY
-//! =======================
-//! Invalid operands emit diagnostics and return the shared error type where the
-//! expression cannot be trusted. Explicit targets are otherwise respected,
-//! including `ignotum` and union-like map values when the surrounding code has
-//! intentionally chosen an escape or broad shape.
+//! Only contracts provable from HIR and the type table are judged here:
+//! representation, fallback coercions, and target-specific conversion code are
+//! backend work. A regex target is the one case that cannot be deferred — a
+//! regex has no literal form, so a `⊥` default for `↦ regex` is refused here.
+//! `valor ∷ T` is refused for every `T`: dynamic JSON shape is not assertable
+//! at compile time, and the sanctioned path is `↦ T` with `⊥` for recovery.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -38,6 +57,9 @@ use crate::lista_tensor_conversio::{
     resolve_bounded_lista_padded_shape, validate_lista_to_tensor_source,
 };
 
+// Named refusals of this pass. Every diagnostic below reports a structured
+// error whose `issue` argument is one of these strings; the locale pack
+// renders the prose and tests assert the issue identity, not message text.
 const ISSUE_INTERVALLUM_CLAMP_RECOVERY: &str = "intervallum_clamp_recovery_unsupported";
 const ISSUE_INTERVALLUM_TARGET_NOT_RANGE: &str = "intervallum_target_not_range";
 const ISSUE_INTERVALLUM_CLAMP_BOUND_MISMATCH: &str = "intervallum_clamp_bound_mismatch";
@@ -70,14 +92,13 @@ const ISSUE_OCTETI_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b8_to_tensor_length_m
 const ISSUE_OCTETI_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
 const ISSUE_TENSOR_TO_OCTETI_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const ISSUE_TENSOR_TO_OCTETI_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
-// decimal-widths D2 (wildcard audit): the conversio `via` hints are
-// integer-family machinery. Radix text parse (Hex/Bin/Oct), endian unpack
-// (Be/Le) all reject decimal targets/sources with named teaching issues
-// instead of a generic mismatch.
+// The conversio `via` hints are integer-family machinery: radix text parse
+// (Hex/Bin/Oct) and endian unpack (Be/Le) reject decimal targets and sources
+// with these named teaching issues instead of a generic mismatch.
 const ISSUE_DECIMAL_RADIX_HINT_REJECTED: &str = "decimal_radix_hint_rejected";
 const ISSUE_DECIMAL_ENDIAN_HINT_REJECTED: &str = "decimal_endianness_hint_rejected";
-// Need: a float or decimal does not become an integer bare; the
-// rounding is named (`via Floor|Ceil|HalfEven|Trunc`).
+// A float or decimal does not become an integer bare; the rounding mode is
+// named (`via Floor|Ceil|HalfEven|Trunc`).
 const ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING: &str = "float_to_integer_requires_rounding";
 const ISSUE_CONVERSIO_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
 const ISSUE_OCTETI_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
@@ -114,12 +135,20 @@ const ISSUE_RATIO_FIELD_MISSING: &str = "ratio_field_missing";
 const ISSUE_UNKNOWN_RECORD_FIELD: &str = "unknown_record_field";
 const ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH: &str = "field_initializer_type_mismatch";
 const ISSUE_VALOR_VERTE_UNSUPPORTED: &str = "valor_verte_unsupported";
+/// An inferred constructor (`_ …`) has no expected type to name its target,
+/// or one of its values stayed untyped for the same reason.
 pub(super) const ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE: &str =
     "inferred_constructor_no_expected_type";
+/// A brace-entry constructor form sits at a slot that is neither a map nor
+/// `json` data, so the entries have nothing to construct.
 pub(super) const ISSUE_INFERRED_CONSTRUCTOR_ENTRIES_NEED_MAP: &str =
     "inferred_constructor_entries_need_map";
+/// A field-list constructor form sits at a map slot: fields construct genera
+/// and records, never maps.
 pub(super) const ISSUE_INFERRED_CONSTRUCTOR_FIELDS_FOR_MAP: &str =
     "inferred_constructor_fields_for_map";
+/// A constructor slot narrowed to a union still holds several non-`nihil`
+/// members, so the constructor cannot pick one.
 pub(super) const ISSUE_INFERRED_CONSTRUCTOR_AMBIGUOUS_UNION: &str =
     "inferred_constructor_ambiguous_union";
 const ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION: &str = "numeric_ascription_requires_conversion";
@@ -166,6 +195,11 @@ const ISSUE_JSON_GENUS_CONVERSION_REQUIRES_JSON: &str =
 const ISSUE_CONVERSION_REGISTRY_DUPLICATE_PAIR: &str = "conversio_registry_duplicate_pair";
 const ISSUE_CONVERSION_REGISTRY_BUILTIN_SHADOW: &str = "conversio_registry_builtin_shadow";
 
+/// The scalar family a type belongs to, used by the byte-oriented refusing
+/// rows and the failure-channel predicates. The octeti family covers every
+/// byte-string spelling (`octeti`, `octeti<N>`, `lista<b8>`); a cross-family
+/// scalar pair is not refused by family alone — it falls through to the
+/// backend-defined fallback rules.
 enum PrimitiveConversioFamily {
     Numerus,
     Fractus,
@@ -174,9 +208,13 @@ enum PrimitiveConversioFamily {
     Ascii,
     Octeti,
     Regex,
+    /// No scalar family: collections, nominals, parameters — the byte rows
+    /// do not judge it.
     Other,
 }
 
+/// The collection family a type belongs to for the cross-collection rows;
+/// `name` gives the diagnostic spelling (the Latin keyword).
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum CollectionConversioFamily {
     Array,
@@ -188,6 +226,8 @@ enum CollectionConversioFamily {
 }
 
 impl CollectionConversioFamily {
+    /// The diagnostic argument spelling of this family (the source keyword,
+    /// not the internal name).
     fn name(self) -> &'static str {
         match self {
             Self::Array => "lista",
@@ -200,6 +240,9 @@ impl CollectionConversioFamily {
     }
 }
 
+/// The issue name for a flat `lista ↦ tensor` refusal, or `None` when the
+/// error is not this pass's to report (`NonListaSource` means the pair never
+/// entered the row and checking continues elsewhere).
 fn lista_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
     match error {
         ListaToTensorError::NonListaSource => None,
@@ -210,6 +253,10 @@ fn lista_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
     }
 }
 
+/// Byte width an endian `via Be|Le` row reads or writes for one scalar of
+/// this type: the 2/4/8-byte integer and float widths, and nothing else (an
+/// 8-bit value has no byte order; `f16`/`bf16` and unsized numerus have no
+/// exact row).
 fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16 | NumericWidth::U16) => Some(2),
@@ -230,6 +277,20 @@ fn octeti_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
     }
 }
 
+/// Byte width of one numeric list element in the direct octeti bridge. Unlike
+/// scalar endian conversions, the one-byte integer types are included: their
+/// representation has no byte-order choice.
+fn octeti_lista_element_width_bytes(ty: &Type) -> Option<usize> {
+    match ty {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => Some(1),
+        other => octeti_tensor_element_width_bytes(other),
+    }
+}
+
+/// The value of a syntactic integer literal, folded through a leading minus,
+/// or `None` for any other expression shape. Used only to prove a constant
+/// fits (or cannot fit) a target at typecheck; it is not general constant
+/// folding.
 fn static_integer_magnitude(source: &HirExpression) -> Option<i128> {
     match &source.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(i128::from(*value)),
@@ -241,6 +302,9 @@ fn static_integer_magnitude(source: &HirExpression) -> Option<i128> {
     }
 }
 
+/// The value of a syntactic float literal (decimal or text form), folded
+/// through a leading minus, or `None` for any other expression shape.
+/// Infinite and NaN literals reach the caller as values, not `None`.
 fn static_float_magnitude(source: &HirExpression) -> Option<f64> {
     match &source.kind {
         HirExpressionKind::Literal(
@@ -256,7 +320,7 @@ fn static_float_magnitude(source: &HirExpression) -> Option<f64> {
     }
 }
 
-/// One arithmetic widening family for F3 `∷` facts (DECISIONS D1.11).
+/// One arithmetic widening family for scalar `∷` ascription facts.
 ///
 /// Ranks order lossless widening inside a family; distinct variants are
 /// distinct families, and mixing them is a `↦` conversion. `BF16` stays
@@ -281,12 +345,15 @@ enum NumericFactFamily {
     SaturatingUnsigned {
         rank: u8,
     },
+    /// Floating point; `rank` is `None` for `bf16`, which carries no
+    /// exactness proof here.
     Float {
         rank: Option<u8>,
     },
+    /// Scaled decimal (`d64`): exact digits, its own family.
     Decimal,
-    /// The unbounded `inf` (ruling 40): no rank, no range. Every bounded
-    /// trapping width flows into it; it flows into nothing bounded.
+    /// The unbounded `inf` integer: no rank, no range. Every bounded trapping
+    /// width flows into it; it flows into nothing bounded.
     Unbounded,
 }
 
@@ -294,8 +361,8 @@ impl NumericFactFamily {
     /// Whether every value of the integer-like family `self` converts into
     /// the trapping integer family `other` without a range check failing.
     fn integer_flows_into(self, other: Self) -> bool {
-        // Ruling 40: every integer family, words included, converts into `inf`
-        // exactly; `inf` converts into `inf` unchanged.
+        // Every integer family, words included, converts into `inf` exactly;
+        // `inf` converts into `inf` unchanged.
         if other == Self::Unbounded {
             return !matches!(self, Self::Float { .. } | Self::Decimal);
         }
@@ -333,8 +400,7 @@ impl NumericFactFamily {
                 a <= b
             }
             (Self::Decimal, Self::Decimal) | (Self::Unbounded, Self::Unbounded) => true,
-            // The lattice edge of ruling 35: every bounded trapping width
-            // (`u64` included) widens into `inf`.
+            // Every bounded trapping width (`u64` included) widens into `inf`.
             (Self::SignedInt { .. } | Self::UnsignedInt { .. }, Self::Unbounded) => true,
             (Self::Float { rank: a }, Self::Float { rank: b }) => {
                 matches!((a, b), (Some(x), Some(y)) if x <= y)
@@ -344,6 +410,8 @@ impl NumericFactFamily {
     }
 }
 
+/// Lossless-widening rank of a signed integer width (`i8 < i16 < i32 < i64`);
+/// `None` for every other width.
 fn signed_width_rank(width: NumericWidth) -> Option<u8> {
     match width {
         NumericWidth::I8 => Some(0),
@@ -354,6 +422,8 @@ fn signed_width_rank(width: NumericWidth) -> Option<u8> {
     }
 }
 
+/// Lossless-widening rank of an unsigned integer width (`u8 < u16 < u32 <
+/// u64`); `None` for every other width.
 fn unsigned_width_rank(width: NumericWidth) -> Option<u8> {
     match width {
         NumericWidth::U8 => Some(0),
@@ -364,6 +434,8 @@ fn unsigned_width_rank(width: NumericWidth) -> Option<u8> {
     }
 }
 
+/// Lossless-widening rank of a float width (`f16 < f32 < f64`); `None` for
+/// `bf16`, which has no exactness proof here, and every other width.
 fn float_width_rank(width: NumericWidth) -> Option<u8> {
     match width {
         NumericWidth::F16 => Some(0),
@@ -373,13 +445,17 @@ fn float_width_rank(width: NumericWidth) -> Option<u8> {
     }
 }
 
-/// A scalar numeric type as F3 sees it: widening family plus the carrier
-/// width for the literal-holds clause.
+/// A scalar numeric type as the `∷` proof law sees it: widening family plus
+/// the carrier width for the literal-holds clause.
 struct NumericFact {
     family: NumericFactFamily,
     width: Option<NumericWidth>,
 }
 
+/// Classify a scalar numeric type into its widening family, or `None` for a
+/// non-numeric type. A policy word keeps its policy's family; a ranged cell
+/// is its width's family (the range itself is judged where a value is stored
+/// into it).
 fn numeric_fact(ty: &Type) -> Option<NumericFact> {
     let fact = |family| NumericFact {
         family,
@@ -471,8 +547,8 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
                 width: Some(*width),
             })
         }
-        // N7e D3: a conversion into or out of a float cell is the conversion
-        // of the bare float of its width, so the cell is that float here.
+        // A conversion into or out of a float cell is the conversion of the
+        // bare float of its width, so the cell is that float here.
         Type::PolicyFloat(_, width) => Some(NumericFact {
             family: NumericFactFamily::Float {
                 rank: float_width_rank(*width),
@@ -500,12 +576,11 @@ fn integer_width_range(width: NumericWidth) -> Option<(i128, i128)> {
 }
 
 /// Whether a float rounded by the `via` mode lies in `lo..=hi`, decided in
-/// the exact `i128` domain: `hi as f64` rounds up for the 64-bit widths (2^63,
-/// 2^64), so comparing in float space would accept the first float past them.
-/// NaN and infinities never fit. `f64 -> i128` saturates beyond 2^127, far
-/// outside every integer width, so a huge magnitude still compares correctly.
-/// `mode` is the named rounding (`Floor`, `Ceil`, `HalfEven`, `Trunc`); no
-/// hint rounds toward zero, as the runner does.
+/// the exact `i128` domain: converting the bounds to `f64` rounds up for the
+/// 64-bit widths (2^63, 2^64), so compare the rounded value after checked
+/// integer conversion instead. NaN and infinities never fit. `mode` is the
+/// named rounding (`Floor`, `Ceil`, `HalfEven`, `Trunc`); no hint rounds toward
+/// zero, as the runner does.
 fn float_rounding_fits(value: f64, mode: Option<&str>, (lo, hi): (i128, i128)) -> bool {
     let rounded = match mode {
         Some("floor" | "Floor") => value.floor(),
@@ -513,7 +588,16 @@ fn float_rounding_fits(value: f64, mode: Option<&str>, (lo, hi): (i128, i128)) -
         Some("half_even" | "HalfEven") => value.round_ties_even(),
         _ => value.trunc(),
     };
-    rounded.is_finite() && (lo..=hi).contains(&(rounded as i128))
+    if !rounded.is_finite() {
+        return false;
+    }
+    let Some(integer) = radix_types::Magnus::from_f64(rounded)
+        .ok()
+        .and_then(|value| value.to_i128())
+    else {
+        return false;
+    };
+    (lo..=hi).contains(&integer)
 }
 
 /// Whether a float width can hold the value after rounding. `f16`/`bf16` have
@@ -521,11 +605,17 @@ fn float_rounding_fits(value: f64, mode: Option<&str>, (lo, hi): (i128, i128)) -
 fn float_width_holds(width: NumericWidth, value: f64) -> bool {
     match width {
         NumericWidth::F64 => true,
-        NumericWidth::F32 => (value as f32).is_finite(),
+        NumericWidth::F32 => {
+            // The exact overflow midpoint between the largest finite f32 and
+            // infinity; values below it round to a finite f32.
+            let overflow_midpoint = 2.0_f64.powi(128) - 2.0_f64.powi(103);
+            value.is_finite() && value.abs() < overflow_midpoint
+        }
         _ => false,
     }
 }
 
+/// Digits needed to write `value` in `radix` (zero takes one digit).
 fn ascii_pack_digit_count(value: u128, radix: u32) -> u64 {
     if value == 0 {
         return 1;
@@ -539,6 +629,9 @@ fn ascii_pack_digit_count(value: u128, radix: u32) -> u64 {
     digits
 }
 
+/// Element count of a literal-bounded range index (exclusive or inclusive),
+/// when both bounds are integer literals; `None` for any other shape, an
+/// overflowing inclusive end, or a negative start.
 fn static_exclusive_range_len(index: &HirExpression) -> Option<usize> {
     let HirExpressionKind::Intervallum {
         start, end, kind, ..
@@ -561,6 +654,10 @@ fn static_exclusive_range_len(index: &HirExpression) -> Option<usize> {
     end.checked_sub(start)
 }
 
+/// The issue name for one rectangular-literal refusal. Two errors of the
+/// shared analyzer (an absent leaf type, an element mismatch) share the
+/// element-mismatch issue: both mean the literal's elements are not the
+/// target element's.
 fn rectangular_lista_literal_issue(error: RectangularListaLiteralError) -> &'static str {
     match error {
         RectangularListaLiteralError::NonNestedLiteral => ISSUE_LISTA_TO_TENSOR_NESTED,
@@ -619,6 +716,12 @@ pub(crate) fn conversion_registry_conflict_error(
 }
 
 impl TypeChecker<'_> {
+    /// Checks a dereference and returns the referenced value's type.
+    ///
+    /// The operand is checked first so its own diagnostics are reported. A
+    /// resolved reference type yields its inner type; anything else is the
+    /// named `deref_requires_reference` refusal plus the error type, so an
+    /// ill-typed dereference does not poison the surrounding expression.
     pub fn check_deref(&mut self, expr: &mut HirExpression, span: radix_lexer::Span) -> TypeId {
         let expr_ty = self.check_expr(expr);
         if let Type::Ref(_, inner) = self.types.get(self.resolve_inferred_type(expr_ty)) {
@@ -646,8 +749,8 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> TypeId {
         *route = None;
-        // Ruling 34: an integer constant is untyped and exact, so a constant
-        // beyond every 64-bit type is the source of the conversion as an `inf`.
+        // An integer constant is untyped and exact, so a constant beyond every
+        // 64-bit type enters the conversion typed `inf`, not as an error.
         let source_ty =
             if !self.current_device_function && super::integer_range::is_const_int(source) {
                 self.check_const_operand(source)
@@ -665,28 +768,43 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         let target_resolved = self.resolve_inferred_type(*target);
-        // Ruling 20 for constants of any size: a constant beyond the float's
-        // finite range is a compile error, never infinity.
+        // A float constant beyond the target's finite range is a compile
+        // error, never a runtime infinity.
         if !self.check_float_conversion_constant(source, target_resolved, span) {
             return self.error_type;
         }
-        // Need: float/decimal into an integer family names its
-        // rounding; a rounding hint on any other pairing is an unknown hint.
+        // A float or decimal into an integer family names its rounding; a
+        // rounding hint on any other pairing is an unknown hint.
         let Ok(rounded) = self.check_rounding_conversio(source_ty, target_resolved, params, span)
         else {
             // The refusal is reported; the declared target keeps the
             // surrounding expression typed instead of cascading mismatches.
             return target_resolved;
         };
-        // decimal-widths D2 (wildcard audit): any conversio `via` hint aimed
-        // at a decimal numerus target rejects here — radix text parse, endian
-        // and unpack are integer-family only.
+        // Any conversio `via` hint aimed at a decimal numerus target rejects
+        // here — radix text parse, endian and unpack are integer-family only.
         if let Some(issue) = self.decimal_target_hint_issue(target_resolved, params) {
             self.invalid_conversion(issue, span);
             return self.error_type;
         }
-        // Need unit 1.4a: same-width `bN ↔ uN` rows and the named
-        // refusals for every other number pairing.
+        // Direct octeti/list numeric rows take precedence over raw-bits list
+        // width diagnostics: their missing endian hint has a row-specific
+        // refusal, while raw bits conversions retain their existing rules.
+        if let Some(result_ty) =
+            self.check_octeti_to_lista_conversio(source_ty, target_resolved, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+            }
+            return result_ty;
+        }
+        if let Some(result_ty) =
+            self.check_numeric_lista_to_octeti_conversio(source_ty, target_resolved, params, span)
+        {
+            return result_ty;
+        }
+        // Same-width `bN ↔ uN` rows, and the named refusals for every other
+        // number pairing.
         if let Some(result_ty) = self.check_bits_conversio(source_ty, target_resolved, params, span)
         {
             if !self.types.equals(result_ty, self.error_type)
@@ -696,8 +814,8 @@ impl TypeChecker<'_> {
             }
             return result_ty;
         }
-        // Need B4: `lista<bN> ↦ textus` decodes UTF-8/16/32 and
-        // `textus ↦ lista<bN>` encodes; `b64` has no text conversion.
+        // `lista<bN> ↦ textus` decodes UTF-8/16/32 and `textus ↦ lista<bN>`
+        // encodes; `b64` has no text conversion.
         if let Some(result_ty) = self.check_bits_text_conversio(
             source_ty,
             target_resolved,
@@ -707,7 +825,7 @@ impl TypeChecker<'_> {
         ) {
             return result_ty;
         }
-        // D10.6: `littera` text rows and the `Code` hint.
+        // `littera` text rows and the `Code` hint.
         if let Some(result_ty) = self.check_littera_conversio(
             source_ty,
             target_resolved,
@@ -717,8 +835,8 @@ impl TypeChecker<'_> {
         ) {
             return result_ty;
         }
-        // D9.4: built-in `ordo` rows. Pairs outside the three rows fall
-        // through to the ordinary rules (and their `unsupported_conversio`).
+        // Built-in `ordo` rows. Pairs outside the three rows fall through to
+        // the ordinary rules (and their `unsupported_conversio`).
         if let Some((result_ty, ordo_route)) =
             self.check_ordo_conversio(source_ty, target_resolved, recovery.as_deref_mut(), span)
         {
@@ -726,9 +844,9 @@ impl TypeChecker<'_> {
             return result_ty;
         }
 
-        // D11.6 ruling 24: `↦` into `wrapping<W>` / `saturating<W>` applies the
-        // target's policy (reduce mod 2^W / clamp) and cannot fail: no `⊥`
-        // recovery, no failure channel.
+        // `↦` into `wrapping<W>` / `saturating<W>` applies the target's policy
+        // (reduce mod 2^W / clamp) and cannot fail: no `⊥` recovery, no
+        // failure channel.
         if self.is_policy_word(target_resolved) {
             if !rounded && !self.is_policy_word_conversio_source(source_ty) {
                 self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
@@ -739,17 +857,17 @@ impl TypeChecker<'_> {
             } else if self.float_word_conversio_can_fail(source, source_ty)
                 && self.current_error.is_some()
             {
-                // A float into a word fails only at NaN and ±∞ (need
-                // e97acf45): an active channel carries the text payload like
-                // any other failable numeric `↦`, so a direct `fac`/`cape`
-                // infers `textus` instead of the `ignotum` escape.
+                // A float into a word fails only at NaN and ±∞: an active
+                // channel carries the text payload like any other failable
+                // numeric `↦`, so a direct `fac`/`cape` infers `textus`
+                // instead of the `ignotum` escape.
                 self.check_text_failure_channel(source_ty, target_resolved, span);
             }
             return target_resolved;
         }
 
-        // S0-G2: `↦` dispatch is value-transparent through applied aliases —
-        // the shape arms below (vector/matrix/tensor materialization) see the
+        // `↦` dispatch is value-transparent through applied aliases — the
+        // shape arms below (vector/matrix/tensor materialization) see the
         // substituted builtin carrier, while a successful conversion keeps
         // returning the written target identity.
         let target_carrier = self.value_carrier_type(target_resolved);
@@ -841,7 +959,7 @@ impl TypeChecker<'_> {
             return target_resolved;
         }
 
-        // Route C (AEU-5): numeric `lista<T, magnitudo N> ↦ tensor<T, [N]>` is a padded
+        // A numeric `lista<T, magnitudo N> ↦ tensor<T, [N]>` is a padded
         // snapshot. The inline `⊥` value names the dead-slot fill (element
         // type `T`), not a target-typed failure recovery — padding always
         // succeeds structurally, and the fill must be a real value, never a
@@ -899,7 +1017,7 @@ impl TypeChecker<'_> {
         }
 
         if let Some(result_ty) =
-            self.check_octeti_to_lista_conversio(source_ty, target_resolved, span)
+            self.check_octeti_to_lista_conversio(source_ty, target_resolved, params, span)
         {
             if !self.types.equals(result_ty, self.error_type) {
                 self.settle_conversio_result(recovery, source_ty, target_resolved, span);
@@ -946,11 +1064,11 @@ impl TypeChecker<'_> {
             return error_ty;
         }
 
-        // Ruling 16: `tensor ↔ vector` and `tensor ↔ matrix`
-        // are family crossings, so they always need the explicit `↦` — but the
-        // crossing itself is exact. This runs before the literal-shaped
-        // lista/vector/matrix arms, which would otherwise refuse a tensor
-        // source as `lista_to_vector_literal_required`.
+        // `tensor ↔ vector` and `tensor ↔ matrix` are family crossings, so
+        // they always need the explicit `↦` — but the crossing itself is
+        // exact. This runs before the literal-shaped lista/vector/matrix arms,
+        // which would otherwise refuse a tensor source as
+        // `lista_to_vector_literal_required`.
         if let Some(result_ty) = self.check_collection_family_bridge_conversio(
             source_ty,
             target_resolved,
@@ -1043,12 +1161,12 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
 
-        // CTR-02 / D9.3: a registered user row is the authority for its
-        // ordered pair (direct-only lookup — no transitive composition), and
-        // the explicit `↦` calls its function. A row whose conversion function
-        // declares `⇥ E` makes a bare `↦` failable with that declared channel:
-        // it needs a `⊥` default or an active channel that accepts `E`;
-        // inline recovery stays target-typed.
+        // A registered user row is the authority for its ordered pair
+        // (direct-only lookup — no transitive composition), and the explicit
+        // `↦` calls its function. A row whose conversion function declares
+        // `⇥ E` makes a bare `↦` failable with that declared channel: it needs
+        // a `⊥` default or an active channel that accepts `E`; inline recovery
+        // stays target-typed.
         if let Some(row) = self
             .resolver
             .conversion_row_for(self.resolve_inferred_type(source_ty), target_resolved)
@@ -1095,7 +1213,7 @@ impl TypeChecker<'_> {
         target_resolved
     }
 
-    /// Map a shape-arm success back to the written conversion target (S0-G2).
+    /// Map a shape-arm success back to the written conversion target.
     ///
     /// The `↦` shape arms dispatch on the value carrier — an applied alias
     /// target expands to its builtin carrier — so a success that returns the
@@ -1161,7 +1279,7 @@ impl TypeChecker<'_> {
         }
 
         // A value clamped into a stepped range would lose the stride: the
-        // result is a plain bound value. No ruling gives that a meaning, so
+        // result is a plain bound value. No rule gives that a meaning, so
         // refuse by name instead of dropping the step.
         if !self.intervallum_step_is_one(target_intervallum) {
             self.error_issue(
@@ -1215,10 +1333,15 @@ impl TypeChecker<'_> {
         Some(target_resolved)
     }
 
+    /// Whether the type is a `sermo` handle (any backend stream shape),
+    /// decided by the `sermo` module's shape table.
     fn is_sermo_type(&self, ty: TypeId) -> bool {
         self.sermo_shape(ty).is_some()
     }
 
+    /// Whether a `sermo ↦ T` materialization supports `T`: scalar primitives,
+    /// sized numerics and instants, lists (plain and bounded), and type
+    /// parameters. Nominal and shaped types are not materializable targets.
     fn is_sermo_materialize_target(&self, ty: TypeId) -> bool {
         let ty = self.resolve_inferred_type(ty);
         matches!(
@@ -1281,6 +1404,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Refuse an intervallum materialization whose bound is not a runtime
+    /// `numerus`: the element values are produced one per iteration, so only
+    /// the scalar the runner can count out is a legal element type.
     fn check_intervallum_materialize_runtime_bound(
         &mut self,
         bound: TypeId,
@@ -1347,6 +1473,9 @@ impl TypeChecker<'_> {
         None
     }
 
+    /// A `json`-annotated genus converts to and from the `json` primitive;
+    /// any other struct paired with `json` is refused by name. `None` when
+    /// the pair is not a struct/`json` pairing at all.
     fn check_json_genus_conversio(
         &mut self,
         source_ty: TypeId,
@@ -1371,6 +1500,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether a `valor ↦ T` extraction asks for a sized numeric this
+    /// conversion cannot produce. See
+    /// `valor_extraction_type_needs_missing_width_runtime` for what counts.
     fn valor_extraction_contains_unsupported_sized_numeric(&self, target: TypeId) -> bool {
         let mut seen = handroll::FxHashSet::default();
         self.valor_extraction_type_needs_missing_width_runtime(target, false, &mut seen)
@@ -1378,14 +1510,18 @@ impl TypeChecker<'_> {
 
     /// `valor ↦ tabula<K, V>` needs a textus key in both directions: a
     /// conversion never parses keys, so a non-text key anywhere inside the
-    /// value being extracted is the same error (need, G-01a). The
-    /// walk mirrors [`Self::valor_extraction_type_needs_missing_width_runtime`]
-    /// so nested `lista<tabula<numerus, V>>` shapes cannot slip through.
+    /// value being extracted is the same error. The walk mirrors
+    /// [`Self::valor_extraction_type_needs_missing_width_runtime`] so nested
+    /// `lista<tabula<numerus, V>>` shapes cannot slip through.
     fn valor_extraction_contains_non_textus_map_key(&self, ty: TypeId) -> bool {
         let mut seen = handroll::FxHashSet::default();
         self.valor_extraction_type_has_non_textus_map_key(ty, &mut seen)
     }
 
+    /// Recursive half of `valor_extraction_contains_non_textus_map_key`:
+    /// walk every type position (element, key, value, field, union member,
+    /// applied argument) and flag any map whose key is not `textus`. `seen`
+    /// guards recursive types.
     fn valor_extraction_type_has_non_textus_map_key(
         &self,
         ty: TypeId,
@@ -1436,6 +1572,13 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recursive half of `valor_extraction_contains_unsupported_sized_numeric`.
+    /// A sized float anywhere in the target is unsupported; a sized integer
+    /// is unsupported once the position sits inside a container whose
+    /// elements materialize at runtime (collections and map slots propagate
+    /// the flag, struct fields do not — not verified from this file why the
+    /// field position is exempt). `seen` guards recursive types; the flag is
+    /// part of the key because it changes the verdict.
     fn valor_extraction_type_needs_missing_width_runtime(
         &self,
         ty: TypeId,
@@ -1498,12 +1641,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `octeti ↦ lista<numerus<u8>>` is a representation change only.
-    /// Other lista element types fail closed — no silent widen, no pad.
+    /// `octeti ↦ lista<E>` decodes each element's bytes as one exact numeric
+    /// bit pattern. One-byte integers need no endian hint; wider values do.
     fn check_octeti_to_lista_conversio(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
+        params: &[Symbol],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         if !(matches!(
@@ -1516,23 +1660,115 @@ impl TypeChecker<'_> {
         let Type::Array(elem) = self.types.get(target_resolved).clone() else {
             return None;
         };
-        // Bits elements are the bits rows' business (`lista<b8>` identity,
-        // width changes with `via Le|Be`), decided before this row.
-        if self.is_numerus_u8(elem) || self.bits_width_of(elem).is_some() {
+        // Dynamic byte-list to numeric-list conversions belong to the ordinary
+        // list width checker, which owns `bits_via_clause_required`. Keep the
+        // octeti-specific unsupported refusal for nonnumeric list elements.
+        if self.is_bytes_list(source_ty)
+            && matches!(
+                self.primitive_conversio_family(elem),
+                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+            )
+        {
+            return None;
+        }
+        // The primitive `octeti` carrier retains its historical raw-bits
+        // bridge. A `lista<b8>` source delegates bit elements to the ordinary
+        // list width-change checker below.
+        if self.bits_width_of(elem).is_some() {
+            return matches!(
+                self.types.get(self.resolve_inferred_type(source_ty)),
+                Type::Primitive(Primitive::Octeti)
+            )
+            .then_some(target_resolved);
+        }
+        let Some(width) = octeti_lista_element_width_bytes(self.types.get(elem)) else {
+            if matches!(
+                self.primitive_conversio_family(elem),
+                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+            ) {
+                return None;
+            }
+            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+            return Some(self.error_type);
+        };
+        // Preserve the established refusal for a byte-order hint on a
+        // one-byte bits reinterpretation; no new hint rule is introduced here.
+        if width == 1 && !params.is_empty() {
+            return None;
+        }
+        if width == 1 || self.conversio_has_endian_hint(params) {
             return Some(target_resolved);
         }
-        self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+        let issue = match self.primitive_conversio_family(elem) {
+            PrimitiveConversioFamily::Fractus => ISSUE_OCTETI_TO_FRACTUS_UNSPECIFIED,
+            _ => ISSUE_OCTETI_TO_NUMERUS_UNSPECIFIED,
+        };
+        self.invalid_conversion(issue, span);
         Some(self.error_type)
     }
 
+    /// `lista<E> ↦ octeti` encodes each numeric element into its exact byte
+    /// representation. Wider values require an explicit byte order; u8/i8 do
+    /// not have one.
+    fn check_numeric_lista_to_octeti_conversio(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let target_is_octeti = matches!(
+            self.types.get(self.resolve_inferred_type(target_resolved)),
+            Type::Primitive(Primitive::Octeti)
+        ) || self.is_bytes_list(target_resolved);
+        if !target_is_octeti {
+            return None;
+        }
+        // A dynamic numeric list targeting `lista<b8>` is a list-to-list
+        // width conversion, so the bits checker owns its endian requirement
+        // and named refusal. This row handles scalar and octeti carriers.
+        if self.is_bytes_list(target_resolved)
+            && matches!(
+                self.types.get(self.resolve_inferred_type(source_ty)),
+                Type::Array(_)
+            )
+        {
+            return None;
+        }
+        let Type::Array(elem) = self
+            .types
+            .get(self.resolve_inferred_type(source_ty))
+            .clone()
+        else {
+            return None;
+        };
+        if !matches!(
+            self.primitive_conversio_family(elem),
+            PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+        ) {
+            return None;
+        }
+        let Some(width) = octeti_lista_element_width_bytes(self.types.get(elem)) else {
+            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+            return Some(self.error_type);
+        };
+        if width == 1 && !params.is_empty() {
+            return None;
+        }
+        if width > 1 && !self.conversio_has_endian_hint(params) {
+            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+            return Some(self.error_type);
+        }
+        Some(target_resolved)
+    }
+
     /// `W ↦ octeti<N> via Be|Le` is the infallible write inverse of
-    /// `octeti ↦ W` (need, ruling E1). The byte length is exactly the
-    /// element width, so the row takes no `⊥` recovery and no failure channel.
-    /// A source without an exact endian width (`int`, `u8`/`i8`, `f16`,
-    /// `bf16`, policy floats) or a missing/foreign hint stays with
-    /// `numeric_to_octeti_unspecified`; a capacity that is not the literal
-    /// width is `octeti_endian_width_mismatch`. An 8-bit source is not built
-    /// (ruling B6: an 8-bit value has no byte order).
+    /// `octeti ↦ W`. The byte length is exactly the element width, so the row
+    /// takes no `⊥` recovery and no failure channel. A source without an
+    /// exact endian width (`int`, `u8`/`i8`, `f16`, `bf16`, policy floats) or
+    /// a missing/foreign hint stays with `numeric_to_octeti_unspecified`; a
+    /// capacity that is not the literal width is `octeti_endian_width_mismatch`.
+    /// An 8-bit source is not built: an 8-bit value has no byte order.
     fn check_numeric_to_bounded_octeti_conversio(
         &mut self,
         source_ty: TypeId,
@@ -1602,9 +1838,9 @@ impl TypeChecker<'_> {
         else {
             return None;
         };
-        // Ruling B6: an 8-bit element has no byte order, so it
-        // takes no `via` clause and a clause written on it is refused; every
-        // wider element still requires one.
+        // An 8-bit element has no byte order, so it takes no `via` clause
+        // and a clause written on it is refused; every wider element still
+        // requires one.
         let one_byte = matches!(
             self.types.get(self.resolve_inferred_type(elem)),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8)
@@ -1633,8 +1869,8 @@ impl TypeChecker<'_> {
     /// reinterpretation of the bytes (row-major, byte order from the hint).
     /// The hint is required for every element wider than 8 bits and forbidden
     /// on 8-bit ones; `E` is one of u8 i8 i16 u16 i32
-    /// u32 i64 u64 f32 f64, or a fixed-layout genus (need: little-
-    /// endian only, `Le` required, width from the layout law). The byte length
+    /// u32 i64 u64 f32 f64, or a fixed-layout genus (little-endian only:
+    /// `Le` required, width from the layout law). The byte length
     /// must equal `product(shape) x width` exactly: checked here only when the
     /// source length is static (an octeti literal or a constant window), every
     /// extent is a literal and the element is a scalar; otherwise it is a
@@ -1674,9 +1910,9 @@ impl TypeChecker<'_> {
             }
             return Some(target_resolved);
         }
-        // Ruling B6: an 8-bit element has no byte order, so
-        // it takes no `via` clause and a clause written on it is refused;
-        // every wider element still requires one.
+        // An 8-bit element has no byte order, so it takes no `via` clause
+        // and a clause written on it is refused; every wider element still
+        // requires one.
         let one_byte = matches!(
             self.types.get(self.resolve_inferred_type(elem)),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8)
@@ -1746,19 +1982,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn is_numerus_u8(&self, ty: TypeId) -> bool {
-        matches!(
-            self.types.get(self.resolve_inferred_type(ty)),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
-        )
-    }
-
-    /// CTFP-1 register-class rows. Register-in windows
+    /// Register-class rows. Register-in windows
     /// (`octeti<N> ↦ vector<T, N/width>`), register-out
     /// (`vector<T, size N> ↦ lista<T>` / `↦ octeti<N>`), and element bridges
-    /// (`vector<T, size N> ↦ vector<U, size N>`). v1 window elements are u16/u32 only;
-    /// every window needs a static byte length with `widths × count = N` and a
-    /// `Be`/`Le` hint. Out-of-set bridges and wrong widths fail closed.
+    /// (`vector<T, size N> ↦ vector<U, size N>`). Window elements are u16/u32
+    /// only in the current row set; every window needs a static byte length
+    /// with `widths × count = N` and a `Be`/`Le` hint. Out-of-set bridges and
+    /// wrong widths fail closed.
     fn check_register_conversio(
         &mut self,
         source: &HirExpression,
@@ -1859,7 +2089,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// v1 register window element widths: u16 and u32 numerus only.
+    /// Register window element widths the current rows admit: u16 and u32
+    /// numerus only.
     fn register_element_width_bytes(&self, elem: TypeId) -> Option<u8> {
         match self.types.get(self.resolve_inferred_type(elem)) {
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => Some(2),
@@ -1895,12 +2126,12 @@ impl TypeChecker<'_> {
         numeric(elem) && numeric(target_elem)
     }
 
-    /// Reject primitive `↦` pairs with no single obvious meaning (byte reinterpretation, etc.).
-    /// Operator ruling 05ac0534: a list of anything but a
-    /// bits marker is not text. `lista<T> ↦ textus` and `lista<T, magnitudo N> ↦
-    /// textus<M>` have no grammar row for any `T`; the byte buffer
-    /// (`octeti`) is a distinct type and keeps its row. A registered user
-    /// conversion row for the pair stays authoritative.
+    /// Reject primitive `↦` pairs with no single obvious meaning (byte
+    /// reinterpretation, etc.). A list of anything but a bits marker is not
+    /// text: `lista<T> ↦ textus` and `lista<T, magnitudo N> ↦ textus<M>` have
+    /// no grammar row for any `T`; the byte buffer (`octeti`) is a distinct
+    /// type and keeps its row. A registered user conversion row for the pair
+    /// stays authoritative.
     fn check_lista_to_textus_conversio(
         &mut self,
         source_ty: TypeId,
@@ -1978,6 +2209,11 @@ impl TypeChecker<'_> {
         Some(self.error_type)
     }
 
+    /// The family-level refusals: numeric and bool sources into `octeti`
+    /// without a covering endian row, and `octeti` sources into numerus,
+    /// fractus, or bool without one. Reports the named issue and returns
+    /// `Some(error_type)`, or `None` when neither side is the octeti family
+    /// or a hint row covers the pair and checking continues.
     fn check_rejected_primitive_conversio(
         &mut self,
         source: &HirExpression,
@@ -2009,8 +2245,8 @@ impl TypeChecker<'_> {
                 | PrimitiveConversioFamily::Bivalens,
                 PrimitiveConversioFamily::Octeti,
             ) => {
-                // Ruling 40: `inf ↦ octeti via Be|Le` is the one integer row
-                // with a total byte form (minimal two's complement).
+                // `inf ↦ octeti via Be|Le` is the one integer row with a
+                // total byte form (minimal two's complement).
                 (!(self.is_inf_type(source_ty) && self.conversio_has_endian_hint(params)))
                     .then_some(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED)
             }
@@ -2046,8 +2282,8 @@ impl TypeChecker<'_> {
         if !self.conversio_has_endian_hint(params) {
             return Some(ISSUE_OCTETI_TO_NUMERUS_UNSPECIFIED);
         }
-        // Ruling 40: `octeti ↦ inf via Be|Le` decodes any length (the exact
-        // inverse of the minimal two's-complement encode); no window width.
+        // `octeti ↦ inf via Be|Le` decodes any length (the exact inverse of
+        // the minimal two's-complement encode); no window width.
         if self.is_inf_type(target_resolved) {
             return None;
         }
@@ -2113,6 +2349,9 @@ impl TypeChecker<'_> {
             .any(|param| matches!(interner.resolve(*param), "be" | "Be"))
     }
 
+    /// Whether a `Be` or `Le` clause is among the conversion's `via` params.
+    /// With no interner available the params cannot be resolved and no hint
+    /// is seen.
     pub(super) fn conversio_has_endian_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -2122,8 +2361,8 @@ impl TypeChecker<'_> {
             .any(|param| matches!(interner.resolve(*param), "be" | "Be" | "le" | "Le"))
     }
 
-    /// Need: the rounding rule of `↦`. A float or decimal source into
-    /// an integer-family target (`numerus`, sized integers, `inf`, `wrapping`
+    /// The rounding rule of `↦`. A float or decimal source into an
+    /// integer-family target (`numerus`, sized integers, `inf`, `wrapping`
     /// and `saturating` words) needs a `via Floor|Ceil|HalfEven|Trunc` hint;
     /// the bare conversion is the named `float_to_integer_requires_rounding`
     /// error. A rounding hint on any other pairing is the unknown-hint error.
@@ -2174,9 +2413,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// decimal-widths D2 (wildcard audit): named reject for conversio `via`
-    /// hints aimed at a decimal numerus target — `textus ↦ d64 via Hex`,
-    /// `octeti ↦ d64 via Be`, and every other hint spelling.
+    /// Named reject for conversio `via` hints aimed at a decimal numerus
+    /// target — `textus ↦ d64 via Hex`, `octeti ↦ d64 via Be`, and every other
+    /// hint spelling: radix parse and endian unpack are integer-family
+    /// machinery, and a scaled decimal has no radix digits or byte order.
     fn decimal_target_hint_issue(
         &self,
         target_resolved: TypeId,
@@ -2226,8 +2466,8 @@ impl TypeChecker<'_> {
                     self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
                     return Some(self.error_type);
                 }
-                // decimal-widths D2 (wildcard audit): `n ↦ ascii<N> via Hex` is
-                // integer digit packing; a scaled decimal has no radix digits.
+                // `n ↦ ascii<N> via Hex` is integer digit packing; a scaled
+                // decimal has no radix digits.
                 if matches!(
                     self.types.get(self.resolve_inferred_type(source_ty)),
                     Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
@@ -2236,11 +2476,11 @@ impl TypeChecker<'_> {
                     return Some(self.error_type);
                 }
 
-                // AP-2: a hole is a const-folding witness, not a runtime
-                // capacity inference. A literal numerus source supplies the
-                // digit count through the shared index unifier; a runtime
-                // source keeps the hole open so finalization reports the
-                // established bounded_capacity_unsolved diagnostic.
+                // A hole is a const-folding witness, not a runtime capacity
+                // inference. A literal numerus source supplies the digit count
+                // through the shared index unifier; a runtime source keeps the
+                // hole open so finalization reports the established
+                // bounded_capacity_unsolved diagnostic.
                 let resolved_capacity = self.resolve_index(capacity);
                 if self.is_unresolved_index_hole(resolved_capacity) {
                     if let Some(value) = static_integer_magnitude(source) {
@@ -2276,6 +2516,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether a `Hex`/`Bin`/`Oct` format clause is among the `via` params
+    /// (`crate::numeric_width::is_ascii_format_hint` owns the accepted
+    /// spellings). With no interner available no hint is seen.
     fn conversio_has_ascii_format_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -2285,6 +2528,8 @@ impl TypeChecker<'_> {
             .any(|param| crate::numeric_width::is_ascii_format_hint(interner.resolve(*param)))
     }
 
+    /// The radix of the first `Hex`/`Bin`/`Oct` format clause in `params` —
+    /// 16, 2, or 8. `None` with no clause or no interner.
     fn ascii_format_radix(&self, params: &[Symbol]) -> Option<u32> {
         let interner = self.interner?;
         params
@@ -2297,6 +2542,11 @@ impl TypeChecker<'_> {
             })
     }
 
+    /// The const refusal for a literal `n ↦ ascii<N> via Hex|Bin|Oct`: a
+    /// negative literal, or a non-negative literal whose digit count in the
+    /// hinted radix exceeds the literal capacity `N`. `None` when the source
+    /// is not a literal or the capacity is not yet a literal (the runtime
+    /// carrier still fails closed).
     fn ascii_format_pack_const_issue(
         &self,
         source: &HirExpression,
@@ -2415,10 +2665,10 @@ impl TypeChecker<'_> {
             self.types.get(source_resolved),
             self.types.get(target_resolved),
         ) {
-            (Type::Tensor(_, _), target) if self.is_tensor_scalar_extract_target(target) => {
+            (Type::Tensor(_, _), target) if Self::is_tensor_scalar_extract_target(target) => {
                 Some(ISSUE_TENSOR_TO_SCALAR_UNSUPPORTED)
             }
-            (source, Type::Tensor(_, _)) if self.is_tensor_scalar_extract_target(source) => {
+            (source, Type::Tensor(_, _)) if Self::is_tensor_scalar_extract_target(source) => {
                 Some(ISSUE_SCALAR_TO_TENSOR_UNSUPPORTED)
             }
             (Type::Tensor(_, _), Type::Tensor(_, _)) if !shapes_unify => {
@@ -2441,12 +2691,11 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Ruling 16: the exact `tensor ↔ vector` and
-    /// `tensor ↔ matrix` family crossings. Accepting the pair needs equal
-    /// element types and equal static extents; the extent and element refusals
-    /// reuse the tensor issues. Pairs outside these four (non-static extents,
-    /// another rank, every other family pairing) are not this bridge and keep
-    /// their existing refusal.
+    /// The exact `tensor ↔ vector` and `tensor ↔ matrix` family crossings.
+    /// Accepting the pair needs equal element types and equal static extents;
+    /// the extent and element refusals reuse the tensor issues. Pairs outside
+    /// these four (non-static extents, another rank, every other family
+    /// pairing) are not this bridge and keep their existing refusal.
     fn check_collection_family_bridge_conversio(
         &mut self,
         source_ty: TypeId,
@@ -2547,6 +2796,8 @@ impl TypeChecker<'_> {
         Some(extents)
     }
 
+    /// A dimension's extent when it is a literal; `None` for any other index
+    /// expression (a hole, a runtime extent, a computed length).
     fn static_index_extent(&mut self, index: crate::IndexId) -> Option<u64> {
         let resolved = self.resolve_index(index);
         match self.types.get_index(resolved) {
@@ -2555,7 +2806,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn is_tensor_scalar_extract_target(&self, ty: &Type) -> bool {
+    /// Whether the type is a scalar numeric (`numerus`/`fractus`, bare or
+    /// sized): extracting one scalar from a whole tensor, or filling a whole
+    /// tensor from one scalar, is a named refusal rather than a row.
+    fn is_tensor_scalar_extract_target(ty: &Type) -> bool {
         matches!(
             ty,
             Type::Primitive(Primitive::Numerus | Primitive::Fractus)
@@ -2563,6 +2817,9 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Whether two shape index expressions unify (equal literals match,
+    /// holes bind). The substitutions are local and discarded: this is a
+    /// query, not a constraint recorded for later.
     fn index_shapes_unify(&mut self, from_shape: crate::IndexId, to_shape: crate::IndexId) -> bool {
         let mut subs = handroll::FxHashMap::default();
         let mut index_unifier = crate::IndexUnifier::new(self.types, &mut subs);
@@ -2617,7 +2874,7 @@ impl TypeChecker<'_> {
             return None;
         }
 
-        let issue = self.collection_conversio_rejection_issue(&source_shape, &target_shape);
+        let issue = Self::collection_conversio_rejection_issue(&source_shape, &target_shape);
         self.invalid_conversion_with_args(
             issue,
             span,
@@ -2629,6 +2886,11 @@ impl TypeChecker<'_> {
         Some(self.error_type)
     }
 
+    /// `lista ↦ vector<T, size N>`: only a list literal can enter a register
+    /// vector. A literal source takes the `∷` vector-target element checks;
+    /// every other source — element type match or not — is the named
+    /// `lista_to_vector_literal_required` refusal, and the width must be a
+    /// literal before any of it is judged.
     fn check_lista_to_vector_conversio(
         &mut self,
         source: &mut HirExpression,
@@ -2663,9 +2925,10 @@ impl TypeChecker<'_> {
         Some(self.error_type)
     }
 
-    /// CTFP-1: non-literal `lista<T, magnitudo N> ↦ vector<T, size N>` — a bounded lista with
-    /// a literal capacity that exactly matches the vector width materializes
-    /// into the register; unbounded `lista<T>` stays literal-only.
+    /// Non-literal `lista<T, magnitudo N> ↦ vector<T, size N>` — a bounded
+    /// lista with a literal capacity that exactly matches the vector width
+    /// materializes into the register; unbounded `lista<T>` stays
+    /// literal-only.
     fn check_bounded_lista_to_vector_conversio(
         &mut self,
         source_ty: TypeId,
@@ -2718,7 +2981,7 @@ impl TypeChecker<'_> {
         };
 
         let Some((rows, columns)) = crate::literal_matrix_shape(shape, self.types) else {
-            // S0-G9: dimension-neutral target — a parametric shape has no
+            // A dimension-neutral target — a parametric shape has no
             // statically known extent, so only a runtime lista source can
             // materialize; a literal source cannot be matched to unknown dims.
             if matches!(source.kind, HirExpressionKind::Array(_)) {
@@ -2737,7 +3000,7 @@ impl TypeChecker<'_> {
         }
 
         let HirExpressionKind::Array(row_elements) = &mut source.kind else {
-            // S0-G9: a runtime lista source materializes into a literal shape;
+            // A runtime lista source materializes into a literal shape;
             // the element type is the static contract, the extent is runtime.
             return self.check_lista_source_materializes_to_matrix(
                 source_ty,
@@ -2842,6 +3105,12 @@ impl TypeChecker<'_> {
         Some(target_resolved)
     }
 
+    /// A nested list literal into a tensor target: first type the literal
+    /// against the nested lista type the target implies (so element literals
+    /// adopt the tensor element), then run the shared rectangularity
+    /// analysis. `None` when the analysis accepts the literal and the caller's
+    /// ordinary collection checks continue; a refusal reports the analysis's
+    /// named issue.
     fn check_rectangular_lista_literal_conversio(
         &mut self,
         source: &mut HirExpression,
@@ -2897,6 +3166,9 @@ impl TypeChecker<'_> {
         adopts.then_some((elem, dim))
     }
 
+    /// Whether one literal item can adopt the tensor element type: an integer
+    /// constant into any numeric element, a float constant into a float
+    /// element, or an expression already typed as exactly the element.
     fn literal_item_adopts(&mut self, expr: &HirExpression, target_elem: TypeId) -> bool {
         if static_integer_magnitude(expr).is_some() {
             return is_numeric_element(target_elem, self.types);
@@ -2913,10 +3185,15 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// Intern the `lista<numerus>` shape carrier the MIR flat and padded
+    /// lista→tensor rows lower through, so the type exists even when no
+    /// source spelled it.
     fn register_lista_to_tensor_conversio_prereqs(&mut self) {
         ensure_lista_numerus_type(self.types);
     }
 
+    /// Report the named issue for a flat lista→tensor refusal. `None` (no
+    /// diagnostic) when the error means the pair never entered the row.
     fn reject_lista_to_tensor_conversio(
         &mut self,
         error: ListaToTensorError,
@@ -2927,6 +3204,8 @@ impl TypeChecker<'_> {
         Some(self.error_type)
     }
 
+    /// The nested `lista<lista<T>>` type a rank-2 tensor target implies, used
+    /// as the expected type when typing the nested literal.
     fn expected_nested_lista_literal_type(&mut self, target_resolved: TypeId) -> Option<TypeId> {
         let Type::Tensor(elem, _) = self.types.get(target_resolved).clone() else {
             return None;
@@ -2935,6 +3214,8 @@ impl TypeChecker<'_> {
         Some(self.types.array(inner))
     }
 
+    /// The collection family of a type, with its element (or key/value) slot,
+    /// for the cross-collection rules; `None` for non-collection types.
     fn collection_conversio_shape(&self, ty: TypeId) -> Option<CollectionConversioShape> {
         match self.types.get(ty) {
             Type::Array(elem)
@@ -2981,6 +3262,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// The cross-collection pairs allowed without an explicit row: lista
+    /// against copia, tensor, or cursor with equal elements, and a tabula
+    /// into a lista of either its key or its value type. Every other family
+    /// pairing is refused.
     fn is_allowed_collection_conversio(
         &self,
         source: &CollectionConversioShape,
@@ -3010,6 +3295,8 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// `Some`/`Some` equality of two optional element slots; anything else
+    /// (including a missing slot) does not match.
     fn collection_elems_match(&self, left: Option<TypeId>, right: Option<TypeId>) -> bool {
         match (left, right) {
             (Some(a), Some(b)) => self.types.equals(a, b),
@@ -3017,8 +3304,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// The named refusal for a disallowed family pairing; lista into tabula
+    /// has its own teaching issue, every other pairing shares
+    /// `cross_collection_unsupported`.
     fn collection_conversio_rejection_issue(
-        &self,
         source: &CollectionConversioShape,
         target: &CollectionConversioShape,
     ) -> &'static str {
@@ -3030,9 +3319,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// D7's explicit ASCII buffer bridges. Bounded values copy their valid
+    /// The explicit ASCII buffer bridges. Bounded values copy their valid
     /// prefix into an unbounded carrier; the reverse direction is fallible and
-    /// keeps the declared capacity for the Rust carrier to enforce.
+    /// keeps the declared capacity for the host carrier to enforce.
     /// `ascii<N> ↔ ascii<M>` resizes by copying the initialized prefix with a
     /// fail-closed overflow when the payload outgrows the target capacity.
     fn is_bounded_ascii_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
@@ -3050,8 +3339,8 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// D7 fail-closed overflow for literal sources: a string literal entering
-    /// a bounded carrier must fit within the declared capacity. Non-literal
+    /// Fail-closed overflow for literal sources: a string literal entering a
+    /// bounded carrier must fit within the declared capacity. Non-literal
     /// sources keep the runtime-carrier overflow contract.
     fn check_bounded_string_literal_overflow(
         &mut self,
@@ -3103,7 +3392,7 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// D7's explicit bounded-byte bridges. Bounded → unbounded copies the
+    /// The explicit bounded-byte bridges. Bounded → unbounded copies the
     /// initialized prefix; unbounded → bounded keeps `N` for the host carrier
     /// to enforce with a fail-closed overflow when `len > N`.
     fn is_bounded_octeti_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
@@ -3122,7 +3411,7 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// D7's explicit bounded-text bridges. Bounded → unbounded copies the
+    /// The explicit bounded-text bridges. Bounded → unbounded copies the
     /// initialized scalar prefix; unbounded → bounded keeps `N` for the host
     /// carrier to enforce with a fail-closed overflow.
     fn is_bounded_textus_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
@@ -3168,7 +3457,7 @@ impl TypeChecker<'_> {
         (checked == self.error_type).then_some(checked)
     }
 
-    /// D7's explicit bounded-list bridges. Bounded → unbounded copies the
+    /// The explicit bounded-list bridges. Bounded → unbounded copies the
     /// initialized prefix; unbounded → bounded keeps `N` for the host carrier
     /// to enforce with a fail-closed overflow.
     fn is_bounded_lista_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
@@ -3198,6 +3487,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// The scalar family of a type for the refusing rows (see
+    /// `PrimitiveConversioFamily`); a byte list reads as the octeti family
+    /// and everything off the scalar map is `Other`.
     fn primitive_conversio_family(&self, ty: TypeId) -> PrimitiveConversioFamily {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Primitive(Primitive::Numerus)
@@ -3209,9 +3501,9 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Bivalens) => PrimitiveConversioFamily::Bivalens,
             Type::Primitive(Primitive::Textus) => PrimitiveConversioFamily::Textus,
             Type::Primitive(Primitive::Ascii) => PrimitiveConversioFamily::Ascii,
-            // D17 / BB-2: `'x'` is `ascii<1>`. Same conversio family as bare
-            // ascii so `'a' ↦ textus` / `s[i] ↦ numerus` stay explicit widens.
-            // Multi-char `ascii<N>` converts through the D7 bounded-string
+            // `'x'` is `ascii<1>`: the same conversio family as bare ascii,
+            // so `'a' ↦ textus` / `s[i] ↦ numerus` stay explicit widens.
+            // Multi-char `ascii<N>` converts through the bounded-string
             // bridges instead of this scalar family.
             Type::BoundedAscii { capacity }
                 if matches!(self.types.get_index(*capacity), IndexExpr::Literal(1)) =>
@@ -3242,9 +3534,9 @@ impl TypeChecker<'_> {
             return true;
         }
 
-        // D10.5: `littera` converts only along its widening chain
+        // `littera` converts only along its widening chain
         // (`ascii<1> ↦ littera ↦ textus`) here. The remaining text and code
-        // point conversions are D10.6 rows, not scalar fallthrough.
+        // point conversions are dedicated rows, not scalar fallthrough.
         if self.is_littera(source) || self.is_littera(target) {
             return self.types.is_assignable(source, target);
         }
@@ -3253,8 +3545,8 @@ impl TypeChecker<'_> {
             return false;
         }
 
-        // D11.1: `saturatus<W>` converts only to and from integer families
-        // (a range-checked narrowing, never a clamp or a text parse).
+        // `saturatus<W>` converts only to and from integer families (a
+        // range-checked narrowing, never a clamp or a text parse).
         if self.is_saturating_word(source) || self.is_saturating_word(target) {
             return self.is_integer_conversio_operand(source)
                 && self.is_integer_conversio_operand(target);
@@ -3334,6 +3626,9 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Resolve a type through any chain of alias applications to the
+    /// underlying type. Unlike `resolve_inferred_type`, this peels aliases
+    /// only: an inference variable is returned as-is.
     fn peel_alias_chain(&self, ty: TypeId) -> TypeId {
         let mut ty = ty;
         while let Type::Alias(_, inner) = self.types.get(ty) {
@@ -3342,6 +3637,9 @@ impl TypeChecker<'_> {
         ty
     }
 
+    /// Whether the type is a `wrapping`/`saturating` word: a policy target
+    /// that reduces mod 2^W or clamps instead of trapping, and whose
+    /// conversion rows never fail.
     fn is_policy_word(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.peel_alias_chain(ty)),
@@ -3364,8 +3662,8 @@ impl TypeChecker<'_> {
         ) && static_float_magnitude(source).is_none_or(|value| !value.is_finite())
     }
 
-    /// Sources of a `wrapping`/`saturating` conversion (ruling 24): integers of
-    /// any policy family, and `d64`. Float and other sources are not admitted.
+    /// Sources of a `wrapping`/`saturating` conversion: integers of any policy
+    /// family, and `d64`. Float and other sources are not admitted.
     fn is_policy_word_conversio_source(&self, ty: TypeId) -> bool {
         let ty = self.resolve_inferred_type(ty);
         self.is_integer_conversio_operand(ty)
@@ -3375,6 +3673,8 @@ impl TypeChecker<'_> {
             )
     }
 
+    /// Whether the type is a saturating word: a `saturatus<W>` cell or a
+    /// ranged integer cell with the saturating policy.
     fn is_saturating_word(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.peel_alias_chain(ty)),
@@ -3399,6 +3699,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether the type is the anonymous record (`record<…>`) rather than a
+    /// named genus; conversions involving one must reconstruct or match
+    /// field-for-field.
     fn is_record_type(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
@@ -3424,11 +3727,11 @@ impl TypeChecker<'_> {
         self.is_record_type(source) || self.is_record_type(target_resolved)
     }
 
-    /// Operator ruling 2026-10-14: `r ↦ Point` and `p ↦ record<…>` are
-    /// explicit field-by-field conversions when both sides carry exactly the
-    /// same field symbols and exact field types — field order ignored, no
-    /// width subtyping. Returns `true` for a structurally matching
-    /// Record↔genus pair in either direction.
+    /// `r ↦ Point` and `p ↦ record<…>` are explicit field-by-field
+    /// conversions when both sides carry exactly the same field symbols and
+    /// exact field types — field order ignored, no width subtyping. Returns
+    /// `true` for a structurally matching Record↔genus pair in either
+    /// direction.
     fn record_genus_conversion_is_structural(
         &self,
         source_ty: TypeId,
@@ -3456,7 +3759,7 @@ impl TypeChecker<'_> {
     }
 
     /// Bare failable `↦` propagates through the active alternate-exit channel.
-    /// The propagated payload is text in v1, so reject incompatible channels at
+    /// The propagated payload is text, so reject incompatible channels at
     /// typecheck instead of letting Rust codegen or the MIR runner rediscover it.
     pub(super) fn check_conversio_propagation_channel(
         &mut self,
@@ -3470,7 +3773,7 @@ impl TypeChecker<'_> {
         self.check_text_failure_channel(source_ty, target_resolved, span);
     }
 
-    /// D17.8: a failable `↦` with no `⊥` default and no enclosing handler
+    /// A failable `↦` with no `⊥` default and no enclosing handler
     /// (`fac`/`cape`, `capta`, or a function declaring `⇥ E`) is a compile
     /// error, the same rule failable calls meet. The `main {}` body is
     /// exempt: an unhandled failure there panics. Returns `true` when the
@@ -3509,7 +3812,7 @@ impl TypeChecker<'_> {
             self.reject_unhandled_conversio(source_ty, target_resolved, span);
             return;
         };
-        // UT: a bare failable `↦` inside a `capta` accumulates its text
+        // A bare failable `↦` inside a `capta` accumulates its text
         // failure payload into the trap hole, exactly as a failable call's
         // error type does (`reject_failable_call`).
         if matches!(self.current_error, Some(ErrorSink::Trap(_))) {
@@ -3570,7 +3873,7 @@ impl TypeChecker<'_> {
             return;
         }
         let value_ty = self.types.primitive(Primitive::Valor);
-        // UT: a bare failable `↦` inside a `capta` accumulates its failure
+        // A bare failable `↦` inside a `capta` accumulates its failure
         // payload into the trap hole, exactly as a failable call's error type
         // does (`reject_failable_call`).
         if matches!(self.current_error, Some(ErrorSink::Trap(_))) {
@@ -3613,7 +3916,7 @@ impl TypeChecker<'_> {
     }
 
     /// Compose a registered row's declared `⇥ E` channel through the active
-    /// use-site channel (CTR-02).
+    /// use-site channel.
     ///
     /// A bare `↦` through a registered row whose conversion function declares
     /// `⇥ E` propagates failure with payload type `E`. The use-site channel
@@ -3686,9 +3989,9 @@ impl TypeChecker<'_> {
         ) else {
             return false;
         };
-        // Ruling 40, into `inf`: an integer of any family converts exactly; a
-        // float fails only at NaN and ±∞ (a finite constant is proven); a
-        // decimal truncates into it.
+        // Into `inf`: an integer of any family converts exactly; a float
+        // fails only at NaN and ±∞ (a finite constant is proven); a decimal
+        // truncates into it.
         if to.family == NumericFactFamily::Unbounded {
             return match from.family {
                 NumericFactFamily::Float { .. } => {
@@ -3697,10 +4000,12 @@ impl TypeChecker<'_> {
                 _ => false,
             };
         }
-        // Ruling 40, out of `inf` into `d64`: checked into the carrier range
-        // (integer part at most 92,233,720,368), so failable unless a constant
-        // proves it fits. Every other decimal target keeps the row below.
+        // Out of `inf` into `d64`: checked into the carrier range (integer
+        // part at most 92,233,720,368), so failable unless a constant proves
+        // it fits. Every other decimal target keeps the row below.
         if from.family == NumericFactFamily::Unbounded && to.family == NumericFactFamily::Decimal {
+            // `d64` carries 2^63 units of 10^-8, so the integer part fits at
+            // most floor(2^63 / 10^8) before the decimal point.
             const D64_INTEGER_PART_MAX: i128 = 92_233_720_368;
             return static_integer_magnitude(source)
                 .is_none_or(|value| value.abs() > D64_INTEGER_PART_MAX);
@@ -3784,6 +4089,11 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether a bare (recovery-less) `↦` of this pair can fail at run time
+    /// and therefore needs a failure channel: `ordo` and `valor` extractions,
+    /// JSON genus rows, instans parses, text/ascii into numeric or regex,
+    /// octeti into text or ascii, lista into tensor or a length-ranged lista,
+    /// and octeti into a tensor. Infallible pairs never look for a channel.
     fn conversio_can_propagate_failure(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
         let source = self.resolve_inferred_type(source_ty);
         let target = self.resolve_inferred_type(target_resolved);
@@ -3845,6 +4155,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether the pair is a numeric→`bivalens` truthiness conversion that
+    /// cannot fail — the one shape where a `⊥` default is meaningless and
+    /// gets its own refusal.
     fn is_infallible_numeric_truthiness_conversio(
         &self,
         source_ty: TypeId,
@@ -3864,6 +4177,8 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Whether the type is an instant (`instans`, bare or sized) — the parse
+    /// target for text and `valor` time strings.
     fn is_instans_type(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
@@ -3891,8 +4206,8 @@ impl TypeChecker<'_> {
             Type::Applied(base, args) => {
                 // The applied target carries the construction arguments;
                 // substitute them into the field types. Size args bind
-                // magnitudo slots (S0-G1), so the full list flows through —
-                // filtering to type args would leave widths unsubstituted.
+                // magnitudo slots, so the full list flows through — filtering
+                // to type args would leave widths unsubstituted.
                 if let Type::Struct(def_id) =
                     self.types.get(self.resolve_inferred_type(base)).clone()
                 {
@@ -3902,6 +4217,9 @@ impl TypeChecker<'_> {
                 None
             }
             Type::Map(key_ty, value_ty) | Type::Ledger(key_ty, value_ty) => Some(
+                // The entries may refine an inferred value slot; when they
+                // cannot (or the slot was already concrete), the declared
+                // target stands.
                 self.check_verte_map_target(entries, key_ty, value_ty, span, target_resolved)
                     .unwrap_or(target_resolved),
             ),
@@ -4192,7 +4510,7 @@ impl TypeChecker<'_> {
             // diagnostics for ill-typed sources.
             _ => {}
         }
-        // Nominal targets carry the D1.11 proof law: two genus types with no
+        // Nominal targets carry the proof law: two genus types with no
         // declared relation are not an ascription, they are a conversion.
         // Constructor sources are construction, already checked against the
         // target above.
@@ -4207,7 +4525,7 @@ impl TypeChecker<'_> {
     ///
     /// An array is neither a map nor a tensor: `∷` asserts a type the
     /// expression already has, and crossing container kinds is a conversion,
-    /// never an ascription (operator rulings 2026-09-21). Index-keying does
+    /// never an ascription. Index-keying does
     /// not make an array a map, and shape agreement does not make it a
     /// tensor: matching rank and lengths is a coincidence, while structural
     /// compatibility is an assumption the source does not establish — like
@@ -4230,8 +4548,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Enforce F3 on scalar numeric `∷` targets (DECISIONS D1.11, fork F3):
-    /// the ascription must state a provable fact — an integer literal the
+    /// Enforce the proof law on scalar numeric `∷` targets: the ascription
+    /// must state a provable fact — an integer literal the
     /// target width holds, a float literal that rounds to a finite value at
     /// the target width, or lossless widening inside one arithmetic family.
     /// Narrowing, float precision loss, and int↔float are conversions and take
@@ -4274,7 +4592,7 @@ impl TypeChecker<'_> {
         // value; int↔float and int→decimal stay conversions (decimal law:
         // integer literals keep their own family).
         if let Some(value) = static_integer_magnitude(source) {
-            // `inf` holds every integer constant (ruling 34).
+            // `inf` holds every integer constant.
             let holds = target_fact.family == NumericFactFamily::Unbounded
                 || target_fact
                     .width
@@ -4298,8 +4616,8 @@ impl TypeChecker<'_> {
             return;
         }
 
-        // N7e D4: a float cell is its own family. A non-literal value never
-        // enters or leaves one by ascription; it needs an authored `↦`.
+        // A float cell is its own family. A non-literal value never enters
+        // or leaves one by ascription; it needs an authored `↦`.
         let is_cell = |ty: TypeId| matches!(self.types.get(ty), Type::PolicyFloat(_, _));
         if (is_cell(source_ty) || is_cell(target_ty)) && !self.types.equals(source_ty, target_ty) {
             self.invalid_conversion(ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION, span);
@@ -4312,15 +4630,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Enforce DECISIONS D1.11 for `∷` between nominal types: the ascription
+    /// Enforce the proof law for `∷` between nominal types: the ascription
     /// must state a fact the compiler can prove. The proved facts are the same
     /// nominal type — a `type` alias resolves to its target before this runs —
     /// a variant ascribed to its own parent enum (the pattern/test that
     /// narrowed it already proved the membership), and a genus ascribed to an
-    /// interface its declaration names in `implet` (D1.3). Class inheritance
-    /// was removed (D8.1), so every other nominal pair (class→class,
-    /// enum→enum, interface→class) is unprovable and takes the explicit `↦`
-    /// conversion.
+    /// interface its declaration names in `implet`. There is no class
+    /// inheritance, so every other nominal pair (class→class, enum→enum,
+    /// interface→class) is unprovable and takes the explicit `↦` conversion.
     ///
     /// Constructor sources are construction, not ascription: their fields are
     /// checked against the target directly, so they are not this law's
@@ -4411,6 +4728,8 @@ impl TypeChecker<'_> {
         self.verte_type_has_inference_hole_inner(ty, &mut seen)
     }
 
+    /// Recursive half of `verte_type_has_inference_hole`, walking container
+    /// and applied-argument positions; `seen` guards recursive types.
     fn verte_type_has_inference_hole_inner(
         &self,
         ty: TypeId,
@@ -4487,7 +4806,7 @@ impl TypeChecker<'_> {
     /// Whether the source genus declares the target interface in its `implet`
     /// clause. This is the one nominal ascription that states a fact beyond
     /// type identity: the declaration already commits the genus to the
-    /// contract (D1.3), so casting a value of the genus to the contract adds
+    /// contract, so casting a value of the genus to the contract adds
     /// no unproven claim.
     fn nominal_declares_interface(&self, source: TypeId, target: TypeId) -> bool {
         let target_resolved = self.resolve_inferred_type(target);
@@ -4636,7 +4955,7 @@ impl TypeChecker<'_> {
         if !self.nominal_is_generic(def_id) {
             return target_resolved;
         }
-        // Contextual instantiation (S0-G1): a bare generic head under an
+        // Contextual instantiation: a bare generic head under an
         // enclosing applied expected type of the same nominal adopts that
         // type's arguments — magnitudo witnesses included — instead of fresh
         // inference variables, so `Gen { … }` under `→ Gen<3>` checks its
@@ -4683,17 +5002,24 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether the slot is a map, directly or through nested lists.
     fn slot_carries_map(&self, slot: TypeId) -> bool {
         let slot = self.resolve_inferred_type(slot);
         matches!(self.types.get(slot), Type::Map(..) | Type::Ledger(..))
             || self.list_slot_carries_map(slot)
     }
 
+    /// Whether the slot is optional, directly or through nested lists.
     fn slot_carries_optional(&self, slot: TypeId) -> bool {
         let slot = self.resolve_inferred_type(slot);
         matches!(self.types.get(slot), Type::Option(_)) || self.list_slot_carries_optional(slot)
     }
 
+    /// Element checks for `source ∷ lista<T>`: every element expression is
+    /// checked (against the slot when the slot is optional or a map, exactly
+    /// as a declaration cell would) and unified with `T`; a spread must be a
+    /// lista of `T`; shape holes are refused by name. A non-literal source
+    /// is just checked as an expression.
     fn check_verte_array_target(&mut self, source: &mut HirExpression, elem_ty: TypeId) {
         let HirExpressionKind::Array(elements) = &mut source.kind else {
             self.check_expr(source);
@@ -4750,6 +5076,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Element checks for `source ∷ vector<T, size N>`: a literal width must
+    /// equal the element count, every element is checked against `T`, and
+    /// spreads and shape holes are refused by name. A non-literal source is
+    /// just checked as an expression.
     fn check_verte_vector_target(
         &mut self,
         source: &mut HirExpression,
@@ -4811,7 +5141,7 @@ impl TypeChecker<'_> {
                     self.unify_join(textus, key_ty, span, ISSUE_MAP_KEY_TYPE_MISMATCH);
                 }
                 HirObjectKey::Computed(key) => {
-                    // Row 12: a key lands in the declared key type as a store.
+                    // A key lands in the declared key type as a store.
                     let actual_key_ty = self.check_store_by_type(
                         key,
                         key_ty,
@@ -4903,6 +5233,9 @@ impl TypeChecker<'_> {
     }
 }
 
+/// The (element, shape) pair of a dense↔sparse pairing — `tensor` against
+/// `sparsa` in either direction; `None` when the pair is not a tensor
+/// against a sparsa.
 fn sparse_tensor_pair(
     source: &Type,
     target: &Type,
@@ -4916,9 +5249,15 @@ fn sparse_tensor_pair(
     }
 }
 
+/// One side of a cross-collection conversion: the family plus the element
+/// slot (or key/value slots for a map). A `None` slot means the family has
+/// no such position.
 struct CollectionConversioShape {
     family: CollectionConversioFamily,
+    /// Element slot, for the families that have one.
     elem: Option<TypeId>,
+    /// Key slot of a map.
     key: Option<TypeId>,
+    /// Value slot of a map.
     value: Option<TypeId>,
 }

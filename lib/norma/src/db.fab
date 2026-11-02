@@ -1,0 +1,229 @@
++++
+locale = "en"
++++
+
+# Owned SQLite resources. A retained channel is the lifetime capability;
+# methods recover a kind-checked native identity from that channel. Copies
+# are refused by the existing transitive channel ownership rules.
+import from "norma:value" value
+
+@ public
+class DbFault {
+    let string kind
+    let string operation
+    let string ∪ none source = null
+    let int ∪ none row = null
+    let string ∪ none column = null
+    let string ∪ none expected = null
+    let string ∪ none observed = null
+    let int ∪ none primary_code = null
+    let int ∪ none extended_code = null
+    let string ∪ none message = null
+}
+
+fn optional_text(value raw) → string ∪ none {
+    if raw is none then return null
+    return raw ↦ string ⊥ ""
+}
+
+fn optional_integer(value raw) → int ∪ none {
+    if raw is none then return null
+    return raw ↦ int ⊥ 0
+}
+
+@ conversion
+fn db_fault_from_value(value raw) → DbFault {
+    return DbFault {
+        kind = value.get(raw, "kind") ↦ string ⊥ "Admission",
+        operation = value.get(raw, "operation") ↦ string ⊥ "db:fault",
+        source = optional_text(value.get(raw, "source")),
+        row = optional_integer(value.get(raw, "row")),
+        column = optional_text(value.get(raw, "column")),
+        expected = optional_text(value.get(raw, "expected")),
+        observed = optional_text(value.get(raw, "observed")),
+        primary_code = optional_integer(value.get(raw, "primary_code")),
+        extended_code = optional_integer(value.get(raw, "extended_code")),
+        message = optional_text(value.get(raw, "message"))
+    }
+}
+
+fn parse_integer(value raw) → int ⇥ string {
+    return raw ↦ int
+}
+
+fn checked_integer(value raw, string operation) → int ⇥ DbFault {
+    do {
+        return parse_integer(raw)
+    } catch invalid {
+        throw DbFault { kind = "Admission", operation = operation,
+            expected = "integer", observed = "invalid scalar" }
+    }
+}
+
+fn identity(channel lease, string kind, string operation) → int ⇥ DbFault {
+    do {
+        return lease.resource_id(kind)
+    } catch closed {
+        throw DbFault { kind = "Closed", operation = operation }
+    }
+}
+
+fn verify(channel lease, string kind, string operation) → void ⇥ DbFault {
+    let int reported ← lease ↦ int
+    let int authenticated ← identity(lease, kind, operation)
+    if reported ≢ authenticated {
+        throw DbFault { kind = "Admission", operation = operation,
+            expected = "authenticated resource identity", observed = "mismatched result" }
+    }
+}
+
+fn finish_commit(int connection, int transaction) → void ⇥ DbFault {
+    let list<value> args ← [connection ↦ value, transaction ↦ value]
+    return call 'db:commit' (args) ↦ void
+}
+
+fn finish_rollback(int connection, int transaction) → void ⇥ DbFault {
+    let list<value> args ← [connection ↦ value, transaction ↦ value]
+    return call 'db:rollback' (args) ↦ void
+}
+
+@ public
+class InsertResult {
+    let int rows_changed
+    let int ∪ none returned_id
+}
+
+# The identity is the SQL-selected integer RETURNING column. An INSERT may
+# generate it; it is never inferred from stale connection-wide last-insert state.
+fn insertion_result(value raw) → InsertResult ⇥ DbFault {
+    let int changed ← checked_integer(value.get(raw, "rows_changed"), "db:prepared_returning_id")
+    let value returned ← value.get(raw, "returned_id")
+    if returned is none {
+        return InsertResult { rows_changed = changed, returned_id = null }
+    }
+    let int id ← checked_integer(returned, "db:prepared_returning_id")
+    return InsertResult { rows_changed = changed, returned_id = id }
+}
+
+@ public
+class Connection {
+    @ private
+    let channel lease
+
+    @ internal
+    fn native_id(string operation) → int ⇥ DbFault {
+        return identity(self.lease, "Connection", operation)
+    }
+
+    fn close() → bool ⇥ string {
+        return self.lease.close()
+    }
+
+    fn execute(string sql, list<value> parameters) → int ⇥ DbFault {
+        let int connection ← self.native_id("db:execute")
+        let list<value> args ← [connection ↦ value, sql ↦ value, parameters ↦ value]
+        let value result ← call 'db:execute' (args) ↦ value
+        return checked_integer(value.get(result, "rows_changed"), "db:execute")
+    }
+
+    fn begin(string mode coalesce "Deferred") → Transaction ⇥ DbFault {
+        let int connection ← self.native_id("db:begin")
+        let list<value> args ← [connection ↦ value, mode ↦ value]
+        let channel token ← call 'db:begin' (args)
+        verify(token, "Transaction", "db:begin")
+        return Transaction { lease = token, connection = self }
+    }
+
+    fn prepare(string sql) → PreparedWrite ⇥ DbFault {
+        let int connection ← self.native_id("db:prepare")
+        let list<value> args ← [connection ↦ value, 0 ↦ value, sql ↦ value]
+        let channel token ← call 'db:prepare' (args)
+        verify(token, "PreparedWrite", "db:prepare")
+        return PreparedWrite { lease = token, connection = self, transaction = null }
+    }
+}
+
+@ public
+class Transaction {
+    @ private
+    let channel lease
+    @ private
+    let Connection connection
+
+    @ internal
+    fn native_id(string operation) → int ⇥ DbFault {
+        return identity(self.lease, "Transaction", operation)
+    }
+
+    fn close() → bool ⇥ string {
+        return self.lease.close()
+    }
+
+    fn prepare(string sql) → PreparedWrite ⇥ DbFault {
+        let int connection ← self.connection.native_id("db:prepare")
+        let int owner ← self.native_id("db:prepare")
+        let list<value> args ← [connection ↦ value, owner ↦ value, sql ↦ value]
+        let channel token ← call 'db:prepare' (args)
+        verify(token, "PreparedWrite", "db:prepare")
+        return PreparedWrite { lease = token, connection = self.connection, transaction = self }
+    }
+
+    fn commit() → void ⇥ DbFault {
+        finish_commit(self.connection.native_id("db:commit"), self.native_id("db:commit"))
+        self.lease.close() ⊥ false
+    }
+
+    fn rollback() → void ⇥ DbFault {
+        finish_rollback(self.connection.native_id("db:rollback"), self.native_id("db:rollback"))
+        self.lease.close() ⊥ false
+    }
+}
+
+@ public
+class PreparedWrite {
+    @ private
+    let channel lease
+    @ private
+    let Connection connection
+    @ private
+    let Transaction ∪ none transaction
+
+    fn close() → bool ⇥ string {
+        return self.lease.close()
+    }
+
+    @ private
+    fn owner_id(string operation) → int ⇥ DbFault {
+        if self.transaction is none then return 0
+        return self.transaction!.native_id(operation)
+    }
+
+    fn execute(list<value> parameters) → int ⇥ DbFault {
+        let int connection ← self.connection.native_id("db:prepared_execute")
+        let int owner ← self.owner_id("db:prepared_execute")
+        let int statement ← identity(self.lease, "PreparedWrite", "db:prepared_execute")
+        let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
+        let value result ← call 'db:prepared_execute' (args) ↦ value
+        return checked_integer(value.get(result, "rows_changed"), "db:prepared_execute")
+    }
+
+    fn execute_returning_id(list<value> parameters) → InsertResult ⇥ DbFault {
+        if self.transaction is none {
+            throw DbFault { kind = "Bind", operation = "db:prepared_returning_id",
+                expected = "active transaction", observed = "connection statement" }
+        }
+        let int connection ← self.connection.native_id("db:prepared_returning_id")
+        let int owner ← self.owner_id("db:prepared_returning_id")
+        let int statement ← identity(self.lease, "PreparedWrite", "db:prepared_returning_id")
+        let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
+        let value result ← call 'db:prepared_returning_id' (args) ↦ value
+        return insertion_result(result)
+    }
+}
+
+@ public
+fn open(string path) → Connection ⇥ DbFault {
+    let channel lease ← call 'db:open' (path)
+    verify(lease, "Connection", "db:open")
+    return Connection { lease = lease }
+}

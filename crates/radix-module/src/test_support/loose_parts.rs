@@ -1,20 +1,15 @@
-//! Loose-parts test seam for synthetic HIR backend fixtures.
+//! Synthetic HIR fixtures forwarded to the shared source-codegen boundary.
 //!
-//! Synthetic-HIR fixtures — shapes source-level analysis helpers cannot
-//! express, including dangling-`DefId` error proofs — are packed with the
-//! driver's artifact-loader constructor (empty resolver/registry side tables)
-//! plus [`crate::semantic::analyze_function_facts`], the same fact computation
-//! the retired test-only entry performed, then forwarded through the
-//! production codegen entry with the driver-default Latin keyword surface.
+//! Tests use this seam for shapes that source analysis cannot construct, including deliberately
+//! invalid HIR. It copies the supplied HIR, type arena, and interner into an `AnalyzedModule`
+//! through the artifact-loader constructor and computes function facts. Other semantic tables
+//! and presentation are empty/default; this is not evidence that semantic analysis succeeded.
 //!
-//! This seam is a constructor plus one forward: no per-target dispatch lives
-//! here, so tests exercise the single production chain and its effect seams
-//! exactly as package builds do.
-//!
-//! # Errors
-//!
-//! Returns [`CodegenError`] as [`generate_from_analyzed_with_options`] does
-//! for the synthetic module.
+//! Fixture authors must keep symbols and type IDs coherent with the supplied arenas, except for
+//! the precise defect under test. Dispatch applies production rejection gates and target feature
+//! checks with application mode and Latin spellings. It does not run the front end, discover
+//! imports, or supply package analysis. Errors are `CodegenError` values; the seam performs no
+//! file/process I/O. Use source-based driver tests when a backend depends on real analysis facts.
 
 use crate::codegen::{CodegenError, OutputMode, Target, generate_from_analyzed_with_options};
 use crate::diagnostics::DiagnosticArg;
@@ -23,13 +18,30 @@ use crate::lexer::Interner;
 use crate::locale::{KeywordSurface, latin_locale_pack};
 use crate::semantic::TypeTable;
 
-/// Build a minimal analyzed carrier from hand-constructed HIR and dispatch it
-/// through the production entry.
+/// Emit a synthetic HIR fixture with copied arenas and minimal analysis metadata.
+///
+/// `hir` must use `types` and `interner` for its type and symbol IDs; copies retain their numeric
+/// identities. Apart from function facts, resolver/import/provenance/shape/provider tables are
+/// defaulted rather than derived. The synthetic carrier uses stamp zero, reserved from live
+/// analyses, and is forwarded to [`generate_from_analyzed_with_options`] with Latin spellings,
+/// `OutputMode::Application`, and no module name. Inputs are not mutated.
+///
+/// Prefer a real analyzed module for facts this seam cannot synthesize. A deliberately malformed
+/// fixture may test a documented rejection, but arbitrary invalid IDs are not made safe here:
+/// downstream arena lookups may panic. Success proves only that shared dispatch accepted this
+/// fixture for the selected HIR emitter, not semantic validity or executable behavior.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] for a malformed type-table snapshot or a backend
-/// emission error.
+/// Returns [`CodegenError`] with issue `type_table_snapshot_failed` if the copied type snapshot
+/// cannot be reconstructed. Otherwise propagates dispatch errors, including recovery HIR,
+/// unsupported type/leaf use, unavailable targets, targets outside this HIR dispatch route,
+/// and backend-specific refusals. No compiler diagnostic conversion occurs here.
+///
+/// # Panics
+///
+/// May panic in function-fact analysis or emission if fixture symbols/type IDs violate the
+/// corresponding arena contracts. This helper does not validate all HIR references.
 pub fn generate_from_loose_parts(
     target: Target,
     hir: &HirModule,
@@ -45,9 +57,8 @@ pub fn generate_from_loose_parts(
         // unreachable for analyzed units (`AnalysisStamp::next` starts at 1).
         crate::semantic::AnalysisStamp::from_persisted(0),
         interner.clone(),
-        // `TypeTable` is not `Clone`; the snapshot round-trip is the copy
-        // path (it can only fail on tables missing primitives that
-        // `TypeTable::new()` preloads, so a live table always round-trips).
+        // Snapshot reconstruction is the available copy path for the non-Clone type arena.
+        // It preserves IDs and checks primitives and referenced arena bounds before dispatch.
         type_table,
         crate::semantic::Resolver::default(),
         hir.clone(),
@@ -61,6 +72,13 @@ pub fn generate_from_loose_parts(
         crate::semantic::RadixLaneMetadata::default(),
         Vec::new(),
         radix_hir::TensorEdgePolicyTable::default(),
+        crate::semantic::passes::kernel_eligibility::infer(
+            hir,
+            &crate::semantic::Resolver::default(),
+            types,
+            interner,
+            &radix_hir::TensorEdgePolicyTable::default(),
+        ),
         #[cfg(feature = "mir-core")]
         crate::driver::GraphicsSourceFacts::default(),
         Vec::new(),

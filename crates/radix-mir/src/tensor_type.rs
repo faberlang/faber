@@ -1,18 +1,28 @@
-//! Shared tensor-type literal-dimension and kernel-element-layout helpers.
+//! Shared tensor shape reading and scalar-buffer classification for kernel consumers.
 //!
-//! The ABI contract resolver and the plan-mapping pass both need the literal
-//! dims of a tensor-typed MIR type and the kernel-scalar element-layout
-//! predicate. This is the single implementation; each caller maps the shared
-//! error (a stable `&'static str` message) onto its own error type.
+//! The ABI resolver, plan mapping, expansion analysis, and elementwise planning read the
+//! same semantic tensor/index arena through `MirValidationContext`. These helpers preserve
+//! axis order, distinguish literal extents from nonliteral tuple entries, and compute checked
+//! element counts. They do not infer shapes, resolve aliases around tensors, or select a
+//! target-specific storage encoding.
+//!
+//! Callers must supply valid type/index IDs. Failures are stable message strings, mapped by
+//! each consumer to its own error type. In particular the nonliteral-dimension message lets
+//! ABI/plan readers distinguish runtime-shaped counts from zero extents and overflow; those
+//! latter failures must not become runtime-count sentinels. No arena mutation, diagnostics,
+//! file access, or execution occurs here. Target capability checks follow these shared facts.
 
 use crate::{MirScalarLayout, MirType, MirValidationContext};
 use radix_types::{IndexExpr, Type};
 
-/// One dimension of a tensor-typed MIR type: a compile-time literal, or an
-/// extent that is only bound at run time.
+/// One tensor extent as seen by shape readers, without retaining its original index ID.
+/// Nonliteral tuple entries are deliberately coarse: `Runtime` is not proof that a runtime
+/// binding exists or that inference succeeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dim {
+    /// Literal extent, including zero; positivity is checked separately when counting.
     Literal(u64),
+    /// Any nonliteral tuple entry, including symbolic, inferred, or runtime-bound indices.
     Runtime,
 }
 
@@ -20,17 +30,27 @@ pub(crate) enum Dim {
 /// literal one is required. The ABI count reader matches on it to keep the
 /// lane-form runtime-shaped marker.
 pub(crate) const NON_LITERAL_DIM_MESSAGE: &str = "kernel collection op requires literal dimensions";
+/// Refusal for a zero extent where an actual kernel buffer count is required.
 pub(crate) const ZERO_LITERAL_DIM_MESSAGE: &str =
     "kernel tensor shape requires positive literal dimensions";
+/// Refusal when the literal factors cannot be multiplied within `u64`.
 pub(crate) const DIM_PRODUCT_OVERFLOW_MESSAGE: &str = "kernel tensor shape element count overflows";
+/// Refusal when a literal product collides with the reserved run-time-shaped marker.
+pub(crate) const DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE: &str =
+    "kernel tensor shape element count collides with the runtime-shaped marker";
 
-/// Shape dims of a tensor-typed MIR type (a flat literal is a rank-1 shape; a
-/// tuple is the dim list). A non-literal dim is [`Dim::Runtime`]; a shape with
-/// no known rank is an error.
+/// Read axis-ordered extents of a direct tensor type without evaluating index expressions.
 ///
-/// The error is a stable message string; callers map it onto their own error
-/// type (the ABI resolver and the plan-mapping pass differ in error type but
-/// share the message text).
+/// A top-level literal is rank one; a tuple supplies its entries in order, including an empty
+/// tuple for rank zero. Every nonliteral tuple entry becomes `Dim::Runtime`. Literal zero
+/// and large values are retained: this reader alone proves neither positivity nor count fit.
+///
+/// # Errors
+/// Returns a stable message for a non-tensor type or a top-level shape that is neither a
+/// literal nor a tuple. A top-level runtime expression is rejected rather than assumed rank one.
+///
+/// # Panics
+/// Panics when a type or referenced index ID is outside the supplied validation arenas.
 pub(crate) fn tensor_dims(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -51,8 +71,15 @@ pub(crate) fn tensor_dims(
     }
 }
 
-/// Literal shape dims of a tensor-typed MIR type; a run-time extent is an
-/// error. See [`tensor_dims`].
+/// Read a tensor's literal extents in axis order, accepting an empty rank-zero shape.
+/// Zero extents and products are not checked here; use `dims_product_checked` when counting.
+///
+/// # Errors
+/// Propagates `tensor_dims` failures or returns `NON_LITERAL_DIM_MESSAGE` for any nonliteral
+/// tuple entry. No symbolic index arithmetic is evaluated.
+///
+/// # Panics
+/// Panics under the same invalid-arena-ID conditions as `tensor_dims`.
 pub(crate) fn tensor_literal_dims(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -68,8 +95,15 @@ pub(crate) fn tensor_literal_dims(
 
 /// Checked element count of a shape dim list. A run-time dim is a refusal, a
 /// zero literal dim is a refusal (no empty kernel buffer), and a product that
-/// overflows `u64` is a refusal — never a saturated count that downstream reads
-/// as a literal allocation size.
+/// overflows `u64` or collides with the reserved run-time marker is a refusal — never a saturated
+/// count that downstream reads as a literal allocation size. An empty list has product one.
+///
+/// # Errors
+/// Returns the zero/overflow message as soon as the corresponding literal factor is seen. When
+/// there are no runtime entries, the marker-collision message follows a complete literal product.
+/// Runtime entries are remembered but do not stop scanning: a later zero or overflowing literal
+/// product takes precedence. Otherwise any runtime entry yields `NON_LITERAL_DIM_MESSAGE` rather
+/// than a partial product.
 pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     let mut product: u64 = 1;
     let mut has_runtime_dim = false;
@@ -88,20 +122,25 @@ pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     }
     if has_runtime_dim {
         Err(NON_LITERAL_DIM_MESSAGE)
+    } else if product == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+        Err(DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE)
     } else {
         Ok(product)
     }
 }
 
-/// Whether a scalar layout is a kernel buffer element — the only scalar
-/// layouts a kernel storage buffer can carry. Language booleans keep their
-/// one-bit value layout but use one canonical byte per device-buffer cell.
+/// Whether the shared kernel ABI admits this scalar as a buffer cell.
+///
+/// This is not a per-target capability check; consumers may impose narrower restrictions.
+/// Booleans keep their one-bit value layout but use a canonical byte per device-buffer cell.
+/// Returning true neither computes a byte stride nor allocates storage.
 pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
     matches!(
         layout,
         MirScalarLayout::Bool
             | MirScalarLayout::Bf16
             | MirScalarLayout::F32
+            | MirScalarLayout::F64
             | MirScalarLayout::I32
             | MirScalarLayout::U32
             | MirScalarLayout::I64
@@ -109,6 +148,30 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
             | MirScalarLayout::D64
             | MirScalarLayout::U8
     )
+}
+
+/// Whether a scalar layout is admitted as the element of a device tensor view.
+///
+/// The shared scalar ABI can describe native `f64` values, but the device-view
+/// transport has not proved their storage and target handling. Keep that path
+/// closed until it has an end-to-end representation.
+pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
+    layout != MirScalarLayout::F64 && is_kernel_element_layout(layout)
+}
+
+/// Whether a semantic type is the unsized `fractus` default, following aliases.
+///
+/// Its inferred `f64` layout is not an explicit f64 representation and must not
+/// be treated as a supported kernel storage scalar.
+pub(crate) fn is_default_fractus_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+    let mut semantic = ty.semantic_id();
+    loop {
+        match validation.types.get(semantic) {
+            Type::Alias(_, target) => semantic = *target,
+            Type::Primitive(radix_types::Primitive::Fractus) => return true,
+            _ => return false,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,33 @@
-//! Package-mode CLI commands: `build`, `check`, and `emit`.
+//! Product policy and dispatch for filesystem-backed `build`, `check`, and `emit` commands.
 //!
-//! Routes package-shaped inputs to target-specific builders (Rust/Cargo,
-//! MIR images, Go, Wasm, …) while single-file and stdin paths keep legacy
-//! emit behaviour. Target availability follows compile-time feature gates.
+//! Service command values enter here; artifact paths, emitted output, or a check verdict leave
+//! through the command's output streams. This module owns input-shape routing, target precedence,
+//! diagnostic presentation, output placement, and process termination. Parsing, analyzed HIR and
+//! its companion arenas, package linking, MIR lowering, and validation stay in `radix::module` and
+//! `radix::program`; target builders and Cargo integration live in neighbouring `package` modules.
+//! HIR and MIR identities remain compiler-owned: lowered callbacks consume matching arenas and
+//! metadata rather than resolving names from emitted text.
+//!
+//! Argument-based package entry points require a path, not stdin, and use only the first input.
+//! They resolve relative paths before package discovery. An explicit build/check target overrides
+//! a manifest target, but does not hide a malformed manifest. Routing predicates select a compiler
+//! path, not a capability guarantee: compile-time feature gates and downstream target refusals
+//! remain separate checks. Plain checking does not prove backend acceptance; permissive checking
+//! can even accept specific unresolved-name/import errors without a fully successful analysis.
+//!
+//! Fatal command failures print to stderr and terminate using `exit_status` classification;
+//! compilation helpers can instead return diagnostics with no output. Builds may create
+//! directories, overwrite generated files, take build locks, and invoke external toolchains.
+//! Successful builds print an artifact path to stdout; emission prints source/reflection or
+//! writes a requested file. Formatting and linting use `crate::postprocess` and may launch tools.
+//! Device advice can prepare images but does not execute the user's program. Its text reports
+//! use stderr; JSON Lines use stdout while ordinary diagnostics and the check verdict stay on
+//! stderr. File writes and already printed reports are not rolled back after a later failure.
+//!
+//! Start with `use_package_compiler` for emission routing or `use_package_compiler_for_build` for
+//! linking-aware routing, then follow `cmd_build`, `cmd_check_package`, or `cmd_emit_package`.
+//! Locale selection is in `package::locale`, target availability in `package::target_gate`, and
+//! compiler artifact assembly in `radix::program::emit` and `radix::program::mir`.
 
 use radix::module::CompileResult;
 use radix::module::codegen::Target;
@@ -28,13 +53,9 @@ use super::read_manifest;
 use super::{LlvmHostProfile, build_host_program_in};
 use super::{MANIFEST_FILE, config_with_locale};
 
-#[cfg(any(
-    feature = "hir-rust",
-    feature = "hir-go",
-    feature = "hir-ts",
-    feature = "mir-wasm",
-    feature = "mir-llvm"
-))]
+/// Adapt compiler-discovered layouts to the command's output-directory policy.
+///
+/// Source discovery remains in `radix::program::discovery`; only generated paths are relocated.
 pub(super) mod build_layout {
     use std::path::Path;
 
@@ -42,12 +63,19 @@ pub(super) mod build_layout {
 
     use crate::package::{MANIFEST_FILE, absolutize_path};
 
-    /// Layout for a package-mode build of `input`.
+    /// Discover source-side package paths and choose where generated build files belong.
     ///
-    /// A manifest-backed package owns its `target/` tree. A single `.fab` file
-    /// with no `faber.toml` above it has no package of its own: its generated
-    /// project and `target/` go under `out_dir`, never into the source directory.
-    /// The layout's `package_root` and `manifest_path` still name the source side.
+    /// Requires an absolute `input`; `out_dir` may be relative to the product's resolution base.
+    /// A manifest-backed package owns its `target/` tree, regardless of `out_dir`. A regular
+    /// non-manifest file with no ancestor `faber.toml` instead puts its generated project and
+    /// `target/` below the absolute `out_dir`. The original binary name, `package_root`, and
+    /// `manifest_path` are retained so downstream source and dependency lookup do not move.
+    /// Directory inputs retain the discovered layout too. This function reads discovery inputs
+    /// but does not create the returned directories.
+    ///
+    /// # Errors
+    ///
+    /// Returns a discovery diagnostic when the input or its manifest cannot yield a build layout.
     pub(in crate::package) fn discover_build_layout(
         input: &Path,
         out_dir: &Path,
@@ -65,8 +93,12 @@ pub(super) mod build_layout {
         })
     }
 
-    /// True for a regular source file that is not a manifest and has no
-    /// `faber.toml` in any ancestor directory.
+    /// Whether an existing regular file has no manifest in any ancestor directory.
+    ///
+    /// The file itself must not be named `faber.toml`; its extension is not checked. Supply an
+    /// absolute path so all containing directories are examined. Metadata probes use `is_file`/
+    /// `exists`, so unreadable or missing paths do not produce diagnostics here. This is a layout
+    /// heuristic, not manifest validation.
     pub(in crate::package) fn is_manifestless_single_file(input: &Path) -> bool {
         input.is_file()
             && input.file_name().and_then(|name| name.to_str()) != Some(MANIFEST_FILE)
@@ -76,45 +108,48 @@ pub(super) mod build_layout {
                 .any(|dir| dir.join(MANIFEST_FILE).exists())
     }
 }
-#[cfg(any(
-    feature = "hir-rust",
-    feature = "hir-go",
-    feature = "hir-ts",
-    feature = "mir-wasm",
-    feature = "mir-llvm"
-))]
+/// Command-local layout discovery, including relocation for manifestless files.
 pub(super) use build_layout::discover_build_layout;
 
-/// Print `message` and terminate with the internal-failure class: the caller
-/// reports a compile step that produced nothing without a diagnostic.
+/// Report an internal compiler-output mismatch and terminate with the software-error class.
+///
+/// The caller has received an output variant that its selected build route cannot consume; this
+/// is not a source diagnostic. Prints `message` to stderr and does not return or unwind.
 fn fail(message: &str) -> ! {
     eprintln!("{message}");
     crate::exit_status::exit_software();
 }
 
-/// Terminate after a compile that produced no output; the diagnostics were
-/// already printed.
-fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
+/// Print the compilation-failure summary and terminate after diagnostics were reported.
+///
+/// The caller must print `diagnostics` first; this function does not render them again. Error
+/// diagnostics determine the exit class through `exit_status::exit_for_compile_failure`. An empty
+/// slice, or one without a classified error, falls back to the source-data error class. It never
+/// returns and does not unwind the caller's stack.
+pub fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
     eprintln!("compilation failed");
     crate::exit_status::exit_for_compile_failure(diagnostics);
 }
 
 /// Exit when a build target was requested but this `faber` binary lacks its feature.
 ///
-/// WHY: the gate takes the `Target`, not a spelling, so the name shown is
-/// always the canonical one (`wasm-text`) and never a caller-surface alias
-/// (`wasm`) the user may not have typed.
+/// Taking `Target` rather than a CLI spelling keeps the refusal's target name canonical, even
+/// when the caller accepted an alias. Rendering and the unavailable exit class belong to the gate.
 #[cfg(any(
     not(feature = "hir-fhir"),
     not(feature = "mir-llvm"),
     not(feature = "mir-wasm"),
     not(feature = "mir-metal"),
     not(feature = "hir-go"),
+    not(feature = "hir-python"),
 ))]
 fn exit_target_feature_unavailable(target: Target) -> ! {
     super::target_gate::exit_target_not_in_this_build(target)
 }
 
+/// Refuse a MIR package operation when this binary has no runner integration.
+///
+/// Prints rebuild guidance to stderr and terminates with the unavailable exit class.
 #[cfg(not(feature = "runner"))]
 fn exit_runner_feature_unavailable() -> ! {
     eprintln!(
@@ -123,8 +158,14 @@ fn exit_runner_feature_unavailable() -> ! {
     crate::exit_status::exit_unavailable();
 }
 
-/// Report a diagnostic's message and terminate.
-fn fail_with_diagnostic(diag: &radix::module::Diagnostic) -> ! {
+/// Render one fatal diagnostic to stderr and terminate using its exit classification.
+///
+/// Uncoded I/O diagnostics use the plain renderer. Diagnostics carrying all of `path`, `base`,
+/// and `artifact` retain their own message and optional display label; otherwise coded I/O uses
+/// the plain renderer and non-I/O uses the message alone. No locale pack is consulted here.
+/// Severity is not a success test: callers must invoke this only for a failure. It never returns
+/// and does not unwind the caller's stack.
+pub fn fail_with_diagnostic(diag: &radix::module::Diagnostic) -> ! {
     let has_path_context = ["path", "base", "artifact"]
         .iter()
         .all(|name| diag.args.iter().any(|arg| arg.name == *name));
@@ -144,7 +185,10 @@ fn fail_with_diagnostic(diag: &radix::module::Diagnostic) -> ! {
     crate::exit_status::exit_for_diagnostic(diag);
 }
 
-/// Print `diagnostics` in normal mode, then terminate with `message`.
+/// Report a fatal diagnostic batch in normal mode and append a summary.
+///
+/// Uses the same rendering and exit-classification policy as `report_diagnostics_and_exit_mode`,
+/// with `DiagnosticMode::Normal`.
 fn report_diagnostics_and_exit(
     diagnostics: &[radix::module::Diagnostic],
     locale_pack: Option<&radix::module::locale::LocalePack>,
@@ -155,7 +199,15 @@ fn report_diagnostics_and_exit(
     crate::exit_status::exit_for_diagnostics(diagnostics);
 }
 
-fn report_diagnostics_and_exit_mode(
+/// Print a fatal diagnostic batch and summary to stderr, then terminate without unwinding.
+///
+/// `mode` selects normal or expanded rendering through `crate::postprocess::print_diagnostics`.
+/// `locale_pack` is the diagnostic-message pack, not a reader-language override; `None` selects
+/// the renderer's built-in messages. Rendering failure terminates with the software-error class
+/// before the summary. Otherwise `message` is printed even for an empty diagnostic slice, and
+/// error diagnostics determine the exit class; an empty or warning-only slice uses the generic
+/// failure class. Callers must already have decided that the operation failed.
+pub fn report_diagnostics_and_exit_mode(
     diagnostics: &[radix::module::Diagnostic],
     locale_pack: Option<&radix::module::locale::LocalePack>,
     message: &str,
@@ -166,12 +218,35 @@ fn report_diagnostics_and_exit_mode(
     crate::exit_status::exit_for_diagnostics(diagnostics);
 }
 
-/// Execute the user-facing `faber build` command.
+/// Build the requested filesystem input and print the resulting artifact path to stdout.
 ///
-/// Package Rust builds emit a generated Cargo crate and then delegate binary
-/// production to Cargo. Direct-file builds and non-Rust targets keep the legacy
-/// single-output behavior so package ergonomics do not change unrelated command
-/// paths.
+/// Resolves `command.input` against package policy: an explicit target wins over the manifest,
+/// then `use_package_compiler_for_build` chooses package or module compilation. A manifest is
+/// still read when the target is explicit. The selected target must be compiled into this binary;
+/// EVM is refused because it is an emit-only route. Reader and diagnostic locales are resolved
+/// separately, and the warning policy is installed before compilation. `safe` is combined with
+/// the manifest setting to select the default kernel tier.
+///
+/// Package artifact routes may write MIR/FHIR images or a Wasm module set; source-target builders
+/// may assemble multi-file projects and run their toolchain. Rust package builds emit a generated
+/// crate plus dependency crates and hold a build lock through Cargo invocation. A non-package
+/// Rust input also uses Cargo when its analyzed runtime plan requires a generated crate. Other
+/// outputs are postprocessed and written as one file, except native `clif` objects, which are
+/// linked into an executable. Success therefore promises the selected route's artifact, not
+/// necessarily an executable. Output-directory overrides are interpreted by the selected builder,
+/// not uniformly by this dispatcher.
+///
+/// `format` and `linter` request postprocessing on routes that support it; they do not change
+/// semantic analysis. Optional postprocessing failures warn and retain the last successful text.
+/// The handler does not run the resulting program. Returning normally means the artifact path
+/// was printed, not that an emitted image/source file was linked or is runnable on this host.
+///
+/// # Failures
+///
+/// Compilation and required build-tool failures print diagnostics and terminate the process.
+/// Invalid command shapes use the usage class, missing features the unavailable class, and direct
+/// output-write failures the cannot-create class. An unexpected Cranelift output variant is an
+/// internal software error. Generated files can remain after any later compilation/tool failure.
 pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: bool, safe: bool) {
     if let Some(message) = locale_without_package_error(
         command.locale.as_deref(),
@@ -196,7 +271,13 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     if !super::target_gate::target_compiled_in(target) {
         super::target_gate::exit_target_not_in_this_build(target);
     }
-    let is_package = use_package_compiler(target, &raw_input_path, command.package);
+    if target == Target::MirEvm {
+        eprintln!(
+            "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
+        );
+        crate::exit_status::exit_usage();
+    }
+    let is_package = use_package_compiler_for_build(target, &raw_input_path, command.package);
     let input_path = if is_package {
         super::absolutize_path(&raw_input_path)
     } else {
@@ -241,6 +322,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         let locale_pack = config.locale_pack.clone();
         (config, locale_pack)
     };
+    let config = config.with_device_mode(command.device_mode);
     let config = if safe {
         config.with_safe_kernels()
     } else {
@@ -342,11 +424,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         return;
     }
 
-    // Stage 9 S9.2: `faber build --target llvm-host` routes to the shared
-    // package-to-LLVM builder + native verify/link (the SAME builder the
-    // pairwise harness uses). Never Rust codegen for the program, never a `cc`
-    // fallback; fails with a structured diagnostic when the toolchain or
-    // runtime archive is unavailable or the host triple is unsupported.
+    // Native LLVM builds must use their own verification/linking path, not generated Rust
+    // or a fallback source compiler. The builder reports toolchain and runtime failures.
     if is_package && target == Target::MirLlvmHost {
         #[cfg(not(feature = "mir-llvm"))]
         exit_target_feature_unavailable(Target::MirLlvmHost);
@@ -371,11 +450,11 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
-    // U6-D: package Wasm builds emit one package-aware module per unit and
-    // print the module output directory. Linking/running is external (the
-    // product host's job); the build artifact is the module set + link
-    // manifest. The `wasm` target is the text target — binary conversion is
-    // an external-tool step (`wat2wasm` / `wasm-tools parse`).
+    // Package Wasm builds emit one package-aware module per unit and print the
+    // module output directory. Linking/running is external (the product host's
+    // job); the build artifact is the module set + link manifest. The `wasm`
+    // target is the text target — binary conversion is an external-tool step
+    // (`wat2wasm` / `wasm-tools parse`).
     if is_package && target == Target::MirWasm {
         #[cfg(not(feature = "mir-wasm"))]
         exit_target_feature_unavailable(Target::MirWasm);
@@ -405,7 +484,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
-    // SGR-U2: `.fab` metal-text builds use the package lane. The interpreted
+    // `.fab` metal-text builds use the package lane. The interpreted
     // merged consumer instantiates library imports so concrete imported device
     // registrations join the entry-role map before the probe; the single-file
     // lane has no registrations and fails the empty-kernels gate.
@@ -436,7 +515,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
-    // WHY: browser products are TypeScript-target builds (private backend).
+    // Browser products use the TypeScript target and a separate product build
+    // path.
     #[cfg(feature = "hir-ts")]
     if is_package && target == Target::HirTypeScript {
         let layout = match discover_build_layout(&input_path, &command.out_dir) {
@@ -479,8 +559,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     }
 
     // Package Go builds write target/faber/go (module, vendored runtime) and
-    // run the backend recipe's build command. The multi-module file
-    // collection travels inside the compile result itself (FBR-P2-003).
+    // run the backend recipe's build command. The multi-module file collection
+    // travels inside the compile result itself.
     if is_package && target == Target::HirGo {
         #[cfg(not(feature = "hir-go"))]
         exit_target_feature_unavailable(Target::HirGo);
@@ -504,6 +584,71 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
                     return;
                 }
                 Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+            }
+        }
+    }
+
+    // C builds need the complete module set and embedded header-only runtime at the link
+    // step; the generic single-output path below cannot supply sibling translation units.
+    if is_package && target == Target::HirC {
+        #[cfg(not(feature = "hir-c"))]
+        super::target_gate::exit_target_not_in_this_build(target);
+        #[cfg(feature = "hir-c")]
+        {
+            let layout = match discover_build_layout(&input_path, &command.out_dir) {
+                Ok(l) => l,
+                Err(d) => fail_with_diagnostic(&d),
+            };
+            match super::c_build::build_c_program(
+                &config,
+                &input_path,
+                &layout,
+                command.release,
+                locale_pack.as_ref(),
+                command.diagnostic_mode,
+            ) {
+                Ok(program) => {
+                    println!("{}", program.binary.display());
+                    return;
+                }
+                Err(failure) => failure.exit(locale_pack.as_ref(), command.diagnostic_mode),
+            }
+        }
+    }
+
+    // Package Python builds write target/faber/python: the entry main.py
+    // plus every sibling unit as its own importable module file (imports
+    // spelled by the per-unit emitter), and print the entry. An explicit
+    // --out-dir relocates the module set. No backend recipe runs: python3
+    // executes the entry directly.
+    if is_package && target == Target::HirPython {
+        #[cfg(not(feature = "hir-python"))]
+        exit_target_feature_unavailable(Target::HirPython);
+        #[cfg(feature = "hir-python")]
+        {
+            let layout = match discover_build_layout(&input_path, &command.out_dir) {
+                Ok(l) => l,
+                Err(d) => fail_with_diagnostic(&d),
+            };
+            match super::python_build::build_python_program(
+                &config,
+                &input_path,
+                &layout,
+                &command.out_dir,
+                format,
+                linter,
+                locale_pack.as_ref(),
+                command.diagnostic_mode,
+            ) {
+                Ok(entry) => {
+                    println!("{}", entry.display());
+                    return;
+                }
+                Err(diagnostics) => super::build_recipe::report_and_exit_mode(
+                    &diagnostics,
+                    locale_pack.as_ref(),
+                    command.diagnostic_mode,
+                ),
             }
         }
     }
@@ -559,7 +704,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
             Ok(l) => l,
             Err(d) => fail_with_diagnostic(&d),
         };
-        // FBR-P2-004: the per-package advisory lock spans the full emit + cargo
+        // The per-package advisory lock spans the full emit + cargo
         // sequence (library crates, generated crate snapshot, Cargo invocation)
         // so concurrent builds of this package cannot interleave files from
         // different runtime plans. Dropped when the block ends.
@@ -596,7 +741,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
                 command.diagnostic_mode,
             );
         }
-        // G4: emit native-binding library crates before the application crate links them.
+        // Emit native-binding library crates before the application crate links them.
         match super::library_link::emit_linked_library_crates(&layout.package_root, &layout) {
             Ok(linked) => {
                 runtime_plan.library_path_deps = linked
@@ -668,7 +813,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
-    // Legacy single-file path (direct .fab files, other targets, or --out-dir override cases)
+    // Routes without a dedicated project/image builder expose the emitted artifact as one
+    // file. Selecting an output directory alone does not select this route.
     let output_path =
         radix::services::build_output_path(&command.out_dir, &input_path, target, is_package);
 
@@ -678,8 +824,13 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     println!("{}", output_path.display());
 }
 
-/// Emit the generated crate with its runtime plan and delegate binary
-/// production to Cargo, returning the produced binary path.
+/// Write a generated Rust crate and build its binary or library artifact with Cargo.
+///
+/// Callers hold the layout's build lock across this operation so crate files and the runtime
+/// plan cannot be interleaved with another build. `code` is already postprocessed; `meta == None`
+/// omits optional manifest metadata. `plan.is_library_crate()` selects the library invocation and
+/// `release` selects the build profile. Returns the builder's artifact path, which need not name
+/// a binary. Emission or Cargo failures are reported and terminate the process.
 #[cfg(feature = "hir-rust")]
 fn emit_crate_and_build(
     layout: &radix::program::discovery::BuildLayout,
@@ -691,7 +842,7 @@ fn emit_crate_and_build(
     if let Err(d) = emit_generated_crate_with_runtime_plan(layout, code, meta, plan) {
         fail_with_diagnostic(&d);
     }
-    let built = if plan.library_crate {
+    let built = if plan.is_library_crate() {
         invoke_cargo_build_library(layout, release)
     } else {
         invoke_cargo_build(layout, release)
@@ -702,8 +853,11 @@ fn emit_crate_and_build(
     }
 }
 
-/// Create the output path's parent and write `bytes`, exiting with a
-/// structured error message on failure.
+/// Create parent directories and overwrite a single output file with `bytes`.
+///
+/// Writes directly rather than atomically; no rollback is attempted after a partial write.
+/// Directory-creation and write failures print the affected path and terminate with the
+/// cannot-create exit class rather than returning a compiler diagnostic.
 fn write_output_file(output_path: &Path, bytes: &[u8]) {
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).unwrap_or_else(|err| {
@@ -721,7 +875,14 @@ fn write_output_file(output_path: &Path, bytes: &[u8]) {
     });
 }
 
-/// Structured runtime plan for a single `.fab` file (no package manifest).
+/// Reanalyze a module input to derive Rust crate dependencies from semantic facts.
+///
+/// Reads UTF-8 source and uses `analyze_prepared_program_path` so HIR and its type arena come
+/// from the same session. Runtime and regex dependencies are collected from those facts rather
+/// than guessed from emitted text; an async entry or any async function requests Tokio. No entry
+/// means a library crate. Host selection, non-runtime routes, and library path dependencies are
+/// left empty on this non-package route. Read and analysis failures return diagnostics without
+/// printing them or writing a crate.
 #[cfg(feature = "hir-rust")]
 fn single_file_rust_runtime_plan(
     config: &radix::module::Config,
@@ -757,13 +918,20 @@ fn single_file_rust_runtime_plan(
         non_runtime_routes: std::collections::BTreeSet::new(),
         library_path_deps: Vec::new(),
         // A file with no entry point cannot be a binary crate: build a library.
-        library_crate: analysis.hir.entry.is_none(),
+        crate_root: if analysis.hir.entry.is_none() {
+            super::RustCrateRoot::Library
+        } else {
+            super::RustCrateRoot::Binary
+        },
     })
 }
 
-/// Resolve the build target: an explicit CLI target wins, otherwise the
-/// package manifest's `build.target`. A manifest read failure or unsupported
-/// target is fatal, including when the CLI explicitly overrides a valid target.
+/// Resolve the manifest before applying an explicit CLI target override.
+///
+/// A discovered manifest supplies its declared target, or FHIR when it declares none. With no
+/// manifest, `command.target` is the fallback. Reading first ensures that a malformed manifest or
+/// unsupported declaration remains fatal even when the CLI target would otherwise override it.
+/// Availability in this binary is checked separately by the caller.
 fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Path) -> Target {
     let manifest_target = match manifest_build_target_for_input(input_path) {
         Ok(target) => target,
@@ -779,25 +947,38 @@ fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Pa
     }
 }
 
-/// Decide whether an input path should enter package-mode command handling.
+/// Recognize target-independent package shapes for semantic checking.
 ///
-/// Directory, manifest, and `.fab` entry files are package-shaped by default so
-/// builtin library imports (`norma:…`) resolve through the package loader.
-/// Stdin and non-Faber paths still use legacy single-file commands unless the
-/// caller forces package mode.
+/// Existing directories, paths named `faber.toml`, and `.fab` paths qualify so checks can resolve
+/// imports through the package loader. File existence is not required for the latter two shapes;
+/// discovery reports missing inputs later. The argument wrapper, not this predicate, excludes
+/// stdin, and the command caller handles forced package mode.
 fn should_treat_as_package(path: &std::path::Path) -> bool {
     path.is_dir()
         || path.file_name().and_then(|name| name.to_str()) == Some(MANIFEST_FILE)
         || path.extension().is_some_and(|ext| ext == "fab")
 }
 
-/// Target-aware package routing for emit/build.
+/// Target-aware package routing shared by emission and explicit-target check probes.
 ///
-/// Single `.fab` files use the package loader for Rust, package-image, and
-/// metal-text targets so `norma:*` imports resolve through the package graph
-/// and metal-text sees the merged consumer's imported device registrations.
-/// MIR probe targets and HIR inspection targets (`go`, `ts`) use the radix
-/// single-file path, matching `radix emit`.
+/// `force_package`, an existing directory, or a path named `faber.toml` selects the package
+/// compiler for any target. Otherwise only a `.fab` extension can qualify. Rust, package-image,
+/// and selected MIR targets use package discovery even for a lone file so imports can participate
+/// in graph analysis; Metal text emission needs the merged consumer's device registrations.
+/// Other targets retain the module route unless the Cranelift import probe below accepts them.
+/// This is a routing decision, not an inventory of implemented package artifact builders.
+///
+/// Cranelift uses the package-MIR object route when the file declares a non-kernel, non-`norma:`
+/// import: an entry-only object cannot link sibling definitions. The probe reads existing source
+/// with the default reader pack and suppresses read/parse failures; it is not full locale-aware
+/// import resolution. C keeps its single-file emit/refusal route here; only the build predicate
+/// widens it for linking.
+///
+/// Relative paths are interpreted against the current directory, not normalized here. Neither a
+/// manifest name nor the extension-only cases require existence. A true result does not establish
+/// valid input, successful discovery, or target availability; false does not establish invalid
+/// input. The argument wrapper additionally excludes empty input and stdin. This predicate emits
+/// no diagnostics, creates no files, and does not compile the source.
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
     if force_package {
         return true;
@@ -819,12 +1000,15 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
         ) {
             return true;
         }
-        // A lone file that imports a sibling module is package-shaped for the
-        // native `clif` lanes: a single-file object carries no linked sibling
-        // code, so the imported call would decline as CODEGEN001
-        // `external definition call`. The package-MIR emitter links the import
-        // graph, the same route `faber run` already interprets such files
-        // through. Files without such imports keep the single-file route.
+        // A lone file that imports a sibling module is package-shaped for
+        // the native `clif` lane: a single-file object carries no linked
+        // sibling code, so the imported call would decline as CODEGEN001
+        // (`external definition call`). The package emitter links the
+        // import graph, the same route `faber run` already interprets such
+        // files through. Files without such imports keep the single-file
+        // route. The `c` target keeps its single-file emit route and its
+        // named import refusal here; only `faber build` widens the rule
+        // (`use_package_compiler_for_build`).
         if target == Target::MirClif && super::manifestless_file_declares_non_kernel_import(path) {
             return true;
         }
@@ -832,10 +1016,41 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
     false
 }
 
+/// Build-only package routing: [`use_package_compiler`] plus the C build's
+/// wider rule.
+///
+/// `faber build --target c` sends a lone importing `.fab` to the C package
+/// builder, because a build must link: a single translation unit carries no
+/// sibling code, so the imported call would decline as CODEGEN001
+/// (`import (library modules)`) and no binary could come out. Emit and check
+/// keep the shared single-file route and its named refusal — emission is an
+/// inspection surface, not a link step.
+///
+/// The extra case uses the same source-reading import probe as `clif`: kernel and `norma:`
+/// imports alone do not widen the route, and probe failures do not become diagnostics here.
+/// Paths follow the shared predicate's current-directory policy; no directories or artifacts are
+/// created. Like the shared predicate, a true result does not prove target availability or input
+/// validity. This differs from semantic package detection, which admits `.fab` for any target.
+pub fn use_package_compiler_for_build(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+) -> bool {
+    if use_package_compiler(target, path, force_package) {
+        return true;
+    }
+    target == Target::HirC
+        && path.extension().is_some_and(|ext| ext == "fab")
+        && super::manifestless_file_declares_non_kernel_import(path)
+}
+
 /// CLI-argument variant of [`use_package_compiler`].
 ///
-/// See [`should_treat_as_package_from_args`] for the stdin guard shared with
-/// check-only routing.
+/// Empty `input` and a first argument of `-` return false even when `force_package` is true:
+/// package discovery requires filesystem paths. Otherwise only `input[0]` is used, made absolute
+/// against the product's resolution base, and passed to [`use_package_compiler`]. Additional
+/// arguments are ignored. Filesystem probes and import-probe failures follow that predicate's
+/// contract; this helper neither prints diagnostics nor validates the input list's arity.
 pub fn use_package_compiler_from_args(
     target: Target,
     input: &[String],
@@ -848,12 +1063,13 @@ pub fn use_package_compiler_from_args(
     use_package_compiler(target, &path, force_package)
 }
 
-/// CLI-argument variant of package-mode detection for commands without a target
-/// flag (for example `faber check`).
+/// Detect package-shaped arguments for checking independently of the selected target.
 ///
-/// Standard-input builds (`-`) cannot be package builds because package
-/// discovery needs filesystem paths for imports, manifests, and generated
-/// layouts.
+/// An empty list or first argument of `-` returns false, because stdin has no package discovery
+/// path. Otherwise only the first argument is absolutized and tested: existing directories,
+/// manifest names, and `.fab` extensions qualify. The latter two do not require an existing file.
+/// Extra arguments are ignored, and forced package mode must be handled by the caller. This
+/// predicate reports no diagnostics and does not prove that discovery or checking will succeed.
 pub fn should_treat_as_package_from_args(input: &[String]) -> bool {
     if input.is_empty() || input[0] == "-" {
         return false;
@@ -862,41 +1078,114 @@ pub fn should_treat_as_package_from_args(input: &[String]) -> bool {
     should_treat_as_package(&path)
 }
 
-/// Execute the package-aware `faber check` command.
+/// Command-layer hook for the `check --target T` refusal step.
 ///
-/// The permissive mode intentionally downgrades only unresolved/import-driven
-/// semantic errors; manifest, I/O, parse, and package-policy errors remain
-/// fatal because they prevent reliable package graph construction.
+/// The callback receives the selected target, original check command, absolute input path, and
+/// optional diagnostic-message pack (`None` uses built-in messages). It must report and terminate
+/// on target refusal, and return only when its probe succeeds. The product callback compiles or
+/// prepares the target route but discards its returned output; it does not link/run a finished
+/// program. Discarding that output does not undo compiler-side writes: the Wasm package route
+/// still emits module files. C file checks follow emit routing rather than the wider C build route.
 ///
-/// `complexity_budget` is the `--complexity-budget` CLI override and
-/// `kernel_complexity_budget` the `--kernel-complexity-budget` one (the
-/// advisory kernel-entry budget). Each falls back independently to its
-/// manifest `[check]` key, then to the driver's baked-in default.
+/// `cmd_check_package` invokes this only after analysis and requested lowering/advice succeed,
+/// before printing `ok`, and only for an explicit or qualifying manifest-declared target. Keeping
+/// printing and termination in the callback avoids making compiler analysis own CLI exit policy.
+pub type CheckTargetRefusalStep =
+    fn(Target, &radix::services::CheckCommand, &Path, Option<&radix::module::locale::LocalePack>);
+
+/// Analyze a filesystem-backed package and report `ok` to stderr on success.
+///
+/// Requires a nonempty `command.input` whose first element is not `-`; only that element is
+/// used and it is absolutized before discovery. Invalid input shape terminates with the usage
+/// class. Reader and diagnostic locale selection is delegated to `config_with_locale`; the
+/// command's already-loaded `diagnostics_locale_pack` is not used by this path. `command.package`
+/// does not choose semantic routing here: the caller has already selected package checking. It
+/// remains available to the optional target-refusal callback for that callback's compiler route.
+///
+/// `complexity_budget` and `kernel_complexity_budget` are independent CLI overrides for the
+/// ordinary and advisory kernel-entry budgets. `None` falls back to the corresponding manifest
+/// `[check]` key, then the driver's default. `check_target` overrides the manifest for analysis;
+/// a manifest without a declared target supplies FHIR, while no manifest falls back to Rust.
+/// A malformed manifest remains fatal despite a CLI override.
+///
+/// Target refusal is eligible for an explicit `check_target` or a manifest-declared build target
+/// on a non-library package. A library's declaration selects its consumers' target, not an entry
+/// artifact, so plain library checking stays analysis-only. Implicit defaults never trigger a
+/// refusal probe. Eligible targets are feature-gated here; `refusal_step == None` skips the
+/// compilation probe even for an eligible target. With `Some`, the callback must report/terminate
+/// on failure and return only on success; no returned artifact is retained.
+///
+/// Warning policy is applied before permissive classification. `command.permissive` treats only
+/// undefined-variable/type/function/member and absent-import codes as nonfatal, displaying them
+/// as warnings in normal mode but retaining their original severity in expanded output. Uncoded
+/// errors and all other codes remain fatal.
+///
+/// With no fatal errors, `lower` requests validated package MIR without execution (`runner` is
+/// required), and `device == Some` requests region and device-image advice before target refusal.
+/// `device == None` skips both advice reports. These operations can reanalyze the source; the
+/// initial successful check does not itself supply lowered MIR. CLI option conflicts are enforced
+/// by the command parser, not by this function. Manifest, analysis, lowering, or refusal failures
+/// print diagnostics and terminate using their classified status; advice-only rows are nonfatal.
+/// Device choice/feature validation happens before analysis, even when the source would fail.
+///
+/// Device reports use JSON Lines on stdout when `device.json` is true, otherwise text on stderr.
+/// This affects advice only: ordinary diagnostics, lowering failures, and the final `ok` remain
+/// on stderr. Region reports may already have been printed if a subsequent image/advice probe
+/// fails. A normal return means this command's selected checks passed, including its permissive
+/// policy; it is not by itself a certificate of fully typed HIR or executable target output.
 pub fn cmd_check_package(
     command: radix::services::CheckCommand,
     complexity_budget: Option<u32>,
     kernel_complexity_budget: Option<u32>,
     lower: bool,
     device: Option<DeviceAdviceRequest>,
+    check_target: Option<Target>,
+    refusal_step: Option<CheckTargetRefusalStep>,
 ) {
     if command.input.is_empty() || command.input[0] == "-" {
         eprintln!("error: package checking requires a path input");
         crate::exit_status::exit_usage();
     }
+    let json = device.is_some_and(|request| request.json);
     let advice_target = device.map(advice_target);
 
     let input_path = super::absolutize_path(std::path::Path::new(&command.input[0]));
 
-    // Resolve target from faber.toml so AIR-lane exempla with MIR-backed
-    // targets (e.g. fmir-text) do not trigger TARGETLANE001.
-    // A manifest that cannot be read or names an unsupported target is fatal,
-    // exactly as in `faber build`; a package with no manifest checks as
-    // `Target::HirRust`.
-    let check_target = match manifest_build_target_for_input(&input_path) {
-        Ok(Some(target)) => target,
-        Ok(None) => Target::HirRust,
+    // Analysis must use the selected target too: MIR-backed packages can otherwise fail
+    // target qualification under an unrelated default. Read the manifest before applying
+    // the CLI override so an invalid package configuration never becomes invisible.
+    let manifest_target = match manifest_build_target_for_input(&input_path) {
+        Ok(target) => target,
         Err(diag) => fail_with_diagnostic(&diag),
     };
+    // Only declarations or explicit flags request a backend probe; an implicit analysis
+    // default must not turn plain checking into compilation. Libraries are exempt from a
+    // declaration-only probe because image builders require an entry that libraries lack.
+    // An explicit target still asks for the full refusal surface, even for a library.
+    let refusal_target = if let Some(target) = check_target {
+        Some(target)
+    } else {
+        let declared = match super::manifest_declared_build_target(&input_path) {
+            Ok(declared) => declared,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        match declared {
+            Some(target) => {
+                let library = match super::manifest_declares_library(&input_path) {
+                    Ok(library) => library,
+                    Err(diag) => fail_with_diagnostic(&diag),
+                };
+                if library { None } else { Some(target) }
+            }
+            None => None,
+        }
+    };
+    if let Some(target) = refusal_target
+        && !super::target_gate::target_compiled_in(target)
+    {
+        super::target_gate::exit_target_not_in_this_build(target);
+    }
+    let check_target = check_target.or(manifest_target).unwrap_or(Target::HirRust);
 
     let (config, locale_pack) = match config_with_locale(
         check_target,
@@ -907,10 +1196,11 @@ pub fn cmd_check_package(
         Ok((config, pack)) => {
             let config = config.with_warn_policy(radix::module::driver::WarnPolicy {
                 deny_all_warnings: command.deny_warnings,
-                deny_codes: command.deny_codes,
+                // Cloned: the target-refusal step rebuilds the same policy
+                // from `command` after analysis.
+                deny_codes: command.deny_codes.clone(),
             });
-            // CC-U3/CC-U6 layering, one budget at a time: each CLI flag
-            // beats its manifest `[check]` key, which beats the baked
+            // Each CLI flag beats its manifest `[check]` key, which beats the baked
             // default; the two budgets never borrow each other's layers.
             let check = super::manifest::manifest_check_section(&input_path);
             let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
@@ -924,7 +1214,7 @@ pub fn cmd_check_package(
                 Some(budget) => config.with_kernel_complexity_budget(budget),
                 None => config,
             };
-            (config, pack)
+            (config.with_device_mode(command.device_mode), pack)
         }
         Err(diag) => {
             let diag = super::attach_path_diagnostic_context(diag);
@@ -965,6 +1255,8 @@ pub fn cmd_check_package(
         crate::postprocess::print_explain_footer(&diagnostics);
     }
 
+    // Permissive mode changes the command's verdict and normal-mode display, not the
+    // original diagnostics. Expanded rendering above therefore retains error severities.
     for diag in &diagnostics {
         let downgraded_error =
             command.permissive && diag.is_error() && is_permissive_check_code(diag.code);
@@ -995,6 +1287,8 @@ pub fn cmd_check_package(
         );
     }
 
+    // Backend probes come after the fatal-error decision: a recovered or permissively
+    // accepted analysis is not itself a MIR validation token or a target capability proof.
     if fatal_errors == 0 && lower {
         #[cfg(not(feature = "runner"))]
         exit_runner_feature_unavailable();
@@ -1008,7 +1302,13 @@ pub fn cmd_check_package(
     }
 
     if fatal_errors == 0 && advice_target.is_some() {
-        print_region_report(&config, &input_path, command.diagnostic_mode);
+        print_region_report(
+            &config,
+            &input_path,
+            command.diagnostic_mode,
+            json,
+            locale_pack.as_ref(),
+        );
     }
 
     if fatal_errors == 0
@@ -1019,9 +1319,19 @@ pub fn cmd_check_package(
             &input_path,
             device,
             partitions,
+            json,
             command.diagnostic_mode,
             locale_pack.as_ref(),
         );
+    }
+
+    if fatal_errors == 0
+        && let (Some(target), Some(step)) = (refusal_target, refusal_step)
+    {
+        // The target-refusal step is command glue (it prints and exits), so
+        // the command layer owns it and hands it in as a seam, in the style
+        // of `EmissionSeams`.
+        step(target, &command, &input_path, locale_pack.as_ref());
     }
 
     if fatal_errors == 0 {
@@ -1031,21 +1341,23 @@ pub fn cmd_check_package(
     }
 }
 
-/// Final line of a `check --lower` run whose program passed semantic
-/// analysis but failed to lower. Scripts that sweep many inputs (the
-/// `scripta/check-lower-sweep` gate) tell this apart from an ordinary check
-/// error by this text.
+/// Stable summary marker for a package that passes checking but fails a MIR/device probe.
+///
+/// Printed after detailed diagnostics by the lowering and device-advice failure path. Consumers
+/// can distinguish this from an ordinary semantic-check failure without matching diagnostic prose;
+/// the actual summary line also contains the input path and an `error:` prefix.
 pub const CHECKS_BUT_DOES_NOT_LOWER: &str = "checks but does not lower";
 
-/// The `--lower` step of `faber check`: lower the checked package to MIR and
-/// run the MIR validator through the same package-MIR driver `faber run` and
-/// `faber build -t fmir` use, without executing anything. This lane plans the
-/// CLI surface without a runtime argument vector. Failures print as located
-/// diagnostics and exit 1.
+/// Lower every selected checking unit and validate its MIR without executing it.
 ///
-/// A package with no entry unit (a library such as Norma) has nothing to
-/// start from, so each of its modules is lowered on its own, as if it were
-/// the single-file entry.
+/// Uses the package-MIR driver's interpreted checking route, which plans the CLI surface without
+/// a runtime argument vector. Directory/manifest inputs with no entry node select each analyzed
+/// module separately; an explicit source file stays a single request. The initial semantic check
+/// does not lend its analysis to this helper, so preparation and linking happen again.
+///
+/// Collects failures across all selected units before printing diagnostics and the
+/// `CHECKS_BUT_DOES_NOT_LOWER` summary, then exits with the classified compile-failure status.
+/// Successful lowering produces no artifact and no report here; `cmd_check_package` owns `ok`.
 #[cfg(feature = "runner")]
 fn lower_checked_package(
     config: &radix::module::Config,
@@ -1055,7 +1367,8 @@ fn lower_checked_package(
 ) {
     let mut diagnostics = Vec::new();
     for unit in lowering_units(config, input_path) {
-        if let Err(errors) = super::mir::with_check_lowered_package_mir(config, &unit, |_| ()) {
+        if let Err(errors) = super::mir::with_check_lowered_package_mir(config, &unit.path, |_| ())
+        {
             diagnostics.extend(errors);
         }
     }
@@ -1065,8 +1378,11 @@ fn lower_checked_package(
     exit_does_not_lower(&diagnostics, input_path, mode, locale_pack);
 }
 
-/// Print the diagnostics of a checked package that does not lower and exit 1
-/// with [`CHECKS_BUT_DOES_NOT_LOWER`].
+/// Report a failed MIR/device probe with [`CHECKS_BUT_DOES_NOT_LOWER`] and terminate.
+///
+/// Expanded mode uses `locale_pack` when present and prints an explain footer; `None` selects
+/// built-in messages. Normal mode uses plain diagnostics. Rendering failure exits as a software
+/// error; otherwise the diagnostic batch determines the compile-failure exit class.
 #[cfg(feature = "runner")]
 fn exit_does_not_lower(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
@@ -1099,17 +1415,36 @@ fn exit_does_not_lower(
     crate::exit_status::exit_for_compile_failure(diagnostics);
 }
 
-/// What `faber check --device D [--partitions N]` asked for: advice on where
-/// the package's kernels run serialized on that device.
+/// Requested device, partition topology, and report encoding for compile-time kernel advice.
+///
+/// `cmd_check_package` validates the device choice before analysis, then uses the request only if
+/// checking has no fatal diagnostics. Advice lowers device code and prepares device images
+/// without running the program; it does not prove that matching hardware is installed. Both
+/// `runner` and `device-runtime` integration are required to accept the request.
 #[derive(Debug, Clone, Copy)]
 pub struct DeviceAdviceRequest {
+    /// Concrete device to advise for: CPU, Metal, or CUDA.
+    ///
+    /// `Auto` and `Reference` are representable choices but are rejected with a usage error.
     pub device: super::DeviceChoice,
+    /// Requested logical partition count; `None` means one unspanned partition.
+    ///
+    /// Callers must supply a positive count. The CLI parser enforces this; the command helper
+    /// forwards a provided value without checking it again.
     pub partitions: Option<u32>,
+    /// Emit advice as JSON Lines on stdout instead of human-readable reports on stderr.
+    ///
+    /// Each line has `schema_version`, `kind`, and `data`; eligibility, ordinary advice, and
+    /// placement text use distinct kinds. Placement lines remain text inside their JSON payload,
+    /// not structured placement facts. `false` uses the command's diagnostic rendering mode.
+    /// This flag does not redirect ordinary check diagnostics, failures, or the final `ok`.
+    pub json: bool,
 }
 
-/// The device and partition count of an advice request. Fails closed (exit 1)
-/// on a selection that is not a device (`auto`, `reference`) and on
-/// `--partitions` with a device that cannot span (the `faber run` rule).
+/// Normalize an advice request to a concrete device and a default partition count of one.
+///
+/// `Auto` and `Reference` cannot select a device for this static probe and terminate with a usage
+/// error. A supplied partition count is forwarded unchanged; positivity is the caller's contract.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, u32) {
     use super::DeviceChoice;
@@ -1126,23 +1461,37 @@ fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, 
     (device, request.partitions.unwrap_or(1))
 }
 
+/// Refuse advice requests before checking when the required integration is absent.
+///
+/// The placeholder device type keeps the feature-disabled command path type-correct; no value
+/// is returned because the request terminates with the unavailable exit class.
 #[cfg(not(all(feature = "runner", feature = "device-runtime")))]
 fn advice_target(_: DeviceAdviceRequest) -> ((), u32) {
     eprintln!("error: `check --device` needs a faber built with the device runtime");
     crate::exit_status::exit_unavailable();
 }
 
-/// Print the "serialized by the backend" advice (`INFO001`) of the checked
-/// package on `device` over `partitions` partitions. Advice is `info`: it
-/// never changes the exit status. A package that does not lower, or whose
-/// kernels do not build into one device image, exits 1 as `check --lower`
-/// does.
+/// Prepare device-image, partition-sync, and placement advice for every lowering unit.
+///
+/// Requires a concrete `device` and positive `partitions` from `advice_target`. Lowering and image
+/// preparation consume coherent validated MIR through the checking driver; no device execution
+/// occurs. Either the outer lowering result or the inner advice result can fail. Both failure
+/// sets are accumulated and reported through `exit_does_not_lower`, before any rows from this
+/// helper are printed. Earlier region reports from the command are not retracted.
+///
+/// On success, sorts reports and removes adjacent duplicates so library modules sharing kernels
+/// need not repeat identical rows. Advice and sync audits become informational diagnostics;
+/// placement stays a separate text table. `json` writes versioned JSON Lines to stdout, including
+/// a `placement_text` payload only for nonempty placement. Otherwise `mode` chooses plain or
+/// expanded diagnostics on stderr, with `locale_pack` used only by expanded rendering. Advice
+/// rows do not fail checking, but an expanded-render error terminates as a software error.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 fn print_device_advice(
     config: &radix::module::Config,
     input_path: &Path,
     device: super::device::AdviceDevice,
     partitions: u32,
+    json: bool,
     mode: DiagnosticMode,
     locale_pack: Option<&radix::module::locale::LocalePack>,
 ) {
@@ -1151,7 +1500,7 @@ fn print_device_advice(
     let mut placement = Vec::new();
     let mut failures = Vec::new();
     for unit in lowering_units(config, input_path) {
-        match super::mir::with_check_lowered_package_mir(config, &unit, |lowered| {
+        match super::mir::with_check_lowered_package_mir(config, &unit.path, |lowered| {
             let rows = super::device::split_advice(lowered, device, partitions)?;
             let syncs = super::device::span_audit(lowered, device, partitions)?;
             let table = super::device::placement_table(lowered, device, partitions)?;
@@ -1162,7 +1511,13 @@ fn print_device_advice(
                 audit.extend(syncs);
                 placement.extend(table);
             }
-            Ok(Err(errors)) | Err(errors) => failures.extend(errors),
+            Ok(Err(mut errors)) | Err(mut errors) => {
+                // Each failure locates against its own unit's entry file,
+                // never the CLI input: a manifest or directory is not
+                // source text, and reading it as one fabricates locations.
+                super::device::attach_dependency_cycle_locations(&mut errors, &unit.entry);
+                failures.extend(errors);
+            }
         }
     }
     if !failures.is_empty() {
@@ -1185,6 +1540,20 @@ fn print_device_advice(
                 .map(|row| super::device::audit_diagnostic(row, device, partitions, &file)),
         )
         .collect();
+    if json {
+        for diagnostic in &diagnostics {
+            super::device_eligibility_report::print_json("diagnostic", diagnostic);
+        }
+        if !placement.is_empty() {
+            super::device_eligibility_report::print_json(
+                "placement_text",
+                serde_json::json!({
+                    "partitions": partitions, "lines": placement,
+                }),
+            );
+        }
+        return;
+    }
     if mode == DiagnosticMode::Diagnostics {
         if !diagnostics.is_empty() {
             let rendered = match locale_pack {
@@ -1214,12 +1583,29 @@ fn print_device_advice(
     }
 }
 
-/// Print one `info` row per kernel (its tier) and one per device region (`do
-/// device` / `fac machina`) of the checked package. A region row names what
-/// the block shares with the code around it, classified by writes, its kernel
-/// call sites, and its host syncs. The rows are advice (`INFO001`) and never
-/// change the exit status.
-fn print_region_report(config: &radix::module::Config, input_path: &Path, mode: DiagnosticMode) {
+/// Reanalyze a package for device eligibility, kernel-tier, and device-region reports.
+///
+/// Eligibility rows retain callable identity, dependencies, and refusal reasons from each node's
+/// analyzed facts; kernel and region rows use `INFO001`. Region text describes shared bindings,
+/// loop/outside launches, and host syncs. These rows are advisory, not target acceptance proofs.
+/// Nodes are visited in source-path order. Empty binding lists render as `none`; an unreadable
+/// source is treated as empty for line counting, so region locations then display line one.
+///
+/// `json` writes eligibility records immediately and queued kernel/region diagnostics afterwards
+/// as versioned JSON Lines on stdout. Text mode writes stderr; expanded eligibility diagnostics
+/// use `locale_pack` when supplied, while other rows use the built-in renderer. Analysis failure
+/// silently omits this optional report; image-advice preparation is a separate subsequent probe.
+/// A supplied pack's rendering failure terminates with the software-error class.
+fn print_region_report(
+    config: &radix::module::Config,
+    input_path: &Path,
+    mode: DiagnosticMode,
+    json: bool,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) {
+    // Reporting must use the same package facts as eligibility and region analysis; source text
+    // alone cannot recover dependency identities. This optional report leaves hard failures to
+    // the command's semantic check and subsequent lowering/image probe.
     let Ok(package) = radix::program::analyze::analyze_package(
         config,
         input_path,
@@ -1228,8 +1614,23 @@ fn print_region_report(config: &radix::module::Config, input_path: &Path, mode: 
         return;
     };
     let mut rows = Vec::new();
-    for node in package.nodes.values() {
+    let mut nodes: Vec<_> = package.nodes.values().collect();
+    nodes.sort_by(|a, b| a.path.cmp(&b.path));
+    for node in nodes {
         let analysis = &node.analysis;
+        for eligibility in super::device_eligibility_report::rows(analysis, &node.path) {
+            let diagnostic = eligibility.diagnostic();
+            if json {
+                super::device_eligibility_report::print_json(
+                    "device_eligibility",
+                    serde_json::json!({
+                        "diagnostic": diagnostic, "eligibility": eligibility,
+                    }),
+                );
+            } else {
+                rows.push(diagnostic);
+            }
+        }
         // One row per kernel with its tier: the author's `@ kernel relaxed`
         // or `@ kernel unsafe`, or the default tier. Under `--safe` the
         // analysis already reads every kernel as the default tier.
@@ -1295,6 +1696,26 @@ fn print_region_report(config: &radix::module::Config, input_path: &Path, mode: 
         }
     }
     for row in &rows {
+        if !json
+            && mode == DiagnosticMode::Diagnostics
+            && row.issue() == Some("device_eligibility")
+            && let Some(pack) = locale_pack
+        {
+            let rendered = radix::module::diagnostics::render_expanded_diagnostics_with_pack(
+                std::slice::from_ref(row),
+                pack,
+            )
+            .unwrap_or_else(|error| {
+                eprintln!("error: failed to render eligibility report: {error}");
+                crate::exit_status::exit_software();
+            });
+            eprintln!("{rendered}");
+            continue;
+        }
+        if json {
+            super::device_eligibility_report::print_json("diagnostic", row);
+            continue;
+        }
         match mode {
             DiagnosticMode::Diagnostics => {
                 eprintln!(
@@ -1311,28 +1732,54 @@ fn print_region_report(config: &radix::module::Config, input_path: &Path, mode: 
     }
 }
 
+/// Type-compatible no-op for feature-disabled builds; `advice_target` rejects requests first.
 #[cfg(not(all(feature = "runner", feature = "device-runtime")))]
 fn print_device_advice(
     _: &radix::module::Config,
     _: &Path,
     _: (),
     _: u32,
+    _: bool,
     _: DiagnosticMode,
     _: Option<&radix::module::locale::LocalePack>,
 ) {
 }
 
-/// What `check --lower` hands to the package-MIR driver: the input itself,
-/// or, for a package directory/manifest with no entry unit, each of its
-/// modules.
+/// Driver input and source-location context for one package-check lowering request.
+///
+/// These paths can differ: a manifest selects the package graph, but cycle spans refer to the
+/// package entry's source file. They are paths, not identities into a lowered MIR arena.
 #[cfg(feature = "runner")]
-fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<PathBuf> {
+struct LoweringUnit {
+    /// Input passed to the package-MIR driver: source file, directory, or manifest.
+    path: PathBuf,
+    /// Source file used to attach device-cycle locations; falls back to `path` on discovery error.
+    entry: PathBuf,
+}
+
+/// Select lowering requests without treating a manifest's bytes as entry-source text.
+///
+/// An existing non-manifest file is passed through without graph analysis. Other inputs are
+/// analyzed: a graph with an entry becomes one package request with that node's source location;
+/// an entryless graph becomes one request per node, possibly none. No node-order guarantee is
+/// established here. The caller supplies the command's resolved path and analysis configuration.
+///
+/// Analysis errors are suppressed only for selection: a fallback request retains `input_path`
+/// as both paths so the lowering driver can diagnose the failed input. Thus `entry` is verified
+/// source text only after successful selection, not in that fallback. No output files or advice
+/// are produced by selection itself.
+#[cfg(feature = "runner")]
+fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<LoweringUnit> {
+    let input_unit = || LoweringUnit {
+        path: input_path.to_path_buf(),
+        entry: input_path.to_path_buf(),
+    };
     if input_path.is_file()
         && input_path
             .file_name()
             .is_none_or(|name| name != MANIFEST_FILE)
     {
-        return vec![input_path.to_path_buf()];
+        return vec![input_unit()];
     }
     match radix::program::analyze::analyze_package(
         config,
@@ -1342,18 +1789,67 @@ fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<Path
         Ok(package) if !package.nodes.values().any(|node| node.is_entry) => package
             .nodes
             .values()
-            .map(|node| node.path.clone())
+            .map(|node| LoweringUnit {
+                path: node.path.clone(),
+                entry: node.path.clone(),
+            })
             .collect(),
-        _ => vec![input_path.to_path_buf()],
+        Ok(package) => {
+            // An entry package lowers from the input form (the manifest),
+            // but its entry function sits in the marked entry node's file —
+            // the one the driver's `prepared.entry_path` names.
+            let entry = package
+                .nodes
+                .values()
+                .find(|node| node.is_entry)
+                .map_or_else(|| input_path.to_path_buf(), |node| node.path.clone());
+            vec![LoweringUnit {
+                path: input_path.to_path_buf(),
+                entry,
+            }]
+        }
+        _ => vec![input_unit()],
     }
 }
 
-/// Execute package emission and print generated code to stdout.
+/// Compile package-shaped arguments for inspection and print or write the selected output.
 ///
-/// Unlike `cmd_build`, this command does not materialize the generated Cargo
-/// crate. It is a compiler-inspection surface for the assembled backend output.
+/// Requires the path-backed input contract of [`compile_package_input`]; EVM package emission is
+/// refused with a usage error. Most targets use that helper, while `metal-text` uses the merged
+/// package-MIR consumer so imported device registrations participate in emission. Unlike building,
+/// this handler does not materialize a generated Cargo crate or link/run a finished program.
+/// Compilation is not universally file-free: the Wasm package compiler writes its module set under
+/// the source package's `target/faber/wasm` even when the command prints only entry WAT.
+///
+/// With `command.reflection`, emits reflection JSON instead of source and rejects targets that
+/// expose no reflection; the reflection path requires `runner` integration. Compilation precedes
+/// this check, so an unsupported reflection request can still incur compiler-side effects. An
+/// explicit output path receives text (or JSON), with parent directories created by postprocessing.
+/// Otherwise source goes to stdout without an added newline; reflection JSON gets a final newline.
+/// `format` and `linter` apply to source, not reflection, and tool failures only warn. This package
+/// adapter does not forward `command.output_mode`, `module_name`, or `diagnostics_locale_pack`;
+/// configuration and message packs are resolved from the target, path, and locale flags instead.
+///
+/// Non-reflection output uses the shared text conversion, including for native Cranelift objects.
+/// That conversion returns empty text for object payloads: this handler currently does not preserve
+/// their bytes on stdout or at an output path. Native builds use the object-aware linker route.
+///
+/// # Failures
+///
+/// Diagnostics go to stderr. Compiler diagnostics follow `command.diagnostic_mode` except merged
+/// Metal compile failures, which use normal mode. Missing compiler output terminates via
+/// [`fail_compilation`]; invalid input/reflection requests, unavailable integration, serialization,
+/// and output-write failures terminate in their respective exit classes. The caller owns the
+/// general compiled-in target gate; this handler additionally gates its Metal and reflection
+/// integrations. No partial compiler result is returned, but prior file writes are not rolled back.
 pub fn cmd_emit_package(command: radix::services::EmitCommand, format: bool, linter: bool) {
-    // SGR-U2: `.fab` metal-text emits take the package lane's merged
+    if command.target == Target::MirEvm {
+        eprintln!(
+            "error: evm supports experimental single-file emit only; package emit is unsupported"
+        );
+        crate::exit_status::exit_usage();
+    }
+    // `.fab` metal-text emits take the package lane's merged
     // consumer, mirroring the build branch — radix-program::emit has no
     // MirMetal artifact plan and reports the input as unsupported.
     if use_package_compiler_from_args(command.target, &command.input, command.package)
@@ -1456,9 +1952,18 @@ pub fn cmd_emit_package(command: radix::services::EmitCommand, format: bool, lin
 
 /// Route a package build to the emitter that owns the target.
 ///
-/// `clif` is emitted by the package-MIR object emitter, whose capability
-/// classifier names the package shape when it is outside the CLIF subset;
-/// every other target keeps the plan-driven package emitter.
+/// `clif` is emitted by the package-MIR native emitter, whose capability classifier names a
+/// package shape outside the supported subset. `config.clif_engine` selects an object or JIT
+/// payload; build callers retain the default object engine and link it separately. Every other
+/// target keeps the plan-driven package emitter. This adapter does not select dedicated image,
+/// merged-consumer, or multi-file build routes on the caller's behalf.
+///
+/// Requires an absolute `input_path` and a `target` matching `config.target`. The separate `target`
+/// argument selects this adapter's special route; `config.target` drives compilation. The result
+/// owns its output and diagnostics; this adapter does not print them. Compilation can have target
+/// side effects: Wasm writes modules under the source package's `target/faber/wasm`. Unsupported
+/// package shapes and compile failures return no output with diagnostics rather than falling back
+/// to the module compiler. The caller owns feature gating and failure presentation.
 #[cfg_attr(not(feature = "mir-clif"), allow(unused_variables))]
 pub(super) fn package_compile_result(
     config: &radix::module::Config,
@@ -1484,6 +1989,18 @@ pub(super) fn package_compile_result(
 ///
 /// The corpus `clif` lane uses this seam so its file-mode rows exercise the
 /// same object the product builds for the same input.
+///
+/// Accepts relative or absolute paths; source discovery, locale selection, analysis, MIR linking,
+/// validation, and native emission happen behind this call. It does not require the caller to have
+/// pre-probed imports. Success carries an unlinked native object in `CompileResult.output`; this
+/// helper neither prints diagnostics nor writes/links the returned object. It resolves default
+/// product locale policy without CLI overrides and retains the default object engine.
+///
+/// # Errors
+///
+/// Input, locale, unsupported-shape, linking, lowering/validation, or emission failures return
+/// diagnostics and `output == None`; configuration failures are path-contextualized before return.
+/// Here linking means joining compiler definitions, not invoking a native system linker.
 #[cfg(feature = "mir-clif")]
 pub fn compile_clif_package_input(input: &Path) -> CompileResult {
     let path = super::absolutize_path(input);
@@ -1500,67 +2017,118 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
     package_compile_result(&config, &path, Target::MirClif)
 }
 
-/// Compile a package `.fab` entry to metal-text through the interpreted
-/// merged consumer: the package-MIR driver links library imports into the
-/// merged program and registers their concrete device instances, and the
-/// emit joins those registrations into the entry-role map the same way the
-/// module driver's text-target handoff does. Local entry roles come from the
-/// lowered unit's explicit metadata carrier, never from name inference.
+/// Emit Metal Shading Language source from a package entry and its linked imports.
 ///
-/// Returns the generated Metal Shading Language source.
-#[cfg(feature = "mir-metal")]
-pub(super) fn compile_package_metal_text(
+/// Requires an absolute `input_path` and a `config` selecting `Target::MirMetal` with the desired
+/// reader locale and analysis policy. Uses interpreted package linking so imported concrete device
+/// instances join the merged program. Local entry roles come from explicit device-function
+/// metadata keyed by function identity, never name inference; imported roles are merged against
+/// the same validated MIR before emission. Functions without source identity or an entry role do
+/// not contribute a local role. Returns owned source only, discarding reflection metadata; an empty
+/// string has no special sentinel meaning in this adapter. This does not execute the program or
+/// write a finished artifact. Diagnostics are returned without rendering or process termination.
+///
+/// The function exists even without backend integration so callers can handle unavailable targets
+/// through the same diagnostic result. Such a build returns `target_not_in_this_build` naming
+/// `config.target`; callers must supply the matching target rather than relying on a runtime check.
+/// The unused-variable allowance supports that feature-disabled implementation.
+///
+/// # Errors
+///
+/// Returns package-analysis, MIR lowering/validation, conflicting entry-role, or emission-refusal
+/// diagnostics. Role-merge failures carry `issue`; emission refusals additionally carry `shape`,
+/// both located at `input_path`. A missing backend returns the target-gate diagnostic instead.
+#[allow(unused_variables)]
+pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
-    radix::program::mir::with_interpreted_lowered_package_mir(
-        config,
-        input_path,
-        &super::mir::faber_mir_seams(),
-        |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
-            let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
-            for function in &lowered.validated.program().functions {
-                if let Some(source) = function.source
-                    && let Some(role) = lowered
-                        .device_function_metadata
-                        .get(&function.id)
-                        .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
-                {
-                    local_entry_roles.insert(source, role);
+    #[cfg(not(feature = "mir-metal"))]
+    {
+        Err(vec![super::target_gate::target_not_in_this_build(
+            config.target,
+        )])
+    }
+    #[cfg(feature = "mir-metal")]
+    {
+        radix::program::mir::with_interpreted_lowered_package_mir(
+            config,
+            input_path,
+            &super::mir::faber_mir_seams(),
+            |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
+                // Entry-role merging uses source definition identities, while explicit metadata
+                // is keyed by the merged MIR function ID. Preserve that correspondence; names
+                // cannot distinguish imported registrations or synthetic functions reliably.
+                let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
+                for function in &lowered.validated.program().functions {
+                    if let Some(source) = function.source
+                        && let Some(role) = lowered
+                            .device_function_metadata
+                            .get(&function.id)
+                            .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
+                    {
+                        local_entry_roles.insert(source, role);
+                    }
                 }
-            }
-            let device_roles = radix_mir::device::merge_imported_entry_roles(
-                local_entry_roles,
-                &radix::program::mir::imported_entry_facts(lowered),
-                lowered.validated.program(),
-            )
-            .map_err(|error| {
-                vec![
-                    crate::package_diagnostic_error(error.message())
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue()),
-                ]
-            })?;
-            radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
-                &device_roles,
-                &lowered.device_function_metadata,
-                &lowered.validated,
-                &lowered.interner,
-            )
-            .map(|output| output.source)
-            .map_err(|error| {
-                vec![
-                    crate::package_diagnostic_error(error.message)
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue)
-                        .with_arg("shape", error.shape),
-                ]
-            })
-        },
-    )?
+                let device_roles = radix_mir::device::merge_imported_entry_roles(
+                    local_entry_roles,
+                    &radix::program::mir::imported_entry_facts(lowered),
+                    lowered.validated.program(),
+                )
+                .map_err(|error| {
+                    vec![
+                        crate::package_diagnostic_error(error.message())
+                            .with_file(input_path.display().to_string())
+                            .with_arg("issue", error.issue()),
+                    ]
+                })?;
+                radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
+                    &device_roles,
+                    &lowered.device_function_metadata,
+                    &lowered.validated,
+                    &lowered.interner,
+                )
+                .map(|output| output.source)
+                .map_err(|error| {
+                    vec![
+                        crate::package_diagnostic_error(error.message)
+                            .with_file(input_path.display().to_string())
+                            .with_arg("issue", error.issue)
+                            .with_arg("shape", error.shape),
+                    ]
+                })
+            },
+        )?
+    }
 }
 
-fn compile_package_input(
+/// Compile a path-backed package request and retain its diagnostic-message locale pack.
+///
+/// Only `input[0]` is used; it must exist as an argument and must not be `-`. The path is made
+/// absolute, then [`use_package_compiler_from_args`] must accept its shape for `target` or
+/// `force_package`. Extra input arguments are ignored. Forced mode bypasses shape selection, not
+/// discovery, manifest validation, or target qualification. `target` is passed directly to the
+/// config; this helper does not resolve a manifest build-target override itself.
+///
+/// `locale` and `diagnostics_locale` are optional overrides passed to `config_with_locale`;
+/// `None` lets that helper apply its normal reader/message defaults. The returned optional pack
+/// accompanies `CompileResult.diagnostics` for presentation: `None` means built-in rendering.
+/// `clif` uses the linked package-MIR emitter; other targets use `radix::program::emit` with the
+/// product emission seams. This is not the build-only routing rule for C. No postprocessing or
+/// final linking is performed here, but the Wasm compiler writes a module set below the source
+/// package's `target/faber/wasm` before returning its entry WAT. This is a single-stream adapter:
+/// Go siblings are folded by the compiler; Python packages with sibling modules are refused rather
+/// than returning an entry stream that cannot resolve them. Targets with separate artifact builders
+/// can still be refused after the shape predicate selected package compilation.
+///
+/// # Errors
+///
+/// Invalid argument shape prints a usage error and terminates; locale/configuration failure prints
+/// a path-context diagnostic and terminates with its classified status. After configuration
+/// succeeds, compiler failures are returned as diagnostics with `output == None`, without printing
+/// them. Success returns the owned backend output; callers remain responsible for target
+/// availability and result handling. A later failure does not roll back compiler-side file writes.
+pub fn compile_package_input(
     input: &[String],
     force_package: bool,
     target: Target,
@@ -1600,6 +2168,11 @@ fn compile_package_input(
     )
 }
 
+/// Limit permissive checking to undefined names/members and absent imports.
+///
+/// Missing or unknown codes stay fatal: without a named allowlist entry, treating an arbitrary
+/// semantic or package failure as recoverable would make the check's success verdict misleading.
+/// Classification uses the code, not localized prose or the diagnostic phase.
 fn is_permissive_check_code(code: Option<&'static str>) -> bool {
     matches!(
         code,

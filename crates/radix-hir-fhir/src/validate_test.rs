@@ -28,6 +28,50 @@ fn stub_function(artifact: &mut crate::artifact::HirArtifact) -> &mut radix_hir:
 }
 
 #[test]
+fn file_interface_identity_rejects_empty_provider_and_module_path() {
+    use crate::artifact::{FileInterfaceSnapshot, InterfaceLibraryIdentityWire};
+    for identity in [
+        InterfaceLibraryIdentityWire {
+            provider: String::new(),
+            package: Some("package".to_owned()),
+            module_path: vec!["module".to_owned()],
+        },
+        InterfaceLibraryIdentityWire {
+            provider: "provider".to_owned(),
+            package: None,
+            module_path: Vec::new(),
+        },
+    ] {
+        let mut artifact = stub_artifact();
+        artifact.resolver.file_interfaces.push((
+            Symbol(0),
+            FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
+                exports: Vec::new(),
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: Some(identity),
+            },
+        ));
+        let error = decode(&encode(&artifact).expect("encode malformed identity"))
+            .expect_err("incomplete file-interface identity must fail closed");
+        assert!(
+            matches!(
+                error,
+                crate::error::HirArtifactError::MalformedSnapshot {
+                    kind: "file interface identity",
+                    ..
+                }
+            ),
+            "unexpected rejection: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn decode_accepts_intervallum_child_hir_ids() {
     let mut artifact = stub_artifact();
     let body = HirBlock::simple(
@@ -1579,6 +1623,8 @@ fn function_export_dangling_generic_param_name_fails_closed() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Function(FuncSig {
@@ -1597,6 +1643,9 @@ fn function_export_dangling_generic_param_name_fails_closed() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         used_namespaces: Vec::new(),
@@ -1634,6 +1683,8 @@ fn function_export_valid_generic_param_name_loads() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
                 exports: vec![(
                     Symbol(1),
                     FileExportSnapshot::Function(FuncSig {
@@ -1652,6 +1703,9 @@ fn function_export_valid_generic_param_name_loads() {
                 )],
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                identity: None,
             },
         )],
         used_namespaces: Vec::new(),
@@ -2237,4 +2291,222 @@ fn unrelated_named_type_with_extra_arguments_fails_closed() {
         ),
         "extra arguments on an unrelated named type must fail with named_argument_arity: {err:?}"
     );
+}
+
+fn artifact_with_compiled_device_contract(
+    mode: radix_types::DeviceMode,
+) -> crate::artifact::HirArtifact {
+    use crate::artifact::{
+        DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
+        FileExportSnapshot, FileInterfaceSnapshot,
+    };
+    let mut artifact = stub_artifact();
+    let types = TypeTable::new();
+    let ret = types.primitive(Primitive::Numerus);
+    artifact.types = types.snapshot();
+    artifact.resolver.file_interfaces.push((
+        Symbol(0),
+        FileInterfaceSnapshot {
+            identity: None,
+            const_members: Vec::new(),
+            canonical_exports: Vec::new(),
+            exports: vec![(
+                Symbol(1),
+                FileExportSnapshot::Function(radix_types::FuncSig {
+                    type_params: Vec::new(),
+                    params: Vec::new(),
+                    ret,
+                    err: None,
+                    is_async: false,
+                    is_generator: false,
+                }),
+            )],
+            unavailable: Vec::new(),
+            const_values: Vec::new(),
+            eligibility_contracts: Vec::new(),
+            device_contracts: vec![(
+                Symbol(1),
+                DeviceContractWire {
+                    role: DeviceRoleWire::Kernel,
+                    visibility: DeviceVisibilityWire::Public,
+                    body: DeviceBodyChannelWire::Canonical {
+                        template: vec![7, 8],
+                        device_mode: mode,
+                    },
+                },
+            )],
+        },
+    ));
+    artifact
+}
+
+#[test]
+fn imported_compiled_device_contract_modes_survive_fhir_round_trip() {
+    for mode in [
+        radix_types::DeviceMode::Explicit,
+        radix_types::DeviceMode::Eligible,
+    ] {
+        let artifact = artifact_with_compiled_device_contract(mode);
+        let decoded =
+            decode(&encode(&artifact).expect("encode contract")).expect("decode contract");
+        assert_eq!(
+            decoded.resolver.file_interfaces,
+            artifact.resolver.file_interfaces
+        );
+    }
+}
+
+#[test]
+fn imported_device_contract_integrity_rejects_duplicates_dangling_and_empty_bodies() {
+    for corruption in 0..3 {
+        let mut artifact =
+            artifact_with_compiled_device_contract(radix_types::DeviceMode::Eligible);
+        let interface = &mut artifact.resolver.file_interfaces[0].1;
+        match corruption {
+            0 => interface
+                .device_contracts
+                .push(interface.device_contracts[0].clone()),
+            1 => interface.device_contracts[0].0 = Symbol(99_999),
+            _ => {
+                interface.device_contracts[0].1.body =
+                    crate::artifact::DeviceBodyChannelWire::Canonical {
+                        template: Vec::new(),
+                        device_mode: radix_types::DeviceMode::Eligible,
+                    }
+            }
+        }
+        assert!(decode(&encode(&artifact).expect("encode malformed contract")).is_err());
+    }
+}
+
+/// A required interface signature is a definition site on the wire: the
+/// eligibility report carries one row per interface method keyed by that
+/// method's def_id. The def registry must know the id, or the report row is
+/// falsely rejected as a dangling reference (the live pipeline hit this as a
+/// `LOAD ERROR: dangling DefId` on any module declaring an implendum).
+#[test]
+fn interface_method_eligibility_row_loads() {
+    use radix_hir::{HirInterface, HirInterfaceMethod};
+    use radix_syntax::CallablePosture;
+    use radix_types::HIR_SYNTHETIC_DEF_ID_BASE;
+
+    let mut artifact = stub_artifact();
+    let method_def = DefId(HIR_SYNTHETIC_DEF_ID_BASE);
+    artifact.hir.items.push(radix_hir::HirItem {
+        annotations: Vec::new(),
+        id: HirId(9),
+        def_id: DefId(USER_DEF_ID_BASE + 9),
+        kind: HirItemKind::Interface(HirInterface {
+            name: Symbol(1),
+            type_params: Vec::new(),
+            methods: vec![HirInterfaceMethod {
+                def_id: method_def,
+                availability: Vec::new(),
+                name: Symbol(1),
+                params: Vec::new(),
+                ret_ty: None,
+                err_ty: None,
+                posture: CallablePosture::SyncFinite,
+                span: Span::default(),
+            }],
+        }),
+        span: Span::default(),
+    });
+    artifact.kernel_eligibility.functions.push((
+        method_def,
+        crate::FunctionEligibilityWire {
+            status: crate::EligibilityStatusWire::Unproven,
+            reasons: vec![crate::EligibilityReasonWire::MissingBody],
+            dependencies: Vec::new(),
+        },
+    ));
+
+    let decoded =
+        decode(&encode(&artifact).expect("encode artifact")).expect("interface method row loads");
+    assert!(
+        decoded
+            .kernel_eligibility
+            .functions
+            .iter()
+            .any(|(id, _)| *id == method_def)
+    );
+}
+
+fn artifact_with_ordinary_eligibility_contract() -> crate::artifact::HirArtifact {
+    let mut artifact = artifact_with_compiled_device_contract(radix_types::DeviceMode::Eligible);
+    let mut types = TypeTable::new();
+    let ret = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    artifact.types = types.snapshot();
+    let interface = &mut artifact.resolver.file_interfaces[0].1;
+    interface.device_contracts.clear();
+    let crate::artifact::FileExportSnapshot::Function(sig) = &mut interface.exports[0].1 else {
+        panic!("function fixture")
+    };
+    sig.ret = ret;
+    interface.eligibility_contracts.push((
+        Symbol(1),
+        crate::artifact::EligibilityContractWire {
+            proof: crate::artifact::EligibilityProofWire::ScalarF32V1,
+            body: crate::artifact::DeviceBodyChannelWire::Source,
+        },
+    ));
+    artifact
+}
+
+#[test]
+fn ordinary_eligibility_contract_survives_fhir_without_authored_device_role() {
+    let artifact = artifact_with_ordinary_eligibility_contract();
+    let decoded = decode(&encode(&artifact).expect("encode proof")).expect("decode proof");
+    assert_eq!(
+        decoded.resolver.file_interfaces,
+        artifact.resolver.file_interfaces
+    );
+    assert!(
+        decoded.resolver.file_interfaces[0]
+            .1
+            .device_contracts
+            .is_empty()
+    );
+}
+
+#[test]
+fn ordinary_eligibility_contract_rejects_malformed_members_bodies_and_signatures() {
+    for corruption in 0..7 {
+        let mut artifact = artifact_with_ordinary_eligibility_contract();
+        let interface = &mut artifact.resolver.file_interfaces[0].1;
+        match corruption {
+            0 => interface
+                .eligibility_contracts
+                .push(interface.eligibility_contracts[0].clone()),
+            1 => interface.eligibility_contracts[0].0 = Symbol(99_999),
+            2 => interface.exports.clear(),
+            3 => {
+                interface.eligibility_contracts[0].1.body =
+                    crate::artifact::DeviceBodyChannelWire::Missing
+            }
+            4 => {
+                interface.eligibility_contracts[0].1.body =
+                    crate::artifact::DeviceBodyChannelWire::Canonical {
+                        template: vec![1],
+                        device_mode: radix_types::DeviceMode::Eligible,
+                    }
+            }
+            _ => {
+                let crate::artifact::FileExportSnapshot::Function(sig) =
+                    &mut interface.exports[0].1
+                else {
+                    panic!("function fixture")
+                };
+                if corruption == 5 {
+                    sig.is_async = true;
+                } else {
+                    sig.ret = TypeTable::new().primitive(Primitive::Numerus);
+                }
+            }
+        }
+        assert!(
+            decode(&encode(&artifact).expect("encode malformed proof")).is_err(),
+            "{corruption}"
+        );
+    }
 }
