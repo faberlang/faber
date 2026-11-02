@@ -1887,12 +1887,11 @@ fn prove(
                 if !writes_for_root.coordinates.contains(&physical) {
                     writes_for_root.coordinates.push(physical);
                 }
-                writes_for_root.ownership = if !had_writes {
-                    ownership
-                } else if writes_for_root.ownership == ownership {
-                    ownership
-                } else {
+                writes_for_root.ownership = if had_writes && writes_for_root.ownership != ownership
+                {
                     None
+                } else {
+                    ownership
                 };
             }
         }
