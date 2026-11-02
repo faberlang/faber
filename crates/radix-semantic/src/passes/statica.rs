@@ -19,13 +19,17 @@
 //!
 //! The evaluator is a closed whitelist, not an interpreter. It accepts literals,
 //! supported scalar operators, constant references, and selected collection
-//! constructors. Integer intermediates are bounded to [-2^63, 2^64 - 1], with
-//! narrower checks at declared stores; division floors and remainder follows the
-//! divisor's sign. Numeric types without a folding class remain opaque rather
-//! than gaining arithmetic support. Unsupported forms, cycles, overflow, and
-//! integer division by zero yield structured diagnostics; dependency failures
-//! suppress cascades. An empty diagnostic list can still include deferred or
-//! opaque values, not just scalar literals.
+//! constructors. A maximal literal-only float tree is one exact rational,
+//! rounded once at the tree's own width (F9 ruling 31) through the reader
+//! shared with the whole-module fold, before any per-operation arithmetic;
+//! typed operands stay IEEE per operation. Integer intermediates are bounded
+//! to [-2^63, 2^64 - 1], with narrower checks at declared stores; division
+//! floors and remainder follows the divisor's sign. Numeric types without a
+//! folding class remain opaque rather than gaining arithmetic support.
+//! Unsupported forms, cycles, overflow, and integer division by zero yield
+//! structured diagnostics; dependency failures suppress cascades. An empty
+//! diagnostic list can still include deferred or opaque values, not just
+//! scalar literals.
 //!
 //! Folding replaces `HirConst::value`; the authored initializer is kept on
 //! `HirStatic::authored` so Faber re-emission prints the source, not the
@@ -39,6 +43,7 @@
 //! `top_level_binding`: module-level state is a compile-time constant
 //! (`const T X = e`) or does not exist.
 
+use super::float_literal_fold::rounded_tree;
 use crate::file_interface::InterfaceConstValue;
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeTable};
 use handroll::FxHashMap;
@@ -288,7 +293,10 @@ const ISSUE_DEFERRED: &str = "constant_deferred";
 enum Value {
     /// Exact integer carrier, range-checked by `fit` after each expression.
     Int(i128),
-    /// Floating result computed in `f64`, even for narrower floating types.
+    /// Floating result carried in `f64`. A literal-only tree carries its
+    /// exactly rounded value (rounded once at the tree's width); other
+    /// float arithmetic is computed per operation in `f64`, even for
+    /// narrower floating types.
     Float(f64),
     /// Boolean literal or comparison result.
     Bool(bool),
@@ -412,6 +420,17 @@ impl Evaluator<'_> {
     /// Collection children must be evaluable even though their parent is opaque;
     /// both binary operands are evaluated, including for boolean operators.
     fn eval(&mut self, expr: &HirExpression, interner: &Interner) -> Result<Value, Fault> {
+        // F9 ruling 31: a maximal literal-only float tree is one exact
+        // rational, rounded once at the tree's own float width. The whole
+        // tree is recognized before the recursive evaluation below, which
+        // would round each operation in IEEE and double-round the store;
+        // this way a module constant holds the authored value on every
+        // target, including the neutral ones that never run the
+        // whole-module fold. Anything else (a constant reference, a call)
+        // leaves the tree and falls through to IEEE per operation.
+        if let Some(rounded) = rounded_tree(expr, self.types, interner) {
+            return Ok(Value::Float(rounded));
+        }
         let value = match &expr.kind {
             HirExpressionKind::Literal(literal) => self.eval_literal(expr, literal, interner),
             HirExpressionKind::Path(def_id) => {

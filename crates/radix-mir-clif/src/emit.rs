@@ -136,7 +136,7 @@ fn prepare(validated: &ValidatedMir<'_>, interner: &Interner) -> Result<Prepared
     let entry = MirNames::new(program, types, interner)
         .explicit_entry_function()
         .map(|function| function.id);
-    if let Lowerability::Rejected(gaps) = classify_clif_reachable(validated, entry) {
+    if let Lowerability::Rejected(gaps) = classify_clif_reachable(validated, entry, interner) {
         return Err(ClifError::from_gaps(&gaps));
     }
     let tokens = match entry {

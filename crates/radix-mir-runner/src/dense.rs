@@ -13,10 +13,12 @@
 //! variant construction must preserve row and lane metadata; this is not a Rust struct ABI.
 //!
 //! Invalid indices, carriers, and encodings normally return `None` or `false`, not diagnostics.
-//! Deferred zeros avoid allocating an array until a write or a cell's typed slice view; rejected
-//! writes may still allocate it. Allocation and borrow panics are not converted to runner errors.
-//! No files, processes, or devices are accessed. See `DenseCell` for the externally maintained
-//! aliasing discipline and the limits of its debug-only checks.
+//! Deferred zeros avoid allocating an array until a write, a cell's typed slice view, or cell
+//! equality; rejected writes may still allocate it. Allocation and borrow panics are not converted
+//! to runner errors. Record backings that divide by row size require a nonzero layout size; the
+//! resolver does not enforce that for records consisting solely of zero-length arrays. No files,
+//! processes, or devices are accessed. See `DenseCell` for the externally maintained aliasing
+//! discipline and the limits of its debug-only checks.
 
 use crate::value::Value;
 use handroll::FxHashMap;
@@ -56,7 +58,8 @@ pub enum DenseKind {
 }
 
 impl DenseKind {
-    /// Bytes per element in the little-endian view.
+    /// Number of bytes per element in the little-endian view, always one, four, or eight.
+    /// This is independent of any tensor shape or vector lane count.
     #[must_use]
     pub const fn width(self) -> usize {
         match self {
@@ -74,6 +77,12 @@ impl DenseKind {
 /// logical length without an element array. Direct construction must keep record bytes a whole
 /// number of rows and vector metadata consistent with the elements; stores do not validate vector
 /// lane counts. [`Self::VectorValues`] uses its lane metadata for memory accounting only.
+/// Record row sizes must be nonzero for operations such as `len` that divide the byte count.
+///
+/// Allocation failure is not represented as `None`/`false`. Lengths and byte estimates must fit
+/// `usize`; methods with unchecked allocation-size arithmetic can panic on overflow. Variant
+/// equality is representation-sensitive: deferred and materialized storage are distinct here,
+/// unlike the materializing equality of [`DenseCell`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum DenseStorage {
     /// Binary32 elements; `set` rounds from the runner's binary64 carrier.
@@ -156,9 +165,11 @@ pub trait DenseElement: Copy + 'static {
     fn view(storage: &DenseStorage) -> Option<&[Self]>;
     /// Exclusively borrow a matching array without materialization; `None` on a mismatch.
     fn view_mut(storage: &mut DenseStorage) -> Option<&mut [Self]>;
-    /// Little-endian encoding appended to `out`.
+    /// Append exactly one scalar's little-endian encoding to `out`, preserving its existing bytes.
+    /// This only writes memory; it does not perform I/O.
     fn write_le(self, out: &mut Vec<u8>);
-    /// Decode one `KIND.width()`-byte chunk; `None` for an invalid pattern.
+    /// Decode exactly one `KIND.width()`-byte chunk; `None` for a wrong length or invalid pattern.
+    /// Built-in numeric implementations accept all exact-width bit patterns, including float NaNs.
     fn read_le(chunk: &[u8]) -> Option<Self>;
 }
 
@@ -197,6 +208,8 @@ numeric_element!(u8, U8);
 numeric_element!(u32, U32);
 numeric_element!(u64, U64);
 
+// Unlike numeric codecs, bool must reject arbitrary input bytes: only 0 and 1 are valid Rust
+// boolean representations. The byte-write path validates every chunk before changing any slot.
 impl DenseElement for bool {
     const KIND: DenseKind = DenseKind::Bool;
     fn view(storage: &DenseStorage) -> Option<&[Self]> {
@@ -258,6 +271,11 @@ fn reads_back_exactly(kind: DenseKind, value: &Value) -> bool {
 /// means no scalar dense kind, not an invalid tensor: records use [`RecordLayout`] and vectors,
 /// text, policy integers, and unsupported widths need another backing. Policy floats select the
 /// same storage as bare floats; this function does not apply their arithmetic policy.
+///
+/// # Panics
+///
+/// Panics if a referenced type ID is outside `types`. Alias cycles are not detected and recurse
+/// without a termination guard.
 pub fn dense_kind_of_type(types: &TypeTable, ty: TypeId) -> Option<DenseKind> {
     match types.get(ty) {
         Type::Alias(_, inner) => dense_kind_of_type(types, *inner),
@@ -289,7 +307,8 @@ fn float_kind(width: NumericWidth) -> Option<DenseKind> {
 }
 
 impl DenseStorage {
-    /// `len` zero elements of `kind`.
+    /// Allocate `len` zero elements of `kind` immediately, without deferred storage or boxing.
+    /// Zero length produces an empty but still typed backing.
     #[must_use]
     pub fn zeros(kind: DenseKind, len: usize) -> Self {
         match kind {
@@ -378,8 +397,13 @@ impl DenseStorage {
 
     /// Allocate `len` zero rows of `layout`, including zeroed padding bytes.
     ///
-    /// The caller must ensure `len * layout.size()` fits `usize` and allocation is feasible;
-    /// multiplication overflow can panic with overflow checks enabled.
+    /// The caller must supply a nonzero row size, ensure `len * layout.size()` fits `usize`, and
+    /// keep allocation feasible. Zero length with a nonzero row size produces an empty backing.
+    ///
+    /// # Panics
+    ///
+    /// Multiplication overflow can panic when overflow checks are enabled; no checked-size error
+    /// is returned.
     #[must_use]
     pub fn zeros_record(layout: Arc<RecordLayout>, len: usize) -> Self {
         let bytes = vec![0; len * layout.size()];
@@ -400,8 +424,9 @@ impl DenseStorage {
         Self::FreshRecordZeros { layout, len }
     }
 
-    /// Deferred zero vector elements, with independent lane storage per
-    /// element when read or materialized.
+    /// Deferred zero vector elements, with independent lane storage per element when read or
+    /// materialized. `len` counts vectors, not scalar lanes. Lane counts are recorded as supplied,
+    /// including zero; this constructor does not validate a semantic vector type.
     #[must_use]
     pub fn fresh_zeros_vector(lane_kind: DenseKind, lanes: u8, len: usize) -> Self {
         Self::FreshVectorZeros {
@@ -480,7 +505,8 @@ impl DenseStorage {
 
     /// Record storage over `bytes`, taken as is (no copy). `None` unless the
     /// length is a whole number of `layout.size()` rows. Field encodings and padding are not
-    /// validated; an empty byte vector is an empty record backing.
+    /// validated; an empty byte vector is an empty record backing. The caller must supply a
+    /// nonzero row size for subsequent operations that derive row count from byte length.
     #[must_use]
     pub fn from_record_bytes(layout: Arc<RecordLayout>, bytes: Vec<u8>) -> Option<Self> {
         bytes
@@ -499,6 +525,11 @@ impl DenseStorage {
     }
 
     /// Logical element count, including unallocated deferred elements; record bytes count as rows.
+    ///
+    /// # Panics
+    ///
+    /// Materialized record storage panics for a zero-sized layout, even when its byte vector is
+    /// empty. Deferred record storage returns its saved element count without dividing.
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
@@ -574,6 +605,11 @@ impl DenseStorage {
     /// accept fitting `Int` or `UInt` values; signed backings require `Int`. Boxed and vector
     /// backings clone any value without validating shape. Record stores commit only after encoding
     /// the complete row, so a later bad field cannot leave earlier fields updated.
+    ///
+    /// # Panics
+    ///
+    /// Encoding a record panics if its struct or array/vector fields are already mutably borrowed.
+    /// Deferred allocation has the size and allocation requirements of the zero constructors.
     #[expect(clippy::cast_possible_truncation)]
     pub fn set(&mut self, index: usize, value: &Value) -> bool {
         self.materialized_zeros();
@@ -824,7 +860,8 @@ fn write_le<T: DenseElement>(items: &mut [T], range: Range<usize>, bytes: &[u8])
 }
 
 /// One field of a [`RecordLayout`]: where it sits in a row and how its bytes
-/// read.
+/// read. Resolved fields are in declaration order. Array and vector markers are mutually
+/// exclusive: neither marker means one scalar, not an unknown field shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordField {
     /// Field identity in the interner paired with the layout's MIR context.
@@ -833,9 +870,10 @@ pub struct RecordField {
     pub offset: usize,
     /// Representation of one scalar or lane, not of the whole array/vector field.
     pub scalar: MirScalarLayout,
-    /// Fixed-array scalar count; `None` for a scalar or vector field.
+    /// Fixed-array scalar count, including zero; `None` for a scalar or vector field.
     pub array_len: Option<usize>,
-    /// Fixed vector lane count; `None` for a scalar or array field.
+    /// Fixed vector lane count; `None` for a scalar or array field. Resolver-produced vectors
+    /// have two or four lanes; unsupported widths are refused before constructing the layout.
     pub lanes: Option<u8>,
 }
 
@@ -847,8 +885,11 @@ pub struct RecordField {
 /// resolution; retained IDs and symbols remain local to the originating MIR context.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordLayout {
+    /// Struct identity carried by decoded values and required of encoded values.
     def: DefId,
+    /// Padded row stride; the resolver can return zero for only zero-length array fields.
     size: usize,
+    /// Declaration-ordered codec entries, with offsets from the MIR device-layout resolver.
     fields: Vec<RecordField>,
 }
 
@@ -857,13 +898,22 @@ impl RecordLayout {
     ///
     /// The type table, declared fields, and field order must describe the same program. MIR layout
     /// supplies offsets and padding; declared types distinguish scalar arrays from other fields.
-    /// This allocates metadata, not tensor rows.
+    /// This allocates metadata, not tensor rows. Alias chains must terminate. Resolution does not
+    /// require a nonzero row size: a nonempty record containing only zero-length arrays can have
+    /// size zero, which callers must not use in backing operations that divide by row size.
     ///
     /// # Errors
     ///
     /// Returns the MIR layout refusal for non-record, empty, generic, nullable, variable-size,
     /// nested, oversized, or unsupported layouts. Also refuses scalar layouts the codec cannot
-    /// encode.
+    /// encode. Booleans and binary64 fields are outside the resolver's admitted record subset,
+    /// even though standalone dense scalar storage supports them.
+    ///
+    /// # Panics
+    ///
+    /// Panics for type/index IDs outside the context's arenas. MIR packing uses unchecked `u32`
+    /// offset/padding arithmetic before its final size check, so overflow can panic when overflow
+    /// checks are enabled. The caller must keep cumulative packing arithmetic representable.
     pub fn resolve(
         ty: TypeId,
         ctx: &MirValidationContext<'_>,
@@ -916,12 +966,13 @@ impl RecordLayout {
     }
 
     /// Bytes of one row (the layout's struct size, padding included).
+    /// Zero is possible for a record of only zero-length arrays, not a refusal sentinel.
     #[must_use]
     pub fn size(&self) -> usize {
         self.size
     }
 
-    /// The genus definition a decoded row carries.
+    /// The genus definition a decoded row carries, in the originating context's ID namespace.
     #[must_use]
     pub fn def(&self) -> DefId {
         self.def
@@ -1083,12 +1134,15 @@ fn encode_scalar(scalar: MirScalarLayout, value: &Value, out: &mut [u8]) -> bool
 ///
 /// Thread safety of the public `Send`/`Sync` exposure is not verified: there is no lock, the borrow
 /// flag is a non-atomic `Cell`, and boxed storage can contain thread-affine `Rc` values. Closure
-/// lifetimes alone prevent neither concurrent access nor release-build re-entrant aliasing. Treat
-/// this as a single-thread, non-re-entrant cell, not a synchronized container.
+/// lifetimes alone prevent neither concurrent access nor release-build re-entrant aliasing. Safe
+/// callers can violate these assumptions; documenting them does not make the trait implementations
+/// or unchecked borrows sound. Treat this as a single-thread, compatibly borrowed cell, not a
+/// synchronized container.
 ///
 /// Writes materialize deferred zeros first. Typed shared slice access and equality also
 /// materialize; ordinary scalar/byte reads need not. Relaxed activity counters do not synchronize
-/// storage access.
+/// storage access. Sharing an `Arc<DenseCell>` shares both content and counters; cloning the cell
+/// itself copies the backing and resets counters, without recursively copying boxed interiors.
 ///
 /// # Panics
 ///
@@ -1100,17 +1154,17 @@ pub struct DenseCell {
     /// `> 0`: that many shared borrows; `-1`: one exclusive borrow. Only
     /// maintained when `debug_assertions` is on.
     borrow: Cell<isize>,
-    /// Number of typed elements converted into boxed `Value`s.
+    /// Logical elements requested by bulk boxing from non-boxed storage, including deferred zeros.
     boxed: AtomicU64,
-    /// Number of calls to `set`.
+    /// Completed calls to `set`, including calls that rejected the index or value.
     stored: AtomicU64,
 }
 
-// SAFETY: assumes serialized access and no transfer of thread-affine boxed interiors. These
-// assumptions are not enforced here; see the type's unverified thread-safety contract.
+// SAFETY: not established by this implementation. Transfer assumes serialized access and no
+// thread-affine boxed interiors, but neither restriction is enforced; see the type documentation.
 unsafe impl Send for DenseCell {}
-// SAFETY: assumes no concurrent calls or incompatible nested access. The debug flag is not a lock
-// and cannot establish this assumption across threads; see the type documentation.
+// SAFETY: not established by this implementation. Sharing assumes no concurrent or incompatible
+// nested calls; the non-atomic debug flag cannot establish that across threads.
 unsafe impl Sync for DenseCell {}
 
 /// Releases a borrow-flag claim when the closure returns or unwinds.
@@ -1120,6 +1174,8 @@ struct BorrowGuard<'a> {
 }
 
 impl Drop for BorrowGuard<'_> {
+    /// Restore the debug borrow claim even if a callback unwinds, so a caught panic does not
+    /// permanently poison later access. Release builds never acquired a claim to restore.
     fn drop(&mut self) {
         if cfg!(debug_assertions) {
             self.flag.set(if self.exclusive {
@@ -1133,6 +1189,8 @@ impl Drop for BorrowGuard<'_> {
 
 impl DenseCell {
     /// Wrap a backing without copying or validation; both counters start at zero.
+    /// The caller retains responsibility for direct variants' row/lane invariants and for the
+    /// serialized, compatible-borrow discipline described on this type.
     #[must_use]
     pub fn new(storage: DenseStorage) -> Self {
         Self {
@@ -1179,6 +1237,8 @@ impl DenseCell {
     }
 
     /// Hold an exclusive claim and materialize first, even if the callback rejects a write.
+    /// The guard covers materialization too, since allocating a deferred array replaces the
+    /// storage variant and must not invalidate any outstanding shared reference.
     fn write<R>(&self, f: impl FnOnce(&mut DenseStorage) -> R) -> R {
         if cfg!(debug_assertions) {
             assert!(
@@ -1211,6 +1271,7 @@ impl DenseCell {
     }
 
     /// Logical element count without materializing deferred zeros.
+    /// Inherits the zero-row-size panic of [`DenseStorage::len`] for materialized records.
     pub fn len(&self) -> usize {
         self.read(DenseStorage::len)
     }
@@ -1236,7 +1297,8 @@ impl DenseCell {
         self.read(|storage| storage.record_layout().map(|layout| layout.size()))
     }
 
-    /// See [`DenseStorage::set`]; increments the element-store counter once per call.
+    /// See [`DenseStorage::set`]; increments the element-store counter once on return, whether the
+    /// write succeeded or was rejected. A panic before the counter update is not counted.
     pub fn set(&self, index: usize, value: &Value) -> bool {
         self.write(|storage| {
             let stored = storage.set(index, value);
@@ -1263,22 +1325,27 @@ impl DenseCell {
         })
     }
 
-    /// Number of typed elements boxed by calls to [`DenseCell::to_values`] and
-    /// [`DenseCell::values_prefix`]. Neither boxed variant is counted, nor is `get`.
+    /// Logical elements requested by calls to [`DenseCell::to_values`] and
+    /// [`DenseCell::values_prefix`] on non-boxed backings, including deferred zeros.
+    /// Neither boxed variant is counted, nor is `get`. Undecodable records still contribute their
+    /// logical/requested count, so this is not always the number of returned `Value`s.
     /// Reads use relaxed ordering; cumulative additions can wrap rather than saturating.
     #[must_use]
     pub fn boxed_elements(&self) -> u64 {
         self.boxed.load(Ordering::Relaxed)
     }
 
-    /// Number of calls to [`DenseCell::set`].
+    /// Completed calls to [`DenseCell::set`], including rejected writes but excluding bulk slice
+    /// and byte writes. The relaxed counter can wrap; it does not synchronize access to contents.
     #[must_use]
     pub fn element_stores(&self) -> u64 {
         self.stored.load(Ordering::Relaxed)
     }
 
-    /// Run `f` over boxed elements in either boxed storage variant; `None`
-    /// for a typed storage (use [`DenseCell::to_values`]).
+    /// Run `f` once over boxed elements in either boxed storage variant; `None` for every other
+    /// variant, without calling `f` (use [`DenseCell::to_values`] to box on demand).
+    /// Deferred vectors remain deferred. The shared backing borrow lasts through the callback;
+    /// it must not re-enter a method that writes or materializes this cell.
     pub fn with_values<R>(&self, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
         self.read(|storage| match storage {
             DenseStorage::Values(items) | DenseStorage::VectorValues { items, .. } => {
@@ -1337,7 +1404,8 @@ impl DenseCell {
         self.write(|storage| storage.slice_mut::<T>().map(f))
     }
 
-    /// See [`DenseStorage::with_le_bytes`].
+    /// See [`DenseStorage::with_le_bytes`]. The callback holds a shared backing borrow even when
+    /// the byte buffer is owned; it must not re-enter a writing/materializing access to this cell.
     pub fn with_le_bytes<R>(
         &self,
         range: Range<usize>,
@@ -1346,7 +1414,8 @@ impl DenseCell {
         self.read(|storage| storage.with_le_bytes(range, f))
     }
 
-    /// See [`DenseStorage::with_byte_slice`].
+    /// See [`DenseStorage::with_byte_slice`], with the same shared-callback borrow restriction as
+    /// [`Self::with_le_bytes`].
     pub fn with_byte_slice<R>(&self, range: Range<usize>, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
         self.read(|storage| storage.with_byte_slice(range, f))
     }
@@ -1364,6 +1433,8 @@ impl DenseCell {
 }
 
 impl std::fmt::Debug for DenseCell {
+    /// Format the current storage representation without materializing deferred zeros or
+    /// changing counters; nested boxed values use their own debug implementations.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.read(|storage| storage.fmt(f))
     }
@@ -1373,7 +1444,9 @@ impl PartialEq for DenseCell {
     /// Equality by storage content. A deferred zeros cell is its zeros: both
     /// sides materialize first, so a fresh twin compares equal to the zeros
     /// buffer it stands for (and to another twin of the same shape). Deferred
-    /// vector values also compare by their elements with ordinary `Values`.
+    /// vector values also compare by their elements with ordinary `Values`. Other variants retain
+    /// representation-sensitive equality: equal-valued scalar arrays of different kinds differ,
+    /// and float NaNs follow Rust's unequal-to-self behavior. Counters are ignored.
     fn eq(&self, other: &Self) -> bool {
         self.materialize();
         other.materialize();
