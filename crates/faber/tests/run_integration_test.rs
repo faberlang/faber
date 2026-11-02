@@ -584,16 +584,13 @@ fn build_diagnostics_locale_rejects_unsupported_input_shape() {
     );
 }
 
-/// The single-file build lane reads its input from a path
-/// (`radix::module::Compiler::compile`), so `faber build -` reports the path
-/// `-` as unreadable (exit 66) with or without a locale flag. What a locale
-/// flag can decide is whether the input shape is admitted at all: `--locale`
-/// needs a package or entry file and refuses stdin, while
-/// `--diagnostics-locale` resolves stdin against the embedded packs and must
-/// hand the lane exactly what it would see with no flag.
+/// The single-file build lane accepts stdin as an in-memory source, so `faber build -` can emit
+/// the same artifact as other single-file inputs. A reader-locale override still requires a
+/// package or entry path, while `--diagnostics-locale` resolves stdin against embedded packs
+/// without package discovery.
 #[cfg(feature = "hir-go")]
 #[test]
-fn build_diagnostics_locale_passes_stdin_through_the_shape_gate() {
+fn build_diagnostics_locale_builds_stdin_after_the_shape_gate() {
     let output_dir = temp_dir("build-diagnostics-locale-stdin");
     let out_dir = output_dir.to_str().expect("utf8 output dir");
 
@@ -635,27 +632,40 @@ fn build_diagnostics_locale_passes_stdin_through_the_shape_gate() {
         b"main {}\n",
     );
     assert!(
-        !flagged.1.contains("--diagnostics-locale th-TH requires"),
-        "the diagnostics-locale gate must not refuse stdin:\n{}",
-        flagged.1
+        baseline.2,
+        "stdin build without locale flags failed:\n{}",
+        baseline.1
     );
-    assert_eq!(
-        flagged.2, baseline.2,
-        "diagnostics locale changed whether the stdin build ran:\n{}",
+    assert!(
+        flagged.2,
+        "stdin build with diagnostics locale failed:\n{}",
         flagged.1
     );
     assert_eq!(
         flagged.0, baseline.0,
-        "diagnostics locale changed the stdin build's stdout"
+        "diagnostics locale changed the stdin build's artifact path"
     );
     assert_eq!(
         flagged.1, baseline.1,
-        "diagnostics locale changed the stdin build's stderr"
+        "diagnostics locale changed the successful stdin build's stderr"
+    );
+    let artifact = PathBuf::from(flagged.0.trim());
+    assert!(
+        artifact.exists(),
+        "stdin build did not create its artifact: {}",
+        artifact.display()
+    );
+    assert!(
+        fs::metadata(&artifact)
+            .expect("stdin build artifact metadata")
+            .len()
+            > 0,
+        "stdin build created an empty artifact: {}",
+        artifact.display()
     );
 
-    // A stdin build with an unknown diagnostics locale fails while loading the
-    // embedded pack (exit class 78), proof the flag reached the locale resolver
-    // instead of being turned away by the shape gate.
+    // An unknown diagnostics locale fails while loading the embedded pack (exit class 78), proof
+    // the flag reached the locale resolver instead of being turned away by the shape gate.
     let (_stdout, stderr, ok) = run_faber_with_stdin(
         &[
             "build",

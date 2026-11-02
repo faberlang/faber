@@ -554,6 +554,90 @@ fn a_clamp_against_an_extent_proves_the_ceiling_only_when_the_extent_is_known_po
     assert!(is_axis(&key) && strict, "{seen:?}");
 }
 
+// ── finite arithmetic ─────────────────────────────────────────────────────
+
+#[test]
+fn finite_arithmetic_normalizes_strict_integer_endpoints() {
+    use super::flow_range_produce::finite_arithmetic;
+    use radix_hir::HirBinOp;
+
+    let a = IntRange::from_lo(c(-1), true).meet(&IntRange::from_hi(c(4), true));
+    let b = IntRange::from_lo(c(-1), true).meet(&IntRange::from_hi(c(3), true));
+    assert_eq!(
+        finite_arithmetic(HirBinOp::Add, a.clone(), b.clone()),
+        Some(within(0, 5))
+    );
+    assert_eq!(finite_arithmetic(HirBinOp::Mul, a, b), Some(within(0, 6)));
+}
+
+#[test]
+fn finite_multiplication_covers_negative_and_mixed_signs() {
+    use super::flow_range_produce::finite_arithmetic;
+    use radix_hir::HirBinOp;
+
+    for (a, b, expected) in [
+        ((1, 3), (2, 4), (2, 12)),
+        ((-3, -1), (2, 4), (-12, -2)),
+        ((-3, -1), (-4, -2), (2, 12)),
+        ((-3, 2), (-2, 4), (-12, 8)),
+        ((-3, 2), (0, 0), (0, 0)),
+    ] {
+        assert_eq!(
+            finite_arithmetic(HirBinOp::Mul, within(a.0, a.1), within(b.0, b.1)),
+            Some(within(expected.0, expected.1)),
+            "{a:?} * {b:?}"
+        );
+    }
+}
+
+#[test]
+fn finite_arithmetic_drops_unknown_invalid_and_oversized_intervals() {
+    use super::flow_range_produce::finite_arithmetic;
+    use radix_hir::HirBinOp;
+
+    const LIMIT: i128 = 1 << 62;
+    for op in [HirBinOp::Add, HirBinOp::Mul] {
+        for unknown in [
+            IntRange::default(),
+            at_least(0),
+            IntRange::exact(BoundKey::Binding(radix_hir::DefId(1))),
+            within(2, 1),
+            within(i128::MAX, i128::MAX),
+        ] {
+            assert_eq!(finite_arithmetic(op, unknown, within(1, 2)), None);
+        }
+    }
+    for (op, a, b) in [
+        (HirBinOp::Add, LIMIT, 1),
+        (HirBinOp::Add, -LIMIT, -1),
+        (HirBinOp::Mul, LIMIT, LIMIT),
+        (HirBinOp::Mul, -LIMIT, 2),
+    ] {
+        assert_eq!(finite_arithmetic(op, within(a, a), within(b, b)), None);
+    }
+    assert_eq!(
+        finite_arithmetic(HirBinOp::Mul, within(LIMIT, LIMIT), within(1, 1)),
+        Some(within(LIMIT, LIMIT))
+    );
+}
+
+#[test]
+fn finite_arithmetic_uses_loop_facts_and_seeds_immutable_intermediates() {
+    for (init, expected) in [
+        ("x + y", within(-5, 6)),
+        ("x * y", within(-12, 8)),
+        ("3 * x + y", within(-11, 10)),
+    ] {
+        let source = int_fn(
+            "",
+            &format!(
+                "    itera ab -3…2 sit x {{\n        itera ab -2…4 sit y {{\n            sit numerus m ← {init}\n            n ← m\n        }}\n    }}"
+            ),
+        );
+        assert_eq!(reads(&source, "m"), vec![Some(expected)], "{init}");
+    }
+}
+
 // ── the read-only length call ─────────────────────────────────────────────
 
 #[test]

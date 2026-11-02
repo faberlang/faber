@@ -21,8 +21,10 @@
 //! final multiply can produce infinity instead. Thresholds are fixed f64 constants,
 //! not derived from the semantic result width. Repeated squaring still uses floating
 //! operations and the transcendental path is not a correctly-rounded `pow` implementation;
-//! uniform error bounds and cross-backend rounding are not verified. `lower.rs` validates
-//! the produced MIR before it reaches interpreter, image, or native consumers.
+//! uniform error bounds and cross-backend rounding are not verified. Each intermediate
+//! arithmetic result carries the analyzed floating type, so narrow-width rounding can affect
+//! path selection and accuracy. `lower.rs` validates the produced MIR before it reaches
+//! interpreter, image, or native consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -74,12 +76,17 @@ fn float(value: f64) -> MirOperand {
 impl FunctionBuilder<'_> {
     /// Expand a scalar floating power and return the result temp at its join block.
     ///
-    /// Requires one exponent argument and the analyzed result type on `expr`. Wrong arity
-    /// returns `None` without a diagnostic; missing result type records a missing-type error.
-    /// Child lowering can also return `None` after partially mutating the builder. On success,
+    /// Requires an open insertion block, one exponent argument, and the analyzed floating
+    /// result type on `expr`; operand compatibility is the caller's responsibility. On success,
     /// both operands are lowered once and every completing branch assigns the shared result.
     /// Floating special cases are handled before entering the finite positive-base core;
     /// no claim of correctly-rounded general powers is made.
+    ///
+    /// # Errors
+    ///
+    /// Wrong arity returns `None` without a diagnostic; missing result type records a
+    /// missing-type error. Child lowering can also return `None` after partially mutating the
+    /// builder. There is no rollback, and emitted construction errors can accompany `Some`.
     pub(super) fn lower_fractus_potentia(
         &mut self,
         receiver: &HirExpression,
@@ -190,7 +197,9 @@ impl FunctionBuilder<'_> {
     /// `y_integral` and `y_negative` must describe that same exponent and remain readable
     /// across emitted blocks. Returns a temp assigned on all paths to a fresh local join,
     /// leaving that join open; the caller applies any negative-base sign and writes the
-    /// outer frame's result. This helper does not terminate at `frame.join`.
+    /// outer frame's result. This helper does not terminate at `frame.join`. `frame.ty` must
+    /// be the same floating carrier as the operands; no integer exponent conversion occurs.
+    /// The finite/positive preconditions are enforced by the caller's earlier guards, not here.
     fn lower_positive_pow(
         &mut self,
         a: MirOperand,
@@ -402,8 +411,10 @@ impl FunctionBuilder<'_> {
 
     /// Emit a conditional callback arm and resume construction on its opposite edge.
     ///
-    /// `on` selects which truth value enters `body`. The callback owns termination of
-    /// that arm; switching to `next` afterward does not insert a missing edge for it.
+    /// The insertion block must be open and `condition` Boolean. `on` selects which truth
+    /// value enters `body`. The callback owns termination of that arm; switching to `next`
+    /// afterward does not insert a missing edge for it. Nested callbacks may emit more blocks,
+    /// but the callback still must seal its final active path before returning.
     fn pow_branch(
         &mut self,
         condition: MirOperand,

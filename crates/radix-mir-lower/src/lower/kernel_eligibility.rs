@@ -1,13 +1,44 @@
-//! Bounded device variants for the scalar-f32 eligibility experiment.
+//! Demand-driven inference of device variants from proven ordinary functions.
 //!
-//! A semantic proof is necessary but insufficient: the already lowered body
-//! must also fit this explicit MIR whitelist. This keeps host representation
-//! and runtime machinery from becoming device code through a generic clone.
+//! Semantic eligibility in `radix_semantic::passes::kernel_eligibility` is an input, not permission
+//! to clone arbitrary host MIR. This module adds a scalar-f32 MIR whitelist, closes direct-call
+//! dependencies, and creates only variants demanded by existing device bodies or reachable calls
+//! in authored eligible scopes. `host_roots` owns that HIR reachability scan; authored device
+//! functions are lowered by `lower`, whose `apply_device_form_lowering` later checks and composes
+//! device calls through `fragment_instantiation` and `fragment_composition`.
+//!
+//! The analyzed HIR, eligibility report, type arena, MIR program, and device metadata must describe
+//! the same lowering run, with at most one named original per source definition. Source `DefId`s
+//! identify those originals; program-local `MirFunctionId`s identify both originals and variants.
+//! Inferred variants have no source definition; metadata's parent field retains the original's
+//! identity. Tensor variants are lowered afresh from cloned typed HIR before monomorphization;
+//! scalar clones and call retargeting happen after shape finalization. Original host bodies and
+//! their calls are not rewritten.
+//!
+//! Host/reference mode only registers metadata for requested originals. Device mode appends
+//! variants, removes prepared variants whose parents fail admission, and retargets device calls.
+//! Ordinary refusals become attributable `KernelEligibilityRejection` rows, not rendered
+//! diagnostics. Required tensor failures and scalar function-ID exhaustion stop lowering through
+//! `MirError`s; optional tensor failures leave the host body available. Mutations are not
+//! transactional. No files are read or written and no tools are launched here. Device composition
+//! and MIR validation in `lower_analyzed_unit` must still succeed before a consumer receives
+//! validated MIR.
+
 use super::*;
 use radix_mir::device::{KernelTier, MirRefusedBackends};
 
 mod host_roots;
 
+/// Register requested host bodies as private inferred compute entries without changing MIR.
+///
+/// Called for host/reference lowering with inference enabled. Inputs must share source identities
+/// and the type arena; existing metadata rows win. Scalar candidates require the MIR dependency
+/// guard, while semantically proven fixed-tensor signatures use the reference body directly.
+/// Newly registered rows use the original function as their parent, have no lane-domain local,
+/// and do not assert that a device variant has been lowered or validated.
+///
+/// Returns representation, dependency, and unrequested-candidate refusals; an empty vector means
+/// no refusals were recorded, not that any entry was registered. Only `metadata` is mutated.
 pub(super) fn register_reference_candidates(
     unit: AnalyzedModuleApplicationView<'_>,
     types: &TypeTable,
@@ -65,6 +96,17 @@ pub(super) fn register_reference_candidates(
     rejections
 }
 
+/// Materialize demanded device variants and rewrite calls within device bodies only.
+///
+/// Called after tensor-variant preparation and shape finalization with inference enabled in device
+/// mode. `types`, `unit`, `program`, and `metadata` must share their identity namespaces; metadata
+/// must contain any already prepared tensor variants. Host originals remain available unchanged.
+/// Success returns non-fatal admission refusals, possibly empty, and leaves device composition and
+/// validation to the caller. It does not prove backend support.
+///
+/// # Errors
+/// Returns `MirError`s if a fresh scalar variant ID cannot be allocated. Earlier removals,
+/// appends, and metadata edits are not rolled back on failure.
 pub(super) fn materialize(
     unit: AnalyzedModuleApplicationView<'_>,
     types: &TypeTable,
@@ -77,6 +119,7 @@ pub(super) fn materialize(
     materialize_proven_with_roots(types, program, metadata, &proven, &requested, &tensor_sources)
 }
 
+/// Exercise device-root demand without an analyzed HIR carrier or host-scope requests.
 #[cfg(test)]
 fn materialize_proven(
     types: &TypeTable,
@@ -87,6 +130,13 @@ fn materialize_proven(
     materialize_proven_with_roots(types, program, metadata, proven, &FxHashSet::default(), &FxHashSet::default())
 }
 
+/// Close MIR admission and demand separately, then prepare variants and retarget device calls.
+///
+/// `proven`, `host_roots`, and `tensor_sources` contain source definitions, not MIR IDs. An empty
+/// host-root set permits demand only through existing metadata-bearing device functions. Prepared
+/// variants are reused by parent identity; there must be at most one inferred variant per parent.
+/// Rejection rows can describe both a failed parent and the removal of its prepared variant.
+/// Function-ID exhaustion is fatal and can leave partial mutations in `program` and `metadata`.
 fn materialize_proven_with_roots(
     types: &TypeTable,
     program: &mut MirProgram,
@@ -103,23 +153,29 @@ fn materialize_proven_with_roots(
     let guarded = guarded_candidates(types, program, metadata, proven, tensor_sources);
     let candidates = &guarded.candidates;
     let mut rejections = guarded.rejections;
+    // A tensor body may already have been lowered successfully even though a host-side direct
+    // dependency fails the later MIR guard. Remove its variant and metadata together before
+    // selecting device roots, so a rejected variant cannot seed further demand.
     let rejected_variants: Vec<_> = prepared_variants(metadata)
         .into_iter()
         .filter(|(parent, _)| !candidates.contains(parent))
         .collect();
     for (parent, _) in &rejected_variants {
-        let parent_function = program.functions.iter().find(|f| f.id == *parent);
-        let reason = rejections
+        // The guard already attributes representation and dependency failures
+        // to the original function. Removing its prepared variant must not
+        // duplicate that report or discard any of its dependency edges.
+        if rejections
             .iter()
-            .find(|rejection| rejection.function == Some(*parent))
-            .map_or(KernelEligibilityRejectionReason::NotProven, |rejection| {
-                rejection.reason.clone()
-            });
+            .any(|rejection| rejection.function == Some(*parent))
+        {
+            continue;
+        }
+        let parent_function = program.functions.iter().find(|f| f.id == *parent);
         rejections.push(KernelEligibilityRejection {
             source: parent_function.and_then(|function| function.source),
             function: Some(*parent),
             span: parent_function.map_or(Span::default(), |function| function.span),
-            reason,
+            reason: KernelEligibilityRejectionReason::NotProven,
         });
     }
     let rejected: FxHashSet<_> = rejected_variants
@@ -130,6 +186,8 @@ fn materialize_proven_with_roots(
         .functions
         .retain(|function| !rejected.contains(&function.id));
     metadata.retain(|id, _| !rejected.contains(id));
+    // Admission alone must not duplicate every eligible host helper. Seed demand from calls in
+    // surviving device bodies and from eligible host-scope entries, then follow guarded edges.
     let roots: FxHashSet<_> = metadata.keys().copied().collect();
     let mut pending: Vec<_> = program
         .functions
@@ -169,8 +227,8 @@ fn materialize_proven_with_roots(
             reason: KernelEligibilityRejectionReason::NotRequested,
         });
     }
-    // Stable source order gives reproducible fresh ids without relying on a
-    // hash map's iteration order.
+    // Stable program-vector order gives reproducible fresh IDs without relying on a hash map's
+    // iteration order or assuming that synthetic functions have source locations.
     let originals: Vec<_> = program
         .functions
         .iter()
@@ -191,6 +249,8 @@ fn materialize_proven_with_roots(
         })?;
         variants.insert(parent, id);
         function.id = id;
+        // Keep source lookup unambiguous: the named definition still resolves to the host body.
+        // Device callers reach this clone through the explicit parent-to-variant map instead.
         function.source = None;
         function.shader_stage = Some(MirKernelShaderStage::Compute);
         metadata.insert(
@@ -216,6 +276,8 @@ fn materialize_proven_with_roots(
         );
         program.functions.push(function);
     }
+    // Both existing device roots and new variants must call the device versions, but ordinary
+    // host functions must keep their original call graph for reference execution.
     let variant_ids: FxHashSet<_> = variants.values().copied().collect();
     for function in &mut program.functions {
         if roots.contains(&function.id) || variant_ids.contains(&function.id) {
@@ -225,22 +287,37 @@ fn materialize_proven_with_roots(
     Ok(rejections)
 }
 
+/// MIR admission results before demand pruning; not a whole-program validity certificate.
 #[derive(Default)]
 struct GuardedCandidates {
+    /// Original function IDs whose representation and transitive direct callees were admitted.
     candidates: FxHashSet<MirFunctionId>,
+    /// Calls extracted once per initial candidate, including bodies later rejected.
     calls: FxHashMap<MirFunctionId, Vec<MirCallee>>,
+    /// Attributable failures; multiple dependency edges may produce rows for the same function.
     rejections: Vec<KernelEligibilityRejection>,
+    /// Test-only operation counts for the graph traversal, not elapsed-time measurements.
     #[cfg(test)]
     work: GuardedCandidateWork,
 }
 
+/// Test instrumentation for the body-scan and reverse-edge closure work.
 #[cfg(test)]
 #[derive(Default, Debug)]
 struct GuardedCandidateWork {
+    /// Number of initially admitted bodies whose direct calls were extracted.
     candidate_bodies: usize,
+    /// Number of direct call occurrences extracted, including duplicates and unresolved calls.
     dependency_edges: usize,
 }
 
+/// Admit proven originals by representation, then propagate failed dependencies to their callers.
+///
+/// Prepared inferred variants bypass the scalar-body whitelist because their device body was
+/// lowered separately, but their original's calls still pass through the same dependency closure.
+/// Unresolved, indirect, generic, or non-candidate targets refuse the caller transitively. This
+/// computes closure only: semantic eligibility, not this worklist, is responsible for refusing
+/// recursion. Inputs are borrowed without mutation; `calls` retains entries for rejected bodies.
 fn guarded_candidates(
     types: &TypeTable,
     program: &MirProgram,
@@ -254,8 +331,9 @@ fn guarded_candidates(
         .filter_map(|f| Some((f.source?, f.id)))
         .collect();
     let prepared = prepared_variants(metadata);
-    // Only original named non-device functions with the exact scalar body
-    // shape qualify. Generic instances are source-less and cannot enter here.
+    // Only original named non-device functions with semantic proof enter the graph. Scalar
+    // bodies need the exact whitelist; prepared tensor variants supply a separate lowering path.
+    // Source-less generic instances cannot inherit another definition's proof.
     let mut candidates = FxHashSet::default();
     let mut rejections = Vec::new();
     let function_info: FxHashMap<_, _> = program
@@ -356,6 +434,10 @@ fn guarded_candidates(
     }
 }
 
+/// Index inferred device rows by original MIR function ID, excluding authored device functions.
+///
+/// Metadata must contain at most one inferred variant per parent. This helper trusts the map;
+/// it neither checks that the functions exist nor distinguishes reference self-rows from clones.
 fn prepared_variants(metadata: &MirDeviceFunctionMetadataMap) -> FxHashMap<MirFunctionId, MirFunctionId> {
     metadata
         .iter()
@@ -369,6 +451,10 @@ fn prepared_variants(metadata: &MirDeviceFunctionMetadataMap) -> FxHashMap<MirFu
         .collect()
 }
 
+/// Select top-level free functions with both semantic eligibility and a fixed-tensor signature.
+///
+/// A signature alone is insufficient: the matching eligibility row must be proven. This set
+/// selects the separate tensor-body lowering path; it is not a MIR representation proof.
 fn tensor_sources(unit: AnalyzedModuleApplicationView<'_>, types: &TypeTable) -> FxHashSet<DefId> {
     unit.hir
         .items
@@ -387,6 +473,10 @@ fn tensor_sources(unit: AnalyzedModuleApplicationView<'_>, types: &TypeTable) ->
         .collect()
 }
 
+/// Follow semantic dependencies from source roots, stopping at missing or unproven rows.
+///
+/// Roots and results use the analyzed unit's `DefId` namespace. The visited set bounds cycles;
+/// it does not itself prove acyclicity or recheck the semantic pass's body analysis.
 fn demanded_closure(unit: AnalyzedModuleApplicationView<'_>, mut pending: Vec<DefId>) -> FxHashSet<DefId> {
     let mut demanded = FxHashSet::default();
     while let Some(source) = pending.pop() {
@@ -400,6 +490,10 @@ fn demanded_closure(unit: AnalyzedModuleApplicationView<'_>, mut pending: Vec<De
     demanded
 }
 
+/// Retain an optional tensor failure as a rejection, or return its errors unchanged if required.
+///
+/// `required` means reachable from an existing device body, not merely requested by a host scope.
+/// Identity and span belong to the host original so reports remain attributable without a clone.
 fn inferred_tensor_lowering_failure(
     required: bool,
     source: DefId,
@@ -419,6 +513,10 @@ fn inferred_tensor_lowering_failure(
     }
 }
 
+/// Apply the same required/optional policy to exhaustion of synthetic tensor function IDs.
+///
+/// A required variant returns a fatal unsupported-lowering error; an optional variant records
+/// `FunctionIdExhaustion` without making successful host lowering fail.
 fn inferred_tensor_allocation_failure(
     required: bool,
     source: DefId,
@@ -441,8 +539,22 @@ fn inferred_tensor_allocation_failure(
 }
 
 impl MirLowerer<'_> {
-    /// Lower a separate typed device body; original typed HIR and host MIR
-    /// remain authoritative and are never relabeled or retyped.
+    /// Lower demanded fixed-tensor device bodies from cloned typed HIR, preserving host originals.
+    ///
+    /// Called after items and entry are lowered, before monomorphization, only for device mode
+    /// with inference enabled. `body_ctx` must carry this unit's collected callable/type maps.
+    /// Existing device-body calls seed required demand; reachable eligible host scopes add optional
+    /// demand. Both follow semantic eligibility dependencies. Authored device functions are
+    /// skipped.
+    ///
+    /// Appends source-less compute variants, synthetics, closure environments, and device metadata;
+    /// variants retain their host parent's MIR ID in metadata. Later `materialize` closes MIR
+    /// dependencies and retargets device calls before composition.
+    ///
+    /// # Errors
+    /// Optional failures are recorded in `kernel_eligibility_rejections`; required missing
+    /// bodies/types, allocation failures, or body errors accumulate in `self.errors`. This method
+    /// does not return a validation token or roll back lowering-owned state after failure.
     pub(super) fn lower_inferred_tensor_variants(&mut self, body_ctx: &BodyLoweringContext<'_, '_>) {
         let sources: FxHashMap<_, _> = self
             .functions
@@ -525,6 +637,9 @@ impl MirLowerer<'_> {
                 }
                 continue;
             };
+            // A fresh HIR carrier selects the device recipe without changing the analyzed body
+            // used for host lowering. Device metadata below records whether this is a host-scope
+            // entry or a helper demanded transitively by another device function.
             let mut variant = original.as_ref().clone();
             variant.is_kernel = true;
             variant.nucleum_fragment = false;
@@ -607,6 +722,10 @@ impl MirLowerer<'_> {
     }
 }
 
+/// Resolve concrete function IDs and non-generic source calls in this program's source index.
+///
+/// `None` means no supported target could be resolved, not that a call is harmless. Function-ID
+/// callees are returned unchecked; callers must still test membership in the candidate set.
 fn resolve(callee: &MirCallee, sources: &FxHashMap<DefId, MirFunctionId>) -> Option<MirFunctionId> {
     match callee {
         MirCallee::Function(id) => Some(*id),
@@ -615,6 +734,10 @@ fn resolve(callee: &MirCallee, sources: &FxHashMap<DefId, MirFunctionId>) -> Opt
     }
 }
 
+/// Collect ordinary and failable call targets in block/statement order, preserving duplicates.
+///
+/// Runtime intrinsics and closure-value construction are not direct-call edges. The scalar
+/// whitelist independently excludes those forms; this scan is also used on prepared device roots.
 fn direct_callees(function: &MirFunction) -> Vec<MirCallee> {
     let mut callees = Vec::new();
     for block in &function.blocks {
@@ -630,6 +753,10 @@ fn direct_callees(function: &MirFunction) -> Vec<MirCallee> {
     callees
 }
 
+/// Rewrite resolvable ordinary and failable calls whose original has a prepared device variant.
+///
+/// The caller chooses device functions only. Unresolved targets and targets absent from `variants`
+/// remain unchanged for later composition checks; call arguments and destinations are untouched.
 fn retarget(
     function: &mut MirFunction,
     sources: &FxHashMap<DefId, MirFunctionId>,
@@ -652,6 +779,13 @@ fn retarget(
     }
 }
 
+/// Check the bounded, single-block f32 representation suitable for a scalar device clone.
+///
+/// Requires synchronous, non-generator host MIR without layouts, alternate exits, projections,
+/// runtime operations, or control-flow joins. Parameters must be owned; assignments admit only
+/// scalar arithmetic and calls must have a destination. This is a shape whitelist, not a type or
+/// call-target validator: analyzed types, later dependency closure, and MIR validation supply
+/// those separate obligations.
 fn scalar_body(types: &TypeTable, function: &MirFunction) -> bool {
     if function.is_async
         || function.shader_stage.is_some()
@@ -686,6 +820,7 @@ fn scalar_body(types: &TypeTable, function: &MirFunction) -> bool {
         })
 }
 
+/// Recognize concrete or non-generic named call syntax without proving target admission.
 fn direct_callee(callee: &MirCallee) -> bool {
     match callee {
         MirCallee::Function(_) => true,
@@ -694,6 +829,9 @@ fn direct_callee(callee: &MirCallee) -> bool {
     }
 }
 
+/// Accept semantic f32 and its aliases, refusing any explicit physical layout on the input.
+///
+/// Type IDs and alias chains must be valid in `types`; this is not an arena-integrity check.
 fn scalar_type(types: &TypeTable, ty: MirType) -> bool {
     if ty.layout_id().is_some() {
         return false;
@@ -705,6 +843,10 @@ fn scalar_type(types: &TypeTable, ty: MirType) -> bool {
     }
 }
 
+/// Admit whole places, temporaries, block-local values, and floating constants by shape only.
+///
+/// The enclosing body/type checks and MIR validator establish the referenced storage's type;
+/// integer and other constant carriers are deliberately not part of this scalar subset.
 fn scalar_operand(operand: &MirOperand) -> bool {
     match operand {
         MirOperand::Place(place) => place.projections.is_empty(),
@@ -713,6 +855,10 @@ fn scalar_operand(operand: &MirOperand) -> bool {
     }
 }
 
+/// Whitelist operand forwarding, negation, and the four basic binary arithmetic operations.
+///
+/// This deliberately excludes conversions, options, closures, and tensor/runtime machinery even
+/// when the surrounding semantic function has an eligibility proof.
 fn scalar_value(value: &MirValueKind) -> bool {
     match value {
         MirValueKind::Operand(value) => scalar_operand(value),
