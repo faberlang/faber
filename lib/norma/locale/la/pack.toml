@@ -2271,3 +2271,18 @@ owner = "PreparedWrite"
 kind = "method"
 canonical = "owner_id"
 surface = "identitas_domini"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest_file"
+surface = "digerere_archivum"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest_file"
+surface = "digerere_archivum"
