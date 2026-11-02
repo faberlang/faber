@@ -545,7 +545,9 @@ impl TypeChecker<'_> {
         }
 
         for (argument, (arg, param)) in args.iter_mut().zip(sig.params.iter()).enumerate() {
-            let previous_shape_argument = self.current_shape_argument.replace(argument as u32);
+            let previous_shape_argument = self
+                .current_shape_argument
+                .replace(crate::ordinal_u32(argument));
             let site = argument_site(arg.name).optional_slot(param.sponte);
             let errors_before = self.errors.len();
             if markers {
