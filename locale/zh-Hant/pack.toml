@@ -102,6 +102,7 @@ lege = "讀取"
 lineam = "行"
 omnia = "全部"
 machina = "裝置"
+idonea = "合格"
 scriptum = "格式文字"
 sparge = "展開"
 ut = "作為"
@@ -772,6 +773,14 @@ help = "把層級寫在 `@ {nucleum}` 函式宣告上，或刪除它"
 message = "`@ nucleum` fragment 與圖形 fragment annotation 衝突"
 help = "移除其中一個 fragment annotation"
 
+[diagnostics.PARSE018.issues.nucleum_double_head]
+message = "此宣告同時帶有 `@ {nucleum}` 註解與 `{nucleum}` 宣告頭"
+help = "只保留一個宣告頭：`@ {nucleum}` 註解或 `{nucleum}` 宣告頭"
+
+[diagnostics.PARSE018.issues.conversio_kernel_head]
+message = "`@ {conversio}` 表示主機端轉換；`{nucleum}` 宣告頭表示裝置核心"
+help = "刪除 `@ {conversio}` 或 `{nucleum}` 宣告頭；轉換列是主機函式"
+
 [diagnostics.PARSE019]
 message = "重複修飾符"
 help = "刪除重複的修飾符"
@@ -958,7 +967,7 @@ help = "寫 `{bare}`，不要寫 `{form}`；寬度標記本身就是型別"
 
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "範圍需要兩個端點"
-help = "寫出兩個端點，例如 0‥8 或 0…7；某一側無界時用 ∞ 或 -∞"
+help = "寫出兩個端點，例如 0 ‥ 8 或 0 … 7；某一側無界時用 ∞ 或 -∞"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "型別 '{type}' 未在此讀者語言介面上宣告"
@@ -1258,19 +1267,19 @@ help = "使用裸寬度標記，例如 u8 或 i64"
 
 [diagnostics.SEM008.issues.ranged_policy_word_required]
 message = "範圍需要儲存策略詞；單獨的寬度標記不能帶範圍"
-help = "先寫策略詞，例如 saturating<u32, 0‥8>、trapping<i32, -2‥3> 或 wrapping<u32, 0‥8>"
+help = "先寫策略詞，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥ 3> 或 wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "範圍端點必須是整數字面量或 ∞"
-help = "兩個端點都寫成整數字面量，例如 0‥8；具名端點或 size 端點尚未支援"
+help = "兩個端點都寫成整數字面量，例如 0 ‥ 8；具名端點或 size 端點尚未支援"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "帶範圍的儲存策略接受一個寬度，然後是一個範圍"
-help = "寫成 policy<W, lo‥hi>，例如 saturating<u32, 0‥8>"
+help = "寫成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_range_empty]
 message = "該範圍不包含任何值"
-help = "lo‥hi 的低端必須小於高端；lo…hi 的低端不能大於高端"
+help = "lo ‥ hi 的低端必須小於高端；lo … hi 的低端不能大於高端"
 
 [diagnostics.SEM008.issues.ranged_policy_range_outside_width]
 message = "範圍端點超出了寬度"
@@ -1290,15 +1299,15 @@ help = "在 kernel 內使用普通寬度，在主機端套用範圍"
 
 [diagnostics.SEM008.issues.nucleum_unbounded_list_size]
 message = "kernel 不能使用沒有大小上限的列表 ({site})；kernel 會展開直到上限的每個槽位"
-help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1…8>"
+help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1 … 8>"
 
 [diagnostics.SEM008.issues.ranged_list_bound_not_constant]
 message = "列表長度範圍的端點必須是非負整數字面量或 ∞"
-help = "兩個端點都寫成整數字面量，例如 {lista}<int, {magnitudo} 1‥8>；具名端點或 size 端點尚未支援"
+help = "兩個端點都寫成整數字面量，例如 {lista}<int, {magnitudo} 1 ‥ 8>；具名端點或 size 端點尚未支援"
 
 [diagnostics.SEM008.issues.ranged_list_range_empty]
 message = "該列表長度範圍不包含任何長度"
-help = "lo‥hi 的低端必須小於高端；lo…hi 的低端不能大於高端"
+help = "lo ‥ hi 的低端必須小於高端；lo … hi 的低端不能大於高端"
 
 [diagnostics.SEM008.issues.ranged_list_bound_negative]
 message = "列表長度範圍的端點不能為負"
@@ -1306,11 +1315,11 @@ help = "長度是計數：讓範圍從 0 或更大開始"
 
 [diagnostics.SEM008.issues.ranged_list_policy_word]
 message = "列表長度範圍不接受儲存策略詞"
-help = "把範圍寫在列表上，例如 {lista}<int, {magnitudo} 1…8>；它總是陷阱，saturating、trapping 和 wrapping 只接受數字寬度"
+help = "把範圍寫在列表上，例如 {lista}<int, {magnitudo} 1 … 8>；它總是陷阱，saturating、trapping 和 wrapping 只接受數字寬度"
 
 [diagnostics.SEM008.issues.list_count_needs_size]
 message = "列表的元素個數寫在 `{magnitudo}` 之後"
-help = "寫 `{lista}<int, {magnitudo} 4>` 表示最多 4 個元素，或 `{lista}<int, {magnitudo} 1…8>` 表示一個範圍；裸範圍限定的是值，不是個數"
+help = "寫 `{lista}<int, {magnitudo} 4>` 表示最多 4 個元素，或 `{lista}<int, {magnitudo} 1 … 8>` 表示一個範圍；裸範圍限定的是值，不是個數"
 
 [diagnostics.SEM008.issues.capacity_needs_size]
 message = "容量寫在 `{magnitudo}` 之後"
@@ -1669,8 +1678,12 @@ message = "'{fac} {machina}' 區域暫不能配置 tensor ({construct})"
 help = "在區域之前配置 tensor，再於區域內使用"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' 區域中的 '{construct}' 讀取了裝置上計算的值；裝置端迴圈控制尚未實作"
-help = "條件、邊界和純量引數只用區域之前已知的值，並在區域之後讀取裝置結果"
+message = "'{construct}' 在 '{fac} {machina}' 區域中讀取裝置上計算的值；區域內的主機同步尚未實作"
+help = "使用區域前已知的值，並在區域之後讀取裝置結果"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "此目標尚未實作 '{fac} {machina}' 區域中的裝置相依迴圈控制"
+help = "使用區域前已知的迴圈條件，或選擇支援裝置端迴圈控制的目標"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "核心中間範圍 {extent} 超出可攜式整數範圍"
@@ -2026,10 +2039,6 @@ help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp 運算元型別不相符"
-help = "使運算式型別符合預期型別"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra 需要 intervallum 範圍"
 help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -2637,8 +2646,8 @@ message = "textus 索引必須是 numerus 或範圍"
 help = "使用 numerus 或整數範圍索引 textus"
 
 [diagnostics.SEM011.issues.window_requires_list]
-message = "視窗 [lo‥hi] 需要列表"
-help = "只能對 lista、textus 或 {lista}<b8> 取視窗 [lo‥hi]"
+message = "視窗 [lo ‥ hi] 需要列表"
+help = "只能對 lista、textus 或 {lista}<b8> 取視窗 [lo ‥ hi]"
 
 [diagnostics.SEM011.issues.array_index_must_be_numerus]
 message = "陣列索引必須是 numerus"
@@ -2711,6 +2720,10 @@ help = "呼叫函式或閉包"
 [diagnostics.SEM012.issues.callee_not_callable]
 message = "被呼叫項不可呼叫"
 help = "呼叫函式、閉包或可呼叫值"
+
+[diagnostics.SEM012.issues.namespace_not_callable]
+message = "module 命名空間不可呼叫"
+help = "透過 import 綁定存取成員 (`m.f(...)`)，或直接匯入成員 (`{importa} {ex} \"./util\" {fixum} f`)"
 
 [diagnostics.SEM013]
 message = "引數數量錯誤"
@@ -3312,6 +3325,10 @@ help = "使呼叫端與被呼叫端的參數模式一致"
 message = "無法將 `de` 參數傳入 `in` 或 `ex` 位置"
 help = "使呼叫端與被呼叫端的參數模式一致"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel argument {position}{?binding| (`|`)} 可寫，且與 argument {overlap} 共用儲存區"
+help = "kernel 會寫入它的 `{in}` 與 `{own}` argument，而每個 argument 在整個 launch 期間都保持存活，因此任兩個 argument 不得指向同一儲存區；請傳入互不重疊的 tensor，或先以 `← {copy}` / `materialize()` 繫結一份獨立複本"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "無法將 `ref` 值傳入 `mut` 或 `own` 位置"
 help = "傳遞 `mut` 或 `own` 值，或透過 `copy` 繫結"
@@ -3458,7 +3475,7 @@ help = "讓 v1 AIR 子集保持純粹：不可變區域變數、純表達式、A
 
 [diagnostics.SEM059.issues.air_unbounded_list_size]
 message = "@ radix lane \"{lane}\" 拒絕沒有大小上限的列表：反向 AD 會展開直到上限的每個槽位"
-help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1…8>，或把列表移出該 lane"
+help = "給列表一個有限的常數大小，例如 {lista}<int, {magnitudo} 1 … 8>，或把列表移出該 lane"
 
 [diagnostics.SEM059.issues.assignment_mutation]
 message = "@ radix lane \"{lane}\" 拒絕此函式主體：指派變更不在 v1 AIR 子集內"
@@ -3608,6 +3625,14 @@ help = "寫 `{varia} {name} ← {copy} {binding}` 取得獨立的值，或寫 `{
 message = "`{name}` 會把唯讀值 `{binding}` 共享為可寫名稱（`{fixum}` 是深層的）"
 help = "寫 `{varia} {name} ← {copy} {binding}` 取得獨立的值，或寫 `{varia} {name} ← {own} {binding}` 接管它"
 
+[diagnostics.SEM066]
+message = "拒絕 `copy`：{head} 無法複製{?path|——成員路徑為 `|`}"
+help = "{head} 是有身分的資源：請不帶 `{copy}` 地共享該值，或在使用者可擁有它時用 `{own}` 接管"
+
+[diagnostics.SEM066.issues.copy_nonduplicable_member]
+message = "拒絕 `copy`：{head} 無法複製{?path|——成員路徑為 `|`}"
+help = "{head} 是有身分的資源：請不帶 `{copy}` 地共享該值，或在使用者可擁有它時用 `{own}` 接管"
+
 [diagnostics.WARN001]
 message = "未使用的變數"
 help = "移除變數，或在其前面加上 '_'"
@@ -3727,6 +3752,15 @@ help = "請為每個佔位符編號（`§0`、`§1`……），讓它們各自�
 [diagnostics.WARN035.issues.mixed_plain_numbered_template_holes]
 message = "此範本混用了一般佔位符與帶編號佔位符；一般佔位符讀取 {reads}"
 help = "請為每個佔位符編號（`§0`、`§1`……），讓它們各自讀取你想要的引數"
+
+
+[diagnostics.WARN036]
+message = "此 {capta} 邊界內部沒有任何可能失敗的東西：它的錯誤通道為空"
+help = "移除該邊界，或在其中呼叫可能失敗的內容"
+
+[diagnostics.WARN036.issues.trap_error_channel_empty]
+message = "此 {capta} 邊界內部沒有任何可能失敗的東西：它的錯誤通道為空"
+help = "移除該邊界，或在其中呼叫可能失敗的內容"
 
 [llm]
 system_prompt_snippet = "Emit Traditional Chinese reader-locale Faber using Traditional Chinese keywords where the pack overrides Simplified Chinese rows, while preserving universal Faber glyph syntax. 當字串包含引號字元（\" 或 '）時，請用 «…» 書寫：法式引號無需任何轉義。"
@@ -4297,6 +4331,58 @@ help = "在引數後以 ')' 關閉 `{scriptum}` 呼叫。"
 [diagnostics.PKG001]
 message = "套件建置失敗"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "叢集設定無效：{detail}"
+help = "請檢查工作節點身分、裝置類別、分區數量和資源預算。"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host 不支援主機 {arch}-{os}"
 help = "llvm-host 僅在 aarch64 或 x86_64 的 macOS 與 Linux 上原生建置；請改用受支援的主機或選擇其他目標"
@@ -4329,6 +4415,48 @@ help = "請將 LLVM 的 opt 安裝在 llvm-as 旁或 PATH 中，然後重新建�
 message = "clang 連結 {path} 失敗：{detail}"
 help = "請確認 clang 可正常運作且執行階段封存檔與本編譯器相符；詳情為 clang 自身的輸出"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "這些核心相互依賴：`{writer}` 寫入而 `{reader}` 讀取{?buffer| 同一個 `|`}。"
+help = "{?writer_at|寫入位於 |。}{?reader_at|讀取位於 |。}在兩次呼叫之間為該值配置獨立的 tensor，或調整呼叫順序，使讀取早於其後的寫入。"
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "核心在 `{buffer}` 存入任何值之前讀取它"
+help = "傳入一個值，或在讀取之前先用更早的核心呼叫填充 tensor"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "核心 `{kernel}` 使用了 {device} 裝置無法啟動的形式"
+help = "對照所選裝置支援的形式檢查核心的參數與主體，或選擇其他裝置"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "核心 `{kernel}` 混合了 {device} 裝置無法分開啟動的操作"
+help = "拆分核心，使每次呼叫只涵蓋一個操作，或在支援該組合的裝置上執行套件"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "{device} 裝置拒絕此程式：{reason}"
+help = "原因指出裝置的限制；修改程式或選擇其他裝置"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "{device} 裝置在執行此程式時失敗：{reason}"
+help = "原因指出裝置回傳的內容；檢查裝置與核心的輸入，然後重新執行"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "建置 C 套件需要 PATH 上有 C 編譯器（`cc`、`gcc` 或 `clang`），但未找到任何一個"
+help = "請安裝 GCC 或 Clang，或確保 `cc`、`gcc`、`clang` 之一位於 PATH 上，然後重新建置"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "無法具現化內嵌的 C 執行階段：{detail}"
+help = "本 faber 二進位檔內嵌了 C 執行階段標頭；請將此失敗視為封裝缺陷回報"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "以 '{compiler}' 進行{step}失敗：{detail}"
+help = "C 編譯器拒絕了產生的編譯單元；詳情為編譯器自身的輸出"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "以 '{compiler}' 進行{step}失敗：{detail}"
+help = "C 編譯器無法連結二進位檔；詳情為連結器自身的輸出"
+
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
@@ -4350,6 +4478,18 @@ help = "'⇇' 現在會將右側的值複製到左側現有的 tensor 儲存區�
 [diagnostics.SEM018.issues.radix_contract_sinking_shape]
 message = "sinking 合約必須在一個型別參數上準確宣告 `sink(T) → vacuum ⇥ E` 和 `flush() → vacuum ⇥ E`"
 help = "宣告 `{implendum} Sink<T>`，並包含 `{functio} sink(T res) → vacuum ⇥ E` 和 `{functio} flush() → vacuum ⇥ E`"
+
+[diagnostics.SEM018.issues.contract_annotation_invalid]
+message = "編譯器 contract 標註無效：{reason}"
+help = '在一個類型上寫 `@ contract { target = "evm" }`'
+
+[diagnostics.SEM018.issues.evm_contract_unsupported]
+message = "不支援的實驗性 EVM 契約形狀：{reason}"
+help = "使用一個無欄位的類型，帶純量方法與明確的公開條目"
+
+[diagnostics.PKG001.issues.contract_target_mismatch]
+message = "契約需要目標 `{required}`，但選定的目標是 `{target}`"
+help = "選擇契約要求的執行目標；原始碼格式化與 HIR 序列化會保留該標註"
 
 [diagnostics.INFO001]
 message = "核心 `{kernel}` 在 {device} 裝置上串行執行"
@@ -4378,6 +4518,18 @@ help = "檢查原因，並使用所選裝置支援的核心形式。"
 message = "核心 `{kernel}`：其跨 {partitions} 個分區的 {kind} 是可以避免的：{avoidable}（{reason}）"
 help = "依照稽核原因找出相依性。讓分區讀寫留在各通道本地，並盡可能使用相符的緩衝區配置。"
 
+[diagnostics.INFO001.issues.device_eligibility]
+message = "函式 `{function}`（定義 {function_id}）：裝置資格 {status}；原因 [{reasons}]；相依性 [{dependencies}]"
+help = "資格描述的是已儲存的證明，與編譯模式無關。只有當所選模式和作用中的範圍允許時，已證明的函式才會在裝置上執行。"
+
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "尚不能為 '{construct}' 建構借用區域事實；借用檢查器直接報錯而不做近似"
 help = "該構造的借用判定需要區域推斷；請回報以便區域引擎涵蓋它"
+
+[diagnostics.PKG001.issues.evm_unsupported]
+message = "EVM 試驗拒絕 {shape}（{reason}）"
+help = "只使用有界的純量 evm_entry 子集；這個實驗性目標沒有套件或執行面。"
+
+[diagnostics.SEM011.issues.sermo_resource_target_unsupported]
+message = "此目標尚未實作原生資源租約"
+help = "用 runner 或產生的 Rust 執行資源作用域"

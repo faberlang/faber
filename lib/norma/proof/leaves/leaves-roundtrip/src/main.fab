@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # The route set exercised here spans process, clock and entropy on runner and
 # Go; Go leaf tests pin OS bytes, UUID shape, process faults and exit status.
 
@@ -10,7 +9,6 @@ main {
     let int before ← call 'tempus:monotonicum' ↦ int
     let int after ← call 'tempus:monotonicum' ↦ int
     assert after ≥ before
-
     let void _ ← call 'aleator:semina' (7) ↦ void
     let int first ← call 'aleator:sortire' ([1, 9]) ↦ int
     let void _ ← call 'aleator:semina' (7) ↦ void
@@ -18,7 +16,6 @@ main {
     assert first ≡ second
     let string id ← call 'aleator:uuid' ↦ string
     assert id.length() ≡ 36
-
     let int pid ← call 'processus:identitas' ↦ int
     assert pid ≻ 0
     let string cwd ← call 'processus:sedes' ↦ string

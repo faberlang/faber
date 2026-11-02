@@ -253,6 +253,15 @@ expectation, never something to silence.
 - Width limits apply only at the store: arithmetic runs unbounded, and a
   `wrapping`, `saturating` or `trapping` policy is applied once where the value
   lands in a sized cell. Never clamp or trap per operation.
+- The `size` type is the exact naturals, including zero. Runtime `int` to
+  `size` conversion is always an explicit lift at its checked store
+  (`const size N ← n`, or `size n` in a tensor extent); a negative value is a
+  recoverable error, and a bare identifier is never an implicit lift. An `int`
+  parameter does not become a size by inference: the explicit marker belongs
+  where the run-time value is supplied. Reading a size value as read-only `int`
+  is safe widening. Keep the lift and force distinct in compiler changes;
+  `corpus/tensor/size-law.fab` is the behavioral exemplar and
+  `grammar/EBNF.md` is the surface reference.
 - The MIR runner is an interpreter, not a device executor: `faber run` and
   `faber test` refuse functions with compute-stage `@ kernel` metadata with
   `runner_kernel_refused`.
@@ -301,6 +310,20 @@ spellings (`PARSE010 runtime_const_retired`, `var_retired`,
 callable transfer sink (`SEM012 transfer_sink_retired`); `match` (la `discerne`) over open
 scrutinees (`SEM010 discerne_pattern_not_in_closed_set`). Run-time names are
 `let`, `mut`, `ref`; `const` is compile-time only and takes `=`.
+
+## Eligibility scope markers
+
+The contextual `idonea` identity (en `eligible`) occupies the single `fac`
+modifier slot alongside `omnia` and `machina`. Syntax/HIR support is implemented;
+runtime integration remains in progress. `FacIdonea` marks a regular breakable
+body, while `FacIdoneaLoop` marks the synthesized loop and is not a breakable
+scope. `HirBlock::fac_dum_parts` separates the authored body from its trailing
+condition. Execution permission must cover only the body, including synchronous
+callees, and restore surrounding permission before that condition and on every
+exit. Eligibility is independent of deferred faults: `defers_faults` admits only
+`omnia` and `machina`. HIR enum changes update FHIR schema/version and its derived
+wire-shape gate. Parser, formatter, and artifact proofs do not establish device
+placement or runtime permission behavior.
 
 ## Language-change checklist
 

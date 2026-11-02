@@ -88,8 +88,17 @@ fn success_and_warnings_alone_exit_zero() {
 fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     let dir = tempfile::tempdir().expect("scratch");
     let bad = source(dir.path(), "bad.fab", BAD_SOURCE);
-    for args in [
+    let mut commands = vec![
         vec!["check", &bad],
+        vec!["run", &bad],
+        vec!["test", &bad],
+        vec!["format", &bad],
+        vec!["verify", &bad],
+    ];
+    // The rust-target legs need the private rust leaf: a build without it
+    // (the public cut) refuses them with PKG001 before reading the source.
+    #[cfg(feature = "hir-rust")]
+    commands.extend([
         vec!["emit", "--target", "rust", &bad],
         vec![
             "build",
@@ -97,12 +106,9 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
             dir.path().to_str().expect("utf8"),
             &bad,
         ],
-        vec!["run", &bad],
-        vec!["test", &bad],
-        vec!["format", &bad],
-        vec!["verify", &bad],
-    ] {
-        let (code, stderr) = faber(&args);
+    ]);
+    for args in &commands {
+        let (code, stderr) = faber(args);
         assert_eq!(code, Some(DATA_ERROR), "{args:?}:\n{stderr}");
     }
 }
@@ -205,19 +211,24 @@ fn missing_input_file_or_path_exits_66() {
     let missing = missing.to_str().expect("utf8");
     let missing_package = dir.path().join("no-such-package");
     let missing_package = missing_package.to_str().expect("utf8");
-    for args in [
+    let mut commands = vec![
         vec!["check", missing],
         vec!["check", missing_package],
         vec!["lex", missing],
         vec!["parse", missing],
         vec!["hir", missing],
-        vec!["emit", "-t", "rust", missing],
         vec!["run", missing],
         vec!["format", "--stdout", missing],
         vec!["convert", "--to", "la", "--stdout", missing],
         vec!["model", "inspect", missing],
-    ] {
-        let (code, stderr) = faber(&args);
+    ];
+    // The rust-target leg needs the private rust leaf: a build without it
+    // (the public cut) refuses `emit -t rust` with PKG001 before the missing
+    // input is ever read.
+    #[cfg(feature = "hir-rust")]
+    commands.push(vec!["emit", "-t", "rust", missing]);
+    for args in &commands {
+        let (code, stderr) = faber(args);
         assert_eq!(code, Some(NO_INPUT), "{args:?}:\n{stderr}");
     }
 }
@@ -263,29 +274,60 @@ fn write_failures_exit_73() {
     let dir = tempfile::tempdir().expect("scratch");
     let good = source(dir.path(), "good.fab", GOOD);
     let blocker = source(dir.path(), "blocker", "not a directory");
-    // A parent that is a file cannot become a directory.
-    let under_file = format!("{blocker}/out.rs");
-    // A directory cannot be written as a file.
-    let as_dir = dir.path().display().to_string();
-    for output in [&under_file, &as_dir] {
-        let (code, stderr) = faber(&["emit", "-t", "rust", "-o", output, &good]);
-        assert_eq!(code, Some(CANT_CREATE), "emit -o {output}:\n{stderr}");
+    // Cranelift is available in the public build; the Rust, TypeScript and Go
+    // backends are not. Use its object emitter to exercise the output failures.
+    #[cfg(feature = "mir-clif")]
+    {
+        let under_file = format!("{blocker}/out.o");
+        let as_dir = dir.path().display().to_string();
+        for output in [&under_file, &as_dir] {
+            let (code, stderr) = faber(&["emit", "-t", "clif", "-o", output, &good]);
+            assert_eq!(code, Some(CANT_CREATE), "emit -o {output}:\n{stderr}");
+        }
+        // The build route takes an out-dir, not -o; an out-dir under a file
+        // fails the same class before any link step runs.
+        let under_file_dir = format!("{blocker}/build");
+        let (code, stderr) = faber(&[
+            "build",
+            "--target",
+            "clif",
+            "--out-dir",
+            &under_file_dir,
+            &good,
+        ]);
+        assert_eq!(
+            code,
+            Some(CANT_CREATE),
+            "build --out-dir {under_file_dir}:\n{stderr}"
+        );
     }
-    let (code, stderr) = faber(&["build", "-t", "ts", "-o", &under_file, &good]);
-    assert_eq!(code, Some(CANT_CREATE), "build -o:\n{stderr}");
+    // The default rust build leg needs the private rust leaf: a build without
+    // it (the public cut) refuses `build` with PKG001 before writing anything.
+    #[cfg(feature = "hir-rust")]
+    {
+        let under_file_dir = format!("{blocker}/build");
+        let (code, stderr) = faber(&["build", "--out-dir", &under_file_dir, &good]);
+        assert_eq!(
+            code,
+            Some(CANT_CREATE),
+            "build --out-dir {under_file_dir}:\n{stderr}"
+        );
+    }
     let (code, stderr) = faber(&["init", &format!("{blocker}/pkg")]);
     assert_eq!(code, Some(CANT_CREATE), "init:\n{stderr}");
 }
 
+// Cranelift is a public target, unlike the Rust backend used by this probe.
+#[cfg(feature = "mir-clif")]
 #[test]
 fn successful_output_file_is_unchanged() {
     let dir = tempfile::tempdir().expect("scratch");
     let good = source(dir.path(), "good.fab", GOOD);
-    let out = dir.path().join("nested/out.rs");
+    let out = dir.path().join("nested/out.o");
     let (code, stderr) = faber(&[
         "emit",
         "-t",
-        "rust",
+        "clif",
         "-o",
         out.to_str().expect("utf8"),
         &good,

@@ -1,20 +1,26 @@
-//! Renderers for the Radix ABI payload.
+//! Renderers that turn an [`AbiPayload`] into the two `radix abi` formats.
 //!
-//! Two formats are supported in this phase:
-//! - JSON (`render_json`): canonical pretty JSON with a computed `fingerprint`.
-//! - Rust (`render_rust`): a runtime-facing constants artifact.
+//! - JSON (`render_json`): canonical pretty JSON with a computed
+//!   `fingerprint` field.
+//! - Rust (`render_rust`): a runtime-facing constants artifact whose header
+//!   marks it as generated and names the compiler build that emitted it.
 //!
-//! Determinism contract
-//! --------------------
-//! Both renderers are stable across runs for an unchanged payload. JSON keys
-//! are sorted because `serde_json::Value` objects are `BTreeMap`-backed by
-//! default; the Rust artifact emits sections in declaration order.
+//! Determinism contract: both renderers are stable across runs for an
+//! unchanged payload. JSON object keys are sorted because `serde_json`'s map
+//! is `BTreeMap`-backed unless its `preserve_order` feature is enabled (no
+//! workspace member enables it); the Rust artifact emits sections in payload
+//! declaration order. Neither renderer reads files, launches tools, or
+//! touches shared state — both are pure string builders over the payload, and
+//! the Rust artifact text is never parsed back by the compiler.
 
 use crate::abi::{AbiPayload, fingerprint_hex};
 use std::fmt::Write;
 
-/// Render the payload as canonical pretty JSON, including a `fingerprint` field
-/// computed over the payload (without the fingerprint).
+/// Render the payload as canonical pretty JSON, including a `fingerprint`
+/// field computed over the payload without that field.
+///
+/// The fingerprint is the same value [`AbiPayload::fingerprint`] returns; the
+/// field is inserted after hashing so it cannot contribute to its own input.
 ///
 /// # Errors
 ///
@@ -32,14 +38,19 @@ pub fn render_json(payload: &AbiPayload) -> Result<String, serde_json::Error> {
 
 /// Render the payload as a runtime-facing Rust constants artifact.
 ///
-/// The artifact is a constants view of the Radix-owned contract. The runtime
-/// (public `faber` crate) keeps its own C struct implementations; only symbol names,
-/// enum codes, LLVM layout spellings, status codes, and diagnostic rows are
-/// emitted here.
+/// The artifact is a constants view of the compiler-owned contract: symbol
+/// names, enum codes and their type aliases, status codes, and the diagnostic
+/// rows plus a generated lookup helper. The runtime (public `faber` crate)
+/// keeps its own C struct implementations (`FaberRtSliceV1`,
+/// `FaberRtStatusV1`, ...); those layouts are deliberately not emitted here.
+/// The emitted text is valid Rust source, but nothing in this crate compiles
+/// or imports it — a consumer generates it with `radix abi --format rust` and
+/// owns the result.
 ///
 /// # Errors
 ///
-/// Returns `serde_json::Error` if the payload fingerprint or rendering fails.
+/// Returns `serde_json::Error` if the payload fingerprint cannot be computed;
+/// the artifact text itself is built with infallible string writes.
 pub fn render_rust(payload: &AbiPayload) -> Result<String, serde_json::Error> {
     let fingerprint = payload.fingerprint()?;
     let mut out = String::new();

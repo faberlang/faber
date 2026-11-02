@@ -1,17 +1,26 @@
-//! The exact value of an integer literal too large for `u64` (inf track,
-//! ruling 34), and the shared bignum every constant fold uses (ruling 44).
+//! Exact integer literal parsing shared by semantic lowering and constant folding.
 //!
-//! The lexer carries a big literal as its cleaned digit text (decimal, or
-//! `0x`/`0o`/`0b` prefixed); semantic lowering normalises it to canonical
-//! decimal digits. [`Magnus`] is the std-only bignum of `handroll`.
+//! Input is separator-free decimal text or a hexadecimal, octal, or binary spelling with a
+//! radix prefix. Output is an owned, non-negative [`Magnus`]; invalid text returns `None`
+//! without diagnostics. There is no fixed-width range check or folding budget here.
+//!
+//! The lexer preserves cleaned literal spelling; `radix-semantic` literal lowering uses this
+//! parser to normalize large integers to decimal HIR payloads. Arithmetic and rendering belong
+//! to `handroll`; this module only selects the radix and excludes source-level signs. It
+//! allocates memory but performs no I/O.
 
 use handroll::Radix;
+
+/// Shared arbitrary-precision integer and its arithmetic/parsing error type, owned by `handroll`.
 pub use handroll::{Magnus, MagnusError};
 
-/// Parse an integer literal spelling of any length into its exact value:
-/// decimal digits, or a `0x` / `0o` / `0b` prefixed digit string (either
-/// case). Separators must already be removed. `None` when the text is not a
-/// non-empty digit string of its radix.
+/// Parse a separator-free, unsigned integer spelling into an exact owned value.
+///
+/// Accepts ASCII decimal digits or a `0x`, `0o`, or `0b` prefix (either case) followed by
+/// digits of that radix. Leading zeros are accepted. Signs, whitespace, separators, empty
+/// digits, and out-of-radix digits return `None`; even a sign after the prefix is refused.
+/// Values fitting `u64` are accepted too. No bit-length ceiling is imposed by this wrapper;
+/// callers that bound constant-folding work must apply their own budget.
 #[must_use]
 pub fn parse_big_literal(text: &str) -> Option<Magnus> {
     let (radix, digits) = match text.get(..2) {
@@ -20,6 +29,7 @@ pub fn parse_big_literal(text: &str) -> Option<Magnus> {
         Some("0b" | "0B") => (Radix::Bin, &text[2..]),
         _ => (Radix::Dec, text),
     };
+    // Magnus accepts signed numbers, but a source literal's sign belongs to unary syntax.
     if digits.is_empty() || digits.starts_with(['+', '-']) {
         return None;
     }

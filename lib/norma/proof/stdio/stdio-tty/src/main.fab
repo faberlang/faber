@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # stdio-tty: the three TTY probe routes report non-interactive streams.
 #
 # The corpus runner redirects all three streams, so stdin (consolum:audit),
@@ -16,16 +15,13 @@ main {
     let bool in_second ← console.stdin_is_tty()
     assert in_first ≡ in_second
     assert in_first ≡ false
-
     let bool out_first ← console.stdout_is_tty()
     let bool out_second ← console.stdout_is_tty()
     assert out_first ≡ out_second
     assert out_first ≡ false
-
     let bool err_first ← console.stderr_is_tty()
     let bool err_second ← console.stderr_is_tty()
     assert err_first ≡ err_second
     assert err_first ≡ false
-
     console.write_line("stdio-tty-ok")
 }

@@ -8,6 +8,7 @@
 )]
 
 use super::value::*;
+use crate::tensor_edge::{BuiltinEdgePolicy, TensorEdgeDescriptor, TensorEdgeResolution};
 use radix_lexer::Span;
 use radix_mir::MirBinOp;
 use radix_types::NumericWidth;
@@ -66,6 +67,73 @@ fn affine_prefix_view_keeps_shared_backing_without_weakening_bounds_checks() {
 }
 
 #[test]
+fn inverse_expansion_maps_stretched_singletons_to_zero() {
+    let inverse = TensorInverseMap::Expand {
+        target_to_source: vec![None, Some(0), Some(1)],
+    };
+    assert_eq!(
+        inverse_view_coordinate(&[2, 3, 1], &[1, 2], &[3, 4, 2], &inverse),
+        Some(vec![0, 1])
+    );
+}
+
+#[test]
+fn inverse_expansion_rejects_out_of_range_source_axes() {
+    for source_axis in [1, usize::MAX] {
+        let inverse = TensorInverseMap::Expand {
+            target_to_source: vec![Some(source_axis)],
+        };
+        assert_eq!(inverse_view_coordinate(&[0], &[1], &[2], &inverse), None);
+    }
+}
+
+#[test]
+fn expanded_shifted_tensor_repeats_singletons_and_optional_edges_without_copying() {
+    let base = TensorValue::contiguous(
+        vec![Value::Int(10), Value::Int(20), Value::Int(30)],
+        vec![1, 3],
+    );
+    let mut shifted = base.clone();
+    shifted.push_edge_shift(TensorEdgeDescriptor::shifted(vec![0, 1]));
+    let expanded = shifted.expanded_view(vec![2, 4, 3]).expect("expanded view");
+    assert!(Arc::ptr_eq(&base.data, &expanded.data));
+
+    let mut expected = Vec::new();
+    for _ in 0..8 {
+        expected.extend([Value::Int(20), Value::Int(30), Value::Nil]);
+    }
+    assert_eq!(expanded.logical_values(), Some(expected));
+    assert_eq!(expanded.value_at(24), None);
+    assert_eq!(expanded.value_at_coordinates(&[2, 0, 0]), None);
+
+    base.set_value_at(1, Value::Int(99))
+        .expect("shared backing write");
+    assert_eq!(
+        expanded.value_at_coordinates(&[1, 3, 0]),
+        Some(Value::Int(99))
+    );
+}
+
+#[test]
+fn expanded_shifted_tensor_preserves_resolved_edges_on_other_axes() {
+    let mut shifted = TensorValue::contiguous(vec![Value::Int(10), Value::Int(20)], vec![2, 1]);
+    shifted.push_edge_shift(TensorEdgeDescriptor::shifted(vec![1, 0]));
+    assert!(shifted.resolve_edge_shift(TensorEdgeResolution::Builtin(BuiltinEdgePolicy::Wrap)));
+    let expanded = shifted.expanded_view(vec![2, 3]).expect("expanded view");
+    assert_eq!(
+        expanded.logical_values(),
+        Some(vec![
+            Value::Int(20),
+            Value::Int(20),
+            Value::Int(20),
+            Value::Int(10),
+            Value::Int(10),
+            Value::Int(10),
+        ])
+    );
+}
+
+#[test]
 fn bitwise_mixes_signed_and_unsigned_carriers_on_infinite_twos_complement() {
     // d11-6 ruling 19b supersedes the earlier fail-closed pin: `&` is defined
     // on infinite two's-complement integers, so `5 & -1` is `5` whichever
@@ -121,8 +189,8 @@ fn mixed_carrier_list_equality_is_element_canonical() {
     ))])));
     assert!(values_equal(&nested_int, &nested_uint));
     assert!(values_equal(
-        &Value::Tuple(vec![Value::Int(1), Value::Str("a".to_owned())]),
-        &Value::Tuple(vec![Value::UInt(1), Value::Str("a".to_owned())])
+        &Value::Tuple(vec![Value::Int(1), Value::Str("a".into())]),
+        &Value::Tuple(vec![Value::UInt(1), Value::Str("a".into())])
     ));
     let vector_int = Value::Vector(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)])));
     let vector_uint = Value::Vector(Rc::new(RefCell::new(vec![Value::UInt(1), Value::UInt(2)])));
@@ -145,12 +213,12 @@ fn scalar_get_ascii1_equals_textus_literal() {
     // joins the carriers by character value per the Textus `accipe` contract.
     let span = Span::default();
     let ch = scalar_text_index("abc", 0, span).expect("in-range ASCII index");
-    assert!(values_equal(&ch, &Value::Str("a".to_owned())));
-    assert!(values_equal(&Value::Str("a".to_owned()), &ch));
-    assert!(!values_equal(&ch, &Value::Str("b".to_owned())));
+    assert!(values_equal(&ch, &Value::Str("a".into())));
+    assert!(values_equal(&Value::Str("a".into()), &ch));
+    assert!(!values_equal(&ch, &Value::Str("b".into())));
     // Multi-byte / non-ASCII textus is never equal to a one-byte carrier.
-    assert!(!values_equal(&ch, &Value::Str("ab".to_owned())));
-    assert!(!values_equal(&ch, &Value::Str("é".to_owned())));
+    assert!(!values_equal(&ch, &Value::Str("ab".into())));
+    assert!(!values_equal(&ch, &Value::Str("é".into())));
 }
 
 #[test]
@@ -397,7 +465,7 @@ fn tuple_value_keys_by_its_parts_and_reads_back() {
     // D3.2: a composite `iuncta` key hashes by value, so an equal tuple
     // built elsewhere finds the same entry.
     let span = Span::default();
-    let key = Value::Tuple(vec![Value::Str("east".to_owned()), Value::Int(2024)])
+    let key = Value::Tuple(vec![Value::Str("east".into()), Value::Int(2024)])
         .to_key(span)
         .expect("tuple of hashable parts is a key");
     assert_eq!(
@@ -415,6 +483,27 @@ fn field_map(
     pairs: &[(radix_lexer::Symbol, Value)],
 ) -> std::rc::Rc<std::cell::RefCell<handroll::FxHashMap<radix_lexer::Symbol, Value>>> {
     std::rc::Rc::new(std::cell::RefCell::new(pairs.iter().cloned().collect()))
+}
+
+#[test]
+fn class_value_map_keys_compare_by_fields_not_allocation() {
+    let mut interner = radix_lexer::Interner::new();
+    let name = interner.intern("name");
+    let def = radix_hir::DefId(6301);
+    let first = Value::Struct(def, field_map(&[(name, Value::Str("a".into()))]));
+    let second = Value::Struct(def, field_map(&[(name, Value::Str("a".into()))]));
+    let first_key = first.to_key(Span::default()).expect("hashable class key");
+    let second_key = second.to_key(Span::default()).expect("equal class key");
+    assert_eq!(first_key, second_key);
+
+    let mut map = handroll::FxHashMap::default();
+    map.insert(first_key, Value::Int(1));
+    assert_eq!(map.get(&second_key), Some(&Value::Int(1)));
+    assert!(matches!(
+        second_key.to_value(),
+        Value::Struct(found, fields)
+            if found == def && fields.borrow().get(&name) == Some(&Value::Str("a".into()))
+    ));
 }
 
 #[test]
@@ -445,7 +534,7 @@ fn record_with_text_field_quotes_it() {
     let mut interner = radix_lexer::Interner::new();
     let (name, n) = (interner.intern("name"), interner.intern("n"));
     let record = Value::Record(
-        field_map(&[(name, Value::Str("x".to_owned())), (n, Value::Int(3))]),
+        field_map(&[(name, Value::Str("x".into())), (n, Value::Int(3))]),
         std::rc::Rc::from([name, n]),
     );
     let empty = handroll::FxHashMap::default();

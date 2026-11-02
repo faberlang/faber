@@ -1,3 +1,0 @@
-# Reject oracle: a reducta head without the mandatory via clause.
-# Tokens: stable parser issue identity.
-PARSE001:reducta_requires_via

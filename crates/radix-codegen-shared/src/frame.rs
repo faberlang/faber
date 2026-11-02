@@ -1,21 +1,20 @@
-//! Shared loop/branch frame construction for the structured-CFG device
-//! emitters (register row S06-1, delivery unit B4B-8).
+//! Text-only structured-control frames for source emitters.
 //!
-//! One law where emission is identical, per-backend syntax where it differs:
-//! this module owns the **shape** of structured-control frames — if/else
-//! arms, while headers, switch chains, and the statement-line skeletons
-//! inside loop bodies — and nothing else. Target syntax enters as
-//! parameters: the indent unit (`"    "` for MSL, `"  "` for WGSL) and an
-//! output-assign callback that renders the backend's own output-store line
-//! for an expression. Declaration lines (`float n = init;` vs
-//! `var n: f32 = init;`) are pre-rendered by each backend and passed in as
-//! finished text, and MIR walking, expression rendering, and condition
-//! computation stay in the backend crates — this crate must not depend on
-//! `radix-mir`, so the walker law cannot leak in here.
+//! Callers supply rendered conditions, declarations, expressions, and statement
+//! lines. This module composes them into owned strings or line vectors; it does
+//! not walk MIR/HIR, compute conditions, check types, or choose backend syntax.
+//! `ident` owns the bounded candidate-name policy used by the two naming helpers.
 //!
-//! The preservation contract is byte-identical emitted text: the Metal and
-//! WGSL emit suites (control and `kv_cache`) pass without golden edits. A
-//! frame change that would move a golden is a stop condition, not an edit.
+//! `indent` is one indentation unit, not an absolute depth. Outer statements are
+//! one unit deep and body statements normally two. Unless an item says otherwise,
+//! line arrays arrive already indented, declarations include their terminators,
+//! and output callbacks return complete unindented statements. Conditions gain
+//! parentheses even when already parenthesized. Results have no final newline.
+//!
+//! Inputs are trusted target text: malformed syntax or an empty switch case set
+//! is not diagnosed. Callbacks run during text construction, not at program
+//! runtime, and their effects or panics belong to the caller. Apart from those
+//! callbacks, helpers only allocate text and perform no I/O or shared mutation.
 
 use std::fmt::Write as _;
 
@@ -24,9 +23,10 @@ use crate::ident::{
     unclaimed_name,
 };
 
-/// The value-join frame's local name: the first value-join candidate not
-/// claimed by the kernel parameter, output buffer, or index expression
-/// (register row S06-1 — one binding law for both device emitters).
+/// Select a value-join local using [`unclaimed_name`]'s exact-string rule.
+///
+/// Falls back to `VALUE_JOIN_FALLBACK` without checking it; the caller must keep
+/// that name free. No name is reserved and compound index expressions are not parsed.
 #[must_use]
 pub fn value_join_name(param_name: &str, output_buffer: &str, index_expr: &str) -> &'static str {
     unclaimed_name(
@@ -38,9 +38,10 @@ pub fn value_join_name(param_name: &str, output_buffer: &str, index_expr: &str) 
     )
 }
 
-/// The scalar-loop frame's local name: the first scalar-loop candidate not
-/// claimed by the kernel parameter, output buffer, or index expression
-/// (register row S06-1 — one binding law for both device emitters).
+/// Select a scalar-loop local using [`unclaimed_name`]'s exact-string rule.
+///
+/// Falls back to `SCALAR_LOOP_FALLBACK` without checking it; the caller must keep
+/// that name free. Repeated calls with the same inputs return the same name.
 #[must_use]
 pub fn scalar_loop_name(param_name: &str, output_buffer: &str, index_expr: &str) -> &'static str {
     unclaimed_name(
@@ -57,7 +58,7 @@ pub fn scalar_loop_name(param_name: &str, output_buffer: &str, index_expr: &str)
 pub struct SwitchArmLines {
     /// The arm condition, rendered and parenthesized by the backend.
     pub condition: String,
-    /// The arm's statement lines, already indented for the arm body.
+    /// Statement lines already indented for the arm body; empty means an empty body.
     pub lines: Vec<String>,
 }
 
@@ -66,17 +67,15 @@ pub struct SwitchArmLines {
 pub struct SwitchArmStore {
     /// The arm condition, rendered and parenthesized by the backend.
     pub condition: String,
-    /// The expression stored by the arm.
+    /// Rendered expression passed verbatim to the output-store callback.
     pub expr: String,
 }
 
-/// An if/else frame whose arms each store one expression into the output
-/// buffer: the shape behind `emit_return_branch` and
-/// `emit_indexed_value_join_branch`.
+/// Render an if/else whose arms each store one expression.
 ///
-/// `output_assign` renders the backend's store line for an expression
-/// (without indent); the frame indents it at two indent units inside each
-/// arm.
+/// `output_assign` is called once for `then_expr`, then once for `else_expr`.
+/// It must return a complete statement without indentation; each is placed two
+/// units deep. The returned frame starts one unit deep and has no final newline.
 #[must_use]
 pub fn if_else_store(
     condition: &str,
@@ -92,8 +91,10 @@ pub fn if_else_store(
     )
 }
 
-/// An if/else frame whose arms each carry pre-rendered statement lines:
-/// the shape behind `emit_indexed_branch`.
+/// Render an if/else around already-indented arm lines.
+///
+/// Both line arrays are joined verbatim with newlines, including empty arrays.
+/// Only frame headers and closing braces gain the supplied outer indent.
 #[must_use]
 pub fn if_else_lines(
     condition: &str,
@@ -106,11 +107,16 @@ pub fn if_else_lines(
     format!("{indent}if ({condition}) {{\n{then_text}\n{indent}}} else {{\n{else_text}\n{indent}}}")
 }
 
-/// An `if`/`else if`/`else` chain whose arms carry statement lines and whose
-/// default arm closes the chain: the shape behind `emit_indexed_switch`.
+/// Render an ordered conditional chain with statement bodies and a default arm.
+///
+/// `cases` must be nonempty; otherwise the result begins with a standalone
+/// `else`, with no error returned. All body lines must already be indented;
+/// empty bodies are retained. Case order and the default body are preserved.
 #[must_use]
 pub fn indexed_switch(cases: &[SwitchArmLines], default_lines: &[String], indent: &str) -> String {
     let mut rendered = String::new();
+    // Retain the separator space in addition to each arm's outer indentation;
+    // changing this would change the frame's established text shape.
     for (index, case) in cases.iter().enumerate() {
         let prefix = if index == 0 { "if" } else { "else if" };
         if !rendered.is_empty() {
@@ -133,8 +139,12 @@ pub fn indexed_switch(cases: &[SwitchArmLines], default_lines: &[String], indent
     rendered
 }
 
-/// An `if`/`else if`/`else` chain whose arms each store one expression into
-/// the output buffer: the shape behind `emit_scalar_switch`.
+/// Render an ordered conditional chain with one output store per arm.
+///
+/// Requires nonempty `cases`; empty input produces a standalone `else` rather
+/// than an error. The callback is called for every case in order, then the
+/// default, and must return complete unindented store statements. These are
+/// indented two units; only one arm executes in the generated program.
 #[must_use]
 pub fn scalar_switch(
     cases: &[SwitchArmStore],
@@ -143,6 +153,8 @@ pub fn scalar_switch(
     output_assign: impl Fn(&str) -> String,
 ) -> String {
     let mut rendered = String::new();
+    // Retain the separator space in addition to each arm's outer indentation;
+    // changing this would change the frame's established text shape.
     for (index, case) in cases.iter().enumerate() {
         let prefix = if index == 0 { "if" } else { "else if" };
         if !rendered.is_empty() {
@@ -165,12 +177,12 @@ pub fn scalar_switch(
     rendered
 }
 
-/// A while-loop frame with an optional trailing output store: the shape
-/// behind the `emit_scalar_loop*` and `emit_indexed_write_loop*` families.
+/// Render a declaration, while loop, and optional post-loop output store.
 ///
-/// `declaration` is the loop local's pre-rendered declaration line
-/// (`float n = init;` in MSL, `var n: f32 = init;` in WGSL); `exit_expr`,
-/// when present, is stored into the output buffer after the loop.
+/// `declaration` is an unindented complete declaration; `body_lines` are already
+/// indented and may be empty. `exit_expr == None` omits the store and never calls
+/// `output_assign`. Otherwise it is called once for a complete unindented store
+/// statement placed one unit deep after the loop. No condition is evaluated here.
 #[must_use]
 pub fn while_loop(
     declaration: &str,
@@ -190,12 +202,12 @@ pub fn while_loop(
     rendered
 }
 
-/// A value-join frame: declare a join local, assign it in both arms, then
-/// store it into the output buffer — the shape behind
-/// `emit_value_join_branch`.
+/// Declare a join local, assign it in each branch, then emit one output store.
 ///
-/// `declaration` is the join local's pre-rendered declaration (`float n;`
-/// in MSL, `var n: f32;` in WGSL).
+/// `declaration` must declare the supplied `join_name` without indentation and
+/// include its terminator. Both arm expressions are rendered verbatim. The
+/// callback receives `join_name` once and returns a complete unindented store;
+/// this places the final store after the join rather than duplicating it.
 #[must_use]
 pub fn value_join(
     declaration: &str,
@@ -212,9 +224,11 @@ pub fn value_join(
     )
 }
 
-/// The statement-line skeleton of a loop body guarded by a break/continue
-/// condition: the shape behind `scalar_loop_control_body_lines` and
-/// `indexed_loop_control_body_lines`.
+/// Build body lines for a guarded control transfer followed by continuation.
+///
+/// `keyword` must be valid target control text such as `break` or `continue`;
+/// a semicolon is appended without validation. The guard is two units deep.
+/// Already-indented continuation lines follow verbatim, even if empty.
 #[must_use]
 pub fn loop_control_body_lines(
     condition: &str,
@@ -231,9 +245,11 @@ pub fn loop_control_body_lines(
     lines
 }
 
-/// The statement-line skeleton of a loop body with a nested branch arm: the
-/// shape behind `nested_scalar_loop_branch_body_lines` and
-/// `nested_indexed_loop_branch_body_lines`.
+/// Build body lines for a nested branch followed by an unconditional continuation.
+///
+/// The guard is two units deep; every supplied `then_lines` entry gains one
+/// indent unit on top of its existing indentation. Continuation lines are
+/// appended unchanged. Empty line arrays still retain the branch frame.
 #[must_use]
 pub fn nested_branch_body_lines(
     condition: &str,
@@ -248,9 +264,12 @@ pub fn nested_branch_body_lines(
     lines
 }
 
-/// The statement-line skeleton of a loop body with a nested
-/// break/continue-guarded branch: the shape behind
-/// `nested_indexed_loop_control_body_lines`.
+/// Build a nested branch with a guarded control transfer and update lines.
+///
+/// The outer guard is two units deep, the inner guard three, and the keyword
+/// four. A semicolon is appended to the unvalidated `keyword`. Update lines gain
+/// one unit of indentation inside the outer arm; continuation lines follow it
+/// unchanged. Empty line arrays do not remove either guard.
 #[must_use]
 pub fn nested_control_body_lines(
     outer_condition: &str,
@@ -276,9 +295,9 @@ pub fn nested_control_body_lines(
     lines
 }
 
-/// One loop-local update statement inside a loop body —
-/// `{name} = {expr};` at two indent units: the line shape behind
-/// `loop_body_lines` and `indexed_loop_body_lines`.
+/// Render `{loop_name} = {expr};` at two indent units, without a newline.
+///
+/// Both strings must already be valid target text; no escaping is performed.
 #[must_use]
 pub fn loop_local_assign(loop_name: &str, expr: &str, indent: &str) -> String {
     format!("{indent}{indent}{loop_name} = {expr};")

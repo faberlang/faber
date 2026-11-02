@@ -141,8 +141,12 @@ fn find_part(value current, string part) → value {
 @ public
 fn require_string(value v, string key) → string ⇥ string {
     let value child ← map_lookup(v, key)
-    if child is none then throw "missing key: §"(key)
-    if child not is string then throw "key not textus: §"(key)
+    if child is none {
+        throw "missing key: §"(key)
+    }
+    if child not is string {
+        throw "key not textus: §"(key)
+    }
     return child ↦ string
 }
 

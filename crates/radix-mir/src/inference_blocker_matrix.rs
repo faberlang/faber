@@ -1,28 +1,48 @@
-//! Code-owned blocker matrix for Radix inference north-star claims.
+//! Static inventory of inference blockers and capabilities this compiler does not claim.
 //!
-//! Radix has tensor, target, and device-probe building blocks, but it does not
-//! yet own an inference runtime. These rows record the current blockers and
-//! non-claims so future feature work has a stable gate before advertising
-//! model-loading or session execution support.
+//! These immutable rows are descriptive data, not target admission checks or a model/session
+//! runtime. Accessors return the compiled-in slices unchanged; there are no MIR inputs, arena
+//! identities, validation failures, I/O, or runtime probes. Enum labels support human-readable
+//! reporting, while callers should match variants for category identity.
+//!
+//! The row text and evidence strings are maintained separately from implementation. Evidence
+//! paths are not resolved here, and their continued accuracy is not verified. For executable
+//! capability policy, follow `tensor_systems_target`, `tensor_placement`, and the target services
+//! in `radix-module`, rather than treating a status row as permission to emit or run work.
 
+/// One descriptive blocker category, its posture, and explanatory source pointers.
+///
+/// Text fields are static strings compiled into the binary. No constructor verifies the prose
+/// against the current compiler, and the row is not an executable capability gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InferenceBlockerRow {
+    /// Subsystem whose missing or delegated support this row describes.
     pub category: InferenceBlockerKind,
+    /// Descriptive support posture, not an availability bit or severity ordering.
     pub status: InferenceBlockerStatus,
+    /// Human-readable limitation text; not a diagnostic key or a machine-parsed contract.
     pub blocker: &'static str,
+    /// Unresolved source-pointer text; existence and freshness are not verified by this module.
     pub evidence: &'static str,
 }
 
+/// Subsystem categories used to identify blocker rows independently of display labels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceBlockerKind {
+    /// Model-format parsing and materialization, distinct from compiler tensor support.
     ModelLoading,
+    /// Operation/type/target coverage required by inference graphs.
     TensorOps,
+    /// Host/device data movement and synchronization policy.
     Placement,
+    /// Advertised compiler/product target routes, distinct from a runtime implementation.
     TargetSurface,
+    /// Loaded-model lifecycle and repeated inference execution ownership.
     Session,
 }
 
 impl InferenceBlockerKind {
+    /// Return the fixed English display label for this variant; performs no locale lookup.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -35,16 +55,25 @@ impl InferenceBlockerKind {
     }
 }
 
+/// Descriptive postures used by the static blocker inventory.
+///
+/// Variants are not ordered progress states and do not enable or disable compiler routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceBlockerStatus {
+    /// Work explicitly left outside the current support claim.
     Parked,
+    /// Known coverage gaps retained despite some supported lower-level operations.
     CheckedDebt,
+    /// An explicit operation is reserved; implicit behavior is not thereby supported.
     ReservedExplicitOperation,
+    /// Compiler or artifact support without an associated runtime support claim.
     NoRuntimeClaim,
+    /// Responsibility assigned outside this compiler surface, not implemented by this row.
     Delegated,
 }
 
 impl InferenceBlockerStatus {
+    /// Return the fixed English display label for this variant; performs no locale lookup.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -57,23 +86,37 @@ impl InferenceBlockerStatus {
     }
 }
 
+/// One explicitly unclaimed capability and its descriptive evidence pointer.
+///
+/// A row prevents interpreting lower-level tensor/compiler support as an end-to-end runtime
+/// claim; it performs no check of a particular program or installed runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InferenceNonClaim {
+    /// Capability whose availability is deliberately not asserted by this inventory.
     pub claim: InferenceNonClaimKind,
+    /// Unresolved explanatory source-pointer text; not a checked link or executable proof.
     pub evidence: &'static str,
 }
 
+/// End-to-end inference capabilities not established by compiler building blocks alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceNonClaimKind {
+    /// Parity with a complete llama.cpp-style model inference stack.
     LlamaCppEquivalent,
+    /// A production-grade model format loader and materializer.
     ProductionModelLoader,
+    /// Runtime text/token conversion for model inputs and outputs.
     TokenizerRuntime,
+    /// End-to-end execution of quantized inference models.
     QuantizedExecution,
+    /// A GPU launch/runtime facility, rather than shader or artifact production alone.
     GpuLaunchRuntime,
+    /// A loaded-model session runner with an inference lifecycle.
     InferenceSessionRunner,
 }
 
 impl InferenceNonClaimKind {
+    /// Return the fixed English display label for this variant; performs no locale lookup.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -87,6 +130,10 @@ impl InferenceNonClaimKind {
     }
 }
 
+/// Compiled-in blocker inventory, in model, tensor, placement, target, and session order.
+///
+/// The table currently contains one row per category. Its prose and evidence are descriptive, not
+/// dynamically checked support facts; prefer [`inference_blocker_rows`] for borrowed access.
 pub const INFERENCE_BLOCKER_ROWS: &[InferenceBlockerRow] = &[
     InferenceBlockerRow {
         category: InferenceBlockerKind::ModelLoading,
@@ -120,6 +167,10 @@ pub const INFERENCE_BLOCKER_ROWS: &[InferenceBlockerRow] = &[
     },
 ];
 
+/// Compiled-in list of explicitly unclaimed inference capabilities, in declaration order.
+///
+/// These rows describe the inventory's scope, not exhaustive runtime capability detection.
+/// Evidence is stored verbatim and is not checked when the table is read.
 pub const INFERENCE_NON_CLAIMS: &[InferenceNonClaim] = &[
     InferenceNonClaim {
         claim: InferenceNonClaimKind::LlamaCppEquivalent,
@@ -147,11 +198,19 @@ pub const INFERENCE_NON_CLAIMS: &[InferenceNonClaim] = &[
     },
 ];
 
+/// Borrow all compiled-in blocker rows without allocation or runtime inspection.
+///
+/// Returns [`INFERENCE_BLOCKER_ROWS`] unchanged, in its declared order; no filtering by target,
+/// Cargo features, or installed tools is performed.
 #[must_use]
 pub fn inference_blocker_rows() -> &'static [InferenceBlockerRow] {
     INFERENCE_BLOCKER_ROWS
 }
 
+/// Borrow all compiled-in non-claims without allocation or capability probing.
+///
+/// Returns [`INFERENCE_NON_CLAIMS`] unchanged, in its declared order. A missing row would not
+/// establish support for the omitted capability.
 #[must_use]
 pub fn inference_non_claims() -> &'static [InferenceNonClaim] {
     INFERENCE_NON_CLAIMS

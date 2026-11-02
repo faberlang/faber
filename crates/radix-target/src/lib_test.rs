@@ -1,4 +1,4 @@
-use super::{OutputMode, Target};
+use super::{OutputMode, PackageMirArtifactRoute, Target};
 
 /// One arm per variant, no wildcard: adding a `Target` variant fails
 /// this function's compilation, forcing the variant into the walk;
@@ -29,6 +29,7 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::MirWgsl => "wgsl-text",
         Target::MirSexp => "sexp",
         Target::MirBasic => "basic",
+        Target::MirEvm => "evm",
         Target::MirScena => "scena",
         Target::MirFmir => "fmir-text",
         Target::MirFmirBinary => "fmir",
@@ -66,6 +67,7 @@ fn all_is_exactly_the_variant_set() {
         "wgsl-text",
         "sexp",
         "basic",
+        "evm",
         "scena",
         "fmir-text",
         "fmir",
@@ -197,6 +199,39 @@ fn wrapping_kernel_integers_are_metal_and_wgsl_only() {
     }
 }
 
+/// The merged-consumer package compile is the metal-text route only: the
+/// package planner has an artifact plan for every other package target.
+#[test]
+fn merged_consumer_package_compile_is_metal_text_only() {
+    for target in Target::ALL {
+        let expected = matches!(target, Target::MirMetal);
+        assert_eq!(
+            target.compiles_package_through_merged_consumer(),
+            expected,
+            "merged-consumer package compile mismatch for {target}"
+        );
+    }
+}
+
+/// The package-MIR artifact routes are exactly the runner artifact family:
+/// scena on its own route, the two fmir image spellings sharing the
+/// fmir-text route, and no other target preparing an artifact.
+#[test]
+fn package_mir_artifact_routes_are_the_runner_artifact_family() {
+    for target in Target::ALL {
+        let expected = match target {
+            Target::MirScena => Some(PackageMirArtifactRoute::Scena),
+            Target::MirFmir | Target::MirFmirBinary => Some(PackageMirArtifactRoute::FmirText),
+            _ => None,
+        };
+        assert_eq!(
+            target.package_mir_artifact_route(),
+            expected,
+            "package-MIR artifact route mismatch for {target}"
+        );
+    }
+}
+
 /// The Rust and Wasm gates keep their historical spellings after the table
 /// moved out of the semantic checker.
 #[test]
@@ -241,6 +276,26 @@ fn lowers_cli_entry_is_exactly_rust_ts_py_go_wasm_clif() {
 }
 
 #[test]
+fn resource_identity_is_supported_only_on_owned_resource_execution_paths() {
+    let capable: Vec<Target> = Target::ALL
+        .iter()
+        .copied()
+        .filter(|target| target.supports_resource_identity())
+        .collect();
+    assert_eq!(
+        capable,
+        [
+            Target::MirStepper,
+            Target::HirRust,
+            Target::HirFaber,
+            Target::HirFhir,
+            Target::MirFmir,
+            Target::MirFmirBinary,
+        ]
+    );
+}
+
+#[test]
 fn import_words_name_source_languages_only() {
     assert_eq!(Target::from_import_word("python"), Some(Target::HirPython));
     assert_eq!(Target::from_import_word("ts"), Some(Target::HirTypeScript));
@@ -265,4 +320,16 @@ fn import_words_name_source_languages_only() {
     assert_eq!(Target::nearest_import_word("pyton"), Some("python"));
     assert_eq!(Target::nearest_import_word("goo"), Some("go"));
     assert_eq!(Target::nearest_import_word("zzzzzzzz"), None);
+}
+
+#[test]
+fn evm_is_an_opt_in_emit_only_target() {
+    assert_eq!(Target::from_spelling("evm"), Some(Target::MirEvm));
+    assert_eq!(Target::MirEvm.required_feature(), Some("mir-evm"));
+    assert_eq!(Target::MirEvm.is_available(), cfg!(feature = "mir-evm"));
+    assert_eq!(Target::MirEvm.availability_spellings(), &["evm"]);
+    assert!(!Target::MirEvm.is_source_language());
+    assert!(!Target::MirEvm.lowers_cli_entry());
+    assert!(!Target::MirEvm.is_device_target());
+    assert!(Target::MirEvm.supported_leaves().is_empty());
 }

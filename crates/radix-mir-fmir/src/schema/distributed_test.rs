@@ -122,7 +122,7 @@ fn wire_program_fixture() -> WireDeviceProgram {
                             binding: 0,
                         },
                         access: WireResourceAccess::Read,
-                        generation: 1,
+                        generation: 0,
                         initialization: super::WireInitializationPolicy::HostProvided,
                     },
                     WireDeviceResource {
@@ -338,6 +338,7 @@ fn distributed_image_round_trips_through_the_binary_codec() {
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: "0.79.0".to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -355,6 +356,7 @@ fn distributed_image_round_trips_through_the_binary_codec() {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device: Some(device_section_with_distributed(Some(honest_section()))),
     };

@@ -1,9 +1,22 @@
-//! Optionals (`T ∪ none`).
+//! Optional construction, presence tests, chaining, coalescing, assertion, and display for C.
 //!
-//! Text, lists and genera are pointers already, so their none is `NULL` and
-//! wrapping a value is the identity. `int`, `bool` and `float` carry a
-//! presence flag in the runtime's `faber_opt_<w>` struct. Nothing here reads
-//! the value of a none: every read is behind the flag.
+//! `expr.rs` dispatches analyzed HIR here and uses `narrow_read` for guard-proved path reads;
+//! `ty.rs` owns the set of payload classes that have an `Inner` representation. Inputs must
+//! use the emitter's coherent type table, name catalog, and local/field maps. Results are C
+//! operands or display expressions; emission updates helper requirements and temporary/literal
+//! state but performs no file I/O, tool execution, or runtime evaluation.
+//!
+//! Text, list, genus, and map optionals use a nullable pointer: wrapping is an identity and
+//! null means absence, not an empty collection or empty text. Scalar optionals use runtime
+//! structs with `has` and `value` fields. Checked reads test presence before using the payload;
+//! `narrow_read` deliberately omits that check and requires an upstream presence proof. A bare
+//! none has a separate dummy-zero carrier, not an optional payload representation.
+//!
+//! Unsupported chains, payload classes, or incompatible fallbacks return `CodegenError` rather
+//! than placeholder C. Generated unwrap assertions abort on absence; coalescing evaluates its
+//! fallback only in the absent branch. List/map optional lookup is wrapped by `optional_call`
+//! in `list.rs`, using out-parameter helpers from `runtime/c/faber.h`. `lib.rs` assembles output
+//! and supplies the arena when display or other selected runtime operations allocate.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -14,9 +27,16 @@ use radix_codegen_shared::CodegenError;
 use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
 
 impl Emitter<'_> {
-    /// `a?.b`: none when `a` is none, else the field `b` as an optional. A
-    /// field that is itself an optional is the result as it stands, so a
-    /// chain `a?.b?.c` is one level of optional throughout.
+    /// Emit optional member access, or dispatch an optional index to collection lookup.
+    /// A bare-none receiver passes through without resolving a member. Otherwise member access
+    /// requires a genus/optional-genus receiver and an optional result type on `expr`; field
+    /// lookup must succeed in the emitter's genus metadata. A held receiver is tested once and
+    /// the field read runs only when present. Already-optional fields are not wrapped again.
+    /// Carries the receiver's effect flag; index restrictions are those of `optional_index`.
+    ///
+    /// # Errors
+    /// Rejects call chains, unsupported bases, missing/nonoptional result types, and unsupported
+    /// indices. Subject/field lowering and representation-spelling errors propagate.
     pub(crate) fn optional_member(
         &mut self,
         expr: &HirExpression,
@@ -33,12 +53,12 @@ impl Emitter<'_> {
             }
         };
         let base = self.expr(subject)?;
-        // Optional chaining over `none` is `none` (the runner reads no field).
+        // A bare-none chain must not try to resolve a field on a nonexistent object.
         if base.value == Value::None {
             return Ok(base);
         }
-        // A genus that is not optional is always present: the chain is then
-        // the plain field read, wrapped.
+        // A nonoptional genus can use the same nullable-pointer path: its object is present,
+        // but the result still needs the chain's optional representation.
         let (Value::Opt(Inner::Genus(def_id)) | Value::Genus(def_id)) = base.value else {
             return Err(unsupported(
                 "optional chaining over a value that is not an optional genus",
@@ -68,8 +88,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Opt(inner)).with_effect(base.effect))
     }
 
-    /// `list?[i]`: the element at `i` as an optional, none past either end
-    /// (the list's `get`).
+    /// Emit nontrapping list/map indexing as an optional element or map value.
+    /// Lists must be nonoptional with an integer index and a non-genus element having an
+    /// optional form; either out-of-range direction yields none. Plain and optional maps
+    /// delegate to `optional_map_index`. Optional-list receivers and other bases reject.
+    /// Registers lookup/optional support, sequences lowered operands, and carries their effects.
     fn optional_index(
         &mut self,
         subject: &HirExpression,
@@ -92,6 +115,9 @@ impl Emitter<'_> {
         if !matches!(at.value, Value::Int | Value::Exact) {
             return Err(unsupported("list position that is not an integer"));
         }
+        if matches!(elem, Elem::Genus(_)) {
+            return Err(unsupported("optional index on a list of genus"));
+        }
         let Some(inner) = Inner::from_ty(elem.ty()) else {
             return Err(unsupported(
                 "optional index over a list of this element class",
@@ -99,7 +125,7 @@ impl Emitter<'_> {
         };
         let effect = list.effect || at.effect;
         let mut operands = [list, at];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [list, at] = operands;
         self.support
             .need(Helper::List(elem, crate::helpers::ListOp::At));
@@ -107,16 +133,20 @@ impl Emitter<'_> {
         let slot = format!("faber_o{}", self.temps);
         let call = format!(
             "faber_list_{}_get({}, {}, &{slot})",
-            elem.suffix(),
+            self.elem_suffix(elem)?,
             list.text,
             at.text
         );
-        let operand = self.optional_call(elem, inner, &slot, &call);
+        let operand = self.optional_call(elem, inner, &slot, &call)?;
         Ok(Operand::new(wrap(&prelude, &operand.text), operand.value).with_effect(effect))
     }
 
-    /// `m?["k"]`: the map's value as an optional, none when the key is absent
-    /// (and, for an optional map, when the map itself is none).
+    /// Emit an optional map lookup for an already-lowered receiver and a class-checked key.
+    /// `k`/`v` must describe the map, and `optional_map` must say whether its pointer can be null.
+    /// Missing keys produce none; a null optional map skips the lookup. A key is lowered and
+    /// sequenced with the receiver before the null conditional, so this does not promise lazy
+    /// evaluation of an effectful key. Rejects keys or value classes without a supported form;
+    /// records runtime support and carries both operand effect flags.
     fn optional_map_index(
         &mut self,
         base: Operand,
@@ -128,20 +158,20 @@ impl Emitter<'_> {
         let key = self.element(index, k)?;
         let effect = base.effect || key.effect;
         let mut operands = [base, key];
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let [map, key] = operands;
         self.need_class(Ty::Map(k, v));
         let Some(inner) = Inner::from_ty(v.ty()) else {
             return Err(unsupported("optional map index of this value class"));
         };
         self.need_class(Ty::Opt(inner));
-        let suffix = Self::map_suffix(k, v);
+        let suffix = self.map_suffix(k, v)?;
         let slot = format!("faber_v{}", self.temps);
         let call = format!(
             "faber_map_{suffix}_get({}, {}, &{slot})",
             map.text, key.text
         );
-        let operand = self.optional_call(v, inner, &slot, &call);
+        let operand = self.optional_call(v, inner, &slot, &call)?;
         if !optional_map {
             return Ok(
                 Operand::new(wrap(&prelude, &operand.text), operand.value).with_effect(effect)
@@ -158,8 +188,13 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &text), Value::Opt(inner)).with_effect(effect))
     }
 
-    /// `x![i]`: the assertion has run in `unwrap`; what is left is the
-    /// plain index read on what it left.
+    /// Emit trapping text/list indexing after `unwrap` has lowered any presence assertion.
+    /// `base` must be the unwrapped operand, not an optional; text delegates to `text_index`,
+    /// lists require an integer index and use the checked list helper. Runtime absence/bounds
+    /// failures are not executed by this emission routine.
+    ///
+    /// # Errors
+    /// Rejects maps, other base classes, and noninteger list indices; text/list errors propagate.
     pub(crate) fn asserted_index(
         &mut self,
         base: Operand,
@@ -173,14 +208,19 @@ impl Emitter<'_> {
             if !matches!(position.value, Value::Int | Value::Exact) {
                 return Err(unsupported("list index that is not an integer"));
             }
-            return Ok(self.list_at_operands(base, position, elem));
+            return self.list_at_operands(base, position, elem);
         }
         Err(unsupported(
             "non-null assertion followed by an index on this class",
         ))
     }
 
-    /// The `null` literal, given the optional class typecheck assigned it.
+    /// Emit a null literal using its analyzed expression type from the emitter's type table.
+    /// The result is a pure operand; optional storage requirements are registered by `none_of`.
+    ///
+    /// # Errors
+    /// Rejects missing types and classes other than bare none or supported optionals; type
+    /// classification errors propagate.
     pub(crate) fn none_value(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("null without a resolved optional type"));
@@ -189,7 +229,12 @@ impl Emitter<'_> {
         self.none_of(class)
     }
 
-    /// The none of an optional class.
+    /// Construct the absent value of `class`, registering any optional payload requirements.
+    /// Bare `Ty::None` uses dummy integer zero; scalar optionals use a zero-initialized struct
+    /// and pointer optionals use `NULL`. This creates expression text, not a runtime allocation.
+    ///
+    /// # Errors
+    /// Rejects any nonoptional, non-none class.
     pub(crate) fn none_of(&mut self, class: Ty) -> Result<Operand, CodegenError> {
         // A bare `none` value: the only value it can hold.
         if class == Ty::None {
@@ -206,7 +251,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Opt(inner)))
     }
 
-    /// A present value of the class `inner` carries, as the optional.
+    /// Wrap a present payload as the optional form described by `inner`.
+    /// The caller must provide a payload of `inner.ty()`; no compatibility check is made here.
+    /// Scalar payloads gain a true presence flag, pointers keep their text unchanged. Registers
+    /// optional requirements, carries effects, and records `stored` as the optional class so
+    /// subsequent stores know this operand already has that representation.
     pub(crate) fn some_value(&mut self, value: &Operand, inner: Inner) -> Operand {
         self.need_class(Ty::Opt(inner));
         let text = match inner.scalar_struct() {
@@ -218,9 +267,10 @@ impl Emitter<'_> {
         operand
     }
 
-    /// A read that wants the optional value itself, not a guard-narrowed
-    /// payload: a direct path read is taken unwidened, because only a path
-    /// read narrows. A nested base read (`a.b`) still narrows normally.
+    /// Read the optional carrier itself rather than a path's guard-narrowed payload.
+    /// Direct paths bypass `path_expression`'s narrowing; all other expressions use ordinary
+    /// emission, including normal narrowing of paths nested inside a field/base expression.
+    /// Missing bindings and other expression-emission failures propagate to the caller.
     fn optional_subject(&mut self, subject: &HirExpression) -> Result<Operand, CodegenError> {
         match &subject.kind {
             HirExpressionKind::Path(def_id) => self.path(*def_id),
@@ -228,7 +278,13 @@ impl Emitter<'_> {
         }
     }
 
-    /// `x is none` / `x not is none` (and `≡ null` / `≢ null`).
+    /// Emit a presence test, yielding true for absence when `is_none` is true.
+    /// Reads the original carrier through `optional_subject` so guard narrowing cannot remove
+    /// the flag being tested. Requires an optional operand (bare none also rejects). Pointer
+    /// carriers compare with null; scalar carriers test `has`. Carries the subject's effects.
+    ///
+    /// # Errors
+    /// Rejects nonoptional subjects, including bare none; propagates subject-emission failures.
     pub(crate) fn none_test(
         &mut self,
         is_none: bool,
@@ -247,7 +303,17 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Truth).with_effect(value.effect))
     }
 
-    /// `a coalesce b`: `a`'s value when present, else `b`, which runs only then.
+    /// Emit coalescing with a single evaluation of an optional left operand.
+    /// If the lowered left is not optional, it passes through and the right is not lowered.
+    /// Otherwise the right must have the same payload or optional class; integer payloads first
+    /// pass through `fit`. An optional fallback keeps the result optional; a payload fallback
+    /// produces the payload class. Both operands are lowered at compile time, but the C
+    /// conditional evaluates the fallback only when absent. Effects conservatively include
+    /// both operands, even when the left will be present at runtime.
+    ///
+    /// # Errors
+    /// Rejects incompatible fallback classes; operand lowering, integer fit, and C-type errors
+    /// propagate even for a fallback branch that would not be selected at runtime.
     pub(crate) fn coalesce(
         &mut self,
         left: &HirExpression,
@@ -309,7 +375,14 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(effect))
     }
 
-    /// `x!`: the value, or an abort when `x` is none.
+    /// Emit a presence assertion, yielding the payload or aborting with `unwrap of nihil`.
+    /// Nonoptional operands pass through unchanged. An optional is held in a fresh temporary
+    /// before testing its pointer or flag, so its expression runs once. Registers trap support
+    /// and returns the payload read form with the input's effect flag. The abort is in generated
+    /// code and does not panic or stop the Rust emitter.
+    ///
+    /// # Errors
+    /// Propagates subject-emission and payload C-type errors; absence is a runtime abort.
     pub(crate) fn unwrap(&mut self, subject: &HirExpression) -> Result<Operand, CodegenError> {
         let value = self.expr(subject)?;
         let Value::Opt(inner) = value.value else {
@@ -347,8 +420,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, form).with_effect(value.effect))
     }
 
-    /// A read of the optional `value` where typecheck proved it present
-    /// (`expr.ty` is the narrowed class): its payload, with no check.
+    /// Read an optional payload without a runtime presence check after an analysis proof.
+    /// The caller must supply an optional of `inner` known present: `path_expression` requires
+    /// its narrowed expression type to match the payload class. Pointer payloads reuse the text;
+    /// scalar payloads read `value`, widening exact read forms as needed. Carries effects and
+    /// gives plain integer payloads a narrow arithmetic leaf. Does not register helper support.
     pub(crate) fn narrow_read(value: &Operand, inner: Inner) -> Operand {
         let form = Value::from(inner.ty());
         let text = if inner.is_pointer() {
@@ -368,11 +444,18 @@ impl Emitter<'_> {
         operand
     }
 
-    /// How an optional prints: its value as the runner shows the payload, or
-    /// the locale's none word.
+    /// Emit optional display as the payload's display string or the configured none token.
+    /// `text` must evaluate to the optional representation of `inner`; it is held once before
+    /// presence is tested, and only the selected branch runs. Delegates payload formatting to
+    /// `show`, which may add runtime/allocation requirements. This returns text-producing C,
+    /// not a print call.
+    ///
+    /// # Errors
+    /// Rejects raw-bits payloads because generic numeric display loses width-specific hexadecimal
+    /// form. Other payload-display, C-type, and literal-encoding errors propagate.
     pub(crate) fn show_option(&mut self, text: &str, inner: Inner) -> Result<String, CodegenError> {
-        // The generic payload path would print a `bN` as a decimal, but bits
-        // are shown as hex at their own width (unit 3e80d069-1.4).
+        // Generic integer payload display would lose raw bits' width and hexadecimal spelling;
+        // refuse it rather than emit a misleading decimal value.
         if matches!(inner, Inner::Bits(_)) {
             return Err(unsupported("display of an optional raw-bits value"));
         }
@@ -405,7 +488,8 @@ impl Emitter<'_> {
         ))
     }
 
-    /// Whether a literal is the null literal.
+    /// Test for the literal HIR nil form without inspecting its type or evaluating it.
+    /// Used to dispatch equality-with-null to presence testing; a path holding none is false.
     pub(crate) fn is_none_literal(expr: &HirExpression) -> bool {
         matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Nil))
     }

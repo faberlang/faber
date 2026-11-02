@@ -3,10 +3,10 @@
 //!
 //! Public libraries are source-level interfaces installed under an explicit
 //! library home — never an ambient read: the resolver is constructed from the
-//! concrete roots the caller resolved (CTO memo), so the same
-//! explicit inputs produce the same resolution. `resolve` translates an
-//! import specifier such as `norma:solum` into the `.fab` interface that
-//! package loading can parse, typecheck, and wire into generated output.
+//! concrete roots the caller resolved, so the same explicit inputs produce
+//! the same resolution. `resolve` translates an import specifier such as
+//! `norma:solum` into the `.fab` interface that package loading can parse,
+//! typecheck, and wire into generated output.
 //!
 //! INVARIANTS
 //! ==========
@@ -20,6 +20,13 @@
 //!   silently reinterpreted.
 //! - The library home is explicit: this crate receives the home resolved by
 //!   faber and falls back to the in-tree `<repo>/lib`.
+//!
+//! The second half of the file is the interface cache: loaded parses,
+//! on-demand analysis, export surfaces, and the library provenance attached
+//! to consuming units. Navigation: `analyze.rs` drives these surfaces per
+//! package file; `import_graph.rs` maps resolved modules to bindings and
+//! diagnostics; `rust_target.rs` and `llvm.rs` consume the cached analyses
+//! for generated Rust and LLVM packages.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,6 +63,11 @@ pub struct ResolvedLibraryModule {
 }
 
 impl ResolvedLibraryModule {
+    /// Assemble a resolved module from its parts.
+    ///
+    /// Construction is trivial by design: everything a caller may rely on
+    /// (`package`, `module_path`, `interface_path`) was validated by the
+    /// resolver or supplied by the lock, so this performs no checks.
     pub fn new(
         package: impl Into<String>,
         module_path: Vec<String>,
@@ -193,14 +205,14 @@ pub enum LibraryResolveError {
 /// lets package loading fall through to local import resolution without
 /// treating every plain package path as a library error.
 ///
-/// Locked packages (from `faber.lock`) are preferred over library-home layout.
-/// Bundled Norma continues to resolve from library home until it is itself
-/// locked. Faber never discovers package-manager store roots.
+/// Locked packages (from `faber.lock`) are preferred over library-home
+/// layout: a locked provider always resolves from its recorded interface
+/// root. Bundled Norma continues to resolve from library home until it is
+/// itself locked. Faber never discovers package-manager store roots.
 ///
 /// The resolver carries explicit inputs only — a concrete home (or `None`),
 /// locked package roots, and declared dependencies. The faber side resolves
-/// `--library-home` / `[paths] library_home` and passes the result here (CTO
-/// memo).
+/// `--library-home` / `[paths] library_home` and passes the result here.
 #[derive(Debug, Clone)]
 pub struct LibraryResolver {
     library_home: Option<PathBuf>,
@@ -210,6 +222,10 @@ pub struct LibraryResolver {
 
 impl LibraryResolver {
     /// Build a resolver rooted at an explicit public library home.
+    ///
+    /// No locked packages and no declared dependencies: library-home layout
+    /// resolves every provider. Use [`Self::with_package_lock`] to attach
+    /// them.
     pub fn new(library_home: impl Into<PathBuf>) -> Self {
         Self {
             library_home: Some(library_home.into()),
@@ -233,6 +249,11 @@ impl LibraryResolver {
     }
 
     /// Attach declared dependencies and locked package interface roots.
+    ///
+    /// `declared` maps a provider name to its `faber.toml` version pin; a
+    /// declared-but-unlocked provider fails resolution with
+    /// [`LibraryResolveError::LockedPackageMissing`] instead of silently
+    /// falling back to library-home layout.
     #[must_use]
     pub fn with_package_lock(
         mut self,
@@ -246,12 +267,29 @@ impl LibraryResolver {
 
     /// Resolve a Faber import specifier to a library interface, if applicable.
     ///
-    /// The resolver claims provider-qualified specifiers and old built-in Norma
-    /// slash specifiers. For `norma`, malformed paths and missing interface
-    /// files are reported as library diagnostics because the user clearly
-    /// selected the built-in provider and should see available module names.
+    /// The resolver claims provider-qualified specifiers (`provider:path`)
+    /// and old built-in Norma slash specifiers. Relative paths (`./`, `../`)
+    /// and plain module paths are `Ok(None)`: local package import
+    /// resolution owns them. For `norma`, malformed paths and missing
+    /// interface files are reported as library diagnostics because the user
+    /// clearly selected the built-in provider and should see available
+    /// module names.
+    ///
+    /// Locked providers resolve from their recorded interface root first; a
+    /// declared dependency without a lock entry is an error, not a fallback
+    /// to library-home layout.
+    ///
+    /// # Effects
+    ///
+    /// File-system probes only (`is_dir`, `is_file`, `exists`); nothing is
+    /// read until the interface cache loads the module.
+    ///
     /// # Errors
-    /// Returns an error when the input or persisted artifact is invalid.
+    /// Returns an error when the input or persisted artifact is invalid:
+    /// a [`LibraryResolveError`] naming the failed fact — malformed
+    /// specifier, unknown or undeclared provider, invalid installed
+    /// manifest, missing module (with known-module hints), or a missing
+    /// library home.
     pub fn resolve(
         &self,
         specifier: &str,
@@ -323,9 +361,10 @@ impl LibraryResolver {
             .find(|repo| repo.is_dir());
         let Some(provider_repo) = found_repo else {
             let library_home = self.library_home_missing(specifier)?;
-            // Prefer an explicit dependency-declaration diagnostic when the
-            // package has a [dependencies] table and this provider is not Norma
-            // library-home layout.
+            // Prefer the dependency-declaration diagnostic when the package
+            // declares any dependencies: the provider is missing because it
+            // is undeclared, not because no home is configured. Norma is the
+            // bundled provider and never needs declaring.
             if !self.declared.is_empty() && provider != "norma" {
                 return Err(LibraryResolveError::ProviderUndeclared {
                     specifier: specifier.to_owned(),
@@ -372,6 +411,11 @@ impl LibraryResolver {
     }
 }
 
+/// Shape checks for the two specifier halves around the `:` separator.
+///
+/// Runs after `split_once(':')`, so exactly-one-separator is already
+/// established except for a second colon hiding in the module path, which
+/// the final check catches.
 fn validate_library_specifier(
     specifier: &str,
     provider: &str,
@@ -417,6 +461,14 @@ fn in_tree_library_home() -> Option<PathBuf> {
     home.is_dir().then_some(home)
 }
 
+/// The `.fab` source root of an installed provider repo.
+///
+/// A top-level `faber.toml` is authoritative: it must declare
+/// `build.kind = "lib"`, a `[library]` whose `provider` matches the import,
+/// and an existing `paths.source` directory. Repos without a manifest fall
+/// back to `src/` so plain interface-only checkouts still resolve; anything
+/// else is a setup diagnostic carrying the manifest-validation issue when
+/// one exists.
 fn installed_provider_source_root(
     specifier: &str,
     provider: &str,
@@ -500,6 +552,9 @@ fn installed_provider_source_root(
     Ok(source_root)
 }
 
+/// A module path segment must be non-empty, not a dot segment, and use only
+/// the provider alphabet — this is what keeps a joined interface path inside
+/// the provider's own directory.
 fn is_valid_module_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment != "."
@@ -509,6 +564,13 @@ fn is_valid_module_segment(segment: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
 }
 
+/// Whether a provider segment is well-formed: non-empty, ASCII letters,
+/// numbers, underscore, or hyphen only.
+///
+/// The manifest loader and the module-level import resolver apply the same
+/// shape through their own copies of this predicate; the copies must stay in
+/// sync so a name a manifest may declare is exactly a name a specifier may
+/// spell.
 #[must_use]
 pub fn is_valid_provider_segment(segment: &str) -> bool {
     !segment.is_empty()
@@ -517,6 +579,8 @@ pub fn is_valid_provider_segment(segment: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
 }
 
+/// Every `.fab` module under `provider_root`, as slash-separated paths
+/// relative to it, sorted — the corrective hint list for a missing module.
 fn known_modules(provider_root: &Path) -> Vec<String> {
     let mut modules = Vec::new();
     collect_fab_modules(provider_root, provider_root, &mut modules);
@@ -524,6 +588,8 @@ fn known_modules(provider_root: &Path) -> Vec<String> {
     modules
 }
 
+/// Recursive walker for `known_modules`. Unreadable directories are
+/// skipped: the hint list must never fail the diagnostic it decorates.
 fn collect_fab_modules(root: &Path, dir: &Path, modules: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -586,20 +652,42 @@ use crate::import_graph::{
 use crate::{LibraryImportBinding, PackageFile};
 use radix_module::diagnostics::DiagnosticConvert;
 
+/// One exported declaration of a library interface, in the terms the
+/// provenance registry records.
 struct LibraryInterfaceItem {
+    /// Name as spelled in the interface source; the name consumers import.
     exported_name: String,
+    /// Name inside the analyzed unit. Currently always equal to
+    /// `exported_name`: the interface scan itself applies no import aliases.
     local_name: String,
+    /// Declaration kind, mapped onto the registry's kind vocabulary.
     kind: LibraryItemKind,
+    /// Whether calls to this item can fail (declared or host-stream shape).
     is_failable: bool,
+    /// Whether calls to this item return a future the consumer must await.
     is_async: bool,
 }
 
+/// One library interface loaded into the cache: its peeled source, parse,
+/// and the facts later phases attach lazily.
+///
+/// `analysis`, `file_interface`, and `expanded_imports` start empty and are
+/// filled together by `analyze_cached_library_interface_body`; readers test
+/// `analysis.is_none()` to decide whether that step still owes. Until then
+/// only the parse-level facts are available.
 struct CachedLibraryInterface {
+    /// Peeled Faber body (frontmatter removed): the source every cached
+    /// fact derives from, and the mapping source for body-relative spans.
     peeled_body: String,
+    /// Parsed top-level statements of the interface.
     program: Program,
+    /// Symbols of `program`, for resolving names during interface scans.
     interner: Interner,
+    /// Full driver analysis, filled on demand.
     analysis: Option<AnalyzedModule>,
+    /// Extracted file interface (exports), filled together with `analysis`.
     file_interface: Option<FileInterface>,
+    /// Transitive import closure, filled together with `analysis`.
     expanded_imports: Vec<LibraryImportBinding>,
     /// Reader locale pack the module's own package (or file frontmatter)
     /// selects; used to lex and analyze the interface regardless of the
@@ -607,6 +695,9 @@ struct CachedLibraryInterface {
     locale_pack: Option<radix_module::locale::LocalePack>,
 }
 
+/// Cache key: provider-class tag (built-in = 0, package = 1), provider name,
+/// and module path — the identity `library_identity` derives, in a cheap
+/// comparable form.
 type LibraryIdentityKey = (u8, String, Vec<String>);
 
 /// Reader-locale-pack loading seam.
@@ -621,9 +712,26 @@ type LibraryIdentityKey = (u8, String, Vec<String>);
 pub type LocaleLoader =
     fn(&Path, Option<&str>) -> Result<Option<radix_module::locale::LocalePack>, Box<Diagnostic>>;
 
+/// Cross-phase cache of loaded and analyzed library interfaces.
+///
+/// Keyed by library identity, one entry holds a module's parse and everything
+/// derived from it, so the several passes that read the same interface
+/// (import expansion, export surfaces, provenance, MIR lowering, generated
+/// Rust) parse and analyze it once per run. The cache owns no globals; it is
+/// per-build state, and a cache built for one analysis target must not
+/// answer for another — `analyzes_like` is the reuse test.
+///
+/// Analysis is on demand and re-entrancy guarded: a module mid-analysis is
+/// recorded in `analyzing`, and re-entering it before its results are stored
+/// is a diagnostic, because the recursive expansion would never terminate.
 pub struct LibraryInterfaceCache {
+    /// Loaded interfaces by identity key.
     entries: BTreeMap<LibraryIdentityKey, CachedLibraryInterface>,
+    /// The config library analysis runs under: the caller's target only,
+    /// plus the bodyless-function mode interfaces require.
     analysis_config: Config,
+    /// Product-supplied reader-locale loader; `None` means a declared
+    /// locale is a diagnostic rather than a silent fallback.
     locale_loader: Option<LocaleLoader>,
     /// Modules whose `analyze_cached_library_interface` frame is live.
     /// Re-entry before `file_interface` is stored would restart analysis of
@@ -638,12 +746,19 @@ impl Default for LibraryInterfaceCache {
 }
 
 impl LibraryInterfaceCache {
+    /// Build a cache for library analysis under `config`.
+    ///
+    /// Only the target is forwarded from `config`: interface analysis always
+    /// parses with bodyless functions allowed (an interface declares
+    /// signatures whose bodies a target supplies), and every other config
+    /// concern is per-module (reader locale) or product-owned.
     #[must_use]
     pub fn with_config(config: &Config) -> Self {
         Self {
             entries: BTreeMap::new(),
             analysis_config: Config::default()
                 .with_target(config.target)
+                .with_device_mode(config.device_mode)
                 .with_bodyless_functions(),
             locale_loader: None,
             analyzing: BTreeSet::new(),
@@ -658,11 +773,12 @@ impl LibraryInterfaceCache {
     }
 
     /// True when `other` would cache byte-identical analysis results: the same
-    /// analysis target (the only [`Config`] field `with_config` forwards) and
+    /// analysis target, compilation mode, and
     /// the same reader-locale loader. A cache carried from one pipeline stage
     /// into the next is reusable only under this equality.
     pub(crate) fn analyzes_like(&self, other: &Self) -> bool {
         self.analysis_config.target == other.analysis_config.target
+            && self.analysis_config.device_mode == other.analysis_config.device_mode
             && match (self.locale_loader, other.locale_loader) {
                 (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
                 (None, None) => true,
@@ -679,8 +795,15 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The analysis source of one package file: its peeled body.
+///
+/// The resolver and cache parameters are the seam this function shares with
+/// the interface-carriage helpers; a plain package file needs neither, and
+/// library interfaces enter analysis through the cache, not through here.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Never fails for a loaded file today; the `Result` keeps the per-file
+/// analysis loop uniform.
 pub fn analysis_source_for_file(
     file: &PackageFile,
     _library_resolver: &LibraryResolver,
@@ -689,8 +812,17 @@ pub fn analysis_source_for_file(
     Ok(file.source.clone())
 }
 
+/// The export surface of a library interface: every importable name with its
+/// visibility tier.
+///
+/// Publica imports of the module are flattened in as `alias.member` entries
+/// (recursively for their own publica imports), so a consumer sees the
+/// re-exported members on the importing namespace exactly as its calls spell
+/// them.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when the interface cannot be loaded or parsed, or
+/// when a nested publica import fails to resolve.
 pub fn library_interface_export_surface(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -709,19 +841,27 @@ pub fn library_interface_export_surface(
     Ok(surface)
 }
 
+/// The declaration surface of a library interface for import contracts.
+///
+/// Library interfaces are export-only, so this is the same map as
+/// [`library_interface_export_surface`]: private names are not declarations
+/// at this boundary, and a consumer's missing-name failures surface as the
+/// later `namespace_missing_export` / `qualified_type_not_exported`
+/// diagnostics instead of an import-kind error (`SEM006`).
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when the interface cannot be loaded or parsed, or
+/// when a nested publica import fails to resolve.
 pub fn library_interface_declaration_surface(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
 ) -> Result<BTreeMap<String, VisibilityTier>, Diagnostic> {
-    // Library interfaces are export-only. Private names are not declarations
-    // at this boundary, so later `namespace_missing_export` /
-    // `qualified_type_not_exported` fire instead of SEM006.
     library_interface_export_surface(import, library_resolver, library_cache)
 }
 
+/// Human-facing module label for diagnostics: the terminal module segment,
+/// or the package name for a bare provider import.
 fn library_module_label(import: &LibraryImportBinding) -> String {
     import
         .module
@@ -729,6 +869,7 @@ fn library_module_label(import: &LibraryImportBinding) -> String {
         .map_or_else(|| import.module.package.clone(), str::to_owned)
 }
 
+/// Comparable cache key of a library identity (see `LibraryIdentityKey`).
 fn library_identity_key(identity: &LibraryIdentity) -> LibraryIdentityKey {
     match &identity.provider {
         LibraryProvider::Builtin(package) => (0, package.clone(), identity.module_path.clone()),
@@ -736,6 +877,17 @@ fn library_identity_key(identity: &LibraryIdentity) -> LibraryIdentityKey {
     }
 }
 
+/// Stable synthetic id for a library item that has no local definition.
+///
+/// Hashes the module identity, exported name, and kind, and sets the id's
+/// top bit (`DefId::is_companion` is true for the result), so the value can
+/// never collide with a unit-local allocator's range. The hasher is
+/// fixed-seed, so the same item maps to the same id within one compiler
+/// build. Real HIR
+/// definition ids are preferred wherever one exists; this id only backs
+/// registry rows for items the analyzed unit does not define. Two distinct
+/// items hashing to the same low 31 bits would alias in the registry; the
+/// spread is not otherwise guarded (not verified beyond the hash itself).
 #[must_use]
 pub fn synthetic_library_item_def_id(
     module: &ResolvedLibraryModule,
@@ -750,6 +902,9 @@ pub fn synthetic_library_item_def_id(
     DefId(0x8000_0000 | ((hasher.finish() & 0x7fff_ffff) as u32))
 }
 
+/// The generated-Rust call path of an exported function: the linked crate
+/// (or `crate`) followed by the sanitized module segments and the exported
+/// name — the path `pub mod` emission must produce for the call to link.
 fn library_generated_call_path_with_crate(
     module: &ResolvedLibraryModule,
     exported_name: &str,
@@ -768,6 +923,8 @@ fn library_generated_call_path_with_crate(
     path
 }
 
+/// The generated-Rust path of a re-exported module namespace: linked crate
+/// (or `crate`) plus sanitized module segments, without a trailing item.
 fn library_reexport_path_with_crate(
     module: &ResolvedLibraryModule,
     linked_crate: Option<&str>,
@@ -783,20 +940,42 @@ fn library_reexport_path_with_crate(
     path
 }
 
+/// Sanitize a Faber name for use as a Rust path segment.
 fn rust_ident(name: &str) -> String {
     // Shared with package module path emission so call paths match `pub mod` trees.
     crate::modules::sanitize_rust_module_ident(name)
 }
 
+/// Expansion state of the transitive-import walk.
 struct TransitiveLibraryWalk {
+    /// Finished modules, dependencies-first.
     ordered: Vec<LibraryImportBinding>,
+    /// Identities already appended to `ordered`.
     seen: BTreeSet<LibraryIdentityKey>,
+    /// Identity → first binding name used for it.
     seen_bindings: BTreeMap<LibraryIdentityKey, String>,
+    /// Identities on the active DFS path.
     visiting: BTreeSet<LibraryIdentityKey>,
+    /// Active path labels, for the cycle diagnostic.
     stack: Vec<String>,
+    /// Set the moment a cycle is reported; stops the walk early.
     cycle_detected: bool,
 }
 
+/// Expand direct library imports to their transitive closure.
+///
+/// Returns the closure dependencies-first (post-order DFS), deduped by
+/// library identity; the same module imported under two different aliases
+/// is a conflicting-alias error, and an import cycle is a diagnostic
+/// carrying the full cycle path.
+///
+/// Fail closed: when any pushed diagnostic is an error, the result is empty —
+/// callers must not build surfaces from a partially expanded graph.
+///
+/// # Effects
+///
+/// Loads and parses every not-yet-cached interface reachable from `direct`
+/// through the shared cache; pushes diagnostics for failed imports.
 pub fn expand_library_imports(
     direct: &[LibraryImportBinding],
     library_resolver: &LibraryResolver,
@@ -829,11 +1008,21 @@ pub fn expand_library_imports(
     }
 }
 
+/// Remove and return the first error diagnostic, leaving any later ones in
+/// place.
 fn take_first_error(diagnostics: &mut Vec<Diagnostic>) -> Option<Diagnostic> {
     let index = diagnostics.iter().position(Diagnostic::is_error)?;
     Some(diagnostics.remove(index))
 }
 
+/// DFS step of `expand_library_imports`.
+///
+/// Post-order: a module is appended to `ordered` only after all of its own
+/// library imports, which is what makes the result dependencies-first.
+/// `visiting` carries the active path for cycle reporting; `seen` and
+/// `seen_bindings` carry the finished set for dedup and alias-conflict
+/// detection. Once a cycle is found the walk unwinds without doing more
+/// work — the cycle diagnostic is the answer.
 fn visit_transitive_library_import(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -940,6 +1129,11 @@ fn resolve_library_interface_locale_pack(
     }
 }
 
+/// Load a declared locale pack through the product seam.
+///
+/// With no loader attached, a declared locale is a diagnostic rather than a
+/// silent Latin read: the interface's keywords genuinely differ, and a
+/// wrong pack would mis-parse it.
 fn load_library_locale_pack(
     locale_loader: Option<LocaleLoader>,
     interface_path: &Path,
@@ -972,6 +1166,13 @@ fn library_declared_reader_locale(interface_path: &Path) -> Option<String> {
         .filter(|locale| !locale.is_empty())
 }
 
+/// Read, peel, locale-resolve, and parse one interface file.
+///
+/// The peeled body (not the raw file) is parsed and cached, so every span in
+/// the cached program is body-relative; diagnostics mapped from these spans
+/// must use the peeled body as their mapping source. Parse options allow
+/// bodyless functions: an interface declares signatures whose bodies a
+/// target supplies, and the driver-level analysis is configured to match.
 fn read_and_parse_library_interface(
     module: &ResolvedLibraryModule,
     library_cache: &LibraryInterfaceCache,
@@ -993,7 +1194,9 @@ fn read_and_parse_library_interface(
         None => radix_module::driver::default_code_pack(&radix_module::driver::Config::default())
             .map_err(|diagnostic| *diagnostic)?,
     };
-    // Library interfaces may declare bodyless functions bound by target manifests (G4).
+    // Library interfaces may declare bodyless function signatures whose
+    // bodies a linked target manifest supplies, so the parse here allows
+    // them (the analysis config is set up to match).
     let tokens = radix_module::lexer::lex_with_locale_pack(peeled.body, &locale_pack);
     let parse = parser::parse_with_options(
         tokens,
@@ -1033,6 +1236,11 @@ fn read_and_parse_library_interface(
     })
 }
 
+/// The cached parse of a module, loading it first when absent.
+///
+/// This is the parse-level accessor: it never analyzes. The impossible
+/// missing-entry-after-insert case is reported as a diagnostic rather than
+/// a panic.
 fn load_cached_library_interface<'a>(
     module: &ResolvedLibraryModule,
     library_cache: &'a mut LibraryInterfaceCache,
@@ -1048,8 +1256,12 @@ fn load_cached_library_interface<'a>(
     })
 }
 
-/// The declared `regio` name of one library module (D7.7), read through the
+/// The declared `regio` name of one library module, read through the
 /// interface cache so the parse is shared with later interface work.
+///
+/// The name is the binding a default-named import of this module takes;
+/// `None` means the module declares none and the import keeps its
+/// path-segment name.
 ///
 /// # Errors
 /// Returns an error when the interface cannot be read or parsed.
@@ -1074,8 +1286,16 @@ pub(crate) fn library_interface_source(
     Ok(cached.peeled_body.clone())
 }
 
+/// The analyzed file interface (exports) of a library module.
+///
+/// Analyzes on demand when the cache holds only the parse. The returned
+/// interface includes publica re-exports installed as `alias.member`
+/// entries, so consumers typecheck nested members with the child's
+/// signature.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when the interface or any interface in its import
+/// closure fails to load, parse, or analyze.
 pub fn library_cached_file_interface(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -1103,8 +1323,16 @@ pub fn library_cached_file_interface(
         })
 }
 
+/// The analyzed module of a library import, analyzing on demand.
+///
+/// Returns a shared reference into the cache; use
+/// [`with_library_cached_analysis_mut`] to mutate. Analysis runs under the
+/// cache's target config and the module's own reader locale, with the
+/// module's import closure as its contract.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when the interface or any interface in its import
+/// closure fails to load, parse, or analyze.
 pub fn library_cached_analysis<'a>(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -1128,8 +1356,15 @@ pub fn library_cached_analysis<'a>(
         })
 }
 
+/// The transitive library import closure recorded for an analyzed module.
+///
+/// Generated-Rust emission only: the expanded bindings drive Rust module
+/// emission for linked libraries, so the accessor exists under the
+/// `hir-rust` feature.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when the module's analysis is missing after the
+/// on-demand step.
 #[cfg(feature = "hir-rust")]
 pub fn library_cached_expanded_imports(
     import: &LibraryImportBinding,
@@ -1154,8 +1389,17 @@ pub fn library_cached_expanded_imports(
         })
 }
 
+/// Run `f` with unique access to a module's cached analysis.
+///
+/// The entry is temporarily removed from the cache so the mutable borrow
+/// cannot alias the cache `f` also receives, and is reinserted afterwards —
+/// including on the error path, so a failed mutation does not evict the
+/// module's parse and analysis.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when the analysis is missing after the on-demand
+/// step, or the closure's `radix_module::codegen::CodegenError` mapped onto
+/// the interface file.
 pub fn with_library_cached_analysis_mut<T>(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -1192,14 +1436,23 @@ pub fn with_library_cached_analysis_mut<T>(
     result
 }
 
+/// The module path segments of an import, for generated-Rust module-tree
+/// placement.
 #[cfg(feature = "hir-rust")]
 #[must_use]
 pub fn library_module_segments(import: &LibraryImportBinding) -> Vec<String> {
     import.module.module_path.clone()
 }
 
+/// Whether a library interface needs a generated Rust module.
+///
+/// True when the interface declares at least one non-private item of a kind
+/// that materializes as Rust (function, class, enum, union, alias, or
+/// top-level constant); pure marker interfaces and fully private ones do
+/// not.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when the interface cannot be loaded or parsed.
 #[cfg(feature = "hir-rust")]
 pub fn library_generates_rust_module(
     import: &LibraryImportBinding,
@@ -1220,6 +1473,13 @@ pub fn library_generates_rust_module(
     }))
 }
 
+/// Analyze one module through the cache, guarding against re-entry.
+///
+/// The guard exists because analysis itself expands imports, which asks
+/// dependency modules for their file interfaces; if a dependency edge leads
+/// back to a module still mid-analysis (whose own file interface is not
+/// stored yet), the same key would restart analysis forever. Re-entry is
+/// reported as `library_analysis_reentry`.
 fn analyze_cached_library_interface(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -1235,6 +1495,8 @@ fn analyze_cached_library_interface(
     result
 }
 
+/// The diagnostic for the re-entry guard above, naming the module whose
+/// analysis restarted before its file interface was stored.
 fn library_analysis_reentry_diagnostic(import: &LibraryImportBinding) -> Diagnostic {
     let module_label = library_module_label(import);
     crate::package_diagnostic_error(format!(
@@ -1245,6 +1507,17 @@ fn library_analysis_reentry_diagnostic(import: &LibraryImportBinding) -> Diagnos
     .with_arg("module", module_label)
 }
 
+/// The body of a cached analysis, in dependency order:
+///
+/// 1. expand the module's transitive imports (fail closed on any error);
+/// 2. give every other module in the closure a file interface, so this
+///    module's contract sees finished dependencies;
+/// 3. gather the direct-import contract maps (namespace exports, file
+///    interfaces, seams, declaration surfaces, default import names);
+/// 4. analyze the peeled body under the module's own reader locale and the
+///    cache's target;
+/// 5. attach provenance, then store analysis, file interface, and expanded
+///    imports together so the three fields never disagree.
 fn analyze_cached_library_interface_body(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -1346,6 +1619,11 @@ fn analyze_cached_library_interface_body(
     )
 }
 
+/// Store the analysis results computed above.
+///
+/// Extracts the file interface under the package export identity, installs
+/// publica re-exports as `alias.member` entries, and fills the three derived
+/// fields of the cache entry in one pass.
 fn install_library_file_interface(
     import: &LibraryImportBinding,
     key: &LibraryIdentityKey,
@@ -1400,6 +1678,8 @@ type LibraryImportInterfaceMaps = (
     BTreeMap<String, FileInterface>,
 );
 
+/// The import-contract maps for one module's analysis: namespace export
+/// surfaces and file interfaces, both keyed by binding name.
 fn library_import_interface_maps(
     expanded: &[LibraryImportBinding],
     direct_imports: &[LibraryImportBinding],
@@ -1422,13 +1702,13 @@ fn library_import_interface_maps(
         );
     }
     // Transitive library leaves install under their producer-side bindings,
-    // mirroring the file-mode and package-unit paths (B10): a direct
-    // import's public surface can name a nominal from a module this unit
-    // does not import (`tensor.TensorError.ShapeFailure { shape.ShapeError
-    // inner }`), and without that module's nominal registrations the payload
-    // fails remap, so the variant loses its own fields and drops out of
-    // coverage. A direct binding for the same name always wins; the extra
-    // namespaces stay inert (no HIR import binding).
+    // mirroring the file-mode and package-unit paths: a direct import's
+    // public surface can name a nominal from a module this unit does not
+    // import (`tensor.TensorError.ShapeFailure { shape.ShapeError inner }`),
+    // and without that module's nominal registrations the payload fails
+    // remap, so the variant loses its own fields and drops out of coverage.
+    // A direct binding for the same name always wins; the extra namespaces
+    // stay inert (no HIR import binding).
     for dependency in expanded {
         let dependency_key = library_identity_key(&library_identity(&dependency.module));
         if &dependency_key == key || file_interfaces.contains_key(&dependency.binding) {
@@ -1449,6 +1729,7 @@ type LibraryAnalysisSession = (
     PackageKernelTemplateAdmissions,
 );
 
+/// The driver session and seam facts one module's analysis runs under.
 fn library_analysis_session(
     import: &LibraryImportBinding,
     direct_imports: &[LibraryImportBinding],
@@ -1482,12 +1763,12 @@ fn library_analysis_session(
             library_interface_declaration_surface(dependency, library_resolver, library_cache)?,
         );
     }
-    // PKG-ADM (library seam): a library unit's own export surface is its
-    // kernel-template admission fact, mirroring the package path
-    // (analyze.rs): an exported `@ publica` size-generic `@ kernel` template
-    // is demand-admissible because consumers instantiate it from their own
-    // units. Without this, every linked-library kernel API with no same-unit
-    // caller orphans (ADM001) the moment a consumer analyzes the library.
+    // A library unit's own export surface is its kernel-template admission
+    // fact, mirroring the package-analysis path in `analyze.rs`: an exported
+    // `@ publica` size-generic `@ kernel` template is demand-admissible
+    // because consumers instantiate it from their own units. Without this,
+    // every linked-library kernel API with no same-unit caller orphans
+    // (ADM001) the moment a consumer analyzes the library.
     // `@ interna`/`@ privata` and unexported templates stay fail-closed.
     let kernel_template_admissions = {
         let cached = load_cached_library_interface(&import.module, library_cache)?;
@@ -1504,11 +1785,13 @@ fn library_analysis_session(
     ))
 }
 
-/// A library module's own import bindings, with default names bound (D7.7).
+/// A library module's own import bindings, with default names bound.
 ///
 /// Returns the bindings and the import path → declared `regio` name map the
 /// module's analysis contract carries, so the driver's parse of the module
-/// binds the same names.
+/// binds the same names. A module that fails to load yields no bindings with
+/// its diagnostic; per-import resolution failures are collected while the
+/// walk continues, so one bad import does not hide the rest.
 fn library_imports_for_module(
     module: &ResolvedLibraryModule,
     library_resolver: &LibraryResolver,
@@ -1542,7 +1825,7 @@ fn library_imports_for_module(
 }
 
 /// Import bindings of one cached library module, plus the index and import
-/// path of every default-named binding (D7.7) for the caller to bind.
+/// path of every default-named binding for the caller to bind.
 fn library_imports_from_cached(
     cached: &CachedLibraryInterface,
     interface_path: &Path,
@@ -1583,9 +1866,9 @@ fn library_imports_from_cached(
             }
             // Source context, not a bare span: a bare span renders its byte
             // offset as the location (`file:2589` for line 40), sending the
-            // reader to a line that does not exist. Spans
-            // are peeled-body relative — the cached program was lexed from
-            // `peeled_body` — so the mapping source is the peeled body.
+            // reader to a line that does not exist. Spans are peeled-body
+            // relative — the cached program was lexed from `peeled_body` —
+            // so the mapping source is the peeled body.
             Err(err) => diagnostics.push(
                 library_resolve_diagnostic(interface_path, err).with_source_context(
                     &interface_path.display().to_string(),
@@ -1599,8 +1882,14 @@ fn library_imports_from_cached(
     (imports, defaults)
 }
 
+/// Whether a library import surfaces a nested module namespace.
+///
+/// Always `Ok(false)` today: no provider layout gives a library import a
+/// module-of-modules binding. The seam remains because provenance wiring
+/// branches on the answer; a future layout changes this function only.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Never fails today; the `Result` mirrors the sibling surface helpers.
 pub fn library_interface_has_module(
     _import: &LibraryImportBinding,
     _library_cache: &mut LibraryInterfaceCache,
@@ -1608,8 +1897,18 @@ pub fn library_interface_has_module(
     Ok(false)
 }
 
+/// Attach library provenance to an analyzed unit after analysis.
+///
+/// Populates `analysis.libraries`: namespace bindings with their exported
+/// member names, publica re-export paths, and one registry row per imported
+/// item (kind, failable/async facts, and the Rust runtime path when a linked
+/// crate owns the item). With no imports this is a no-op.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when an import's interface fails to load or
+/// analyze, or when a name in the module's export surface has no matching
+/// interface item — a binding/analysis mismatch reported at the import
+/// site.
 pub fn attach_library_provenance(
     analysis: &mut radix_module::driver::AnalyzedModule,
     imports: &[LibraryImportBinding],
@@ -1619,9 +1918,18 @@ pub fn attach_library_provenance(
     attach_library_provenance_with_links(analysis, imports, library_resolver, library_cache, None)
 }
 
-/// Attach library provenance, routing native-binding package deps to external crates (G4).
+/// Attach library provenance, routing native-binding package deps to
+/// external crates.
+///
+/// `linked_library_crates` maps a provider package to the Rust crate name
+/// its compiled form is linked under; a provider with an entry routes its
+/// generated call and re-export paths through that crate instead of the
+/// application crate.
+///
 /// # Errors
-/// Returns an error when the input or persisted artifact is invalid.
+/// Returns a diagnostic when an import's interface fails to load or
+/// analyze, or when exported members lack HIR bindings (see
+/// [`attach_library_provenance`]).
 pub fn attach_library_provenance_with_links(
     analysis: &mut radix_module::driver::AnalyzedModule,
     imports: &[LibraryImportBinding],
@@ -1721,6 +2029,9 @@ pub fn attach_library_provenance_with_links(
     Ok(())
 }
 
+/// Where an import's names landed in the analyzed HIR: the binding's own
+/// definition id (a namespace import or a same-named item), and the type
+/// definitions its file-import binding re-exported.
 fn library_import_binding_def_ids(
     analysis: &radix_module::driver::AnalyzedModule,
     import: &LibraryImportBinding,
@@ -1757,6 +2068,8 @@ fn library_import_binding_def_ids(
     (binding_def_id, imported_type_def_ids)
 }
 
+/// Fail closed when an interface exports a member that produced no item
+/// row: the consumer would call a name nobody registered.
 fn ensure_library_members_have_bindings(
     import: &LibraryImportBinding,
     exported_members: &BTreeMap<String, VisibilityTier>,
@@ -1777,6 +2090,8 @@ fn ensure_library_members_have_bindings(
     Ok(())
 }
 
+/// Flat name indexes of an analyzed unit: declared items by (name, kind)
+/// and import bindings by name, for provenance lookups.
 fn library_hir_name_index(
     analysis: &radix_module::driver::AnalyzedModule,
 ) -> (
@@ -1814,6 +2129,8 @@ fn library_hir_name_index(
     (hir_items, hir_import_bindings)
 }
 
+/// The publica (re-exported) imports of one module: the bindings whose
+/// members surface on consumers as `alias.member`.
 fn public_library_imports(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -1836,6 +2153,10 @@ fn public_library_imports(
     Ok(imports)
 }
 
+/// The Rust runtime path for an imported item, when it has one.
+///
+/// Only functions carry a generated call path today; type-like items return
+/// `None` and keep declaration-local handling.
 fn library_item_runtime_path_with_crate(
     module: &ResolvedLibraryModule,
     item: &LibraryInterfaceItem,
@@ -1851,6 +2172,8 @@ fn library_item_runtime_path_with_crate(
     None
 }
 
+/// The HIR definition of `local_name` when the analyzed unit defines an
+/// item of exactly this kind under that name.
 fn lookup_library_item_def_id(
     hir_items: &[(String, LibraryItemKind, DefId)],
     local_name: &str,
@@ -1862,6 +2185,8 @@ fn lookup_library_item_def_id(
         .map(|(_, _, def_id)| *def_id)
 }
 
+/// Provider identity of a resolved module: the bundled `norma` provider is
+/// `Builtin`, every other package is `Package`.
 fn library_identity(module: &ResolvedLibraryModule) -> LibraryIdentity {
     let provider = if module.package == "norma" {
         LibraryProvider::Builtin(module.package.clone())
@@ -1874,6 +2199,10 @@ fn library_identity(module: &ResolvedLibraryModule) -> LibraryIdentity {
     }
 }
 
+/// The exported items of one interface: privately annotated declarations
+/// are skipped here, and the async flag is read back from the extracted
+/// file interface when it is already present (the parse alone cannot see
+/// it).
 fn library_interface_items(
     import: &LibraryImportBinding,
     library_cache: &mut LibraryInterfaceCache,
@@ -1949,6 +2278,10 @@ fn function_body_contains_ad(
     Ok(finder.found)
 }
 
+/// Map one interface statement to its exported item, or `None` for
+/// statements that do not surface (non-ident bindings and unrelated
+/// declarations drop here; private annotations were filtered by the
+/// caller).
 fn library_interface_item(
     stmt: &radix_module::syntax::Stmt,
     interner: &Interner,
@@ -2002,6 +2335,8 @@ fn library_interface_item(
     }))
 }
 
+/// Name and library kind of one HIR item, for provenance lookup; schemas
+/// and imports have no library row.
 fn hir_item_name_and_kind(
     item: &radix_module::hir::HirItem,
     interner: &Interner,

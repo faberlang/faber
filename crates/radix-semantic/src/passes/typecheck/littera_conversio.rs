@@ -1,38 +1,47 @@
-//! `littera` text conversions and the `Code` hint (DECISIONS D10.6).
+//! Type admission and failure handling for `littera` conversions and the `Code` hint.
 //!
-//! `littera` means a one-letter string, so its conversions are text
-//! conversions:
+//! `convert.rs` supplies checked source and resolved target types from the same
+//! arena, interned hint symbols, and an optional inline recovery expression.
+//! This module selects digit/text or code-point rows; it does not inspect values
+//! or implement runtime conversion. A `littera` is one Unicode scalar, not a byte
+//! or an arbitrary grapheme. Ordinary widening to `textus` remains in `convert.rs`.
 //!
-//! - `numerus ↦ ascii` — the digits; infallible (digits are ASCII).
-//! - `numerus ↦ littera` — the one digit; failable outside 0–9.
-//! - `littera ↦ numerus` — parse the digit; failable otherwise.
-//! - `textus ↦ littera` — the only letter; failable unless exactly one.
-//! - `littera ↦ textus` — the one-letter string; the D10.5 widening chain,
-//!   left to the ordinary fallthrough.
+//! Integer-to-`ascii` is infallible digit text. Integer-to-`littera`,
+//! `littera`-to-integer, and bare `textus`-to-`littera` require failure handling.
+//! `Code` instead admits `littera`-to-`u32` infallibly and integer-to-`littera`
+//! fallibly. Decimal and floating widths are not integer sources here.
 //!
-//! Code points are reached only through the `Code` hint in the conversio hint
-//! slot: `littera ↦ u32 via Code` (infallible) and
-//! `numerus ↦ littera via Code` (failable above U+10FFFF and on surrogates). Any
-//! other pair carrying `Code` rejects with `code_hint_pair_mismatch`.
-//!
-//! Integer sources only: a decimal width is not a digit count and a `fractus`
-//! has no digit rule here. D10.4 `octetus ≡ numerus<u8>`, so a single byte
-//! converts by the digits rule, never to its character. Failable rows follow
-//! D17: a `⊥` default, or `textus` propagation through the active channel.
+//! A recognized row checks recovery against the target, or uses the text failure
+//! channel for a failable row. Diagnostics accumulate; the target type can still
+//! be returned after a handler error. An unsupported `Code` pair returns the
+//! error type rather than falling through. There is no I/O or runtime execution.
 
-use super::*;
+use super::{HirExpression, NumericWidth, Primitive, Symbol, Type, TypeChecker, TypeId};
 
+/// Diagnostic issue for a `Code` hint attached to an unsupported source/target pair.
 pub(super) const ISSUE_CODE_HINT_PAIR_MISMATCH: &str = "code_hint_pair_mismatch";
 
-/// Failure behavior of one admitted D10.6 row.
+/// Whether a selected conversion row requires a recovery or alternate-exit channel.
 enum LitteraRow {
+    /// The conversion needs no failure-channel check, even without recovery.
     Infallible,
+    /// Without inline recovery, conversion failure must use the active text channel.
     Failable,
 }
 
 impl TypeChecker<'_> {
-    /// Check a D10.6 row. Returns `None` when the pair is not a `littera`
-    /// text row and carries no `Code` hint, so ordinary dispatch continues.
+    /// Try the text/scalar conversion rows before ordinary conversion dispatch.
+    ///
+    /// The caller supplies a resolved target and hint symbols from the matching
+    /// interner. `None` means no text row and no recognized `Code` hint, allowing
+    /// dispatch to continue without row-specific checks. Resolution may still
+    /// compress substitutions. `Some(error_type)` diagnoses a forbidden `Code`
+    /// pair. Any other `Some` preserves the target even if recovery or
+    /// failure-channel checking emitted errors.
+    ///
+    /// `recovery == None` requests propagation for failable rows, not a default
+    /// value. Supplied recovery is typechecked even for infallible rows and may
+    /// update HIR and inference state through the ordinary store checker.
     pub(super) fn check_littera_conversio(
         &mut self,
         source_ty: TypeId,
@@ -61,6 +70,10 @@ impl TypeChecker<'_> {
         Some(target_resolved)
     }
 
+    /// Classify supported digit/text pairs, returning `None` for ordinary fallthrough.
+    ///
+    /// Bounded ASCII targets and wrapped text are not accepted by these bare-type
+    /// tests. Widening `littera` to `textus` belongs to the general dispatcher.
     fn littera_text_row(&self, source: TypeId, target: TypeId) -> Option<LitteraRow> {
         let integer_source = self.is_integer_numerus(source);
         if integer_source && self.is_bare_ascii(target) {
@@ -80,6 +93,10 @@ impl TypeChecker<'_> {
         None
     }
 
+    /// Classify code-point pairs; extraction requires exactly the `u32` target.
+    ///
+    /// Runtime scalar validity is not proven here, so integer construction stays
+    /// failable even when the source is a constant that could fit.
     fn littera_code_row(&self, source: TypeId, target: TypeId) -> Option<LitteraRow> {
         if self.is_littera(source)
             && matches!(
@@ -95,6 +112,10 @@ impl TypeChecker<'_> {
         None
     }
 
+    /// Recognize bare or nondecimal sized `numerus` after alias/inference resolution.
+    ///
+    /// This intentionally does not reuse the broader operator-category predicate:
+    /// policy words, ranged integers, and access wrappers are not matched here.
     fn is_integer_numerus(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Primitive(Primitive::Numerus) => true,
@@ -103,10 +124,14 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Test an already resolved type for unbounded ASCII, excluding `ascii<N>`.
     fn is_bare_ascii(&self, ty: TypeId) -> bool {
         matches!(self.types.get(ty), Type::Primitive(Primitive::Ascii))
     }
 
+    /// Find a recognized code-point hint spelling; false without an interner.
+    ///
+    /// This is a membership test, not validation of all hints or their count.
     fn conversio_has_code_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;

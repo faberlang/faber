@@ -1,11 +1,17 @@
-//! Position analysis for named and positional template holes.
+//! Consumer-independent scanning and positional assignment of template holes.
 //!
-//! Template labels are a source-level alias for the existing positional hole
-//! domain. A repeated label shares the first position it was assigned; it
-//! does not consume another value slot.  This module deliberately does not
-//! know about the parser, AST, HIR, or a particular template consumer.  It
-//! scans the literal text and produces the positional form that existing
-//! consumers already understand.
+//! Input is UTF-8 literal content, without AST/HIR or interner state. Output owns hole rows
+//! in source order, a label-to-position map, and text for positional consumers. Automatic
+//! holes and first occurrences of labels share a counter; repeated labels reuse their first
+//! slot, while numbered holes leave that counter unchanged. Positions are value-slot ordinals,
+//! not byte offsets; no source spans are retained. Every `§` is scanned as a marker, with no
+//! escape convention in this helper.
+//!
+//! Scanning is total and emits no diagnostics or I/O: malformed named syntax falls back to
+//! a bare automatic marker and continues scanning its suffix; oversized numeric indexes saturate
+//! to `usize::MAX`. Application lowering in `lower::expr` owns labeled-argument validation,
+//! mix warnings, and interning the erased text. This module neither validates value types
+//! nor guarantees that an application supplies enough values.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,46 +20,59 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum HoleKind {
     /// `§`, which consumes the next automatic position.
     Auto,
-    /// `§N`, which addresses an explicit zero-based position.
+    /// `§N`, which addresses an explicit zero-based position. The scanner uses `usize::MAX`
+    /// for digit strings that overflow `usize`, indistinguishable here from that literal index.
     Index(usize),
-    /// `§{label}`, a source-level name for the hole's automatic position.
+    /// `§{label}`, whose first occurrence consumes an automatic position and whose repeats
+    /// reuse it. Labels start with `_` or an alphabetic character, followed by `_` or
+    /// alphanumeric characters, according to Rust's Unicode character predicates.
     Named(String),
 }
 
 /// One hole in source order, with the position it addresses after analysis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hole {
+    /// Recognized source form, retaining a label or parsed explicit index where present.
     pub kind: HoleKind,
+    /// Zero-based value slot after assignment; `usize::MAX` can represent an overflowed index.
     pub position: usize,
 }
 
-/// The result of scanning one template literal.
+/// Owned scan result for one template literal.
+///
+/// `analyze_template` produces all fields from a single scan. Public fields permit manually
+/// constructed results, but queries read those fields directly and do not repair inconsistencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateHoleAnalysis {
     /// Holes in source order. Explicit indexes do not consume an automatic
     /// position, matching the existing `§`/`§N` consumers.
     pub holes: Vec<Hole>,
     /// The position assigned to each label. A repeated label keeps the first
-    /// position it was assigned.
+    /// position it was assigned. Map iteration is lexical label order, not occurrence order;
+    /// use `holes` when source order matters. No named holes yields an empty map.
     pub label_positions: BTreeMap<String, usize>,
-    /// The template text with named-hole syntax erased to `§`/`§N` syntax.
+    /// Text with named-hole syntax erased to positional syntax. If any label repeats, every
+    /// automatic/named occurrence is numbered to preserve its assigned slot; otherwise those
+    /// occurrences render as bare `§`. Explicit digit spellings and literal text are retained;
+    /// fragments are concatenated without inserting separators before following literal digits.
     pub erased: String,
 }
 
 impl TemplateHoleAnalysis {
-    /// Return the positional address of a declared label.
+    /// Return the case-sensitive slot recorded for `label`, or `None` if it was not declared.
+    /// The query uses the supplied spelling verbatim, without Unicode normalization.
     #[must_use]
     pub fn label_position(&self, label: &str) -> Option<usize> {
         self.label_positions.get(label).copied()
     }
 
-    /// The positional value slots a template application must supply.
+    /// Count required and distinct value slots from `holes`, independently of erased text.
     ///
-    /// The first element is the number of required values: the largest hole
-    /// position plus one, or zero when the template has no holes. The second
-    /// element is the number of distinct positions some hole actually reads;
-    /// when it is smaller than the first, the template leaves a value slot
-    /// unread.
+    /// Returns `(required, distinct)`: the largest hole position plus one using saturating
+    /// addition, and the number of distinct addressed positions. No holes yields `(0, 0)`.
+    /// Ordinarily `distinct < required` signals an unread slot. At `usize::MAX`, the required
+    /// count saturates and cannot represent the mathematical number of values needed; it is
+    /// not an allocation bound or an application-validity check.
     #[must_use]
     pub fn value_slots(&self) -> (usize, usize) {
         let Some(max_position) = self.holes.iter().map(|hole| hole.position).max() else {
@@ -66,12 +85,12 @@ impl TemplateHoleAnalysis {
     /// Describe what each plain hole reads when the literal mixes plain holes
     /// (`§`, `§{label}`) with numbered holes (`§N`).
     ///
-    /// Plain holes count from 0 in their own order and ignore the numbered
-    /// ones, so the mix routinely reads a different value than the author
-    /// meant. Returns `None` unless the literal holds at least one of each.
-    /// Otherwise returns the plain holes in source order, each spelled as
-    /// `<hole>=§<position>` (`§=§0`, `§{name}=§1`) and joined by `, `; a
-    /// repeated label is listed once.
+    /// Automatic holes and first occurrences of labels count from zero independently of
+    /// numbered holes, so mixing the forms can alias value slots. For example, `§0 §` reads
+    /// slot zero twice rather than two successive values. Returns `None` unless
+    /// at least one numbered and one plain hole exist. Otherwise returns plain-hole reads
+    /// in source order, spelled `<hole>=§<position>` (`§=§0`, `§{name}=§1`) and joined by
+    /// `, `. Duplicate rendered entries, including repeated labels, are listed once.
     #[must_use]
     pub fn plain_numbered_mix(&self) -> Option<String> {
         let numbered = self
@@ -98,10 +117,10 @@ impl TemplateHoleAnalysis {
 
     /// The smallest required value slot that no hole addresses.
     ///
-    /// A missing position exists exactly when [`Self::value_slots`] reports a
-    /// distinct count smaller than its required count. This names the first
-    /// gap in `0..required`, or `None` when every position in that range is
-    /// read.
+    /// Searches `0..required`, using the saturating required count from `value_slots`.
+    /// Returns the first unaddressed position there, or `None` if every position in that range
+    /// is read (including the empty-template case). The `usize::MAX` slot is outside that
+    /// search range even when an explicit overflowing index addresses it.
     #[must_use]
     pub fn first_unread_slot(&self) -> Option<usize> {
         let (required, _) = self.value_slots();
@@ -118,6 +137,12 @@ impl TemplateHoleAnalysis {
 /// without consuming another one. This preserves the established backend
 /// behavior for interleaved explicit and automatic holes, including `§1 §` →
 /// positions `[1, 0]`.
+///
+/// Named labels use the identifier predicate described on `HoleKind::Named`; malformed or
+/// unclosed labels fall back to an automatic marker and normal scanning of the suffix. Indexes use
+/// a maximal run of ASCII digits only; overflow becomes `usize::MAX` while the erased text
+/// keeps the digits, including leading zeros. Automatic counter increments saturate as well.
+/// No argument-count/type check is performed, and `erased` is not a source round trip.
 #[must_use]
 pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
     let mut holes = Vec::new();
@@ -128,6 +153,8 @@ pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
     let mut next_auto_position = 0usize;
     let mut cursor = 0usize;
 
+    // Character lengths and recognized fragment ends keep the cursor on UTF-8 boundaries,
+    // so slicing never treats the multi-byte marker as a single byte.
     while cursor < template.len() {
         let Some(character) = template[cursor..].chars().next() else {
             break;
@@ -160,6 +187,8 @@ pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
             continue;
         }
 
+        // Preserve the digit spelling separately from its parsed value: overflow must not
+        // truncate the literal payload, and leading zeros are not normalized by erasure.
         if let Some((digits, end)) = indexed_hole_at(template, marker_end) {
             let position = digits.parse::<usize>().unwrap_or(usize::MAX);
             holes.push(Hole {
@@ -209,12 +238,17 @@ enum ErasePiece {
     Explicit(String),
 }
 
+/// Move only nonempty literal runs into the fragment list, avoiding empty output fragments.
 fn flush_literal(pieces: &mut Vec<ErasePiece>, literal: &mut String) {
     if !literal.is_empty() {
         pieces.push(ErasePiece::Literal(std::mem::take(literal)));
     }
 }
 
+/// Delay rendering until repeated labels are known: a later repeat requires earlier automatic
+/// holes to be numbered too, otherwise consumers would advance their counters differently.
+/// Fragments have no lexical separators added; a literal digit after an erased named hole can
+/// therefore become adjacent to its positional marker. This is textual erasure, not re-lexing.
 fn render_erased(pieces: &[ErasePiece], repeated_label: bool) -> String {
     let mut erased = String::new();
     for piece in pieces {
@@ -235,12 +269,14 @@ fn render_erased(pieces: &[ErasePiece], repeated_label: bool) -> String {
     erased
 }
 
-/// Alias for callers that describe this operation as a scan.
+/// Alias of `analyze_template`, with the same fallback, overflow, and ownership behavior.
 #[must_use]
 pub fn scan_template(template: &str) -> TemplateHoleAnalysis {
     analyze_template(template)
 }
 
+/// Recognize a braced identifier immediately after a marker and return its borrowed spelling
+/// and the byte offset after `}`. `None` leaves the caller's automatic-hole fallback available.
 fn named_hole_at(template: &str, marker_end: usize) -> Option<(&str, usize)> {
     if !template.get(marker_end..)?.starts_with('{') {
         return None;
@@ -252,6 +288,8 @@ fn named_hole_at(template: &str, marker_end: usize) -> Option<(&str, usize)> {
     is_identifier(label).then_some((label, close + '}'.len_utf8()))
 }
 
+/// Borrow a maximal ASCII digit run and its ending byte offset, without parsing the number.
+/// `marker_end` must be a UTF-8 boundary supplied by the scanner; no digits yields `None`.
 fn indexed_hole_at(template: &str, marker_end: usize) -> Option<(&str, usize)> {
     let bytes = template.as_bytes();
     let mut end = marker_end;
@@ -261,10 +299,9 @@ fn indexed_hole_at(template: &str, marker_end: usize) -> Option<(&str, usize)> {
     (end > marker_end).then_some((&template[marker_end..end], end))
 }
 
-// Keep this predicate aligned with the language's identifier shape without
-// pulling AST or lexer types into the pure template analysis module. Keyword
-// spellings are intentionally accepted: the parser applies contextual keyword
-// policy at the call site, while this scanner only needs the spelling boundary.
+// This local Unicode character predicate keeps scanning independent of lexer/AST types.
+// It accepts keyword spellings as labels and performs no identifier normalization; contextual
+// keyword policy and labeled-actual validation belong to the consumer.
 fn is_identifier(label: &str) -> bool {
     let mut characters = label.chars();
     let Some(first) = characters.next() else {

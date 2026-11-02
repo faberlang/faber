@@ -1,11 +1,15 @@
-//! Rebuild a `praefixum` result as a HIR literal of the declared type
-//! (DECISIONS D8.6).
+//! Reconstruct MIR runner values as typed HIR initializers for `praefixum` evaluation.
 //!
-//! The literal surface is the one every backend already emits for a static:
-//! scalar literals, `textus`/`octeti` payloads, list literals, tuples, and
-//! typed construction (`Verte` with entries) for `tabula` and `genus`
-//! values. Anything else — closures, handles, cursors, non-finite floats,
-//! generic `genus` — is `praefixum_result_not_literal`.
+//! The caller supplies an analyzed module, a site span, and a value whose types and symbols
+//! correspond to that module. This file owns literal reconstruction, not execution or installation
+//! into the initializer slot; those live in `praefixum_run` and `praefixum` respectively.
+//! Scalars, escaped text/byte payloads, arrays, tuples, maps, and local non-generic structs have
+//! reconstruction paths. Unsupported type/value pairs return `praefixum_result_not_literal`.
+//!
+//! New expression IDs start above the live module's maximum, and every node carries a type and
+//! the site span. The type arena and interner can grow, including before a later error; existing
+//! HIR is not replaced here. Aliases must be acyclic and ID allocation must have `u32` headroom.
+//! Reconstruction performs no I/O and does not establish that every backend accepts the result.
 
 use super::evaluation::invalid;
 use crate::driver::AnalyzedModule;
@@ -20,36 +24,50 @@ use radix_mir_runner::Value;
 use radix_mir_runner::value::MapKey;
 use radix_types::{Primitive, Type, TypeId};
 
+/// Stateful reconstruction context for one initializer and its matching semantic arenas.
+///
+/// Keep one builder for an entire recursive value so synthesized expression IDs stay distinct.
 pub(super) struct LiteralBuilder<'u> {
+    /// Owns the type and symbol namespaces used by the input value and output expressions.
     unit: &'u mut AnalyzedModule,
+    /// Diagnostic location attached to every generated node and reconstruction error.
     span: Span,
+    /// Next unused expression ID, above the maximum live HIR ID seen at construction.
     next_id: u32,
 }
 
 impl<'u> LiteralBuilder<'u> {
+    /// Reserve an ID sequence above the live HIR without modifying its initializer.
+    /// The caller must leave enough `u32` ID space for the complete reconstructed tree.
     pub(super) fn new(unit: &'u mut AnalyzedModule, span: Span) -> Self {
         let next_id = crate::semantic::passes::statica::max_hir_id(&unit.hir) + 1;
         Self { unit, span, next_id }
     }
 
+    /// Use the same site-local rejection for unsupported shapes and missing struct metadata.
     fn not_literal(&self) -> SemanticError {
         invalid("praefixum_result_not_literal", self.span)
     }
 
+    /// Allocate a typed node; the site span avoids inventing target-code source locations.
     fn node(&mut self, kind: HirExpressionKind, ty: TypeId) -> HirExpression {
         let id = HirId(self.next_id);
         self.next_id += 1;
         HirExpression { id, kind, ty: Some(ty), span: self.span }
     }
 
+    /// Wrap a scalar payload using the same ID/type/span rules as aggregate nodes.
     fn literal(&mut self, literal: HirLiteral, ty: TypeId) -> HirExpression {
         self.node(HirExpressionKind::Literal(literal), ty)
     }
 
+    /// Keep signed magnitudes in the unary form used by semantic literal lowering.
     fn negated(&mut self, inner: HirExpression, ty: TypeId) -> HirExpression {
         self.node(HirExpressionKind::Unary(HirUnOp::Neg, Box::new(inner)), ty)
     }
 
+    /// Follow aliases for shape matching while preserving the authored type on outer nodes.
+    /// Alias cycles are an upstream semantic error; this loop does not detect them.
     fn resolve(&self, mut ty: TypeId) -> TypeId {
         while let Type::Alias(_, inner) = self.unit.types.get(ty) {
             ty = *inner;
@@ -57,7 +75,22 @@ impl<'u> LiteralBuilder<'u> {
         ty
     }
 
-    /// Build the literal for `value` at the declared type `ty`.
+    /// Build a literal tree using `ty` from this module's type arena.
+    ///
+    /// Non-nil option values are rebuilt at the option's inner type. Struct fields follow
+    /// declaration order; absent runtime cells are omitted rather than synthesized. Float
+    /// reconstruction accepts finite values only and currently normalizes negative zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns `praefixum_result_not_literal` for an unsupported type/value pair, mismatched
+    /// tuple arity or struct identity, or a struct without local non-generic field metadata.
+    /// Symbol and type interning performed before failure is not rolled back.
+    ///
+    /// # Panics
+    ///
+    /// Invalid arena IDs or runtime borrow conflicts can panic. The unchecked ID sequence can
+    /// overflow when the caller's required ID headroom is exhausted.
     pub(super) fn build(&mut self, value: &Value, ty: TypeId) -> Result<HirExpression, SemanticError> {
         let resolved = self.resolve(ty);
         match (self.unit.types.get(resolved).clone(), value) {
@@ -68,7 +101,7 @@ impl<'u> LiteralBuilder<'u> {
             (Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _), Value::UInt(v)) => {
                 Ok(self.literal(HirLiteral::Int(*v), ty))
             }
-            // An `inf` beyond the 64-bit carriers is an exact big literal (ruling 34).
+            // Preserve arbitrary-precision magnitudes instead of truncating to a machine carrier.
             (Type::SizedNumeric(Primitive::Numerus, _), Value::Magnus(v)) => {
                 let magnitude = self.literal(HirLiteral::BigInt(v.abs().to_string().into()), ty);
                 Ok(if v.is_negative() {
@@ -120,7 +153,9 @@ impl<'u> LiteralBuilder<'u> {
                     .iter()
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect();
-                // Maps are unordered; a stable literal keeps builds reproducible.
+                // Prefer payload order to map traversal order where the comparator distinguishes
+                // keys. Struct keys have no payload tie-breaker, so their relative order remains
+                // the map's iteration order even when reconstruction succeeds.
                 entries.sort_by(|(a, _), (b, _)| map_key_order(a, b));
                 let text_keys = matches!(self.unit.types.get(self.resolve(key_ty)), Type::Primitive(Primitive::Textus));
                 let mut fields = Vec::with_capacity(entries.len());
@@ -166,7 +201,8 @@ impl<'u> LiteralBuilder<'u> {
         )
     }
 
-    /// Instance fields of a local, non-generic `genus`, in declaration order.
+    /// Instance fields of a local, non-generic struct, in declaration order.
+    /// `None` means the nominal is absent locally or generic, not that it has zero fields.
     fn struct_fields(&self, def_id: DefId) -> Option<Vec<(radix_lexer::Symbol, TypeId)>> {
         self.unit
             .hir
@@ -186,17 +222,24 @@ impl<'u> LiteralBuilder<'u> {
     }
 }
 
+/// Order supported literal keys by class and payload, recursively for tuple keys.
+///
+/// Signed, unsigned, and arbitrary-precision integer carriers have separate ordering cases.
+/// Instant, enum, and struct keys tie within their class; this is not a total order over all
+/// runtime keys. Local non-generic struct keys can still reconstruct, retaining iteration order
+/// among ties; instant and enum values have no reconstruction arm in `build`.
 fn map_key_order(a: &MapKey, b: &MapKey) -> std::cmp::Ordering {
     fn rank(key: &MapKey) -> u8 {
         match key {
             MapKey::Int(_) | MapKey::UInt(_) | MapKey::Magnus(_) => 0,
             MapKey::Bool(_) => 1,
             MapKey::Str(_) => 2,
-            MapKey::Unit => 3,
-            MapKey::Tuple(_) => 4,
-            // Variant keys tie within their own class; the `_ =>` fallthrough
-            // below keeps the ordering total and literal emission reproducible.
-            MapKey::Enum(_, _) => 5,
+            MapKey::Instans(_, _) => 3,
+            MapKey::Unit => 4,
+            MapKey::Tuple(_) => 5,
+            // These classes have no payload tie-breaker, even for reconstructible struct keys.
+            MapKey::Enum(_, _) => 6,
+            MapKey::Struct(_, _) => 7,
         }
     }
     match (a, b) {
