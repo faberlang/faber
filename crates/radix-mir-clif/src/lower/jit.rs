@@ -1,21 +1,24 @@
 //! Host-native object and in-memory JIT assembly around the shared MIR lowerer.
 //!
 //! Both routes consume `ProgramInput`: a coherent MIR program, type table, interner, struct and
-//! closure metadata, optional entry, and display tokens. The public `emit_object`/`emit_jit`
-//! adapters in `emit.rs` prepare these from validated MIR and classify reachable capabilities;
-//! these lower-level routines do not repeat validation or capability classification.
+//! closure metadata, optional entry, and display tokens in true/false/none/tuple order. The public
+//! `emit_object`/`emit_jit` adapters in `emit.rs` prepare these from validated MIR and classify
+//! reachable capabilities; these lower-level routines repeat neither check. An entry ID belongs to
+//! that program and must select an ordinary parameterless entry, not a generator or failable call.
+//! No entry still produces shims that install the supplied tokens and return zero.
 //!
-//! `lower_module` defines reachable functions and the appropriate entry shims. The object route
-//! returns relocatable bytes with C `main`; the JIT route finalizes executable mappings and exposes
-//! an arena-taking incipit without `main`. Neither route executes the program, writes an artifact
-//! file, or launches a linker. Cranelift can write a profiling map on Unix when `PERF_BUILDID_DIR`
-//! is set. Runtime launch/setup belongs to the caller and `runtime/clif`.
+//! `lower_module` defines reachable functions; `entry_shims.rs` owns the host wrappers. The object
+//! route returns relocatable bytes with C `main`; the JIT route finalizes executable mappings and
+//! exposes an arena-taking incipit without `main`. Success retains no borrow of the input arenas.
+//! Neither route executes the program, writes an artifact file, or launches a linker. Cranelift can
+//! write a profiling map on Unix when `PERF_BUILDID_DIR` is set. Runtime launch/setup belongs to
+//! the caller and `run_program` in `runtime/clif/src/lib.rs`.
 //!
-//! Unsupported MIR and reported Cranelift errors return `Decline`; dependency panics are not caught.
-//! JIT finalization also requires every named imported function declaration to appear in the supplied
-//! runtime table or built-in libcall table. This name check is not address/signature validation and
-//! does not disable Cranelift's platform lookup fallback for symbols introduced internally during
-//! code generation.
+//! Unsupported MIR and reported Cranelift errors return `Decline` without printing diagnostics;
+//! dependency panics are not caught. JIT finalization requires every named imported function
+//! declaration to appear in the supplied runtime table or built-in libcall table. This name check
+//! is not address/signature validation and does not disable Cranelift's platform lookup fallback
+//! for symbols introduced internally during code generation.
 
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::settings::{self, Configurable, Flags};
@@ -27,6 +30,9 @@ use handroll::FxHashSet;
 use super::{Decline, ProgramInput, cranelift_error, lower_module};
 
 /// Select the exported host entry surface, without changing MIR function lowering.
+///
+/// Both modes retain the hidden arena parameter on generated MIR functions. This choice controls
+/// only whether the image delegates process setup to the runtime or leaves it to an embedding host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryMode {
     /// Emit both the arena-taking incipit and C `main`, which delegates setup to the runtime.
@@ -48,8 +54,10 @@ pub(crate) enum EntryMode {
 /// runtime returns at most one value; `lower_module` refuses any non-local
 /// declaration with multiple returns should that ever change.
 ///
-/// Returns `Decline` when host ISA construction or flag configuration fails.
-/// This selects the running host, not a caller-supplied cross-compilation target.
+/// Returns `Decline` when host ISA construction or flag configuration fails. The native builder
+/// selects the running host's triple without inferring optional CPU feature flags, not a
+/// caller-supplied cross-compilation target. The object route enables PIC; the JIT route explicitly
+/// disables it rather than using `JITBuilder`'s architecture-specific default flag selection.
 fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>, Decline> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(cranelift_error)?;
@@ -80,9 +88,13 @@ fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>,
 
 /// Lower prepared MIR to relocatable object bytes for the running host.
 ///
-/// `input` must describe validated, capability-qualified MIR with IDs, symbols, types, and layout
-/// metadata from the same program. This internal entry does not enforce those upstream proofs.
-/// Only functions reached from the optional entry are emitted; no entry produces inert shims.
+/// `input` must describe validated, capability-qualified MIR with IDs, symbols, types, and
+/// aggregate metadata from the same program. This internal entry does not enforce those upstream
+/// proofs. A present entry must be parameterless and use the ordinary unit/integer-status return
+/// convention; only functions reached from it are emitted. With no entry, only shims are emitted,
+/// still installing the supplied tokens. Tokens are used verbatim, without locale lookup or
+/// defaults. The result owns its data and retains no borrow of `input`.
+///
 /// The result includes C `main` and runtime imports, not a linked executable. No files are written
 /// and no external tools run; linking the matching runtime is the product layer's responsibility.
 ///
@@ -90,6 +102,11 @@ fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>,
 ///
 /// Returns `Decline` for the first unsupported shape reached during lowering, host ISA or module
 /// construction errors, and Cranelift definition or object-serialization failures.
+///
+/// # Panics
+///
+/// Incoherent type IDs or symbols can panic in arena lookup. This is not a checked boundary for
+/// arbitrary MIR, and dependency panics are not caught.
 pub fn lower_program(input: &ProgramInput<'_>) -> Result<Vec<u8>, Decline> {
     let isa = host_isa(true)?;
     let builder = ObjectBuilder::new(isa, "radix-mir-clif", default_libcall_names())
@@ -119,9 +136,12 @@ pub struct JitProgram {
 impl JitProgram {
     /// Return the emitted C-ABI entry pointer without executing it.
     ///
-    /// Calling it installs display tokens, runs the selected MIR entry if one exists, and returns
-    /// an `i32` status (zero for no entry or a unit entry). A runtime trap may terminate the process.
-    /// Keep this image and its runtime symbol providers alive until the call completes.
+    /// Calling it installs display tokens and runs the selected MIR entry if one exists. It returns
+    /// zero for no entry or a unit entry; an entry's first `i64` return is truncated to its low 32
+    /// bits for status, without a range check. This is not an alternate-exit dispatcher. A runtime
+    /// trap may terminate the process. Keep this image and its runtime symbol providers alive until
+    /// the call completes; the raw function pointer does not carry a Rust lifetime tying it to
+    /// `self`.
     ///
     /// # Safety of the returned pointer
     ///
@@ -135,7 +155,9 @@ impl JitProgram {
     pub fn incipit(&self) -> unsafe extern "C" fn(*const std::ffi::c_void) -> i32 {
         let code = self.module.get_finalized_function(self.incipit);
         // SAFETY: `define_entry_shims` defines `faber_clif_incipit` as
-        // `(arena pointer) -> i32` with the host's C calling convention.
+        // `(arena pointer) -> i32` with the host's C calling convention, and construction finalized
+        // that definition before storing its module-local ID. Runtime/arena validity is the unsafe
+        // caller's obligation; this conversion alone does not invoke the entry.
         unsafe {
             std::mem::transmute::<*const u8, unsafe extern "C" fn(*const std::ffi::c_void) -> i32>(
                 code,
@@ -192,7 +214,10 @@ fn libcall_symbols() -> Vec<(&'static str, *const u8)> {
 /// named imported function declaration must be present there or in the built-in libcall table.
 /// Duplicate names use the last supplied address; runtime entries can override built-in helpers.
 /// Null addresses and ABI mismatches are not checked. Providers must keep the supplied code valid
-/// throughout execution; successful compilation proves name coverage, not pointer safety.
+/// throughout execution; successful compilation proves name coverage, not pointer safety. An empty
+/// runtime table declines even with no MIR entry, because the shim imports display-token setup.
+/// Names are copied into Cranelift and input data into the image; neither input is borrowed by the
+/// result, but the functions addressed by `runtime` are not owned by it.
 ///
 /// Finalization allocates executable code/data and applies relocations in this process. It does
 /// not create an artifact file, launch tools, or install runtime execution state. Cranelift may
@@ -207,9 +232,10 @@ fn libcall_symbols() -> Vec<(&'static str, *const u8)> {
 ///
 /// # Panics
 ///
-/// Cranelift can panic on an unresolved relocation target, including a compiler-generated helper
-/// outside the checked declarations, or if its enabled profiling map cannot be opened. This
-/// wrapper does not catch dependency panics or turn them into `Decline`.
+/// Incoherent type IDs or symbols can panic in arena lookup. Cranelift can panic on an unresolved
+/// relocation target, including a compiler-generated helper outside the checked declarations, or
+/// if its enabled profiling map cannot be opened. This wrapper does not catch dependency panics
+/// or turn them into `Decline`.
 pub fn lower_program_jit(
     input: &ProgramInput<'_>,
     runtime: &[(&str, *const u8)],
