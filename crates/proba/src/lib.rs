@@ -1091,7 +1091,7 @@ fn execute_case(
     // other runner panics; it cannot distinguish an assertion unwind from an internal panic.
     // Silence the global hook so intercepted failures do not print uncaptured backtraces, and
     // restore it before interpreting the result. Only this crate's hook changes share the lock.
-    let _panic_hook_guard = PANIC_HOOK_LOCK
+    let panic_hook_guard = PANIC_HOOK_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let previous_hook = std::panic::take_hook();
@@ -1137,7 +1137,7 @@ fn execute_case(
         }
     }));
     std::panic::set_hook(previous_hook);
-    drop(_panic_hook_guard);
+    drop(panic_hook_guard);
     let (run_result, stats) = match trapped {
         Ok(pair) => pair,
         Err(payload) => {
@@ -1167,7 +1167,7 @@ fn execute_case(
 }
 
 /// Keep unfinished raw stdout visible even when the body aborts before a line-closing scribe.
-/// Entries preserve BufferHost's grouping rather than splitting raw text on embedded newlines.
+/// Entries preserve `BufferHost`'s grouping rather than splitting raw text on embedded newlines.
 fn captured_stdout(host: &BufferHost) -> Vec<String> {
     let mut stdout = host.stdout_lines.clone();
     if !host.pending_stdout.is_empty() {
@@ -1248,7 +1248,7 @@ fn format_runner_errors(errors: &[RunnerError]) -> String {
 }
 
 /// Recognize Rust's common string panic payloads; opaque payloads use the caller's fallback.
-/// A recorded BufferHost abort reason takes precedence over this payload-derived detail.
+/// A recorded `BufferHost` abort reason takes precedence over this payload-derived detail.
 fn abort_message_from_payload(payload: &(dyn std::any::Any + Send)) -> Option<String> {
     if let Some(message) = payload.downcast_ref::<String>() {
         return Some(strip_abort_prefix(message));
@@ -1259,7 +1259,7 @@ fn abort_message_from_payload(payload: &(dyn std::any::Any + Send)) -> Option<St
     None
 }
 
-/// Hide the BufferHost abort wrapper while leaving exit and unrelated panic messages unchanged.
+/// Hide the `BufferHost` abort wrapper while leaving exit and unrelated panic messages unchanged.
 fn strip_abort_prefix(message: &str) -> String {
     message
         .strip_prefix("runner abort: ")
