@@ -134,6 +134,7 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
         MirScalarLayout::Bool
             | MirScalarLayout::Bf16
             | MirScalarLayout::F32
+            | MirScalarLayout::F64
             | MirScalarLayout::I32
             | MirScalarLayout::U32
             | MirScalarLayout::I64

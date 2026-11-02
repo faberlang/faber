@@ -41,8 +41,8 @@ use crate::abi::{
 };
 use crate::{
     MirCollectionOp, MirConstant, MirFunction, MirIntrinsic, MirKernelDispatchSize, MirLayoutKind,
-    MirLocalId, MirOperand, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType,
-    MirValidationContext, MirValueKind, MirWorkgroupSize,
+    MirLocalId, MirOperand, MirPlaceBase, MirRuntimeCall, MirScalarLayout, MirStatementKind,
+    MirType, MirValidationContext, MirValueKind, MirWorkgroupSize,
 };
 use radix_lexer::Interner;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
@@ -96,19 +96,23 @@ fn tensor_element_ty(
     Ok(MirType::semantic(*element))
 }
 
+/// Whether a scalar layout is supported by the subchain data-flow boundary.
+/// The shared ABI may describe f64 scalars for native targets, but this
+/// subchain path has not proved their end-to-end transport and must refuse
+/// them until that path is implemented.
+fn is_subchain_data_flow_scalar_layout(scalar: MirScalarLayout) -> bool {
+    scalar != MirScalarLayout::F64 && crate::tensor_type::is_kernel_element_layout(scalar)
+}
+
 /// The buffer element type and element count for a data-flow input bound by
 /// [`subchain_signature_for_emission`] beyond the recipe operands.
 ///
 /// Tensors bind at their device-view element type and literal dim product
 /// (`tensor_element_ty` / `crate::tensor_type::tensor_literal_dims`). Kernel
-/// scalars bind as one element at their own type, matching the ABI's
-/// `F32`/`I32`/`U32` scalar surface
-/// (`crate::tensor_type::is_kernel_element_layout`).
-///
-/// An f64 scalar stays fail-closed with the ABI's `kernel scalar layout f64`
-/// diagnostic: graph shape proves nothing about an individual scalar's value,
-/// so it cannot justify f64→f32 narrowing. Other non-scalar, non-tensor layouts
-/// also stay fail-closed.
+/// scalars bind as one element at their own type. The shared ABI's f64 scalar
+/// legality does not establish this subchain path's transport support, so f64
+/// remains fail-closed here with the typed `kernel scalar layout f64`
+/// diagnostic. Other non-scalar, non-tensor layouts also stay fail-closed.
 pub(crate) fn data_flow_element_ty_and_count(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -118,9 +122,7 @@ pub(crate) fn data_flow_element_ty_and_count(
         .layout_for_type(ty)
         .map_err(|error| PlanMappingError::mapping(error.message))?;
     match layout.kind {
-        MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar) => {
-            Ok((ty, 1))
-        }
+        MirLayoutKind::Scalar(scalar) if is_subchain_data_flow_scalar_layout(scalar) => Ok((ty, 1)),
         MirLayoutKind::Scalar(scalar) => Err(PlanMappingError::mapping(format!(
             "kernel scalar layout {}",
             scalar.spelling()
@@ -151,9 +153,7 @@ pub(crate) fn data_flow_element_ty_and_count_or_runtime(
         .layout_for_type(ty)
         .map_err(|error| PlanMappingError::mapping(error.message))?;
     match layout.kind {
-        MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar) => {
-            Ok((ty, 1))
-        }
+        MirLayoutKind::Scalar(scalar) if is_subchain_data_flow_scalar_layout(scalar) => Ok((ty, 1)),
         MirLayoutKind::Scalar(scalar) => Err(PlanMappingError::mapping(format!(
             "kernel scalar layout {}",
             scalar.spelling()

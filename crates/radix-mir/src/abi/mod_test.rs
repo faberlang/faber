@@ -1255,15 +1255,9 @@ fn multi_input_return_buffer_kernel_keeps_plain_elementwise_contract() {
 }
 
 #[test]
-fn kernel_abi_keeps_f64_scalar_fail_closed_over_f32_tensor_graph() {
-    // S5A-U2 (CTO correction): the whole-function ABI scalar surface keeps an
-    // f64 scalar FAIL CLOSED even over an f32 tensor graph — the former
-    // graph-wide "all tensors are f32" narrowing (D-6a) is gone, because
-    // graph shape proves nothing about an individual f64 scalar's value. The
-    // companion is `backward(x, w, nil(), upstream: fractus) →
-    // (grad_x, grad_w)` — the S3-A2 tuple-return shape with an f64 seed over
-    // f32 tensor params: the exact shape the old rule admitted, now rejected
-    // with the typed `mir_kernel_scalar_layout_unsupported` diagnostic.
+fn kernel_abi_admits_f64_scalar_over_f32_tensor_graph() {
+    // The shared kernel ABI describes values and byte layouts; backends such
+    // as Metal and WGSL apply their own f64 capability refusal.
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
@@ -1350,11 +1344,18 @@ fn kernel_abi_keeps_f64_scalar_fail_closed_over_f32_tensor_graph() {
         span: Span::default(),
     };
 
-    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
-        .expect_err("an f64 scalar over an f32 tensor graph must fail closed");
-
-    assert_eq!(error.issue, "mir_kernel_scalar_layout_unsupported");
-    assert_eq!(error.detail.as_deref(), Some("f64"));
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("the shared ABI admits the f64 scalar resource");
+    assert!(
+        signature
+            .resources()
+            .any(|resource| resource.element_ty == f64_ty),
+        "the ABI retains the f64 scalar resource"
+    );
+    assert_eq!(
+        super::resource::kernel_element_byte_width(MirScalarLayout::F64).unwrap(),
+        8
+    );
 }
 
 #[test]
@@ -1444,21 +1445,22 @@ fn storage_buffer_limit_error_details_a_lane_owned_record() {
 }
 
 #[test]
-fn kernel_abi_keeps_f64_scalar_fail_closed_for_pure_scalar_kernel() {
-    // S5A-U2: the whole-function scalar surface rejects a PURE-scalar f64
-    // kernel (no tensor graph at all) with the same typed diagnostic —
-    // `add_one(fractus x) → fractus` stays a kernel scalar layout f64
-    // rejection, exactly as before the D-6a rule existed.
+fn kernel_abi_admits_f64_for_pure_scalar_kernel() {
+    // A pure-scalar f64 kernel uses the same eight-byte scalar cell as any
+    // native f64 device lane; target admission remains a separate check.
     let mut types = TypeTable::new();
     let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
     let f64_ty = MirType::semantic(f64);
     let validation = validation_with_device_tensor_layouts(&types);
     let function = scalar_kernel_function(f64_ty);
-    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
-        .expect_err("a pure-scalar f64 kernel must keep the fail-closed diagnostic");
-
-    assert_eq!(error.issue, "mir_kernel_scalar_layout_unsupported");
-    assert_eq!(error.detail.as_deref(), Some("f64"));
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("the shared ABI admits a pure-scalar f64 kernel");
+    assert_eq!(signature.input.element_ty, f64_ty);
+    assert_eq!(signature.output.element_ty, f64_ty);
+    assert_eq!(
+        super::resource::kernel_element_byte_width(MirScalarLayout::F64).unwrap(),
+        8
+    );
 }
 
 /// Build a tensor-tensor `TensorAdd` kernel: `out = add(left, right)` with
