@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # stdio-print — the imported `print` convenience member of norma:console.
 #
 # Route:
@@ -11,6 +10,6 @@ import from "norma:console" const print
 
 main {
     print("print-one")
-    print("§"((8.0).cbrt()))
+    print("§"(8.0.cbrt()))
     print("stdio-print-ok")
 }

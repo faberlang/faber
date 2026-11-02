@@ -1,9 +1,33 @@
-//! Shared physical layout facts for MIR-backed systems targets.
+//! Physical layout facts for MIR, target-neutral on purpose.
 //!
-//! TARGET: low-level MIR consumers that need representation facts before
-//! emitting target text. The table is intentionally target-neutral: it says
-//! what the compiler knows about a value's physical carrier, not how any one
-//! backend spells that carrier.
+//! Ownership: this module owns the layout vocabulary ([`MirLayoutKind`] and
+//! its fact structs) and the resolver that maps a `radix-types` type table
+//! onto rows of it ([`MirLayoutTable`]). A target spelling that is a pure
+//! function of a fact (`wgsl_ty`, `metal_ty`, `llvm_ty`) is derived here;
+//! what a backend does with a fact — placement, padding, buffers — lives in
+//! that backend. Genus struct field layout deliberately lives in
+//! `struct_layout`: resolving fields needs the struct definitions, which a
+//! bare `TypeTable` cannot see (a record element carries only its type id;
+//! see [`MirDeviceViewElement::Record`]).
+//!
+//! Boundary: the input is a `TypeTable` (queries take a [`MirType`] whose
+//! semantic id and optional carried layout id select a row); the output is
+//! rows and derived spellings. Building the table allocates memory and does
+//! nothing else — no diagnostics, no files, no target probes.
+//!
+//! Invariants and failure policy: every data type resolves through a named
+//! arm of the resolver or fails loudly (the "fallthrough law": nothing
+//! reaches the opaque-handle fallback silently). A type with no layout row
+//! for a legitimate reason (compiler-internal types such as params, inference
+//! holes and errors) simply has no row, and [`MirLayoutTable::layout_for_type`]
+//! reports a missing row or missing fact by stable issue name. The fact types
+//! that derive `Serialize`/`Deserialize` are wire data: their variant order
+//! is state, so new variants are appended, never inserted.
+//!
+//! Consumers: MIR validation (`validate::type`), the WGSL/Metal/LLVM
+//! emitters, device-plan construction, and lowering, which builds the table
+//! once per unit after analysis (`radix-mir-lower` and the package MIR
+//! driver).
 
 use crate::{MirLayoutId, MirType};
 use handroll::{FxHashMap, FxHashSet};
@@ -12,78 +36,138 @@ use radix_types::{
 };
 use serde::{Deserialize, Serialize};
 
+/// The scalar carrier a MIR value can occupy, named target-neutrally.
+///
+/// The machine scalars map onto a backend's type by spelling ([`Self::spelling`],
+/// the `wgsl_ty`/`metal_ty`/`llvm_ty` helpers on the vector and matrix
+/// layouts); `Magnus` and `D64` are policy carriers that a consumer without
+/// bignum or decimal support must refuse by name. The variant order is wire
+/// state — the enum serializes into MIR images — so new variants are
+/// appended, never inserted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirScalarLayout {
+    /// Two-state boolean; one bit of storage.
     Bool,
+    /// Signed 8-bit two's-complement integer.
     I8,
+    /// Signed 16-bit two's-complement integer.
     I16,
+    /// Signed 32-bit two's-complement integer.
     I32,
+    /// Signed 64-bit two's-complement integer.
     I64,
+    /// Signed 128-bit two's-complement integer; no unsigned 128-bit carrier
+    /// exists.
     I128,
+    /// Unsigned 8-bit integer.
     U8,
+    /// Unsigned 16-bit integer.
     U16,
+    /// Unsigned 32-bit integer.
     U32,
+    /// Unsigned 64-bit integer.
     U64,
+    /// IEEE-754 binary16.
     F16,
     /// IEEE-754 bfloat16 (top 16 bits of an f32). Native on Metal (`bfloat`);
     /// fail-closed on targets without a carrier.
     Bf16,
+    /// IEEE-754 binary32.
     F32,
+    /// IEEE-754 binary64.
     F64,
-    /// The unbounded `inf` integer (inf-delivery rulings 32, 46): an opaque,
-    /// heap-resident bignum with no fixed size or device layout. Appended so
-    /// the serde index of every earlier variant is unchanged. Every native
-    /// emitter fails closed on it (ruling 46) and every device gate rejects
-    /// it (ruling 39); only the MIR runner carries a value of this layout.
+    /// The unbounded `inf` integer: an opaque, heap-resident bignum with no
+    /// fixed size or device layout. Appended so the serde index of every
+    /// earlier variant is unchanged. Every native emitter fails closed on it
+    /// and every device gate rejects it; only the MIR runner carries a value
+    /// of this layout.
     Magnus,
-    /// `d64`: an `i64` mantissa at scale 10^-8 (decimal-widths; kernel-wide
-    /// types ruling 2026-10-28). Eight bytes, eight-byte aligned, like `i64`,
-    /// but never an integer: arithmetic on it is decimal arithmetic. Appended
-    /// so the serde index of every earlier variant is unchanged. A consumer
-    /// that does not carry decimals must refuse it by name.
+    /// `d64`: an `i64` mantissa at scale 10^-8. Eight bytes, eight-byte
+    /// aligned, like `i64`, but never an integer: arithmetic on it is decimal
+    /// arithmetic. Appended so the serde index of every earlier variant is
+    /// unchanged. A consumer that does not carry decimals must refuse it by
+    /// name.
     D64,
 }
 
+/// One physical representation fact: the carrier a type occupies. The table
+/// stores the fact target-neutrally; target spellings are derived from it, not
+/// stored in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirLayoutKind {
+    /// A fixed-size scalar cell.
     Scalar(MirScalarLayout),
+    /// An aggregate; the layout names its family and carrier.
     Aggregate(MirAggregateLayout),
+    /// A tensor-shaped view over host or device storage.
     DeviceView(MirDeviceViewLayout),
+    /// A by-value register vector of one scalar element.
     DeviceVector(MirDeviceVectorLayout),
+    /// A by-value register matrix of one scalar element.
     DeviceMatrix(MirDeviceMatrixLayout),
+    /// An atomically accessed cell of one scalar element.
     Atomic(MirAtomicLayout),
+    /// Sub-byte packed quantized storage.
     PackedNumeric(MirPackedNumericLayout),
+    /// A runtime-owned handle: the compiler knows only that a value exists.
     OpaqueHandle,
+    /// No value (`vacuum`).
     Void,
+    /// The uninhabited type (`numquam`): a place of this layout exists but
+    /// can hold nothing.
     Never,
 }
 
+/// The source-level family of an aggregate, so consumers can refuse or
+/// handle families by name rather than by structural guesswork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirAggregateFamily {
+    /// A growable list (`lista`).
     Array,
+    /// A key/value map; a `ledger` shares this family.
     Map,
+    /// A braced record value.
     Record,
+    /// A value set.
     Set,
+    /// A tensor carried by the tensor runtime, not a laid-out view.
     TensorRuntime,
+    /// An optional value.
     Option,
+    /// A genus struct (a declared field record).
     Struct,
+    /// A genus enum: a tagged alternative.
     Enum,
+    /// A union of types.
     Union,
+    /// An anonymous ordered product.
     Tuple,
+    /// A fixed-capacity `lista<T, magnitudo N>` row.
     BoundedArray,
+    /// A bounded `ascii<N>` byte string.
     BoundedAscii,
+    /// A bounded `textus<N>` text string.
     BoundedTextus,
 }
 
+/// How an aggregate's storage is carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirAggregateCarrier {
+    /// The value lives behind a runtime-owned handle; MIR only passes the
+    /// handle around.
     OpaqueRuntimeHandle,
+    /// The value is physically laid out (inline storage); an emitter must
+    /// place it itself.
     PhysicalValue,
 }
 
+/// One aggregate's representation: family, carrier and — for the bounded
+/// families only — the scalar element and compile-time capacity facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirAggregateLayout {
+    /// The source-level family, for refusing or handling by name.
     pub family: MirAggregateFamily,
+    /// How the aggregate's storage is carried.
     pub carrier: MirAggregateCarrier,
     /// Scalar element fact for the bounded families: `Some(U8)` for the
     /// `ascii<N>`/`textus<N>` byte storage; `Some(s)` when the `T` of
@@ -101,7 +185,10 @@ pub struct MirAggregateLayout {
 /// fails closed at layout time because MSL `float3` has a 16-byte stride.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDeviceViewElement {
+    /// One scalar cell per element.
     Scalar(MirScalarLayout),
+    /// One packed register vector per cell; only widths whose size equals
+    /// their alignment (2 and 4) are admitted — see the resolver arm.
     Vector(MirDeviceVectorLayout),
     /// The element is a genus record; its byte size, alignment and field
     /// offsets come only from `resolve_struct_layout`. Device byte order is
@@ -128,93 +215,156 @@ impl From<MirScalarLayout> for MirDeviceViewElement {
     }
 }
 
+/// The physical facts of one tensor-shaped view: what an element is, the
+/// rank, and how the cells sit in storage. Built by the layout resolver for
+/// `tensor`, `sparsa` and `octeti<N>` types, and by consumers through the
+/// constructors below (device plans bind their own device-side views).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirDeviceViewLayout {
+    /// What one element of the view is.
     pub element: MirDeviceViewElement,
+    /// Number of axes.
     pub rank: u8,
+    /// The backing store the view reads.
     pub storage: MirTensorStorageLayout,
+    /// Which side of the host/device boundary the storage lives on.
     pub locus: MirTensorLocusLayout,
+    /// A whole materialized tensor or an axis-0 slice.
     pub view: MirTensorViewLayout,
+    /// Elements between the base of the backing store and the view's first
+    /// cell.
     pub offset_elements: u64,
+    /// Whether the cells sit densely; `false` only for a strided axis-0
+    /// slice.
     pub contiguous: bool,
+    /// Row-major (C) element order — the only order produced today.
     pub row_major: bool,
+    /// The stride fact; dense row-major rows need no per-axis stride.
     pub stride: MirTensorStrideLayout,
     /// Static element count when the view's extent is a compile-time bound.
     /// `None` for tensor views (runtime extent) — `octeti<N>` sets it to `N`.
     pub length: Option<u64>,
 }
 
+/// The backing store a view reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirTensorStorageLayout {
+    /// Storage owned by the host (a runner value staged around a device
+    /// launch).
     HostOwned,
+    /// A device-resident buffer, named by handle.
     DeviceHandle,
-    /// MLC-4: sparse backing store (`sparsa` values) — layout facts only;
-    /// every kernel admission surface rejects it by name, fail-closed.
+    /// Sparse backing store (`sparsa` values) — a layout fact only; every
+    /// kernel admission surface rejects it by name, fail-closed.
     Sparse,
 }
 
+/// Which side of the host/device boundary a view's storage lives on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirTensorLocusLayout {
+    /// Host memory.
     Host,
+    /// Device memory.
     Device,
 }
 
+/// Whether a view is a whole tensor or a slice of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirTensorViewLayout {
+    /// A whole, materialized tensor.
     Materialized,
+    /// A slice along axis 0 (rows of the base).
     Axis0View,
 }
 
+/// The stride fact a view carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirTensorStrideLayout {
+    /// Dense row-major storage; no explicit stride needed.
     RowMajor,
+    /// Slice rows `stride_elements` apart.
     Axis0 { stride_elements: u64 },
+    /// No stride fact; nothing constructs it today.
     Unknown,
 }
 
+/// A by-value register vector: `width` lanes of one scalar element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDeviceVectorLayout {
+    /// The lane type.
     pub element: MirScalarLayout,
+    /// Lane count.
     pub width: u8,
+    /// Register alignment in bytes: width 3 carries a 16-byte ABI alignment,
+    /// other widths the natural packed size (see `device_vector_align`).
     pub align: u8,
 }
 
+/// A by-value register matrix: `rows` × `columns` cells of one scalar
+/// element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirDeviceMatrixLayout {
+    /// The cell type.
     pub element: MirScalarLayout,
+    /// Row count.
     pub rows: u8,
+    /// Column count; WGSL spells the type `mat<columns>x<rows><element>`
+    /// (column-major).
     pub columns: u8,
+    /// Alignment in bytes: a row is a vector, so alignment follows the row
+    /// count the way a vector's alignment follows its width.
     pub align: u8,
 }
 
+/// An atomically accessed cell of one scalar element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirAtomicLayout {
+    /// The cell type; atomic accesses act on whole cells.
     pub element: MirScalarLayout,
 }
 
+/// The quantization format of packed sub-byte storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirPackedNumericFormat {
+    /// Unsigned 4-bit "toy" quantization with per-block scale and zero
+    /// point.
     ToyU4,
 }
 
+/// How sub-byte values sit inside one byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirPackedBitOrder {
+    /// The first value of a byte occupies its low bits.
     LowNibbleFirst,
 }
 
+/// Facts of one packed numeric storage: what is stored, how densely, and the
+/// block-level dequantization parameters. Packed storage is admitted for
+/// transport and refused for execution through
+/// [`Self::unsupported_execution_issue`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirPackedNumericLayout {
+    /// The quantization format.
     pub format: MirPackedNumericFormat,
+    /// Bits per stored value.
     pub packed_element_width_bits: u8,
+    /// Values sharing one byte.
     pub values_per_byte: u8,
+    /// Values per dequantization block (the scale/zero-point granularity).
     pub block_values: u16,
+    /// Order of values inside a byte.
     pub bit_order: MirPackedBitOrder,
+    /// The scalar layout a dequantized value widens to.
     pub widened_element: MirScalarLayout,
+    /// Whether each block carries a scale factor.
     pub has_scale: bool,
+    /// Whether each block carries a zero point.
     pub has_zero_point: bool,
 }
 
 impl MirPackedNumericLayout {
+    /// The toy U4 layout: 4-bit values, two per byte, eight per block,
+    /// dequantized to `f32` with a per-block scale and zero point.
     #[must_use]
     pub const fn toy_u4() -> Self {
         Self {
@@ -229,6 +379,9 @@ impl MirPackedNumericLayout {
         }
     }
 
+    /// The stable issue name every execution surface uses to refuse this
+    /// format: validation, the kernel ABI and the target emitters all decline
+    /// packed execution through this one string.
     #[must_use]
     pub const fn unsupported_execution_issue(self) -> &'static str {
         match self.format {
@@ -238,22 +391,32 @@ impl MirPackedNumericLayout {
 }
 
 impl MirDeviceVectorLayout {
+    /// The WGSL value type, `vec<width><element>` spelled like `vec4<f32>`.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`String`].
+    /// Names the element when WGSL has no lane type for it: narrow integers
+    /// share `i32`/`u32`, and f16, bf16, f64, i128, u64, `magnus` and `d64`
+    /// lanes are refused.
     pub fn wgsl_ty(self) -> Result<String, String> {
         let elem = wgsl_element_ty(self.element)?;
         Ok(format!("vec{}<{elem}>", self.width))
     }
 
+    /// The MSL value type `<element><width>` (`float4`).
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`String`].
+    /// Names the element when MSL has no lane type for it (f16, bf16, f64,
+    /// i128, u64, `magnus`, `d64`).
     pub fn metal_ty(self) -> Result<String, String> {
-        let elem = metal_element_ty(self.element)?;
+        let elem = metal_vector_element_ty(self.element)?;
         Ok(format!("{elem}{}", self.width))
     }
 
+    /// The LLVM IR vector type `<width x element>`.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`String`].
+    /// Names the element when LLVM has no scalar type string for it (f16,
+    /// bf16, i128, `magnus`, `d64`).
     pub fn llvm_ty(self) -> Result<String, String> {
         let elem = llvm_element_ty(self.element)?;
         Ok(format!("<{} x {elem}>", self.width))
@@ -262,14 +425,18 @@ impl MirDeviceVectorLayout {
 
 impl MirDeviceMatrixLayout {
     /// WGSL matrix types are `mat<columns>x<rows><element>` (column-major).
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`String`].
+    /// Names the element when WGSL admits no matrix of it: only `f32` cells
+    /// form a WGSL matrix today.
     pub fn wgsl_ty(self) -> Result<String, String> {
         let elem = wgsl_matrix_element_ty(self.element)?;
         Ok(format!("mat{}x{}<{elem}>", self.columns, self.rows))
     }
 }
 
+// WGSL has no 8/16-bit scalar lane types: narrow integers share i32/u32 and
+// only f32 (and bool) form value vectors.
 fn wgsl_element_ty(element: MirScalarLayout) -> Result<&'static str, String> {
     match element {
         MirScalarLayout::Bool => Ok("bool"),
@@ -287,16 +454,25 @@ fn wgsl_matrix_element_ty(element: MirScalarLayout) -> Result<&'static str, Stri
     }
 }
 
-fn metal_element_ty(element: MirScalarLayout) -> Result<&'static str, String> {
+fn metal_vector_element_ty(element: MirScalarLayout) -> Result<&'static str, String> {
+    // MSL vector values use their actual lane storage width. `metal_element_ty`
+    // intentionally widens narrow scalar buffer elements to int/uint, which
+    // is not valid for a packed by-value vector ABI.
     match element {
         MirScalarLayout::Bool => Ok("bool"),
-        MirScalarLayout::I8 | MirScalarLayout::I16 | MirScalarLayout::I32 => Ok("int"),
-        MirScalarLayout::U8 | MirScalarLayout::U16 | MirScalarLayout::U32 => Ok("uint"),
+        MirScalarLayout::I8 => Ok("char"),
+        MirScalarLayout::U8 => Ok("uchar"),
+        MirScalarLayout::I16 => Ok("short"),
+        MirScalarLayout::U16 => Ok("ushort"),
+        MirScalarLayout::I32 => Ok("int"),
+        MirScalarLayout::U32 => Ok("uint"),
         MirScalarLayout::F32 => Ok("float"),
         other => Err(format!("kernel vector element {}", other.spelling())),
     }
 }
 
+// LLVM scalar type strings for vector lanes; i128 and the sub-32-bit floats
+// have no lane spelling here.
 fn llvm_element_ty(element: MirScalarLayout) -> Result<&'static str, String> {
     match element {
         MirScalarLayout::Bool => Ok("i1"),
@@ -310,19 +486,35 @@ fn llvm_element_ty(element: MirScalarLayout) -> Result<&'static str, String> {
     }
 }
 
+/// One row of the layout table: a kind plus its size and alignment in bits,
+/// when the kind has a fixed size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirLayout {
+    /// Table-local row id; dense by construction (see
+    /// [`MirLayoutTable::layout`]).
     pub id: MirLayoutId,
+    /// The representation fact this row records.
     pub kind: MirLayoutKind,
+    /// Storage size in bits; `None` for kinds without a fixed size (heap
+    /// bignums, aggregates, views, handles, packed storage).
     pub size_bits: Option<u16>,
+    /// Alignment in bits; `None` exactly when `size_bits` is, and equal to
+    /// the size for every scalar today.
     pub align_bits: Option<u16>,
 }
 
+/// A layout refusal. Consumers identify the failure by `issue` plus the
+/// named `args`, never by the prose `message`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirLayoutError {
+    /// Human-readable text; for display only, never matched.
     pub message: String,
+    /// Stable issue code: `mir_layout_missing_type_fact` or
+    /// `mir_layout_missing_row`.
     pub issue: &'static str,
+    /// The layout row that is missing, when the refusal is about a row.
     pub id: Option<MirLayoutId>,
+    /// The semantic type that has no layout, when known.
     pub ty: Option<TypeId>,
     /// Named facts behind the message (`reason`, `width`, ...); consumers
     /// identify the failure by `issue` and these, never by the prose.
@@ -357,9 +549,17 @@ impl LayoutResolution {
     }
 }
 
+/// The per-program table of layout rows, keyed by semantic type.
+///
+/// Lowering builds one table per unit from the analyzed type arena
+/// ([`Self::from_types`]); consumers read it and never rebuild it. Rows are
+/// append-only: ids are positions in the row vector, so a row id from another
+/// table must not be looked up here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MirLayoutTable {
+    /// Layout rows in id order; a row id is its index here.
     layouts: Vec<MirLayout>,
+    /// Semantic type to row; the last bind wins when a type is bound twice.
     by_type: FxHashMap<TypeId, MirLayoutId>,
     /// Named missing-fact rows (fallthrough law): an unmapped sized numeric
     /// records its width-named message here instead of a silent no-row, so
@@ -368,6 +568,13 @@ pub struct MirLayoutTable {
 }
 
 impl MirLayoutTable {
+    /// Resolve a layout row for every type in the arena.
+    ///
+    /// Types that legitimately have no layout (compiler-internal types such
+    /// as params, inference holes and errors) get no row; alias cycles
+    /// resolve to no row as well. A sized numeric with no named arm records a
+    /// loud missing fact instead, so a later query fails with the family and
+    /// width named rather than a bare "no row".
     #[must_use]
     pub fn from_types(types: &TypeTable) -> Self {
         let mut table = Self::default();
@@ -393,8 +600,14 @@ impl MirLayoutTable {
         table
     }
 
+    /// The layout row for `ty`. A `MirType` carrying its own layout id uses
+    /// that id first; otherwise the semantic id is looked up in the table.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirLayoutError`].
+    /// `mir_layout_missing_type_fact` when the semantic type has no row — a
+    /// recorded missing fact names the offending family and width, anything
+    /// else reports `no_layout_fact` — or `mir_layout_missing_row` when the
+    /// mapped row id is not a row of this table.
     pub fn layout_for_type(&self, ty: MirType) -> Result<&MirLayout, MirLayoutError> {
         let semantic = ty.semantic_id();
         let id = ty
@@ -427,26 +640,34 @@ impl MirLayoutTable {
         })
     }
 
+    /// The row a semantic type maps to, ignoring any layout id carried on a
+    /// [`MirType`]. `None` when the type has no row in this table.
     #[must_use]
     pub fn layout_id_for_semantic_type(&self, ty: TypeId) -> Option<MirLayoutId> {
         self.by_type.get(&ty).copied()
     }
 
+    /// The row with this id. Ids are dense positions, so `None` means the id
+    /// was minted by another table or never minted at all.
     #[must_use]
     pub fn layout(&self, id: MirLayoutId) -> Option<&MirLayout> {
         self.layouts.get(id.0 as usize)
     }
 
+    /// Append a row for `kind` without binding any type to it.
     pub fn insert_layout(&mut self, kind: MirLayoutKind) -> MirLayoutId {
         self.insert_layout_row(kind)
     }
 
+    /// Append a row for `kind` and bind `ty` to it. Binding a type again
+    /// replaces its mapping; the old row stays in the table.
     pub fn set_type_layout(&mut self, ty: TypeId, kind: MirLayoutKind) -> MirLayoutId {
         let id = self.insert_layout_row(kind);
         self.by_type.insert(ty, id);
         id
     }
 
+    /// Append one row with size and alignment derived from the kind.
     fn insert_layout_row(&mut self, kind: MirLayoutKind) -> MirLayoutId {
         // MirLayoutId is a u32 backend handle by design; rows derive from the u32-bounded type arena.
         #[expect(
@@ -485,16 +706,21 @@ impl MirLayoutKind {
         }
     }
 
+    /// Storage size in bits for fixed scalar kinds; `None` for every other
+    /// kind (see [`Self::fixed_scalar`]).
     fn size_bits(self) -> Option<u16> {
         self.fixed_scalar().map(MirScalarLayout::size_bits)
     }
 
+    /// Alignment in bits; equal to the size for every scalar kind.
     fn align_bits(self) -> Option<u16> {
         self.fixed_scalar().map(MirScalarLayout::align_bits)
     }
 }
 
 impl MirScalarLayout {
+    /// The target-neutral spelling used in diagnostics and type text
+    /// (`i32`, `f32`, `magnus`, ...).
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -517,6 +743,10 @@ impl MirScalarLayout {
         }
     }
 
+    /// Storage size in bits. `Magnus` reports 0, not its (nonexistent) size,
+    /// so a device consumer can never mistake it for a sized element: every
+    /// device and native gate rejects `Magnus` before reading this, and
+    /// `MirLayoutKind::size_bits` is `None` for it.
     #[must_use]
     pub fn size_bits(self) -> u16 {
         match self {
@@ -528,22 +758,27 @@ impl MirScalarLayout {
             Self::I128 => 128,
             // Unsized heap carrier: no fixed width. Reported as 0 so a device
             // consumer can never mistake it for a sized element; every
-            // device and native gate rejects `Magnus` before reading this
-            // (ruling 39), and `MirLayoutKind::size_bits` is `None`.
+            // device and native gate rejects `Magnus` before reading this,
+            // and `MirLayoutKind::size_bits` is `None`.
             Self::Magnus => 0,
         }
     }
 
+    /// Alignment in bits; equal to the size — no scalar kind needs padding
+    /// inside itself.
     #[must_use]
     pub fn align_bits(self) -> u16 {
         self.size_bits()
     }
 
+    /// A fixed-width integer carrier. `Bool`, the floats, the `Magnus`
+    /// bignum and the `D64` decimal cell are not sized integers.
     #[must_use]
     pub fn is_integer(self) -> bool {
         self.integer_bits().is_some()
     }
 
+    /// A signed fixed-width integer (no unsigned 128-bit carrier exists).
     #[must_use]
     pub fn is_signed_integer(self) -> bool {
         matches!(
@@ -552,16 +787,21 @@ impl MirScalarLayout {
         )
     }
 
+    /// An unsigned fixed-width integer.
     #[must_use]
     pub fn is_unsigned_integer(self) -> bool {
         matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
     }
 
+    /// An IEEE float layout (bf16 included); `d64` is a decimal layout, not
+    /// a float one.
     #[must_use]
     pub fn is_float(self) -> bool {
         matches!(self, Self::F16 | Self::Bf16 | Self::F32 | Self::F64)
     }
 
+    /// Bit width when a fixed-width integer; `None` for bool, the floats,
+    /// `Magnus` and `D64`.
     #[must_use]
     pub fn integer_bits(self) -> Option<u16> {
         match self {
@@ -581,6 +821,10 @@ impl MirScalarLayout {
         }
     }
 
+    /// Whether a value of layout `source` can be re-stored as `self` without
+    /// loss: `self` has at least as many bits, and either the same signedness
+    /// or a strictly wider signed target for an unsigned source (u8 → i16 is
+    /// lossless, u8 → i8 is not).
     #[must_use]
     pub fn represents_integer(self, source: Self) -> bool {
         let Some(target_bits) = self.integer_bits() else {
@@ -595,6 +839,12 @@ impl MirScalarLayout {
     }
 }
 
+/// Resolve one arena type to a layout resolution, memoized across the walk.
+///
+/// `visiting` is path-local alias-cycle protection: a type met twice on one
+/// path resolves to `NoLayout` for the cycle's members, and the entry is
+/// removed after the recursive walk so a diamond (two paths reaching the
+/// same type) still memoizes the real answer.
 fn layout_kind_for_type(
     types: &TypeTable,
     ty: TypeId,
@@ -627,8 +877,8 @@ fn layout_kind_for_type(
         Type::RangedInt { width, .. } => int_layout(*width),
         // A bN is an unsigned N-bit scalar with the size and alignment of uN.
         Type::Bits(width) => bits_layout(*width),
-        // N7E-3 (D2): a policy-float cell has the layout of the bare float of
-        // its width; the policy only matters where a value is stored.
+        // A policy-float cell has the layout of the bare float of its width;
+        // the policy only matters where a value is stored.
         Type::PolicyFloat(_, width) => sized_numeric_layout(Primitive::Fractus, *width),
         Type::TensorEdgePolicy(_) => LayoutResolution::MissingFact(
             "tensor edge-policy marker has no runtime layout".to_owned(),
@@ -649,8 +899,8 @@ fn layout_kind_for_type(
         Type::RangedArray { .. } => {
             LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::Array))
         }
-        // A ledger is a map underneath; its own carrier lands with the ledger
-        // operations (need, L2+).
+        // A ledger is a map underneath; any ledger-specific carrier lands
+        // with the ledger operations, not the layout table.
         Type::Map(_, _) | Type::Ledger(_, _) => {
             LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::Map))
         }
@@ -720,6 +970,9 @@ fn layout_kind_for_type(
     kind
 }
 
+/// An `atomic<T>` whose element is an admissible atomic cell resolves to an
+/// atomic layout of that element; every other element leaves the value an
+/// opaque handle rather than guessing a cell the runtime could not honor.
 fn atomic_layout_kind(
     types: &TypeTable,
     element_ty: TypeId,
@@ -739,6 +992,7 @@ fn atomic_layout_kind(
     })
 }
 
+/// An aggregate carried by a runtime handle: no element or capacity fact.
 fn opaque_aggregate(family: MirAggregateFamily) -> MirLayoutKind {
     MirLayoutKind::Aggregate(MirAggregateLayout {
         family,
@@ -748,6 +1002,8 @@ fn opaque_aggregate(family: MirAggregateFamily) -> MirLayoutKind {
     })
 }
 
+/// An aggregate laid out as a physical value: no element or capacity fact
+/// (the bounded families add those in their own arms).
 fn physical_aggregate(family: MirAggregateFamily) -> MirLayoutKind {
     MirLayoutKind::Aggregate(MirAggregateLayout {
         family,
@@ -757,7 +1013,7 @@ fn physical_aggregate(family: MirAggregateFamily) -> MirLayoutKind {
     })
 }
 
-/// MLC-3: `BoundedArray<T, N>` — a fixed-capacity row of `T` is a physical
+/// `BoundedArray<T, N>` — a fixed-capacity row of `T` is a physical
 /// aggregate. The element fact records `T` when it is itself scalar
 /// (`Some(s)`); a non-scalar member keeps the physical row with no scalar
 /// element fact. A capacity that is not a compile-time literal has no
@@ -786,8 +1042,8 @@ fn bounded_array_layout_kind(
     })
 }
 
-/// MLC-3: `ascii<N>` / `textus<N>` — a physical byte aggregate: `u8 × N`
-/// storage plus a runtime length member. Non-literal capacities stay opaque.
+/// `ascii<N>` / `textus<N>` — a physical byte aggregate: `u8 × N` storage
+/// plus a runtime length member. Non-literal capacities stay opaque.
 fn bounded_text_layout_kind(
     family: MirAggregateFamily,
     types: &TypeTable,
@@ -804,6 +1060,8 @@ fn bounded_text_layout_kind(
     }))
 }
 
+/// The compile-time literal of a capacity index; a parametric or runtime
+/// capacity yields `None` and its caller stays opaque.
 fn literal_capacity(types: &TypeTable, capacity: radix_types::IndexId) -> Option<u64> {
     match types.get_index(capacity) {
         IndexExpr::Literal(length) => Some(*length),
@@ -811,6 +1069,9 @@ fn literal_capacity(types: &TypeTable, capacity: radix_types::IndexId) -> Option
     }
 }
 
+/// A vector of a scalar element with a literal width is a by-value register
+/// vector; a non-scalar element or a non-literal width has no register ABI to
+/// describe and stays opaque.
 fn vector_layout_kind(
     types: &TypeTable,
     element_ty: TypeId,
@@ -833,6 +1094,8 @@ fn vector_layout_kind(
     })
 }
 
+/// A matrix of a scalar element with a literal `[rows, columns]` shape is a
+/// by-value register matrix; anything less provable stays opaque.
 fn matrix_layout_kind(
     types: &TypeTable,
     element_ty: TypeId,
@@ -856,8 +1119,10 @@ fn matrix_layout_kind(
     })
 }
 
+/// Register alignment in bytes for `width` lanes: width 3 uses a 16-byte ABI
+/// alignment even though only 12 bytes are occupied; every other width uses
+/// the natural packed size (a bool lane occupies one byte).
 fn device_vector_align(element: MirScalarLayout, width: u8) -> u8 {
-    // WHY: vec3 uses 16-byte register alignment on GPU targets even though only 12 bytes are occupied.
     if width == 3 {
         16
     } else {
@@ -875,14 +1140,16 @@ fn device_vector_align(element: MirScalarLayout, width: u8) -> u8 {
     }
 }
 
+/// A matrix row is a vector: a matrix's alignment is the row-vector
+/// alignment of its row count.
 fn device_matrix_align(element: MirScalarLayout, rows: u8) -> u8 {
     device_vector_align(element, rows)
 }
 
-/// MLC-4: `Sparsa<T, Figura>` — a scalar `T` with a resolvable figura rank
-/// resolves to a host-locus `DeviceView` row carrying the sparse storage
-/// marker. A non-scalar element or an unresolvable figura has no provable
-/// physical facts and stays opaque (same law as `Tensor`).
+/// `Sparsa<T, Figura>` — a scalar `T` with a resolvable figura rank resolves
+/// to a host-locus `DeviceView` row carrying the sparse storage marker. A
+/// non-scalar element or an unresolvable figura has no provable physical
+/// facts and stays opaque (same law as `Tensor`).
 fn sparsa_layout_kind(
     types: &TypeTable,
     element: TypeId,
@@ -903,6 +1170,10 @@ fn sparsa_layout_kind(
     })
 }
 
+/// A tensor whose element is admissible for a device view — a scalar, a
+/// width-2/4 register vector, or a physically laid-out genus struct — and
+/// whose shape resolves to a rank becomes a device view row; every other
+/// tensor is a runtime-carried aggregate with no physical fact.
 fn tensor_layout_kind(
     types: &TypeTable,
     element: TypeId,
@@ -973,6 +1244,8 @@ fn bounded_octeti_layout_kind(
 }
 
 impl MirDeviceViewLayout {
+    /// A whole, dense, host-owned row-major view of `element` with `rank`
+    /// axes and a runtime extent (`length` unset).
     #[must_use]
     pub fn materialized_row_major(element: MirScalarLayout, rank: u8) -> Self {
         Self {
@@ -989,8 +1262,8 @@ impl MirDeviceViewLayout {
         }
     }
 
-    /// `octeti<N>` byte view: host-staged per the existing tensor facts,
-    /// with the static capacity carried as the view length.
+    /// `octeti<N>` byte view: a rank-1 `u8` host view whose static capacity
+    /// is carried as the view length.
     #[must_use]
     pub fn static_byte_buffer(length: u64) -> Self {
         Self {
@@ -999,8 +1272,8 @@ impl MirDeviceViewLayout {
         }
     }
 
-    /// MLC-4: `sparsa` row — host-locus materialized view with the sparse
-    /// storage marker. Layout fact only; kernel admission rejects it by name.
+    /// `sparsa` row — a host-locus materialized view with the sparse storage
+    /// marker. A layout fact only; kernel admission rejects it by name.
     #[must_use]
     pub fn sparse_row_major(element: MirScalarLayout, rank: u8) -> Self {
         Self {
@@ -1009,6 +1282,9 @@ impl MirDeviceViewLayout {
         }
     }
 
+    /// A whole, dense view over device storage (a device-resident buffer
+    /// handle), used when a device plan binds a view the resolver only knows
+    /// from the runtime side.
     #[must_use]
     pub fn device_handle_row_major(element: MirScalarLayout, rank: u8) -> Self {
         Self {
@@ -1025,6 +1301,8 @@ impl MirDeviceViewLayout {
         }
     }
 
+    /// A host-owned slice of rows starting `offset_elements` into the base,
+    /// successive rows `stride_elements` apart; never contiguous.
     #[must_use]
     pub fn axis0_view(
         element: MirScalarLayout,
@@ -1047,6 +1325,9 @@ impl MirDeviceViewLayout {
     }
 }
 
+/// The rank of a shape index: 1 for any single extent (literal, parametric,
+/// runtime or affine), the tuple length for a tuple shape; `None` for an
+/// inferred or unspecified shape, or a rank that does not fit a `u8`.
 fn tensor_rank(types: &TypeTable, shape: radix_types::IndexId) -> Option<u8> {
     let rank = match types.get_index(shape) {
         IndexExpr::Literal(_)
@@ -1064,9 +1345,8 @@ fn tensor_rank(types: &TypeTable, shape: radix_types::IndexId) -> Option<u8> {
 ///
 /// Every `(family, width)` combination resolves through a named arm or fails
 /// loudly with the width named; nothing reaches `OpaqueHandle` by fallthrough.
-/// `fractus<bf16>` is the loud pending-error row until bf16 owns
-/// `MirScalarLayout::BF16` (bf16-width-admission U2); a new width lands a row
-/// here or the pin-table test fails first.
+/// A new width must land a row here (or in `int_layout` for the word
+/// families); the pin-table test fails first when one is missing.
 fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolution {
     let scalar = match (prim, width) {
         (Primitive::Numerus, NumericWidth::I8) => MirScalarLayout::I8,
@@ -1081,11 +1361,10 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
         (Primitive::Fractus, NumericWidth::BF16) => MirScalarLayout::Bf16,
         (Primitive::Fractus, NumericWidth::F32) => MirScalarLayout::F32,
         (Primitive::Fractus, NumericWidth::F64) => MirScalarLayout::F64,
-        // Ruling 46: `inf` is a heap-resident bignum (`Magnus`), an opaque
-        // scalar layout no native or device emitter may read as an integer.
+        // `inf` is a heap-resident bignum (`Magnus`): an opaque scalar layout
+        // no native or device emitter may read as an integer.
         (Primitive::Numerus, NumericWidth::Inf) => MirScalarLayout::Magnus,
-        // Kernel-wide types ruling 2026-10-28: a `d64` cell is an `i64`
-        // mantissa at scale 10^-8.
+        // A `d64` cell is an `i64` mantissa at scale 10^-8.
         (Primitive::Numerus, NumericWidth::D64) => MirScalarLayout::D64,
         (prim, width) => {
             let family = match prim {
@@ -1106,6 +1385,7 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
     LayoutResolution::Resolved(MirLayoutKind::Scalar(scalar))
 }
 
+/// A `bN` bit word is an unsigned N-bit scalar.
 fn bits_layout(width: BitsWidth) -> LayoutResolution {
     LayoutResolution::Resolved(MirLayoutKind::Scalar(match width {
         BitsWidth::B8 => MirScalarLayout::U8,
@@ -1115,6 +1395,9 @@ fn bits_layout(width: BitsWidth) -> LayoutResolution {
     }))
 }
 
+/// The layout of a `modulus`/`saturating`/ranged word: the scalar of its
+/// width. A float width has no named word arm and fails loudly (the
+/// fallthrough law).
 fn int_layout(width: NumericWidth) -> LayoutResolution {
     let scalar = match width {
         NumericWidth::I8 => MirScalarLayout::I8,
@@ -1139,8 +1422,8 @@ fn int_layout(width: NumericWidth) -> LayoutResolution {
                 ],
             );
         }
-        // A word over `inf` is the bare `inf` type (ruling 32): the same
-        // `Magnus` layout, never a fixed-width word.
+        // A word over `inf` is the bare `inf` type: the same `Magnus` layout,
+        // never a fixed-width word.
         NumericWidth::Inf => MirScalarLayout::Magnus,
     };
     LayoutResolution::Resolved(MirLayoutKind::Scalar(scalar))

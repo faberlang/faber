@@ -1,12 +1,23 @@
-//! Implicit stores (d11-6 rulings 2, 3, 5, 17b, 19i).
+//! Destination-policy enforcement for implicit typed stores in the interpreter.
 //!
-//! A value that lands in a typed integer slot applies the slot's policy:
-//! a trapping slot traps when the exact value does not fit, a `wrapping<W>`
-//! slot reduces the value modulo 2^W, and a `saturating<W>` slot clamps it.
-//! The trap is a runner-internal failure, never a conversion failure, so it is
-//! not recoverable by `cape` or `⇥` (ruling 5); its message names the value,
-//! the destination type and the slot, and for an inferred slot the expression
-//! the type was inferred from.
+//! `runtime.rs` calls `eval_implicit_store` before ordinary conversion when MIR carries a HIR store
+//! site. Tensor-producing operations also call `store_tensor_element` for newly computed elements.
+//! These paths need the destination's semantic type and the matching type table/interner; the store
+//! site supplies optional authored slot and inference-origin information for diagnostics.
+//! Arithmetic and explicit conversion mechanics live in `exact_int`, `decimal`, `value` and
+//! `conversio`.
+//!
+//! Bounded integer destinations trap, wrap or saturate at their width or inclusive declared range.
+//! Decimal stores round half-even to scale eight; trapping float cells reject nonfinite values or
+//! supported narrow-format overflow. `None` from policy evaluation means this path did not produce
+//! a stored value, so the conversion caller must continue rather than treating it as failure.
+//! Containers apply element policies recursively: tensors/vectors allocate mapped values, whereas
+//! matrices update shared storage in place and can retain earlier changes if a later element fails.
+//!
+//! A store trap uses `RUNNER_CODE_INTERNAL` with the distinct `implicit_store_out_of_range` issue,
+//! not the recoverable conversion-error channel. Errors carry value, type and store facts plus any
+//! available slot/inference facts. This module constructs errors and values but does not render
+//! diagnostics or perform direct host I/O; tensor reads can trigger the runtime's residency path.
 
 use super::{Runner, RunnerError};
 use crate::exact_int::{exact_carrier, int_value};
@@ -20,19 +31,22 @@ use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeId};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// An integer slot's policy, width and, for a ranged cell, its inclusive range
-/// (`None`: the whole width).
+/// An integer slot's policy, width and, for a ranged cell, its inclusive range (`None`: the whole
+/// width).
 type IntegerSlot = (SlotPolicy, NumericWidth, Option<(i128, i128)>);
 
-/// Stable identity of a failed implicit store: distinct from arithmetic
-/// overflow (ruling 5).
+/// Stable issue identity for an out-of-range implicit store, distinct from arithmetic overflow.
+/// Errors bearing it use the internal runner code rather than the conversion-recovery code.
 pub const RUNNER_ISSUE_IMPLICIT_STORE_TRAP: &str = "implicit_store_out_of_range";
 
 /// The policy family of an integer slot.
 #[derive(Clone, Copy)]
 enum SlotPolicy {
+    /// Refuse values outside the width or declared inclusive range.
     Trapping,
+    /// Reduce into the destination width or the ring spanned by its declared range.
     Wrapping,
+    /// Clamp to the destination width or declared range endpoints.
     Saturating,
 }
 
@@ -48,10 +62,19 @@ enum ContainerCarrier {
 }
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
-    /// Apply the slot policy of `target` to an integer `value`.
+    /// Attempt destination-policy handling before an ordinary authored conversion.
     ///
-    /// `None` when `target` is not an integer slot or `value` is not an
-    /// integer, so the caller falls through to the ordinary conversion.
+    /// Handles decimal and policy-float cells, direct tensor/vector/matrix types, then bounded
+    /// integer cells (following aliases for scalar integer/decimal lookup). `target` and all site
+    /// symbols must belong to this runner's arenas. `Some(Ok(value))` is the handled result;
+    /// `Some(Err(error))` stops the store. `None` delegates to ordinary conversion, including
+    /// nonmatching carriers and float stores needing no trap; it does not certify a valid value.
+    ///
+    /// # Errors
+    ///
+    /// Traps use the implicit-store issue and are not conversion recovery. Tensor reads/result
+    /// construction can also fail. Matrix elements mutate in place as they pass, without rollback;
+    /// mapped tensors and vectors are returned in new containers.
     pub(crate) fn eval_implicit_store(
         &mut self,
         site: &HirStoreSite,
@@ -65,10 +88,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         if let Some((policy, width)) = policy_float_cell(self.types, target) {
             return self.eval_policy_float_store(site, policy, width, value, span);
         }
-        // Ruling 19: an implicit store into an indexed container applies the
-        // element type's policy to every live element, so an out-of-range
-        // element traps here instead of surviving the authored conversion
-        // (which passes a `Value::Tensor` through unchanged).
+        // An implicit store into an indexed container applies the element type's policy to every
+        // live element, so an out-of-range element traps here instead of surviving the authored
+        // conversion (which passes a `Value::Tensor` through unchanged).
         let container = match self.types.get(target) {
             Type::Tensor(element, _) | Type::Sparsa(element, _) => {
                 Some((ContainerCarrier::Sequence, *element))
@@ -78,8 +100,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             _ => None,
         };
         if let Some((carrier, element)) = container {
-            // The recursion passes the real site, so a trapped element names
-            // the declaration, assignment or argument that stored it.
+            // The recursion passes the real site, so a trapped element names the declaration,
+            // assignment or argument that stored it.
             return match (carrier, value) {
                 (ContainerCarrier::Sequence, Value::Tensor(cell)) => {
                     let values = match self.tensor_logical_values(cell, span) {
@@ -110,6 +132,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     Some(mapped.map(|mapped| Value::Vector(Rc::new(RefCell::new(mapped)))))
                 }
                 (ContainerCarrier::Matrix, Value::Matrix(cell)) => {
+                    // Unlike tensor/vector mapping, this preserves the shared matrix handle. There
+                    // is no staging buffer: a later trap does not undo preceding stores.
                     let mut matrix = cell.borrow_mut();
                     for value in &mut matrix.data {
                         match self.store_element(site, element, value.clone(), span) {
@@ -123,9 +147,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             };
         }
         let (policy, width, ranged) = self.integer_slot(target)?;
-        // Ruling 38: an `inf` beyond the 64-bit carriers fits no bounded
-        // slot. A trapping slot traps with the store identity (value, type,
-        // position); the policy words reduce/clamp the exact value.
+        // A canonical `inf` beyond the 64-bit carriers fits no bounded slot. A trapping slot traps
+        // with the store identity (value, type, position); the policy words reduce/clamp the exact
+        // value.
         if let Value::Magnus(big) = value {
             if let Some((lo, hi)) = ranged {
                 return Some(match policy {
@@ -150,9 +174,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             });
         }
         let exact = int_value(value)?;
-        // A ranged cell applies its policy to its own range; a plain cell to
-        // its width. `integer_slot` never yields `inf` (no range), so the
-        // width range is always `Some`.
+        // A ranged cell applies its policy to its own range; a plain cell to its width.
+        // `integer_slot` never yields `inf` (no range), so the width range is always `Some`.
         let (lo, hi) = match ranged {
             Some(range) => range,
             None => width.integer_range()?,
@@ -187,13 +210,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// A float value lands in a `trapping<W>` or `saturating<W>` cell (D1, D2).
+    /// Check a float landing in a `trapping<W>` or `saturating<W>` cell.
     ///
-    /// Only a `trapping` cell checks, and only here: a NaN or infinite value
-    /// (for `f16` and `bf16`, one that rounds to infinity in the format) traps
-    /// with the store identity. Everything else, and every `saturating` store,
-    /// returns `None` so the ordinary conversion keeps the bare float of the
-    /// cell's width. Nothing clamps.
+    /// Only a `trapping` cell checks, and only here: a NaN or infinite value (for `f16` and `bf16`,
+    /// one that rounds to infinity in the format) traps with the store identity. Everything else,
+    /// and every `saturating` store, returns `None` so the ordinary conversion keeps the bare float
+    /// of the cell's width. Nothing clamps.
     fn eval_policy_float_store(
         &self,
         site: &HirStoreSite,
@@ -218,8 +240,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )))
     }
 
-    /// Store one exactly computed tensor element under its element type's
-    /// slot policy (ruling 19). Non-integer elements pass through.
+    /// Apply an element type's implicit-store policy using an unnamed collection-element site.
+    /// Decimal and trapping-float checks apply as well as integer policies. Values not handled by
+    /// a policy pass through. The caller remains responsible for ordinary conversion and declared
+    /// float-width rounding.
+    ///
+    /// # Errors
+    ///
+    /// Returns a refused-store trap or propagates nested tensor read/construction errors.
     pub(crate) fn store_tensor_element(
         &mut self,
         element: TypeId,
@@ -235,8 +263,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.store_element(&site, element, value, span)
     }
 
-    /// One element of a container store: apply the element slot policy at the
-    /// given site, or keep the element when its type is not an integer slot.
+    /// One element of a container store: apply the element slot policy at the given site, or keep
+    /// the original value whenever no policy-specific result is produced. This is deliberately not
+    /// a general conversion or shape check.
     fn store_element(
         &mut self,
         site: &HirStoreSite,
@@ -248,7 +277,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .unwrap_or(Ok(value))
     }
 
-    /// The decimal width of a `d64` slot.
+    /// Find a sized decimal destination after following aliases; `None` means no decimal policy.
     fn decimal_slot(&self, target: TypeId) -> Option<NumericWidth> {
         let mut target = target;
         while let Type::Alias(_, inner) = self.types.get(target) {
@@ -260,10 +289,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// A decimal value lands in a `d64` slot (D11.7): the exact value is
-    /// rounded half-even to scale 8, and a value outside the carrier range
-    /// traps with the store identity. `None` for a non-decimal value, so the
-    /// caller falls through to the ordinary conversion.
+    /// A decimal value lands in a `d64` slot: the exact value is rounded half-even to scale 8, and
+    /// a value outside the carrier range traps with the store identity. `None` for a non-decimal
+    /// value, so the caller falls through to the ordinary conversion.
     fn eval_decimal_store(
         &self,
         site: &HirStoreSite,
@@ -284,8 +312,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Policy, width and, for a ranged cell, the inclusive range of an integer
-    /// slot (`None` range: the whole width).
+    /// Policy, width and, for a ranged cell, the inclusive range of an integer slot (`None` range:
+    /// the whole width). Follows aliases; returns `None` for unbounded `inf` or noninteger types.
+    /// The semantic type table must supply valid, nonempty ranged bounds.
     fn integer_slot(&self, target: TypeId) -> Option<IntegerSlot> {
         let mut target = target;
         while let Type::Alias(_, inner) = self.types.get(target) {
@@ -295,8 +324,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Type::Primitive(Primitive::Numerus) => {
                 Some((SlotPolicy::Trapping, NumericWidth::I64, None))
             }
-            // Deliberate: no store slot for `inf` (ruling 38: a store into an
-            // `inf` slot is total, nothing to check).
+            // Unbounded `inf` has no width boundary to check at an implicit store.
             Type::SizedNumeric(Primitive::Numerus, width) if width.integer_range().is_some() => {
                 Some((SlotPolicy::Trapping, *width, None))
             }
@@ -320,8 +348,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// A value outside a trapping ranged cell: the store identity names the
-    /// range, `trapping<i32, -2‥3>`, instead of the bare width.
+    /// A value outside a trapping ranged cell: the store identity names the range, `trapping<i32,
+    /// -2‥3>`, instead of the bare width.
     fn ranged_store_trap(
         &self,
         site: &HirStoreSite,
@@ -335,6 +363,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.store_trap_in(site, value, negative, &ty, width.is_unsigned_int(), span)
     }
 
+    /// Build the width-only diagnostic identity; ranged destinations supply their own type text.
     fn store_trap(
         &self,
         site: &HirStoreSite,
@@ -353,6 +382,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
+    /// Construct the internal-code store error with stable structured facts and explanatory prose.
+    /// Missing slot names fall back to a store-kind phrase; missing inference text uses byte
+    /// offsets. No diagnostic is emitted here, and unsigned-negative detail changes only the
+    /// message.
     fn store_trap_in(
         &self,
         site: &HirStoreSite,
@@ -407,6 +440,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
+/// Nonlocalized store-position description shared by message text and the structured `store` fact.
 fn store_kind_phrase(kind: HirStoreKind) -> &'static str {
     match kind {
         HirStoreKind::Declaration => "declaration",
@@ -425,13 +459,15 @@ fn store_kind_phrase(kind: HirStoreKind) -> &'static str {
 }
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
-    /// Static semantic type of an operand with a typed slot (temp, plain
-    /// place, value id), alias-peeled; `None` for constants and projections.
-    /// Only called on the rare mixed-carrier comparison paths.
+    /// Static semantic type of an operand with a typed slot (temp, plain place, value ID), with
+    /// aliases/access markers peeled. Uses the current frame's prepared slot/value-type tables, not
+    /// runtime carrier guessing. `None` covers constants, projected places, an absent frame or
+    /// missing prepared metadata. Used for mixed-carrier arithmetic and comparison decisions where
+    /// the runtime value alone cannot retain the semantic type.
     pub(crate) fn operand_plain_type(&self, operand: &radix_mir::MirOperand) -> Option<TypeId> {
         use radix_mir::{MirOperand, MirPlaceBase};
-        let function_id = self.frames.last()?.function;
-        let slots = self.prepared.slot_types.get(&function_id)?;
+        let frame = self.frames.last()?;
+        let slots = &frame.slots;
         let ty = match operand {
             MirOperand::Temp(id) => slots.temp_ty(*id),
             MirOperand::Place(place) if place.projections.is_empty() => match place.base {
@@ -441,16 +477,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirOperand::Value(id) => self
                 .prepared
                 .value_types
-                .get(&(function_id, *id))
+                .get(&(frame.function, *id))
                 .map(|ty| ty.semantic_id()),
             _ => None,
         }?;
-        // `peel_access_marker` already returns an alias-free id; re-peeling
-        // here was dead.
+        // Access markers are not numeric identity, and this helper also removes type aliases.
         Some(self.types.peel_access_marker(ty).1)
     }
 
-    /// Whether an operand's static type is the unbounded `inf`.
+    /// Whether an operand's known plain static type is unbounded `inf`. Returns `false` when
+    /// `operand_plain_type` cannot establish a type; it does not inspect values.
     pub(crate) fn operand_is_inf(&self, operand: &radix_mir::MirOperand) -> bool {
         self.operand_plain_type(operand).is_some_and(|ty| {
             matches!(
@@ -460,8 +496,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Static decimal width of an operand, when its type is a decimal. Only
-    /// called on the rare mixed integer-carrier / float comparison.
+    /// Static decimal width, or `None` when the plain operand type is unavailable or not decimal.
+    /// Mixed-carrier comparisons need this to distinguish a stored scaled integer from an integer.
     pub(crate) fn operand_decimal_width(
         &self,
         operand: &radix_mir::MirOperand,
@@ -473,14 +509,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
-/// The representative of `exact` in `lo‥=hi`: the ring of `hi - lo + 1`
-/// values starting at `lo` (a `wrapping<W, lo‥hi>` store).
+/// The representative of `exact` in `lo‥=hi`: the ring of `hi - lo + 1` values starting at `lo` (a
+/// ranged wrapping store). Bounds are inclusive internally. Requires `lo <= hi`, a representable
+/// positive span, and a representable `exact - lo`; malformed bounds or overflowing arithmetic can
+/// panic.
 pub(crate) fn ranged_wrap(exact: i128, lo: i128, hi: i128) -> i128 {
     lo + (exact - lo).rem_euclid(hi - lo + 1)
 }
 
-/// Surface a value already inside a ranged cell in the carrier of its width:
-/// `UInt` at `u64`, `Int` at every other width.
+/// Surface a value already inside a ranged cell in the carrier of its width: `UInt` at `u64`, `Int`
+/// at every other width. Callers must supply a value representable by that carrier; failed
+/// conversion defensively returns zero rather than an error.
 pub(crate) fn ranged_carrier(value: i128, width: NumericWidth) -> Value {
     if width == NumericWidth::U64 {
         Value::UInt(u64::try_from(value).unwrap_or(0))
@@ -489,7 +528,9 @@ pub(crate) fn ranged_carrier(value: i128, width: NumericWidth) -> Value {
     }
 }
 
-/// `inf` beyond the 64-bit carriers reduced into a wrapping ranged cell.
+/// Reduce an arbitrary-precision integer into the inclusive range, then choose its width carrier.
+/// Requires valid bounded-integer range metadata. Failed remainder/conversion falls back to offset
+/// zero (`lo`), so this helper must not be used to validate malformed bounds.
 pub(crate) fn ranged_big_wrap(
     big: &handroll::Magnus,
     width: NumericWidth,
@@ -506,7 +547,10 @@ pub(crate) fn ranged_big_wrap(
     ranged_carrier(lo + offset, width)
 }
 
-/// `inf` beyond the 64-bit carriers clamped into a saturating ranged cell.
+/// Clamp an arbitrary-precision integer into the inclusive range and choose its width carrier.
+/// Bounds must be ordered and fit the destination width; a value beyond `i128` selects the endpoint
+/// by sign. Invalid bounds can panic through `clamp`; carrier conversion has the zero fallback
+/// above.
 pub(crate) fn ranged_big_clamp(
     big: &handroll::Magnus,
     width: NumericWidth,

@@ -1,11 +1,11 @@
 +++
 locale = "en"
 +++
-
 # N3 process leaf: processus:exsequetur (exec_async). Output must match under
 # `faber run` and a `faber build` Rust binary.
 
 import from "norma:process" process
+
 import from "norma:fault" fault
 
 # Mirror of the Norma wrapper boundary: declare the IoFault channel locally so
@@ -26,6 +26,5 @@ main {
         caught ← true
     }
     assert caught
-
     print "process-async-ok"
 }

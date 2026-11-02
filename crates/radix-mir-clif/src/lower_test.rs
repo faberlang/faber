@@ -1,7 +1,6 @@
-//! Proof that the sync scalar `sermo` conversation lowers to the runtime
-//! calls the `clif` leaf exports (unit bbf72360-8.1).
-//! Hand-built MIR fixtures drive the lowering of `SermoOpen` and
-//! `SermoSetOpener`; the emitted object's symbol table is the evidence.
+//! Hand-built MIR fixtures for native lowering: supported runtime boundaries
+//! name their imports in the emitted object, and unsupported representations
+//! decline before an executable or in-memory image can be produced.
 
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
@@ -360,6 +359,139 @@ fn sermo_lower_identity_valor_opener_boxes_the_scalar() {
     }
 }
 
+/// A nihil box unboxed into a map takes the failed path without trapping
+/// under the nil: the payload read is the null-safe `opt_bits_or`, never
+/// the trapping `opt_bits` unwrap.
+#[test]
+fn sermo_lower_nil_valor_to_map_unbox_reads_the_payload_null_safely() {
+    let mut types = TypeTable::new();
+    let valor = ty(&types, Primitive::Valor);
+    let textus = types.primitive(Primitive::Textus);
+    let map = MirType::semantic(types.map(textus, textus));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, valor), local(1, map.clone())],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil)),
+                        ty: valor,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: valor,
+                    target_ty: map,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                map,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("the nihil valor-to-map unbox lowers");
+
+    let name = b"__faber_clif_v1_opt_bits_or";
+    let named = object
+        .bytes
+        .windows(name.len())
+        .any(|window| window == name);
+    assert!(named, "the object names the null-safe payload read");
+}
+
+#[test]
+fn bounded_sermo_string_list_materialization_checks_capacity() {
+    let mut types = TypeTable::new();
+    let handle = sermo_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = types.primitive(Primitive::Textus);
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let bounded = MirType::semantic(types.bounded_array(text, capacity));
+    let mut interner = Interner::new();
+    let route = interner.intern("solum:carpe");
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, bounded)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: handle,
+                    target_ty: bounded,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                bounded,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("bounded string-list materialization lowers");
+
+    for name in [
+        "__faber_clif_v1_sermo_materialize_strs",
+        "__faber_clif_v1_list_len",
+        "__faber_clif_v1_trap",
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(name.len())
+                .any(|window| window == name.as_bytes()),
+            "bounded materialization must name {name}"
+        );
+    }
+}
+
 #[test]
 fn sermo_lower_scalar_materialization_emits_the_leaf_call() {
     let (program, types, interner) = open_then_convert(Primitive::Numerus);
@@ -400,6 +532,44 @@ fn sermo_lower_unit_materialization_emits_the_drain_call() {
         .windows(name.len())
         .any(|window| window == name);
     assert!(named, "the object names the drain call");
+}
+
+#[test]
+fn sermo_lower_release_storage_marker_emits_no_runtime_call() {
+    let mut types = TypeTable::new();
+    let handle = sermo_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            None,
+            vacuum,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("storage marker lowers");
+    assert!(
+        !object
+            .bytes
+            .windows(b"release_storage".len())
+            .any(|window| { window == b"release_storage" })
+    );
 }
 
 #[test]
@@ -533,7 +703,7 @@ fn format_string_newline_escape_emits_a_real_newline() {
 }
 
 #[test]
-fn sermo_lower_text_materialization_still_declines() {
+fn sermo_lower_text_materialization_lowers() {
     let (program, types, interner) = open_then_convert(Primitive::Textus);
     let lowered = emit_program(
         &program,
@@ -544,5 +714,77 @@ fn sermo_lower_text_materialization_still_declines() {
         &StructMeta::default(),
     );
 
-    assert!(lowered.is_err(), "textus materialization stays declined");
+    lowered.expect("a textus materialization lowers to the runtime symbol");
+}
+
+#[test]
+fn registered_call_handler_refuses_before_opening_a_native_conversation() {
+    let (program, types, interner) = open_then_convert(Primitive::Numerus);
+    let mut structs = StructMeta::default();
+    structs
+        .handler_routes
+        .insert("tempus:monotonicum".to_owned());
+    let error = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect_err("a registered MIR handler cannot be served by the leaf runtime");
+    assert_eq!(error.shape, "call handler conversation");
+}
+
+#[test]
+fn optional_parameter_metadata_refuses_instead_of_unwrapping_none_in_the_callee() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let optional = MirType::semantic(types.option(numerus));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let param_ty = MirType::semantic(numerus);
+    let mut program = single_function(FunctionShape {
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: param_ty,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, param_ty)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut entry = program.functions[0].clone();
+    entry.id = MirFunctionId(1);
+    entry.params.clear();
+    entry.locals.clear();
+    entry.blocks[0].statements.push(MirStatement {
+        kind: MirStatementKind::Call {
+            destination: None,
+            callee: MirCallee::Function(MirFunctionId(0)),
+            args: vec![MirOperand::Constant(MirConstant::Nil)],
+        },
+        span: sample_span(),
+    });
+    program.functions.push(entry);
+    let mut structs = StructMeta::default();
+    structs
+        .optional_params
+        .insert((MirFunctionId(0), 0), optional);
+    let error = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(1)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect_err("plain optional parameter needs omission/default lowering");
+    assert_eq!(error.shape, "optional parameter omission");
 }

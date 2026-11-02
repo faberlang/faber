@@ -1,57 +1,57 @@
-//! Carried semantic value / generation / graph / relation model (3R contract
-//! F1–F7).
+//! Carried semantic facts of a device program: stable value identity,
+//! explicit generations, the dependency graph, the primal/companion
+//! relation, and the independent resource axes.
 //!
-//! This module is the radix-mir single-writer authority for the **frozen
-//! semantic contract** of the differentiable-GPU campaign (Stage 3R): stable
-//! semantic value identity (F1), explicit value generations (F2), carried
-//! roots + producer/consumer dependencies (F3), the lossless
-//! primal/companion relation (F4), and the independent resource axes —
-//! initialization and observation (F5/F6). Every fact here is **carried**,
-//! never reconstructed from names, shapes, binding positions, or declaration
+//! A [`crate::device_program::DeviceProgram`] names kernels, launches,
+//! buffers, and results; its shape is frozen and the emitter crates
+//! construct it field for field. The semantics that shape deliberately
+//! omits — which buffer holds which logical value, which launch performed
+//! which logical write, what may run when, which gradients belong to which
+//! parameters, and how storage becomes defined and observable — lives here,
+//! alongside the program in [`DeviceSemantics`], validated fail-closed by
+//! [`DeviceSemantics::validate`]. Every fact is **carried**, never
+//! reconstructed from names, shapes, binding positions, or declaration
 //! order.
 //!
-//! The radix-mir core `device_program::DeviceProgram` shape stays frozen
-//! (the emitter crates construct it field-for-field); the semantic facts ride
-//! alongside it in [`DeviceSemantics`], validated fail-closed by
-//! [`DeviceSemantics::validate`]. The serialized wire mirror of these facts
-//! lives in `radix-mir-fmir` (`WireDeviceProgram` sections), which runs the
-//! same rules at the decode boundary before host construction or launch.
+//! Boundary: the device-program constructor (`crate::device_program`)
+//! materializes the facts from the lowered MIR; the product device pipeline
+//! derives the prepared submission regions from them
+//! ([`DeviceSemantics::derive_prepared_regions`]) before launch; the
+//! serialized mirror of these facts rides `radix-mir-fmir`
+//! (`WireDeviceProgram` sections), which runs the same rules at the decode
+//! boundary before host construction or launch. The lossless
+//! primal/companion relation rows ([`LosslessMirCompanionEntry`]) are stored
+//! with fail-closed insertion in [`crate::device::MirCompanionMap`]. Hosts
+//! schedule from the declared roots and carried dependency edges, never
+//! from kernel declaration order.
 //!
-//! The lossless companion relation ([`LosslessMirCompanionEntry`]) is the
-//! carrier that survives AIR → MIR → device materialization → serialized
-//! package (F4); [`crate::device::MirCompanionMap`] stores these entries with
-//! fail-closed insertion (duplicate or contradictory rows error).
-//!
-//! # DDCP1-U3 — Resource axes, explicit observations, per-output domains
+//! # Resource axes, explicit observations, per-output domains
 //!
 //! The five resource axes are **separate** facts — initialization, access
 //! mode, allocation lifetime, mutation generation, and observation/readback
 //! are declared and validated independently, never collapsed into a single
-//! buffer flag (contract §Resource axes). Persistent parameters, optimizer
-//! state, model state, and logical-cache state are **never automatically
-//! results**: a value becomes a result only through an explicit declared output
-//! (an observation/readback fact); results/readbacks are
-//! never inferred from writable buffers (contract §Persistent state never
-//! automatically results). Every output has its **own bounds**/index domain;
-//! the shared dispatch extent never overruns or under-fills heterogeneous
-//! outputs — **per-output** extents are derived (`device_program_plans.rs`)
-//! or the program fails closed (contract §Per-output bounds).
+//! buffer flag. Persistent parameters, optimizer state, model state, and
+//! logical-cache state are **never automatically results**: a value becomes
+//! a result only through an explicit declared output (an observation/
+//! readback fact); results are never inferred from writable buffers. Every
+//! output has its **own** bounds/index domain; the per-output extents are
+//! derived with the launch plans (`crate::device_program_plans`), so a
+//! shared dispatch extent never overruns or under-fills heterogeneous
+//! outputs.
 //!
-//! # DDCP1-U6 — Device/AIR legality + CPU host-`ad` preservation
+//! # Device legality and CPU host-`ad` preservation
 //!
 //! Device functions (every launch of a device program) must not carry `ad`,
-//! Sermo, cancellation, or unresolved host effect operations. The
-//! materializer records the effect-boundary facts
+//! Sermo conversation, cancellation, or unresolved host effect operations.
+//! The materializer records the effect-boundary facts
 //! ([`DeviceLegalityFacts`]/[`DeviceEffectFact`]) from each kernel
 //! function's MIR body; [`DeviceLegalityFacts::validate`] rejects any of
 //! them with stable named diagnostics — deterministic rejection, never an
-//! ad-hoc error (the DDCP1 hard gate). Ordinary CPU host `ad` through
-//! Sermo is untouched: a CPU function is outside the device launch universe
-//! and records no device effect fact. These partition facts complete the
-//! boundary set DDCP1-U5 deferred — they are the region-boundary sources
-//! for `ad`/Sermo/cancellation/CPU-effect boundaries, and because the gate
-//! rejects them before region formation, no prepared submission region can
-//! ever cross such a boundary (the U5 fail-closed envelope).
+//! ad-hoc error. Ordinary CPU host `ad` through Sermo is untouched: a CPU
+//! function is outside the device launch universe and records no device
+//! effect fact. Because the gate rejects these facts before region
+//! formation, no prepared submission region of a legal program can cross
+//! such a boundary.
 
 use crate::device::MirCompanionDerivativeKind;
 use crate::device_program::{BufferId, DeviceProgramError, LaunchId, PreparedRegion, RegionId};
@@ -63,7 +63,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::fmt;
 
-/// Program-unique stable identity of one semantic device value (F1).
+/// Program-unique stable identity of one semantic device value.
 ///
 /// Identity is an opaque program fact minted by the materializer from carried
 /// MIR/value facts — never from a name, shape, binding position, or
@@ -78,7 +78,7 @@ impl fmt::Display for SemanticValueId {
     }
 }
 
-/// The carried MIR/value fact a [`SemanticValueId`] is **derived from** (F1).
+/// The carried MIR/value fact a [`SemanticValueId`] is **derived from**.
 ///
 /// Two values with the same origin are the same value — minting two distinct
 /// ids from one origin would silently alias, so the validator rejects it. A
@@ -118,7 +118,7 @@ impl SemanticValueOrigin {
 }
 
 /// One semantic value: the stable identity plus the carried facts that
-/// define it (F1).
+/// define it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticValue {
     /// Program-unique stable identity.
@@ -133,7 +133,7 @@ pub struct SemanticValue {
     pub origin: SemanticValueOrigin,
 }
 
-/// One value → buffer binding (F1): a semantic value lives in exactly one
+/// One value → buffer binding: a semantic value lives in exactly one
 /// device buffer, and every buffer reference carries the value identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValueBinding {
@@ -143,7 +143,7 @@ pub struct ValueBinding {
     pub buffer: BufferId,
 }
 
-/// An explicit value generation (F2): one logical write of a value.
+/// An explicit value generation: one logical write of a value.
 ///
 /// A generation is distinct from the shape/layout snapshot version on a
 /// [`crate::device_program::BufferVersion`]; every logical write produces a
@@ -163,7 +163,7 @@ pub struct ValueGeneration {
     pub produced_by: LaunchId,
 }
 
-/// A carried producer/consumer dependency edge (F3).
+/// A carried producer/consumer dependency edge.
 ///
 /// Hosts schedule the validated graph from these edges and from the declared
 /// roots — never from kernel declaration order.
@@ -179,7 +179,7 @@ pub struct DependencyEdge {
     pub version: u32,
 }
 
-/// Independent initialization axis (F5): how a buffer's storage is brought to
+/// Independent initialization axis: how a buffer's storage is brought to
 /// its first defined state. Never derived from the buffer role or lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitializationPolicy {
@@ -203,7 +203,7 @@ impl InitializationPolicy {
     }
 }
 
-/// One buffer's initialization fact (F5).
+/// One buffer's initialization fact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InitializationFact {
     /// The buffer being initialized.
@@ -212,9 +212,9 @@ pub struct InitializationFact {
     pub policy: InitializationPolicy,
 }
 
-/// An explicit observation fact (F5/F6): the buffer is read back at a
-/// declared completion boundary. A writable intermediate or persistent state
-/// is observable **only** through such a fact — never because it is writable
+/// An explicit observation fact: the buffer is read back at a declared
+/// completion boundary. A writable intermediate or persistent state is
+/// observable **only** through such a fact — never because it is writable
 /// and never because its role or lifetime happens to say so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObservationFact {
@@ -226,16 +226,14 @@ pub struct ObservationFact {
     pub at_launch: LaunchId,
 }
 
-/// The device-hostile effect kinds the device/AIR legality gate rejects
-/// inside device functions (DDCP1-U6 / contract §ad/Sermo legality). The
-/// materializer records which of these a device kernel's function body
-/// carries; the gate rejects any of them with a stable named diagnostic —
-/// deterministic rejection, never an ad-hoc error.
+/// The device-hostile effect kinds the device legality gate rejects inside
+/// device functions. The materializer records which of these a device
+/// kernel's function body carries; the gate rejects any of them with a
+/// stable named diagnostic — deterministic rejection, never an ad-hoc
+/// error.
 ///
-/// Serialize/Deserialize (added DDCP3-U3, additive): the DDCP3 partition/
-/// callsite record's effect-boundary section carries this typed surface
-/// directly (no mirror enum — the record rides the legality surface
-/// read-only).
+/// The enum is serializable so a wire section can carry this typed surface
+/// directly — there is deliberately no mirror enum to keep in step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceEffectBoundaryKind {
     /// An automatic-differentiation operation — the `ad` Sermo conversation
@@ -266,13 +264,11 @@ impl DeviceEffectBoundaryKind {
     }
 }
 
-/// One carried effect-boundary fact (DDCP1-U6): the kernel of `launch`
-/// contains a device-hostile effect. These are the host/device partition
-/// facts that record effect boundaries explicitly — the `ad`/Sermo/
-/// cancellation/unresolved host effect boundary facts DDCP1-U5 deferred.
-/// The legality gate rejects a fact on any device launch, so a legal
-/// program carries none of them and no prepared submission region can
-/// cross such a boundary (the U5 fail-closed envelope, made concrete).
+/// One carried effect-boundary fact: the kernel of `launch` contains a
+/// device-hostile effect. These are the host/device partition facts that
+/// record effect boundaries explicitly. The legality gate rejects a fact on
+/// any device launch, so a legal program carries none of them and no
+/// prepared submission region can cross such a boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceEffectFact {
     /// The launch whose kernel carries the effect.
@@ -281,14 +277,14 @@ pub struct DeviceEffectFact {
     pub kind: DeviceEffectBoundaryKind,
 }
 
-/// The carried host/device partition effect-boundary record (DDCP1-U6).
+/// The carried host/device partition effect-boundary record.
 ///
 /// The materializer builds this record from each kernel function's MIR body
 /// (a device function containing `ad`, Sermo, cancellation, or an
 /// unresolved host effect is recorded here) and hands it to
-/// [`Self::validate`]. The record is the explicit effect-boundary
-/// accounting the direct device ABI needs: it is the ONLY Sermo/effect
-/// surface in the carrier, and a legal device program carries no facts.
+/// [`Self::validate`]. The record is the explicit effect-boundary accounting
+/// the device side needs: it is the ONLY Sermo/effect surface in the
+/// carrier, and a legal device program carries no facts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceLegalityFacts {
     /// The recorded device-effect boundary facts, one per offending launch.
@@ -296,23 +292,22 @@ pub struct DeviceLegalityFacts {
 }
 
 impl DeviceLegalityFacts {
-    /// DDCP1-U6 / contract §ad/Sermo legality — the device/AIR legality
-    /// gate.
+    /// The device-function legality gate.
     ///
     /// Rejects `ad`, Sermo, cancellation, and unresolved host effect facts
     /// recorded on device-function launches with stable structured
     /// diagnostics ([`DeviceProgramError::DeviceFunctionHostileEffect`]) —
-    /// deterministic, named rejection, never an ad-hoc error. A fact
-    /// naming a launch outside the device program is a malformed record
-    /// and fails closed ([`DeviceProgramError::AbsentDeviceEffectLaunch`]).
+    /// deterministic, named rejection, never an ad-hoc error. A fact naming
+    /// a launch outside the device program is a malformed record and fails
+    /// closed ([`DeviceProgramError::AbsentDeviceEffectLaunch`]).
     ///
     /// Ordinary CPU host `ad` through Sermo is untouched: a CPU function is
-    /// outside the device launch universe and records no device effect
-    /// fact, so preservation and rejection never trade against each other
-    /// (reconciliation §3.2). Because this gate runs before prepared-region
-    /// formation, a legal program carries no device-hostile fact and no
-    /// prepared submission region can cross an `ad`/Sermo/cancellation/CPU-
-    /// effect boundary (reconciliation §3.3; the U5 fail-closed envelope).
+    /// outside the device launch universe and records no device effect fact,
+    /// so preserving host `ad` and rejecting device `ad` never trade against
+    /// each other. Because this gate runs before prepared-region formation,
+    /// a legal program carries no device-hostile fact and no prepared
+    /// submission region can cross an `ad`/Sermo/cancellation/CPU-effect
+    /// boundary.
     ///
     /// # Errors
     ///
@@ -333,23 +328,25 @@ impl DeviceLegalityFacts {
     }
 }
 
-/// The result of effect-boundary-aware region derivation (DDCP3-U3 (b)): the
-/// re-derived prepared submission regions plus the explicit effect-boundary
-/// rows the derivation consumed. Additive to the landed
-/// [`DeviceLegalityFacts`] surface — no legality type is renamed or reshaped.
+/// The result of effect-boundary-aware region derivation: the re-derived
+/// prepared submission regions plus the explicit effect-boundary rows the
+/// derivation consumed. Additive to the [`DeviceLegalityFacts`] surface — no
+/// legality type is renamed or reshaped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PreparedRegionDerivation {
     /// The re-derived prepared submission regions (same derivation rules as
     /// [`DeviceSemantics::derive_prepared_regions`], cross-checked against
     /// the recorded device-effect facts).
     pub regions: Vec<PreparedRegion>,
-    /// The explicit effect-boundary rows (device-hostile facts) the
-    /// derivation consumed — empty for a legal program (the fail-closed
-    /// envelope).
+    /// The recorded device-effect facts the derivation cross-checked
+    /// against. A successful derivation always yields an empty vector here:
+    /// any recorded fact fails the derivation fail-closed. The field keeps
+    /// the consumed rows explicit for callers that aggregate the derivation
+    /// with the legality record.
     pub effect_boundaries: Vec<DeviceEffectFact>,
 }
 
-/// One selected differentiable input of the primal (F4): the gradient-to-primal
+/// One selected differentiable input of the primal: the gradient-to-primal
 /// identity — which companion result-tuple slot carries this parameter's
 /// gradient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,7 +361,7 @@ pub struct MirCompanionSelectedInput {
     pub gradient_slot: u32,
 }
 
-/// One selected output of the primal (F4).
+/// One selected output of the primal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirCompanionSelectedOutput {
     /// Output position in the primal result tuple.
@@ -375,26 +372,26 @@ pub struct MirCompanionSelectedOutput {
     pub upstream_gradient_ty: TypeId,
 }
 
-/// The lossless primal/companion relation row (F4): selected inputs, selected
-/// outputs, and the gradient-to-primal identity survive from AIR through MIR,
-/// device materialization, and the serialized package. Duplicate or
-/// contradictory rows fail closed at the carrier's insertion boundary
-/// ([`crate::device::MirCompanionMap`]) and at the wire admission boundary.
+/// The lossless primal/companion relation row: selected inputs, selected
+/// outputs, and the gradient-to-primal identity survive from the
+/// differentiation producer through MIR, device materialization, and the
+/// serialized package. Duplicate or contradictory rows fail closed at the
+/// carrier's insertion boundary ([`crate::device::MirCompanionMap`]) and at
+/// the wire admission boundary.
 ///
-/// # DDCP1-U4 companion identity
+/// # Companion identity
 ///
-/// An AIR-generated backward companion's **identity is derived from its
-/// primal kernel identity plus the typed companion relation** (contract
-/// §Kernel and companion identity rule 2): [`Self::identity_key`] returns the
-/// (primal, differentiation point) pair — never a name, symbol, or position.
-/// Duplicate companion facts for one identity key fail closed; contradictory
-/// companion facts (incompatible shapes vs the primal's recorded facts) fail
-/// closed; a stale companion (consuming a superseded primal write generation)
-/// fails closed; a missing companion (a declared companion whose outputs are
-/// not materialized) fails closed — while a forward-only program declares no
-/// companions and needs none (the missing rule applies only where the
-/// dependency graph or declared observations actually reference companion
-/// outputs).
+/// A generated backward companion's **identity is derived from its primal
+/// kernel identity plus the typed companion relation**: [`Self::identity_key`]
+/// returns the (primal, differentiation point) pair — never a name, symbol,
+/// or position. Duplicate companion facts for one identity key fail closed;
+/// contradictory companion facts (incompatible shapes vs the primal's
+/// recorded facts) fail closed; a stale companion (consuming a superseded
+/// primal write generation) fails closed; a missing companion (a declared
+/// companion whose outputs are not materialized) fails closed — while a
+/// forward-only program declares no companions and needs none (the missing
+/// rule applies only where the dependency graph or declared observations
+/// actually reference companion outputs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LosslessMirCompanionEntry {
     /// The differentiable primal function.
@@ -414,42 +411,44 @@ pub struct LosslessMirCompanionEntry {
 impl LosslessMirCompanionEntry {
     /// The companion's stable identity key: the **primal kernel identity plus
     /// the typed companion relation** — exactly the (primal, differentiation
-    /// point) pair the contract keys duplicate/contradictory detection on.
-    /// Identity is never recovered from names, symbols, or positions.
+    /// point) pair duplicate/contradictory detection is keyed on. Identity is
+    /// never recovered from names, symbols, or positions.
     #[must_use]
     pub fn identity_key(&self) -> (DefId, MirCompanionDerivativeKind) {
         (self.primal, self.derivative)
     }
 }
 
-/// The carried semantic facts of a device program (F1–F7).
+/// The carried semantic facts of a device program.
 ///
-/// This accompanies the frozen [`crate::device_program::DeviceProgram`]; it is
-/// not stored inside it, so the four-field program shape (and every emitter
-/// constructor) stays intact. [`DeviceSemantics::validate`] enforces the
-/// fail-closed rules; hosts and the serialized wire consume the same facts.
+/// This accompanies the frozen [`crate::device_program::DeviceProgram`]; it
+/// is not stored inside it, so the four-field program shape (and every
+/// emitter constructor) stays intact. [`DeviceSemantics::validate`] enforces
+/// the fail-closed rules; hosts and the serialized wire consume the same
+/// facts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceSemantics {
-    /// All semantic values (F1).
+    /// All semantic values.
     pub values: Vec<SemanticValue>,
-    /// One storage binding per value (F1).
+    /// One storage binding per value.
     pub bindings: Vec<ValueBinding>,
-    /// Explicit value generations, in program order (F2).
+    /// Explicit value generations, in program order.
     pub generations: Vec<ValueGeneration>,
-    /// Declared legal execution roots (F3).
+    /// Declared legal execution roots.
     pub roots: Vec<LaunchId>,
-    /// Carried producer/consumer dependency edges (F3).
+    /// Carried producer/consumer dependency edges.
     pub dependencies: Vec<DependencyEdge>,
-    /// Lossless primal/companion relation rows (F4).
+    /// Lossless primal/companion relation rows.
     pub relations: Vec<LosslessMirCompanionEntry>,
-    /// Independent initialization facts (F5).
+    /// Independent initialization facts.
     pub initializations: Vec<InitializationFact>,
-    /// Explicit observation facts (F5/F6).
+    /// Explicit observation facts (a value becomes a result only through
+    /// one).
     pub observations: Vec<ObservationFact>,
 }
 
 impl DeviceSemantics {
-    /// Validate the carried semantic facts fail-closed (F1–F7).
+    /// Validate the carried semantic facts fail-closed.
     ///
     /// `launches` is the program's launch-id universe: roots, dependency
     /// endpoints, generation producers, and observation boundaries must all
@@ -473,8 +472,8 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Rule group F1: unique identities; never two origins for one id, never
-    /// two ids for one origin (that would alias).
+    /// Unique identities; never two origins for one id, never two ids for one
+    /// origin (that would alias).
     fn validate_values(&self) -> Result<(), DeviceProgramError> {
         let mut seen: Vec<&SemanticValue> = Vec::new();
         for value in &self.values {
@@ -533,8 +532,8 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Rule group F1: one value lives in exactly one buffer; one buffer holds
-    /// exactly one value.
+    /// One value lives in exactly one buffer; one buffer holds exactly one
+    /// value.
     fn validate_bindings(&self) -> Result<(), DeviceProgramError> {
         for binding in &self.bindings {
             if !self.values.iter().any(|value| value.id == binding.value) {
@@ -563,22 +562,21 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Rule group F2: every logical write produces an explicit generation;
-    /// zero/unset generations are rejected; a (value, generation) has exactly
-    /// one producer — a second producer of an existing generation is
-    /// rejected (each write is a NEW generation, the per-storage-location
-    /// monotone counter). Declaration order never changes the verdict.
-    /// Generation numbers start at 1 (0 is the rejected unset sentinel), but
-    /// the schema does NOT enforce numeric generation monotonicity — a sole
-    /// generation-2 write is schema-valid by design, so the materializer
-    /// mints monotone generations and the independent radix-air oracle
-    /// catches chain deviations (e.g. `mutation_generation_substituted`);
-    /// consumer comparability is completed by the DDCP1-U2 consumer-binding
-    /// cross-check (contract rule 3).
+    /// Every logical write produces an explicit generation; zero/unset
+    /// generations are rejected; a (value, generation) pair has exactly one
+    /// producer — a second producer of an existing generation is rejected
+    /// (each write is a NEW generation, the per-storage-location monotone
+    /// counter). Declaration order never changes the verdict.
     ///
-    /// Residual (auditor-2 fire-7 R3): numeric generation monotonicity is
-    /// materializer + radix-air oracle enforcement, never a schema rule —
-    /// the schema must not pre-empt the independent oracle.
+    /// Generation numbers start at 1 (0 is the rejected unset sentinel), but
+    /// this schema does NOT enforce numeric generation monotonicity — a sole
+    /// generation-2 write is schema-valid by design. The materializer that
+    /// mints generations numbers them monotonically in execution order (see
+    /// the device-program constructor); deviations are a producer bug caught
+    /// on the producer side, deliberately not pre-empted here. Consumer
+    /// comparability is completed by the producer-binding cross-check in
+    /// [`Self::validate_roots_and_dependencies`] (an edge's producer must
+    /// actually write the bound value).
     fn validate_generations(&self) -> Result<(), DeviceProgramError> {
         for generation in &self.generations {
             if generation.generation == 0 {
@@ -592,7 +590,7 @@ impl DeviceSemantics {
                 });
             }
         }
-        // Every logical write is a NEW generation (F2): a (value, generation)
+        // Every logical write is a NEW generation: a (value, generation)
         // pair is carried at most once, regardless of which launch claims it.
         for left in 0..self.generations.len() {
             for right in (left + 1)..self.generations.len() {
@@ -609,9 +607,9 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Rule group F3: legal roots; well-formed, acyclic dependencies; every
-    /// generation producer reachable from a root (a missing dependency fails
-    /// before launch).
+    /// Legal roots; well-formed, acyclic dependencies; every generation
+    /// producer reachable from a root (a missing dependency fails before
+    /// launch).
     fn validate_roots_and_dependencies(
         &self,
         launches: &[LaunchId],
@@ -661,10 +659,9 @@ impl DeviceSemantics {
             }
         }
         self.reject_dependency_cycles()?;
-        // DDCP1-U2 / contract scheduling rule 3: a value that is consumed has
-        // a producer — a missing producer fails closed. The edge's buffer
-        // binds exactly one value, and the producer launch must actually
-        // write it (a carried generation).
+        // A value that is consumed has a producer — a missing producer fails
+        // closed. The edge's buffer binds exactly one value, and the producer
+        // launch must actually write it (a carried generation).
         for edge in &self.dependencies {
             let Some(binding) = self
                 .bindings
@@ -695,9 +692,8 @@ impl DeviceSemantics {
                 });
             }
         }
-        // DDCP1-U2 / contract scheduling rule 2: every non-root launch must be
-        // justified by an incoming dependency edge — a launch with no
-        // justification is a dangling consumer.
+        // Every non-root launch must be justified by an incoming dependency
+        // edge — a launch with no justification is a dangling consumer.
         for launch in launches {
             if self.roots.contains(launch) {
                 continue;
@@ -733,7 +729,7 @@ impl DeviceSemantics {
         false
     }
 
-    /// Reject a dependency cycle (F3: validators enforce acyclicity).
+    /// Reject a dependency cycle (the validator enforces acyclicity).
     fn reject_dependency_cycles(&self) -> Result<(), DeviceProgramError> {
         let mut visited: Vec<LaunchId> = Vec::new();
         let mut on_stack: Vec<LaunchId> = Vec::new();
@@ -777,12 +773,12 @@ impl DeviceSemantics {
         None
     }
 
-    /// Rule group F4: relation rows are unique per companion identity and
-    /// internally well-formed; duplicate, contradictory, and missing
-    /// companion facts fail closed. Duplicate detection is keyed on the
-    /// companion identity ([`LosslessMirCompanionEntry::identity_key`] — the
-    /// primal plus the typed differentiation point); a forward-only program
-    /// declares no companions and needs none.
+    /// Relation rows are unique per companion identity and internally
+    /// well-formed; duplicate, contradictory, and missing companion facts
+    /// fail closed. Duplicate detection is keyed on the companion identity
+    /// ([`LosslessMirCompanionEntry::identity_key`] — the primal plus the
+    /// typed differentiation point); a forward-only program declares no
+    /// companions and needs none.
     fn validate_relations(&self) -> Result<(), DeviceProgramError> {
         for relation in &self.relations {
             if relation.primal == relation.companion {
@@ -811,10 +807,10 @@ impl DeviceSemantics {
                 }
                 output_positions.push(selected.position);
             }
-            // DDCP1-U4 / contract rule 4 (contradictory): the companion's
-            // upstream gradient shape must match the primal output it
-            // differentiates — an incompatible shape is a contradictory
-            // companion fact vs the primal's recorded facts.
+            // Contradictory fact: the companion's upstream gradient shape
+            // must match the primal output it differentiates — an
+            // incompatible shape is a contradictory companion fact vs the
+            // primal's recorded facts.
             for selected in &relation.selected_outputs {
                 if selected.upstream_gradient_ty != selected.ty {
                     return Err(DeviceProgramError::ContradictoryCompanionFact {
@@ -825,14 +821,15 @@ impl DeviceSemantics {
                     });
                 }
             }
-            // DDCP1-U4 / contract rule 6 (missing companion, reference-
-            // scoped): a declared companion must reference its companion
-            // facts — a relation with neither selected inputs nor selected
-            // outputs declares a companion with no outputs, a missing
-            // companion fact. A forward-only program declares no companions
-            // and needs none (rule 7); graph-direction references (a launch
-            // consuming a companion output with no declared relation) are
-            // proven by the independent oracle (G6 KernelSequence).
+            // Missing companion fact, reference-scoped: a declared companion
+            // must reference its companion facts — a relation with neither
+            // selected inputs nor selected outputs declares a companion with
+            // no outputs. A forward-only program declares no companions and
+            // needs none. Graph-direction references (a launch consuming a
+            // companion output with no declared relation) are not visible
+            // here: this validator sees only the carried rows, so that
+            // direction is checked by whoever constructs the graph
+            // (not verified in this crate).
             if relation.selected_inputs.is_empty() && relation.selected_outputs.is_empty() {
                 return Err(DeviceProgramError::AbsentCompanionFact {
                     primal: relation.primal,
@@ -869,8 +866,8 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Rule group F5/F6: initialization facts are unique per buffer;
-    /// observation facts name real launches and bound buffers.
+    /// Initialization facts are unique per buffer; observation facts name
+    /// real launches and bound buffers.
     fn validate_axes(&self, launches: &[LaunchId]) -> Result<(), DeviceProgramError> {
         for left in &self.initializations {
             for right in &self.initializations {
@@ -902,42 +899,37 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// DDCP1-U5 / contract §Prepared submission regions — derive the
-    /// compiler-visible prepared submission regions from the carried
-    /// dependency graph.
+    /// Derive the compiler-visible prepared submission regions from the
+    /// carried dependency graph.
     ///
     /// A prepared submission region is an ordered group of member launches
-    /// encodable/enqueuable as a single host call (NGAB0-R1 granularity:
-    /// **one host call → one prepared submission region**) without CPU
-    /// observation between members. Boundaries arise ONLY from real sources,
-    /// exhaustively:
+    /// encodable/enqueuable as a single host call (one host call → one
+    /// prepared submission region) without CPU observation between members.
+    /// Boundaries arise ONLY from real sources, exhaustively:
     ///
-    /// - **Real dependencies** (rule 1/4): members of one region are
-    ///   path-connected through the carried dependency edges — each
-    ///   connected component is its own candidate; disconnected launches
-    ///   are separate regions.
-    /// - **Declared observations** (rule 3): a launch carrying a declared
-    ///   observation fact is a CPU readback point; a prepared submission
-    ///   region **cannot cross** an observation boundary, so the candidate
-    ///   group is **split at that point** — the observed launch is the last
-    ///   member of its region and the following members start a new region.
-    ///   A one-member region is the minimal prepared region, not a separate
-    ///   ABI shape.
-    /// - **Host control** (rule 2): declared roots are host submit-entry
-    ///   points and host-provided initialization is a host-upload point —
-    ///   both constrain submission between host calls, never inside a
-    ///   region.
+    /// - **Real dependencies**: members of one region are path-connected
+    ///   through the carried dependency edges — each connected component is
+    ///   its own candidate; disconnected launches are separate regions.
+    /// - **Declared observations**: a launch carrying a declared observation
+    ///   fact is a CPU readback point; a prepared submission region **cannot
+    ///   cross** an observation boundary, so the candidate group is **split
+    ///   at that point** — the observed launch is the last member of its
+    ///   region and the following members start a new region. A one-member
+    ///   region is the minimal prepared region, not a separate ABI shape.
+    /// - **Host control**: declared roots are host submit-entry points and
+    ///   host-provided initialization is a host-upload point — both constrain
+    ///   submission between host calls, never inside a region.
     ///
     /// No boundary is ever invented by a generic runtime wrapper, a
     /// scheduling policy outside the compiler, or to "match" a runtime
     /// interface. `ad`/Sermo, cancellation, and unresolved CPU-effect
-    /// boundaries are not carried facts of this schema; the device/AIR
-    /// legality surface (DDCP1-U6) rejects programs carrying them before
-    /// region formation — a legal program's regions can never cross them
-    /// (fail-closed envelope). Region identity is compiler-owned and static
-    /// at compile time: ids are minted deterministically from the launch-id
-    /// universe and the carried edge/observation sets, independent of
-    /// declaration order and emitted symbol order.
+    /// boundaries are not carried facts of this schema; the device legality
+    /// surface rejects programs carrying them before region formation — a
+    /// legal program's regions can never cross them. Region identity is
+    /// compiler-owned and static at compile time: ids are minted
+    /// deterministically from the launch-id universe and the carried
+    /// edge/observation sets, independent of declaration order and emitted
+    /// symbol order.
     #[must_use]
     pub fn derive_prepared_regions(&self, launches: &[LaunchId]) -> Vec<PreparedRegion> {
         let mut next_id = 0u32;
@@ -945,13 +937,12 @@ impl DeviceSemantics {
         for component in self.dependency_components(launches) {
             let ordered = self.topological_order(&component);
             for part in split_at_observation_points(&self.observations, ordered) {
-                // The observation split (rule 3) can cut a branched component
-                // so a part's members connect only through launches in an
-                // EARLIER part — a group spanning disconnected launches.
-                // Rule 1: each connected component is its own candidate and
-                // disconnected launches are separate regions, so the part is
-                // re-split into its connected components (member order
-                // preserved).
+                // The observation split can cut a branched component so a
+                // part's members connect only through launches in an EARLIER
+                // part — a group spanning disconnected launches. Each
+                // connected component is its own candidate and disconnected
+                // launches are separate regions, so the part is re-split into
+                // its connected components (member order preserved).
                 for connected in self.connected_components_in(&part) {
                     regions.push(PreparedRegion {
                         id: RegionId(next_id),
@@ -966,11 +957,10 @@ impl DeviceSemantics {
 
     /// Split a topologically-ordered launch group into its undirected
     /// connected components over the carried dependency edges restricted to
-    /// the group's members (rule 1: disconnected launches are separate
-    /// regions). The given member order is preserved within each component;
-    /// components are emitted ordered by their first member, so the returned
-    /// sequence stays deterministic and independent of declaration order
-    /// (rule 4).
+    /// the group's members (disconnected launches are separate regions). The
+    /// given member order is preserved within each component; components are
+    /// emitted ordered by their first member, so the returned sequence stays
+    /// deterministic and independent of declaration order.
     fn connected_components_in(&self, members: &[LaunchId]) -> Vec<Vec<LaunchId>> {
         if members.len() <= 1 {
             return vec![members.to_vec()];
@@ -1007,9 +997,9 @@ impl DeviceSemantics {
         components
     }
 
-    /// DDCP3-U3 (b) — re-derive region formation over the landed
-    /// [`DeviceLegalityFacts`]/[`DeviceEffectFact`] surface (additive: the
-    /// base [`Self::derive_prepared_regions`] and the legality surface are
+    /// Re-derive region formation over the recorded [`DeviceLegalityFacts`]/
+    /// [`DeviceEffectFact`] surface (additive: the base
+    /// [`Self::derive_prepared_regions`] and the legality surface are
     /// untouched). The result carries the re-derived regions plus the
     /// explicit effect-boundary rows the derivation consumed.
     ///
@@ -1019,22 +1009,20 @@ impl DeviceSemantics {
     /// device-effect facts:
     ///
     /// - an **observation** boundary splits the region at that point (the
-    ///   base rule 3 — a prepared submission region cannot cross a CPU
+    ///   base rule — a prepared submission region cannot cross a CPU
     ///   readback point);
     /// - an `ad`/Sermo/cancellation/unresolved-host-effect fact on a member
     ///   launch **fails closed with the named rule**
-    ///   ([`DeviceProgramError::DeviceFunctionHostileEffect`] — the DDCP1-U6
+    ///   ([`DeviceProgramError::DeviceFunctionHostileEffect`] — the legality
     ///   gate): a device function carrying such an effect is illegal on the
-    ///   device side, so a candidate region can never cross that boundary
-    ///   (the U5 fail-closed envelope, made concrete at region formation).
-    ///   This is a rejection, not a split — DDCP1 semantics are not
-    ///   re-decided here; a genuinely ambiguous case is recorded + escalated,
-    ///   never gate-weakened.
+    ///   device side, so a candidate region can never cross that boundary.
+    ///   This is a rejection, not a split — legality semantics are not
+    ///   re-decided here, and a genuinely ambiguous case is recorded and
+    ///   escalated, never gate-weakened.
     ///
     /// The consumed effect-boundary rows are returned in
-    /// [`PreparedRegionDerivation::effect_boundaries`] so the DDCP3
-    /// partition/callsite record carries them explicitly (empty for a legal
-    /// program).
+    /// [`PreparedRegionDerivation::effect_boundaries`] so a partition record
+    /// can carry them explicitly (empty for a legal program).
     ///
     /// # Errors
     ///
@@ -1161,26 +1149,25 @@ impl DeviceSemantics {
         order
     }
 
-    /// DDCP1-U5 / contract §Prepared submission regions — validate a
-    /// prepared-submission-region partition fail-closed.
+    /// Validate a prepared-submission-region partition fail-closed.
     ///
     /// A prepared submission region **cannot cross** an observation boundary,
     /// a cancellation boundary, or any other CPU-effect/host-control point;
     /// any candidate group containing one is split at that point or the
-    /// program fails closed (rule 3). Over the compiler-derived surface this
+    /// program fails closed. Over the compiler-derived surface this
     /// cross-check proves:
     ///
-    /// - **Totality** (rule 1/4): every launch is a member of exactly one
-    ///   region — an unassigned or duplicated launch fails closed.
-    /// - **No-crossing** (rule 3): an observation point in a region's
-    ///   interior (any member except the last) forces a CPU readback
-    ///   between members — the region fails closed.
-    /// - **Connectivity** (rule 1): the members of one region are
-    ///   path-connected through the carried dependency edges.
+    /// - **Totality**: every launch is a member of exactly one region — an
+    ///   unassigned or duplicated launch fails closed.
+    /// - **No-crossing**: an observation point in a region's interior (any
+    ///   member except the last) forces a CPU readback between members — the
+    ///   region fails closed.
+    /// - **Connectivity**: the members of one region are path-connected
+    ///   through the carried dependency edges.
     ///
     /// `ad`/Sermo, cancellation, and unresolved CPU-effect boundaries are
-    /// rejected by the device/AIR legality surface (DDCP1-U6) before region
-    /// formation — the regions of a legal program cannot cross them.
+    /// rejected by the device legality surface before region formation — the
+    /// regions of a legal program cannot cross them.
     ///
     /// # Errors
     ///
@@ -1278,7 +1265,7 @@ fn find(parent: &mut [usize], mut x: usize) -> usize {
 /// Split a topologically-ordered connected component at every declared
 /// observation point: a launch carrying a declared observation is a CPU
 /// readback boundary — it ends its region and the following members start a
-/// new region (contract §Prepared submission regions rule 3).
+/// new region.
 fn split_at_observation_points(
     observations: &[ObservationFact],
     ordered: Vec<LaunchId>,

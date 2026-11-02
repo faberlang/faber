@@ -1,13 +1,15 @@
-//! Target-neutral capability vocabulary and proof-bearing answers.
+//! Target-neutral capability vocabulary exchanged between analysis and its consumers.
 //!
-//! This module names semantic capabilities without naming a target carrier,
-//! trait, lifetime, or source annotation. It contains values and immutable
-//! summaries only. Derivation belongs to the semantic authorities that already
-//! own type, access, flow, identity, and visibility facts.
+//! Semantic query implementations in `radix-semantic` produce answers and summaries from one
+//! coherent set of type, access, flow, provenance, and visibility facts. Consumers receive
+//! either a proof payload or a classified rejection; absence and unresolved inference must
+//! never be guessed into a proof. An unfinished recursive walk also converts to rejection.
 //!
-//! A capability answer is deliberately not a boolean. A missing or unresolved
-//! fact must remain distinguishable from a proof that a capability is absent;
-//! later consumers can then reject without guessing.
+//! These are serializable data carriers, not validators or unforgeable proof tokens. Public
+//! fields and constructors do not check that the proof variant matches the queried kind.
+//! Producers must preserve that correspondence and carry the matching type/index arenas and
+//! definition namespace. Place use-site keys and semantic derivation deliberately live outside
+//! this crate so the vocabulary has no HIR dependency. No diagnostics or I/O occur here.
 
 use crate::{DefId, IndexId, TypeId};
 use serde::{Deserialize, Serialize};
@@ -33,7 +35,7 @@ pub enum CapabilityFamily {
     Function,
 }
 
-/// Type-level capability kinds (T-CAP-01 through T-CAP-08).
+/// Type-level properties that a semantic query may prove.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TypeCapabilityKind {
     /// The value can be transferred to an owning destination.
@@ -55,7 +57,7 @@ pub enum TypeCapabilityKind {
 }
 
 impl TypeCapabilityKind {
-    /// All type capability rows in their stable ledger order.
+    /// All type capability kinds in deterministic vocabulary order.
     pub const ALL: [Self; 8] = [
         Self::Transferable,
         Self::ExplicitlyDuplicable,
@@ -70,9 +72,8 @@ impl TypeCapabilityKind {
 
 /// Index-level capability kinds.
 ///
-/// T-CAP-08 is the type-facing capability. This companion kind gives later
-/// semantic queries a place to ask whether one existing [`IndexId`] is solved,
-/// without allocating a second index identity.
+/// The type-facing query describes all observable indices together. This companion query
+/// asks whether one existing [`IndexId`] is solved without allocating another identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum IndexCapabilityKind {
     /// The index expression has a settled, observable identity.
@@ -84,7 +85,7 @@ impl IndexCapabilityKind {
     pub const ALL: [Self; 1] = [Self::SolvedIdentity];
 }
 
-/// Place/value capability kinds (P-CAP-01 through P-CAP-08).
+/// Place/value properties queried at a particular HIR use site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlaceCapabilityKind {
     /// The value may be read at the use site.
@@ -106,7 +107,7 @@ pub enum PlaceCapabilityKind {
 }
 
 impl PlaceCapabilityKind {
-    /// All place/value capability rows in their stable ledger order.
+    /// All place/value capability kinds in deterministic vocabulary order.
     pub const ALL: [Self; 8] = [
         Self::Readable,
         Self::Writable,
@@ -119,7 +120,7 @@ impl PlaceCapabilityKind {
     ];
 }
 
-/// Function-boundary capability kinds (F-CAP-01 through F-CAP-06).
+/// Settled facts required at a function boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FunctionCapabilityKind {
     /// Parameter access posture is settled.
@@ -137,7 +138,7 @@ pub enum FunctionCapabilityKind {
 }
 
 impl FunctionCapabilityKind {
-    /// All function-boundary capability rows in their stable ledger order.
+    /// All function-boundary capability kinds in deterministic vocabulary order.
     pub const ALL: [Self; 6] = [
         Self::ParameterAccessPosture,
         Self::CapturePosture,
@@ -235,7 +236,10 @@ impl fmt::Display for CapabilityReason {
     }
 }
 
-/// A proof or a classified fail-closed reason.
+/// A semantic authority's proof payload or a classified fail-closed rejection.
+///
+/// `Rejected` means no usable proof, not necessarily that the capability is false. These
+/// constructors only wrap data; the producer is responsible for establishing the proof.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CapabilityAnswer<P> {
     /// The semantic authority proved the requested capability.
@@ -245,25 +249,25 @@ pub enum CapabilityAnswer<P> {
 }
 
 impl<P> CapabilityAnswer<P> {
-    /// Construct a proven answer.
+    /// Wrap an already established proof without checking it.
     #[must_use]
     pub const fn proven(proof: P) -> Self {
         Self::Proven(proof)
     }
 
-    /// Construct a fail-closed answer.
+    /// Wrap a reason why no usable proof is available.
     #[must_use]
     pub const fn rejected(reason: CapabilityReason) -> Self {
         Self::Rejected(reason)
     }
 
-    /// Construct the standard missing-authority answer.
+    /// Reject with `MissingFact` when the required authoritative fact is absent.
     #[must_use]
     pub const fn missing_fact() -> Self {
         Self::Rejected(CapabilityReason::MissingFact)
     }
 
-    /// Borrow the proof when this answer is proven.
+    /// Borrow the proof, or return `None` for any rejected answer.
     #[must_use]
     pub fn proof(&self) -> Option<&P> {
         match self {
@@ -272,7 +276,7 @@ impl<P> CapabilityAnswer<P> {
         }
     }
 
-    /// Return the classified rejection when this answer is not proven.
+    /// Return the rejection reason, or `None` for a proven answer.
     #[must_use]
     pub const fn reason(&self) -> Option<CapabilityReason> {
         match self {
@@ -298,7 +302,9 @@ pub enum RecursionOutcome<P> {
 }
 
 impl<P> RecursionOutcome<P> {
-    /// Convert a recursive walk outcome to the public fail-closed answer.
+    /// Consume the walk state, preserving its proof or rejection reason.
+    ///
+    /// An active `Visiting` state becomes `UnsupportedRecursion`, never a provisional proof.
     #[must_use]
     pub fn into_answer(self) -> CapabilityAnswer<P> {
         match self {
@@ -309,12 +315,13 @@ impl<P> RecursionOutcome<P> {
     }
 }
 
-/// A settled indexed identity carried by a T-CAP-08 proof.
+/// Observable index components carried by a solved-indexed-identity proof.
 ///
-/// `dimensions`, `tuple_order`, and `size_arguments` retain source-semantic
-/// order. `None` means that component is not applicable to the type, while a
-/// present [`IndexId`] is an observable component that a representation must
-/// preserve or validate later.
+/// `dimensions`, `tuple_order`, and `size_arguments` retain source-semantic order; empty
+/// vectors contribute no components. `None` means an optional component is not applicable,
+/// not an unsolved hole. Every present [`IndexId`] must belong to the producer's index arena
+/// and denote a solved component that a representation preserves or validates later. This
+/// record does not perform those checks.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SolvedIndexedIdentity {
     /// Observable scalar width, when the type has one.
@@ -334,21 +341,21 @@ pub struct SolvedIndexedIdentity {
 /// Target-neutral proof values for type capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TypeCapabilityProof {
-    /// T-CAP-01.
+    /// An owning transfer is permitted.
     Transferable,
-    /// T-CAP-02; distinct from trivial duplication.
+    /// Explicit duplication is permitted; this does not assert trivial duplication.
     ExplicitlyDuplicable,
-    /// T-CAP-03; distinct from explicit duplication.
+    /// Duplication has trivial semantics, not merely an explicit duplication operation.
     TriviallyDuplicable,
-    /// T-CAP-04; distinct from reflexivity.
+    /// Strict same-type equality is available, without asserting reflexivity.
     StrictlyEqual,
-    /// T-CAP-05; distinct from strict equality.
+    /// Strict equality is reflexive for every value.
     ReflexivelyEqual,
-    /// T-CAP-06; distinct from equality eligibility.
+    /// A canonical hash law is available and consistent with strict equality.
     CanonicalHashEligible,
-    /// T-CAP-07.
+    /// The language ordering law is available.
     Ordered,
-    /// T-CAP-08.
+    /// Observable indexed identity is solved and retained.
     SolvedIndexedIdentity(SolvedIndexedIdentity),
 }
 
@@ -371,25 +378,25 @@ pub enum Liveness {
 /// Target-neutral proof values for place/value capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlaceCapabilityProof {
-    /// P-CAP-01.
+    /// Reading is permitted at the queried use site.
     Readable,
-    /// P-CAP-02.
+    /// Writing is permitted at the queried use site.
     Writable,
-    /// P-CAP-03.
+    /// Mutable access is permitted at the queried use site.
     Mutable,
-    /// P-CAP-04.
+    /// Moving is permitted at the queried use site.
     Movable,
-    /// P-CAP-05.
+    /// Shared borrowing is permitted at the queried use site.
     SharedBorrowable,
-    /// P-CAP-06.
+    /// Mutable borrowing is permitted at the queried use site.
     MutablyBorrowable,
-    /// P-CAP-07.
+    /// Duplication followed by ownership is permitted at the queried use site.
     DuplicateThenOwn,
-    /// P-CAP-08.
+    /// Settled source liveness at the queried use site; the payload may be live or dead.
     Liveness(Liveness),
 }
 
-/// Parameter access posture, intentionally independent of target references.
+/// Parameter access posture, independent of target reference representations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ParameterAccessPosture {
     /// The parameter is received as an owned value.
@@ -470,7 +477,7 @@ pub struct RegionRelationship {
 /// Settled required-region relationships for a function boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RequiredRegionRelationships {
-    /// Relationships in deterministic authority order.
+    /// Relationships in deterministic authority order; empty means none are required.
     pub relationships: Vec<RegionRelationship>,
 }
 
@@ -488,45 +495,53 @@ pub enum ExportVisibility {
 /// Target-neutral proof values for function-boundary capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FunctionCapabilityProof {
-    /// F-CAP-01.
+    /// Parameter access postures; empty for a boundary with no parameters.
     ParameterAccess(Vec<ParameterAccess>),
-    /// F-CAP-02.
+    /// Capture requirements; empty for a boundary with no captures.
     Capture(Vec<CaptureRequirement>),
-    /// F-CAP-03.
+    /// Settled body effects and alternate-exit posture.
     Effects(EffectPosture),
-    /// F-CAP-04.
+    /// Settled return provenance, including the non-borrow case.
     ReturnedBorrow(ReturnedBorrowProvenance),
-    /// F-CAP-05.
+    /// Settled outlives requirements; an empty list requires no relationships.
     RequiredRegions(RequiredRegionRelationships),
-    /// F-CAP-06.
+    /// Settled visibility at the exported boundary.
     ExportedVisibility(ExportVisibility),
 }
 
+/// Proof-or-rejection answer for a type property.
 pub type TypeCapabilityAnswer = CapabilityAnswer<TypeCapabilityProof>;
+/// Proof-or-rejection answer for one index identity.
 pub type IndexCapabilityAnswer = CapabilityAnswer<IndexCapabilityProof>;
+/// Proof-or-rejection answer for a place at a particular use site.
 pub type PlaceCapabilityAnswer = CapabilityAnswer<PlaceCapabilityProof>;
+/// Proof-or-rejection answer for a function-boundary property.
 pub type FunctionCapabilityAnswer = CapabilityAnswer<FunctionCapabilityProof>;
 
-/// Immutable type capability summary keyed by an existing [`TypeId`].
+/// Snapshot of type capability answers keyed by an existing [`TypeId`].
+///
+/// The ID and every proof must describe the same analysis snapshot. Public fields allow
+/// assembly, but each proven payload must match its field's capability kind; this is not
+/// checked here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeCapabilitySummary {
     /// Existing type-table identity.
     pub type_id: TypeId,
-    /// T-CAP-01.
+    /// Whether transfer to an owning destination is proved.
     pub transferable: TypeCapabilityAnswer,
-    /// T-CAP-02.
+    /// Whether explicit duplication before ownership is proved.
     pub explicitly_duplicable: TypeCapabilityAnswer,
-    /// T-CAP-03.
+    /// Whether trivial duplication is proved.
     pub trivially_duplicable: TypeCapabilityAnswer,
-    /// T-CAP-04.
+    /// Whether strict same-type equality is proved.
     pub strict_equality: TypeCapabilityAnswer,
-    /// T-CAP-05.
+    /// Whether reflexivity of strict equality is proved.
     pub reflexive_equality: TypeCapabilityAnswer,
-    /// T-CAP-06.
+    /// Whether canonical hashing consistent with strict equality is proved.
     pub canonical_hash_eligibility: TypeCapabilityAnswer,
-    /// T-CAP-07.
+    /// Whether the language ordering law is proved.
     pub ordering: TypeCapabilityAnswer,
-    /// T-CAP-08.
+    /// Whether all observable indexed identity is solved and retained.
     pub solved_indexed_identity: TypeCapabilityAnswer,
 }
 
@@ -548,7 +563,7 @@ impl TypeCapabilitySummary {
         }
     }
 
-    /// Return the answer for one type capability kind.
+    /// Borrow the stored field for `kind` without deriving or validating a proof.
     #[must_use]
     pub fn capability(&self, kind: TypeCapabilityKind) -> &TypeCapabilityAnswer {
         match kind {
@@ -564,7 +579,9 @@ impl TypeCapabilitySummary {
     }
 }
 
-/// Immutable index capability summary keyed by an existing [`IndexId`].
+/// Snapshot of a solved-index answer keyed by an existing [`IndexId`].
+///
+/// The ID is meaningful only with its originating index arena; this record does not solve it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct IndexCapabilitySummary {
     /// Existing index-table identity.
@@ -585,23 +602,25 @@ impl IndexCapabilitySummary {
     }
 }
 
-/// Immutable function-boundary capability summary keyed by an existing
-/// function [`DefId`].
+/// Snapshot of function-boundary answers keyed by an existing function [`DefId`].
+///
+/// All referenced definitions must share the producer's namespace. Proven variants must
+/// match their fields; neither correspondence nor completeness is validated here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FunctionCapabilitySummary {
     /// Existing function or method definition identity.
     pub def_id: DefId,
-    /// F-CAP-01.
+    /// Whether parameter access postures are settled.
     pub parameter_access_posture: FunctionCapabilityAnswer,
-    /// F-CAP-02.
+    /// Whether capture postures are settled.
     pub capture_posture: FunctionCapabilityAnswer,
-    /// F-CAP-03.
+    /// Whether effects and alternate-exit posture are settled.
     pub effects_and_alternate_exit: FunctionCapabilityAnswer,
-    /// F-CAP-04.
+    /// Whether returned-borrow provenance is settled.
     pub returned_borrow_provenance: FunctionCapabilityAnswer,
-    /// F-CAP-05.
+    /// Whether required outlives relationships are settled.
     pub required_region_relationships: FunctionCapabilityAnswer,
-    /// F-CAP-06.
+    /// Whether exported visibility is settled.
     pub exported_visibility: FunctionCapabilityAnswer,
 }
 
@@ -621,7 +640,7 @@ impl FunctionCapabilitySummary {
         }
     }
 
-    /// Return the answer for one function capability kind.
+    /// Borrow the stored field for `kind` without deriving or validating a proof.
     #[must_use]
     pub fn capability(&self, kind: FunctionCapabilityKind) -> &FunctionCapabilityAnswer {
         match kind {

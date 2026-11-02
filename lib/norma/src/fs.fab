@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # fs.fab - File System Device
 #
 # Etymology: fs — ground / base, local file I/O; Latin locale spelling `solum`.
@@ -14,6 +13,7 @@ locale = "en"
 # async caller posture. Text, bytes, and lines use distinct public operations.
 
 import from "norma:value" value
+
 import from "norma:fault" fault
 
 # =============================================================================
@@ -59,14 +59,14 @@ class FileStatus {
 
 # Read entire file as text (sync)
 @ public
-@ radix type T mut string list<string> list<b8>
+@ radix { param = T, allowed = string, allowed = list<string>, allowed = list<b8> }
 fn read_file<T>(string path) → T ⇥ fault.IoFault {
     return call 'solum:lege' (path) ↦ T
 }
 
 # Read entire file as text with async caller materialization.
 @ public
-@ radix type T mut string list<string> list<b8>
+@ radix { param = T, allowed = string, allowed = list<string>, allowed = list<b8> }
 @ future
 fn read_file_async<T>(string path) → T ⇥ fault.IoFault {
     return call 'solum:lege' (path) ↦ T
@@ -263,16 +263,7 @@ fn status_bool(value raw, string key) → bool {
 }
 
 fn status_from(value raw) → FileStatus {
-    return FileStatus {
-        mode = status_int(raw, "mode"),
-        link_count = status_int(raw, "link_count"),
-        owner = status_int(raw, "owner"),
-        group = status_int(raw, "group"),
-        byte_length = status_int(raw, "byte_length"),
-        modified = status_int(raw, "modified"),
-        is_directory = status_bool(raw, "is_directory"),
-        is_symlink = status_bool(raw, "is_symlink")
-    }
+    return FileStatus { mode = status_int(raw, "mode"), link_count = status_int(raw, "link_count"), owner = status_int(raw, "owner"), group = status_int(raw, "group"), byte_length = status_int(raw, "byte_length"), modified = status_int(raw, "modified"), is_directory = status_bool(raw, "is_directory"), is_symlink = status_bool(raw, "is_symlink") }
 }
 
 # Get file details (sync). lstat: does not follow the last symlink.
@@ -496,9 +487,7 @@ fn temp_dir() → string {
 
 @ private
 fn join_two(string base, string segment) → string {
-    if base.ends_with("/") {
-        return "§§"(base, segment)
-    }
+    if base.ends_with("/") then return "§§"(base, segment)
     return "§/§"(base, segment)
 }
 
@@ -519,7 +508,6 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
         if segment ≡ "" {
             throw "empty path segment in solum.glob pattern"
         }
-
         mut list<string> proximos ← []
         if segment ≡ "*" {
             for from candidatos let base {
@@ -542,7 +530,6 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
                 }
             }
         }
-
         candidatos ← proximos
         index ← index + 1
     }

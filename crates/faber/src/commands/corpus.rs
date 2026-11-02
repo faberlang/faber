@@ -1,7 +1,40 @@
-//! Verify explicit corpus cases against a selected execution target.
+//! Suite loading, target dispatch, bounded children, and runner verdicts for `faber corpus`.
+//!
+//! Accepts CLI `CorpusArgs`: either a directory containing `corpus.toml` or a bare source/package
+//! input. Loading constructs `Case` records with one selected `TargetExpectation`, merged output
+//! oracles, working directories, and timeouts. All suite cases are validated before selection or
+//! execution, so filtering cannot hide a malformed unselected case. There are no compiler arenas
+//! here: child commands and target executors own analysis, analyzed HIR, and validated MIR.
+//!
+//! Target dispatch is separate from compiler target availability. `runner` executes here;
+//! feature-gated `rust`, `canonical`, `gpu`, and `clif-jit` executors live in sibling files under
+//! `corpus/`. Other names use `external.rs` and a suite recipe. `selection.rs` owns selectors and
+//! domain/category validation; product compilation/execution lives in `faber_cli::package`.
+//!
+//! Loader invariants: manifest versions and known keys are checked, every selected target has a
+//! case or inherited expectation, and failure pins identify a supported phase and oracle.
+//! `rejects` shares known-failure judging but retains its report label; not-applicable pins carry
+//! a reason and run no program. Case-relative paths reject absolute or parent components, and
+//! named-root inputs additionally undergo canonical containment checks. Ordinary input, stdin,
+//! and golden paths have lexical checks, not a symlink sandbox. Goldens are read during execution.
+//!
+//! Effects include reading manifests/fixtures, locating or materializing runtimes, launching child
+//! commands, draining both output pipes, and killing process groups on timeout. Build executors may
+//! write under `<suite>/target/corpus/<lane>`. The runner caps concurrency and restores suite order
+//! before printing schema-1 JSON case rows and a final summary to stdout; its human summary goes to
+//! stderr. Other executors own their corresponding row and summary production.
+//!
+//! Load/configuration failures stop before execution with classified exit statuses; `fail_*`
+//! helpers print a JSON error row. Missing features use the relevant feature gate. During runner
+//! execution, unreadable fixtures, child errors, and stale pins become failing rows rather than
+//! aborting later cases. Worker panics are resumed on the main thread, not converted to verdicts.
+//! A completed summary returns normally only when at least one case was judged and none failed;
+//! all-not-applicable or failing runs exit 1. Executor-wide setup failures may exit earlier.
 
 #[cfg(feature = "hir-rust")]
 mod canonical;
+#[cfg(feature = "mir-clif")]
+mod clif_jit;
 mod external;
 #[cfg(feature = "mir-llvm")]
 mod gpu;
@@ -32,7 +65,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Bound for one child process of a case: emit, compile, run, or verify.
+/// Default wall-clock bound, in seconds, for a case child; individual run pins may override it.
+/// Setup uses at least this bound, while process cleanup can add drain grace.
 const CASE_TIMEOUT_SECS: u64 = 120;
 /// Bound for one suite-level step shared by every case: a batched Cargo build or a
 /// target prepare command. Those compile many members at once and legitimately outlast
@@ -42,17 +76,32 @@ const SUITE_STEP_TIMEOUT: Duration = Duration::from_secs(600);
 /// that called `setsid` escapes the group kill and can still hold a pipe.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
+/// One suite's `corpus.toml`, read from the suite root. `deny_unknown_fields`
+/// keeps a misspelled key from silently configuring nothing: an unknown key
+/// fails the load instead of being ignored.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SuiteManifest {
+    /// Manifest version; only `1` loads, any other is rejected in `load_suite`.
     version: u32,
+    /// Directory, relative to the suite root, searched recursively for cases
+    /// (`find_cases` looks for `case.toml` markers inside it).
     cases_dir: PathBuf,
+    /// True when the `rust` and `canonical` lanes must run against the runtime
+    /// embedded in this binary rather than a path the suite configures; the
+    /// suite then must not set those targets' `runtime` at all.
     #[serde(default)]
     embedded_only: bool,
+    /// The `[targets.<name>]` recipe table. Only the selected target's recipe
+    /// is loaded; the built-in executors (`runner`, `clif-jit`) need none.
     #[serde(default)]
     targets: BTreeMap<String, SuiteTarget>,
+    /// Named input directories (`[roots]`), which may be outside the suite. A case selects one
+    /// with `input_root`; its canonicalized input must remain inside that canonical root.
     #[serde(default)]
     roots: BTreeMap<String, PathBuf>,
+    /// Group-level pins (`[expectations.<group>.<target>]`) a case
+    /// inherits when neither it nor the `clif-jit` fallback supplies a pin.
     #[serde(default)]
     expectations: BTreeMap<String, BTreeMap<String, TargetExpectation>>,
     /// Domain name to its categories; the partition `--domain`/`--category` select by.
@@ -64,17 +113,36 @@ struct SuiteManifest {
     product_categories: BTreeMap<String, String>,
 }
 
+/// One `[targets.<name>]` recipe: how the `external` lane turns a case's
+/// emitted source into a runnable artifact. The built-in executors (`runner`,
+/// `clif-jit`) use none of this; `rust` and `canonical` read only `runtime`;
+/// `gpu` reads only `mode`. Command lists are templates whose `{suite}`,
+/// `{runtime}`, `{workspace}`, `{case_dir}`, `{source}` and `{artifact}`
+/// placeholders the lane substitutes before spawning.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SuiteTarget {
+    /// Path to the target's runtime library. `None` is allowed outside the Rust lanes, or when
+    /// `embedded_only` will supply it. Rust lanes require a directory with `Cargo.toml`.
+    /// Configured paths are resolved relative to the suite, checked, and canonicalized at load.
     runtime: Option<PathBuf>,
+    /// Execution shape the `external` lane takes: `external` (the default),
+    /// `build`, `emit`, `roundtrip`, `mir` or `none`. The `gpu` lane instead
+    /// requires `mode = "gpu"`. The lane validates the rest of the recipe
+    /// against the mode (for example `external` needs `extension` and `run`).
     mode: Option<String>,
+    /// Emitter name handed to `faber emit -t <emit>` to produce the case source.
     emit: Option<String>,
+    /// File extension for the emitted source and the built artifact.
     extension: Option<String>,
+    /// Suite-level command run once before any case (typically a runtime
+    /// build), shared by every case and bounded by the suite-step timeout.
     #[serde(default)]
     prepare: Vec<String>,
+    /// Command that compiles the emitted source into `{artifact}`.
     #[serde(default)]
     build: Vec<String>,
+    /// Command that runs the case, with the case's `args` appended.
     #[serde(default)]
     run: Vec<String>,
     /// Run command for a package case whose `faber build` printed a linked
@@ -88,94 +156,197 @@ struct SuiteTarget {
     /// emit-and-link recipe.
     #[serde(default)]
     product: bool,
+    /// Extra files written into the case workspace before building (a
+    /// `go.mod`, a module map), each a template expanded with the lane's paths.
     #[serde(default)]
     files: BTreeMap<PathBuf, String>,
+    /// Symlinks created in the case workspace (for example a runtime into
+    /// `node_modules`); the value is the expanded link destination.
     #[serde(default)]
     links: BTreeMap<PathBuf, String>,
+    /// Exact stdout lines replaced before comparison: a run may print paths or
+    /// timings that differ between machines, so the golden pins the stable text.
     #[serde(default)]
     stdout_lines: BTreeMap<String, String>,
 }
 
+/// A suite after loading, for one selected target: the validated cases in
+/// suite order, that target's recipe (absent for the built-in executors), and
+/// the domain table the selectors partition by, when the suite has one.
 struct LoadedSuite {
+    /// Case records sorted by manifest path; selection retains their relative order.
     cases: Vec<Case>,
+    /// Selected recipe with resolved runtime context; `None` for `runner` and `clif-jit`.
     recipe: Option<SuiteTarget>,
+    /// Validated category partition, or `None` when the suite declares no domains.
     domains: Option<selection::DomainTable>,
 }
 
+/// One `case.toml` as written, before paths and expectations are resolved by
+/// `parse_case`. `deny_unknown_fields` keeps a misspelled key from silently
+/// dropping a pin: an unknown key fails the case load instead.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CaseManifest {
+    /// Manifest version; only `1` loads.
     version: u32,
+    /// Case id overriding the default (the manifest's path relative to the
+    /// cases root, with `/` separators).
     id: Option<String>,
+    /// Expectation group this case inherits pins from when it has none of its
+    /// own for a target.
     group: Option<String>,
+    /// Category in the suite's `[domains]` partition; required once the suite
+    /// has a table, and its domain then fills `Case::domain`.
     category: Option<String>,
+    /// Domain the case claims; optional, but must agree with the category's.
     domain: Option<String>,
+    /// Name of a suite `[roots]` entry the `input` is resolved inside. When
+    /// set, the case's working directory becomes the input's own directory
+    /// rather than the manifest's.
     input_root: Option<String>,
+    /// The case's input, relative to the manifest directory or to `input_root`.
     input: PathBuf,
+    /// Program arguments for the run, unless the target pin overrides them.
     #[serde(default)]
     args: Vec<String>,
+    /// Stdin fixture for the run, relative to the manifest directory.
     stdin: Option<PathBuf>,
+    /// Base `[expect]` oracle merged under the target pin's own `expect`.
     expect: Option<RawExpected>,
+    /// Per-target pins; the selected target's is taken (with the `clif-jit`
+    /// fallback to `runner`).
     #[serde(default)]
     targets: BTreeMap<String, TargetExpectation>,
 }
 
+/// An `[expect]` table as written in a manifest, before its file paths are
+/// resolved. Field meanings are documented on `Expected`; the two layers
+/// exist so a target pin can overlay a case-wide base with per-target values.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawExpected {
+    /// Exact exit code required (see `Expected::exit`).
     exit: Option<i32>,
+    /// Set when any nonzero exit satisfies the oracle.
     exit_nonzero: Option<bool>,
+    /// Stdout golden file, relative to the manifest directory.
     stdout: Option<PathBuf>,
+    /// Stderr golden file, relative to the manifest directory.
     stderr: Option<PathBuf>,
+    /// Fragment that must appear somewhere in stdout.
     stdout_contains: Option<String>,
+    /// Fragment that must appear somewhere in stderr.
     stderr_contains: Option<String>,
+    /// Permit an exit-only pass without an output assertion. Normal run judging still compares
+    /// any supplied goldens/fragments; see `Expected::check_only` for the library fallback.
     check_only: Option<bool>,
 }
 
+/// The merged output oracle a judge compares one run against: the case-wide
+/// `[expect]` overlaid by the target pin's own `expect` (target values win
+/// field by field), with `exit = 0` and `exit_nonzero = false` defaulted.
+/// `None`-valued fields are not "not yet computed" — they mean this run is
+/// not compared on that axis at all.
 struct Expected {
+    /// Exit code the run must produce, ignored while `exit_nonzero` is set.
     exit: i32,
+    /// Any nonzero exit satisfies the oracle: the case pins "fails", not a
+    /// specific failure code (a trap or a signal exit also qualifies).
     exit_nonzero: bool,
+    /// Golden stdout file; compared through `normalize_stdout` (line-oriented,
+    /// newline-shape insensitive). A missing file fails the case at read time.
     stdout: Option<PathBuf>,
+    /// Golden stderr file; compared byte-exact, with no normalization.
     stderr: Option<PathBuf>,
+    /// Fragment stdout must contain (used where a full golden is too brittle).
     stdout_contains: Option<String>,
+    /// Fragment stderr must contain.
     stderr_contains: Option<String>,
+    /// Permit an exit-only execution pass when no output oracle is supplied. Normal run judging
+    /// still compares other output assertions. On the runner lane this also permits the no-entry
+    /// fallback: a passing pin is then judged only by check/lower success, ignoring output oracles.
     check_only: bool,
 }
 
+/// One `[targets.<name>]` pin in a case (or the group pin it inherited):
+/// what the selected target must do with this case and how a divergence from
+/// that is recognized.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TargetExpectation {
+    /// The verdict shape this pin asks for.
     outcome: Outcome,
+    /// Where the pinned behavior is observed: `emit`, `build`, `run`, or
+    /// `format` on the `canonical` lane. `None` means the executor's default
+    /// phase (the run, for the in-memory lanes).
     phase: Option<String>,
+    /// What oracle a `known-fail` pin has: `diagnostic` (the default), `stdout-mismatch`,
+    /// `nonzero-exit`, or `exit-mismatch`. The last three judge run output/status; `runner` and
+    /// `clif-jit` accept stdout mismatch but reject the two exit-only failure kinds.
     failure_kind: Option<String>,
+    /// Exact process exit code sustaining a known `exit-mismatch` run pin. `None` leaves the
+    /// observed divergence unpinned beyond differing from the expected code. When present,
+    /// validation also requires a different expected exit and a stderr fragment.
+    observed_exit: Option<i32>,
+    /// Program arguments replacing the case-wide list; `Some([])` deliberately clears it.
     args: Option<Vec<String>>,
+    /// Diagnostic fragment (or rustfmt/Clippy text) naming a diagnostic failure; required for
+    /// diagnostic `known-fail`/`rejects` pins and expected emit rejection on a passing case.
+    /// Output/status failure kinds have their own oracles instead.
     diagnostic_contains: Option<String>,
+    /// Why a `not-applicable` pin does not apply; required, and surfaced in
+    /// the case row.
     reason: Option<String>,
+    /// Per-target `expect` overlay; absent fields inherit the case-wide base, while absent
+    /// tables leave the base untouched. Paths remain relative to the case manifest directory.
     expect: Option<RawExpected>,
+    /// Bound for the run phase in seconds; the setup phases keep at least the
+    /// default case bound (`Case::setup_timeout`).
     timeout_secs: Option<u64>,
+    /// Optional human-readable justification for a genuine `known-fail` pin; absence is accepted.
+    /// If supplied it must be nonblank, and is refused on other outcomes, including `rejects`.
     known_fail_why: Option<String>,
+    /// Set at load when the written outcome was `rejects`: the refusal is the
+    /// tested behavior, so the pin shares the known-fail machinery but
+    /// reports under its own label (`relabel_expected_fail`).
     #[serde(skip)]
     rejects: bool,
 }
 
+/// What a case pins for one target.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Outcome {
+    /// Match the lane's passing oracle; an emit-phase pass may intentionally expect refusal
+    /// when its nonzero exit and diagnostic are pinned.
     Pass,
+    /// The target is known to fail the case today; the pin names the phase and
+    /// a stable oracle, and a passing run is itself a failure (a stale pin).
     KnownFail,
+    /// The target does not apply to this case; reported without judging, and
+    /// a run of only such cases proved nothing (it cannot exit green).
     NotApplicable,
+    /// The target must refuse at the pinned phase (including format on the canonical lane).
+    /// Kept distinct from `KnownFail` on disk, folded into it at load so the same phase/oracle
+    /// checks apply; `TargetExpectation::rejects` preserves its final report label.
     Rejects,
 }
 
-/// An [`Outcome`] that a target actually judges; `NotApplicable` cases are
+/// An `Outcome` that a target actually judges; `NotApplicable` cases are
 /// reported before judging and never reach it.
 #[derive(Clone, Copy)]
 enum Judged {
+    /// The pin asks for success; success is the only passing verdict.
     Pass,
+    /// The pin expects the pinned failure to reproduce exactly as pinned.
     KnownFail,
 }
 
 impl Outcome {
+    /// Fold into the judging vocabulary: pass and known-fail (a `rejects` pin
+    /// arrives already folded, with `rejects` set) are judged; not-applicable
+    /// is only ever reported.
     fn judged(self) -> Option<Judged> {
         match self {
             Self::Pass => Some(Judged::Pass),
@@ -185,23 +356,45 @@ impl Outcome {
     }
 }
 
+/// One case, fully resolved for the selected target and ready to execute.
+/// Built by `parse_case` (suite cases) or `single_case` (a bare input); the
+/// executors only read it and never mutate it.
 struct Case {
+    /// Case id for rows and diagnostics: the manifest's `id`, or the manifest
+    /// directory's path relative to the cases root. Not a filesystem path —
+    /// a suite may pin any string.
     id: String,
+    /// Category in the suite's `[domains]` partition, filled by
+    /// `DomainTable::tag_cases` (and the domain with it).
     category: Option<String>,
+    /// Domain assigned from the category by `DomainTable::tag_cases`; `None` without a table.
     domain: Option<String>,
+    /// Working directory for every child process of the case: the manifest
+    /// directory, or the input's own directory for a rooted input, so a
+    /// program's relative file reads behave as they would for a user.
     dir: PathBuf,
+    /// Absolute input path: a `.fab` source or a package directory.
     input: PathBuf,
+    /// Program arguments for the run: the target pin's `args` when it set
+    /// any, else the manifest's. The in-memory lanes pass them after `--`;
+    /// the external lane appends them to its run command.
     args: Vec<String>,
+    /// Stdin fixture piped to the run; `None` gives the child an empty stdin.
     stdin: Option<PathBuf>,
+    /// Merged output oracle. `None` means neither rooting, a written expect table, nor a pass pin
+    /// required one; it is not an unfinished computation. Not-applicable records can still carry
+    /// an oracle but never judge it. Accessors report missing required data as a case failure.
     expect: Option<Expected>,
+    /// The selected target's pin for this case.
     target: TargetExpectation,
+    /// Wall-clock bound for the run phase (`timeout_secs`, or the default
+    /// case bound). Setup phases use `setup_timeout` instead.
     timeout: Duration,
 }
 
 impl Case {
-    /// Rejections share the known-fail judge but stay a distinct outcome: the
-    /// compiled artifact failing on purpose is the tested behavior, not a
-    /// known breakage parked in the expected-failure bucket.
+    /// Restore `rejected` only for a reproduced `rejects` pin; leave every other status unchanged.
+    /// The shared known-fail judge does not decide whether refusal is a defect or desired behavior.
     pub(super) fn relabel_expected_fail(&self, status: &'static str) -> &'static str {
         if status == "expected-fail" && self.target.rejects {
             "rejected"
@@ -237,26 +430,66 @@ impl Case {
     }
 }
 
-/// A child process that did not produce an output within its bound.
+/// A child step that failed to spawn/poll or exceeded its execution/pipe-drain deadline.
 enum ChildError {
+    /// The process could not be spawned or polled; carrying the io::Error
+    /// keeps the "cannot start" phrasing distinct from a case verdict.
     Io(io::Error),
-    Timeout(Duration),
+    /// The exceeded bound and any captured output with a reap status. Cleanup attempts to kill
+    /// the child/group; retained bytes let batched executors identify completed work.
+    Timeout(Duration, Option<Output>),
 }
 
 impl ChildError {
+    /// The row-level phrasing of the failure: `what` names the step ("runner",
+    /// "Rust emit", …), so a timeout says which bound was exceeded.
     fn describe(&self, what: &str) -> String {
         match self {
             Self::Io(error) => format!("cannot start {what}: {error}"),
-            Self::Timeout(limit) => {
+            Self::Timeout(limit, _) => {
                 format!("timeout: {what} did not finish within {}s", limit.as_secs())
             }
         }
     }
+
+    /// Output collected before timeout cleanup completed, if the direct child was reaped.
+    /// `None` means an I/O error or no reap status, not necessarily that the pipes were empty.
+    fn partial_output(&self) -> Option<&Output> {
+        match self {
+            Self::Timeout(_, output) => output.as_ref(),
+            Self::Io(_) => None,
+        }
+    }
+
+    /// Whether the child exceeded its wall-clock bound, even if reaping failed.
+    fn is_timeout(&self) -> bool {
+        matches!(self, Self::Timeout(..))
+    }
 }
 
-/// Run `command` to completion or kill it at `limit`. The child leads its own process
-/// group so an overrun kills its descendants too (a build tool's compiler, a shell's
-/// children), not only the direct child.
+/// Messages from detached pipe readers to the bounded collector. Each stream preserves its own
+/// chunk order; there is no ordering guarantee between stdout and stderr.
+enum DrainMessage {
+    /// Bytes from stream index 0 (stdout) or 1 (stderr); no other index is valid.
+    Data(usize, Vec<u8>),
+    /// That stream stopped reading, either at EOF, after a read error, or with no pipe supplied.
+    Closed(usize),
+}
+
+/// Capture both output streams while waiting for a child, with a wall-clock deadline.
+///
+/// Replaces the command's stdin/stdout/stderr configuration. On Unix the child leads a fresh
+/// process group; timeout cleanup attempts to kill the group and direct child. Other platforms
+/// use the process-tree fallback below. Drain threads prevent full pipes from blocking the child,
+/// but captured bytes are kept in memory with no size cap. Pipe read errors end that stream and
+/// are not surfaced as `ChildError::Io`.
+///
+/// # Errors
+///
+/// Spawn/poll errors return `ChildError::Io`; exceeding the child or pipe-closure deadline returns
+/// `Timeout`, retaining partial output when a reap status is available. Cleanup is best-effort,
+/// not a guarantee that detached descendants die. Drain grace can extend beyond `limit`, including
+/// a fresh grace floor after observing normal child exit, so `limit` is not a strict return bound.
 fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<Output, ChildError> {
     command
         .stdin(stdin)
@@ -275,8 +508,21 @@ fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<O
             Ok(None) if Instant::now() >= deadline => {
                 kill_process_group(child.id());
                 child.kill().ok();
-                child.wait().ok();
-                return Err(ChildError::Timeout(limit));
+                let status = child.wait().ok();
+                let mut parts = [None, None];
+                let mut closed = [false, false];
+                collect_drains(
+                    &receiver,
+                    &mut parts,
+                    &mut closed,
+                    Instant::now() + DRAIN_GRACE,
+                );
+                let partial = status.map(|status| Output {
+                    status,
+                    stdout: parts[0].take().unwrap_or_default(),
+                    stderr: parts[1].take().unwrap_or_default(),
+                });
+                return Err(ChildError::Timeout(limit, partial));
             }
             Ok(None) => thread::sleep(Duration::from_millis(2)),
             Err(error) => return Err(ChildError::Io(error)),
@@ -288,8 +534,9 @@ fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<O
     // after the deadline still needs a fresh grace floor for in-flight drain sends;
     // with the deadline still ahead of that floor the bound is unchanged.
     let mut parts = [None, None];
+    let mut closed = [false, false];
     let collected = deadline.max(Instant::now() + DRAIN_GRACE);
-    if collect_drains(&receiver, &mut parts, collected) {
+    if collect_drains(&receiver, &mut parts, &mut closed, collected) {
         return Ok(Output {
             status,
             stdout: parts[0].take().unwrap_or_default(),
@@ -303,49 +550,83 @@ fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<O
     // joined; dropping the receiver makes their final send fail harmlessly.
     kill_process_group(child.id());
     child.wait().ok();
-    collect_drains(&receiver, &mut parts, Instant::now() + DRAIN_GRACE);
-    Err(ChildError::Timeout(limit))
+    collect_drains(
+        &receiver,
+        &mut parts,
+        &mut closed,
+        Instant::now() + DRAIN_GRACE,
+    );
+    Err(ChildError::Timeout(
+        limit,
+        Some(Output {
+            status,
+            stdout: parts[0].take().unwrap_or_default(),
+            stderr: parts[1].take().unwrap_or_default(),
+        }),
+    ))
 }
 
-/// Read a child pipe on its own detached thread so a chatty child cannot fill it
-/// and stall; the buffer goes to `drained` tagged by stream once EOF is reached.
-fn drain(
-    pipe: Option<impl Read + Send + 'static>,
-    which: usize,
-    drained: Sender<(usize, Vec<u8>)>,
-) {
+/// Read each child pipe on its own detached thread so a chatty child cannot fill it
+/// and stall. `which` must be 0 for stdout or 1 for stderr, matching `collect_drains`' arrays.
+/// `None` sends only `Closed`. Chunks are forwarded as they arrive, preserving useful progress
+/// messages when a bounded process is killed before its pipes reach EOF. Read errors are treated
+/// like EOF; a dropped receiver ends the reader when its next send fails.
+fn drain(pipe: Option<impl Read + Send + 'static>, which: usize, drained: Sender<DrainMessage>) {
     thread::spawn(move || {
-        let mut bytes = Vec::new();
         if let Some(mut pipe) = pipe {
-            pipe.read_to_end(&mut bytes).ok();
+            let mut buffer = [0_u8; 16_384];
+            loop {
+                match pipe.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => {
+                        if drained
+                            .send(DrainMessage::Data(which, buffer[..count].to_vec()))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
         }
-        drained.send((which, bytes)).ok();
+        drained.send(DrainMessage::Closed(which)).ok();
     });
 }
 
-/// Collect both drain results into `parts`, bounded by `deadline`. Returns whether
-/// both streams reported EOF in time.
-///
-/// The receiver is polled before the clock: a buffered result must never be
-/// discarded because the parent was scheduled late. `recv_timeout` with a zero
-/// remaining bound still delivers a buffered message, so results the drains
-/// already sent are collected even after the deadline passed, while a stream
-/// that has genuinely not reached EOF still times out.
+/// Collect stream chunks into caller-owned buffers until both readers stop or waiting expires.
+/// Existing buffers/closure flags are preserved so timeout cleanup can continue collection. A true
+/// result means two `Closed` messages arrived, not that reads were error-free. Buffered messages
+/// can still be consumed after `deadline`; false includes channel disconnection as well as timeout.
+/// The channel must carry only stream indices 0 and 1, or array indexing panics.
 fn collect_drains(
-    receiver: &Receiver<(usize, Vec<u8>)>,
+    receiver: &Receiver<DrainMessage>,
     parts: &mut [Option<Vec<u8>>; 2],
+    closed: &mut [bool; 2],
     deadline: Instant,
 ) -> bool {
-    while parts[0].is_none() || parts[1].is_none() {
+    while !closed[0] || !closed[1] {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match receiver.recv_timeout(remaining) {
-            Ok((which, bytes)) => parts[which] = Some(bytes),
+            Ok(DrainMessage::Data(which, bytes)) => {
+                parts[which].get_or_insert_with(Vec::new).extend(bytes);
+            }
+            Ok(DrainMessage::Closed(which)) => {
+                closed[which] = true;
+                parts[which].get_or_insert_with(Vec::new);
+            }
             Err(_) => return false,
         }
     }
     true
 }
 
+/// Kill every process in `leader`'s process group: the child was made its own
+/// group leader at spawn, so the negated pgid reaches its descendants too
+/// (a build tool's compiler, a shell's children). The standard library has
+/// no way to signal a process group, so this shells out to the external
+/// `kill` binary rather than take a libc dependency for one call. Failures
+/// are ignored: a group that is already gone is the common case, and the
+/// caller still reaps the direct child.
 #[cfg(unix)]
 fn kill_process_group(leader: u32) {
     Command::new("kill")
@@ -357,6 +638,8 @@ fn kill_process_group(leader: u32) {
         .ok();
 }
 
+/// The non-Unix fallback of the group kill: `taskkill /T` walks the child's
+/// process tree. Failures are ignored for the same reason as on Unix.
 #[cfg(not(unix))]
 fn kill_process_group(leader: u32) {
     Command::new("taskkill")
@@ -368,8 +651,9 @@ fn kill_process_group(leader: u32) {
         .ok();
 }
 
-/// One summary status shared by every target. A run where every case is
-/// not-applicable proved nothing and must not exit green.
+/// One summary status shared by every target: failures win, otherwise at least one judged result
+/// is required. Callers count reproduced `rejects` with `passed`, and not-applicable in neither
+/// success count. An empty or all-not-applicable run returns `no-applicable-cases`.
 fn summary_status(passed: usize, expected_failures: usize, failed: usize) -> &'static str {
     if failed != 0 {
         "fail"
@@ -380,6 +664,28 @@ fn summary_status(passed: usize, expected_failures: usize, failed: usize) -> &'s
     }
 }
 
+/// Load and select cases, dispatch the selected executor, or execute the runner lane here.
+///
+/// `args.input` is made absolute. Bare source/package inputs support only `runner` and `clif-jit`
+/// and cannot use suite selectors; `--expected` applies only to bare input. Suite loading validates
+/// every discovered case before applying the union of selectors. Runtime/recipe requirements are
+/// checked independently of compiled-in target gates.
+///
+/// Reads manifests/fixtures, may materialize an embedded runtime, and launches this binary as a
+/// child for runner cases. Other lanes own their workspace writes and child tools. Runner workers
+/// claim independent cases and the main thread prints their rows in suite order, with the summary
+/// last; bounded-child errors fail a row and do not stop subsequent cases.
+///
+/// # Errors
+///
+/// Invocation, load, feature, and executor setup failures terminate through classified exits.
+/// Completed runs exit 1 for failures or no applicable cases and return normally on success;
+/// dispatched executors can also return on success. This is not a `Result`-returning API.
+///
+/// # Panics
+///
+/// Runner worker panics are resumed on the main thread so an internal failure cannot disappear
+/// as a missing verdict.
 pub(super) fn cmd_corpus(args: &CorpusArgs) {
     let started = Instant::now();
     let input = package::absolutize_path(&args.input);
@@ -402,6 +708,9 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             });
         suite
     } else {
+        // A bare input has no recipe to drive a toolchain, so only the
+        // built-in executors accept it: every recipe-driven target needs a
+        // suite that names it under `[targets]`.
         let named = [
             ("--filter", args.filter.is_some()),
             ("--domain", !args.domain.is_empty()),
@@ -411,7 +720,9 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         if let Some((flag, _)) = named.iter().find(|(_, given)| *given) {
             fail_usage(&format!("{flag} applies only to a suite"));
         }
-        if args.target != "runner" {
+        // The built-in executors (`runner`, `clif-jit`) run the input through
+        // this faber binary itself; every other target is recipe-driven.
+        if !matches!(args.target.as_str(), "runner" | "clif-jit") {
             fail_usage("non-runner targets require a suite with a target recipe");
         }
         LoadedSuite {
@@ -425,7 +736,8 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
     let discover_ms = ms(discovering);
     let faber = std::env::current_exe()
         .unwrap_or_else(|error| fail(&format!("cannot locate faber executable: {error}")));
-
+    // Each executor owns its reporting and failure exits. Return after a successful dispatch
+    // so those same cases cannot accidentally run again on the default runner lane.
     if args.target == "rust" {
         #[cfg(not(feature = "hir-rust"))]
         package::target_gate::exit_target_not_in_this_build(Target::HirRust);
@@ -477,6 +789,15 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             return;
         }
     }
+    if args.target == "clif-jit" {
+        #[cfg(not(feature = "mir-clif"))]
+        fail_unavailable("clif-jit corpus target requires a faber build with feature `mir-clif`");
+        #[cfg(feature = "mir-clif")]
+        {
+            clif_jit::execute(&suite.cases, &faber, discover_ms, started);
+            return;
+        }
+    }
     if args.target != "runner" {
         external::execute(
             &suite.cases,
@@ -493,16 +814,17 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         return;
     }
 
+    // The default `runner` target is the one lane executed in this module
+    // rather than dispatched to a submodule.
     let mut passed = 0;
     let mut rejected = 0;
     let mut expected_failures = 0;
     let mut not_applicable = 0;
     let mut failed = 0;
-    // WHY: each case is an independent `faber run` child, so the suite is bound by
-    // the sum of its children rather than by this process. The launcher takes a
-    // small fixed share of the host: five concurrent lanes already saturate the
-    // machine, and a wider fan-out only adds contention. Rows are collected by
-    // case index and printed in suite order, so the JSONL stream stays stable.
+    // Independent children benefit from bounded parallelism; cap the fan-out at four to avoid
+    // letting one launcher consume every available processor during compilation/lowering.
+    // Atomic indices give each case one owner. Results are sorted before printing so scheduling
+    // affects timings, not JSON row order.
     let workers = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(4)
@@ -546,10 +868,8 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         println!("{result}");
     }
     let status = summary_status(passed + rejected, expected_failures, failed);
-    // WHY: harnesses and unit proofs grep leg logs for `failed: <n>`; the
-    // compact JSON summary cannot carry that literal. stdout is a JSON-lines
-    // stream that parsers consume line by line, so the human summary goes to
-    // stderr and stdout stays pure JSON.
+    // Keep a grep-friendly `failed: <n>` total for human logs on stderr without contaminating
+    // the machine-readable JSON-lines stream on stdout.
     eprintln!(
         "corpus {} summary: {} case(s): {passed} passed, {rejected} rejected, {expected_failures} expected-fail, {not_applicable} not-applicable, failed: {failed} [{status}]",
         args.target,
@@ -576,6 +896,18 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
     }
 }
 
+/// Build the one-case "suite" for a bare input (no `corpus.toml`): the case
+/// pins `pass` with the default runner bound, an empty argv, and a stdout
+/// golden. The golden defaults to the input's `.expected` sidecar — for a
+/// `.fab` file directly, for a package through its discovered entry unit —
+/// and `--expected` overrides it. A sidecar that does not exist or cannot be
+/// read is not a load error: it surfaces later as the case's `fail` row
+/// ("cannot read stdout golden"), like any other unreadable golden.
+///
+/// `input` must be absolute (the command absolutizes it first); an explicit golden is resolved
+/// against the current process directory, not the input directory. Package entry discovery can
+/// return a classified diagnostic; a file with no parent is a configuration error. Golden bytes
+/// are not read by this constructor.
 fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError> {
     let stdout = if let Some(path) = explicit {
         package::absolutize_path(path)
@@ -621,6 +953,7 @@ fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError
             outcome: Outcome::Pass,
             phase: None,
             failure_kind: None,
+            observed_exit: None,
             args: None,
             diagnostic_contains: None,
             reason: None,
@@ -633,6 +966,18 @@ fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError
     })
 }
 
+/// Read `corpus.toml` at an absolute suite `root`, discover every case for `target`, and resolve
+/// its recipe/runtime. Returns cases sorted by manifest path, with domain/category tags validated;
+/// selection happens later. Ordinary configured runtimes are canonicalized for stable generated
+/// manifests. Embedded Rust runtimes are obtained through product materialization instead.
+///
+/// # Errors
+///
+/// Returns `SuiteError` before any case runs: unreadable manifest/tree/runtime resolution uses
+/// `NO_INPUT`, a missing target recipe uses `USAGE`, an unavailable embedded runtime uses
+/// `UNAVAILABLE`, and invalid versions, manifests, cases, domains, or missing runtime directories
+/// use `CONFIG`. External command-template validation remains in the external executor. Golden
+/// readability and unrooted input existence are deliberately not checked here.
 fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     let manifest_path = root.join("corpus.toml");
     let text = fs::read_to_string(&manifest_path).map_err(|error| {
@@ -648,7 +993,9 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     }
     // A target the suite declares no recipe for is a bad invocation of a valid
     // suite, found before any case is read: every other target needs a recipe.
-    if target != "runner" && !suite.targets.contains_key(target) {
+    // The `clif-jit` lane, like `runner`, is a built-in executor that needs no
+    // recipe — it runs each case through this faber's own JIT.
+    if !matches!(target, "runner" | "clif-jit") && !suite.targets.contains_key(target) {
         return Err(SuiteError::with_status(
             exit_status::USAGE,
             format!("suite has no [targets.{target}] recipe"),
@@ -661,6 +1008,8 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     }
     let mut manifests = Vec::new();
     find_cases(&cases_root, &mut manifests)?;
+    // Manifest order is filesystem order; sorting by path makes both the case
+    // list and the JSONL stream deterministic across machines and runs.
     manifests.sort();
     if manifests.is_empty() {
         return Err(format!("no case.toml files under {}", cases_root.display()).into());
@@ -671,6 +1020,8 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         .collect::<Result<Vec<_>, _>>()?;
     let domains = selection::DomainTable::from_manifest(suite.domains)
         .map_err(|message| format!("invalid {}: {message}", manifest_path.display()))?;
+    // Product packages have no corpus frontmatter, so their categories are
+    // checked here against the table rather than by tag_cases.
     for (case_id, category) in &suite.product_categories {
         if !domains
             .as_ref()
@@ -684,7 +1035,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         }
     }
     selection::DomainTable::tag_cases(domains.as_ref(), &mut cases)?;
-    let recipe = if target == "runner" {
+    let recipe = if matches!(target, "runner" | "clif-jit") {
         None
     } else {
         Some(
@@ -696,11 +1047,16 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         )
     };
     let recipe = if let Some(mut recipe) = recipe {
+        // The gpu lane is not recipe-driven in the external sense; its mode
+        // exists to pin that the suite really means the GPU executor.
         if target == "gpu" && recipe.mode.as_deref() != Some("gpu") {
             return Err("gpu target requires [targets.gpu] mode = \"gpu\""
                 .to_owned()
                 .into());
         }
+        // An embedded_only suite runs the Rust lanes against the runtime
+        // compiled into this binary (a self-contained checkout): it must not
+        // also name a runtime path, and the embedded one must actually exist.
         if matches!(target, "rust" | "canonical") && suite.embedded_only {
             if recipe.runtime.is_some() {
                 return Err(format!(
@@ -727,6 +1083,9 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
             }
             recipe.runtime = Some(path);
         } else {
+            // The Rust lanes link every member against this runtime crate, so
+            // it must be present now: a missing runtime is a configuration
+            // error before any case runs, not a per-case build failure.
             if matches!(target, "rust" | "canonical") && recipe.runtime.is_none() {
                 return Err(format!(
                     "{target} target requires [targets.{target}] runtime in corpus.toml"
@@ -764,6 +1123,11 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     })
 }
 
+/// Resolve the suite's `[roots]` table into canonicalized directories. Names
+/// are restricted to letters, digits, `-` and `_` so a root name stays a
+/// plain identifier a case pins, never a path fragment. Each path — relative
+/// to the suite root or absolute — must exist and be a directory, else the
+/// suite fails closed before any case runs.
 fn resolve_suite_roots(
     suite_root: &Path,
     configured: BTreeMap<String, PathBuf>,
@@ -800,6 +1164,11 @@ fn resolve_suite_roots(
         .collect()
 }
 
+/// Collect the `case.toml` paths under `dir`. A directory holding one is a
+/// case and is not descended into; any other directory is recursed into. A
+/// stray `.fab` or `.expected` outside a case directory is an error: the
+/// marker file defines a case, so a source file the loader would otherwise
+/// silently ignore is surfaced instead.
 fn find_cases(dir: &Path, manifests: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
     let marker = dir.join("case.toml");
     if marker.is_file() {
@@ -833,6 +1202,9 @@ fn find_cases(dir: &Path, manifests: &mut Vec<PathBuf>) -> Result<(), SuiteError
     Ok(())
 }
 
+/// Read one case manifest and hand it to `parse_case`; I/O errors use `NO_INPUT` while parse
+/// errors become `CONFIG`. The parser can be exercised on text without a manifest file, but
+/// named-root input resolution inside it still touches the filesystem.
 fn load_case(
     manifest_path: &Path,
     cases_root: &Path,
@@ -856,6 +1228,21 @@ fn load_case(
     )?)
 }
 
+/// Resolve one manifest for `target`, using an absolute `manifest_path` beneath `cases_root`.
+///
+/// Pin precedence is case target, case runner fallback for `clif-jit`, group target, then group
+/// runner fallback. Pins are chosen whole, not merged; only base and target `expect` tables merge
+/// field by field. `roots` must already contain canonical directories from `resolve_suite_roots`.
+/// Rooted inputs are canonicalized and containment-checked; ordinary inputs are joined lexically.
+/// Both input styles leave stdin and golden fixtures relative to the manifest's directory.
+///
+/// # Errors
+///
+/// Returns a message for invalid TOML/version/path context, unknown or escaping rooted inputs,
+/// absent target pins, unsupported outcomes/phases/oracles, or zero timeouts. No diagnostics are
+/// printed and no program is run. Most files need not exist yet; rooted inputs must resolve now.
+/// The completed `Case` carries one pin and its timeout; category/domain agreement is checked
+/// separately by `DomainTable::tag_cases`.
 fn parse_case(
     text: &str,
     manifest_path: &Path,
@@ -890,6 +1277,10 @@ fn parse_case(
     let id = manifest.id.take().unwrap_or(default_id);
     let rooted = manifest.input_root.is_some();
     let input = if let Some(root_name) = manifest.input_root.as_deref() {
+        // A rooted input may point anywhere inside the named root, including
+        // through symlinks: canonicalize first, then require the resolved path
+        // to stay under the canonical root, so `..` or a link cannot smuggle a
+        // case input outside the suite's declared inputs.
         let input_root = roots
             .get(root_name)
             .ok_or_else(|| format!("{id}: unknown suite input root {root_name:?}"))?;
@@ -909,6 +1300,9 @@ fn parse_case(
         relative_path(manifest_dir, &manifest.input)?
     };
     let dir = if rooted {
+        // A rooted input is not stored next to its manifest (the corpus tree
+        // and the sources live apart), so its own directory — the package's
+        // for a package input — is the working directory the program sees.
         if input.is_dir() {
             input.clone()
         } else {
@@ -920,23 +1314,43 @@ fn parse_case(
     } else {
         manifest_dir.to_path_buf()
     };
-    let expectation = manifest.targets.remove(target).or_else(|| {
-        manifest
-            .group
-            .as_deref()
-            .and_then(|group| expectations.get(group))
-            .and_then(|group| group.get(target))
-            .cloned()
-    });
+    let expectation = manifest
+        .targets
+        .remove(target)
+        .or_else(|| {
+            // The `clif-jit` lane judges the runner's own expectations: a case
+            // without a `clif-jit` pin falls back to its `runner` pin.
+            (target == "clif-jit")
+                .then(|| manifest.targets.remove("runner"))
+                .flatten()
+        })
+        .or_else(|| {
+            manifest
+                .group
+                .as_deref()
+                .and_then(|group| expectations.get(group))
+                .and_then(|group| {
+                    group.get(target).or_else(|| {
+                        (target == "clif-jit")
+                            .then(|| group.get("runner"))
+                            .flatten()
+                    })
+                })
+                .cloned()
+        });
     let Some(mut expectation) = expectation else {
         return Err(format!(
             "{id}: target {target} has no expectation from the case or group"
         ));
     };
     if matches!(expectation.outcome, Outcome::Rejects) {
+        // `rejects` shares the known-fail machinery (a pinned diagnostic, an
+        // unexpected pass is a failure) but keeps its own label in reports.
         expectation.rejects = true;
         expectation.outcome = Outcome::KnownFail;
     }
+    // `known_fail_why` exists so a worklist entry carries its justification
+    // in the manifest; it is only meaningful on a genuine known-fail pin.
     if expectation.rejects && expectation.known_fail_why.is_some() {
         return Err(format!(
             "{id}: known_fail_why is not allowed on a rejects case; a rejection needs no reason"
@@ -964,6 +1378,9 @@ fn parse_case(
         || target_expect.is_some()
         || matches!(expectation.outcome, Outcome::Pass)
     {
+        // Each target field inherits its base counterpart when omitted; only absence from both
+        // layers selects a default. An oracle object also distinguishes a rooted or passing case
+        // with default exit 0 from a non-rooted failure pin with no output assertions at all.
         let base = base_expect.unwrap_or_default();
         let target = target_expect.unwrap_or_default();
         Some(Expected {
@@ -978,11 +1395,26 @@ fn parse_case(
     } else {
         None
     };
+    if expectation.observed_exit.is_some()
+        && (!matches!(expectation.outcome, Outcome::KnownFail)
+            || expectation.phase.as_deref() != Some("run")
+            || expectation.failure_kind.as_deref() != Some("exit-mismatch")
+            || expect.as_ref().is_none_or(|item| {
+                item.exit_nonzero
+                    || Some(item.exit) == expectation.observed_exit
+                    || item.stderr_contains.as_ref().is_none_or(String::is_empty)
+            }))
+    {
+        return Err(format!(
+            "{id}: observed_exit requires a known-fail exit-mismatch run pin with a different expected exit and stderr diagnostic"
+        ));
+    }
     match expectation.outcome {
         Outcome::KnownFail
             if !(matches!(expectation.phase.as_deref(), Some("emit" | "build" | "run"))
                 || (target == "canonical" && expectation.phase.as_deref() == Some("format")))
-                || (target == "runner" && expectation.phase.as_deref() != Some("run"))
+                || (runs_program_in_memory(target)
+                    && expectation.phase.as_deref() != Some("run"))
                 || !matches!(
                     expectation.failure_kind.as_deref().unwrap_or("diagnostic"),
                     "diagnostic" | "stdout-mismatch" | "nonzero-exit" | "exit-mismatch"
@@ -1020,6 +1452,10 @@ fn parse_case(
                     .as_ref()
                     .is_none_or(String::is_empty) =>
         {
+            // A pass pin may expect the emit itself to be refused (a nonzero
+            // exit) — an "expected rejection" written as a pass because the
+            // tested behavior is the compiler's answer — but then the refusal
+            // must be identified by a fragment, not merely observed.
             return Err(format!(
                 "{id}: an expected emit rejection requires nonzero expect.exit and diagnostic_contains"
             ));
@@ -1028,6 +1464,8 @@ fn parse_case(
             if expectation.phase.is_some()
                 && !matches!(expectation.phase.as_deref(), Some("emit" | "run")) =>
         {
+            // A passing case can only be observed where a pass is judged: the
+            // emit or the run. Build and format phases exist for failures.
             return Err(format!("{id}: passing case has unsupported phase"));
         }
         Outcome::Pass
@@ -1041,11 +1479,17 @@ fn parse_case(
                         && !item.check_only
                 }) =>
         {
+            // A case that runs must assert something about the run — golden,
+            // fragment or `check_only` — otherwise a silent wrong program
+            // would pass. The lanes that never run the program (`roundtrip`,
+            // `mir`, `gpu`) are exempt: they have no output to assert.
             return Err(format!(
                 "{id}: execution pass without output assertions must set expect.check_only = true"
             ));
         }
         Outcome::NotApplicable if expectation.reason.as_ref().is_none_or(String::is_empty) => {
+            // The reason is the whole content of a not-applicable row; without
+            // one, the skip is indistinguishable from a forgotten pin.
             return Err(format!("{id}: not-applicable requires a reason"));
         }
         _ => {}
@@ -1053,6 +1497,8 @@ fn parse_case(
     check_executor_support(&id, target, &expectation)?;
     let timeout = match expectation.timeout_secs {
         Some(0) => {
+            // A zero bound would kill every child immediately; refuse it at
+            // load rather than fail every case mystifyingly at run time.
             return Err(format!(
                 "{id}: target {target}: timeout_secs must be positive"
             ));
@@ -1079,9 +1525,18 @@ fn parse_case(
     })
 }
 
-/// Reject every pin the selected target's executor cannot judge, so the executor never
-/// meets a shape it would have to guess at. Executors still report a missing field as a
-/// case failure rather than panic, but this is the one place that decides what is legal.
+/// Targets whose corpus lane runs the case's program in memory through this
+/// faber binary: the interpreter (`runner`) and the Cranelift JIT
+/// (`clif-jit`), which judges the runner's own expectations. Both take
+/// runner-shaped pins: a run-phase outcome judged from the run itself.
+fn runs_program_in_memory(target: &str) -> bool {
+    matches!(target, "runner" | "clif-jit")
+}
+
+/// Reject pin shapes explicitly unsupported by a built-in executor, returning a case-labelled
+/// message without printing. Not-applicable pins bypass these phase/oracle restrictions. This is
+/// an additional admission check, not complete recipe-mode validation: the external executor
+/// validates its own mode and commands when dispatched.
 fn check_executor_support(
     id: &str,
     target: &str,
@@ -1092,10 +1547,12 @@ fn check_executor_support(
     let unsupported = |what: &str| Err(format!("{id}: target {target} cannot judge {what}"));
     match (target, expectation.outcome) {
         (_, Outcome::NotApplicable) => Ok(()),
-        ("runner", Outcome::KnownFail) if matches!(kind, "nonzero-exit" | "exit-mismatch") => {
+        ("runner" | "clif-jit", Outcome::KnownFail)
+            if matches!(kind, "nonzero-exit" | "exit-mismatch") =>
+        {
             unsupported(&format!("failure_kind {kind}"))
         }
-        ("runner", Outcome::Pass) if !matches!(phase, None | Some("run")) => {
+        ("runner" | "clif-jit", Outcome::Pass) if !matches!(phase, None | Some("run")) => {
             unsupported("a passing case with a phase other than run")
         }
         ("canonical" | "gpu", Outcome::KnownFail) if kind != "diagnostic" => unsupported(&format!(
@@ -1114,17 +1571,31 @@ fn check_executor_support(
     }
 }
 
+/// One `[expect]` table after path resolution but before merging: every
+/// field optional (`None` = not written), so the merge can tell "not pinned"
+/// from a pinned default. Field meanings are on `Expected`; no defaults are applied here.
 #[derive(Default)]
 struct ExpectedPatch {
+    /// Optional exact exit override, before the merged default of zero.
     exit: Option<i32>,
+    /// Optional nonzero-exit override; `Some(false)` can clear a base `true`.
     exit_nonzero: Option<bool>,
+    /// Resolved stdout golden; `None` leaves the base golden in force.
     stdout: Option<PathBuf>,
+    /// Resolved stderr golden; `None` leaves the base golden in force.
     stderr: Option<PathBuf>,
+    /// Stdout fragment override; absence inherits rather than clearing the base.
     stdout_contains: Option<String>,
+    /// Stderr fragment override; absence inherits rather than clearing the base.
     stderr_contains: Option<String>,
+    /// Optional permission for an exit-only pass; `Some(false)` clears the base permission.
     check_only: Option<bool>,
 }
 
+/// Resolve an `[expect]` table with `base` as the directory its file paths
+/// are relative to (the case manifest's). Returns `None` untouched when the
+/// manifest wrote no table. Invalid relative golden paths return a message; this does not read
+/// the referenced files, so unreadable goldens remain execution-time failures.
 fn resolve_expected_patch(
     raw: Option<RawExpected>,
     base: &Path,
@@ -1151,6 +1622,14 @@ fn resolve_expected_patch(
     .transpose()
 }
 
+/// Join `path` to `root` after rejecting absolute paths and components other than normal names
+/// or `.`. `root` itself is trusted and need not be inside the suite. This is a lexical check:
+/// it neither accesses the filesystem nor rejects symlinks that resolve outside the root. Named
+/// input roots add a separate canonical containment check in `parse_case`.
+///
+/// # Errors
+///
+/// Returns a message for forbidden components, including `..`, platform prefixes, and roots.
 fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute()
         || path
@@ -1164,13 +1643,14 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 
 /// Arguments after the `faber` executable for one runner-target case.
 ///
-/// The runner target pins `--device reference`: it verifies the sequential MIR
-/// runner, so device selection must not depend on the host (`auto` routes kernel
-/// programs to Metal on a capable machine and fails closed elsewhere, and `cpu`
-/// is the multi-worker CPU device).
+/// Explicit `--target runner` prevents the default run route from selecting another engine.
+/// `--device reference` pins sequential device execution independently of host capabilities.
+/// Program arguments, when nonempty, follow `--` so they cannot become faber options.
 fn runner_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
+        "--target".to_owned(),
+        "runner".to_owned(),
         case.input.display().to_string(),
         "--device".to_owned(),
         "reference".to_owned(),
@@ -1182,6 +1662,15 @@ fn runner_run_args(case: &Case) -> Vec<String> {
     args
 }
 
+/// Execute one case through a `faber run --target runner` child and judge it.
+///
+/// Reads goldens and stdin before launching the child with `Case::dir` as cwd and the run bound;
+/// unreadable fixtures produce a `fail` row, not a suite-load error. Not-applicable pins skip
+/// fixture reads and execution. A `check_only` no-entry refusal may take the library-shaped
+/// check/lower detour. Completed children carry replay argv and cwd; early fixture/child errors
+/// use `case_error` and do not carry a command. The fallback records its command/exit separately,
+/// and its time is included in `compare`, not `run`. This returns a JSON value without printing
+/// or exiting; rejected pins are relabelled after known-failure judging.
 fn run_case(case: &Case, faber: &Path) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
@@ -1297,10 +1786,10 @@ fn runner_lower_args(case: &Case) -> Vec<String> {
     ]
 }
 
-/// True when `run` refused the case only because the program has no entry function
-/// and the case asserts no output (`check_only`), so there is nothing to execute and
-/// nothing to compare. A rejection pin is never library-shaped: it expects `run` to
-/// fail for its own reason.
+/// Detect a failed run containing the no-entry diagnostic when `check_only` permits a lower-only
+/// verdict. This uses a stderr substring, not structured diagnostic identity, and does not prove
+/// that no-entry was the sole failure. `rejects` pins are excluded because their refusal itself
+/// must be judged, not replaced with a successful lowering check.
 fn is_library_shaped(case: &Case, output: &Output) -> bool {
     !case.target.rejects
         && case.expect.as_ref().is_some_and(|item| item.check_only)
@@ -1309,7 +1798,8 @@ fn is_library_shaped(case: &Case, output: &Output) -> bool {
 }
 
 /// The library-shaped standard: a case that checks must also lower. `check --lower`
-/// exits zero only when analysis passed and the MIR validator accepted the lowering.
+/// exits zero only when analysis passed and the MIR validator accepted the lowering. This judge
+/// deliberately inspects only status; it does not compare the original run's output or its oracle.
 fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
     if lowered.status.success() {
         ("pass", None)
@@ -1321,6 +1811,13 @@ fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
     }
 }
 
+/// Compare a run's captured output against `expected`'s golden and fragment
+/// fields, in a fixed order (stdout golden, stderr golden, stdout fragment,
+/// stderr fragment). Returns the first mismatch as a short reason, `None`
+/// when all supplied comparisons match. Callers must read configured goldens before calling:
+/// a missing stdout byte slice skips that comparison, while missing stderr bytes default to empty.
+/// Stdout goldens go through `normalize_stdout`; stderr goldens are byte-exact. Fragments search
+/// lossy UTF-8 without newline normalization. `check_only` does not suppress any comparison.
 fn judge_output_expectations(
     expected: &Expected,
     expected_stdout: Option<&[u8]>,
@@ -1352,6 +1849,10 @@ fn judge_output_expectations(
     }
 }
 
+/// Judge a run-phase pass: the exit status first, then the output
+/// expectations. A case that should have an oracle but has none fails here
+/// (`expected()` never panics), which keeps a malformed pin from passing by
+/// accident.
 fn judge_pass(
     case: &Case,
     expected_stdout: Option<Vec<u8>>,
@@ -1382,6 +1883,13 @@ fn judge_pass(
     }
 }
 
+/// Judge a known-fail or rejects pin on a lane whose child is this same
+/// faber binary (`runner`, `clif-jit` — the kinds those lanes refuse at load
+/// leave only two shapes here): either the run's own stdout oracle
+/// (`stdout-mismatch`, where a golden that *differs* is the pinned
+/// divergence) or a diagnostic fragment on stderr, where the compile and run
+/// diagnostics land. An unexpected pass or a changed diagnostic fails the
+/// case — the pin is stale and must be updated, not silently retired.
 fn judge_known_fail(
     case: &Case,
     expected_stdout: Option<Vec<u8>>,
@@ -1429,11 +1937,28 @@ fn judge_known_fail(
     }
 }
 
-/// Judge a known-fail pin whose oracle is the program's own run (`stdout-mismatch`,
-/// `nonzero-exit`, `exit-mismatch`) rather than a diagnostic fragment. `None` means the pin is a
-/// diagnostic pin and the caller judges it. Shared by every executor that runs the
-/// built program, so one definition decides what each run-phase kind means.
+/// Judge a known-fail pin after running its program. The run-oracle failure kinds are
+/// judged here; `None` leaves diagnostic-fragment classification to the caller. Sanitizer
+/// reports and explicit observed-exit assertions are checked before the failure kind.
+/// Shared by the Rust and external executors after they run a built program; reads golden files
+/// for output-based kinds and turns read errors into failing verdicts. Returned `expected-fail`
+/// statuses still need `Case::relabel_expected_fail` when the pin originated as `rejects`.
 fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if sanitizer_report(&stderr) {
+        return Some(("fail", Some("sanitizer report on stderr".to_owned())));
+    }
+    if let Some(expected_exit) = case.target.observed_exit {
+        if output.status.code() != Some(expected_exit) {
+            return Some((
+                "fail",
+                Some(format!(
+                    "known observed exit changed: expected {expected_exit}, got {}",
+                    output.status
+                )),
+            ));
+        }
+    }
     match case.target.failure_kind.as_deref() {
         Some("stdout-mismatch") => {
             let expected = match case.expected() {
@@ -1523,6 +2048,24 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
     }
 }
 
+/// Recognize common sanitizer markers as disqualifying output for a known run failure.
+/// This is a substring filter over stderr, not a parser or an exhaustive detector; it prevents a
+/// memory/undefined-behavior report from accidentally satisfying an unrelated failure pin.
+fn sanitizer_report(stderr: &str) -> bool {
+    [
+        "runtime error:",
+        "AddressSanitizer:",
+        "ERROR: LeakSanitizer",
+        "WARNING: ThreadSanitizer",
+        "WARNING: MemorySanitizer",
+        "UndefinedBehaviorSanitizer:",
+    ]
+    .iter()
+    .any(|marker| stderr.contains(marker))
+}
+
+/// Match an exact process exit code unless the oracle accepts any unsuccessful status.
+/// The latter includes signal termination; an exact code never matches a status with no code.
 fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool {
     if expected.exit_nonzero {
         !status.success()
@@ -1531,6 +2074,10 @@ fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool 
     }
 }
 
+/// Normalize stdout goldens to owned, lossy UTF-8 with CRLF folded to LF and all final LF
+/// characters removed. Empty input and newline-only input both become empty. Interior whitespace,
+/// lone CR characters, and trailing spaces remain significant. This is a text comparison contract,
+/// not byte equality; stderr goldens deliberately do not use it.
 pub(super) fn normalize_stdout(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .replace("\r\n", "\n")
@@ -1538,6 +2085,10 @@ pub(super) fn normalize_stdout(bytes: &[u8]) -> String {
         .to_owned()
 }
 
+/// A case row for trouble that is a fact about the harness or the
+/// environment (a golden that cannot be read, a child that cannot start or
+/// overran its bound), not a verdict about the program. Such a row must fail
+/// the run: ignoring it would let a broken fixture pass as green.
 fn case_error(case: &Case, reason: String, started: Instant) -> Value {
     json!({
         "schema": 1, "type": "case", "case": case.id, "target": "runner",
@@ -1546,24 +2097,32 @@ fn case_error(case: &Case, reason: String, started: Instant) -> Value {
     })
 }
 
+/// Elapsed milliseconds since `started`, rounded to whole microseconds so
+/// the JSON rows stay compact while keeping sub-millisecond phases visible.
 fn ms(started: Instant) -> f64 {
     (started.elapsed().as_secs_f64() * 1_000_000.0).round() / 1_000.0
 }
 
 /// A corpus suite that could not be loaded, and the exit status that names
-/// why: a bad `corpus.toml` or case file is [`exit_status::CONFIG`] (the
-/// default for a message), an unreadable one [`exit_status::NO_INPUT`], a
-/// target the suite has no recipe for [`exit_status::USAGE`].
+/// why: a bad `corpus.toml` or case file is `exit_status::CONFIG` (the
+/// default for a message), an unreadable one `exit_status::NO_INPUT`, a
+/// target the suite has no recipe for `exit_status::USAGE`.
 struct SuiteError {
+    /// Classified process status, preserved until the command chooses to exit.
     status: i32,
+    /// Human-readable detail carried unchanged into the JSON error row.
     message: String,
 }
 
 impl SuiteError {
+    /// A load failure with its typed exit status (see the struct docs for
+    /// which status names which cause).
     fn with_status(status: i32, message: String) -> Self {
         Self { status, message }
     }
 
+    /// Report the failure as the stream's one `type: "error"` row and exit
+    /// with the carried status: no case rows are printed, because no case ran.
     fn exit(&self) -> ! {
         fail_with(self.status, &self.message)
     }
@@ -1576,6 +2135,8 @@ impl std::fmt::Display for SuiteError {
 }
 
 impl From<String> for SuiteError {
+    /// A bare message is a configuration error: the manifest itself (or the
+    /// suite that should carry it) is wrong, which is what `CONFIG` names.
     fn from(message: String) -> Self {
         Self::with_status(exit_status::CONFIG, message)
     }

@@ -1,16 +1,19 @@
 +++
 locale = "en"
 +++
-
 # Pure-module proof for norma:json and its lexer, parser and serializer leaves.
 # Every public route is called by this case: the facade (parse, try_parse,
 # stringify), the solve and serialize modules it delegates to, and each lexer
 # classifier. Output must match under `faber run` and a `faber build` Rust binary.
 
 import from "norma:json" json_codec
+
 import from "norma:json/lexer" lexer
+
 import from "norma:json/serialize" encoder
+
 import from "norma:json/solve" parser
+
 import from "norma:value" value
 
 main {
@@ -35,8 +38,8 @@ main {
     let string unescaped ← lexer.unescape_char("n") coalesce "none"
     print unescaped ≡ "\n"
     print lexer.unescape_char("z") is none
-    print lexer.hex_value("f") coalesce -1
-    print lexer.hex_value("A") coalesce -1
+    print lexer.hex_value("f") coalesce (-1)
+    print lexer.hex_value("A") coalesce (-1)
     print lexer.hex_value("g") is none
 
     # Parsing through the facade and through the solve module. Each parse
@@ -45,8 +48,8 @@ main {
     let value tree ← json_codec.parse(wire) ↦ value
     print value.is_map(tree)
     print value.get(tree, "name") ↦ string ⊥ "?"
-    print value.get(tree, "n") ↦ int ⊥ -1
-    print value.get_index(value.get(tree, "xs"), 2) ↦ int ⊥ -1
+    print value.get(tree, "n") ↦ int ⊥ (-1)
+    print value.get_index(value.get(tree, "xs"), 2) ↦ int ⊥ (-1)
     print json_codec.try_parse(«{"a":1») is none
     print json_codec.try_parse(«{"a":[1,2]}») is none
     print parser.try_parse("{") is none

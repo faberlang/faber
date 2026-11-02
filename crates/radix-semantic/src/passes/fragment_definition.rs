@@ -1,8 +1,23 @@
 //! Definition-level device-safety check for `@ nucleum fragment` bodies.
 //!
-//! Each fragment is checked once against the V1 device-safe effect subset.
-//! The check enforces device-safety of the body, not purity: explicit writes
-//! to caller-provided device arguments are allowed and recorded.
+//! Each fragment is checked once against the device-safe effect subset. The
+//! check enforces device-safety of the body, not purity: explicit reads and
+//! writes of caller-provided device arguments are allowed and recorded as
+//! effects, so later consumers (MIR fragment instantiation, the analyzed
+//! package snapshot) can see what each fragment does without re-walking it.
+//!
+//! Boundary: typed HIR plus the resolver's symbol table, after typecheck and
+//! alongside the other post-typecheck analyses. Outputs are a
+//! `FragmentEffectTable` (one summary per fragment definition) and errors;
+//! every refusal is an `OperandTypesInvalid` diagnostic whose issue is
+//! `nucleum_fragment_effect` or `nucleum_fragment_context`. The pass mutates
+//! nothing outside its own tables.
+//!
+//! Neighbouring checks: `kernel_legality` owns whole-kernel host-freedom and
+//! treats fragments as callable kernels; `air_purity` owns the fail-closed
+//! AIR-lane subset. What survives here as a recorded effect (an argument
+//! write, a fragment call) may still be an error there — different gates,
+//! different questions.
 
 use std::sync::LazyLock;
 
@@ -15,65 +30,100 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span, Symbol};
 
+/// Issue of a fragment-body refusal: the `reason` arg names the effect kind.
 const ISSUE_EFFECT: &str = "nucleum_fragment_effect";
+/// Issue of a fragment-call refusal: the callee's role is not callable from
+/// a fragment; the `site` arg marks this as a definition-level judgement.
 const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
 
 /// One visible device effect at a recorded source span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceEffect {
+    /// What kind of effect this is.
     pub kind: DeviceEffectKind,
+    /// Where the effect occurs in the fragment body.
     pub span: Span,
 }
 
 /// Visible effect kinds recorded on a fragment definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceEffectKind {
+    /// A read of a fragment parameter's value (an argument or a view of it).
     ArgumentRead,
+    /// A write through a fragment parameter (the in-place device updates a
+    /// fragment exists to provide).
     ArgumentWrite,
+    /// A call to another `@ nucleum fragment` definition.
     FragmentCall,
+    /// A call of an approved tensor intrinsic on a device value.
     DeviceIntrinsic,
 }
 
 /// Device-effect summary for one fragment definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FragmentEffectSummary {
+    /// The fragment the effects belong to.
     pub def_id: DefId,
+    /// Every visible effect found in its body, in visit order.
     pub effects: Vec<DeviceEffect>,
 }
 
 /// Per-definition device-effect summaries for every fragment in a module.
+///
+/// Missing entries mean the module declares no fragment with that
+/// definition, not that the fragment has no effects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FragmentEffectTable {
     by_def: FxHashMap<DefId, FragmentEffectSummary>,
 }
 
 impl FragmentEffectTable {
+    /// The summary of one fragment definition, if this module declared it.
     #[must_use]
     pub fn get(&self, def_id: DefId) -> Option<&FragmentEffectSummary> {
         self.by_def.get(&def_id)
     }
 
+    /// Every summary, in unspecified order.
     pub fn iter(&self) -> impl Iterator<Item = (DefId, &FragmentEffectSummary)> {
         self.by_def.iter().map(|(id, summary)| (*id, summary))
     }
 }
 
 /// Result of checking every fragment definition in a module.
+///
+/// `summaries` is filled even when `errors` is non-empty: a refused
+/// fragment still gets its entry, with whatever effects were recorded
+/// around the refusal.
 #[derive(Debug, Clone)]
 pub struct FragmentDefinitionReport {
+    /// Effects of every fragment definition, refusals included.
     pub summaries: FragmentEffectTable,
+    /// Device-safety refusals found in fragment bodies.
     pub errors: Vec<SemanticError>,
 }
 
+/// How a callable is classified for a call inside a fragment body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CalleeKind {
+    /// `@ nucleum fragment`: the one call another fragment may make.
     Fragment,
+    /// `@ nucleum` entry kernel: a dispatchable device stage, not a
+    /// composable helper.
     Entry,
+    /// A graphics-stage callback (`vertex`/`fragment` posture): belongs to
+    /// the graphics pipeline, not the device-lane vocabulary.
     Graphics,
+    /// Host or library function: a fragment may not call it.
     Ordinary,
 }
 
-/// Check every `@ nucleum fragment` definition against the device-safe subset.
+/// Check every `@ nucleum fragment` definition against the device-safe
+/// subset.
+///
+/// Walks the module's function items and struct methods once; non-fragment
+/// definitions are skipped. Returns the per-definition effect summaries and
+/// the refusals. Pure inspection: no arena, table, or HIR node is written.
 #[must_use]
 pub fn check(
     hir: &HirModule,
@@ -100,20 +150,36 @@ pub fn check(
     }
 }
 
+/// The checker state: read-only compiler context plus the per-fragment
+/// scratch that `check_item` resets for each definition.
 struct FragmentDefinitionChecker<'a> {
+    /// Symbol metadata for captured paths.
     resolver: &'a Resolver,
+    /// Type table for receiver and type classification.
     types: &'a TypeTable,
+    /// Name resolution.
     interner: &'a Interner,
+    /// Every callable's role, precollected from the item list.
     roles: FxHashMap<DefId, CalleeKind>,
+    /// Instance methods by (struct definition, method name).
     method_index: FxHashMap<(DefId, Symbol), DefId>,
+    /// Parameters of the fragment under check: accesses to these are
+    /// argument effects rather than captures.
     param_ids: FxHashSet<DefId>,
+    /// Locals declared so far in the fragment under check: local reads and
+    /// writes are private and effect-free.
     local_ids: FxHashSet<DefId>,
+    /// Effects accumulated for the fragment under check.
     effects: Vec<DeviceEffect>,
+    /// Refusals found, across all fragments.
     errors: Vec<SemanticError>,
+    /// Finished per-definition summaries.
     summaries: FragmentEffectTable,
 }
 
 impl FragmentDefinitionChecker<'_> {
+    /// Visit every function item and struct method; `check_item` filters
+    /// fragments out itself.
     fn check_program(&mut self, hir: &HirModule) {
         for item in &hir.items {
             match &item.kind {
@@ -130,6 +196,8 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// Check one definition if it is a fragment: reset the per-definition
+    /// scratch, walk the body, then file the effects as its summary.
     fn check_item(&mut self, def_id: DefId, function: &HirFunction, span: Span) {
         if function.nucleum_role() != Some(NucleumRole::Fragment) {
             return;
@@ -147,6 +215,9 @@ impl FragmentDefinitionChecker<'_> {
         );
     }
 
+    /// Signature-level refusals first: alternate exits, async or streaming
+    /// posture, CLI arguments, and a missing body are all visible before the
+    /// body is walked.
     fn check_fragment(&mut self, function: &HirFunction, span: Span) {
         if function.err_ty.is_some() {
             self.effect(span, "alternate_exit");
@@ -184,6 +255,9 @@ impl FragmentDefinitionChecker<'_> {
             | HirStatementKind::Expr(expr) => {
                 self.check_expr(expr);
             }
+            // Bare exits, loop break/continue, and the explicit no-op touch
+            // no host storage; the fragment-abort forms are handled by the
+            // caller that lowers them.
             HirStatementKind::Redde(None)
             | HirStatementKind::ReddeFilum(None)
             | HirStatementKind::Rumpe
@@ -200,6 +274,8 @@ impl FragmentDefinitionChecker<'_> {
     }
 
     fn check_local(&mut self, local: &HirLocal) {
+        // A local joins the effect-free set before its initializer is
+        // walked, so a self-referential path cannot poison it.
         self.local_ids.insert(local.def_id);
         if local.is_await {
             self.effect(local_span_or_init(local), "async_posture");
@@ -383,6 +459,8 @@ impl FragmentDefinitionChecker<'_> {
                     self.check_expr(recovery);
                 }
             }
+            // An array literal allocates on the host heap, which a device
+            // lane has none of.
             HirExpressionKind::Array(elements) => {
                 self.effect(expr.span, "host_allocation");
                 for element in elements {
@@ -405,6 +483,8 @@ impl FragmentDefinitionChecker<'_> {
                     self.check_expr(element);
                 }
             }
+            // `scriptum`/`scribe`/`¶` build or consume text through the
+            // host console: host I/O in every spelling.
             HirExpressionKind::Scriptum(_, elements) | HirExpressionKind::Scribe(_, elements) => {
                 self.effect(expr.span, "host_io");
                 for element in elements {
@@ -432,7 +512,7 @@ impl FragmentDefinitionChecker<'_> {
                 self.check_block(body);
                 self.check_cape(catch);
             }
-            // UT: the capture boundary locally resolves the body's alternate
+            // `trap`'s capture boundary locally resolves the body's alternate
             // exits — the effect is the same class as a local handler.
             HirExpressionKind::Trap(body) => {
                 self.effect(expr.span, "alternate_exit");
@@ -443,6 +523,8 @@ impl FragmentDefinitionChecker<'_> {
                 self.check_block(body);
                 self.check_expr(default);
             }
+            // A closure is a host function value: the device lane cannot
+            // hold one, let alone call it.
             HirExpressionKind::Clausura(params, _, _, body) => {
                 self.effect(expr.span, "dynamic_function");
                 for param in params {
@@ -452,6 +534,8 @@ impl FragmentDefinitionChecker<'_> {
                 }
                 self.check_expr(body);
             }
+            // `await` and `yield` are async/streaming posture by
+            // definition, whatever function shape they appear in.
             HirExpressionKind::Cede(value) | HirExpressionKind::Yield(value) => {
                 self.effect(expr.span, "generator_posture");
                 self.check_expr(value);
@@ -493,6 +577,8 @@ impl FragmentDefinitionChecker<'_> {
                     self.check_expr(opener);
                 }
             }
+            // Taking or following an address reaches the host's object
+            // memory; device values have no addresses here.
             HirExpressionKind::Ref(_, operand) | HirExpressionKind::Deref(operand) => {
                 self.effect(expr.span, "address_taking");
                 self.check_expr(operand);
@@ -513,6 +599,10 @@ impl FragmentDefinitionChecker<'_> {
         match &callee.kind {
             HirExpressionKind::Path(def_id) => self.classify_path_callee(*def_id, span),
             other => {
+                // Any callee expression but a path is a value computed at
+                // run time (a closure, a field, an index): the device cannot
+                // bind it statically. An `Error` callee means an earlier
+                // phase already refused it.
                 if !matches!(other, HirExpressionKind::Error) {
                     self.effect(callee.span, "dynamic_function");
                 }
@@ -522,6 +612,9 @@ impl FragmentDefinitionChecker<'_> {
         self.check_call_args(args);
     }
 
+    /// Classify a method call: a resolved module method by its role, an
+    /// approved tensor intrinsic on a device receiver as a device intrinsic,
+    /// anything else as a host callable.
     fn check_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -544,6 +637,9 @@ impl FragmentDefinitionChecker<'_> {
         self.check_call_args(args);
     }
 
+    /// Classify a callee named by path: a device builtin is an intrinsic, a
+    /// fragment is a fragment call, and every other role is a context error
+    /// naming why that role is not callable from a fragment.
     fn classify_path_callee(&mut self, def_id: DefId, span: Span) {
         if self.resolver.gpu_builtin(def_id).is_some() {
             self.record(DeviceEffectKind::DeviceIntrinsic, span);
@@ -570,7 +666,9 @@ impl FragmentDefinitionChecker<'_> {
 
     fn check_object_field(&mut self, field: &HirObjectField) {
         match &field.key {
+            // Literal keys are compile-time names.
             HirObjectKey::Ident(_) | HirObjectKey::String(_) => {}
+            // Computed and spread keys read a run-time value.
             HirObjectKey::Computed(expr) | HirObjectKey::Spread(expr) => self.check_expr(expr),
         }
         if let Some(value) = &field.value {
@@ -578,11 +676,16 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// A handler clause resolves the body's failures, so it is an alternate
+    /// exit just like `cape` itself.
     fn check_cape(&mut self, cape: &HirCape) {
         self.effect(cape.span, "alternate_exit");
         self.check_block(&cape.body);
     }
 
+    /// Walk a store or read target: paths and projections are places
+    /// (argument or hidden-storage effects); anything else falls back to the
+    /// value walk.
     fn check_place(&mut self, expr: &HirExpression, writing: bool) {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path_place(*def_id, expr.span, writing),
@@ -595,6 +698,10 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// A path used as a place: a parameter is an argument read/write, a
+    /// local is free, and anything else is host state — writing it is hidden
+    /// storage, reading it a capture (mutable captures refused, immutable
+    /// captures deferred to the value walk).
     fn check_path_place(&mut self, def_id: DefId, span: Span, writing: bool) {
         if self.param_ids.contains(&def_id) {
             self.record(
@@ -625,6 +732,9 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// A path used as a value: parameters read as argument effects, locals
+    /// are free, function values are dynamic functions, and other host
+    /// symbols are captures (mutable ones refused).
     fn check_path_value(&mut self, def_id: DefId, span: Span) {
         if self.param_ids.contains(&def_id) {
             self.record(DeviceEffectKind::ArgumentRead, span);
@@ -655,12 +765,15 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// Whether the receiver is a device value (tensor family): only those
+    /// carry the approved intrinsic set.
     fn is_device_receiver(&self, receiver: &HirExpression) -> bool {
         receiver
             .ty
             .is_some_and(|ty| is_device_value_type(ty, self.types))
     }
 
+    /// Record a `nucleum_fragment_effect` refusal naming `reason`.
     fn effect(&mut self, span: Span, reason: &'static str) {
         self.errors.push(
             SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
@@ -669,6 +782,9 @@ impl FragmentDefinitionChecker<'_> {
         );
     }
 
+    /// Record a `nucleum_fragment_context` refusal: `reason` names what the
+    /// callee is, and the `site` arg marks that this was judged at the
+    /// definition (not at a dispatch site).
     fn context(&mut self, span: Span, reason: &'static str) {
         self.errors.push(
             SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
@@ -678,11 +794,14 @@ impl FragmentDefinitionChecker<'_> {
         );
     }
 
+    /// Record one visible device effect at `span`.
     fn record(&mut self, kind: DeviceEffectKind, span: Span) {
         self.effects.push(DeviceEffect { kind, span });
     }
 }
 
+/// Awaits carry no own span; the initializer's span (or a default one when
+/// the local has none) is the closest anchor a diagnostic can use.
 fn local_span_or_init(local: &HirLocal) -> Span {
     local
         .init
@@ -690,6 +809,8 @@ fn local_span_or_init(local: &HirLocal) -> Span {
         .map_or(Span::default(), |init| init.span)
 }
 
+/// Precompute every callable's role so a fragment body can classify its
+/// callees without a second item walk.
 fn collect_callee_kinds(hir: &HirModule) -> FxHashMap<DefId, CalleeKind> {
     let mut roles = FxHashMap::default();
     for item in &hir.items {
@@ -708,6 +829,9 @@ fn collect_callee_kinds(hir: &HirModule) -> FxHashMap<DefId, CalleeKind> {
     roles
 }
 
+/// A callable's role: fragment and entry come from `nucleum_role`, the
+/// graphics stages from their own posture markers, everything else is an
+/// ordinary host callable.
 fn callee_kind(function: &HirFunction) -> CalleeKind {
     match function.nucleum_role() {
         Some(NucleumRole::Fragment) => CalleeKind::Fragment,
@@ -717,6 +841,8 @@ fn callee_kind(function: &HirFunction) -> CalleeKind {
     }
 }
 
+/// Index every struct method by (struct definition, method name), the same
+/// static resolution the typechecker guarantees for method calls.
 fn collect_struct_method_defs(hir: &HirModule) -> FxHashMap<(DefId, Symbol), DefId> {
     let mut index = FxHashMap::default();
     for item in &hir.items {
@@ -730,6 +856,10 @@ fn collect_struct_method_defs(hir: &HirModule) -> FxHashMap<(DefId, Symbol), Def
     index
 }
 
+/// The definition a `receiver.name(..)` call binds to: peel the receiver's
+/// type to its struct and look the method up in `method_index`. `None` when
+/// the receiver is untyped, not a struct of this module, or the method is
+/// not one of its methods.
 pub(crate) fn resolve_method_call_def(
     method_index: &FxHashMap<(DefId, Symbol), DefId>,
     receiver: &HirExpression,
@@ -741,6 +871,8 @@ pub(crate) fn resolve_method_call_def(
     method_index.get(&(struct_def, method)).copied()
 }
 
+/// The struct definition a type names, peeling refs, applications and
+/// aliases. `None` for every other type (a contract, a primitive, …).
 pub(crate) fn struct_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefId> {
     match types.get(ty) {
         Type::Struct(def) => Some(*def),
@@ -751,6 +883,8 @@ pub(crate) fn struct_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefI
     }
 }
 
+/// Whether the type is (or wraps) a function type: a value of it is a
+/// callable the device cannot bind statically.
 fn is_func_type(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
         Type::Func(_) => true,
@@ -762,6 +896,8 @@ fn is_func_type(ty: TypeId, types: &TypeTable) -> bool {
     }
 }
 
+/// Whether the type is (or wraps) a device value: the tensor family whose
+/// methods carry the approved intrinsic set.
 pub(crate) fn is_device_value_type(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
         Type::Tensor(_, _) | Type::Vector(_, _) | Type::Matrix(_, _) | Type::Sparsa(_, _) => true,
@@ -799,13 +935,16 @@ static ALLOWED_DEVICE_METHODS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 });
 
 /// The device-fragment method admission set. Test-support surface: the
-/// radix-module bijection ratchet derives its direction-3 candidates from it.
+/// intrinsic bijection tests in `radix-module` derive their device-side
+/// candidate list from it, so it stays a published function rather than a
+/// private static.
 #[doc(hidden)]
 #[must_use]
 pub fn allowed_device_methods() -> &'static [&'static str] {
     ALLOWED_DEVICE_METHODS.as_slice()
 }
 
+/// Whether `method` is in the derived admission set.
 pub(crate) fn is_allowed_device_method(method: &str) -> bool {
     ALLOWED_DEVICE_METHODS.contains(&method)
 }

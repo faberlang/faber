@@ -1,20 +1,18 @@
-//! Exact rational arithmetic for literal-only float constants (F9 ruling 31,
-//! inf-U7).
+//! Exact arithmetic for literal-only float folding and numeric conversion.
 //!
-//! A constant expression made only of literals is one exact number, rounded to
-//! the float width of the slot it lands in exactly once. [`ExactRational`] is
-//! that number: a numerator and a positive denominator on the shared bignum
-//! ([`Magnus`]). Decimal spellings (`0.1`, `1.5e-3`) convert without rounding,
-//! the four operators and the floor remainder are exact, and the conversions
-//! to `f64`, `f32`, `f16` and `bf16` round the exact value to nearest, ties to
-//! even, with subnormals and overflow to `±∞` (IEEE default, like
-//! [`Magnus::to_f64`]). Rounding never goes through an intermediate width, so
-//! an `f32` result is never a double rounding. Zero has one sign: `-0.0` and
-//! `0.0` are the same value here, so a conversion of an exact zero is `+0.0`.
+//! `ExactRational` stores an integer numerator over a positive denominator using the shared
+//! `Magnus` bignum. Decimal text and finite binary floats enter without rounding; arithmetic
+//! stays exact until a consumer selects a float width. Each conversion rounds directly to
+//! that width, nearest with ties to even, including subnormals and overflow to infinity.
+//! It does not round through an intermediate float width. Exact zero has no negative sign;
+//! a negative nonzero value can still round to negative zero on underflow.
 //!
-//! Every operation is bounded: a value whose numerator or denominator would
-//! pass [`CEILING_BITS`] is refused (`None`) so a caller leaves the expression
-//! to run time, like the integer fold's cap.
+//! Bounded constructors and arithmetic return `None` for invalid arithmetic or when stored
+//! components/intermediate products exceed `CEILING_BITS`. This is a folding refusal, not
+//! a diagnostic: `radix-semantic`'s float-literal fold leaves refused expressions unchanged.
+//! Integer construction, negation, comparisons, and rounding are not ceiling-enforcing APIs.
+//! Ratios are not reduced, so the budget can refuse an unreduced intermediate even when its
+//! mathematical value is small. Operations allocate memory but perform no I/O.
 
 use std::cmp::Ordering;
 
@@ -22,12 +20,18 @@ use handroll::Magnus;
 
 use crate::numeric_width::NumericWidth;
 
-/// Bit-length cap of a numerator or denominator (ruling 45's ceiling, applied
-/// to the compiler's constant fold).
+/// Maximum numerator/denominator bit length accepted by bounded folding operations.
+///
+/// Products are checked before cancellation; this is a work budget, not a numeric range.
+/// [`ExactRational::from_integer`] deliberately bypasses it.
 pub const CEILING_BITS: u64 = 1 << 20;
 
-/// An exact rational number: `num / den` with `den > 0`. Not reduced; two
-/// spellings of one value compare equal.
+/// An exact signed rational with a strictly positive denominator.
+///
+/// Fractions are not reduced. Equality and ordering cross-multiply, so distinct stored
+/// ratios denoting the same number compare equal; comparisons do not apply the fold cap.
+/// There are no NaN, infinity, or signed-zero rational values. Private fields preserve the
+/// nonzero-denominator invariant through the constructors.
 #[derive(Debug, Clone)]
 pub struct ExactRational {
     num: Magnus,
@@ -69,8 +73,9 @@ const F64: Format = Format {
 impl ExactRational {
     /// The integer `value`.
     ///
-    /// Not capped: an integer past [`CEILING_BITS`] is taken as given, and the
-    /// arithmetic that follows it refuses.
+    /// Takes ownership and uses denominator one without applying [`CEILING_BITS`]. Later
+    /// bounded operations still check their intermediate products; construction itself
+    /// neither rejects a large integer nor promises it can be folded further.
     #[must_use]
     pub fn from_integer(value: Magnus) -> Self {
         Self {
@@ -79,7 +84,10 @@ impl ExactRational {
         }
     }
 
-    /// `num / den`; `None` for a zero denominator or a value past the cap.
+    /// Take ownership of `num / den`, moving any denominator sign into the numerator.
+    ///
+    /// Returns `None` for zero `den` or either component exceeding [`CEILING_BITS`].
+    /// Does not reduce common factors before checking the cap.
     #[must_use]
     pub fn from_ratio(num: Magnus, den: Magnus) -> Option<Self> {
         if den.is_zero() {
@@ -88,9 +96,13 @@ impl ExactRational {
         Self::capped(num, den)
     }
 
-    /// The exact value of a decimal spelling: `digits[.digits][e[+-]digits]`
-    /// with an optional leading sign and no separators. `None` for any other
-    /// text or a value past the cap.
+    /// Parse decimal text without binary rounding, accepting an optional leading sign.
+    ///
+    /// The mantissa may contain one decimal point and must contain at least one ASCII digit:
+    /// `.5` and `5.` are accepted. An optional `e`/`E` exponent is a signed `i64` integer.
+    /// No whitespace, separators, or radix prefixes are accepted. Returns `None` for invalid
+    /// text, exponent/scale overflow, or a power of ten or component beyond [`CEILING_BITS`].
+    /// Even a zero mantissa can be refused if its scale requires an over-budget power.
     #[must_use]
     pub fn from_decimal_text(text: &str) -> Option<Self> {
         let (negative, unsigned) = match text.as_bytes().first()? {
@@ -124,7 +136,10 @@ impl ExactRational {
         }
     }
 
-    /// The exact value of a finite `f64`; `None` for NaN and `±∞`.
+    /// Preserve a finite `f64`'s exact binary value, not the decimal text used to create it.
+    ///
+    /// Both signed zeros become the same rational zero. Returns `None` for NaN and `±∞`;
+    /// finite binary64 components fit within [`CEILING_BITS`].
     #[must_use]
     pub fn from_f64(value: f64) -> Option<Self> {
         if !value.is_finite() {
@@ -147,8 +162,10 @@ impl ExactRational {
         Self::capped(if bits >> 63 == 1 { -num } else { num }, den)
     }
 
-    /// Refuses a numerator or denominator past [`CEILING_BITS`] and sets a
-    /// positive denominator, so `den > 0` holds for every value.
+    /// Enforce the component budget and normalize the denominator sign.
+    ///
+    /// Callers must already exclude a zero denominator; this helper does not check it.
+    /// No reduction is attempted, keeping budget refusal independent of a costly gcd.
     fn capped(num: Magnus, den: Magnus) -> Option<Self> {
         if num.exceeds_ceiling(CEILING_BITS) || den.exceeds_ceiling(CEILING_BITS) {
             return None;
@@ -213,7 +230,7 @@ impl ExactRational {
         )
     }
 
-    /// `-self`.
+    /// Negate the numerator without applying the fold cap; zero remains signless.
     #[must_use]
     pub fn neg(&self) -> Self {
         Self {
@@ -222,8 +239,10 @@ impl ExactRational {
         }
     }
 
-    /// The floor remainder `self - rhs * floor(self / rhs)` (ruling 29): the
-    /// result takes the sign of `rhs`. `None` for a zero divisor or past the cap.
+    /// Compute `self - rhs * floor(self / rhs)` exactly.
+    ///
+    /// A nonzero remainder has the divisor's sign and magnitude below `abs(rhs)`.
+    /// Returns `None` for a zero divisor or an over-budget intermediate operation.
     #[must_use]
     pub fn rem_floor(&self, rhs: &Self) -> Option<Self> {
         let quotient = self.div(rhs)?;
@@ -231,6 +250,8 @@ impl ExactRational {
         self.sub(&rhs.mul(&Self::from_integer(floor))?)
     }
 
+    /// Cross-products for value ordering; positive denominators preserve comparison direction.
+    /// Unlike folding arithmetic, comparison does not reject on the component budget.
     fn cross(&self, rhs: &Self) -> (Magnus, Magnus) {
         (&self.num * &rhs.den, &rhs.num * &self.den)
     }
@@ -262,9 +283,11 @@ impl ExactRational {
         self.round(BF16) as f32
     }
 
-    /// The exact value nearest `self` in the float `width`, carried in an
-    /// `f64` (every float width is a subset of it); `None` when `width` is not
-    /// a float width.
+    /// Round directly to `F16`, `BF16`, `F32`, or `F64`, nearest with ties to even.
+    ///
+    /// Returns the rounded value widened exactly to `f64`, including signed underflow zero
+    /// and overflow infinity. Returns `None` for every non-float width. This conversion does
+    /// not apply the folding component cap.
     #[must_use]
     pub fn round_to_width(&self, width: NumericWidth) -> Option<f64> {
         let format = match width {
@@ -277,10 +300,11 @@ impl ExactRational {
         Some(self.round(format))
     }
 
+    /// Round the magnitude once, then restore the numerator's sign, including underflow zero.
     fn round(&self, format: Format) -> f64 {
-        // A failure would read as NaN, never a plausible wrong number, and none
-        // is reachable: `den > 0`, and a value past the format's range returns
-        // infinity before any shift, so every shift is bounded by the format.
+        // Preserve an internal conversion failure as NaN, never a plausible wrong number.
+        // Positive denominators exclude division by zero. Quantum scaling is bounded by
+        // the float format, though the initial binade comparison uses input-sized shifts.
         let magnitude = round_positive(&self.num.abs(), &self.den, format).unwrap_or(f64::NAN);
         if self.num.is_negative() {
             -magnitude
@@ -299,6 +323,8 @@ fn round_positive(num: &Magnus, den: &Magnus, format: Format) -> Option<f64> {
         return Some(0.0);
     }
     let diff = i64::try_from(num.bit_len()).ok()? - i64::try_from(den.bit_len()).ok()?;
+    // Bit lengths locate the binade to within one exponent. An exact shifted comparison
+    // chooses the quantum without introducing a float approximation near a rounding tie.
     let at_least_binade = if diff >= 0 {
         *num >= den.shl(diff.unsigned_abs()).ok()?
     } else {
@@ -318,6 +344,8 @@ fn round_positive(num: &Magnus, den: &Magnus, format: Format) -> Option<f64> {
     };
     let (quotient, remainder) = scaled_num.div_mod_floor(&scaled_den).ok()?;
     let mut significand = quotient.to_u64()?;
+    // The remainder distinguishes a strict half-way crossing from a tie; only an odd
+    // retained significand rounds upward on a tie, preserving nearest-even directly.
     match remainder.shl(1).ok()?.cmp(&scaled_den) {
         Ordering::Greater => significand += 1,
         Ordering::Equal if significand & 1 == 1 => significand += 1,

@@ -1,11 +1,13 @@
-//! Fail-closed gate for the ledger type `ledger<K, V>` (la `tabulae<K, V>`).
+//! Type-arena admission check for insertion-ordered ledger maps.
 //!
-//! A ledger is a built-in insertion-ordered map (operator ruling 2026-10-10,
-//! need). Its carrier lands per target with the ledger operations; until
-//! then no emitter implements the type, and reading it as a plain map would
-//! silently drop the order. This gate rejects any module whose type table names
-//! a ledger before an emitter runs, naming the type and the target. A target
-//! that gains a ledger carrier is added to [`target_admits_ledger`].
+//! Before source emission, scan every interned type for `Type::Ledger`, including
+//! unused types. A ledger carrier must preserve insertion order, so ordinary map
+//! support is not sufficient. The Faber and interpreter target identities bypass
+//! this check; availability and actual lowering are checked elsewhere.
+//!
+//! The only output is success or a structured `CodegenError` naming the type and
+//! target. No HIR traversal, diagnostic emission, file access, or execution occurs.
+//! The module codegen dispatcher applies this gate before selecting a leaf.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -14,8 +16,10 @@ use radix_types::{Type, TypeTable};
 
 const ISSUE: &str = "ledger_type_unsupported_on_target";
 
-/// Targets that carry a ledger faithfully. The Faber re-emitter keeps the
-/// authored spelling; the MIR runner does not reach codegen.
+/// Target identities exempt from the ledger type scan.
+///
+/// The Faber path preserves source form; the interpreter uses another route.
+/// This list is not a feature-availability or operation-coverage check.
 fn target_admits_ledger(target: Target) -> bool {
     matches!(target, Target::HirFaber | Target::MirStepper)
 }
@@ -32,10 +36,15 @@ fn names_ledger(types: &TypeTable) -> bool {
     })
 }
 
+/// Reject any interned ledger type unless `target` is exempt from the gate.
+///
+/// The whole arena is scanned, not just types reachable from emitted HIR.
+/// An empty or ledger-free arena succeeds, as does any exempt target.
+///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] (`ledger_type_unsupported_on_target`) when the
-/// module's type table names a ledger type and `target` has no carrier for it.
+/// Returns [`CodegenError`] with issue `ledger_type_unsupported_on_target`,
+/// type label `ledger`, and the target's debug spelling on the first rejection.
 pub fn reject_ledger_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     if target_admits_ledger(target) || !names_ledger(types) {
         return Ok(());

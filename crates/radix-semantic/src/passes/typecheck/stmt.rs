@@ -1,11 +1,29 @@
 //! Statement and block typing for local control surfaces inside HIR bodies.
 //!
 //! This module owns the places where typechecking mutates lexical binding
-//! state: local declarations, block scopes, and `redde` statements. Expression
-//! checking handles most value forms, but statements decide when a synthesized
-//! value is intentionally ignored, when a local declaration needs a fresh
-//! inference variable, and how return statements contribute to the enclosing
-//! function's normal result type.
+//! state: local declarations (including await bindings), block scopes, and
+//! `redde` statements. Expression checking handles most value forms, but
+//! statements decide when a synthesized value is intentionally ignored, when
+//! a local declaration needs a fresh inference variable, and how return
+//! statements contribute to the enclosing function's normal result type.
+//!
+//! Two analyses that read a declaration's initializer also live here because
+//! they are statement-shaped: the deep-`const` sharing rule (a writable name
+//! may not alias state reachable through a `const` binding, a module constant
+//! or a read-only parameter), and the marking that lets an `itera` binder
+//! inherit the read-only-ness of the place it iterates.
+//!
+//! BOUNDARY
+//! ========
+//! Input: mutable HIR statements from body checking, plus the checker's
+//! scope stack and side tables. Output: the statement's expression nodes
+//! typed in place, new bindings inserted into the innermost scope, and
+//! diagnostics. Side tables written here: `const_locals` and
+//! `read_only_param_roots` (read-only roots), `namespace_aliases`,
+//! `static_size_values` and `const_int_values` (compile-time facts about
+//! declarations), and the tensor edge-policy shifted-binding sets when an
+//! initializer is an unresolved shifted view. Expression typing is delegated
+//! to `expr.rs`, store policies to `store.rs`.
 //!
 //! INVARIANTS
 //! ==========
@@ -20,6 +38,15 @@
 //! - Ignored expression statements must not leave unresolved inference variables
 //!   dangling; finalization should only see genuinely unresolved declarations or
 //!   expressions.
+//!
+//! FAILURE POLICY
+//! ==============
+//! Diagnostics are collected and checking continues. A refused declaration
+//! still binds, with the synthesized or error type it settled on, so later
+//! statements see a stable scope.
+
+// Named issues raised here. Diagnostics are identified by `code` + `issue`;
+// their message text lives in the locale packs.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -40,11 +67,21 @@ const ISSUE_CONST_SHARED_INTO_VAR: &str = "const_shared_into_var";
 impl TypeChecker<'_> {
     /// Validate a `redde` statement against the current normal return contract.
     ///
-    /// Annotated functions use their declared return type as an expected type so
-    /// nested expressions can benefit from top-down information. Bodyful named
-    /// functions and statement-bodied closures without `→` are effect-only and
-    /// reject `redde`; expression surfaces that opt into inferred returns still
-    /// collect the first observed return type and unify later returns against it.
+    /// Annotated functions use their declared return type as an expected type
+    /// so nested expressions can benefit from top-down information, and the
+    /// value is checked as a store into the return slot. Bodyful named
+    /// functions and statement-bodied closures without `→` are effect-only
+    /// and reject `redde` (`redde_requires_return_type`); expression surfaces
+    /// that opt into inferred returns still collect the first observed return
+    /// type and unify later returns against it
+    /// (`incompatible_return_types`). A bare `redde` contributes `vacuum`.
+    ///
+    /// A value that is still an unresolved shifted tensor view is refused by
+    /// name: the edge policy must be selected before the value leaves the
+    /// function. For the duration of the value's check the expression is also
+    /// exposed as `current_shape_return_expr` (the runtime shape check reads
+    /// it) and restored afterwards, so nested checks see it and siblings do
+    /// not.
     pub fn check_return(&mut self, value: Option<&mut HirExpression>, span: radix_lexer::Span) {
         if self.current_return.is_none() && !self.allow_inferred_return {
             if let Some(expr) = value {
@@ -117,12 +154,29 @@ impl TypeChecker<'_> {
     /// Establish a local declaration's type and install its binding.
     ///
     /// The four local shapes deliberately map to different inference policies:
-    /// annotated initializers are checked bidirectionally, bare annotations are
-    /// accepted as-is, initializer-only locals synthesize from the expression,
-    /// and declarations without either side receive a fresh inference variable
+    /// annotated initializers are checked bidirectionally (the annotation is
+    /// the store's expected type), bare annotations are accepted as-is,
+    /// initializer-only locals synthesize from the expression, and
+    /// declarations without either side receive a fresh inference variable
     /// that must be resolved before finalization.
+    ///
+    /// Beyond typing, the declaration records what later statements rely on:
+    /// the literal value of a static `const size`, the exact value of an
+    /// immutable compile-time integer binding, the `=`-position policy of a
+    /// `fixum` declaration, shifted-view provenance when the initializer is
+    /// an unresolved edge view, namespace identity for a direct alias of a
+    /// module binding, and the deep-`const` refusal when a writable name
+    /// would alias read-only state. Await declarations run the same
+    /// pre-checks and then delegate the binding to `check_await_local`.
     pub fn check_local(&mut self, local: &mut HirLocal) {
-        // Z1: a static `const size N = 3` records its literal value so affine
+        // Preserve namespace identity across a direct local alias. Namespace
+        // paths intentionally type as `ignotum`, which would otherwise let an
+        // alias reach the dynamic-call hatch after its source name is gone.
+        let namespace_alias = local.init.as_ref().is_some_and(|init| {
+            matches!(&init.kind, HirExpressionKind::Path(def_id) if self.is_namespace_binding(*def_id))
+        });
+
+        // A static `const size N = 3` records its literal value so affine
         // extents over `N` fold at the stores that name it.
         if local.size_decl
             && local.size_static
@@ -133,8 +187,8 @@ impl TypeChecker<'_> {
         {
             self.static_size_values.insert(local.def_id, *value);
         }
-        // Need: an immutable compile-time integer binding is a valid
-        // `axis` argument. Record its exact value; a `var` binding is not
+        // An immutable compile-time integer binding is a valid `axis`
+        // argument. Record its exact value; a `var` binding is not
         // recorded, so a named mutable axis stays the named refusal. The
         // recorded value is what the declared cell holds after the store, not
         // the raw initializer (`fixum modulus<u8> k ← 256` holds 0), and a
@@ -181,7 +235,7 @@ impl TypeChecker<'_> {
                 } else {
                     site
                 };
-                // Z2: a declaration store is a pin boundary — opaque
+                // A declaration store is a pin boundary — opaque
                 // initializer axes record runtime obligations against the
                 // annotation's named size terms instead of failing the check.
                 let prev_store_expr = self.current_store_expr.replace(init.id);
@@ -203,9 +257,9 @@ impl TypeChecker<'_> {
                         }
                     }
                 }
-                // Z1: an annotated declaration store folds static
-                // `const size` values into its affine extents; a provably
-                // negative extent fails the size lift at this store.
+                // An annotated declaration store folds static `const size`
+                // values into its affine extents; a provably negative extent
+                // fails the size lift at this store.
                 if let Type::Tensor(_, shape) = self.types.get(*ty) {
                     let shape = *shape;
                     self.reject_negative_static_affine_extents(shape, init.span);
@@ -223,6 +277,9 @@ impl TypeChecker<'_> {
                 if self.types.is_own_view(*ty) {
                     self.check_own_bind_rhs(init);
                 }
+                // A `copy`-marked slot duplicates its source at acquisition;
+                // refuse a value that holds a member with identity.
+                self.refuse_copy_slot_of_nonduplicable(*ty, init.span);
                 super::tensor_index::record_shape_witness_from_init(self, local.def_id, init);
                 self.warn_union_annotation_guardrails(*ty, init.span);
                 *ty
@@ -231,6 +288,9 @@ impl TypeChecker<'_> {
                 // Bare-annotation locals carry no own span; the declaration
                 // site is the best available teach location.
                 self.warn_union_annotation_guardrails(*ty, radix_lexer::Span::default());
+                // The same refusal for a declared-but-uninitialized `copy`
+                // slot: the acquisition happens at its first store.
+                self.refuse_copy_slot_of_nonduplicable(*ty, radix_lexer::Span::default());
                 *ty
             }
             (None, Some(init)) => {
@@ -251,6 +311,9 @@ impl TypeChecker<'_> {
             local.ty = Some(inferred);
         }
 
+        // An initializer that is an unresolved shifted view carries that mark
+        // onto the binding, so a later use of the local is still refused until
+        // the view is resolved.
         if let Some(init) = local.init.as_ref() {
             if self
                 .tensor_edge_policies
@@ -273,6 +336,8 @@ impl TypeChecker<'_> {
             }
         }
 
+        // Whether the initializer is provably one scalar text; a later text
+        // read of the binding may rely on it.
         let scalar_text = local
             .init
             .as_ref()
@@ -280,23 +345,28 @@ impl TypeChecker<'_> {
         self.reject_read_only_share_into_var(local, inferred);
         self.record_binding_name(local.def_id, local.name);
         self.insert_binding_with_scalar(local.def_id, inferred, scalar_text, local.mutable);
+        if namespace_alias {
+            self.namespace_aliases.insert(local.def_id);
+        }
         self.seed_let_range(local);
         if !local.mutable {
             self.const_locals.insert(local.def_id);
         }
     }
 
-    /// `const` is deep (need, rule 2): a plain `mut T y ← x` of a
-    /// shareable (container or genus) value read through a `const` local or a
-    /// module-level constant would make `y` a writable name for state `x`
-    /// promises not to change.
+    /// `const` is deep: a plain `mut T y ← x` of a shareable (container or
+    /// genus) value read through a `const` local or a module-level constant
+    /// would make `y` a writable name for state `x` promises not to change.
     /// The legal spellings are `← copy x` (an independent value) and
     /// `← own x` (take it over); scalars copy by value and stay legal.
     ///
-    /// The same rule covers a read-only parameter source: an
-    /// unmarked or `de` parameter is a read-only value by the grammar's own
-    /// words (`mut`/`own`/`copy` remain writable sources), so sharing it into a
-    /// writable name is the same error.
+    /// The same rule covers a read-only parameter source: an unmarked or `de`
+    /// parameter is a read-only value by the grammar's own words
+    /// (`mut`/`own`/`copy` remain writable sources), so sharing it into a
+    /// writable name is the same error. Reports SEM065
+    /// (`const_shared_into_var`) naming the read-only binding, the local
+    /// being declared, and whether the aliased source is a constant or a
+    /// parameter.
     fn reject_read_only_share_into_var(&mut self, local: &HirLocal, slot_ty: TypeId) {
         if !local.mutable {
             return;
@@ -312,10 +382,9 @@ impl TypeChecker<'_> {
             return;
         }
         // A window `xs[lo ‥ hi]` is a copy, never a view, and the copy is
-        // shallow (operator ruling 2026-10-17, Q1/Q2): value elements share
-        // nothing with the source, so the window owns every slot it holds and
-        // needs no `copy`. Reference elements still alias their state and keep
-        // SEM065.
+        // shallow: value elements share nothing with the source, so the
+        // window owns every slot it holds and needs no `copy`. Reference
+        // elements still alias their state and keep SEM065.
         if self.is_value_element_window(init) {
             return;
         }
@@ -556,8 +625,8 @@ impl TypeChecker<'_> {
     /// copies.
     fn is_shareable_payload(&self, ty: TypeId) -> bool {
         let ty = self.resolve_inferred_type(ty);
-        // A register-class `vector`/`matrix` copies on a plain bind (operator
-        // ruling 7b25889f R1), so it is never a shared payload.
+        // A register-class `vector`/`matrix` copies on a plain bind, so it
+        // is never a shared payload.
         if self.types.binds_by_sharing_through_option(ty) {
             return true;
         }
@@ -673,6 +742,18 @@ impl TypeChecker<'_> {
             .map_or_else(Vec::new, Self::place_roots)
     }
 
+    /// Check an await binding (`sit T x ↢ future`): the initializer is a
+    /// promissum whose success payload lands in the slot.
+    ///
+    /// Requires an await-capable context (`current_await_context`); outside
+    /// one the binding is refused by name. The initializer is checked as an
+    /// ordinary expression and its success type taken, so a failable
+    /// promissum's alternate channel must be handled here too. A declared
+    /// annotation is either a store the awaited value narrows into — recorded
+    /// on the local as `await_store`, because the awaited value has no
+    /// expression node of its own — or an ordinary assignment check. The
+    /// binding is installed like any other local; a declaration without an
+    /// initializer takes the error type.
     fn check_await_local(&mut self, local: &mut HirLocal) {
         if !self.current_await_context {
             let span = Self::local_init_span(local);
@@ -695,7 +776,7 @@ impl TypeChecker<'_> {
         };
 
         let local_ty = if let Some(ty) = local.ty {
-            // Row 2: the awaited value is a store into the slot. A narrowing
+            // The awaited value is a store into the slot. A narrowing
             // integer result is checked under the slot's policy after the
             // await; the store rides the local (the awaited value has no node).
             if self.store_narrowing_target(awaited, ty).is_some() {
@@ -724,6 +805,14 @@ impl TypeChecker<'_> {
         self.insert_binding_with_scalar(local.def_id, local_ty, scalar_text, local.mutable);
     }
 
+    /// The success payload of a promissum type, reporting `issue` when the
+    /// type awaits nothing.
+    ///
+    /// `promissum T` yields `T`. A failable promissum yields the success
+    /// channel and routes the alternate channel through
+    /// `check_await_alternate_channel`, which requires an active alternate
+    /// exit and checks the channel against it. Any other type is the named
+    /// refusal and yields the error type, so checking continues.
     pub fn await_success_type(
         &mut self,
         future_ty: TypeId,
@@ -745,6 +834,14 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Route an awaited failable's alternate channel into the active error
+    /// sink.
+    ///
+    /// A function or local `⇥` sink receives the channel by assignment; a
+    /// trap sink accumulates into its hole. With no sink the failure is
+    /// unhandled: the `main` frame is exempt (an unhandled failure there
+    /// panics at run time, the same exemption a bare failable call gets),
+    /// everything else is refused by name.
     fn check_await_alternate_channel(&mut self, alternate: TypeId, span: radix_lexer::Span) {
         let Some(error_ty) = self.current_error.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
@@ -752,7 +849,7 @@ impl TypeChecker<'_> {
             // trap hole — same funnel.
             ErrorSink::Trap(var) => self.trap_sink_type(var),
         }) else {
-            // D17.8: an unhandled failure directly in `main {}` / `async_main {}`
+            // An unhandled failure directly in `main {}` / `async_main {}`
             // panics — the same main-frame exemption `reject_failable_call`
             // applies to a bare failable call. Helpers and closures clear the
             // frame and stay errors.
@@ -791,11 +888,14 @@ impl TypeChecker<'_> {
             HirStatementKind::Expr(expr) => {
                 self.mark_read_only_itera_binder(expr);
                 let expr_ty = self.check_expr(expr);
-                // U1R: an `adfirma` whose condition narrows a binding holds
+                // An `adfirma` whose condition narrows a binding holds
                 // for the rest of the block (failure aborts before control
                 // continues), so register the override after checking it.
                 self.apply_assert_refinement(expr);
                 self.invalidate_assignments_in_expr(expr);
+                // A discarded value must still be resolvable: an inference
+                // variable surviving to statement level has nothing left that
+                // could constrain it.
                 if self.is_infer(self.resolve_inferred_type(expr_ty)) {
                     let vacuum = self.vacuum_type();
                     self.unify_assign_issue(
@@ -831,7 +931,10 @@ impl TypeChecker<'_> {
     /// Blocks are expression-compatible in Faber, so callers can pass an
     /// expected type that guides the trailing expression. Non-expression blocks
     /// produce `vacuum`; this keeps statement-only bodies explicit without
-    /// inventing a bottom type for control-flow statements.
+    /// inventing a bottom type for control-flow statements. The block opens a
+    /// lexical scope and an assert-refinement frame, both popped after the
+    /// tail expression is checked, so refinements earned inside do not leak
+    /// past the block.
     pub fn check_block(&mut self, block: &mut HirBlock, expected: Option<TypeId>) -> TypeId {
         self.push_scope();
         self.push_assert_refinement_frame();

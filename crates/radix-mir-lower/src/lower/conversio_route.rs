@@ -1,24 +1,26 @@
-//! MIR lowering for routed `↦` conversions.
+//! Lower conversion routes already selected by semantic typechecking.
 //!
-//! Typecheck records a [`HirConversioRoute`] when a conversion is served by a
-//! built-in `ordo` row (D9.4) rather than a runtime conversion intrinsic. Each
-//! row lowers to an equality chain over the members, in declaration order,
-//! that writes one result temp:
+//! `expr.rs` sends `Conversio` expressions here when they carry a `HirConversioRoute`:
+//! either an `ordo` member table or a registered conversion function. Intrinsic conversions
+//! without a route belong to `runtime.rs`; this module never resolves a conversion pair.
 //!
-//! - `Ordo ↦ numerus` / `Ordo ↦ textus`: test the scrutinee against each unit
-//!   variant and write its discriminant or name. The chain is exhaustive, so
-//!   the final fall-through block is unreachable.
-//! - `numerus ↦ Ordo`: test the value against each discriminant and write the
-//!   first matching variant. No match yields the `⊥` default, or fails the
-//!   conversion through the active alternate exit (trap, `cape` handler, or
-//!   the function's `⇥` channel) with a `textus` payload, or panics when no
-//!   alternate exit is active — the same postures as a failable runtime
-//!   conversion.
+//! Source/result types, variant definitions, member-name symbols, and function error types
+//! must refer to the builder's matching type arena, interner, and context maps. Member order
+//! is preserved: numeric-to-enum conversion selects the first recorded discriminant. Enum
+//! outputs use fieldless variant construction, so semantic analysis must have admitted unit
+//! variants and complete enum-to-number/text tables before lowering.
 //!
-//! A registered `@ conversio` pair (D9.3) lowers as a call to its function.
-//! A failable function propagates through the call's own alternate exit; a
-//! `⊥` default installs a local handler around the call whose block writes
-//! the default instead.
+//! The output is an operand plus statements and CFG edges in the current `FunctionBuilder`.
+//! Equality chains and recovered calls share a result temp across branches; a join with no
+//! incoming result path is sealed unreachable. Missing types and unsupported function
+//! metadata append `MirError`s. `None` also propagates failed child lowering; malformed route
+//! tables are not revalidated here and can return `None` without an additional diagnostic.
+//!
+//! A numeric-to-enum miss evaluates its recovery only on failure, or routes a `textus` payload
+//! through the innermost capture boundary, the function's error return, or a runtime panic.
+//! Registered functions use ordinary call lowering, with a local handler for a failable call
+//! with recovery. These are emitted effects, not calls executed by the compiler: there is no
+//! file or process I/O here. Whole-program validation in `lower.rs` precedes MIR consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -26,6 +28,13 @@ use super::*;
 use radix_hir::{HirConversioRoute, HirOrdoRouteMember, HirOrdoRow};
 
 impl FunctionBuilder<'_> {
+    /// Emit the analyzed member-table or function route for one conversion site.
+    ///
+    /// `expr` supplies the result type and diagnostic span; `source` is evaluated by the
+    /// selected route. `recovery == None` leaves failures to the active alternate exit.
+    /// A recovery is used for numeric-to-enum misses and failable function calls only;
+    /// infallible routes ignore it. Returns a result operand, or `None` from missing facts
+    /// or child lowering; the builder's block frontier may have changed in either case.
     pub(super) fn lower_conversio_route(
         &mut self,
         source: &HirExpression,
@@ -49,6 +58,12 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Build an ordered equality chain that writes one shared result place.
+    ///
+    /// `ToNumerus` requires every member's value to be present. `FromNumerus` skips absent
+    /// values (duplicate discriminants suppressed by analysis); an empty table therefore
+    /// always takes recovery or failure. `ToTextus` needs only member names. Exhaustiveness
+    /// of the enum-source rows is an upstream invariant, not checked by this chain.
     fn lower_ordo_conversio(
         &mut self,
         source: &HirExpression,
@@ -60,6 +75,7 @@ impl FunctionBuilder<'_> {
         let span = expr.span;
         let source_ty = self.expr_ty(source)?;
         let result_ty = self.expr_ty(expr)?;
+        // Reuse the source operand at every probe so calls in the source run only once.
         let value = self.lower_expr_value(source)?;
         let result = MirPlace::temp(self.push_temp(result_ty, span));
         let join_id = self.fresh_block(span);
@@ -106,7 +122,8 @@ impl FunctionBuilder<'_> {
                 reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
             }
             (HirOrdoRow::FromNumerus, None) => self.fail_ordo_conversio(span),
-            // `Ordo ↦ numerus` / `↦ textus` cover every member.
+            // The analyzed table covers the enum domain; a miss is not a recoverable
+            // conversion failure in these two directions.
             _ => {
                 self.terminate_current(MirTerminatorKind::Unreachable, span);
             }
@@ -120,8 +137,13 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(result))
     }
 
-    /// `source ↦ B ⊥ default` through a failable `@ conversio` function: the
-    /// call runs under a local handler whose block yields the default.
+    /// Join a failable registered call and its lazily evaluated recovery in one temp.
+    ///
+    /// Requires an error type in `context.function_errors`; absence records an unsupported
+    /// error and returns `None`. The temporary handler captures the call's alternate exit,
+    /// not failures of the recovery itself. `None` from a terminating call does not prevent
+    /// the recovery block from being lowered. Inner resource scopes are released on that
+    /// error path before evaluating the fallback.
     fn lower_recovered_conversio_call(
         &mut self,
         function: DefId,
@@ -143,14 +165,18 @@ impl FunctionBuilder<'_> {
         self.locals
             .push(MirLocalDecl { id: handler_local, name: None, ty: error_ty, mutable: false, span });
 
+        let resource_depth = self.resource_scope_depth();
         self.capture_depth += 1;
         self.handlers.push(HandlerContext {
             error_place: MirPlace::local(handler_local),
             error_ty,
             error_block: handler_id,
+            resource_locals: Vec::new(),
+            resource_temps: Vec::new(),
             depth: self.capture_depth,
         });
         let value = self.lower_expr_value(call);
+        // Recovery belongs to the surrounding capture scope, not to the handler it replaces.
         self.handlers.pop();
         let mut reaches_join = false;
         if let Some(value) = value
@@ -161,6 +187,7 @@ impl FunctionBuilder<'_> {
         }
 
         self.switch_to(handler_id);
+        self.release_inner_resource_scopes(resource_depth, span);
         let fallback = self.lower_expr_value(recovery)?;
         self.assign(result.clone(), fallback, result_ty, span);
         reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
@@ -173,6 +200,9 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(result))
     }
 
+    /// Materialize a fieldless enum member in a fresh temp of the supplied semantic type.
+    ///
+    /// The route producer must ensure the variant belongs to this enum and has no payload.
     fn unit_variant_operand(&mut self, variant: DefId, ty: MirType, span: Span) -> MirOperand {
         self.construct_temp(
             MirAggregateKind::EnumVariant(variant),
@@ -182,20 +212,26 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Route a failed `numerus ↦ Ordo` through the innermost alternate exit,
-    /// mirroring `iace` with a `textus` payload; panic when none is active.
+    /// Emit failure routing with the pre-interned no-member diagnostic as a `textus` payload.
+    ///
+    /// This terminates the current MIR block; a panic is emitted only if no alternate exit
+    /// applies. It does not panic in the compiler.
     fn fail_ordo_conversio(&mut self, span: Span) {
         let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_ordo_no_member));
         self.fail_with_textus(message, span);
     }
 
-    /// Route a `textus` failure through the innermost alternate exit (trap,
-    /// `cape`/`⊥` handler, or the function's `⇥`), mirroring `iace`; panic
-    /// when none is active.
+    /// Terminate the current block with a textual failure, or an emitted runtime panic.
+    ///
+    /// `message` must be a `textus` operand. Capture depth chooses between a trap and a
+    /// handler; otherwise a declared function error channel receives `ReturnError`.
+    /// The surrounding analysis/validation must make that channel compatible with text:
+    /// this helper checks only its presence. With no channel, emits `Panic` followed by
+    /// `Unreachable`. No compiler panic or runtime execution occurs here.
     pub(super) fn fail_with_textus(&mut self, message: MirOperand, span: Span) {
         let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
         if let Some(trap) = self.take_innermost_trap() {
-            self.assign(trap.destination, message, textus, span);
+            self.store_trapped_error(&trap, message, textus, span);
             self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
             return;
         }

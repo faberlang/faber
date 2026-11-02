@@ -907,6 +907,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
             // DFV2-3: an exported `@ kernel @ publica` declaration carries its
             // device contract on the callable. Typing must survive the fact.
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: Some(InterfaceDeviceContract {
                 role: InterfaceDeviceRole::Kernel,
                 visibility: InterfaceDeviceVisibility::Public,
@@ -1098,6 +1099,27 @@ functio _probe(tensor<f32, [4, 8]> a, tensor<f32, [4, 8]> b) → tensor<f32, [4,
             .iter()
             .any(|arg| arg.name == "issue" && arg.value == "namespace_missing_export")),
         "expected namespace_missing_export, got: {:?}",
+        unit.diagnostics
+    );
+}
+
+#[test]
+fn assigned_import_namespace_alias_is_not_a_dynamic_callee() {
+    let unit = analyze_math_consumer(
+        r#"importa ex "./math" math
+
+incipit {
+    varia ignotum alias ← 0
+    alias ← math
+    alias()
+}"#,
+    );
+    assert!(
+        unit.diagnostics.iter().any(|diag| diag
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")),
+        "a namespace assigned into a local must stay non-callable, got: {:?}",
         unit.diagnostics
     );
 }

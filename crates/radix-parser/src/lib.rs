@@ -1,34 +1,31 @@
-//! Recursive-descent front end for Faber source.
+//! Token-to-syntax parsing for one Faber source body.
 //!
-//! This module is the boundary between lexer output and the syntax tree consumed
-//! by collection, resolution, lowering, typechecking, and backend analysis. It
-//! owns token navigation, node-id allocation, parse-error accumulation, and the
-//! recovery policy shared by the declaration, statement, expression, type, and
-//! pattern subparsers.
+//! This crate owns recursive-descent grammar dispatch, token navigation, syntax-local node IDs,
+//! trivia retention, structured parse diagnostics, and recovery. The grammar is split among
+//! `decl`, `stmt`, `expr`, `types`, and `pattern`; `claim` checks comment ownership after parsing.
+//! Source loading and frontmatter removal belong to the caller, tokenization to `radix_lexer`,
+//! and name resolution, AST-to-HIR lowering, and typechecking to `radix_semantic`.
 //!
-//! The parser is hand-written and predictive because the language grammar has
-//! several contextual forms where good diagnostics and controlled recovery matter
-//! more than minimizing parser code. Submodules may use bounded lookahead or
-//! rollback for local ambiguities, but the public phase contract is still one
-//! forward pass from token stream to `AST` plus diagnostics.
+//! [`parse`] and [`parse_with_options`] consume a [`LexResult`]: source-ordered tokens terminated
+//! by EOF, their matching [`Interner`], and reader keyword/type identity tables. Output is a
+//! [`ParseResult`] containing untyped [`Program`] syntax, diagnostics, and the interner extended
+//! with parser-created names. Symbols must travel with that interner; spans retain the lexer's
+//! source byte coordinates. Node IDs are local to this parse, not persistent source identities.
 //!
-//! - The token stream is expected to end in EOF and parser position never moves
-//!   beyond the stream.
-//! - Comments and newline trivia are syntactically transparent; navigation
-//!   helpers skip them before grammar code sees a current token, except at
-//!   statement/declaration boundaries where `parse_leading_trivia()` collects them.
-//! - Faber declaration syntax remains type-first (`textus nomen`), with `_`
-//!   used where inference is explicitly requested.
-//! - This phase only accepts syntax represented by the lexer and grammar. Legacy
-//!   or tempting surface forms should become diagnostics, not hidden aliases.
-//! - Node IDs are allocated monotonically in parse order for later compiler
-//!   phases; they are not stable source identifiers.
+//! Grammar lookahead normally skips comments and newlines; raw navigation preserves them at
+//! statement and structural-end boundaries or enforces same-line rules. Speculative alternatives
+//! rewind position, node allocation, and diagnostics, so allocation follows committed construction
+//! order rather than source order. The name pre-scans collect candidates, not resolved types.
 //!
-//! Lexer errors are terminal because there is no trustworthy token stream to
-//! consume. Parser errors are collected and recovery resumes at statement or
-//! block boundaries so one malformed construct does not erase the rest of the
-//! file from diagnostics. Recovery is deliberately coarse: it preserves useful
-//! following structure rather than pretending malformed subtrees are valid.
+//! Any lexical error prevents syntax construction. Syntax errors accumulate while recovery seeks
+//! statement or block boundaries; resource-budget exhaustion stops further descent and enclosing
+//! parse loops. A recovered tree can omit or retain partial constructs and is not an admission
+//! proof for code generation. Diagnostics are returned as data, never printed here. Parsing owns
+//! only in-memory state: it reads no files and launches no processes.
+//!
+//! `radix_syntax` defines the output model. The front end in `radix_module::driver` carries parse
+//! diagnostics forward and filters recovered items before semantic analysis; analyzed HIR, not
+//! this syntax tree alone, is the later backend boundary.
 
 mod claim;
 mod decl;
@@ -38,6 +35,7 @@ mod pattern;
 mod stmt;
 mod types;
 
+/// Diagnostic data defined in `error`; error categories are owned by `radix_diagnostics`.
 pub use error::{ParseError, ParseErrorKind};
 
 use radix_diagnostics::PhaseErrorKind;
@@ -48,121 +46,135 @@ use radix_lexer::{
 use radix_syntax::{CommentLine, Ident, Newline, NodeId, Program, RegionDecl, Trivia};
 use std::collections::{HashMap, HashSet};
 
-/// Result of the parsing phase for one compilation unit.
+/// Syntax, diagnostics, and symbol storage returned for one source body.
 ///
-/// The interner is returned with the `AST` because every identifier and string
-/// literal in syntax refers to interned symbols. Callers should treat `program`
-/// as usable only when [`ParseResult::success`] is true; an `AST` may still be
-/// present when recoverable syntax errors were collected.
+/// A present tree is not necessarily a successful parse: recovery retains useful syntax alongside
+/// errors. [`ParseResult::success`] tests syntactic acceptance only, not name resolution or typing.
+/// Consumers inspecting recovered syntax must retain its diagnostics and keep the tree paired
+/// with this result's interner; the module driver filters affected items before further analysis.
 pub struct ParseResult {
-    /// Syntax tree for the file when lexing produced a token stream.
+    /// Untyped syntax, including an empty statement list for an empty source body.
+    ///
+    /// [`parse_with_options`] returns `None` on lexical failure and `Some` after parsing, even
+    /// when recovery or a resource budget left the tree incomplete. Presence is not acceptance.
     pub program: Option<Program>,
 
-    /// Lexing or parsing diagnostics accumulated for this phase.
+    /// Accumulated syntax diagnostics, or converted lexical errors when parsing did not start.
+    ///
+    /// Empty means this phase reported no errors. Entries preserve their spans and named facts;
+    /// they are not sorted here and may include post-parse comment-placement findings.
     pub errors: Vec<ParseError>,
 
-    /// String table shared by syntax nodes and later compiler phases.
+    /// Symbol table for tokens and syntax, including names interned during parsing.
+    ///
+    /// Identifiers, literal payloads, and comments containing symbols must be resolved against
+    /// this table, not an independently created interner with numerically similar handles.
     pub interner: Interner,
 }
 
 impl ParseResult {
-    /// True when an `AST` was produced and no diagnostics were collected.
+    /// Whether a tree is present and this result contains no errors.
+    ///
+    /// A successful empty program returns `true`. This does not run semantic analysis or prove
+    /// that any target can emit the program; lexer advisories are not carried in this result.
     #[must_use]
     pub fn success(&self) -> bool {
         self.program.is_some() && self.errors.is_empty()
     }
 }
 
-/// Maximum grammar nesting depth before the parser fails closed.
+/// Maximum simultaneously budgeted grammar levels, inclusive.
 ///
-/// Source nesting is attacker-controlled, and recursive descent spends a whole
-/// precedence chain of Rust frames per level, so an unbounded descent aborts the
-/// process on the stack long before any later phase can report anything. Depth
-/// is checked at the recursive entry points (`parse_expression`, `parse_type`,
-/// `parse_block`, `parse_json_value`) and at the recursions that sidestep those
-/// entries (`? :`, `←`, the unary prefix chain, the nested array binding
-/// pattern); a rejected subtree becomes an ordinary parse diagnostic through the
-/// usual recovery path.
+/// Recursive descent can spend many Rust frames per source nesting level. The shared `nested`
+/// guard admits levels through this value and reports `nesting_too_deep` on the next entry,
+/// stopping further descent. Expression, type, block, JSON, binding-pattern, and figure parsing
+/// use it, including recursive paths that do not re-enter the expression entry point.
 ///
-/// Sized from measurement, not taste. With the guard removed, a parenthesized
-/// nest overflows a 2 MiB test-thread stack between 32 and 48 levels and an
-/// 8 MiB stack between 128 and 144 (tens of KB of parser stack per level in a
-/// debug build), so a budget above 32 could not be reached before that abort on
-/// the smallest stack this front end runs on. It is ~3x the deepest bracket
-/// nesting in the corpus (`corpus-product/format/long-lines.fab`, 11 levels),
-/// and it leaves the shared 8 MiB compile stacks (`faber` main thread, package
-/// analysis) room to lower and walk the admitted tree.
+/// This is a grammar counter, not a byte count or a universal stack-size guarantee. Rejection and
+/// admitted-tree walker checks live in `nesting_budget_test.rs`; stack usage on other build
+/// profiles or host stacks is not verified here.
 pub const MAX_PARSE_DEPTH: u32 = 32;
 
-/// Maximum folded infix operators in one expression root before the parser
-/// fails closed.
+/// Maximum charged folds within one outermost expression parse, inclusive.
 ///
-/// A depth counter alone does not bound this shape: `parse_additive_inner` and
-/// its sibling tiers fold left-associatively in a loop, so `1+1+1+…` costs the
-/// parser no extra stack frame while building a left spine one node deep per
-/// operator. That spine is walked node by node, so the count is charged in
-/// `binary_expr` — the fold constructor every tier shares — and accumulates
-/// across the sub-expressions of one root, keeping the admitted tree inside the
-/// AST walker's `MAX_VISIT_DEPTH` (1024).
+/// Loop-built binary, type-test, and postfix chains can deepen the output tree without
+/// deepening the parser's recursive call stack. Construction and postfix-lookahead sites charge
+/// `charge_fold`; the next charge past this value reports `expression_too_long` and exhausts the
+/// parse budget. Nested expression calls share the root's count, which resets only when no
+/// expression context is open. Speculative rollback does not refund charges.
+///
+/// This complements [`MAX_PARSE_DEPTH`] to constrain trees later traversed by the syntax walker
+/// (`radix_syntax::MAX_VISIT_DEPTH`); it is not a limit on all tokens or nodes in a file.
 pub const MAX_PARSE_OPERATORS: usize = 512;
 
-/// Mutable state for one parser invocation.
+/// Owned, single-use token cursor and shared state for the grammar subparsers.
 ///
-/// Subparser modules extend this type instead of each owning token state. That
-/// keeps recovery, comment skipping, spans, identifiers, and node allocation
-/// consistent across the grammar. Some state predicates are independent facts
-/// that can coexist across parsing phases; keeping them as booleans avoids
-/// artificial enum combinations and preserves the direct checks used by the
-/// subparsers.
+/// Prefer [`parse_with_options`] for lexer output: it preserves reader identity tables and
+/// handles lexical failures. [`Parser::new`] is the lower-level registry-direct constructor.
+/// [`Parser::parse_program`] transfers the diagnostics and interner out; discard the parser
+/// afterward rather than trying to parse a second program with its drained symbol table.
+///
+/// Subparsers share one cursor, error buffer, node allocator, and resource budget so recovery,
+/// source spans, and trivia handling agree across grammar boundaries. Context flags describe
+/// independent facts rather than mutually exclusive parser states.
 #[allow(clippy::struct_excessive_bools)] // WHY: parser context carries independent state predicates across subparsers.
 pub struct Parser {
+    /// Lexer-order tokens, including trivia and the terminal EOF sentinel.
     tokens: Vec<Token>,
+    /// Raw token index; grammar peeks can see past trivia without moving this position.
     pos: usize,
-    /// Indices of non-trivia tokens in `tokens`, ascending.
+    /// Ascending indices of non-trivia tokens in `tokens`, including EOF.
     ///
-    /// Built once at construction so [`Parser::peek_at`] is O(log N + offset)
-    /// via binary search instead of re-walking trivia from `pos` on every call.
+    /// Built once so `peek_at` uses indexed lookahead instead of repeatedly walking trivia.
+    /// A synchronized cursor gives constant-time lookup; a stale cursor costs a binary search.
     non_trivia_indices: Vec<usize>,
-    /// Cursor into `non_trivia_indices` for the first entry with index ≥ `pos`.
-    /// [`Parser::restore`] resyncs it; [`Parser::peek_at`] binary-searches if stale.
+    /// Cached first non-trivia index at or beyond `pos`.
+    ///
+    /// `restore` resynchronizes it; `peek_at` falls back to binary search if it is stale.
     non_trivia_cursor: usize,
+    /// Buffered diagnostics; speculative rollback truncates only entries added since its mark.
     errors: Vec<ParseError>,
+    /// Next syntax-local node ID; speculative allocations can be reused after rollback.
     next_node_id: NodeId,
+    /// Symbol owner for tokens and generated syntax; moved to the result after parsing.
     interner: Interner,
     /// `ᵀ` postfix method marker, interned once at construction so
     /// `parse_transpose_postfix` does no per-occurrence interning. The
     /// canonical intrinsic spellings are interned alongside it for the
     /// semantic marker rewrite but only this handle is read back.
     transpose_marker_glyph_method: Symbol,
+    /// Declaration admission policy supplied by the frontend.
     options: ParseOptions,
+    /// Whether undeclared source spellings may claim canonical registry keywords.
     keyword_surface: KeywordSurfaceMode,
+    /// Authored keyword spelling to canonical Latin identity.
     reader_keyword_latin_keys: HashMap<String, String>,
+    /// Canonical keyword identity to preferred diagnostic spelling.
     reader_keyword_surfaces: HashMap<String, String>,
+    /// Authored type spelling to canonical Latin type identity.
     reader_type_latin_keys: HashMap<String, String>,
+    /// Canonical type identity to preferred diagnostic spelling.
     reader_type_surfaces: HashMap<String, String>,
+    /// Whether the reader pack explicitly admits canonical Latin type spellings.
     has_latin_fallback: bool,
-    /// Source spellings that declare a nominal type in this file (U1R).
+    /// Source spellings found after type-declaration introducers in the token pre-scan.
     ///
-    /// Populated by one pre-parse token scan so `est <name>` classification is
-    /// order-independent: a body referencing a type declared later in the file
-    /// still routes to `TypeCheck`. Cross-file imported types are not visible
-    /// here; those keep today's `Binary(Is)` value-equality classification.
+    /// `casu` type-name lookahead is order-independent, including declarations later in the
+    /// file. This set is not a scope or resolver table: the scan can also capture annotation
+    /// type-parameter names and does not validate declarations.
     declared_type_names: HashSet<String>,
-    /// Local names this file's selective imports bind (BUG-92EE4566).
+    /// Local member or alias spellings found in selective imports, used as type candidates.
     ///
-    /// Selective members are the only import form whose binding resolves as a
-    /// bare type (`bind_selective_type_import`); named and wildcard imports
-    /// bind module namespaces whose members are used qualified. Populated by
-    /// one pre-parse token scan alongside `declared_type_names`, so a `casu`
-    /// arm classifies the same before or after the import line. Names here
-    /// are candidates only: the scrutinee's closed-set rule decides.
+    /// Named/wildcard imports do not contribute their namespace bindings. The pre-scan reads
+    /// tokens only, never imported files, so semantic analysis must still determine what each
+    /// candidate names and whether it belongs to the scrutinee's closed set.
     imported_type_names: HashSet<String>,
     /// Grammar nesting levels currently open, bounded by [`MAX_PARSE_DEPTH`].
     ///
     /// Raised and lowered around each recursive entry point, so a rejected
     /// subtree leaves the count as it found it.
     nesting_depth: u32,
-    /// Folded infix operators charged against the current expression root.
+    /// Fold and postfix-lookahead charges against the current expression root.
     ///
     /// Reset when an expression root opens, bounded by [`MAX_PARSE_OPERATORS`].
     folded_operators: usize,
@@ -175,27 +187,38 @@ pub struct Parser {
     /// `parse_expression` calls begin a new expression context.
     conversio_postfix_enabled: bool,
     /// Expression-context depth at which a sort expression may not claim a
-    /// `(fixum | varia) IDENT {` key body.
+    /// `sit`/`varia` key binder followed by a body.
     ///
     /// Set while an `itera` source parses: the loop's own binder has the same
     /// shape as a sort key body, so the binder belongs to the loop. A
     /// parenthesized source opens a deeper context and may carry a body.
+    /// `None` leaves sort-body recognition unrestricted by this context guard.
     sort_body_barred_at: Option<u32>,
     /// Set while the annotated top-level `functio` or genus method that follows
     /// a `@ nondum` annotation is about to parse, so its signature may omit the
     /// body.
     ///
-    /// Consumed (cleared) by `parse_func_decl` on entry, so it never reaches a
-    /// nested declaration.
+    /// Consumed (cleared) by the function or kernel declaration parser on entry,
+    /// so it never reaches a nested declaration.
     nondum_function_pending: bool,
+    /// Set while a statement parses under a non-empty stack of authored
+    /// annotations (`parse_annotated_stmt` path): a kernel declaration head
+    /// claimed there is not bare, so its claim folds no synthetic boundary
+    /// newline into the statement trivia (the authored annotation line's own
+    /// terminator already rides the run, exactly as the annotation form's
+    /// combining attaches it).
+    ///
+    /// Read and cleared by the kernel-head dispatch, so a nested statement
+    /// never inherits an outer stack.
+    head_under_authored_annotations: bool,
     /// Set once either budget is exhausted; parsing then stops descending.
     ///
     /// A budget diagnostic is raised where the budget was spent, which can be a
     /// position the statement loops would otherwise re-enter and fail on again
     /// without consuming a token. Stopping the enclosing statement/program
-    /// loops keeps the failed parse linear and one-diagnostic-per-run.
+    /// loops prevents repeated attempts to descend into the rejected remainder.
     budget_exhausted: bool,
-    /// The diagnostic that spent the budget.
+    /// The diagnostic that spent the budget; `None` before the first exhaustion.
     ///
     /// Kept so every later refusal reports the construct that actually crossed
     /// the budget: a speculative sub-parse may discard the crossing error and
@@ -203,10 +226,10 @@ pub struct Parser {
     budget_diagnostic: Option<ParseError>,
     /// `✓ ✗` conditionals built so far, as `(node id, span)` in build order.
     ///
-    /// Node ids grow monotonically, so a conditional whose id is at least the
-    /// id counter at the start of an enclosing conditional's condition lies
-    /// inside it (D4.6 one-level rule). [`Parser::restore`] drops entries a
-    /// discarded speculative parse built.
+    /// IDs increase in committed construction order, so a conditional whose ID is at least
+    /// the saved counter at the start of another conditional's condition was built inside it.
+    /// The conditional parser uses this to reject nested glyph conditionals. `restore` drops
+    /// entries built by a discarded speculative parse.
     conditionals: Vec<(NodeId, Span)>,
     /// A value binding or parameter named `nihil` has been parsed. The bare
     /// `nihil` retired-null spelling (`PARSE030`) is then an ordinary read of
@@ -216,24 +239,64 @@ pub struct Parser {
     nihil_value_bound: bool,
 }
 
-/// Contextual parser policy supplied by compiler frontends.
+/// Frontend admission policy for function declarations; not semantic validation.
+///
+/// The default disables general signature-only declarations. Authored `nondum` annotations
+/// provide a separate bodyless-declaration path even when this policy is disabled.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ParseOptions {
-    /// Permit signature-only top-level functions in analyzed library interfaces.
+    /// Allow a function declaration to omit its block without an authored `nondum` annotation.
+    ///
+    /// Intended for library/interface analysis. The shared function-declaration parser also
+    /// serves methods and kernel heads; this flag is not restricted to top-level functions.
+    /// An omitted block is stored as `FuncDecl::body == None`, not synthesized as an empty body.
+    /// `false` requires a block unless the declaration has the separate annotation exemption.
     pub allow_bodyless_functions: bool,
 }
 
-/// Parse lexer output into a syntax tree and parser diagnostics.
+/// Consume lexer output with the default declaration policy.
 ///
-/// Lexing failure is represented as parser-phase output so the driver can report
-/// one diagnostic stream. Unlike ordinary parse errors, lexer errors stop `AST`
-/// construction because token recovery has already failed upstream.
+/// Equivalent to [`parse_with_options`] with `ParseOptions::default()`. Reader identities from
+/// the lexer are preserved; this is not implicitly a Latin-only entry point. Source preparation
+/// and frontmatter removal must already have happened before lexing.
+///
+/// # Errors
+///
+/// Errors are carried in [`ParseResult::errors`], not a Rust `Result`. Lexical errors prevent
+/// parsing and yield no program; syntax errors can accompany a recovered program. See
+/// [`parse_with_options`] for the full input and diagnostic contract.
+///
+/// # Panics
+///
+/// The same trusted token/interner invariants as [`parse_with_options`] apply; a manually
+/// assembled, inconsistent lexer result can panic during parsing.
 #[must_use]
 pub fn parse(lex_result: LexResult) -> ParseResult {
     parse_with_options(lex_result, ParseOptions::default())
 }
 
-/// Parse with explicit frontend policy for contextual declaration forms.
+/// Consume lexer output and produce untyped syntax under explicit declaration policy.
+///
+/// Supply an intact [`LexResult`] from the lexer: its nonempty token stream must end in EOF,
+/// all token symbols must belong to its interner, and reader identity/spelling maps must describe
+/// that same run. These invariants are trusted rather than revalidated. The parser extends and
+/// returns the interner; it does not perform I/O or render diagnostic prose.
+///
+/// Non-fatal locale suggestions and mixed-script advisories are not copied into [`ParseResult`].
+/// A caller needing them must retain or report them before consuming the lexer result, as the
+/// module driver does.
+///
+/// # Errors
+///
+/// Any lexer errors return `program: None`, preserving each lexical kind, span, and named fact
+/// as a [`ParseError`]. Otherwise parsing returns `Some(Program)`, possibly partial, alongside
+/// syntax, comment-placement, or resource-budget diagnostics. Recovery does not make that tree
+/// valid for emission; use [`ParseResult::success`] and retain errors through later analysis.
+///
+/// # Panics
+///
+/// A manually assembled lexer result that violates the token or symbol invariants can panic
+/// through indexing or symbol resolution. This API does not validate arbitrary token streams.
 #[must_use]
 pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> ParseResult {
     let LexResult {
@@ -270,6 +333,10 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
     parser.parse_program()
 }
 
+/// Bridge lexical failures without replacing their typed kind or named diagnostic facts.
+///
+/// Conversion preserves input order; the parser category is `LexError` while `error_kind`
+/// retains the upstream lexical classification for the diagnostic renderer.
 fn lex_errors_to_parse_errors(errors: Vec<radix_lexer::LexError>) -> Vec<ParseError> {
     errors
         .into_iter()
@@ -284,7 +351,21 @@ fn lex_errors_to_parse_errors(errors: Vec<radix_lexer::LexError>) -> Vec<ParseEr
 }
 
 impl Parser {
-    /// Create a new parser from tokens and string interner.
+    /// Create a registry-direct parser from tokens and their matching interner.
+    ///
+    /// `tokens` must be nonempty, ordered as in the source, and terminated by EOF; every symbol
+    /// must resolve in `interner`. This constructor does not check those invariants or carry
+    /// lexer diagnostics. It interns parser-owned marker names and scans declaration/import
+    /// candidates without resolving imports or performing I/O.
+    ///
+    /// Reader identity and spelling maps are empty here, with no explicit Latin type fallback.
+    /// Use [`parse_with_options`] instead when the lexer used a reader pack; extracting only
+    /// its tokens and interner would lose the pack's contextual keyword/type claims.
+    ///
+    /// # Panics
+    ///
+    /// Symbol resolution during the pre-scans can panic if the interner does not own the token
+    /// symbols. Other malformed-stream failures can arise later in [`Parser::parse_program`].
     #[must_use]
     pub fn new(tokens: Vec<Token>, interner: Interner, options: ParseOptions) -> Self {
         Self::new_with_reader_identities(
@@ -299,6 +380,10 @@ impl Parser {
         )
     }
 
+    /// Construct with explicit reader maps and no canonical Latin type fallback.
+    ///
+    /// The maps must accompany these tokens; an empty map is meaningful under registry-direct
+    /// policy, not permission to infer a missing reader pack.
     #[allow(clippy::too_many_arguments)]
     fn new_with_reader_identities(
         tokens: Vec<Token>,
@@ -323,6 +408,11 @@ impl Parser {
         )
     }
 
+    /// Initialize shared grammar state, marker symbols, and order-independent name candidates.
+    ///
+    /// Keyword/type maps go from source spelling to Latin identity; the reverse maps supply
+    /// diagnostic spellings. `has_latin_fallback` applies to type-word rejection, independently
+    /// of the keyword surface gate. No companion map is recomputed from tokens here.
     #[allow(clippy::too_many_arguments)]
     fn new_with_reader_identities_and_fallback(
         tokens: Vec<Token>,
@@ -370,6 +460,7 @@ impl Parser {
             conversio_postfix_enabled: true,
             sort_body_barred_at: None,
             nondum_function_pending: false,
+            head_under_authored_annotations: false,
             budget_exhausted: false,
             budget_diagnostic: None,
             conditionals: Vec::new(),
@@ -380,13 +471,13 @@ impl Parser {
         parser
     }
 
-    /// Collect the names this file declares as types (U1R est-RHS input).
+    /// Collect type-name candidates without depending on declaration order.
     ///
-    /// One linear token walk: after a token whose keyword identity introduces a
-    /// type declaration (`genus`, `implendum`, `ordo`, `discretio`, `typus` —
-    /// pack spellings included), the next identifier is the declared name.
-    /// Annotation-position `typus` rows (`@ radix typus T`) contribute type
-    /// parameter names, which is harmless for the est classifier.
+    /// The scan recognizes dedicated kinds and pack-aware identifier claims for `genus`,
+    /// `implendum`, `ordo`, `discretio`, and `typus`, then records the following identifier.
+    /// It ignores scope and validity, so annotation-position `typus` rows can contribute
+    /// parameter names too. Only pattern lookahead uses this candidate set; `est` parses a
+    /// type unconditionally rather than consulting it.
     fn scan_declared_type_names(&self) -> HashSet<String> {
         let mut names = HashSet::new();
         let mut expect_name = false;
@@ -432,13 +523,12 @@ impl Parser {
         names
     }
 
-    /// Collect the local names this file's selective imports bind (BUG-92EE4566).
+    /// Collect selective-import member names, substituting local aliases where present.
     ///
-    /// One linear token walk mirroring the sugar form's selective list
-    /// (`importa ex "path" fixum A, B ut C` — no braces), including its
-    /// selective-vs-following-statement lookahead, so the scan and the parser
-    /// never disagree about which names an import binds. Record imports
-    /// (`importa { … }`) carry no selective shape and are skipped.
+    /// This token-only scan uses the same selective-list lookahead as import parsing, including
+    /// the distinction between `fixum` as a list introducer and a following declaration. Record
+    /// imports (`importa { ... }`) have no selective list and contribute nothing. The result
+    /// supplies pattern candidates, not proof that any imported member is actually a type.
     fn scan_imported_type_names(&self) -> HashSet<String> {
         let tokens: Vec<&radix_lexer::Token> = self
             .tokens
@@ -504,8 +594,10 @@ impl Parser {
         names
     }
 
-    /// Keyword identity of a token, whether the lexer emitted the dedicated
-    /// kind or a contextual identifier claiming it.
+    /// Resolve the import-relevant token kinds or a contextual identifier's keyword identity.
+    ///
+    /// Dedicated punctuation/keyword kinds outside the import scan's subset return `None`;
+    /// identifier claims use the registry and can return other keyword identities as lookahead.
     fn token_keyword_identity(&self, kind: &TokenKind) -> Option<TokenKind> {
         match kind {
             TokenKind::Importa
@@ -523,9 +615,10 @@ impl Parser {
         }
     }
 
-    /// Token-index twin of [`Parser::import_fixum_starts_selective_list`]:
-    /// whether the `fixum` word at `index` opens the import's selective list
-    /// instead of starting a following `fixum` statement.
+    /// Token-index counterpart of `import_fixum_starts_selective_list`.
+    ///
+    /// `index` is just after `fixum`, in a trivia-free token view. Ambiguous name-like forms
+    /// are classified using the next token so the scan does not steal a following declaration.
     fn fixum_opens_selective_list(&self, tokens: &[&radix_lexer::Token], index: usize) -> bool {
         let Some(kind) = tokens.get(index).map(|token| &token.kind) else {
             return true;
@@ -547,7 +640,7 @@ impl Parser {
         }
     }
 
-    /// Token-index twin of [`Parser::is_import_binding_name`].
+    /// Token-kind counterpart of `is_import_binding_name`, without advancing the parser.
     fn is_import_binding_name_kind(kind: &TokenKind) -> bool {
         match kind {
             TokenKind::Ident(_) | TokenKind::Underscore(_) | TokenKind::Tag => true,
@@ -557,10 +650,10 @@ impl Parser {
 
     /// The member (or alias) name at `index`, with the index just past it.
     ///
-    /// Mirrors the parser's declaration-name slot: a keyword-spelled `Ident`
-    /// is accepted whenever `keyword_allowed_as_ident` admits it, keeping the
-    /// surface spelling. The `ut` alias marker is the one keyword that names
-    /// nothing.
+    /// Accepts identifier/underscore tokens, retaining their surface spelling. Keyword-spelled
+    /// identifiers need the declaration-name owner exemption; `ut` is always excluded as the
+    /// alias marker. Returns `None` at a missing or inadmissible name token. This scan only
+    /// collects candidate names and does not check duplicate imports or resolve their targets.
     fn import_member_name(
         &self,
         tokens: &[&radix_lexer::Token],
@@ -584,7 +677,10 @@ impl Parser {
         }
     }
 
-    /// Token-index twin of [`Parser::import_value_member_starts_here`].
+    /// Token-index counterpart of `import_value_member_starts_here`.
+    ///
+    /// Keyword claims stop the member scan; `Star` remains a possible member start so normal
+    /// import parsing can diagnose or consume its own special shape.
     fn import_member_starts_here(&self, tokens: &[&radix_lexer::Token], index: usize) -> bool {
         match tokens.get(index).map(|token| &token.kind) {
             Some(TokenKind::Ident(sym)) => self
@@ -596,12 +692,30 @@ impl Parser {
         }
     }
 
-    /// Parse a complete Faber source file body.
+    /// Parse the complete remaining source body and transfer its diagnostics and symbol table.
     ///
-    /// GRAMMAR:
-    ///   program := statement*
+    /// The caller must supply the token/interner invariants of [`Parser::new`] and arrange any
+    /// frontmatter removal before lexing. This entry point recognizes an optional initial
+    /// `regio` declaration, then statements. Empty input produces an empty program. Comments
+    /// before EOF are retained on the program end, and a final ownership check diagnoses
+    /// comments not carried by syntax unless a resource budget stopped parsing early.
     ///
-    /// File metadata is peeled from optional `+++` frontmatter before lexing.
+    /// This always returns `program: Some(...)`, even on recovery or budget exhaustion. Failed
+    /// statements can be omitted and retained statements can contain recovered substructure;
+    /// no resolution, typing, or backend eligibility is established. Only this parser's
+    /// in-memory state changes: no diagnostics are printed and no external resources are read.
+    ///
+    /// # Errors
+    ///
+    /// Syntax errors, misplaced/duplicate module declarations, comment-placement errors, and
+    /// exhausted budgets are accumulated in [`ParseResult::errors`]. Ordinary statement errors
+    /// recover at restart boundaries; budget exhaustion ends the enclosing parse loops.
+    ///
+    /// # Panics
+    ///
+    /// Invalid token-stream or symbol ownership invariants can panic through indexing or
+    /// interner resolution. This method drains the parser's interner and error buffer into the
+    /// result; discard the parser afterward. Reusing it with the old token symbols is invalid.
     pub fn parse_program(&mut self) -> ParseResult {
         let start = self.current_span();
         let mut stmts = Vec::new();
@@ -649,13 +763,13 @@ impl Parser {
         }
     }
 
-    // FILE NAME DECLARATION (D7.7)
+    // FILE NAME DECLARATION
 
     /// The declared name when the current top-level word starts `regio NAME`.
     ///
-    /// `regio` (en `module`) is contextual (F8): it is claimed only in
-    /// statement-initial position at file top level and only when a name
-    /// follows, so the spelling stays an ordinary identifier everywhere else.
+    /// `regio` (English `module`) is contextual: this helper recognizes it only when a name
+    /// follows. Top-level callers decide placement; the spelling remains an ordinary
+    /// identifier outside that declaration shape.
     fn region_decl_name(&self) -> Option<radix_lexer::Symbol> {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return None;
@@ -684,6 +798,9 @@ impl Parser {
         Some(self.parse_region_decl(leading_trivia, name))
     }
 
+    /// Consume a module declaration already recognized by `region_decl_name`.
+    ///
+    /// `name` must be the lookahead identifier; supplied trivia becomes declaration-owned.
     fn parse_region_decl(
         &mut self,
         leading_trivia: Vec<Trivia>,
@@ -740,16 +857,20 @@ impl Parser {
         id
     }
 
-    /// Save parser position for bounded lookahead rollback.
+    /// Save raw position, the next syntax ID, and diagnostic length for local rollback.
+    ///
+    /// This is not a full state snapshot: interning, resource charges, and context flags are
+    /// not saved. A speculative caller must manage any context changes it introduces.
     fn checkpoint(&self) -> (usize, NodeId, usize) {
         (self.pos, self.next_node_id, self.errors.len())
     }
 
-    /// Restore parser position after failed lookahead.
+    /// Restore the saved cursor, syntax-ID frontier, and diagnostic buffer length.
     ///
-    /// WHY: diagnostics pushed while speculating (a type word read by a type
-    /// lookahead that did not commit, such as `ratio` in expression position)
-    /// belong to a parse that was abandoned, so they roll back with it.
+    /// Diagnostics from an abandoned alternative must not leak into the committed parse.
+    /// Conditional records at or beyond the saved ID are dropped, and the trivia cursor is
+    /// resynchronized. Interned strings, budget charges/exhaustion, and other context flags
+    /// deliberately remain outside this rollback.
     fn restore(&mut self, checkpoint: (usize, NodeId, usize)) {
         self.pos = checkpoint.0;
         self.next_node_id = checkpoint.1;
@@ -775,9 +896,8 @@ impl Parser {
     ///
     /// The level is released on every exit, including the failing one, so a
     /// rejected subtree never leaves the count inflated for its siblings. The
-    /// first failure stops the enclosing statement loops (see
-    /// [`Parser::budget_exhausted`]) and no later call descends again, so an
-    /// over-budget source costs one pass, not one pass per nesting level.
+    /// first failure stops the enclosing statement loops (`budget_exhausted`), and later calls
+    /// return the stored cause instead of repeatedly attempting the rejected subtree.
     fn nested<T>(
         &mut self,
         kind: ParseErrorKind,
@@ -797,11 +917,11 @@ impl Parser {
         result
     }
 
-    /// Charge one folded infix operator against the current expression root,
+    /// Charge one binary/type-test fold or postfix-lookahead step to the expression root,
     /// failing closed past [`MAX_PARSE_OPERATORS`].
     ///
-    /// Charged where the fold builds its node (see [`MAX_PARSE_OPERATORS`]) so
-    /// every left-associative tier is bounded by the same counter.
+    /// Charging loop-built shapes keeps them bounded even when parser recursion is shallow.
+    /// The counter includes nested expression contexts and is not refunded by speculation.
     fn charge_fold(&mut self, span: Span) -> Result<(), ParseError> {
         if self.budget_exhausted {
             return Err(self.spent_budget_error(ParseErrorKind::ExpressionInvalid, span));
@@ -840,6 +960,7 @@ impl Parser {
             .with_arg("limit", MAX_PARSE_DEPTH.to_string())
     }
 
+    /// Peek at the current grammar token, ignoring trivia without moving the raw cursor.
     fn peek(&self) -> &Token {
         self.peek_at(0)
     }
@@ -879,10 +1000,10 @@ impl Parser {
         &self.tokens[self.tokens.len() - 1]
     }
 
-    /// Check if current token matches kind (discriminant comparison only).
+    /// Check the current token's discriminant, ignoring any payload.
     ///
-    /// WHY: Uses discriminant matching to check token type without comparing
-    /// associated data, allowing patterns like `check(&TokenKind::Ident(_))`.
+    /// A representative kind is sufficient for payload-bearing tokens: this asks whether a
+    /// token is an identifier or literal of that category, not which symbol/value it contains.
     fn check(&self, kind: &TokenKind) -> bool {
         std::mem::discriminant(&self.peek().kind) == std::mem::discriminant(kind)
     }
@@ -895,6 +1016,10 @@ impl Parser {
     /// Resolve a symbol to the latin key the parser may claim, gated by the
     /// effective keyword surface.
     ///
+    /// Registry-direct fallback returns the source text even for an unknown word; a successful
+    /// gate is not proof of a registry entry. Callers must still query the registry or compare
+    /// the canonical key they own.
+    ///
     /// Registry-direct (`la`/no-pack): the recorded pack key wins, and an
     /// unrecorded spelling falls back to its raw source so tokenless keywords
     /// the lexer deliberately leaves unrecorded still claim through the
@@ -905,7 +1030,7 @@ impl Parser {
         self.keyword_claim_key_for_text(self.interner.resolve(sym))
     }
 
-    /// [`Self::keyword_claim_key`] over a resolved spelling, without the
+    /// `Self::keyword_claim_key` over a resolved spelling, without the
     /// interner hop. Tokenless/contextual keyword claims that hold a source
     /// string (annotation-name dispatch) must route through this same gate so
     /// an undeclared Latin spelling cannot claim under a non-`la` pack.
@@ -913,7 +1038,7 @@ impl Parser {
     /// A spelling the active surface declares as a *type* is a type and never
     /// falls back to the registry. The fallback below exists for keywords the
     /// active pack leaves unrecorded, and it must not shadow the pack's own
-    /// type rows: D23.2 makes `nihil` the null *type* and `nulla` the null
+    /// type rows: `nihil` is the null *type* and `nulla` the null
     /// *value*, so the Latin `nihil` type row must not fall back to the
     /// retired `nihil` value alias (registry-direct `la`).
     fn keyword_claim_key_for_text<'a>(&'a self, text: &'a str) -> Option<&'a str> {
@@ -931,9 +1056,10 @@ impl Parser {
 
     /// Resolve the current word's keyword identity through the registry.
     ///
-    /// Returns the locale-independent identity token for a declared keyword in
-    /// any source surface (latin, or a pack spelling resolved to its latin
-    /// key), or `None` when the current token is not a keyword.
+    /// Returns the locale-independent token identity for an identifier claimed through the
+    /// reader surface and registry. `None` means the token is not an identifier, the surface
+    /// refuses the spelling, or the registry row has no token identity; tokenless contextual
+    /// words are handled separately by their canonical keys.
     fn current_keyword_ident(&self) -> Option<TokenKind> {
         self.keyword_ident_at(0)
     }
@@ -983,7 +1109,7 @@ impl Parser {
         )
     }
 
-    /// Same as [`Self::check_keyword_ident`] but on the raw token stream —
+    /// Same as `Self::check_keyword_ident` but on the raw token stream —
     /// no trivia skipping. Used for same-line guards (`iace … si cond`,
     /// `mori … si cond`) where an intervening newline means the word starts a
     /// new statement instead of this statement's guard.
@@ -1007,7 +1133,7 @@ impl Parser {
     /// and the next non-trivia token.
     ///
     /// WHY: Same-line guards that pair a trivia-skipping keyword peek
-    /// ([`Self::check_keyword_ident`]) with a raw-stream check need to know
+    /// (`Self::check_keyword_ident`) with a raw-stream check need to know
     /// whether the peeked word is still on the current logical line. A
     /// trailing `#` comment sits between the consumed token and the newline
     /// it terminates at, so a one-token raw peek sees the comment, not the
@@ -1024,6 +1150,11 @@ impl Parser {
             .any(|token| token.kind == TokenKind::Newline)
     }
 
+    /// Consume the next grammar token, discarding any preceding trivia from the raw cursor.
+    ///
+    /// Call only when a non-EOF token is available; EOF is not consumed and the returned
+    /// reference is computed from the preceding raw position. Boundary code must capture trivia
+    /// before calling this helper, because advancing does not attach skipped comments itself.
     fn advance(&mut self) -> &Token {
         if self.non_trivia_cursor < self.non_trivia_indices.len() {
             let idx = self.non_trivia_indices[self.non_trivia_cursor];
@@ -1054,10 +1185,11 @@ impl Parser {
     /// Advance one token without skipping trivia.
     ///
     /// EDGE: The guard is raw-bounds (`pos < tokens.len()`) rather than
-    /// [`Parser::is_at_end`], which skips trivia. At a position where only
+    /// `Parser::is_at_end`, which skips trivia. At a position where only
     /// trivia followed by EOF remains, `is_at_end` is already true but the
     /// trivia tokens must still be consumable (e.g. block/program end-trivia
-    /// capture).
+    /// capture). Callers doing further raw peeks must stop before consuming EOF, since raw
+    /// consumption can move `pos` past that sentinel.
     fn advance_raw(&mut self) -> &Token {
         if self.pos < self.tokens.len() {
             self.pos += 1;
@@ -1074,6 +1206,8 @@ impl Parser {
     ///
     /// Order: comments and newlines in source order, stopping at the first
     /// non-trivia token. One lexer `Newline` token becomes one `Trivia::Newline`.
+    /// An empty vector means no raw trivia precedes this boundary. The caller must attach
+    /// the returned trivia to syntax so the final comment-ownership check can account for it.
     pub(crate) fn parse_leading_trivia(&mut self) -> Vec<Trivia> {
         let mut trivia = Vec::new();
 
@@ -1099,11 +1233,15 @@ impl Parser {
     /// WHY: A `LineComment`/`Newline` run before a consuming `}` or before EOF
     /// is backward-attached to the block/program end rather than forward to a
     /// following statement. The token shape is identical to
-    /// [`Parser::parse_leading_trivia`], but the semantic owner differs.
+    /// `Parser::parse_leading_trivia`, but the semantic owner differs.
     pub(crate) fn parse_block_end_trivia(&mut self) -> Vec<Trivia> {
         self.parse_leading_trivia()
     }
 
+    /// Whether a non-closing token plausibly starts another item for missing-comma diagnostics.
+    ///
+    /// This is a recovery heuristic, not a complete expression/type parser. Callers retain
+    /// responsibility for diagnosing a token that is neither an entry start nor their closer.
     fn starts_item_list_entry(&self) -> bool {
         matches!(
             self.peek().kind,
@@ -1126,6 +1264,7 @@ impl Parser {
         )
     }
 
+    /// Consume a discriminant-matched grammar token, leaving the cursor untouched on mismatch.
     fn eat(&mut self, kind: &TokenKind) -> bool {
         if self.check(kind) {
             self.advance();
@@ -1135,6 +1274,7 @@ impl Parser {
         }
     }
 
+    /// Consume an exact token kind; unlike `eat_keyword_ident`, this does not claim identifiers.
     fn eat_keyword(&mut self, kw: TokenKind) -> bool {
         if self.check_keyword(kw) {
             self.advance();
@@ -1154,25 +1294,16 @@ impl Parser {
         }
     }
 
-    /// Peek whether the next token is an identifier naming a type.
+    /// Whether the next identifier is a type-pattern candidate, without consuming it.
     ///
-    /// WHY: pattern position (`case <type>`) distinguishes a type pattern from
-    /// a value pattern at parse time. The primitive type names (`numerus`,
-    /// `textus`, `bivalens`, `fractus`, `instans`, `json`, `valor`, `lista`,
-    /// `tabula`, `regex`, `octeti`, `ascii`, `vacuum`) are not reserved
-    /// keywords — they are contextual identifiers that resolve to types.
-    /// Localized pack spellings of those types (via `reader_type_latin_keys`)
-    /// route the same way. This peek lets the pattern parser route
-    /// `case numerus` to a type pattern without consuming the token.
+    /// Reader type rows, pre-scanned declarations and selective imports, numeric-width type
+    /// sugar, and canonical type words all qualify. The sets are file-wide and unresolved;
+    /// semantic analysis decides whether the candidate is a valid type/variant for this match.
+    /// Canonical Latin words also qualify on sealed reader surfaces so `parse_type` can issue
+    /// a wrong-locale diagnostic rather than silently introducing a value binding.
     ///
-    /// U1R extends the same classification to identifiers this file declares
-    /// as nominal types (`casu Errata`), and selective-import member bindings
-    /// join them (BUG-92EE4566): resolution types those bindings from the
-    /// imported file's interface, so the parser routes them as type-pattern
-    /// candidates and the scrutinee's closed-set rule owns type-vs-value. A
-    /// name that is neither declared nor selectively imported stays a value
-    /// pattern. `est` no longer consults this: D23.5 made the right-hand side
-    /// of `est`/`non est` always a type.
+    /// This heuristic belongs to `casu` atoms. The right-hand side of `est`/`non est` always
+    /// parses as a type and does not use this classification.
     fn peek_starts_type_name(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
@@ -1187,19 +1318,19 @@ impl Parser {
         if self.imported_type_names.contains(source) {
             return true;
         }
-        // Bare width markers (`u8`, `f32`, `lu8`, ...) are type names in every
-        // type position; the retired `numerus<W>` spelling re-emits as them (N7c).
+        // Width markers must reach type parsing even without a reader type row; otherwise a
+        // pattern such as `casu u8` would become an ordinary name pattern.
         if radix_types::numeric_width::is_numeric_width_type_sugar(source) {
             return true;
         }
         self.is_latin_type_word(source)
     }
 
-    /// Consume an identifier with exact source text.
+    /// Consume an identifier claiming the requested canonical contextual spelling.
     ///
-    /// WHY: Some source words are contextual rather than globally reserved. This
-    /// keeps spellings like `ab` available as ordinary identifiers except where
-    /// a parser-owned grammar slot claims them.
+    /// Reader maps translate authored spellings before comparison; only registry-direct mode
+    /// permits raw-source fallback. No general keyword-owner reservation is applied here, so
+    /// the caller must invoke this only in the grammar slot that owns the contextual word.
     fn eat_identifier_text(&mut self, text: &str) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
@@ -1220,6 +1351,10 @@ impl Parser {
         true
     }
 
+    /// Canonicalize a reader type spelling while preserving its authored source span.
+    ///
+    /// Unmapped names are returned unchanged, but sealed surfaces can append a wrong-locale
+    /// diagnostic for a canonical Latin type word. User-declared/imported names are exempt.
     fn canonical_type_ident(&mut self, ident: Ident) -> Ident {
         let source = self.interner.resolve(ident.name);
         let Some(latin_key) = self.reader_type_latin_keys.get(source).cloned() else {
@@ -1257,6 +1392,7 @@ impl Parser {
 
     /// Authored source spelling of the current word, when it is an identifier.
     ///
+    /// Returns `"nulla"` as a diagnostic fallback when the token is not an identifier.
     /// Keyword token *kinds* carry no spelling, but pack-aware lexing emits
     /// every declared spelling as an `Ident` with its identity recorded beside
     /// it, so the authored word is recoverable where a diagnostic must name it.
@@ -1267,10 +1403,10 @@ impl Parser {
         }
     }
 
-    /// Whether the current word is the null *type* in the active surface
-    /// (D23.2): the pack's `nihil` type row, or the Latin `nihil` itself (a
-    /// sealed file then reports it as the wrong locale's type word). The null *value* word is a keyword
-    /// literal and never matches here.
+    /// Whether the current identifier is the null *type* in the active reader surface.
+    ///
+    /// Accepts the pack's `nihil` type row, or unshadowed canonical Latin `nihil` so a sealed
+    /// surface can report a wrong-locale type word. The null *value* keyword is not matched.
     fn check_null_type_word(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
@@ -1291,7 +1427,7 @@ impl Parser {
         }
     }
 
-    /// Active surface spelling of the null *type* (D23.2).
+    /// Active surface spelling of the null *type*.
     ///
     /// Falls back to the canonical Latin `nihil` when the active surface
     /// declares no type rows (registry-direct Latin).
@@ -1302,7 +1438,7 @@ impl Parser {
             .unwrap_or_else(|| "nihil".to_owned())
     }
 
-    /// Active surface spelling of a canonical Latin keyword (D23.2).
+    /// Active surface spelling of a canonical Latin keyword.
     ///
     /// Falls back to the canonical word when the active surface declares no
     /// keyword rows (registry-direct Latin).
@@ -1313,7 +1449,7 @@ impl Parser {
             .unwrap_or_else(|| latin.to_owned())
     }
 
-    /// Active surface spelling of the null *value* literal (D23.2).
+    /// Active surface spelling of the null *value* literal.
     ///
     /// The pack word whose identity is `nulla`; the canonical Latin `nulla`
     /// when the active surface declares no keyword rows (registry-direct Latin).
@@ -1342,7 +1478,10 @@ impl Parser {
             )
     }
 
-    /// Require a token while preserving the grammar contract as a locale issue.
+    /// Require a discriminant-matched grammar token under a caller-supplied catalog issue.
+    ///
+    /// Success consumes the token; failure leaves the cursor unchanged and reports `Expected`
+    /// at the next grammar token. The supplied issue carries the grammar-specific meaning.
     fn expect_issue(
         &mut self,
         kind: &TokenKind,
@@ -1363,7 +1502,7 @@ impl Parser {
     /// The diagnostic names the stable `expected_keyword` issue; the expected
     /// word travels as a `keyword` arg in the active locale's spelling (the
     /// canonical Latin word when the active surface declares no keyword rows),
-    /// so the renderer owns the prose.
+    /// so the renderer owns the prose. Success consumes the identifier; failure does not.
     fn expect_keyword_ident(&mut self, identity: TokenKind) -> Result<(), ParseError> {
         // The static registry gives every keyword identity a canonical
         // spelling; the fallback only guards non-keyword misuse.
@@ -1384,6 +1523,9 @@ impl Parser {
 
     /// Require a keyword identity under a site-specific issue name (sites
     /// whose prose says more than the bare expected keyword).
+    ///
+    /// As with `expect_keyword_ident`, mismatch does not advance; this error omits the generic
+    /// keyword argument because the named issue describes the expected grammar slot.
     fn expect_keyword_issue(
         &mut self,
         identity: TokenKind,
@@ -1400,14 +1542,17 @@ impl Parser {
         }
     }
 
+    /// Whether grammar lookahead has reached EOF, including through trailing trivia.
     fn is_at_end(&self) -> bool {
         matches!(self.peek().kind, TokenKind::Eof)
     }
 
+    /// Byte span of the next grammar token, not of any skipped trivia.
     fn current_span(&self) -> Span {
         self.peek().span
     }
 
+    /// Span of the last raw token consumed, including trivia, or the default span at position zero.
     fn previous_span(&self) -> Span {
         if self.pos > 0 {
             self.tokens[self.pos - 1].span
@@ -1425,7 +1570,7 @@ impl Parser {
     /// reader surface.
     ///
     /// Each Latin keyword becomes a named arg carrying
-    /// [`Parser::keyword_surface`]'s spelling, so a pack row can render
+    /// `Parser::keyword_surface`'s spelling, so a pack row can render
     /// `{fixum}`/`{varia}` (and similar) instead of hard-coding Latin words
     /// into a non-Latin reader locale.
     fn expected_issue_with_keywords(
@@ -1463,7 +1608,9 @@ impl Parser {
     /// Item lists are strict: a comma is required before another entry and is
     /// forbidden immediately before the closing delimiter. The caller keeps
     /// ownership of the loop so lists with contextual boundaries can use the
-    /// same diagnostic contract.
+    /// same diagnostic contract. `Ok(true)` means a comma was consumed; `Ok(false)` means no
+    /// comma was found. Closing delimiters are left untouched; the caller must still require
+    /// them, because an unrecognized non-entry token also yields `Ok(false)`.
     fn consume_item_separator(
         &mut self,
         end: &TokenKind,
@@ -1472,8 +1619,11 @@ impl Parser {
         self.consume_item_separator_before(std::slice::from_ref(end), position)
     }
 
-    /// Variant of [`Self::consume_item_separator`] for contextual lists with
-    /// more than one legal closing token.
+    /// Variant of `consume_item_separator` for contextual lists with multiple closing tokens.
+    ///
+    /// Consumes a comma before checking for a trailing-comma error. Without a comma, only
+    /// recognized entry starts receive the shared missing-separator error; EOF and other
+    /// tokens are left for the enclosing grammar's closer or syntax checks.
     fn consume_item_separator_before(
         &mut self,
         ends: &[TokenKind],
@@ -1524,7 +1674,7 @@ impl Parser {
     /// Whether the parser sits at a boundary that terminates an expression
     /// list (`}`/EOF, a same-line break, a `cape` clause, or a statement-start
     /// keyword). `cape` is explicit here because, unlike a statement start,
-    /// it is deliberately absent from [`Self::is_recovery_boundary`].
+    /// it is deliberately absent from `Self::is_recovery_boundary`.
     fn at_expression_list_boundary(&self) -> bool {
         self.is_at_end()
             || self.check(&TokenKind::RBrace)
@@ -1535,6 +1685,9 @@ impl Parser {
 
     /// Consume a separator for an expression list terminated by a statement
     /// boundary rather than a punctuation delimiter.
+    ///
+    /// `Ok(true)` consumes a comma before another entry; `Ok(false)` leaves a boundary untouched.
+    /// A comma immediately before a boundary is an error, as is any non-boundary without a comma.
     fn consume_item_separator_to_boundary(
         &mut self,
         position: &'static str,
@@ -1571,6 +1724,7 @@ impl Parser {
         Ok(())
     }
 
+    /// Expression-category failure at the current grammar token, carrying a named catalog issue.
     fn invalid_expression_error(&self, issue: &'static str) -> ParseError {
         ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
             .with_arg("issue", issue)
@@ -1580,16 +1734,13 @@ impl Parser {
 
     /// Check whether a token can safely restart statement parsing after an error.
     ///
-    /// This list is intentionally coupled to `parse_stmt`: recovery should
-    /// stop at the same keyword-led forms that can legally begin a statement,
-    /// plus block closure and `EOF`. Drift here changes diagnostic reach.
+    /// This restart set is related to `parse_stmt` but is not exhaustive. It admits selected
+    /// keyword-led forms and structural tokens without tracking delimiter nesting. Ordinary
+    /// identifiers are never restart points, so recovery can skip valid expression statements.
     ///
-    /// Tokenless declaration introducers arrive as identifiers, so
-    /// the identifier arm resolves the spelling to its Latin key through the
-    /// surface gate and matches the same statement-start set. The other
-    /// tokenless statement keywords (`figendum`/`variandum`/`reddet`/`tacebit`,
-    /// `nota`/`mone`/`vide`) predate this and are intentionally not yet
-    /// recovery boundaries.
+    /// Keyword-led starts arrive as identifiers and are claimed through the reader surface
+    /// gate. Tokenless statement keywords such as `figendum`, `variandum`, `reddet`, `tacebit`,
+    /// `nota`, `mone`, and `vide` are not included; recovery may skip them too.
     fn is_recovery_boundary(&self, kind: &TokenKind) -> bool {
         if let TokenKind::Ident(sym) = kind {
             let Some(latin) = self.keyword_claim_key(*sym) else {
@@ -1655,6 +1806,8 @@ impl Parser {
 
     /// Synchronize after an error by skipping to the next statement boundary.
     ///
+    /// Recovery does not consume an existing restart token. Callers that retry statement
+    /// parsing must therefore have consumed the failed construct or otherwise ensure progress.
     /// Top-level recovery may consume `}` because there is no enclosing block to
     /// protect. Block recovery can stop before `}` so the caller can close the
     /// block normally and preserve the surrounding `AST` shape.
@@ -1676,12 +1829,12 @@ impl Parser {
 
     // IDENTIFIER PARSING
 
-    /// Parse an identifier in expression or binding positions.
+    /// Consume an identifier, underscore, or dedicated `Tag` token as a name.
     ///
-    /// WHY: Reserved keywords stay reserved here (`fixum solum x` must fail).
-    ///
-    /// GRAMMAR:
-    ///   ident := IDENT | UNDERSCORE | `tag`
+    /// Identifier tokens keep their authored symbol and span, even when that spelling could
+    /// claim a contextual keyword elsewhere. This helper does not apply a keyword-owner gate;
+    /// stricter name slots use `parse_contextual_ident`. A dedicated `Tag` is interned as `tag`.
+    /// Other token kinds are consumed and return `expected_identifier`.
     fn parse_ident(&mut self) -> Result<Ident, ParseError> {
         let token = self.advance();
         let span = token.span;
@@ -1702,6 +1855,10 @@ impl Parser {
         self.parse_decl_name_after_keyword(ParseErrorKind::ClassNameAbsent)
     }
 
+    /// Consume a declaration name, using the caller's missing-name category on failure.
+    ///
+    /// Unlike `parse_contextual_ident`, this accepts `Ident` tokens directly; only dedicated
+    /// keyword token kinds need the declaration-name owner exemption.
     fn parse_decl_name_after_keyword(
         &mut self,
         missing_kind: ParseErrorKind,
@@ -1775,11 +1932,16 @@ impl Parser {
         }
     }
 
+    /// Intern a parser-created or canonical spelling with the source span that prompted it.
     fn keyword_ident(&mut self, name: &str, span: Span) -> Ident {
         let sym = self.interner.intern(name);
         Ident { name: sym, span }
     }
 
+    /// Consume an ordinary string token and return its existing symbol.
+    ///
+    /// Other literal families are not coerced; a mismatch is consumed and reports
+    /// `expected_string_literal` at that token's span.
     fn parse_string(&mut self) -> Result<Symbol, ParseError> {
         let token = self.advance();
         match &token.kind {
@@ -1792,6 +1954,7 @@ impl Parser {
     }
 }
 
+/// Parser fixture constructors and structured-diagnostic assertions, available only in tests.
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;
@@ -1942,6 +2105,10 @@ mod schema_test;
 #[cfg(test)]
 #[path = "nucleum_annotation_test.rs"]
 mod nucleum_annotation_test;
+
+#[cfg(test)]
+#[path = "nucleum_head_test.rs"]
+mod nucleum_head_test;
 
 #[cfg(test)]
 #[path = "annotation_locale_test.rs"]
