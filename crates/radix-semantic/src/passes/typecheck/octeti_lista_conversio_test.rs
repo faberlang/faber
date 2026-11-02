@@ -10,6 +10,11 @@ fn octeti_to_lista_u8_accepts() {
 }
 
 #[test]
+fn octeti_literal_to_raw_bits_lista_still_accepts() {
+    test_support::assert_accepts_la("incipit { sit _ b ← |de ad| ↦ lista<b16> via Le }");
+}
+
+#[test]
 fn octeti_literal_to_lista_u8_accepts() {
     test_support::assert_accepts_la("incipit { sit _ b ← |de ad be ef| ↦ lista<u8> }");
 }
@@ -18,6 +23,61 @@ fn octeti_literal_to_lista_u8_accepts() {
 fn lista_u8_to_octeti_still_accepts() {
     test_support::assert_accepts_la(
         "functio from_list(lista<u8> b) → lista<b8> { redde b ↦ lista<b8> }",
+    );
+}
+
+#[test]
+fn octeti_lista_numeric_elements_accept_both_directions() {
+    for (ty, width) in [
+        ("u8", 1),
+        ("i8", 1),
+        ("i16", 2),
+        ("u16", 2),
+        ("i32", 4),
+        ("u32", 4),
+        ("i64", 8),
+        ("u64", 8),
+        ("f32", 4),
+        ("f64", 8),
+    ] {
+        let hints: &[&str] = if width == 1 {
+            &[""]
+        } else {
+            &[" via Le", " via Be"]
+        };
+        for hint in hints {
+            let decode = format!(
+                "functio decode(lista<b8> o) → lista<{ty}> {{ redde o ↦ lista<{ty}>{hint} }}"
+            );
+            test_support::assert_accepts_la(&decode);
+
+            let encode = format!(
+                "functio encode(lista<{ty}> n) → lista<b8> {{ redde n ↦ lista<b8>{hint} }}"
+            );
+            test_support::assert_accepts_la(&encode);
+        }
+    }
+}
+
+#[test]
+fn wider_octeti_lista_numeric_elements_require_endian() {
+    test_support::assert_rejects_with_issue_la(
+        "functio decode(lista<b8> o) → lista<f32> { redde o ↦ lista<f32> }",
+        "octeti_to_fractus_unspecified",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio encode(lista<i16> n) → lista<b8> { redde n ↦ lista<b8> }",
+        "numeric_to_octeti_unspecified",
+    );
+}
+
+#[test]
+fn octeti_one_byte_numeric_lists_need_no_endian() {
+    test_support::assert_accepts_la(
+        "functio decode(lista<b8> o) → lista<i8> { redde o ↦ lista<i8> }",
+    );
+    test_support::assert_accepts_la(
+        "functio encode(lista<u8> n) → lista<b8> { redde n ↦ lista<b8> }",
     );
 }
 
