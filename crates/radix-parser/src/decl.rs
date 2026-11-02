@@ -1,25 +1,33 @@
-//! Declaration grammar for Faber's crate-facing syntax tree.
+//! Statement dispatch, declaration syntax, and declaration-adjacent block parsing.
 //!
-//! This module owns the parser surface for declarations and declaration-adjacent
-//! blocks: bindings, functions, class/interface shapes, algebraic data types,
-//! imports, tests, annotations, and ordinary block bodies. It is the
-//! main grammar boundary between source-level declarations and `AST` contracts
-//! consumed by the collector and package CLI.
+//! These methods extend the shared `Parser`: `lib.rs` calls `parse_stmt` for each file-level
+//! statement, and block parsing calls it for nested statements. This module constructs untyped
+//! `radix_syntax` declarations, bindings, annotations, and blocks. Control-flow bodies live in
+//! `stmt.rs`, expressions in `expr.rs`, binding-independent match patterns in `pattern.rs`, and
+//! type syntax in `types.rs`. Collection, name resolution, AST-to-HIR lowering, and typechecking
+//! belong to `radix-semantic`; recognizing a type or import here does not resolve it.
 //!
-//! Declarations are intentionally explicit: types precede names, inferred locals
-//! require `_`, voluntary slots use post-name `sponte`, and canonical modifier
-//! ordering is enforced in the parser when later phases would otherwise receive
-//! ambiguous ASTs. Where legacy or transitional syntax is still recognized, the
-//! parser either normalizes it into the current `AST` contract or emits a targeted
-//! diagnostic instead of expanding the language silently.
+//! Input is the parser's EOF-terminated lexer token stream, its matching interner, reader-locale
+//! keyword tables, and parse options. Ordinary navigation skips trivia; physical-line decisions
+//! inspect raw tokens instead. Methods generally enter at a construct's introducer and consume
+//! through its last token, unless a helper explicitly starts after the introducer. Returned
+//! symbols require the same interner. Node IDs belong to this parse, spans are source byte ranges,
+//! and trivia remains on the syntax carriers that support it; no semantic side tables are built.
+//! Statement/member wrappers own annotations and leading trivia, while eligible block/declaration
+//! carriers retain trivia before their closing brace.
 //!
-//! - `parse_stmt` is the dispatcher for both top-level and nested statement
-//!   contexts; recovery boundaries in `Parser::is_recovery_boundary` must stay
-//!   aligned with it.
-//! - Function, parameter, field, and closure signatures delegate to `types.rs`
-//!   for type syntax; this file decides where type positions are legal.
-//! - Annotation parsers define the source contract for CLI/package metadata,
-//!   while unknown annotations remain statement annotations for later phases.
+//! Parsing mutates the cursor, interner, node-ID allocator, contextual flags, and diagnostic list.
+//! A returned `ParseError` normally reaches the enclosing recovery loop; some invalid but complete
+//! constructs instead append diagnostics and return syntax so following declarations can be read.
+//! Thus `Ok` does not certify error-free source. `lib.rs` assembles the final `ParseResult` and
+//! checks comment ownership. Ordinary blocks recover without consuming the enclosing `}`. When an
+//! inner parse spends a budget, enclosing blocks return partial syntax without requiring `}`. Other
+//! member parsers generally propagate errors rather than recovering locally. This module performs
+//! no file I/O, import loading, process execution, or diagnostic rendering.
+//!
+//! Keep statement dispatch aligned with the recovery boundaries in `lib.rs`. Shared separator
+//! helpers there enforce delimited item-list rules; declaration bodies and selective imports use
+//! their own boundaries where noted below.
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{
@@ -29,18 +37,21 @@ use radix_lexer::{
 #[allow(clippy::wildcard_imports)]
 use radix_syntax::*;
 
-/// Retired abstract-genus modifier (DECISIONS D8.1).
+/// Canonical spelling recognized only to diagnose a removed abstract-class header.
+///
+/// Kept available to sibling subparsers for the same targeted diagnostic, not as a live keyword.
 pub(super) const RETIRED_ABSTRACTUS: &str = "abstractus";
-/// Retired genus `extends` clause keyword (DECISIONS D8.1).
+/// Canonical spelling recognized only to diagnose a removed superclass clause.
 const RETIRED_SUB: &str = "sub";
 
-/// Keyword identities of the five braced import record field names, in
-/// grammar order: source, visibility, binding name, alias, wildcard alias.
+/// Recognized braced-import field identities: source, visibility, name, alias, and wildcard alias.
+/// This list restricts field identity; it does not impose an order on authored records.
 const IMPORT_FIELD_KEYS: &[&str] = &["ex", "visibilitas", "nomen", "ut", "omnia"];
 
-/// Whether a parsed statement is a declaration that may appear only at top
-/// level (DECISIONS D22.1): a `functio` or a type declaration. Methods live in
-/// `genus` bodies, which parse through their own member loop, not a block.
+/// Whether an otherwise parsed function or type declaration must be dropped from a block.
+///
+/// This is not a general placement check for every statement kind. Methods remain legal because
+/// `genus` bodies use their own member parser rather than the ordinary block loop.
 fn is_top_level_only_declaration(kind: &StmtKind) -> bool {
     matches!(
         kind,
@@ -56,14 +67,16 @@ fn is_top_level_only_declaration(kind: &StmtKind) -> bool {
 
 // STATEMENT DISPATCH
 
-/// The kernel mode parsed from a kernel head's signature slot (operator
-/// ruling 2026-10-30): the fragment flag and tier the `@ nucleum` form
-/// writes as annotation words, plus the span of those words (none when the
-/// default mode is unwritten — the default tier has no word).
+/// Signature-slot mode used to synthesize a kernel head's structured annotation.
+///
+/// The default represents an unwritten mode, not a missing semantic analysis result.
 #[derive(Default)]
 struct ParsedKernelMode {
+    /// Whether the head wrote `fragment`; a fragment cannot also select a tier.
     is_fragment: bool,
+    /// Selected tier, or `Default` when no tier word was written.
     tier: KernelTier,
+    /// Source mode words only; `None` means the entire mode slot was omitted.
     mode_span: Option<Span>,
 }
 
@@ -74,13 +87,27 @@ const RETIRED_VAR_WORDS: &[&str] = &["var", "متغير", "चर", "แปร",
 impl Parser {
     /// Dispatch a top-level or nested statement by its leading token.
     ///
-    /// GRAMMAR:
-    ///   statement := declaration | control-flow | transfer | block | expr-stmt
+    /// Grammar sketch:
     ///
-    /// This function is part of the parser's recovery contract. Any keyword added
-    /// here as a statement start should also be considered for
-    /// `Parser::is_recovery_boundary` so malformed input can resume at the new
-    /// construct instead of skipping it.
+    /// ```text
+    /// statement := declaration | control-flow | transfer | block | expr-stmt
+    /// ```
+    ///
+    /// Enter at a statement boundary, possibly before leading trivia. The returned wrapper owns
+    /// its annotations, leading trivia, fresh parse-local ID, and span through the last consumed
+    /// token. This dispatcher does not enforce top-level-only placement: the block loop does so.
+    /// Keyword claims use the active reader surface, and ambiguous words stay expressions unless
+    /// their declaration lookahead succeeds.
+    ///
+    /// Keep new statement starts aligned with `Parser::is_recovery_boundary` so recovery can resume
+    /// there instead of skipping the construct. Annotated statements re-enter this dispatcher after
+    /// the annotation stack, with temporary context for bodyless functions and kernel-head trivia.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured syntax error from the selected subparser. It does not synchronize on
+    /// failure; the program/block caller owns that boundary. A successful return can still append
+    /// diagnostics for retired syntax, invalid annotations, or recovered inner statements.
     pub(super) fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         let mut leading_trivia = self.parse_leading_trivia();
         let start = self.current_span();
@@ -126,7 +153,7 @@ impl Parser {
                     self.parse_retired_static_decl()?
                 }
                 Some(TokenKind::Functio) => self.parse_func_decl()?,
-                // The kernel declaration head (operator ruling 2026-10-30):
+                // The kernel declaration head:
                 // `nucleum name<T>(params) [mode] …`. Claimed only when a
                 // declaration name follows, so an ordinary `kernel(…)` call
                 // or identifier use stays expression material.
@@ -213,6 +240,12 @@ impl Parser {
         })
     }
 
+    /// Attach an annotation stack to the following statement, preserving trivia on both sides.
+    ///
+    /// The caller has already collected trivia before `@`. Temporary flags apply only to the
+    /// recursive statement parse and are cleared before propagating its error; otherwise a failed
+    /// annotated declaration could make a later function body optional. A synthesized kernel marker
+    /// is reconciled here because only this layer can see both the head and authored annotations.
     fn parse_annotated_stmt(&mut self, leading_trivia: Vec<Trivia>) -> Result<Stmt, ParseError> {
         let annotations = self.parse_annotations()?;
         self.nondum_function_pending = (self.check_keyword_ident(TokenKind::Functio)
@@ -247,21 +280,32 @@ impl Parser {
 
     /// Parse `fixum` and `varia` binding declarations.
     ///
-    /// GRAMMAR:
-    ///   var-decl := (`fixum` | `varia`) type pattern ['←' expr | '↤' expr | '↢' expr]
-    ///             | `fixum` type ident '=' expr
+    /// Grammar sketch:
     ///
-    /// The `=` form is a local compile-time constant (DECISIONS D5.10).
+    /// ```text
+    /// var-decl := (`fixum` | `varia`) binding-head initializer?
+    /// binding-head := type pattern | array-pattern | object-pattern
+    /// initializer := '←' expr | '↤' expr | '↢' expr | '=' expr
+    /// ```
     ///
-    /// Simple bindings carry an explicit type slot, including `_` for inference.
-    /// Destructuring keeps its historical untyped shape because the binding
-    /// pattern itself owns the names and any rest element.
+    /// Enter on the declaration word and return a `Var` or `SizeDecl` kind; the caller supplies
+    /// the statement wrapper. Simple bindings require a type slot, including `_` for inference.
+    /// Destructuring can omit the type because its pattern owns the names and rest element.
+    /// The `=` form records a compile-time initializer; semantic analysis evaluates it.
+    /// A missing initializer remains `None`, not a synthesized default value.
     ///
     /// `↤` initializers (conversion-directed assignment) are accepted only when
     /// the written type is concrete: the destination type must name a
-    /// conversion target before the right side is converted. `fixum _`,
-    /// `sit`, and untyped destructuring have no concrete destination and are
+    /// conversion target before the right side is converted. Inferred-type bindings (`fixum _`,
+    /// `sit _`) and untyped destructuring have no concrete destination and are
     /// rejected with a structured diagnostic.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for missing type/name slots, invalid initializers, malformed patterns, and
+    /// invalid size declarations. Retired runtime `fixum` forms append diagnostics after consuming
+    /// the declaration, as do retired binding-side value markers; `Ok` can therefore be diagnostic-
+    /// bearing. The caller owns recovery after a returned error.
     pub(super) fn parse_var_decl(&mut self) -> Result<StmtKind, ParseError> {
         let keyword = self.current_word();
         let keyword_span = self.current_span();
@@ -285,8 +329,8 @@ impl Parser {
         // A run-time `fixum` of a simple binding is the retired spelling of
         // typed `sit` (`PARSE010 runtime_const_retired`): `fixum` states a
         // compile-time fact and goes with `=`. The declaration is parsed whole
-        // so recovery resumes after it. Destructuring has no `sit` form yet and
-        // keeps `fixum`.
+        // so recovery resumes after it. Destructuring is diagnosed separately because its
+        // replacement is a binder declaration, not a typed simple binding.
         if mutability == AstMutability::Immutable
             && let StmtKind::Var(decl) = &stmt
             && !decl.compile_time
@@ -326,9 +370,13 @@ impl Parser {
         Ok(stmt)
     }
 
-    /// Everything after the declaration word of a typed binding: the optional
-    /// type, the binding pattern and the initializer. `allow_compile_time`
-    /// admits the `=` form (`fixum`/`varia` only; `sit` is run-time).
+    /// Parse the binding tail after the declaration word has already been consumed.
+    ///
+    /// `allow_compile_time` makes `=` enter the constant-initializer parser, which still rejects
+    /// writable bindings. `sit` leaves that operator unconsumed. `ty == None` denotes untyped
+    /// destructuring; `init == None` denotes an omitted initializer. Await arrows preserve their
+    /// authored form separately from mutability, while value-side copy/own markers update the
+    /// written type mode only when that mode was absent.
     fn parse_var_decl_rest(
         &mut self,
         mutability: AstMutability,
@@ -413,8 +461,6 @@ impl Parser {
     /// Diagnose the retired writable-local word (`PARSE010 var_retired`, args
     /// `keyword` as written and `name`) and parse the declaration whole as the
     /// `mut` binding it was.
-    ///
-    /// FABER-2-SUNSET: delete with the other retired-word diagnostics.
     fn parse_retired_var_decl(&mut self) -> Result<StmtKind, ParseError> {
         let keyword = self.current_word();
         let keyword_span = self.current_span();
@@ -445,15 +491,13 @@ impl Parser {
         )
     }
 
-    /// Parse `ref T name ← place`: a run-time name that can be re-pointed and
-    /// is read-only through. It is the existing `ref` access view of a
-    /// writable-name cell, so the checker's `ref` rules apply unchanged.
+    /// Parse `ref T name ← place` as a writable-name binding with a read-only access type.
     ///
-    /// `ref` takes a place to read, never a new owned value: `← copy e` and
-    /// `← own e` are `PARSE010 ref_local_value_marker`; a missing `←` is
-    /// `PARSE010 ref_local_requires_initializer`; destructuring is
-    /// `PARSE010 ref_local_requires_name`. The declaration is parsed whole so
-    /// recovery resumes after it.
+    /// Unlike other binding introducers, `ref` stays under the cursor for `parse_type` to consume
+    /// as the access mode. A lone name and `←` initializer are required; missing arrows and
+    /// non-name patterns return named errors immediately. A value-side copy/own marker appends
+    /// `ref_local_value_marker` but the expression is still parsed for recovery. This routine
+    /// records syntax only: whether the initializer is a legal place is a semantic check.
     fn parse_ref_decl(&mut self) -> Result<StmtKind, ParseError> {
         let keyword = self.current_word();
         let keyword_span = self.current_span();
@@ -507,8 +551,7 @@ impl Parser {
     /// `keyword` (the declaration word as written), `marker` (the marker word
     /// as written) and `name`.
     ///
-    /// FABER-2-SUNSET: delete with the retired-word diagnostics; the marker
-    /// goes on the value (`mut T b ← copy a`). The declaration is still
+    /// The marker goes on the value (`mut T b ← copy a`). The declaration is still
     /// parsed whole so recovery resumes after it. Parameter markers
     /// (`fn f(copy T p)`) are not affected: only the binding position.
     fn record_binding_marker_retired(
@@ -534,7 +577,9 @@ impl Parser {
     /// Parse the optional written type and the binding pattern of a binding
     /// declaration. A retired binding-side `copy`/`own` marker leaves the
     /// declaration parsing whole but is recorded through
-    /// [`Self::record_binding_marker_retired`].
+    /// `record_binding_marker_retired`. `None` is reserved for bracket/brace destructuring;
+    /// `_` instead produces an explicit inferred type. Parsing a lone binding also records its
+    /// name for the parser's legacy-null disambiguation, not for semantic name resolution.
     fn parse_typed_binding(
         &mut self,
         keyword: String,
@@ -580,12 +625,11 @@ impl Parser {
         Ok((ty, binding))
     }
 
-    /// Parse the `= expr` initializer of a local compile-time constant
-    /// (DECISIONS D5.10). The current token is `=`.
+    /// Parse the `= expr` initializer of a local compile-time constant, entering on `=`.
     ///
     /// `=` states a compile-time fact, so only an immutable named binding may
     /// use it: `varia` is a runtime store and destructuring has no single
-    /// constant to name. Both are named errors that point at `←`.
+    /// constant to name. Both return named errors at `=`; no expression is evaluated here.
     fn parse_compile_time_initializer(
         &mut self,
         mutability: AstMutability,
@@ -618,15 +662,14 @@ impl Parser {
         )
     }
 
-    /// Diagnose the retired module-level static (st1 R1): `PARSE010
+    /// Diagnose the retired module-level static: `PARSE010
     /// static_decl_retired`, args `keyword` (the spelling as written, i.e.
     /// the pack's `generis` row) and `name`.
     ///
     /// The old declaration (the genus static-field production) is parsed
     /// whole so recovery resumes after it, then answered as the constant it
-    /// became (`fixum T NAME = e`); the error is already recorded, so nothing
-    /// downstream runs on it. The keyword stays retired permanently: there is
-    /// no alias period.
+    /// became (`fixum T NAME = e`). The returned tree remains diagnostic-bearing and is not
+    /// evidence of successful analysis. An initializer marks the recovery binding as compile-time.
     fn parse_retired_static_decl(&mut self) -> Result<StmtKind, ParseError> {
         let keyword_span = self.current_span();
         let keyword = match self.peek().kind {
@@ -669,7 +712,7 @@ impl Parser {
     /// tail so it attaches exactly as it does in expression position.
     ///
     /// Rejects every binding form without a concrete conversion destination:
-    /// `fixum _` (inferred type), `sit` (inferred), untyped destructuring, and
+    /// inferred-type bindings (`fixum _`, `sit _`), untyped destructuring, and
     /// wildcard bindings — all with the stable
     /// `conversio_assign_requires_concrete_type` issue identity.
     fn parse_conversio_assign_initializer(
@@ -701,7 +744,7 @@ impl Parser {
     }
 
     /// The `↤` destination error shared by declarations whose written type
-    /// cannot name a conversion target (`fixum _`, `sit`, destructuring).
+    /// cannot name a conversion target (inferred types, untyped destructuring, or wildcards).
     fn conversio_assign_requires_concrete_type_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
             .with_arg("issue", "conversio_assign_requires_concrete_type")
@@ -709,21 +752,24 @@ impl Parser {
 
     /// Parse `figendum` / `variandum` awaited binding declarations.
     ///
-    /// GRAMMAR:
-    ///   await-var-decl := (`figendum` | `variandum`) type pattern '←' expr
+    /// Grammar sketch:
     ///
-    /// These spellings await a `promissum<T ⇥ E>`, bind the resolved success `T`,
-    /// and propagate a compatible alternate `E`. They reuse the ordinary
-    /// `VarDecl` shape with `is_await = true` and the specified mutability.
+    /// ```text
+    /// await-var-decl := (`figendum` | `variandum`) type pattern '←' expr
+    /// ```
+    ///
+    /// Reuses `VarDecl` with `await_form = Some(AwaitBindingForm::Morphology)`, the supplied
+    /// mutability, and a required initializer. Promise typing and alternate-exit compatibility
+    /// are semantic checks, not parser guarantees. Unlike the explicit await-arrow binding tail,
+    /// this path accepts the binding patterns provided by `parse_typed_binding`.
     fn parse_await_var_decl(&mut self, mutability: AstMutability) -> Result<StmtKind, ParseError> {
         let keyword = self.current_word();
         self.advance();
 
         let (ty, binding) = self.parse_typed_binding(keyword)?;
 
-        // `figendum`/`variandum` retain `←`: combining implicit conversion and
-        // await ordering needs a separate language decision, so `↤` here is a
-        // structured rejection.
+        // Keep await morphology distinct from conversion-directed assignment: this AST path
+        // records awaiting but has no combined conversion-and-await form, so reject `↤` by name.
         if self.check(&TokenKind::ConversioAssign) {
             return Err(
                 ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
@@ -745,12 +791,15 @@ impl Parser {
 
     /// Parse `reddet future` — await-return.
     ///
-    /// GRAMMAR:
-    ///   reddet-stmt := `reddet` expr
+    /// Grammar sketch:
     ///
-    /// Awaits a `promissum<T>` or `promissum<T ⇥ E>`, returns the resolved `T`
-    /// through the normal `→ T` channel, and adopts a compatible `E`. Valid only
-    /// inside a `fiet` body.
+    /// ```text
+    /// reddet-stmt := `reddet` expr
+    /// ```
+    ///
+    /// The dispatcher supplies the introducer span while the cursor still points to `reddet`.
+    /// Records the future expression and full statement span; async-body legality, promise typing,
+    /// and compatible success/alternate return channels are left to semantic analysis.
     fn parse_reddet_stmt(&mut self, start: radix_lexer::Span) -> Result<StmtKind, ParseError> {
         self.advance();
         let future = Box::new(self.parse_expression()?);
@@ -760,11 +809,15 @@ impl Parser {
 
     /// Parse `tacebit future` — await-discard.
     ///
-    /// GRAMMAR:
-    ///   tacebit-stmt := `tacebit` expr
+    /// Grammar sketch:
     ///
-    /// Awaits a `promissum<T>` or `promissum<T ⇥ E>` to completion for any success
-    /// type `T`, discards the successful `T`, and propagates a compatible `E`.
+    /// ```text
+    /// tacebit-stmt := `tacebit` expr
+    /// ```
+    ///
+    /// Uses the same entry convention as `parse_reddet_stmt`, but records the discard form.
+    /// The parser requires an expression, not proof that it is a promise or has a compatible
+    /// alternate-exit type; those checks belong to semantic analysis.
     fn parse_tacebit_stmt(&mut self, start: radix_lexer::Span) -> Result<StmtKind, ParseError> {
         self.advance();
         let future = Box::new(self.parse_expression()?);
@@ -772,7 +825,11 @@ impl Parser {
         Ok(StmtKind::Tacebit(TacebitStmt { future, span }))
     }
 
-    /// Parse `const size H ← expr` or `const size N = natural`.
+    /// Parse the size-binding tail after the immutable/writable declaration word.
+    ///
+    /// Requires `magnitudo`, a name, and an initializer. Writable size bindings fail before the
+    /// name is read. `is_static` records `=` versus `←`; the static path checks that the first
+    /// initializer token is an integer, then uses ordinary expression parsing for the initializer.
     fn parse_size_decl(&mut self, mutability: AstMutability) -> Result<StmtKind, ParseError> {
         let size_span = self.current_span();
         self.expect_keyword_ident(TokenKind::Magnitudo)?;
@@ -882,6 +939,18 @@ impl Parser {
             .with_arg("name", self.current_word())
     }
 
+    /// Parse a declaration or loop binding target at the current token.
+    ///
+    /// Returns a lone contextual binding name, `_` wildcard, array pattern, or object pattern;
+    /// an empty array/object is preserved as an empty pattern. Array elements may nest arrays,
+    /// while object fields retain optional aliases. A rest name, when present, is final and has
+    /// no following comma. This is distinct from the match-pattern grammar in `pattern.rs`.
+    /// Only the lone-name path calls `note_value_binding` for legacy-null disambiguation.
+    ///
+    /// # Errors
+    ///
+    /// Returns identifier, delimiter, separator, rest-placement, or nesting-budget errors. The
+    /// caller must recover; this helper neither synchronizes nor resolves the bound names.
     pub(super) fn parse_binding_pattern(&mut self) -> Result<BindingPattern, ParseError> {
         if let TokenKind::LBracket = self.peek().kind {
             return self.parse_array_binding_pattern();
@@ -902,6 +971,10 @@ impl Parser {
         Ok(BindingPattern::Ident(ident))
     }
 
+    /// Parse an array binding, charging the nesting budget when an element is another array.
+    ///
+    /// The outer entry is uncharged here; recursive elements bypass the expression parser and
+    /// therefore need their own guard. `is_rest == None` means no remainder binding was written.
     fn parse_array_binding_pattern(&mut self) -> Result<BindingPattern, ParseError> {
         let start = self.current_span();
         self.expect_issue(&TokenKind::LBracket, "array_binding_pattern_start")?;
@@ -950,6 +1023,10 @@ impl Parser {
         })
     }
 
+    /// Parse flat named object fields with optional `ut` aliases and a final remainder binding.
+    ///
+    /// No recursive field patterns are parsed. An absent alias binds the field's own name; an
+    /// absent rest name means remaining fields are not bound by this syntax node.
     fn parse_object_binding_pattern(&mut self) -> Result<BindingPattern, ParseError> {
         let start = self.current_span();
         self.expect_issue(&TokenKind::LBrace, "object_binding_pattern_start")?;
@@ -1008,12 +1085,10 @@ impl Parser {
 
     // FUNCTION DECLARATIONS
 
-    /// Parse function declaration.
+    /// Parse a `functio` head and its shared signature/body tail.
     ///
-    /// GRAMMAR:
-    ///   func-decl := `functio` ident `(` params `)` modifiers ['→' type] block
-    ///   params    := type-param* regular-param*
-    ///   type-param := `prae` `typus` ident
+    /// Consumes the pending `@ nondum` flag before descending into the body, so it cannot make an
+    /// inner function body optional. Generic parameters precede the value-parameter parentheses.
     ///
     /// A top-level function or a genus method annotated `@ nondum` may omit the
     /// block: it is present in the interface but unavailable, and any use is
@@ -1028,30 +1103,29 @@ impl Parser {
         Ok(StmtKind::Func(decl))
     }
 
-    /// Parse a kernel declaration head (operator ruling 2026-10-30).
+    /// Parse a kernel head into a function, its semantic marker, and optional boundary trivia.
     ///
-    /// GRAMMAR:
-    ///   kernel-decl := `nucleum` ident generic-params? `(` params `)`
-    ///                  func-modifier* kernel-mode? return-clause?
-    ///                  alternate-exit-clause? block
-    ///   kernel-mode := `laxus` | `intutus` | `fragment`
+    /// Grammar sketch:
     ///
-    /// The head reuses the kernel keyword identity, so every reader pack
-    /// spells it with its own `nucleum` row (`kernel` in English). It lowers
-    /// to the same function declaration the `@ nucleum` annotation form
-    /// marks: the parsed mode synthesizes the nucleum annotation, and the
-    /// caller attaches it where the authored marker would ride.
+    /// ```text
+    /// kernel-decl := `nucleum` ident generic-params? `(` params `)`
+    ///                func-modifier* kernel-mode? posture? return-clause?
+    ///                alternate-exit-clause? block
+    /// kernel-mode := `laxus` | `intutus` | `fragment`
+    /// ```
+    ///
+    /// The head claims the reader pack's `nucleum` row (`kernel` in English). It produces the same
+    /// function/annotation semantics as the `@ nucleum` form. `kernel_head` separately records the
+    /// authored head for presentation; the caller attaches the synthesized annotation to the
+    /// enclosing statement or class member, not to `FuncDecl::annotations`.
     ///
     /// A bare head (`bare_head`, no authored annotations above it) also
     /// returns the synthetic boundary newline the annotation path folds into
     /// its statement trivia (the annotation line's own terminator, attached
-    /// ahead of the declaration): the canonical emitter re-emits every kernel
-    /// as the annotation form and strips exactly one trailing terminator from
-    /// the item's trivia run, so a bare head must carry the same shape or an
-    /// authored blank line before the declaration would be swallowed by that
-    /// strip. A head under an authored annotation stack, and a genus method
-    /// head, return none — in those positions the annotation form records no
-    /// extra terminator either.
+    /// ahead of the declaration). The Faber emitter strips one trailing boundary terminator when
+    /// emitting annotations, so a head must supply the annotation-equivalent trivia shape rather
+    /// than let that strip consume an authored newline. A head under an annotation stack or in a
+    /// genus member returns `None`: the annotation form records no extra terminator there either.
     fn parse_kernel_decl(
         &mut self,
         bare_head: bool,
@@ -1086,7 +1160,11 @@ impl Parser {
     /// the posture; the parsed mode is returned so the head can synthesize the
     /// nucleum annotation. A `functio` head leaves the slot unparsed and gets
     /// the default (no fragment, default tier, no written words) back, unused
-    /// by its caller.
+    /// by its caller. Missing return/alternate annotations remain `None`; they are not synthesized
+    /// `vacuum` types. `body == None` requires the bodyless option or `nondum_declared`.
+    /// Function-owned annotations/trivia start empty because enclosing wrappers own them here.
+    /// Signature syntax errors and a disallowed missing body propagate to the enclosing parser;
+    /// a body can also return successfully with diagnostics from block recovery.
     fn parse_func_decl_after_head(
         &mut self,
         nondum_declared: bool,
@@ -1144,13 +1222,19 @@ impl Parser {
                 body,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
+                kernel_head,
             },
             kernel_mode,
         ))
     }
 
-    /// GRAMMAR (operator ruling 2026-10-30):
-    ///   `kernel_mode` := `laxus` | `intutus` | `fragment`
+    /// Parse the optional mode in a kernel head, preserving whether any mode words were written.
+    ///
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// kernel-mode := `laxus` | `intutus` | `fragment`
+    /// ```
     ///
     /// One optional mode word in the kernel head's signature slot, after the
     /// modifier run. Mirrors the annotation form's refusal set so both heads
@@ -1226,14 +1310,14 @@ impl Parser {
         )
     }
 
-    /// Fold a kernel declaration head's synthesized marker into the
-    /// annotation stack of the same declaration (operator ruling 2026-10-30).
+    /// Fold a kernel head's synthesized marker into the same declaration's authored stack.
     ///
     /// Both heads on one declaration are refused by name — no silent merge —
     /// and a fragment mode conflicts with a graphics fragment annotation
     /// exactly as the annotation form's modifier does. The synthesized marker
     /// takes the front of the stack, the canonical position the annotation
-    /// form writes it in, so both spellings lower to one annotation sequence.
+    /// form writes it in, so both spellings lower to one annotation sequence. Conflicts append
+    /// diagnostics but still return the combined stack; callers must not treat that as validation.
     fn merge_kernel_head_annotation(
         &mut self,
         mut annotations: Vec<Annotation>,
@@ -1293,11 +1377,19 @@ impl Parser {
 
     /// Parse value parameters inside `(...)`.
     ///
-    /// GRAMMAR:
-    ///   param-list := regular-param* (',' regular-param)*
-    ///   regular-param := [`ceteri`] type ident [`sponte`] [`ut` ident] [`vel` expr]
+    /// Grammar sketch:
     ///
-    /// Generic parameters live in the angle-bracket list before `(`.
+    /// ```text
+    /// param-list := (regular-param (',' regular-param)*)?
+    /// regular-param := `ceteri`? axis-marker? type ident `sponte`? (`ut` ident)? (`vel` expr)?
+    /// ```
+    ///
+    /// Enter after `(` and leave `)` unconsumed. An empty vector denotes no value parameters;
+    /// generic parameters belong to the earlier angle-bracket list. Alias/default `None` values
+    /// mean those clauses were omitted. The axis marker selects `AstParamMode::Axis`; access
+    /// modes such as `de` stay on the type rather than changing the default `Owned` parameter mode.
+    /// Names and aliases feed legacy-null disambiguation. Commas are required between entries and
+    /// forbidden before `)`; this loop does not check name uniqueness or rest/default ordering.
     fn parse_param_list(&mut self) -> Result<Vec<Param>, ParseError> {
         let mut params = Vec::new();
 
@@ -1351,7 +1443,11 @@ impl Parser {
         Ok(params)
     }
 
-    /// Parse trailing function modifiers that affect call/runtime contracts.
+    /// Collect recognized trailing function modifiers in source order, leaving the next token.
+    ///
+    /// Returns an empty vector when absent and preserves repeats for later validation. Numeric
+    /// `exitus` values must fit `i64`; a nonnumeric value is parsed as a name. Removed allocator
+    /// modifiers return their targeted diagnostic rather than becoming unrecognized signature text.
     fn parse_func_modifiers(&mut self) -> Result<Vec<FuncModifier>, ParseError> {
         let mut modifiers = Vec::new();
 
@@ -1405,15 +1501,18 @@ impl Parser {
 
     /// Parse a class declaration.
     ///
-    /// GRAMMAR:
-    ///   class-decl := genus ident [type-params] [implet contract-list] { member* }
-    ///   contract-list := contract-ref ((',' | '∩') contract-ref)*
+    /// Grammar sketch:
     ///
-    /// Class headers are intentionally narrow: a comma-separated `implet` list
-    /// and nothing else. Class inheritance (`sub`, `abstractus`) was removed
-    /// (DECISIONS D8.1); its old shapes report `inheritance_removed`. Field and
-    /// method parsing stays inside this module because member syntax shares
-    /// declaration markers with top-level bindings and functions.
+    /// ```text
+    /// class-decl := genus ident [type-params] [implet contract-list] { member* }
+    /// contract-list := contract-ref ((',' | '∩') contract-ref)*
+    /// ```
+    ///
+    /// The optional `implet` clause is conjunctive: comma and `∩` separate named contract
+    /// references, not alternatives or inference holes. Old inheritance shapes report
+    /// `inheritance_removed`. Members retain source order and their own annotations/trivia;
+    /// `implements` is empty when the clause is absent. Member errors propagate without a local
+    /// recovery loop, while complete fields may append recoverable modifier diagnostics.
     fn parse_class_decl(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Genus)?;
 
@@ -1427,7 +1526,7 @@ impl Parser {
         let mut implements = Vec::new();
         if self.eat_keyword_ident(TokenKind::Implet) {
             loop {
-                // R1: an implements slot is a named contract; holes are not
+                // An implements slot is a named contract; holes are not
                 // conformance declarations and fail closed here.
                 if matches!(self.peek().kind, TokenKind::Underscore(_)) {
                     return Err(ParseError::structured(
@@ -1439,7 +1538,7 @@ impl Parser {
                 implements.push(self.parse_contract_ref()?);
                 // `∩` is the same separator as the comma: the implements
                 // clause is a conjunctive (intersection) list. `∪` and holes
-                // are not item separators, so they fail closed here (R1).
+                // are not item separators, so they fail closed here.
                 if self.eat(&TokenKind::Cap) {
                     continue;
                 }
@@ -1481,10 +1580,10 @@ impl Parser {
 
     /// Whether the current word opens a retired `abstractus genus` header.
     ///
-    /// `abstractus` was removed (DECISIONS D8.1). Only the old declaration
-    /// shape `abstractus genus …` is diagnosed, so `abstractus` stays an
-    /// ordinary identifier everywhere else. Matching the canonical Latin
-    /// spelling is deliberate: the keyword no longer has pack rows.
+    /// Only the removed shape `abstractus genus …` is diagnosed, so `abstractus` stays an ordinary
+    /// identifier elsewhere. Matching the canonical Latin spelling is deliberate: the keyword no
+    /// longer has pack rows. This non-consuming statement lookahead neither parses the header nor
+    /// records a diagnostic.
     pub(super) fn at_retired_abstractus_decl(&self) -> bool {
         self.current_ident_is(RETIRED_ABSTRACTUS)
             && self.keyword_ident_at(1) == Some(TokenKind::Genus)
@@ -1498,7 +1597,10 @@ impl Parser {
         self.current_ident_is(RETIRED_SUB) && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
     }
 
-    /// Migration diagnostic for removed class inheritance (`abstractus`/`sub`).
+    /// Construct the removed-inheritance diagnostic at the current token without consuming it.
+    ///
+    /// `keyword` is the canonical removed word, not a locale lookup. Callers return the error to
+    /// their enclosing recovery loop; constructing it does not append to the parser's error list.
     pub(super) fn inheritance_removed_error(&self, keyword: &'static str) -> ParseError {
         ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
             .with_arg("issue", "inheritance_removed")
@@ -1508,13 +1610,16 @@ impl Parser {
     /// Parse the field portion shared by genus and union declaration members.
     ///
     /// `genus_member` is true for a `genus` field, where a leading `de` is the
-    /// refused `ref` modifier; a `discretio` shared field is unmarked by
-    /// design, so there a leading `de` is the access marker of its type.
+    /// refused `ref` modifier. A shared union field need not have a modifier, so there a leading
+    /// `de` is instead the access marker of its type.
     ///
     /// A `const` member is the type-level compile-time constant: it takes the
     /// `=` initializer, and only that. A missing initializer is `PARSE010
     /// const_member_requires_initializer`; the run-time arrow is `PARSE010
-    /// const_member_assign_initializer`. Both are recoverable.
+    /// const_member_assign_initializer`. Both append diagnostics while retaining the field.
+    /// Other field initializers are optional (`None` when absent); `sponte` records a post-name
+    /// voluntary slot independently of type nullability. Retired modifiers use their recovery
+    /// meaning but do not trigger the live constant's required-initializer check.
     fn parse_field_decl(&mut self, genus_member: bool) -> Result<FieldDecl, ParseError> {
         let (modifier, retired) = match self.eat_field_modifier(genus_member) {
             Some((modifier, retired)) => (Some(modifier), retired),
@@ -1568,7 +1673,7 @@ impl Parser {
         })
     }
 
-    /// The field modifier the current word spells, if any (DECISIONS D16.1).
+    /// The live field modifier claimed by the current word, or `None` without consuming it.
     ///
     /// `sit` (en `let`) is the read-only instance field, `varia` (en `mut`) the
     /// writable one, `fixum` (en `const`) the type-level compile-time
@@ -1602,13 +1707,16 @@ impl Parser {
     /// Consume one leading field modifier, if present; the flag is true when
     /// the word was retired or refused rather than a live modifier.
     ///
-    /// GRAMMAR:
-    ///   field-decl := ('sit' | 'varia' | 'fixum') type ident 'sponte'? ('=' expr)?
+    /// Grammar sketch:
     ///
-    /// Exactly one modifier: a second one (`fixum sit`, `fixum varia`,
-    /// `sit varia`) is rejected here; a missing one on a `genus` field is
-    /// rejected by `parse_class_member`. `discretio` shared fields stay
-    /// unmarked (fork F7 held), so the modifier is optional at this level.
+    /// ```text
+    /// field-decl := ('sit' | 'varia' | 'fixum')? type ident 'sponte'? ('=' expr)?
+    /// ```
+    ///
+    /// Exactly one modifier is required for a genus field: a second live modifier (`fixum sit`,
+    /// `fixum varia`, `sit varia`) is rejected by `parse_field_decl`; a missing one is
+    /// diagnosed by `parse_class_member`. Shared union fields do not require a modifier, so absence
+    /// is permitted at this level; this helper consumes at most one modifier.
     ///
     /// A retired `generis` or refused `de` word is recorded as `PARSE010
     /// static_member_retired` / `ref_field_refused` and read as the modifier it
@@ -1633,11 +1741,10 @@ impl Parser {
 
     /// Whether the current word is the removed `nexum` field modifier.
     ///
-    /// `nexum` was removed (DECISIONS D16.2). The old shape was
-    /// `nexum <type> <name>`: two further words on the same line, or a
-    /// generic type head. A field of a user type spelled `nexum`
-    /// (`nexum name`) stays legal. Matching the canonical Latin spelling is
-    /// deliberate: the keyword no longer has pack rows.
+    /// Recognizes `nexum <type> <name>` when the two following words share a line, or a generic
+    /// type head follows `nexum`. A following `sponte` remains a post-name marker rather than a
+    /// third declaration word. A field of a user type spelled `nexum` (`nexum name`) stays legal.
+    /// Matching canonical Latin is deliberate: the removed keyword no longer has pack rows.
     fn at_removed_nexum_modifier(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
@@ -1666,7 +1773,12 @@ impl Parser {
         }
     }
 
-    /// Parse a class member, preserving annotations at the member boundary.
+    /// Parse a field or method, preserving annotations and leading trivia on the member wrapper.
+    ///
+    /// Both function heads reuse the ordinary signature parser, including `@ nondum` bodylessness.
+    /// Fields require one live modifier; missing/retired modifiers and illegal tier annotations
+    /// append diagnostics without discarding the field. Syntax failures propagate to the class
+    /// parser, rather than synchronizing at an arbitrary member boundary.
     fn parse_class_member(&mut self) -> Result<ClassMember, ParseError> {
         let leading_trivia = self.parse_leading_trivia();
         let start = self.current_span();
@@ -1703,7 +1815,7 @@ impl Parser {
             let field_start = self.current_span();
             let field = self.parse_field_decl(true)?;
             if field.modifier.is_none() {
-                // D16.1: every genus field declares exactly one modifier.
+                // Every genus field declares exactly one modifier.
                 // Recoverable, so one run reports every unmarked field; the
                 // migration is `faber field-modifier-codemod`.
                 self.errors.push(
@@ -1730,13 +1842,19 @@ impl Parser {
 
     /// Parse an interface declaration and its method signatures.
     ///
-    /// GRAMMAR:
-    ///   interface-decl := implendum ident [type-params] { method-sig* }
-    ///   method-sig := annotation* functio ident ( params ) modifiers [posture] [arrow type]
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// interface-decl := implendum ident [type-params] { method-sig* }
+    /// method-sig := annotation* functio ident ( params ) modifiers [posture] [arrow type]
+    /// ```
     ///
     /// Interface methods deliberately reuse function parameter and modifier
     /// parsing, but they stop before bodies so the `AST` carries a contract rather
-    /// than an implementation placeholder.
+    /// than an implementation placeholder. Empty bodies yield no methods; omitted normal/alternate
+    /// return annotations remain `None`. Each method owns its leading trivia and annotations.
+    /// No local recovery or closing-brace trivia carrier is provided by this loop, and it parses
+    /// no method-level generic parameter list.
     fn parse_interface_decl(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Implendum)?;
 
@@ -1797,7 +1915,10 @@ impl Parser {
         }))
     }
 
-    /// Parse a type alias declaration.
+    /// Parse a named, optionally generic alias with required `=` and a type expression.
+    ///
+    /// The enclosing statement owns authored annotations; the alias's own annotation vector
+    /// starts empty. Existence, recursion, and generic use of the aliased type are semantic checks.
     fn parse_type_alias_decl(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Typus)?;
         let name = self.parse_decl_name()?;
@@ -1817,16 +1938,16 @@ impl Parser {
 
     /// Parse a relational-view schema declaration.
     ///
-    /// GRAMMAR:
-    ///   schema-decl := `schema` ident '{' schema-column* '}'
-    ///   schema-column := `columna` type ident [':' ident]
+    /// Grammar sketch:
     ///
-    /// A schema is a partial application-owned relational heading
-    /// (docs/design/relational-views.md §2): it names only the columns the
-    /// application needs, and extra source columns stay invisible. Column
-    /// types reuse the ordinary type parser, so `T ∪ nihil` spells nullable
-    /// columns through the type position. The optional
-    /// `publicName : sourceName` alias row maps a public column to a source
+    /// ```text
+    /// schema-decl := `schema` ident '{' schema-column* '}'
+    /// schema-column := `columna` type ident [':' ident]
+    /// ```
+    ///
+    /// Records column names and types without inspecting a relation or validating its heading.
+    /// Column types reuse the ordinary type parser, including `T ∪ nihil` for nullable columns.
+    /// The optional `publicName : sourceName` alias row maps a public column to a source
     /// column; an absent alias is the identity mapping.
     ///
     /// Grammar-level rejections use the same issue keys as later semantic
@@ -1936,11 +2057,19 @@ impl Parser {
 
     // ENUM AND UNION DECLARATIONS
 
-    /// Parse enum declaration.
+    /// Parse a data-only enum with optional literal discriminants.
     ///
-    /// GRAMMAR:
-    ///   enum-decl := `ordo` ident '{' enum-member* '}'
-    ///   enum-member := ident ['=' (integer | string)]
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// enum-decl := `ordo` ident '{' (enum-member (',' enum-member)*)? '}'
+    /// enum-member := ident ('=' (signed-integer | string))?
+    /// ```
+    ///
+    /// Missing values remain `None`, not parser-assigned ordinals. Integers must fit `i64`,
+    /// including its minimum negative value; only `String` tokens are accepted as string values.
+    /// Members require commas with no trailing comma. A misplaced function is consumed and
+    /// diagnosed separately, while other member syntax errors propagate out of the declaration.
     fn parse_enum_decl(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Ordo)?;
         let name = self.parse_decl_name()?;
@@ -2029,7 +2158,7 @@ impl Parser {
                 span,
             });
 
-            // A misplaced `functio` member reports its own D9.1 diagnostic
+            // A misplaced `functio` member reports its data-only diagnostic
             // rather than a missing separator before it.
             if !self.check_keyword_ident(TokenKind::Functio)
                 && !self.consume_item_separator(&TokenKind::RBrace, "enum_members")?
@@ -2043,13 +2172,25 @@ impl Parser {
         Ok(StmtKind::Enum(EnumDecl { name, members }))
     }
 
-    /// Parse tagged union declaration.
+    /// Parse a tagged union's shared-field prefix followed by its variants.
     ///
-    /// GRAMMAR:
-    ///   union-decl := discretio ident [type-params] { union-member* variant* }
-    ///   union-member := annotation* `field_decl`
-    ///   variant := ident [ { field* } ]
-    ///   field := type ident
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// union-decl := `discretio` ident generic-params? '{' shared-prefix? variant-list? '}'
+    /// shared-prefix := annotation+ field-decl (annotation* field-decl)*
+    /// variant-list := variant (',' variant)*
+    /// variant := ident ('{' field* '}')?
+    /// field := type ident
+    /// ```
+    ///
+    /// An annotation starts the shared-field region. Once that region has begun, an unannotated
+    /// member is tried as a field; failed speculation restores cursor, node IDs, and diagnostics
+    /// before trying a variant. Once any variant is read, the shared-field region never reopens.
+    /// Variants use commas, but their payload fields form declaration blocks and reject commas.
+    /// An empty payload vector means no payload fields; empty shared/variant lists are retained.
+    /// Fields marked `@ commune` cannot be redeclared in a variant. Misplaced functions are
+    /// consumed and diagnosed, not retained as union members; other failures propagate.
     fn parse_union_decl(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Discretio)?;
         let name = self.parse_decl_name()?;
@@ -2141,7 +2282,7 @@ impl Parser {
                 span,
             });
 
-            // A misplaced `functio` member reports its own D9.1 diagnostic
+            // A misplaced `functio` member reports its data-only diagnostic
             // rather than a missing separator before it.
             if !self.check_keyword_ident(TokenKind::Functio)
                 && !self.consume_item_separator(&TokenKind::RBrace, "discretio_variants")?
@@ -2160,7 +2301,7 @@ impl Parser {
         }))
     }
 
-    /// D9.1: `ordo` and `discretio` are data only, so an `implet` clause on
+    /// `ordo` and `discretio` are data only, so an `implet` clause on
     /// the header is rejected with a pointed diagnostic before the body.
     fn reject_sum_type_implet(&self) -> Result<(), ParseError> {
         if self.check_keyword_ident(TokenKind::Implet) {
@@ -2173,7 +2314,7 @@ impl Parser {
         Ok(())
     }
 
-    /// D9.1: a `functio` inside a sum-type body is parsed whole so recovery
+    /// A `functio` inside a sum-type body is parsed whole so recovery
     /// resumes at the next member, then dropped with a pointed diagnostic.
     /// Returns `true` when a function member was consumed.
     /// `annotated_from` is the span where preceding member annotations began.
@@ -2194,6 +2335,9 @@ impl Parser {
         Ok(true)
     }
 
+    /// Whether a payload name collides with a shared field explicitly marked `@ commune`.
+    ///
+    /// Unmarked shared fields are not covered by this check; all symbols use this parse's interner.
     fn variant_redeclares_commune_field(
         &self,
         field_name: radix_lexer::Symbol,
@@ -2208,6 +2352,9 @@ impl Parser {
         })
     }
 
+    /// Recognize only the normalized, argument-free statement marker `@ commune`.
+    ///
+    /// A braced annotation or a statement annotation with arguments does not count as this marker.
     fn annotation_is_commune(&self, annotation: &Annotation) -> bool {
         matches!(
             &annotation.kind,
@@ -2221,15 +2368,21 @@ impl Parser {
 
     /// Parse a source import declaration.
     ///
-    /// GRAMMAR:
-    ///   import-decl := `importa` `ex` string [`publica`] import-kind
-    ///   import-kind := ident [`ut` ident] | '*' `ut` ident
-    ///                | `fixum` import-value-binding (`,` import-value-binding)* `,`?
-    ///   import-value-binding := ident [`ut` ident]
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// import-decl := `importa` (`ex` string `publica`? import-kind? | import-record)
+    /// import-kind := ident (`ut` ident)? | '*' `ut` ident
+    ///              | `fixum` import-value-binding (`,` import-value-binding)* `,`?
+    /// import-value-binding := ident (`ut` ident)?
+    /// ```
     ///
     /// The parser only records the import specifier, visibility, and binding
-    /// shape. Package and library resolution decide later whether the string
-    /// names a local module, stdlib interface, or invalid provider path.
+    /// shape, plus an optional validated target word. After `importa`, untargeted `{ ... }` uses
+    /// the record form; all other forms use the source-string tail. Both produce one `ImportDecl`,
+    /// with private visibility when omitted and source-order selective bindings. Target `None`
+    /// denotes a normal Faber import, not a target awaiting inference. Package/library resolution
+    /// later interprets the path; this routine does not load it or test target availability.
     fn parse_import_decl(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Importa)?;
@@ -2251,8 +2404,8 @@ impl Parser {
         }))
     }
 
-    /// Whether the cursor sits on a target-import slot: a plain word (never a
-    /// keyword of the reader pack) directly followed by the specifier string,
+    /// Whether lookahead `offset` starts a target-import slot: a plain word (not an active reader
+    /// keyword) directly followed by the specifier string,
     /// where `from` / `{` would otherwise stand (`import python "math" m`).
     fn at_import_target_slot(&self, offset: usize) -> bool {
         matches!(self.peek_at(offset).kind, TokenKind::Ident(_))
@@ -2262,12 +2415,17 @@ impl Parser {
 
     /// Parse the optional target word of a target-native import.
     ///
-    /// GRAMMAR:
-    ///   target-import := `importa` target string [`publica`] import-kind
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// target-import := `importa` target string `publica`? import-kind
+    /// ```
     ///
     /// The target word is a target CLI name, contextual in this slot only and
     /// never translated. A word that names no target is `PARSE050
-    /// import_target_unknown` with a did-you-mean over the target names.
+    /// import_target_unknown` with a did-you-mean over the target names. `None` means the slot was
+    /// not present and consumes nothing; `Some` retains the authored name and span. Recognizing a
+    /// target does not establish that a backend is compiled in or supports this import.
     fn parse_import_target(&mut self) -> Result<Option<Ident>, ParseError> {
         if !self.at_import_target_slot(0) {
             return Ok(None);
@@ -2285,6 +2443,12 @@ impl Parser {
         Ok(Some(word))
     }
 
+    /// Parse an import's string/visibility/binding tail, after any target word.
+    ///
+    /// Untargeted tails require `ex` and may infer a named binding from the path. Targeted tails
+    /// omit `ex` and require an explicit binding shape. Empty source strings and the removed
+    /// explicit-private marker fail here. Lookahead keeps following declarations and expression
+    /// continuations out of the binding slot unless explicit public visibility selects it.
     fn parse_import_sugar(
         &mut self,
         targeted: bool,
@@ -2358,6 +2522,12 @@ impl Parser {
         Ok((path, visibility, kind))
     }
 
+    /// Parse an untargeted braced import record into the same path/visibility/kind as sugar.
+    ///
+    /// A source field is required; omitted visibility is private and an omitted name is inferred
+    /// from the source. A wildcard alias excludes named/alias fields. Field spellings are
+    /// reader-surface identities; unknown/repeated fields and trailing commas fail rather than
+    /// silently accepting a last-wins record. Selective imports have no record representation here.
     fn parse_import_record(
         &mut self,
     ) -> Result<(radix_lexer::Symbol, Visibility, ImportKind), ParseError> {
@@ -2443,6 +2613,10 @@ impl Parser {
         Ok((path, visibility, kind))
     }
 
+    /// Read a record-field spelling without canonicalizing it before the locale check.
+    ///
+    /// Dedicated `Ex`/`Ut` tokens are projected to the active surface; other words retain their
+    /// authored symbols so `unknown_import_field_error` can distinguish wrong-locale spellings.
     fn parse_import_field_name(&mut self) -> Result<Ident, ParseError> {
         let token = self.advance();
         let span = token.span;
@@ -2487,6 +2661,7 @@ impl Parser {
         Self::invalid_import_error_at("unknown_import_field", span)
     }
 
+    /// Read the sole explicit visibility value, `publica`; omission elsewhere means private.
     fn parse_import_visibility_value(&mut self) -> Result<Visibility, ParseError> {
         if self.eat_keyword_ident(TokenKind::Publica) {
             Ok(Visibility::Publica)
@@ -2499,8 +2674,8 @@ impl Parser {
     /// (`importa ex …` / `importa {`) rather than naming this one's binding.
     ///
     /// Without this, a default-named import followed by another import
-    /// swallowed the next line's `importa` as its binding (D7.7 makes
-    /// back-to-back default imports the ordinary shape).
+    /// could swallow the next line's `importa` as its binding. This non-consuming lookahead also
+    /// recognizes a following target-native import, not just the two untargeted forms.
     fn at_following_import_decl(&self) -> bool {
         self.check_keyword_ident(TokenKind::Importa)
             && (self.keyword_ident_at(1) == Some(TokenKind::Ex)
@@ -2510,9 +2685,9 @@ impl Parser {
 
     /// Whether a token may occupy an import binding name slot.
     ///
-    /// Declaration name slots accept every keyword spelling, matching
-    /// `parse_decl_name`; `ut` is excluded only in the selective member parser,
-    /// where it is the alias marker.
+    /// Word-shaped tokens are candidates; dedicated keywords follow declaration-name policy.
+    /// The eventual `parse_decl_name` call still checks contextual ownership. `ut` is excluded
+    /// separately in the selective member parser, where it is the alias marker.
     fn is_import_binding_name(kind: &TokenKind) -> bool {
         match kind {
             TokenKind::Ident(_) | TokenKind::Underscore(_) | TokenKind::Tag => true,
@@ -2544,6 +2719,12 @@ impl Parser {
         }
     }
 
+    /// Parse a nonempty selective binding list after its `fixum` introducer.
+    ///
+    /// Unlike delimited item lists, this list permits a trailing comma before a following
+    /// declaration or EOF. After a comma, keyword lookahead ends the list instead of consuming
+    /// that declaration. Wildcard mixing, missing members, and missing commas have import-specific
+    /// or shared item-list diagnostics; no names are resolved here.
     fn parse_selective_import_members(&mut self) -> Result<Vec<ImportValueBinding>, ParseError> {
         let mut members = Vec::new();
         loop {
@@ -2588,6 +2769,8 @@ impl Parser {
         }
     }
 
+    /// Parse one selective member and optional alias, retaining a span over both names.
+    /// `alias == None` means the imported name is also the local binding name.
     fn parse_import_value_binding(&mut self) -> Result<ImportValueBinding, ParseError> {
         let start = self.current_span();
         let name = self.parse_import_value_binding_name()?;
@@ -2600,6 +2783,8 @@ impl Parser {
         Ok(ImportValueBinding { name, alias, span })
     }
 
+    /// Read a declaration-name slot except `ut` (the alias marker) and wildcard mixing.
+    /// Keyword-shaped names otherwise follow the shared declaration-name policy.
     fn parse_import_value_binding_name(&mut self) -> Result<Ident, ParseError> {
         let kind = &self.peek().kind;
         if matches!(kind, TokenKind::Star) {
@@ -2621,7 +2806,7 @@ impl Parser {
     /// expression, making the identifier the start of a following statement.
     ///
     /// A named binding is followed by `ut` (alias), a keyword or `@` (next
-    /// declaration), or EOF. A continuation token (`.`, `(`, `[`, operators,
+    /// declaration), or EOF. A continuation token (member access, call, indexing, operators,
     /// assignment) or an ordinary identifier means the word belongs to a
     /// following statement, so the import binding is inferred from the path
     /// instead.
@@ -2640,6 +2825,11 @@ impl Parser {
         }
     }
 
+    /// Infer and intern a normal import's binding from the last slash/colon-delimited segment.
+    ///
+    /// Removes trailing `.fab` suffixes, then applies the local character and canonical-keyword
+    /// checks below. The inferred name uses the source string's span, since no name token exists.
+    /// Invalid/empty names return `import_name_inference_failed`; no filesystem lookup occurs.
     fn infer_import_name(
         &mut self,
         path: radix_lexer::Symbol,
@@ -2669,6 +2859,8 @@ impl Parser {
         })
     }
 
+    /// Accept a nonempty Unicode alphabetic/underscore head and alphanumeric/underscore tail.
+    /// This local inference predicate is not a fresh lexer pass over the candidate name.
     fn valid_inferred_import_name(name: &str) -> bool {
         let mut chars = name.chars();
         let Some(first) = chars.next() else {
@@ -2677,6 +2869,7 @@ impl Parser {
         (first == '_' || first.is_alphabetic()) && chars.all(|ch| ch == '_' || ch.is_alphanumeric())
     }
 
+    /// Check canonical registry words against declaration-name policy, not active-pack spellings.
     fn inferred_import_name_is_reserved(name: &str) -> bool {
         lookup_keyword_spec(name)
             .and_then(|spec| spec.token_kind.as_ref())
@@ -2685,10 +2878,12 @@ impl Parser {
             })
     }
 
+    /// Construct an import error at the next non-trivia token without consuming or recording it.
     fn invalid_import_error(&self, issue: &'static str) -> ParseError {
         Self::invalid_import_error_at(issue, self.current_span())
     }
 
+    /// Use the common item-list failure shape while identifying the undelimited selective list.
     fn missing_import_separator_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::Expected, self.current_span())
             .with_arg("issue", "item_list_missing_separator")
@@ -2697,10 +2892,12 @@ impl Parser {
             .with_arg("expected", "comma between items")
     }
 
+    /// Attach an import issue identity to an explicit source span for caller-owned recovery.
     fn invalid_import_error_at(issue: &'static str, span: radix_lexer::Span) -> ParseError {
         ParseError::structured(ParseErrorKind::ImportInvalid, span).with_arg("issue", issue)
     }
 
+    /// Diagnose the removed explicit-private import marker; privacy is now the omitted default.
     fn removed_import_visibility_error(span: radix_lexer::Span) -> ParseError {
         Self::invalid_import_error_at("import_privata_removed", span)
     }
@@ -2709,9 +2906,16 @@ impl Parser {
 
     /// Parse test suite declaration.
     ///
-    /// GRAMMAR:
-    ///   probandum := `probandum` string proba-modifier* '{' probandum-body '}'
-    ///   probandum-body := (setup | proba | nested-probandum)*
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// probandum := `probandum` string proba-modifier* '{' probandum-body '}'
+    /// probandum-body := (setup | proba | nested-probandum)*
+    /// ```
+    ///
+    /// Suite names are interned strings. Setup hooks, tests, and nested suites are stored in
+    /// separate vectors rather than a single interleaved member sequence. Suite/member syntax
+    /// errors propagate; ordinary test and hook blocks use the block parser's local recovery.
     fn parse_probandum_decl(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Probandum)?;
@@ -2734,6 +2938,12 @@ impl Parser {
         }))
     }
 
+    /// Partition members into hooks, tests, and nested suites, leaving the closing `}` untouched.
+    ///
+    /// Order is preserved within each vector only. Hook `all` is false when `omnia` is omitted;
+    /// executing hooks and interpreting async hook kinds belong to test consumers, not parsing.
+    /// Any other member start returns `test_case_or_setup` without local synchronization. Nested
+    /// suites recurse through this path rather than the ordinary block entry's depth guard.
     fn parse_probandum_body(&mut self) -> Result<ProbandumBody, ParseError> {
         let mut setup = Vec::new();
         let mut tests = Vec::new();
@@ -2795,6 +3005,10 @@ impl Parser {
         })
     }
 
+    /// Parse a named case with modifiers and a required ordinary statement block.
+    ///
+    /// Used by both statement dispatch and suite bodies; neither path executes the case. The case
+    /// span includes its introducer, modifiers, and block, which may carry recovered diagnostics.
     fn parse_proba_case(&mut self) -> Result<ProbaCase, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Proba)?;
@@ -2814,6 +3028,11 @@ impl Parser {
         })
     }
 
+    /// Preserve recognized case/suite modifiers in source order, including repeated modifiers.
+    ///
+    /// Stops before the first unrecognized word without consuming it; an empty vector means no
+    /// modifiers. Payload syntax is checked here, but runner policy and modifier compatibility
+    /// are not. String payloads stay interned and integer payloads must fit `i64`.
     fn parse_test_modifiers(&mut self) -> Result<Vec<ProbaModifier>, ParseError> {
         let mut modifiers = Vec::new();
         loop {
@@ -2851,6 +3070,10 @@ impl Parser {
         Ok(modifiers)
     }
 
+    /// Require a nonnegative lexer integer fitting `i64`, with the modifier named in any error.
+    ///
+    /// This checks representation only: zero is accepted and no timeout/repetition policy is
+    /// applied. An out-of-range token is consumed; a noninteger remains for caller-owned recovery.
     fn parse_test_modifier_integer(&mut self, modifier: &'static str) -> Result<i64, ParseError> {
         match self.peek().kind {
             TokenKind::Integer(n) => {
@@ -2871,12 +3094,16 @@ impl Parser {
 
     // ANNOTATIONS
 
-    /// Parse one or more declaration annotations.
+    /// Parse zero or more `@` annotations, preserving their order and source spans.
     ///
     /// Known CLI/package annotations are parsed into structured `AST` variants so
     /// `faber` can build command metadata without reparsing token payloads.
-    /// Unknown annotations remain token-backed statement annotations for later
-    /// target- or stdlib-specific consumers.
+    /// Unknown sugar annotations remain token-backed statements, and unknown braced annotations
+    /// remain parsed field records for later consumers. An empty vector means no annotation was
+    /// present.
+    /// Bare forms needing line termination are checked against raw newlines, not trivia-skipping
+    /// peeks. Duplicate kernel markers and kernel-fragment conflicts return errors after the stack
+    /// is read; other annotation-family compatibility checks are left to consumers.
     fn parse_annotations(&mut self) -> Result<Vec<Annotation>, ParseError> {
         let mut annotations = Vec::new();
 
@@ -2895,10 +3122,11 @@ impl Parser {
         Ok(annotations)
     }
 
-    /// GRAMMAR: [043]/[045] end a bare `annotation_sugar` at NEWLINE, so per
-    /// [004] the annotated declaration must start on the next physical line —
-    /// in same-line text the only derivation swallows the declaration head
-    /// into the `NON_NEWLINE_TOKEN*` payload.
+    /// Require a physical newline after forms classified as bare sugar, unless at EOF.
+    ///
+    /// Trivia-skipping keyword lookahead can already see the declaration on the same line; it
+    /// cannot prove the annotation ended. Scan raw trivia so a declaration is not silently taken
+    /// as an annotation terminator. Payload/braced forms use their own termination rules.
     fn require_newline_after_bare_annotation(
         &mut self,
         kind: &AnnotationKind,
@@ -2914,11 +3142,12 @@ impl Parser {
             .with_arg("context", self.bare_annotation_context(kind)))
     }
 
-    /// Whether the annotation is sugar with no payload and no braced body, so
-    /// its production names NEWLINE as the terminator. Payload sugar ([043]
-    /// `NON_NEWLINE_TOKEN*`, preserved for statement annotations whose block
-    /// opens on the annotation's own line) and braced forms ([040], ending at
-    /// `}`) do not.
+    /// Whether this form requires the additional raw-newline check after parsing its payload.
+    ///
+    /// Empty statement annotations and marker forms do; generic statement annotations with
+    /// arguments, braced records, and the listed structured CLI/radix forms do not. This is a
+    /// termination classification, not proof that the annotation has no payload: route and kernel
+    /// forms also reach it. A structured kernel record is distinguished by its consumed `}`.
     fn annotation_is_bare_sugar(&self, kind: &AnnotationKind) -> bool {
         match kind {
             AnnotationKind::Statement(stmt) => stmt.args.is_empty(),
@@ -2941,7 +3170,7 @@ impl Parser {
     }
 
     /// Canonical `@ name` context for the annotation-line diagnostic, using
-    /// the same latin family identity the AST keeps. Only bare-sugar kinds
+    /// the same Latin family identity the AST keeps. Only bare-sugar kinds
     /// reach this helper.
     fn bare_annotation_context(&self, kind: &AnnotationKind) -> String {
         let name = match kind {
@@ -2964,7 +3193,9 @@ impl Parser {
     /// Ordinary extension annotations remain statement annotations. A spelling
     /// that the registry already identifies as annotation-owned is different:
     /// accepting its canonical Latin form under a translated pack would make a
-    /// mixed-locale file look valid while bypassing the pack surface gate.
+    /// mixed-locale file look valid while bypassing the pack surface gate. `None` means the raw
+    /// word is already claimable or not an annotation-owned registry word, apart from the explicit
+    /// `conversion` alias check below. A returned spelling is the diagnostic's expected form.
     fn untranslated_annotation_spelling(&self, raw: &str) -> Option<String> {
         // `conversion` is the English surface of the canonical `conversio`
         // annotation. In registry-direct (Latin) mode the raw fallback would
@@ -3000,6 +3231,12 @@ impl Parser {
             .or_else(|| Some(spec.text.to_owned()))
     }
 
+    /// Parse one annotation after `@`, selecting structured forms before generic fallbacks.
+    ///
+    /// Claimed names are canonicalized for AST identity, but dispatch first checks the authored
+    /// spelling against the reader surface. Otherwise a canonicalized wrong-locale name could be
+    /// mistaken for an authorized structured annotation. Unknown sugar preserves raw argument
+    /// tokens; unknown braced forms parse named expression/type fields, not raw token payloads.
     fn parse_annotation_kind(&mut self) -> Result<AnnotationKind, ParseError> {
         // Capture the annotation-name spelling as authored: the dispatch below
         // is surface-gated, so it must see the spelling before
@@ -3043,9 +3280,8 @@ impl Parser {
         // `@ conversio` is a bare marker on the function declaration prefix.
         // The ordered concrete pair is derived from the function signature by
         // semantic enrollment; the old typed union-arm payload is retracted.
-        // A kernel head names a device kernel, a different contract from a
-        // host conversion row, so the pair is refused by name here (operator
-        // ruling 2026-10-30) rather than enrolled from a kernel signature.
+        // A kernel head names a device kernel, not a host conversion row, so reject that pair
+        // here rather than deriving a host conversion from a kernel signature.
         if matches!(annotation_identity, Some(TokenKind::Conversio)) {
             if self.at_kernel_decl_head() {
                 return Err(self.invalid_annotation_error("conversio_kernel_head"));
@@ -3058,8 +3294,8 @@ impl Parser {
             return Ok(AnnotationKind::Conversio);
         }
 
-        // `@ ad '<route>'` is compiler-owned route-handler registration
-        // (D6.15): a structured form, never a generic statement annotation.
+        // Route registration needs a typed route/span payload for semantic checks, so it must
+        // not fall through to a generic statement annotation with unvalidated raw arguments.
         if matches!(annotation_identity, Some(TokenKind::Ad)) {
             return self.parse_ad_annotation();
         }
@@ -3117,13 +3353,16 @@ impl Parser {
 
     /// Parse the payload of `@ ad '<route>'` after the annotation name.
     ///
-    /// GRAMMAR:
-    ///   adAnnotation := `@` `ad` asciiLiteral NEWLINE (annotation NEWLINE)* functioDecl
+    /// Grammar sketch:
     ///
-    /// Only exact routes exist: `@ ad sed "…"` pattern routes are deferred
-    /// (D6.2). The annotated declaration must be a `functio` (possibly after
-    /// further stacked annotations); every other legality rule — top-level
-    /// placement, handler shape, reserved routes — is semantic policy.
+    /// ```text
+    /// adAnnotation := `@` `ad` asciiLiteral NEWLINE (annotation NEWLINE)* functioDecl
+    /// ```
+    ///
+    /// Only exact `AsciiString` routes are accepted: `@ ad sed "…"` returns a named unsupported-
+    /// pattern diagnostic. The next non-trivia token must start `functio` or another annotation;
+    /// this helper does not follow a remaining stack to validate its eventual declaration.
+    /// Top-level placement, handler shape, and reserved-route checks belong to semantic analysis.
     fn parse_ad_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         if self.next_word_is("sed") {
             return Err(self.invalid_annotation_error("ad_pattern_route_deferred"));
@@ -3140,6 +3379,12 @@ impl Parser {
         Ok(AnnotationKind::Ad(AdAnnotation { route, route_span }))
     }
 
+    /// Parse a generic annotation record after its normalized family name, entering at `{`.
+    ///
+    /// Fields stay in source order; duplicates and unknown keys are retained for schema consumers.
+    /// A small family/key table selects type syntax before the expression fallback, while
+    /// `annotatio.target` has a dedicated representation. Empty records are valid syntax here;
+    /// separators and delimiters still use the common strict item-list rules.
     fn parse_braced_annotation(&mut self, name: Ident) -> Result<AnnotationKind, ParseError> {
         let family = self.interner.resolve(name.name).to_owned();
         self.expect_issue(&TokenKind::LBrace, "annotation_fields_start")?;
@@ -3175,6 +3420,8 @@ impl Parser {
         Ok(AnnotationKind::Braced(BracedAnnotation { name, fields }))
     }
 
+    /// Whether a normalized family/key pair must enter the type grammar instead of expressions.
+    /// This table is syntactic routing only, not a complete annotation schema or validity check.
     fn braced_annotation_field_uses_type(family: &str, field_name: &str) -> bool {
         matches!(
             (family, field_name),
@@ -3184,8 +3431,10 @@ impl Parser {
 
     /// Parse `@ annotatio { target = … }` values.
     ///
-    /// `functio` is a keyword, so ordinary expression parsing rejects it. Accept the
-    /// attachment-target vocabulary as keyword idents, string literals, or bare idents.
+    /// Bare targets, including keyword `functio`, become unparameterized named-type values;
+    /// string-started values use expression syntax. This gives schema consumers an attachment
+    /// target without treating a keyword as an ordinary expression. Unknown target names are
+    /// not rejected here; only tokens outside these shapes return `annotatio_unknown_target`.
     fn parse_annotatio_target_value(&mut self) -> Result<AnnotationFieldValue, ParseError> {
         if self.check_keyword_ident(TokenKind::Functio) {
             let span = self.peek().span;
@@ -3211,6 +3460,8 @@ impl Parser {
         Err(self.invalid_annotation_error("annotatio_unknown_target"))
     }
 
+    /// Wrap a bare annotation value as a nonnullable named type with no mode or arguments.
+    /// The original name span is also the entire type span; no type resolution is implied.
     fn named_type_annotation_value(name: Ident) -> AnnotationFieldValue {
         let span = name.span;
         AnnotationFieldValue::Type(TypeExpr {
@@ -3223,18 +3474,27 @@ impl Parser {
         })
     }
 
+    /// Read the CLI command name as one interned string, rejecting extra same-line arguments.
     fn parse_cli_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let name = self.parse_string()?;
         self.expect_annotation_end("unexpected token after @ cli name")?;
         Ok(AnnotationKind::Cli(CliAnnotation { name }))
     }
 
+    /// Read a subcommand name as one interned string, without constructing command metadata.
     fn parse_imperium_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let name = self.parse_string()?;
         self.expect_annotation_end("unexpected token after @ imperium name")?;
         Ok(AnnotationKind::Imperium(ImperiumAnnotation { name }))
     }
 
+    /// Parse an option binding and recognized modifiers into structured CLI annotation fields.
+    ///
+    /// Omitted type, names, description, and default remain `None`; `global` defaults to false.
+    /// Repeated value modifiers overwrite earlier values here. `is_flag` is derived only from an
+    /// explicit plain `bivalens` type, not inferred from a default. The loop admits `typus` even
+    /// though that word normally terminates annotation arguments as a declaration introducer.
+    /// Unrecognized same-line modifiers return `invalid_modifier`; schema policy is deferred.
     fn parse_optio_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let binding = self.parse_ident()?;
         let mut ty = None;
@@ -3280,6 +3540,11 @@ impl Parser {
         }))
     }
 
+    /// Parse an optional rest marker, required type/name, and positional-argument modifiers.
+    ///
+    /// Omitted description/default remain `None`, and the rest/global flags default to false.
+    /// Repeated value modifiers overwrite earlier values; an unrecognized argument returns a
+    /// named annotation error. CLI arity/default legality is not established by this syntax tree.
     fn parse_operandus_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let rest = self.eat_annotation_ident(TokenKind::Ceteri);
         let ty = self.parse_type()?;
@@ -3312,6 +3577,10 @@ impl Parser {
         }))
     }
 
+    /// Parse a named generic type domain with at least one type, without checking those types.
+    ///
+    /// Types accumulate until the annotation type-start predicate stops; there is no comma-list
+    /// loop here. Empty domains and leftover annotation arguments return named annotation errors.
     fn parse_radix_typus_domain_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_annotation_ident(TokenKind::Typus, "expected 'typus' after @ radix")?;
         let param = self.parse_ident()?;
@@ -3331,6 +3600,8 @@ impl Parser {
         ))
     }
 
+    /// Parse the literal `lane` marker and its value, rejecting extra same-line arguments.
+    /// The returned lane symbol is not validated against a supported-lane catalog here.
     fn parse_radix_lane_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_annotation_word("lane", "expected 'lane' after @ radix")?;
         let lane = self.parse_lane_value()?;
@@ -3338,6 +3609,11 @@ impl Parser {
         Ok(AnnotationKind::RadixLane(RadixLaneAnnotation { lane }))
     }
 
+    /// Parse kernel annotation sugar or its specialized record form into the same typed marker.
+    ///
+    /// Sugar permits an optional fragment flag or tier and rejects the removed lane binding.
+    /// The AST retains whether braces were authored; annotation-level fragment/tier conflicts
+    /// are checked here, while legality of the kernel signature belongs to semantic analysis.
     fn parse_nucleum_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         if self.check(&TokenKind::LBrace) {
             return self.parse_braced_nucleum_annotation();
@@ -3394,8 +3670,10 @@ impl Parser {
         Ok(tier)
     }
 
-    /// A tier modifier belongs to a kernel function. Report it by name when
-    /// the annotated declaration is anything else.
+    /// Append a diagnostic for each nondefault kernel tier on a caller-identified nonkernel slot.
+    ///
+    /// Callers exclude ordinary function declarations before calling; this helper does not inspect
+    /// the declaration itself or reject default-tier markers. Annotations remain in the tree.
     fn check_nucleum_tier_target(&mut self, annotations: &[Annotation]) {
         for annotation in annotations {
             if let AnnotationKind::Nucleum(nucleum) = &annotation.kind
@@ -3409,6 +3687,10 @@ impl Parser {
         }
     }
 
+    /// Parse a kernel record with at most one boolean `fragment` field and the default tier.
+    ///
+    /// An empty record means nonfragment/default. Duplicate, unknown, removed-lane, and nonboolean
+    /// fields return errors rather than falling back to generic annotation-record handling.
     fn parse_braced_nucleum_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_issue(&TokenKind::LBrace, "nucleum_annotation_fields_start")?;
 
@@ -3448,10 +3730,11 @@ impl Parser {
         }))
     }
 
-    /// The `lane` binding was removed (gpu-reset rule 12 point 5): a lane is
-    /// never named; a `filum` loop binds its iteration coordinate with `apud`.
-    /// The old spelling gets a migration diagnostic naming the removed binding
-    /// instead of a parse of its former meaning.
+    /// Construct the removed kernel-lane-binding diagnostic rather than interpreting the old form.
+    ///
+    /// Uses the current string token as the removed name when available, otherwise the `id`
+    /// placeholder. Consuming the lane marker or field assignment is the caller's responsibility;
+    /// this helper neither consumes the value nor records the error.
     fn removed_nucleum_lane_error(&self) -> ParseError {
         let error = self.invalid_annotation_error("nucleum_lane_removed");
         match self.peek().kind {
@@ -3462,6 +3745,8 @@ impl Parser {
         }
     }
 
+    /// Consume a boolean keyword value only, supporting claimed and dedicated token forms.
+    /// Arbitrary expressions are refused so the fragment flag is known when parsing conflicts.
     fn parse_nucleum_fragment_flag(&mut self) -> Result<bool, ParseError> {
         if self.check_keyword_ident(TokenKind::Verum) || self.check(&TokenKind::Verum) {
             self.advance();
@@ -3474,6 +3759,10 @@ impl Parser {
         Err(self.invalid_annotation_error("invalid_nucleum_fragment_value"))
     }
 
+    /// Reject a second kernel marker, or a kernel-fragment marker beside graphics `@ fragment`.
+    ///
+    /// Reports the later kernel marker for duplication and the graphics annotation for a fragment
+    /// conflict. Reads a completed stack without mutation; callers decide how to recover the error.
     fn check_nucleum_annotation_conflicts(
         &self,
         annotations: &[Annotation],
@@ -3509,6 +3798,8 @@ impl Parser {
         Ok(())
     }
 
+    /// Recognize normalized `fragment` on generic sugar or record annotations, regardless of args.
+    /// The structured kernel annotation is intentionally not the graphics-stage annotation.
     fn is_graphics_fragment_annotation(&self, kind: &AnnotationKind) -> bool {
         let name = match kind {
             AnnotationKind::Statement(stmt) => stmt.name.name,
@@ -3518,10 +3809,10 @@ impl Parser {
         self.interner.resolve(name) == "fragment"
     }
 
-    /// Accept a string literal or a bare identifier as the lane value.
-    /// Identifiers are resolved through the interner so that known lane
-    /// names (`air`, `mir`, `hir-direct`) work unquoted in statement
-    /// annotations.
+    /// Consume a `String` or `Ident` lane value and return its existing interned symbol.
+    ///
+    /// No lane-catalog lookup or spelling normalization occurs. Other token kinds, including
+    /// `AsciiString`, return `expected_lane_value` after consumption.
     fn parse_lane_value(&mut self) -> Result<radix_lexer::Symbol, ParseError> {
         let token = self.advance();
         match &token.kind {
@@ -3533,13 +3824,15 @@ impl Parser {
         }
     }
 
+    /// Read a record key, canonicalizing claimed pack spellings and preserving unknown names.
+    /// Canonical symbols enable family/key routing; the span still identifies the authored key.
     fn parse_annotation_field_name(&mut self) -> Result<Ident, ParseError> {
         let token = self.advance();
         let span = token.span;
         match token.kind {
             TokenKind::Ident(sym) | TokenKind::Underscore(sym) => {
                 // Surface → Latin so braced field keys accept pack spellings
-                // (`short` → `brevis`) while HIR keeps Latin field names.
+                // (`short` → `brevis`) while the syntax record keeps canonical field names.
                 // Declared rows canonicalize; undeclared spellings (including
                 // Latin under a non-`la` pack) stay as authored.
                 let source = self.interner.resolve(sym);
@@ -3554,15 +3847,19 @@ impl Parser {
         }
     }
 
+    /// Read and intern a canonical annotation family name while retaining its source span.
+    ///
+    /// Claimed reader words map to Latin identities, including the shared-field marker `commune`;
+    /// unclaimed extension names stay as authored. Wrong-locale checks must happen before this
+    /// conversion because the canonical name alone cannot establish which surface was written.
     fn parse_annotation_name(&mut self) -> Result<Ident, ParseError> {
         let token = self.advance();
         let span = token.span;
         match token.kind {
             TokenKind::Ident(sym) | TokenKind::Underscore(sym) => {
-                // Surface → Latin family identity (`kernel` → `nucleum`). The
-                // shared-field annotation is deliberately kept out of the
-                // contextual keyword table: both locale spellings are raw
-                // annotation names, normalized here to one AST marker.
+                // Surface → Latin family identity (`kernel` → `nucleum`). The shared-field
+                // family is tokenless in the registry, but still claims pack spellings here;
+                // all recognized shared-field spellings must produce one `commune` AST marker.
                 let source = self.interner.resolve(sym);
                 let latin = match self.keyword_claim_key(sym) {
                     Some("shared" | "commune") => "commune".to_owned(),
@@ -3588,6 +3885,7 @@ impl Parser {
         }
     }
 
+    /// Consume one matching annotation keyword identity; a mismatch leaves the cursor unchanged.
     fn eat_annotation_ident(&mut self, expected: TokenKind) -> bool {
         if self.next_annotation_ident_is(expected) {
             self.advance();
@@ -3597,6 +3895,8 @@ impl Parser {
         }
     }
 
+    /// Compare annotation keyword identities through the active reader-surface gate.
+    /// The `In` expectation maps to writable-binding identity `Varia`, as in type access modes.
     fn next_annotation_ident_is(&self, expected: TokenKind) -> bool {
         // `expected` is a keyword identity; the current word resolves to its
         // identity through the registry in any reader locale.
@@ -3612,9 +3912,8 @@ impl Parser {
 
     /// Check the current word against a literal grammar word (not a registry
     /// keyword), e.g. the `lane` marker in `@ radix lane "…"`. Matches the
-    /// source spelling or its resolved latin key. Unlike a keyword claim, a
-    /// literal marker keeps the raw-source fallback: no pack declares `lane`,
-    /// so gating it would break `@ radix lane "…"` under every non-`la` pack.
+    /// claimed Latin key when one exists, otherwise the source spelling. Unlike a keyword claim,
+    /// a literal marker keeps the raw-source fallback so extension words need not have pack rows.
     fn next_word_is(&self, text: &str) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
@@ -3623,6 +3922,8 @@ impl Parser {
         self.keyword_claim_key(sym).unwrap_or(source) == text
     }
 
+    /// Require and consume an annotation keyword, or return an error without advancing.
+    /// `message` supplies diagnostic context rather than rendered prose; `expected` is canonical.
     fn expect_annotation_ident(
         &mut self,
         expected: TokenKind,
@@ -3643,6 +3944,8 @@ impl Parser {
         }
     }
 
+    /// Require a literal annotation word using the raw fallback of `next_word_is`.
+    /// On mismatch, preserve the cursor and include the expected word and caller context.
     fn expect_annotation_word(&mut self, text: &str, message: &str) -> Result<(), ParseError> {
         if self.next_word_is(text) {
             self.advance();
@@ -3658,6 +3961,10 @@ impl Parser {
         }
     }
 
+    /// Reject an extra argument according to the annotation boundary predicate, without consuming.
+    ///
+    /// This does not itself require a newline or EOF: a declaration, block, or another annotation
+    /// also ends the argument run. Bare-form physical-line enforcement happens separately.
     fn expect_annotation_end(&mut self, message: &str) -> Result<(), ParseError> {
         if self.is_annotation_arg() {
             Err(self
@@ -3673,19 +3980,23 @@ impl Parser {
         }
     }
 
+    /// Construct an annotation issue at the next non-trivia token without appending or advancing.
     fn invalid_annotation_error(&self, issue: &'static str) -> ParseError {
         ParseError::structured(ParseErrorKind::AnnotationInvalid, self.current_span())
             .with_arg("issue", issue)
     }
 
+    /// Parse a CLI default, giving canonical boolean/null words a direct literal representation.
+    ///
+    /// Other spellings and expressions use the ordinary expression parser and its diagnostics.
+    /// This creates syntax and fresh node IDs only; it does not evaluate the default.
     fn parse_annotation_default(&mut self) -> Result<Expr, ParseError> {
         if let TokenKind::Ident(sym) = self.peek().kind {
             let literal = match self.interner.resolve(sym) {
                 "verum" => Some(Literal::Bool(true)),
                 "falsum" => Some(Literal::Bool(false)),
-                // D23.2: the null value literal is `nulla`. The transitional
-                // `nihil` alias still parses through the ordinary literal path
-                // in `parse_expression`.
+                // Keep the null value `nulla` separate from type-position `nihil`; other
+                // spellings must use the expression parser's own compatibility diagnostics.
                 "nulla" => Some(Literal::Nil),
                 _ => None,
             };
@@ -3705,6 +4016,8 @@ impl Parser {
         self.parse_expression()
     }
 
+    /// Recognize only a nonnullable `bivalens` name with no access mode or generic arguments.
+    /// Type aliases and inferred defaults are deliberately not resolved for CLI flag detection.
     fn is_annotation_bivalens_type(&self, ty: &TypeExpr) -> bool {
         matches!(
             &ty.kind,
@@ -3716,6 +4029,8 @@ impl Parser {
         )
     }
 
+    /// Whether the next token terminates generic annotation arguments as a declaration/block.
+    /// This is a boundary subset, not the complete statement dispatcher or recovery-start set.
     fn is_declaration_start_token(&self) -> bool {
         // `typus` ends an annotation and starts a declaration. The annotation
         // modifier key `typus` (`@optio … typus <type>`) is consumed inside
@@ -3737,6 +4052,10 @@ impl Parser {
             || self.check_keyword_ident(TokenKind::Varia)
     }
 
+    /// Whether the next token may extend an unbraced annotation's same-physical-line argument run.
+    ///
+    /// Another `@`, a recognized declaration/block start, or a raw newline takes precedence over
+    /// the token allowlist. The predicate does not consume trivia or validate the argument payload.
     fn is_annotation_arg(&self) -> bool {
         if self.check(&TokenKind::At)
             || self.is_declaration_start_token()
@@ -3777,6 +4096,10 @@ impl Parser {
         )
     }
 
+    /// Whether a radix domain can continue with a type instead of consuming a declaration keyword.
+    ///
+    /// Ordinary words, `_`, and `(` may start types; a claimed keyword must belong to a type-name
+    /// or constructor context. This lookahead is narrower than the complete type grammar.
     fn is_annotation_type_start(&self) -> bool {
         match self.peek().kind {
             TokenKind::Ident(sym) => {
@@ -3807,14 +4130,26 @@ impl Parser {
 
     /// Parse a statement block and recover within its brace boundary.
     ///
-    /// GRAMMAR:
-    ///   block := '{' statement* '}'
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// block := '{' statement* '}'
+    /// ```
     ///
     /// Block recovery passes `stop_at_rbrace = true` so a bad inner statement can
     /// be skipped without consuming the `}` that returns control to the caller.
     ///
     /// Nested blocks re-enter here through `parse_stmt`, so the depth budget is
-    /// charged at this entry point.
+    /// charged at this entry point. Enter on `{`; success normally consumes the matching `}` and
+    /// returns statements plus trailing boundary trivia, including an empty block when applicable.
+    /// A parsed function/type declaration is diagnosed and omitted from the block's statements.
+    ///
+    /// # Errors
+    ///
+    /// Returns missing-delimiter or nesting-budget errors. Inner statement errors instead append
+    /// diagnostics and synchronize at the next statement or this block's `}`. If an inner parse
+    /// spends a budget, the block returns its partial statements with empty end trivia and no
+    /// further closing-brace requirement. `Ok` therefore does not prove the source block was valid.
     pub(super) fn parse_block(&mut self) -> Result<BlockStmt, ParseError> {
         let start = self.current_span();
         self.nested(ParseErrorKind::StatementInvalid, start, |parser| {
@@ -3822,14 +4157,14 @@ impl Parser {
         })
     }
 
-    /// Block body beneath the depth budget; see [`Parser::parse_block`].
+    /// Parse a block beneath the entry guard, using `start` for normal or partial-block spans.
     fn parse_block_body(&mut self, start: Span) -> Result<BlockStmt, ParseError> {
         self.expect_issue(&TokenKind::LBrace, "block_start")?;
 
         let mut stmts = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() && !self.budget_exhausted {
             match self.parse_stmt() {
-                // D22.1: declarations are top-level. The declaration is parsed
+                // Functions and type declarations are top-level. The declaration is parsed
                 // whole so recovery resumes after it, then dropped with a
                 // named diagnostic instead of reaching lowering.
                 Ok(stmt) if is_top_level_only_declaration(&stmt.kind) => {
@@ -3875,20 +4210,28 @@ impl Parser {
 
     /// Parse an optional angle-bracket generic parameter list.
     ///
-    /// GRAMMAR:
-    ///   generic-params       := '<' generic-param (',' generic-param)* '>'
-    ///   generic-param        := ident generic-bound? generic-type-default?
-    ///                          | `magnitudo` ident generic-size-default?
-    ///   generic-bound        := `implet` contract-ref ('∩' contract-ref)*
-    ///   contract-ref         := ident ('<' type (',' type)* '>')?
-    ///   generic-type-default := '=' type
-    ///   generic-size-default := '=' NATURAL
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// generic-params       := '<' generic-param (',' generic-param)* '>'
+    /// generic-param        := ident generic-bound? generic-type-default?
+    ///                        | `magnitudo` ident generic-size-default?
+    /// generic-bound        := `implet` contract-ref ('∩' contract-ref)*
+    /// contract-ref         := ident ('<' type (',' type)* '>')?
+    /// generic-type-default := '=' type
+    /// generic-size-default := '=' NATURAL
+    /// ```
     ///
     /// Type parameters (`T`) precede size parameters (`magnitudo N`). A
     /// default is a declaration-time fact spelled with `=`; once one parameter
     /// defaults, every later parameter must default so positional generic
     /// application stays unambiguous. The runtime optional-value spelling
-    /// `vel` (localized `coalesce`) is rejected in this position.
+    /// `vel` (localized `coalesce`) is rejected in this position. Absence of `<` returns an empty
+    /// vector without consuming anything; a written list must have an entry. `default == None`
+    /// means no authored default, and empty `bounds` means no authored constraints. Separator,
+    /// ordering and default-class failures return errors without local recovery. Contract identity,
+    /// arity, and satisfaction remain semantic checks. The current parameter span ends at its name
+    /// or last bound; any default retains a separate span in its own payload.
     fn parse_generic_params(&mut self) -> Result<Vec<TypeParam>, ParseError> {
         if !self.eat(&TokenKind::LtAscii) {
             return Ok(Vec::new());
@@ -3909,7 +4252,7 @@ impl Parser {
                 (GenericParamKind::Typus, self.parse_ident()?)
             };
 
-            // D1.1: a type parameter may name contracts its witnesses must
+            // A type parameter may name contracts its witnesses must
             // declare. Inside `<…>` the comma separates parameters, so
             // several bounds join with `∩` only. Size parameters take no
             // bound; `implet` after one fails at the separator below.
@@ -3958,11 +4301,15 @@ impl Parser {
 
     /// Parse one contract reference in an `implet` clause or bound.
     ///
-    /// GRAMMAR:
-    ///   contract-ref := ident ('<' type (',' type)* '>')?
+    /// Grammar sketch:
     ///
-    /// A generic contract is written with its arguments in full
-    /// (`Orderable<Persona>`, `Orderable<T>`); arity is a semantic check.
+    /// ```text
+    /// contract-ref := ident ('<' type (',' type)* '>')?
+    /// ```
+    ///
+    /// No angle list yields empty `args`; an explicit list must contain a type. The source span
+    /// extends through any arguments. This records syntax only: contract identity, required arity,
+    /// and whether missing arguments are legal are semantic checks.
     fn parse_contract_ref(&mut self) -> Result<ContractRefExpr, ParseError> {
         let name = self.parse_decl_name()?;
         let mut args = Vec::new();
@@ -3981,9 +4328,10 @@ impl Parser {
 
     /// Parse the `=` default of one generic parameter, by declared sort.
     ///
-    /// The two sorts own closed default domains: a type annotation for `T`,
-    /// a natural literal for `magnitudo`. Cross-sort payloads are rejected
-    /// here instead of being parsed and reclassified later.
+    /// Enter after `=`. A type default goes through `parse_type` (with a named rejection for an
+    /// integer token); a size default consumes exactly one unsigned lexer integer and its span.
+    /// Comma/`>` immediately after `=` gets the missing-value issue. Other wrong-class size
+    /// payloads fail before consumption. `name` supplies the parameter identity in diagnostics.
     fn parse_generic_default(
         &mut self,
         kind: GenericParamKind,
@@ -4011,6 +4359,7 @@ impl Parser {
         }
     }
 
+    /// Canonical sort key carried in wrong-class diagnostics, independent of reader locale.
     fn generic_default_sort(kind: GenericParamKind) -> &'static str {
         match kind {
             GenericParamKind::Typus => "typus",
@@ -4018,6 +4367,7 @@ impl Parser {
         }
     }
 
+    /// Diagnostic payload-class key for a missing type or natural-literal default.
     fn generic_default_expectation(kind: GenericParamKind) -> &'static str {
         match kind {
             GenericParamKind::Typus => "type_annotation",
@@ -4025,6 +4375,7 @@ impl Parser {
         }
     }
 
+    /// Diagnose the removed runtime-coalescing default spelling at the current token.
     fn vel_generic_default_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::TypeParameterInvalid, self.current_span())
             .with_arg("issue", "removed_vel_generic_default")
@@ -4032,12 +4383,14 @@ impl Parser {
             .with_arg("replacement", "=")
     }
 
+    /// Point at a parameter lacking a default after an earlier parameter supplied one.
     fn generic_default_not_trailing_error(&self, name: &Ident) -> ParseError {
         ParseError::structured(ParseErrorKind::TypeParameterInvalid, name.span)
             .with_arg("issue", "generic_default_not_trailing")
             .with_arg("parameter", self.interner.resolve(name.name).to_owned())
     }
 
+    /// Identify the parameter and required payload class at an empty `=` default position.
     fn generic_default_missing_value_error(
         &self,
         kind: GenericParamKind,
@@ -4049,6 +4402,7 @@ impl Parser {
             .with_arg("expected", Self::generic_default_expectation(kind))
     }
 
+    /// Identify both declared sort and parameter at a wrong-class default payload.
     fn generic_default_wrong_class_error(
         &self,
         kind: GenericParamKind,
@@ -4061,6 +4415,7 @@ impl Parser {
             .with_arg("expected", Self::generic_default_expectation(kind))
     }
 
+    /// Diagnose a type parameter after the list has entered its size-parameter suffix.
     fn type_param_after_magnitudo_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::TypeParameterInvalid, self.current_span())
             .with_arg("issue", "type_param_after_magnitudo")

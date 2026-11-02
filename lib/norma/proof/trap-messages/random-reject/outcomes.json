@@ -16,21 +16,15 @@
     },
     "clif": {
       "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "clif-subset",
-      "reason": "The clif package emitter declines this case at emit: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the entropy leaf (`aleator`) is never lowered and the object is never linked. The clif lane carries no leaf port for `aleator` yet; re-measure this row when that port lands."
+      "phase": "build",
+      "diagnostic_contains": "leaf_unsupported_on_target",
+      "reason": "The clif target declares only the fs, stdio, process and clock leaves, so its leaf gate refuses this proof's first entropy route (`aleator:sortire`) by name before any code is generated; the entropy leaf has no port in the `runtime/clif` conversation runtime. Re-measure this row when a entropy leaf port lands."
     },
     "c": {
       "outcome": "known-fail",
       "phase": "emit",
       "diagnostic_contains": "package_target_unsupported",
       "reason": "C has no package emit path yet: `faber emit -t c` fails closed on this package with the `package_target_unsupported` issue before any leaf gate or bits gate runs, so no C code is produced. The C build and run recipe arrives with the first carried leaf; re-measure this row then."
-    },
-    "go": {
-      "outcome": "known-fail",
-      "phase": "build",
-      "diagnostic_contains": "func() {…}() (no value) used as value",
-      "reason": "The Go emitter writes a void closure where a value is expected inside a carried Norma `random` function (`func() {...}() (no value) used as value`); the emitter unit is open."
     },
     "ts": {
       "outcome": "known-fail",
@@ -47,8 +41,14 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `trap-messages/random-reject` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the entropy leaf is not supported on the python target (route `aleator:fractum`)",
+      "reason": "The python target has no port of the entropy leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
+    },
+    "go": {
+      "outcome": "known-fail",
+      "phase": "run",
+      "diagnostic_contains": "panic: map[kind:InvalidArgument path:]",
+      "reason": "The generated Go wrapper panics on a raw InvalidArgument frame map instead of returning the handled fault required by this proof."
     }
   }
 }

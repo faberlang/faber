@@ -240,7 +240,7 @@ fn invalid_manifest_threads_fail_the_cpu_route() {
     assert_eq!(err.issue(), Some("package_device_threads_invalid"));
 }
 
-// `[format] width`: opt-in wrap width for `faber format`.
+// Width setting for `faber format` in `[format] width`.
 
 /// A package directory whose manifest carries `format_lines` under `[format]`
 /// (no `[format]` table at all when `None`).

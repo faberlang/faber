@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
+    let arena = crate::test_arena_ptr();
+    let outer = __faber_clif_v1_map_new(arena, 0);
+    let inner = __faber_clif_v1_map_new(arena, 0);
+    let outer_key = text_new(arena, b"nested");
+    let inner_key = text_new(arena, b"answer");
+    unsafe {
+        __faber_clif_v1_map_set(arena, inner, TAG_TEXT, inner_key as i64, TAG_INT, 42);
+        __faber_clif_v1_map_set(
+            arena,
+            outer,
+            TAG_TEXT,
+            outer_key as i64,
+            TAG_MAP,
+            inner as i64,
+        );
+    }
+
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, outer as i64) };
+    let outer_map = unsafe { &*(boxed.as_ref().expect("dynamic map box").bits as *const Map) };
+    let nested =
+        unsafe { __faber_clif_v1_map_get_opt(arena, outer_map, TAG_TEXT, outer_key as i64) };
+    let nested = unsafe { nested.as_ref().expect("nested map entry") };
+    assert_eq!(nested.tag, TAG_MAP, "map values keep raw tags, not TAG_OPT");
+
+    let nested_map = nested.bits as *const Map;
+    let projected = unsafe { __faber_clif_v1_map_values(arena, nested_map) };
+    let projected = unsafe { list_ref(projected) };
+    assert_eq!(projected.items.as_slice(), &[(TAG_INT, 42)]);
+}
+
+#[test]
 fn math_f64_code_6_is_the_real_cube_root() {
     assert_eq!(
         __faber_clif_v1_math_f64(crate::test_arena_ptr(), 6, -8.0),
@@ -49,7 +81,7 @@ fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
         assert!(!recovered.is_null());
         assert_eq!(unsafe { inf::text(recovered) }, digits);
 
-        let list = list_new_from(arena, vec![(TAG_INF, value as i64)]);
+        let list = list_new_from(arena, &[(TAG_INF, value as i64)]);
         let boxed_list = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, list as i64) };
         let elements = unsafe { list_ref((*boxed_list).bits as *const List) };
         let (element_tag, bits) = elements.items[0];
@@ -202,8 +234,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
             )
         };
     }
-    let left = list_new_from(crate::test_arena_ptr(), vec![(TAG_INT, 41), (TAG_BOOL, 1)]);
-    let right = list_new_from(crate::test_arena_ptr(), vec![(TAG_INT, 41), (TAG_BOOL, 1)]);
+    let left = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 41), (TAG_BOOL, 1)]);
+    let right = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 41), (TAG_BOOL, 1)]);
     unsafe {
         __faber_clif_v1_map_set(
             crate::test_arena_ptr(),
@@ -274,7 +306,7 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
 
     let list = list_new_from(
         crate::test_arena_ptr(),
-        vec![(TAG_INT, 7), (TAG_INT, 8), (TAG_INT, 7), (TAG_INT, 9)],
+        &[(TAG_INT, 7), (TAG_INT, 8), (TAG_INT, 7), (TAG_INT, 9)],
     );
     let set = unsafe { __faber_clif_v1_list_to_set(crate::test_arena_ptr(), list) };
     assert_eq!(
@@ -302,7 +334,7 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
         1
     );
 
-    let ordered_other = list_new_from(crate::test_arena_ptr(), vec![(TAG_INT, 9), (TAG_INT, 7)]);
+    let ordered_other = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 9), (TAG_INT, 7)]);
     let other_set = unsafe { __faber_clif_v1_list_to_set(crate::test_arena_ptr(), ordered_other) };
     assert_eq!(
         unsafe { __faber_clif_v1_set_subset(crate::test_arena_ptr(), set, other_set, 0) },
@@ -363,7 +395,7 @@ fn f32_tagged_float_cells_render_and_compare_at_single_precision() {
     let bits = rounded.to_bits() as i64;
     let list = list_new_from(
         crate::test_arena_ptr(),
-        vec![(TAG_FLOAT32, bits), (TAG_FLOAT, 0.1f64.to_bits() as i64)],
+        &[(TAG_FLOAT32, bits), (TAG_FLOAT, 0.1f64.to_bits() as i64)],
     );
     let text = list_text(unsafe { &*list });
     assert_eq!(text, "[0.1, 0.1]");

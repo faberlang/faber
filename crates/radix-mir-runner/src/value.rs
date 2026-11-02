@@ -1,7 +1,31 @@
-//! Runtime carriers and operations for the in-process MIR interpreter.
+//! Runtime carriers, shared storage, rendering, and scalar operations for the MIR interpreter.
 //!
-//! Values retain shared container storage; display and numeric boundaries use
-//! declared type metadata when the carrier alone does not preserve it.
+//! Execution in `lib.rs` constructs these values from validated MIR; the public constructors
+//! here do not themselves require or establish validation. Collection/intrinsic execution lives
+//! in `runtime.rs`, and destination-slot policy lives in `store.rs`. This module neither lowers
+//! MIR nor infers types. Definition, function, environment, and symbol identities require the
+//! executing program and its matching arenas/interner; they are not portable identities.
+//!
+//! A carrier is not a complete static type: decimal integers, raw bits, characters, tuples,
+//! and intervals need declared metadata at display or numeric boundaries. [`FieldOrder`]
+//! borrows declaration/name tables from the MIR context and field-type indexes prepared by
+//! `RunnerPrepared` in `lib.rs`. Rendering returns owned text; scalar helpers return carriers
+//! or [`RunnerError`] at the supplied span. Errors are returned, not printed. Tensor reads
+//! distinguish unavailable cells (`None`) from optional shifted-edge holes (`Some(Value::Nil)`).
+//!
+//! Ordinary clones share aggregate cells and tensor backing storage. Callers maintain
+//! carrier/type compatibility, non-conflicting cell borrows, and coherent tensor layouts;
+//! constructors check only their documented subset. Explicit copying memoizes supported
+//! container identities, but rendering, equality, and key conversion do not detect cycles.
+//! Violating borrow or recursion preconditions can panic or exhaust the stack rather than
+//! return a runner diagnostic. Numeric results need not fit a narrower destination slot:
+//! the store boundary applies that slot's check, wrap, clamp, or rounding policy.
+//!
+//! Most operations only allocate or mutate memory. Map/set rendering can initialize the
+//! process-wide shuffle seed; tensor access can call device-residency hooks; releasing a
+//! conversation can invoke cleanup owned by `sermo.rs`. No file/process I/O or diagnostic
+//! output is performed directly here. Dense encoding lives in `dense.rs`, exact integer math
+//! in `exact_int.rs`/`inf.rs`, decimal math in `decimal.rs`, and edge policies in `tensor_edge.rs`.
 
 #![allow(
     clippy::cast_lossless,
@@ -13,7 +37,7 @@
 )]
 // Semantic numeric conversions between host value kinds: map-key
 // canonicalization, modular-word carriers, width-check i128 intermediates,
-// masked shift amounts, and mixed-carrier numeric math all convert between
+// shift-count bounds, and mixed-carrier numeric math all convert between
 // i64/u64/f64 by design.
 #![expect(
     clippy::cast_possible_truncation,
@@ -44,30 +68,41 @@ use std::sync::Arc;
 
 // Display metadata
 
-/// Declaration order of each struct's instance fields, from MIR validation
-/// metadata; display renders struct fields in this order.
+/// Declaration-order field symbols keyed by their owning struct or variant definition.
+/// Maps use the executing MIR program's identities. Missing definitions or empty lists
+/// provide no ordering hints: display appends unlisted fields in resolved-name order
+/// and skips declared fields absent from the value. Producers should list each symbol once:
+/// duplicate hints repeat that field in the rendered output rather than being deduplicated.
 pub type StructFieldOrder = FxHashMap<DefId, Vec<Symbol>>;
 
-/// Declared float width of a struct field, keyed by `(struct, field)`; only
-/// non-f64 float fields (or collections of them) are listed.
+/// Non-f64 float or decimal display width, keyed by `(struct or variant definition, field)`.
+/// Supported collection/option wrappers expose their element width. Decimal widths matter
+/// because stored decimals use integer carriers. Missing entries use an inherited display
+/// width, if any, then carrier defaults.
 pub type FieldFloatWidths = FxHashMap<(DefId, Symbol), NumericWidth>;
 
 /// Construction-literal display name of each `genus` and `discretio` variant
 /// (`Pulsus`, `Nuntius.Pulsus`), from MIR validation metadata.
+/// A missing struct name renders as `defN`; a missing variant name selects JSON-shaped
+/// field display rather than construction syntax.
 pub type DisplayNames = FxHashMap<DefId, String>;
 
-/// Struct and variant fields whose declared type is (or holds, through
-/// collections and options) a `littera`, keyed by `(def, field)`. Display
-/// quotes such a value as a char (`'q'`); every other text, including every
-/// `ascii` / `ascii<N>`, quotes as text (`"q"`). The static type decides, never
-/// the value: a `'q'` literal reaches the runner as [`Value::Ascii`] whether
-/// its slot is a `littera`, an `ascii<1>` or an unbounded `ascii`.
+/// Struct and variant fields whose declared type is or holds a `littera` through supported
+/// collection/option wrappers, keyed by `(definition, field)`. Named construction fields
+/// use this set to choose character quoting (`'q'`) instead of text quoting (`"q"`) for
+/// ASCII carriers; the hint also flows into list-like elements. Bare ASCII scalars,
+/// including direct map values, remain unquoted. The static type decides, never the byte
+/// count: a `'q'` literal can reach the runner as [`Value::Ascii`] in either a `littera`
+/// or an ASCII text slot. Absent keys clear the character hint at named construction fields.
 pub type FieldCharSet = FxHashSet<(DefId, Symbol)>;
 
 /// Declared display shape of a tuple: one entry per element, in order. Only
 /// the static type tells a tuple from an interval (both are `Value::Tuple`),
 /// and only it tells a `d64` element from an integer one, so a value is shown
-/// as `iuncta [a, b]` exactly when this shape is attached to its display.
+/// as a tuple construction literal when this shape is attached to its display.
+/// The public `.0` field contains ordered element descriptions; empty means an empty tuple.
+/// Callers should provide one description per element: missing descriptions use carrier
+/// defaults, and extra descriptions are ignored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TupleParts(pub Vec<TuplePart>);
 
@@ -75,25 +110,32 @@ pub struct TupleParts(pub Vec<TuplePart>);
 /// shape of the element itself when it is a tuple (or holds one).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TuplePart {
+    /// Declared float or decimal width, including through supported wrappers.
+    /// `None` uses the element carrier's default numeric display.
     pub width: Option<NumericWidth>,
-    /// The element is a raw-bits `bN` (or holds one): it prints as hex.
+    /// Raw-bits width of the element or wrapped payload; `None` disables hex display.
     pub bits: Option<radix_types::BitsWidth>,
+    /// Nested tuple shape, including through supported wrappers; `None` provides no shape.
     pub tuple: Option<TupleParts>,
 }
 
-/// Struct and variant fields whose declared type holds a tuple.
+/// Tuple shapes keyed by `(struct or variant definition, field)`.
+/// Missing entries provide no tuple shape; they do not request an empty tuple.
 pub type FieldTupleParts = FxHashMap<(DefId, Symbol), TupleParts>;
 
 /// Struct and variant fields whose declared type is (or holds, through
 /// collections and options) a raw-bits `bN`, keyed by `(def, field)`. A `bN`
-/// prints as hexadecimal at its full width.
+/// prints as hexadecimal at its full width. A missing entry supplies no raw-bits hint.
 pub type FieldBitsWidths = FxHashMap<(DefId, Symbol), radix_types::BitsWidth>;
 
+// Shared empty tables and Latin tokens avoid allocating defaults per display call;
+// empty defaults provide no missing static type information.
 static NO_BITS_FIELDS: std::sync::LazyLock<FieldBitsWidths> =
     std::sync::LazyLock::new(FxHashMap::default);
 
 /// Hexadecimal display of a raw-bits value: `0x` then lowercase digits at the
-/// type's full width (`0x7f` for a `b8`, `0x007f` for a `b16`).
+/// type's full width (`0x7f` for a `b8`, `0x007f` for a `b16`). Callers must
+/// supply a zero-extended pattern: formatting pads but does not mask excess bits.
 fn display_bits(pattern: u64, width: radix_types::BitsWidth) -> String {
     let digits = usize::try_from(width.bits() / 4).unwrap_or(0);
     format!("0x{pattern:0digits$x}")
@@ -114,13 +156,17 @@ static LATIN_DISPLAY_TOKENS: std::sync::LazyLock<DisplayTokens> =
 static NO_DISPLAY_NAMES: std::sync::LazyLock<DisplayNames> =
     std::sync::LazyLock::new(FxHashMap::default);
 
-/// Display metadata threaded through value rendering: declaration order of
-/// struct fields and of enum-variant payload fields, declared float widths
-/// of struct fields, and the construction-literal names of genus/variants.
+/// Borrowed display context for a value and aggregates reached while rendering it.
+/// Tables must use the same definition/symbol identities as the value and interner.
+/// Builders replace only the named setting; they do not derive or validate static types.
+/// Empty tables select fallback spellings rather than reporting missing metadata.
 #[derive(Clone, Copy)]
 pub struct FieldOrder<'a> {
+    /// Struct declaration order; unlisted fields follow in resolved-name order.
     pub structs: &'a StructFieldOrder,
+    /// Payload declaration order keyed by variant definition, not the enclosing enum.
     pub variants: &'a StructFieldOrder,
+    /// Per-field float/decimal widths; absent entries may inherit the caller's width.
     pub float_widths: &'a FieldFloatWidths,
     /// Fields whose declared type holds a `littera` (see [`FieldCharSet`]).
     pub char_fields: &'a FieldCharSet,
@@ -128,23 +174,26 @@ pub struct FieldOrder<'a> {
     /// ascii-carried element prints as a char literal. Reset per field inside a
     /// construction literal, where the field's declared type decides.
     pub char_text: bool,
+    /// Construction names; missing entries use the fallbacks in [`DisplayNames`].
     pub names: &'a DisplayNames,
-    /// The words printed for `bivalens`, the null value and a tuple head: the
-    /// tokens of the file the printing function was written in.
+    /// Caller-selected words for booleans, the null value, and a tuple head.
+    /// The interpreter selects the printing function's tokens, not the value's origin locale.
     pub tokens: &'a DisplayTokens,
-    /// The value is shown through a `valor`/`json` static type: a dynamic
-    /// carrier displays as a JSON-shaped object, not a construction literal.
+    /// Select dynamic `valor`/`json` display instead of construction literals.
+    /// Unordered map keys sort by document spelling, while named aggregates retain field
+    /// order. Composite text is unquoted; this mode does not promise valid serialized JSON.
     pub dynamic: bool,
     /// Declared tuple fields (see [`FieldTupleParts`]).
     pub tuple_fields: &'a FieldTupleParts,
     /// The value being shown is (or holds) a tuple per its static type: its
-    /// shape. Reset per field and per element, where the declared type decides.
+    /// shape. `None` removes the hint rather than describing an empty tuple.
+    /// Reset per field and per tuple element, where the declared type decides.
     pub tuple: Option<&'a TupleParts>,
     /// Declared raw-bits fields (see [`FieldBitsWidths`]).
     pub bits_fields: &'a FieldBitsWidths,
     /// The value being shown is (or holds, through collections) a raw-bits
     /// `bN` per its static type: it prints as hexadecimal at the full width.
-    /// Reset per field and per element, where the declared type decides.
+    /// `None` removes the hint. Reset per field and per tuple element.
     pub bits: Option<radix_types::BitsWidth>,
     /// The value being shown is (or holds, through collections) an
     /// `intervallum` per its static type: its tuple-shaped carrier renders as
@@ -153,8 +202,9 @@ pub struct FieldOrder<'a> {
 }
 
 impl<'a> FieldOrder<'a> {
-    /// Orders only, with no declared float widths (callers without a type
-    /// table, such as compile-time evaluation and tests).
+    /// Borrow orders with empty type/name tables, Latin tokens, and all value hints off.
+    /// Callers without type metadata lose distinctions such as decimal scale and tuple
+    /// shape. Table contents are neither validated nor copied.
     #[must_use]
     pub fn new(structs: &'a StructFieldOrder, variants: &'a StructFieldOrder) -> Self {
         Self {
@@ -174,14 +224,15 @@ impl<'a> FieldOrder<'a> {
         }
     }
 
-    /// The same metadata for a value whose static type is (or holds) an
-    /// `intervallum`.
+    /// Replace the interval hint; `false` disables interval-shaped tuple rendering.
+    /// With `true`, a non-interval tuple carrier still falls back to tuple/debug display.
     #[must_use]
     pub fn with_interval(self, interval: bool) -> Self {
         Self { interval, ..self }
     }
 
-    /// The same metadata for a value whose static type is (or holds) a `bN`.
+    /// Replace the raw-bits hint; `None` restores ordinary unsigned-integer display.
+    /// Only `UInt` consumes the hint; it pads to the width without checking or masking bits.
     #[must_use]
     pub fn with_bits(self, bits: Option<radix_types::BitsWidth>) -> Self {
         Self { bits, ..self }
@@ -196,7 +247,7 @@ impl<'a> FieldOrder<'a> {
         }
     }
 
-    /// The same metadata for a value whose static type is (or holds) a tuple.
+    /// Replace the tuple shape; `None` removes the hint rather than describing an empty tuple.
     #[must_use]
     pub fn with_tuple(self, tuple: Option<&'a TupleParts>) -> Self {
         Self { tuple, ..self }
@@ -220,7 +271,7 @@ impl<'a> FieldOrder<'a> {
         &LATIN_DISPLAY_TOKENS
     }
 
-    /// The same metadata for a value whose static type is a dynamic carrier.
+    /// Enable or disable dynamic display without changing other type hints.
     #[must_use]
     pub fn with_dynamic(self, dynamic: bool) -> Self {
         Self { dynamic, ..self }
@@ -235,7 +286,8 @@ impl<'a> FieldOrder<'a> {
         }
     }
 
-    /// The same metadata for a value whose static type holds a `littera`.
+    /// Replace the character hint for quoting ASCII carriers inside composites.
+    /// `false` treats them as text; top-level scalar display is unchanged.
     #[must_use]
     pub fn with_char_text(self, char_text: bool) -> Self {
         Self { char_text, ..self }
@@ -244,42 +296,209 @@ impl<'a> FieldOrder<'a> {
 
 // Runtime carriers and shared storage
 
-/// Runtime value carried by the MIR runner.
+/// Immutable UTF-8 text with character-count metadata computed once at construction.
+///
+/// Clones share the backing allocation, so read-only length and slice operations do not
+/// rescan or copy the complete string. Text mutations produce a fresh value and metadata.
+#[derive(Debug)]
+struct TextData {
+    bytes: String,
+    scalar_len: usize,
+    ascii: bool,
+}
+
+#[derive(Clone)]
+pub struct Text {
+    data: Rc<TextData>,
+}
+
+impl std::fmt::Debug for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), formatter)
+    }
+}
+
+impl Text {
+    /// Store text and record its scalar count and ASCII status in one byte pass.
+    #[must_use]
+    pub fn new(text: String) -> Self {
+        let mut scalar_len = 0;
+        let mut ascii = true;
+        for byte in text.bytes() {
+            ascii &= byte.is_ascii();
+            scalar_len += usize::from(byte & 0b1100_0000 != 0b1000_0000);
+        }
+        Self {
+            data: Rc::new(TextData {
+                bytes: text,
+                scalar_len,
+                ascii,
+            }),
+        }
+    }
+
+    /// Concatenate immutable strings while deriving metadata from the operand metadata.
+    ///
+    /// The joined bytes must be copied into their new allocation, but no additional full
+    /// scan is needed to recompute scalar length or ASCII status.
+    #[must_use]
+    pub fn concat(&self, other: &Self) -> Self {
+        let mut bytes = String::with_capacity(self.len() + other.len());
+        bytes.push_str(self.as_str());
+        bytes.push_str(other.as_str());
+        Self {
+            data: Rc::new(TextData {
+                bytes,
+                scalar_len: self.scalar_len() + other.scalar_len(),
+                ascii: self.is_ascii() && other.is_ascii(),
+            }),
+        }
+    }
+
+    /// Unicode scalar count, retained from construction.
+    #[must_use]
+    pub fn scalar_len(&self) -> usize {
+        self.data.scalar_len
+    }
+
+    /// Whether the immutable backing text contains only ASCII bytes.
+    #[must_use]
+    pub fn is_ascii(&self) -> bool {
+        self.data.ascii
+    }
+
+    /// Borrow the UTF-8 contents without copying.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.data.bytes
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self::new(text.to_owned())
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for Text {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for Text {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<Text> for String {
+    fn eq(&self, other: &Text) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialOrd for Text {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Text {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl Eq for Text {}
+
+/// Interpreter carrier, not a complete semantic type or serialized representation.
+///
+/// `Clone` shares `Rc` cells; [`Self::copied_register_class`] and [`Self::deep_copy`]
+/// implement explicit copy boundaries. Definition and MIR IDs require the owning program;
+/// field symbols require its interner. Producers maintain the stated carrier invariants.
+/// Derived `PartialEq` compares representation; use [`values_equal`] for cross-carrier
+/// scalar and supported collection equality rules.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    /// Signed integer, or stored `d64` scaled by 10^8 when the static type says decimal.
     Int(i64),
-    /// Unsigned integer magnitude (`numerus<u64>`); never sign-encoded.
+    /// Unsigned magnitude, also the zero-extended raw-bits pattern carrier; never sign-encoded.
     UInt(u64),
-    /// Unbounded `inf` integer: the oracle carrier. **Canonical form**: a
-    /// `Magnus` holds only a value outside `[i64::MIN, u64::MAX]`; every value
-    /// the 64-bit carriers can hold stays `Int`/`UInt` (see
-    /// `crate::inf::from_magnus`), so a map key, an equality
-    /// or a display never has two spellings of one integer.
+    /// Unbounded `inf` integer beyond the bounded carrier range. **Canonical form**:
+    /// a `Magnus` holds only a value outside `[i64::MIN, u64::MAX]`; producers use
+    /// `crate::inf::from_magnus` to retain `Int`/`UInt` whenever either can hold the value.
+    /// Key conversion and other consumers rely on this without rechecking it.
     Magnus(Rc<Magnus>),
-    /// Exact decimal intermediate: `carrier × 10^-scale`. A stored
-    /// `d64` is `Int` at scale 8; only a value that is not one (a product of
-    /// scale 16, an out-of-range sum) is `Dec`, until a slot stores it.
+    /// Exact decimal intermediate: the first payload is the carrier, the second its scale,
+    /// giving `carrier × 10^-scale`. Stored `d64` values use `Int` at scale 8; results
+    /// not exactly representable in that form retain this wider intermediate until stored.
     Dec(i128, u32),
+    /// Float widened to f64; declared arithmetic and slot widths live outside the carrier.
     Float(f64),
+    /// Boolean payload; display spelling comes from the printing function's tokens.
     Bool(bool),
-    Str(String),
-    /// One-byte `ascii<1>` (`'x'`, `s[i]`). Not a heap `String`.
+    /// Immutable UTF-8 text with cached ASCII and Unicode-scalar metadata.
+    Str(Text),
+    /// Compact ASCII scalar (`'x'`, `s[i]`), also used for ASCII `littera` values.
+    /// Producers must restrict the byte to `0..=0x7f`; this enum does not check it.
     Ascii(u8),
     /// One Unicode scalar, `littera`: text iteration and cursors. An
     /// ASCII scalar may also arrive as [`Value::Ascii`] (a `'x'` literal or
     /// `ascii[i]`); equality, order, display, and keys join the two by
     /// scalar value.
     Char(char),
+    /// Absent optional/dynamic value, distinct from the no-result marker [`Value::Unit`].
     Nil,
+    /// No-result marker; top-level display is empty and key conversion merges it with `Nil`.
     Unit,
+    /// Owned bytes, not necessarily UTF-8; display replaces invalid UTF-8 lossily.
     Octeti(Vec<u8>),
+    /// Absolute timestamp retaining declared precision for comparison and RFC 3339 display.
     Instans(Instans),
+    /// Shared compiled pattern; validation and compilation belong to `regex_program.rs`.
     Regex(Rc<RegexProgram>),
     /// One successful regex match (internal only, no source spelling).
     Match(Rc<MatchValue>),
+    /// Shared conversation view; routing and resource cleanup belong to `sermo.rs`.
     Sermo(Rc<RefCell<SermoValue>>),
+    /// Function identity in the executing MIR program, with no embedded body or environment.
     Function(MirFunctionId),
+    /// Callable function, environment-layout identity, and captured environment carrier.
     Closure(MirFunctionId, MirClosureEnvironmentId, Box<Value>),
+    /// Environment-layout identity and captured symbol bindings, possibly with shared cells.
     ClosureEnvironment(
         MirClosureEnvironmentId,
         Rc<RefCell<FxHashMap<Symbol, Value>>>,
@@ -288,21 +507,29 @@ pub enum Value {
     /// (`MirAggregateKind::SharedCell`); read and written through
     /// `MirProjection::SharedCell`, never observed as a value.
     SharedCell(Rc<RefCell<Value>>),
+    /// Shared list-like sequence; ordinary clones alias element writes.
     Array(Rc<RefCell<Vec<Value>>>),
+    /// Shared tensor descriptor; distinct descriptors can also share its dense allocation
+    /// and residency slot. Descriptor cloning does not copy elements; see [`TensorValue`].
     Tensor(Rc<RefCell<TensorValue>>),
     /// Register-class vector: lane-ordered cells matching `VectorLane(i)`.
     Vector(Rc<RefCell<Vec<Value>>>),
     /// Register-class matrix: row-major flat cells matching `MatrixCell { row, column }`.
     Matrix(Rc<RefCell<MatrixValue>>),
+    /// Shared unordered map with immutable key snapshots from [`Value::to_key`].
     Map(Rc<RefCell<FxHashMap<MapKey, Value>>>),
     /// Insertion-ordered `tabulae<K, V>`; see [`LedgerValue`].
     Ledger(Rc<RefCell<LedgerValue>>),
+    /// Shared unordered set of keys; display/iteration order is not a value property.
     Set(Rc<RefCell<FxHashSet<MapKey>>>),
-    /// Anonymous record: unordered fields plus the order they were written
-    /// in the record construct (display order).
+    /// Anonymous record: shared unordered fields plus immutable written display order.
+    /// Producers should list each field once; display appends unlisted fields by resolved name.
     Record(Rc<RefCell<FxHashMap<Symbol, Value>>>, Rc<[Symbol]>),
+    /// Struct definition and shared instance fields; declaration order is supplied separately.
     Struct(DefId, Rc<RefCell<FxHashMap<Symbol, Value>>>),
+    /// Variant definition, not enclosing enum definition, and its shared payload fields.
     EnumVariant(DefId, Rc<RefCell<FxHashMap<Symbol, Value>>>),
+    /// Owned ordered parts; also carries intervals distinguished by external static metadata.
     Tuple(Vec<Value>),
     /// Opaque gradient-handle id for in-process gradient accumulation
     /// (`MirIntrinsic::Gradient`). Carries the handle-key into the gradient
@@ -317,12 +544,20 @@ pub enum Value {
 /// the haystack (offsets are code points, never bytes), plus the text of each
 /// capture group (`0` the whole match; `None` for a group that did not
 /// participate) and the `(?P<name>…)` group names with their indices.
+/// `regex_program.rs` constructs these records from engine captures. Direct callers must
+/// keep the span, whole-match text, and group-zero text consistent; accessors do not validate them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchValue {
+    /// Owned whole-match text; empty text is a successful zero-length match.
     pub text: String,
+    /// Inclusive code-point offset in the haystack, not a byte offset.
     pub start: usize,
+    /// Exclusive code-point offset; equals `start` for an empty match.
     pub end: usize,
+    /// Capture texts from index zero (whole match); `None` means non-participation.
     pub groups: Vec<Option<String>>,
+    /// Named captures and indices into `groups`; empty when there are no named groups.
+    /// Engine-produced names are unique; manually duplicated names use the first match.
     pub names: Vec<(String, usize)>,
 }
 
@@ -341,25 +576,55 @@ impl MatchValue {
     }
 }
 
+/// Logical tensor layout over shared dense storage, with optional lazy edge operations.
+///
+/// Strides and origin count elements, not bytes. Valid direct tensors have one stride per
+/// non-negative extent and storage consistent with their logical count; views may cover a
+/// subset or repeat cells with zero strides. Public layout fields allow unchecked edits,
+/// so construction is not a permanent validation token. Clones/views share residency state;
+/// reads and writes may synchronize device data through dispatcher hooks. Accessing `data`
+/// directly bypasses that synchronization and invalidation; callers must preserve coherence.
+///
+/// Derived equality compares the descriptor and whole backing representation, not logical
+/// view elements. It ignores residency and does not download device data; backing equality
+/// can materialize deferred zeros. Use logical reads when the view's element sequence matters.
+///
+/// # Panics
+///
+/// Methods accessing shared backing inherit the single-thread borrow discipline of
+/// [`DenseCell`]; conflicting access can panic in debug builds. Release builds omit those
+/// checks rather than making overlapping access safe. Residency-slot access also uses
+/// `RefCell` borrowing, including from methods taking only `&self`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TensorValue {
     /// Shared flat allocation. Tensor views keep this identity and carry their
     /// own logical shape, strides, and origin.
     pub data: Arc<DenseCell>,
+    /// Logical extents; valid extents are non-negative. `[]` is a scalar with backing,
+    /// or an unshaped empty seed without backing.
     pub shape: Vec<i64>,
+    /// Signed element offsets per axis; negative and zero strides are permitted in views.
     pub strides: Vec<isize>,
+    /// Element offset of logical coordinate zero in `data`, not a byte offset.
     pub offset: isize,
+    // Views require bounds checks, not equality of backing and logical lengths.
     is_view: bool,
+    /// Original affine layout before the first lazy shift; `None` means no saved layout.
     pub(crate) edge_base: Option<TensorEdgeBase>,
+    /// Shift/view history in creation order; reads invert it newest first.
     pub(crate) edge_ops: Vec<TensorEdgeOp>,
     /// Device residency of the shared backing; absent unless a dispatcher set it.
     residency: ResidencySlot,
 }
 
+/// Original affine layout retained while later tensor operations remain lazy.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TensorEdgeBase {
+    /// Extents in the coordinate space where the first shift was declared.
     pub(crate) shape: Vec<i64>,
+    /// Original signed element strides into the shared allocation.
     pub(crate) strides: Vec<isize>,
+    /// Original element origin in the shared allocation.
     pub(crate) offset: isize,
 }
 
@@ -368,33 +633,49 @@ pub(crate) struct TensorEdgeBase {
 /// lazy and preserve the coordinate space in which each shift was declared.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TensorEdgeOp {
+    /// Displacement and edge policy in the saved `input_shape` coordinate space.
     Shift {
+        /// Extents before applying this displacement.
         input_shape: Vec<i64>,
+        /// Rank-matched displacement and optional/builtin/custom resolution policy.
         descriptor: RunnerTensorEdgeDescriptor,
     },
+    /// Shape change whose inverse maps later reads into the preceding layout.
     View {
+        /// Coordinate shape before the view was created.
         input_shape: Vec<i64>,
+        /// Coordinate shape after the view was created.
         output_shape: Vec<i64>,
+        /// Checked output-to-input coordinate mapping applied during a read.
         inverse: TensorInverseMap,
     },
 }
 
+/// Coordinate inverse recorded for a view layered after a lazy edge operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TensorInverseMap {
+    /// Undo an axis-zero slice with its start index and strictly positive step.
     SliceAxis0 {
+        /// First source coordinate included on axis zero.
         start: usize,
+        /// Positive source-coordinate increment per output element.
         step: usize,
     },
+    /// Swap the final two coordinates; requires rank at least two.
     TransposeLastTwo,
+    /// Map output axes to source axes; `None` marks an inserted broadcast axis.
     Expand {
+        /// One entry per target axis; each source axis must occur exactly once.
         target_to_source: Vec<Option<usize>>,
     },
+    /// Preserve row-major ordinal while changing coordinate shape.
     Reshape,
 }
 
 impl TensorValue {
-    /// The rank-0, zero-element tensor: it has no extents whose strides could
-    /// fail to be representable.
+    /// Construct the unshaped empty seed: rank zero with no backing elements or residency.
+    /// This is not the backed rank-zero scalar, whose logical length is one. No strides
+    /// need to be representable, so this constructor cannot reject a shape.
     #[must_use]
     pub fn empty() -> Self {
         Self {
@@ -409,14 +690,18 @@ impl TensorValue {
         }
     }
 
-    /// Build a contiguous tensor only when its stride products fit the
-    /// runner's signed physical-offset representation.
+    /// Own boxed elements in new row-major storage with zero origin and no residency.
+    /// `None` means negative extents or stride/product overflow in `isize`. Does not compare
+    /// `data.len()` with the shape product; callers establish that invariant, except for
+    /// the runner's empty-backing sentinel.
     #[must_use]
     pub fn try_contiguous(data: Vec<Value>, shape: Vec<i64>) -> Option<Self> {
         Self::try_contiguous_typed(DenseStorage::Values(data), shape)
     }
 
-    /// Build a contiguous tensor over typed dense storage.
+    /// Own dense storage without converting its element kind or uploading it.
+    /// Uses the shape checks of [`Self::try_contiguous`]; length and element compatibility
+    /// remain caller obligations. Returns `None` if the shape checks fail.
     #[must_use]
     pub fn try_contiguous_typed(storage: DenseStorage, shape: Vec<i64>) -> Option<Self> {
         let strides = Self::try_contiguous_strides(&shape)?;
@@ -432,6 +717,9 @@ impl TensorValue {
         })
     }
 
+    /// Row-major element strides, last axis fastest; empty shape gives empty strides.
+    /// `None` means negative extents, an extent outside `isize`, or product overflow,
+    /// including overflow of the full shape product.
     #[must_use]
     pub fn try_contiguous_strides(shape: &[i64]) -> Option<Vec<isize>> {
         if shape.iter().any(|dimension| *dimension < 0) {
@@ -447,6 +735,11 @@ impl TensorValue {
         Some(strides)
     }
 
+    /// Share backing, residency, and edge history under a layout that fits the allocation.
+    /// `offset` is absolute, not relative to this descriptor's origin. Returns `None` for
+    /// rank mismatch, invalid extents/arithmetic, or out-of-backing cells. Empty layouts
+    /// may use a one-past-end origin. No lazy inverse is appended: internal callers that
+    /// transform an edge-backed tensor must record that inverse separately.
     #[must_use]
     pub fn view(&self, shape: Vec<i64>, strides: Vec<isize>, offset: isize) -> Option<Self> {
         if shape.len() != strides.len()
@@ -466,6 +759,10 @@ impl TensorValue {
         })
     }
 
+    /// Share storage while checking only rank agreement and non-negative extents.
+    /// Permits out-of-bounds origins/strides for later lazy coordinate resolution.
+    /// `None` means a rank/extent failure; success proves neither readable cells nor safe
+    /// offset arithmetic. Residency and edge history remain shared/copied as in [`Self::view`].
     #[must_use]
     pub fn view_allowing_out_of_bounds(
         &self,
@@ -488,6 +785,8 @@ impl TensorValue {
         })
     }
 
+    /// Use permissive bounds only when saved edge coordinates govern reads.
+    /// Callers must record the corresponding inverse with `push_edge_view` afterward.
     pub(crate) fn logical_view(
         &self,
         shape: Vec<i64>,
@@ -501,6 +800,9 @@ impl TensorValue {
         }
     }
 
+    /// Logical count, or `None` for invalid extents or a product outside `usize`.
+    /// Empty backing gives zero after shape-product checks. Shape `[]` with any backing
+    /// has one scalar; this does not validate strides or backing length.
     #[must_use]
     pub fn logical_len(&self) -> Option<usize> {
         if self.shape.is_empty() {
@@ -520,7 +822,9 @@ impl TensorValue {
     }
 
     /// Detect a malformed direct contiguous tensor while allowing affine views
-    /// to share a larger or non-contiguous backing allocation.
+    /// to share a larger or non-contiguous backing allocation. `false` is not a complete
+    /// layout proof: edge histories and unrecognized non-contiguous owner layouts bypass
+    /// this particular mismatch check.
     #[must_use]
     pub(crate) fn has_contiguous_backing_mismatch(&self) -> bool {
         if !self.edge_ops.is_empty() {
@@ -549,6 +853,9 @@ impl TensorValue {
         data_len != 0 && data_len != expected
     }
 
+    /// Convert a checked logical ordinal to an affine element offset.
+    /// `None` means an invalid ordinal/layout or unrepresentable/negative offset. Does not
+    /// resolve lazy edges, check backing length at the result, or synchronize residency.
     #[must_use]
     pub fn physical_offset(&self, logical_index: usize) -> Option<usize> {
         let count = self.logical_len()?;
@@ -559,14 +866,17 @@ impl TensorValue {
         self.physical_offset_for_coordinates(&coordinates)
     }
 
-    /// Map a logical coordinate to the shared flat allocation. This is the
-    /// common seam for ordinary views and lazy shifted-edge reads.
+    /// Compute an affine element offset in this descriptor's shape.
+    /// `None` means rank/bounds mismatch or offset arithmetic/conversion failure. Does not
+    /// check backing length or apply lazy edges; use [`Self::value_at_coordinates`] for a
+    /// logical read with edge resolution and residency synchronization.
     #[must_use]
     pub fn physical_offset_for_coordinates(&self, coordinates: &[usize]) -> Option<usize> {
         Self::physical_offset_in_layout(coordinates, &self.shape, &self.strides, self.offset)
     }
 
-    /// Convert a flat logical index into its row-major logical coordinate.
+    /// Convert an in-range ordinal to coordinates, last axis fastest; a scalar yields `[]`.
+    /// `None` means an invalid shape/count or an out-of-range ordinal.
     #[must_use]
     pub fn logical_coordinates(&self, logical_index: usize) -> Option<Vec<usize>> {
         let count = self.logical_len()?;
@@ -576,6 +886,8 @@ impl TensorValue {
         decompose_row_major(logical_index, &self.shape)
     }
 
+    /// Append a shift, saving the affine layout only for the first edge operation.
+    /// The displacement must have this tensor's rank; no validation occurs here.
     pub(crate) fn push_edge_shift(&mut self, descriptor: RunnerTensorEdgeDescriptor) {
         if self.edge_base.is_none() {
             self.edge_base = Some(TensorEdgeBase {
@@ -590,6 +902,8 @@ impl TensorValue {
         });
     }
 
+    /// Resolve the newest optional shift without materializing data.
+    /// `false` leaves history unchanged when no shift is eligible or resolution is optional.
     pub(crate) fn resolve_edge_shift(
         &mut self,
         resolution: TensorEdgeResolution<crate::tensor_edge::CustomEdgePolicyId>,
@@ -612,6 +926,7 @@ impl TensorValue {
         true
     }
 
+    /// Whether any recorded shift still produces optional holes rather than a resolved policy.
     pub(crate) fn has_unresolved_edge_shift(&self) -> bool {
         self.edge_ops.iter().any(|operation| {
             matches!(
@@ -622,6 +937,8 @@ impl TensorValue {
         })
     }
 
+    /// Record an inverse for edge-backed tensors after installing the output layout.
+    /// Plain affine views encode the transform in strides and need no history entry.
     pub(crate) fn push_edge_view(&mut self, input_shape: Vec<i64>, inverse: TensorInverseMap) {
         if self.edge_base.is_some() {
             self.edge_ops.push(TensorEdgeOp::View {
@@ -633,7 +950,14 @@ impl TensorValue {
     }
 
     /// Add broadcast axes or stretch singleton axes without copying storage.
-    /// Exact extents are preferred; ties select the rightmost target axes.
+    /// Globally prefer exact extents; ties select rightmost compatible target axes while
+    /// preserving source-axis order. Inserted/stretched axes get zero strides. `None` means
+    /// invalid extents/rank, no compatible embedding, or a rejected layout. History and
+    /// residency remain shared.
+    ///
+    /// # Panics
+    ///
+    /// Can panic when public layout fields were edited to leave fewer strides than axes.
     #[must_use]
     pub fn expanded_view(&self, target_shape: Vec<i64>) -> Option<Self> {
         if target_shape.len() < self.shape.len()
@@ -644,6 +968,8 @@ impl TensorValue {
         }
         let source_rank = self.shape.len();
         let target_rank = target_shape.len();
+        // Minimize singleton stretches across the whole suffix before choosing axes;
+        // greedily taking a nearby match can consume an axis needed by a later extent.
         let impossible = usize::MAX;
         let mut costs = vec![vec![impossible; target_rank + 1]; source_rank + 1];
         costs[source_rank].fill(0);
@@ -679,6 +1005,8 @@ impl TensorValue {
         let mut remaining_stretches = minimum_stretches;
         for source_axis in 0..source_rank {
             let mut selected = None;
+            // Among equally cheap embeddings, reconstruct from the right to make
+            // broadcast-axis placement deterministic.
             for target_axis in (first_target_axis..target_rank).rev() {
                 let source_extent = self.shape[source_axis];
                 let target_extent = target_shape[target_axis];
@@ -713,12 +1041,11 @@ impl TensorValue {
         Some(view)
     }
 
-    /// Dense read gate: true when logical order is exactly the backing order
-    /// — no lazy edge ops, zero origin, and strides equal to the row-major
-    /// strides for the shape, so a logical ordinal is its physical offset.
-    /// `edge_ops.is_empty()` alone does NOT imply this: sectio and transpose
-    /// views permute strides and expanded views carry zero strides, so the
-    /// strides must be compared against the shape's row-major strides.
+    /// Dense-read gate: logical ordinals equal physical backing indices without edge mapping.
+    /// Requires no lazy edge operations, zero origin, and exact row-major strides. Slices,
+    /// transposes, and broadcasts can have no edge history yet still fail the stride check.
+    /// This proves neither matching backing length nor readable cells: a contiguous prefix
+    /// view can pass, as can a malformed short backing. Bulk copy checks length separately.
     #[must_use]
     pub(crate) fn is_dense_row_major(&self) -> bool {
         if !self.edge_ops.is_empty() || self.offset != 0 {
@@ -728,7 +1055,8 @@ impl TensorValue {
     }
 
     /// Independent copy of a fully dense typed backing; `None` for `Values`
-    /// storage or any view layout, which copy element by element.
+    /// storage, non-dense/incomplete layouts, or failed synchronization. Dense views
+    /// covering exactly the allocation can also use this path; others copy elementwise.
     fn typed_deep_copy(&self) -> Option<Self> {
         if self.data.kind().is_none()
             || !self.is_dense_row_major()
@@ -740,10 +1068,11 @@ impl TensorValue {
         Self::try_contiguous_typed(self.data.clone_storage(), self.shape.clone())
     }
 
-    /// [`Self::value_at`] for an index the checker proved inside the tensor:
-    /// a dense row-major tensor reads its slot without the logical-extent
-    /// comparison. `None` only when the host copy is unavailable (or a wrong
-    /// proof named a slot outside the storage).
+    /// [`Self::value_at`] for an index proved inside this tensor's current logical extent.
+    /// A dense row-major tensor skips the logical-extent comparison and reads backing
+    /// directly; other layouts retain the checked path. Callers must keep the proof valid
+    /// across layout changes. `None` still covers failed synchronization or malformed
+    /// backing, and the checked path retains its usual mapping failures.
     #[must_use]
     pub fn value_at_proven(&self, logical_index: usize) -> Option<Value> {
         if self.is_dense_row_major() {
@@ -752,6 +1081,11 @@ impl TensorValue {
         self.value_at(logical_index)
     }
 
+    /// Read a logical ordinal, resolving edges and synchronizing host storage as needed.
+    /// Returned carriers may still share nested aggregate cells with the backing; this is
+    /// not a deep copy. `None` means invalid index/layout, unsupported custom dispatch,
+    /// missing cells, or a failed download; [`Self::take_residency_error`] retrieves device
+    /// faults. `Some(Value::Nil)` is a successful optional edge hole, not a failed read.
     #[must_use]
     pub fn value_at(&self, logical_index: usize) -> Option<Value> {
         if self.is_dense_row_major() {
@@ -765,6 +1099,11 @@ impl TensorValue {
         self.value_at_coordinates(&coordinates)
     }
 
+    /// Read a coordinate by reversing view/shift history before accessing the backing.
+    /// An optional shifted coordinate outside its input shape yields `Some(Value::Nil)`.
+    /// Other invalid mappings, custom policies requiring interpreter calls, missing cells,
+    /// and download failures give `None`. Device errors remain available to the caller.
+    /// Custom policy execution belongs to the tensor read path in `runtime.rs`.
     #[must_use]
     pub fn value_at_coordinates(&self, coordinates: &[usize]) -> Option<Value> {
         if !coordinate_fits(coordinates, &self.shape) {
@@ -776,6 +1115,8 @@ impl TensorValue {
         }
         let base = self.edge_base.as_ref()?;
         let mut mapped = coordinates.to_vec();
+        // Each shift belongs to its creation-time shape. Undo later views first so
+        // slicing, broadcasting, and reshaping cannot reinterpret that displacement.
         for operation in self.edge_ops.iter().rev() {
             match operation {
                 TensorEdgeOp::View {
@@ -822,7 +1163,10 @@ impl TensorValue {
         self.read_physical(physical)
     }
 
-    /// Host read of one backing element: the residency sync point.
+    /// Host read of one backing element: the residency synchronization point.
+    /// Takes a physical index, not a logical view ordinal. With a residency marker, callers
+    /// must keep it in the backing: the download hook runs before the storage bounds check.
+    /// `None` means a failed download or an absent/undecodable cell.
     pub(crate) fn read_physical(&self, physical: usize) -> Option<Value> {
         if !self
             .residency
@@ -835,14 +1179,17 @@ impl TensorValue {
 
     /// Make the host copy of `range` current (a download when the device copy
     /// is the current one). `false` when the download failed; the error is
-    /// kept for [`Self::host_read_error`].
+    /// kept for `host_read_error`. The range counts physical backing elements and must fit
+    /// the allocation; no view-to-backing translation or range validation occurs here.
     pub(crate) fn make_host_current(&self, range: std::ops::Range<usize>) -> bool {
         self.residency.ensure_host(range)
     }
 
-    /// Mark this tensor's storage (and every view of it) device-resident
-    /// under `token`. `host_current` says the host copy is also current (an
-    /// upload) rather than stale (a kernel result).
+    /// Mark this tensor's storage (and every view of it) device-resident under `token`.
+    /// The token must name this backing in `hook`'s dispatcher. `host_current` says the whole
+    /// host copy also agrees (an upload), rather than being stale (a kernel result).
+    /// This only replaces bookkeeping: it neither uploads nor validates storage, and it
+    /// discards the previous marker's cached ranges and retained error for all sharing views.
     pub fn mark_device_resident(
         &self,
         token: DeviceToken,
@@ -852,13 +1199,15 @@ impl TensorValue {
         self.residency.mark(token, hook, host_current);
     }
 
-    /// The device token and whether the device copy is current, if resident.
+    /// Device token and device-current flag, or `None` for host-only storage.
+    /// `false` means a host write invalidated the device copy. This query does not sync.
     #[must_use]
     pub fn device_residency(&self) -> Option<(DeviceToken, bool)> {
         self.residency.state()
     }
 
-    /// The error of the last failed residency download, if any.
+    /// Remove and return the last retained download error, if any, for every sharing view.
+    /// `None` does not prove a read succeeded: layout failures store no device error.
     #[must_use]
     pub fn take_residency_error(&self) -> Option<RunnerError> {
         self.residency.take_error()
@@ -871,6 +1220,12 @@ impl TensorValue {
         self.take_residency_error().unwrap_or_else(fallback)
     }
 
+    /// Write through an affine view, downloading stale host data before abandoning device data.
+    /// `None` means lazy edge history, invalid index/layout, failed download, or refusal by
+    /// the dense element kind. Success makes the device copy stale for all sharing views.
+    /// A refused dense store may still synchronize data and invalidate residency. Dense
+    /// encoding can round or reject a carrier; declared slot-policy enforcement belongs to
+    /// the caller. Boxed element stores retain the supplied value's ordinary clone aliases.
     pub fn set_value_at(&self, logical_index: usize, value: Value) -> Option<()> {
         if !self.edge_ops.is_empty() {
             return None;
@@ -883,6 +1238,9 @@ impl TensorValue {
         self.data.set(physical, &value).then_some(())
     }
 
+    /// Materialize logical reads in row-major order without deep-copying nested carriers.
+    /// Empty gives `Some(vec![])`; any failed read discards partial output and gives `None`.
+    /// May download device ranges; optional edge holes remain `Value::Nil`.
     #[must_use]
     pub fn logical_values(&self) -> Option<Vec<Value>> {
         if self.is_dense_row_major() {
@@ -904,11 +1262,15 @@ impl TensorValue {
             .collect()
     }
 
+    /// Zero or unrepresentable logical length; malformed shapes count as empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.logical_len().is_none_or(|count| count == 0)
     }
 
+    /// Test row-major stride progression, ignoring singleton-axis strides and origin.
+    /// Empty layouts are contiguous. This is not a backing-bounds or edge-history check;
+    /// it is weaker than the dense-read gate `is_dense_row_major`.
     #[must_use]
     pub fn is_contiguous(&self) -> bool {
         let Some(count) = self.logical_len() else {
@@ -933,6 +1295,10 @@ impl TensorValue {
         true
     }
 
+    /// Share storage under a shape with the same checked logical count, without copying data.
+    /// A changed shape needs contiguity or saved lazy-edge coordinates; unchanged shapes
+    /// preserve strides. `None` means invalid/overflowing counts or strides, a non-contiguous
+    /// affine reshape, or a rejected layout. No download occurs.
     #[must_use]
     pub fn reshaped_view(&self, shape: Vec<i64>) -> Option<Self> {
         let input_shape = self.shape.clone();
@@ -957,6 +1323,8 @@ impl TensorValue {
         Some(view)
     }
 
+    /// Checked affine element sum, independent of backing length and residency.
+    /// `None` covers rank/bounds mismatch and signed offset arithmetic/conversion failures.
     pub(crate) fn physical_offset_in_layout(
         coordinates: &[usize],
         shape: &[i64],
@@ -977,6 +1345,8 @@ impl TensorValue {
         usize::try_from(physical).ok()
     }
 
+    /// Bound both ends of the reachable affine range to account for negative strides.
+    /// Empty layouts allow a one-past-end origin; an empty scalar seed needs origin zero.
     #[must_use]
     fn layout_fits(data_len: usize, shape: &[i64], strides: &[isize], offset: isize) -> bool {
         if shape.len() != strides.len() {
@@ -1020,6 +1390,7 @@ impl TensorValue {
     }
 }
 
+/// Check rank and per-axis bounds; the empty coordinate fits the rank-zero shape.
 pub(crate) fn coordinate_fits(coordinate: &[usize], shape: &[i64]) -> bool {
     coordinate.len() == shape.len()
         && coordinate.iter().zip(shape).all(|(coordinate, extent)| {
@@ -1027,6 +1398,9 @@ pub(crate) fn coordinate_fits(coordinate: &[usize], shape: &[i64]) -> bool {
         })
 }
 
+/// Undo a recorded view in its original coordinate space.
+/// `None` means bad coordinates, inconsistent metadata, overflow, or an inverse outside
+/// the input shape. Expansion producers must supply a complete, non-duplicated axis map.
 pub(crate) fn inverse_view_coordinate(
     output_coordinate: &[usize],
     input_shape: &[i64],
@@ -1086,6 +1460,7 @@ pub(crate) fn inverse_view_coordinate(
     }
 }
 
+/// Checked row-major ordinal of an in-bounds coordinate; no backing storage is consulted.
 fn flatten_coordinate(coordinate: &[usize], shape: &[i64]) -> Option<usize> {
     if !coordinate_fits(coordinate, shape) {
         return None;
@@ -1099,6 +1474,7 @@ fn flatten_coordinate(coordinate: &[usize], shape: &[i64]) -> Option<usize> {
         })
 }
 
+/// Check the shape product and ordinal before decomposition, including rank-zero scalars.
 fn unflatten_coordinate(flat: usize, shape: &[i64]) -> Option<Vec<usize>> {
     let count = shape.iter().try_fold(1_usize, |count, extent| {
         count.checked_mul(usize::try_from(*extent).ok()?)
@@ -1127,35 +1503,42 @@ fn decompose_row_major(flat: usize, shape: &[i64]) -> Option<Vec<usize>> {
     Some(coordinates)
 }
 
-/// Opaque gradient-handle storage for the in-process runner.
-///
-/// Clean-break internal contract (mirror of the host LLVM gradient ABI
-/// `__faber_rt_v1_gradient_*`): one handle per trainable parameter, flat
-/// element-ordered data, explicit shape, element-wise accumulate, zero fill.
-/// Values are `Value` carriers instead of raw `f32` buffers so the runner
-/// never touches the device ABI ownership surface.
+/// Host-side accumulation buffer indexed by [`Value::GradientHandle`] on the runner.
+/// `runtime.rs` owns allocation, accumulation, zeroing, and handle lookup. Data is flat
+/// in element order with explicit shape; no device buffer ownership is implied here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradientStorage {
+    /// Flat accumulated values, initialized as floating zero by the runtime create operation.
     pub data: Vec<Value>,
+    /// Logical parameter extents accompanying the flat buffer; not validated by this struct.
     pub shape: Vec<i64>,
 }
 
-/// Small register matrix carried by the CPU runner.
+/// Small row-major register matrix carried by the CPU runner.
+/// Producers must supply `rows * columns` elements; this public struct does not enforce
+/// that length or numeric lane types. Register stores duplicate cells rather than aliasing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatrixValue {
+    /// Logical row count; zero describes a matrix with no rows.
     pub rows: u8,
+    /// Logical column count, also the row-major element stride.
     pub columns: u8,
     /// Row-major length `rows * columns`.
     pub data: Vec<Value>,
 }
 
 impl MatrixValue {
+    /// Borrow the cell at flat offset `row * columns + column`.
+    /// Callers must check `row < rows` and `column < columns`: only the flat offset is
+    /// bounds-checked here. `None` means that offset is absent from `data`.
     #[must_use]
     pub fn cell(&self, row: u8, column: u8) -> Option<&Value> {
         let index = usize::from(row) * usize::from(self.columns) + usize::from(column);
         self.data.get(index)
     }
 
+    /// Mutably borrow a flat-indexed cell under the coordinate preconditions of [`Self::cell`].
+    /// `None` means the computed offset is outside `data`, not a per-axis bounds check.
     #[must_use]
     pub fn cell_mut(&mut self, row: u8, column: u8) -> Option<&mut Value> {
         let index = usize::from(row) * usize::from(self.columns) + usize::from(column);
@@ -1163,9 +1546,14 @@ impl MatrixValue {
     }
 }
 
+/// Conversation-view carrier; routing, ownership, and cleanup are defined in `crate::sermo`.
 pub use crate::sermo::SermoValue;
 
-/// Hashable key subset for `tabula` / `copia`.
+/// Immutable hashable snapshots for maps, ledgers, and sets.
+/// [`Value::to_key`] enforces canonical integer carriers and sorted named fields recursively;
+/// direct construction does not. Float, decimal-intermediate, and mutable collection carriers
+/// are unsupported. Snapshotting prevents later instance-field writes from changing a key.
+/// Definition and symbol identities remain local to the executing program/interner.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MapKey {
     /// Negative integers only; non-negative integers canonicalize to `UInt`.
@@ -1176,7 +1564,9 @@ pub enum MapKey {
     /// An `inf` key beyond the 64-bit carriers (canonical: never a value
     /// `Int`/`UInt` can hold, see [`Value::Magnus`]).
     Magnus(Magnus),
+    /// Boolean key, distinct from integer magnitudes.
     Bool(bool),
+    /// Owned text key; ASCII and character carriers also canonicalize to this form.
     Str(String),
     /// One absolute instant (nanoseconds and declared precision).
     Instans(i64, InstansPraecisio),
@@ -1196,7 +1586,10 @@ pub enum MapKey {
 }
 
 impl MapKey {
-    /// The runner value a key reads back as (map keys, set elements).
+    /// Reconstruct a value for map-key or set-element iteration.
+    /// Composite mutable cells are freshly allocated. Canonicalization is not reversed:
+    /// non-negative integers become `UInt`, character keys become `Str`, and `Unit` keys
+    /// become `Nil`. Definition IDs and field symbols still require their original context.
     #[must_use]
     pub fn to_value(&self) -> Value {
         match self {
@@ -1204,7 +1597,7 @@ impl MapKey {
             MapKey::UInt(v) => Value::UInt(*v),
             MapKey::Magnus(v) => Value::Magnus(Rc::new(v.clone())),
             MapKey::Bool(v) => Value::Bool(*v),
-            MapKey::Str(v) => Value::Str(v.clone()),
+            MapKey::Str(v) => Value::Str(v.clone().into()),
             MapKey::Instans(nanos, precision) => {
                 Value::Instans(Instans::from_nanos(*nanos, *precision))
             }
@@ -1233,6 +1626,9 @@ impl MapKey {
 
     /// Plain-text key spelling for document encoders (JSON/TOML object
     /// keys); a composite key spells its parts comma-separated.
+    /// `Unit` spells as empty text. Named composites include numeric definition/symbol IDs,
+    /// not resolved source names; there is no escaping or uniqueness guarantee for this
+    /// lossy spelling. Use the key itself, not this string, for equality or lookup.
     #[must_use]
     pub fn document_key(&self) -> String {
         match self {
@@ -1274,15 +1670,24 @@ impl MapKey {
 /// slot number plus an array of entries in insertion order. Removal leaves a
 /// hole in the array; holes are dropped, and slots renumbered, when the table
 /// rebuilds. The slot number is never visible to a program, and order is part
-/// of a ledger's equality.
+/// of a ledger's equality. Equality compares live key/value pairs with derived `Value`
+/// equality, ignoring tombstones and physical slot numbers. Cloning copies the ledger
+/// structure but keeps ordinary aliases inside its values; it is not a deep copy.
+///
+/// Callers must use the same canonical keys for insertion and lookup, normally through
+/// [`Value::to_key`]. No ledger operation canonicalizes or validates a directly built key.
 #[derive(Debug, Clone, Default)]
 pub struct LedgerValue {
+    // Every indexed key names exactly one live entry; tombstones have no index entry.
     index: FxHashMap<MapKey, usize>,
+    // Stable insertion slots until compaction; `None` is a removed entry, not a nil value.
     entries: Vec<Option<(MapKey, Value)>>,
+    // Excludes tombstones so length queries do not scan the slot array.
     live: usize,
 }
 
 impl LedgerValue {
+    /// Empty ledger with no entries or tombstones; equivalent to `Default::default()`.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -1293,7 +1698,8 @@ impl LedgerValue {
     }
 
     /// Insert or replace: an existing key keeps its slot, a new key is pushed
-    /// at the end.
+    /// at the end. The caller supplies a canonical [`MapKey`]; this does not normalize it.
+    /// Values are stored as supplied, so shared carriers retain their existing aliases.
     pub fn insert(&mut self, key: MapKey, value: Value) {
         if let Some(&slot) = self.index.get(&key) {
             self.entries[slot] = Some((key, value));
@@ -1304,19 +1710,23 @@ impl LedgerValue {
         self.live += 1;
     }
 
+    /// Borrow an existing value, or `None` for an absent key; stored `Nil` is still `Some`.
     #[must_use]
     pub fn get(&self, key: &MapKey) -> Option<&Value> {
         let slot = *self.index.get(key)?;
         self.entries.get(slot)?.as_ref().map(|(_, value)| value)
     }
 
+    /// Whether the key has a live entry, independent of its stored value.
     #[must_use]
     pub fn contains_key(&self, key: &MapKey) -> bool {
         self.index.contains_key(key)
     }
 
     /// Remove a key: its slot becomes a hole and the key is dropped from the
-    /// index. Holes over half the entry array trigger a compaction.
+    /// index. Holes over half the entry array trigger a compaction preserving live order.
+    /// Returns the removed value, or `None` without mutation when the key is absent.
+    /// Reinserting a removed key appends it rather than reclaiming its previous position.
     pub fn remove(&mut self, key: &MapKey) -> Option<Value> {
         let slot = self.index.remove(key)?;
         let (_, value) = self.entries.get_mut(slot)?.take()?;
@@ -1328,7 +1738,8 @@ impl LedgerValue {
         Some(value)
     }
 
-    /// Drop holes and renumber every remaining slot.
+    /// Rebuild both storage and index together so renumbered live slots still agree.
+    /// Flattening preserves insertion order; no tombstone contributes to `live`.
     fn compact(&mut self) {
         let entries = std::mem::take(&mut self.entries);
         self.entries = entries.into_iter().flatten().map(Some).collect();
@@ -1341,11 +1752,13 @@ impl LedgerValue {
         self.index = index;
     }
 
+    /// Number of live entries, excluding removed slots.
     #[must_use]
     pub fn len(&self) -> usize {
         self.live
     }
 
+    /// Whether no live entries remain, regardless of retained tombstones.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.live == 0
@@ -1390,6 +1803,8 @@ impl LedgerValue {
 }
 
 impl PartialEq for LedgerValue {
+    // Order is observable for ledgers; pair equality here uses derived `Value::PartialEq`,
+    // not the cross-carrier normalization performed by `values_equal` on lists.
     fn eq(&self, other: &Self) -> bool {
         self.live == other.live && self.iter().eq(other.iter())
     }
@@ -1398,11 +1813,14 @@ impl PartialEq for LedgerValue {
 // Copy and value conversion
 
 impl Value {
-    /// Whether `candidate` shares any aggregate cell or conversation with
-    /// this value. `Frame::values` stores implicit copies that are not lexical
-    /// roots, so a storage release removes cache entries which retain the
-    /// same nested resource graph.
+    /// Whether a supported cell reachable from `self` is the root cell of `candidate`.
+    /// This is directional: only `self` is traversed, and tensors, matrices, sets, and
+    /// immutable handles are not identity matches here. Visited aggregate identities
+    /// prevent cycles from repeating. The frame's implicit-value cache uses this to
+    /// discard copies retaining a released lexical resource graph.
     pub(crate) fn shares_storage(&self, candidate: &Value) -> bool {
+        // Conversations compare their underlying resource identity, not just view handles;
+        // ordinary supported aggregates compare their shared outer cell.
         fn same_cell(left: &Value, right: &Value) -> bool {
             match (left, right) {
                 (Value::Sermo(left), Value::Sermo(right)) => {
@@ -1423,6 +1841,7 @@ impl Value {
             }
         }
 
+        // Record identities before descending so resource-bearing cyclic graphs terminate.
         fn walk(value: &Value, candidate: &Value, seen: &mut FxHashSet<*const ()>) -> bool {
             if same_cell(value, candidate) {
                 return true;
@@ -1478,8 +1897,12 @@ impl Value {
     /// `HashMap` field-drop order. A prepared writer owns a direct lease and
     /// also retains its parent transaction; direct sermo fields must therefore
     /// drop before nested aggregate fields so the writer closes before the
-    /// transaction rolls back.
+    /// transaction rolls back. Uniquely owned supported cells are drained recursively;
+    /// aliased cells are left intact, with only temporary direct-sermo clones released.
+    /// This can run resource destructors, but does not forcibly invalidate surviving aliases.
     pub(crate) fn release_storage(self) {
+        // Two passes close direct leases before recursively releasing their parent resources,
+        // regardless of the source aggregate's field or iteration order.
         fn release_values(values: impl IntoIterator<Item = Value>) {
             let mut nested = Vec::new();
             for value in values {
@@ -1585,8 +2008,13 @@ impl Value {
     /// through one binding never reaches another. Tensors and every heap
     /// container keep their reference store.
     /// A vector's lanes are numeric scalars, so the deep duplicate is the
-    /// whole copy.
+    /// whole copy. Non-register carriers are returned unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Register copying inherits the borrow and recursion limits of [`Self::deep_copy`].
     #[must_use]
+    #[inline]
     pub fn copied_register_class(self) -> Value {
         match self {
             Value::Vector(_) | Value::Matrix(_) => self.deep_copy(),
@@ -1594,17 +2022,33 @@ impl Value {
         }
     }
 
-    /// Deep duplicate for the `copy` access marker: every container,
-    /// genus, and record cell reachable from `self` is rebuilt, so no storage
-    /// is shared with the source. Sharing *within* the copied graph (two
-    /// fields naming one list, or a cycle) is preserved through a memo keyed
-    /// on the source cell. Opaque handles (functions, closures, sermo
-    /// conversations, gradients) are identities, not payloads, and stay shared.
+    /// Duplicate payload containers for an explicit copy boundary.
+    ///
+    /// Arrays, vectors, tensors, maps, ledgers, records, structs, and variants use a memo
+    /// to preserve repeated outer-cell references and cycles within that supported graph.
+    /// Sets and matrices get fresh cells without memoizing their outer identity. Tuples
+    /// copy their parts. Closures, environments, shared binding cells, conversations,
+    /// cursors, and other opaque carriers follow ordinary clone behavior instead.
+    ///
+    /// Tensor memoization uses descriptor-cell identity, not dense-allocation identity:
+    /// distinct source views sharing one backing need not share their copied backings.
+    /// Tensor copies materialize logical values, with a typed fast path for dense storage.
+    /// This API has no error channel: an unavailable logical read currently becomes empty
+    /// backing; if contiguous strides cannot be constructed, the descriptor clone retains
+    /// the source backing. Thus fresh storage is not guaranteed for malformed tensor layouts.
+    /// May synchronize resident tensors and retain a download error on the source.
+    ///
+    /// # Panics
+    ///
+    /// Panics on conflicting mutable `RefCell` borrows. Cycles through non-memoized matrix
+    /// cells are not supported and can recurse without bound.
     #[must_use]
     pub fn deep_copy(&self) -> Value {
         self.deep_copy_memo(&mut FxHashMap::default())
     }
 
+    /// Rebuild supported cells using source allocation identity, not content equality.
+    /// The memo owns partially constructed destinations until recursive population completes.
     fn deep_copy_memo(&self, memo: &mut FxHashMap<*const (), Value>) -> Value {
         fn cell<T>(
             rc: &Rc<RefCell<T>>,
@@ -1625,6 +2069,7 @@ impl Value {
             *fresh.borrow_mut() = copied;
             wrap(fresh)
         }
+        // Preserve symbol identities; copying payloads must not allocate a new interner.
         fn fields(
             source: &FxHashMap<Symbol, Value>,
             memo: &mut FxHashMap<*const (), Value>,
@@ -1634,6 +2079,7 @@ impl Value {
                 .map(|(name, value)| (*name, value.deep_copy_memo(memo)))
                 .collect()
         }
+        // Reuse one memo across siblings so repeated nested cells remain repeated in the copy.
         fn elements(source: &[Value], memo: &mut FxHashMap<*const (), Value>) -> Vec<Value> {
             source
                 .iter()
@@ -1653,8 +2099,8 @@ impl Value {
                     if let Some(copied) = t.typed_deep_copy() {
                         return copied;
                     }
-                    // A source whose contiguous strides do not fit holds no
-                    // elements, so sharing its (empty) layout copies nothing.
+                    // This infallible API substitutes empty backing for failed reads;
+                    // stride-construction failure falls back to a descriptor clone.
                     TensorValue::try_contiguous(
                         elements(&t.logical_values().unwrap_or_default(), m),
                         t.shape.clone(),
@@ -1729,6 +2175,11 @@ impl Value {
         }
     }
 
+    /// Extract a boolean without truthiness conversion.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal runner error at `span` for every non-`Bool` carrier.
     pub fn as_bool(&self, span: Span) -> Result<bool, RunnerError> {
         match self {
             Value::Bool(value) => Ok(*value),
@@ -1736,6 +2187,12 @@ impl Value {
         }
     }
 
+    /// Extract a non-negative machine-sized position from `Int` or `UInt`.
+    ///
+    /// # Errors
+    ///
+    /// Negative values, magnitudes outside `usize`, and other carriers all use the
+    /// negative-index trap at `span`; this does not check any collection's bounds.
     pub fn as_index(&self, span: Span) -> Result<usize, RunnerError> {
         match self {
             Value::Int(value) => usize::try_from(*value)
@@ -1746,6 +2203,16 @@ impl Value {
         }
     }
 
+    /// Render owned display text with no top-level declared numeric-width override.
+    /// Uses the metadata, effects, and failure contract of [`Self::display_typed`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates recursive display failures, including tensor layout/download failures.
+    ///
+    /// # Panics
+    ///
+    /// Inherits the borrow, symbol-context, and recursion preconditions of [`Self::display_typed`].
     pub fn display(
         &self,
         interner: &Interner,
@@ -1755,8 +2222,25 @@ impl Value {
         self.display_typed(interner, order, span, None)
     }
 
-    /// Width-aware display: f32-declared floats render at f32 precision
-    /// instead of exposing the widened f64 carrier.
+    /// Render owned text using the matching interner, display context, and numeric width.
+    /// Non-f64 float display uses binary32 spelling; decimal width restores an integer
+    /// carrier's scale. `None` uses carrier defaults, not type inference. Bare text is
+    /// unquoted, `Unit` is empty, and composite quoting depends on the display context.
+    /// Unshaped tuples use debug text. Outside dynamic mode, lists and construction fields
+    /// quote text; map and ledger values use bare display in either mode. Ordinary map/set order
+    /// is unspecified and passes through the process-wide shuffle configuration; ledger order
+    /// is insertion order. This is display, not a serialization/round-trip API, and performs
+    /// no output through the host. Reading a tensor for display may download device storage.
+    ///
+    /// # Errors
+    ///
+    /// Propagates nested failures. Invalid/unreadable tensor layouts report an internal
+    /// error at `span`; a retained residency-download error takes precedence.
+    ///
+    /// # Panics
+    ///
+    /// Conflicting mutable cell borrows panic; cyclic value graphs can recurse indefinitely.
+    /// Symbols must belong to `interner`, whose lookup contract applies to every field.
     pub fn display_typed(
         &self,
         interner: &Interner,
@@ -1836,9 +2320,8 @@ impl Value {
             }
             Value::EnumVariant(def, fields) => {
                 let declared = order.variants.get(def).map_or(&[][..], Vec::as_slice);
-                // A variant without a construction-literal name (defensive:
-                // lowering registers one for every `discretio` and `ordo`
-                // member) keeps the JSON-shaped display.
+                // Without a registered construction name, preserve the JSON-shaped fallback
+                // rather than inventing a variant spelling from the numeric definition ID.
                 if order.dynamic || !order.names.contains_key(def) {
                     display_json_object(&fields.borrow(), declared, None, interner, order, span)?
                 } else {
@@ -1862,8 +2345,8 @@ impl Value {
                 } else if let Some(parts) = order.tuple {
                     display_tuple(items, parts, interner, order, span)?
                 } else {
-                    // No interval or tuple shape: a value whose type the
-                    // caller could not resolve.
+                    // No declared shape was supplied. Debug text exposes the carrier without
+                    // guessing whether the tuple-shaped payload represents a tuple or interval.
                     format!("{self:?}")
                 }
             }
@@ -1873,6 +2356,19 @@ impl Value {
         })
     }
 
+    /// Snapshot a hashable value, canonicalizing integer and text carriers recursively.
+    /// Non-negative integers use `UInt`; ASCII/characters use text; `Nil` and `Unit` merge.
+    /// Named fields sort by symbol ID, so insertion order and cell allocation do not matter.
+    ///
+    /// # Errors
+    ///
+    /// Unsupported carriers, including floats and mutable collections, fail at `span`;
+    /// one unsupported composite member rejects the whole key. `Magnus` inputs must
+    /// already satisfy their carrier invariant; this method does not recanonicalize them.
+    ///
+    /// # Panics
+    ///
+    /// Conflicting mutable field borrows panic. Cyclic named values are not supported.
     pub fn to_key(&self, span: Span) -> Result<MapKey, RunnerError> {
         match self {
             // Canonical numeric key: every non-negative integer maps to `UInt`
@@ -1885,7 +2381,7 @@ impl Value {
             // Canonical `Magnus` is always beyond the 64-bit keys above.
             Value::Magnus(v) => Ok(MapKey::Magnus((**v).clone())),
             Value::Bool(v) => Ok(MapKey::Bool(*v)),
-            Value::Str(v) => Ok(MapKey::Str(v.clone())),
+            Value::Str(v) => Ok(MapKey::Str(v.to_string())),
             Value::Instans(value) => Ok(MapKey::Instans(value.nanos(), value.praecisio())),
             Value::Ascii(b) => Ok(MapKey::Str(char::from(*b).to_string())),
             Value::Char(ch) => Ok(MapKey::Str(ch.to_string())),
@@ -1920,6 +2416,13 @@ impl Value {
         }
     }
 
+    /// Test emptiness of lists, tensors, maps, ledgers, sets, text, and bytes only.
+    /// Other carriers, including tuples and register vectors/matrices, return `false`.
+    /// Invalid tensor counts follow [`TensorValue::is_empty`] and count as empty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a queried aggregate cell is already mutably borrowed.
     #[must_use]
     pub fn is_empty_collection(&self) -> bool {
         match self {
@@ -1968,8 +2471,8 @@ fn display_interval(
     Ok(Some(text))
 }
 
-/// Render a tuple as `iuncta [a, b]`: each element is a composite member shown
-/// at its own declared width and shape.
+/// Render a tuple using the printing function's tuple token and ordered element metadata.
+/// Missing metadata uses carrier defaults; extra metadata is ignored rather than indexed.
 fn display_tuple<'a>(
     items: &[Value],
     parts: &'a TupleParts,
@@ -1996,6 +2499,8 @@ fn display_tuple<'a>(
     Ok(format!("{} [{}]", order.tokens.tuple, rendered.join(", ")))
 }
 
+/// Render elements in supplied order, using composite quoting rather than bare scalar text.
+/// The numeric/type hints describe the element type and deliberately flow through wrappers.
 fn display_list(
     items: &[Value],
     interner: &Interner,
@@ -2011,7 +2516,8 @@ fn display_list(
 }
 
 /// Render a register matrix as nested rows `[[...],[...]]`, matching the
-/// compiled host route (row-major cells split on the column count).
+/// row-major layout (flat cells split on the column count). A missing full row slice
+/// renders as an empty row; this display helper does not validate matrix storage.
 fn display_matrix(
     matrix: &MatrixValue,
     interner: &Interner,
@@ -2039,9 +2545,9 @@ fn display_matrix(
 
 /// A printed set is list-shaped (`[3, 7]`, `["x"]`): every element is rendered
 /// exactly as a list element is, so the display tokens of the printing
-/// function apply the same way. A set has no defined order, so
-/// nothing sorts: the snapshot is shuffled under the test-only seed like a
-/// printed `tabula`, and no golden can quietly pin the runner's hash order.
+/// function apply the same way. A set has no defined order, so no sorting applies.
+/// Shuffling uses the configured process seed (random by default, zero disables it);
+/// test overrides can pin a seed without changing the process-wide configuration.
 fn display_set(
     items: &FxHashSet<MapKey>,
     interner: &Interner,
@@ -2080,6 +2586,8 @@ fn display_tuple_key(parts: &[MapKey], tokens: &DisplayTokens) -> String {
         .join(",")
 }
 
+/// Render map rows under the selected ordering policy: dynamic keys sort by document
+/// spelling, while ordinary maps use the unordered-display shuffle seam.
 fn display_tabula_map(
     entries: &FxHashMap<MapKey, Value>,
     interner: &Interner,
@@ -2087,8 +2595,8 @@ fn display_tabula_map(
     span: Span,
     float_width: Option<NumericWidth>,
 ) -> Result<String, RunnerError> {
-    // Map order is unspecified; shuffle the snapshot under the test-only
-    // seed so a `print tabula` golden cannot quietly pin the runner's hash order.
+    // Unspecified map order must not become a de facto contract through deterministic hashing.
+    // Perturb only the display snapshot; the map itself and lookup behavior stay unchanged.
     let mut rows: Vec<(&MapKey, &Value)> = entries.iter().collect();
     if order.dynamic {
         // A `valor`/`json` object has a fixed display order: string keys sort
@@ -2115,7 +2623,9 @@ fn display_ledger(
 }
 
 /// Render the rows of a map-shaped value in the order given: each row as
-/// `key: value`, the whole as `{row, row}`.
+/// `key: value`, the whole as `{row, row}`. Text keys are enclosed in double quotes without
+/// escaping, while values use bare scalar display, not `display_element` quoting. This is
+/// deliberately a display spelling, not a document encoder.
 fn render_map_rows(
     rows: &[(&MapKey, &Value)],
     interner: &Interner,
@@ -2141,6 +2651,8 @@ fn render_map_rows(
     Ok(format!("{{{}}}", parts.join(", ")))
 }
 
+/// Choose dynamic object display or named construction display for a struct instance.
+/// Declaration order and per-field widths come from the same definition's side tables.
 fn display_tabula_struct(
     def: DefId,
     fields: &RefCell<FxHashMap<Symbol, Value>>,
@@ -2172,8 +2684,9 @@ fn display_tabula_struct(
     )
 }
 
-/// Named fields in `declared` order; any field the metadata does not list
-/// follows in name order so output stays stable.
+/// Named fields in `declared` order, skipping absent fields; unlisted fields follow by
+/// resolved name. This stabilizes incomplete metadata without treating it as a type error.
+/// The producer must avoid duplicate order hints if each field should appear only once.
 fn ordered_field_rows<'a>(
     fields: &'a FxHashMap<Symbol, Value>,
     declared: &[Symbol],
@@ -2220,11 +2733,12 @@ fn display_json_object(
     Ok(format!("{{{}}}", parts.join(", ")))
 }
 
-/// Render a `genus` value or `discretio` variant as its construction literal
-/// as `Name { field = value, ... }` in declaration order, text, char and
-/// ascii values quoted. With no fields a genus prints `Name {}` and a variant
-/// (`variant`) prints its bare qualified name. `owner` is the struct whose
-/// per-field declared float width applies.
+/// Render a `genus` value or `discretio` variant as `Name { field = value, ... }` in
+/// declaration order, quoting text and characters. With no fields a genus prints `Name {}`
+/// and a variant prints its bare qualified name. `owner` selects per-field numeric widths
+/// and an optional inherited width; `None` disables that width lookup. Character, tuple,
+/// and raw-bits hints are reset independently from the field's declared metadata so hints
+/// on the enclosing aggregate cannot accidentally describe one of its fields.
 #[expect(clippy::too_many_arguments)]
 fn display_construction(
     def: DefId,
@@ -2271,10 +2785,10 @@ fn display_construction(
 }
 
 /// Render a `record` value as an anonymous construction literal: `{ field =
-/// value, ... }` in written order, each field through [`display_element`] (the
-/// value's default type, since a record has no declared field metadata). A
+/// value, ... }` in written order, each field through `display_element` (the
+/// value's default numeric width, since a record has no declared field metadata). A
 /// record with no fields prints `{}`. A value shown through a `valor`/`json`
-/// carrier keeps the JSON-shaped display (see [`display_json_object`]).
+/// carrier keeps the JSON-shaped display (see `display_json_object`).
 fn display_anonymous_construction(
     fields: &FxHashMap<Symbol, Value>,
     written: &[Symbol],
@@ -2332,7 +2846,8 @@ fn display_char(ch: char) -> String {
 
 /// Render an integer carrier at its declared width: a `d64` carrier prints as
 /// its shortest decimal (`4.2`, `12`, never the raw `420000000`);
-/// every other integer prints as itself.
+/// every other integer prints as itself. `None` supplies no decimal scale. This formats
+/// the supplied carrier without checking whether it fits a declared destination width.
 pub fn display_int_at_width(value: i64, width: Option<NumericWidth>) -> String {
     match width.and_then(NumericWidth::decimal_scale) {
         Some(scale) => crate::decimal::format(i128::from(value), scale),
@@ -2341,8 +2856,9 @@ pub fn display_int_at_width(value: i64, width: Option<NumericWidth>) -> String {
 }
 
 /// Render a float at its declared width: non-f64 floats use the shortest
-/// round-trip repr of that width (`66.666664`), keeping the fractus `N.0`
-/// integral shape; f64 (or unknown width) uses the standard fractus display.
+/// binary32 round-trip spelling (`66.666664`), keeping the fractus `N.0`
+/// integral shape. This path also spells f16/bf16 through f32; it does not itself round to
+/// those slot formats. f64, `None`, and non-float widths use standard fractus display.
 #[must_use]
 pub fn display_float_at_width(value: f64, width: Option<NumericWidth>) -> String {
     match width {
@@ -2367,7 +2883,14 @@ pub fn display_float_at_width(value: f64, width: Option<NumericWidth>) -> String
 /// Exact `& | ^ ⇐ ⇒` on integer carriers: infinite two's-complement bit
 /// operations and unmasked shifts. Bounded results are checked against the
 /// exact 64-bit range; `inf` uses the unbounded carrier. The store applies
-/// the slot's policy.
+/// the slot's policy. Callers provide an integer width and bitwise/shift operator;
+/// this wrapper delegates to the exact-integer implementation without restricting the operator
+/// family itself. Its narrow width does not range-check the result against a destination slot.
+///
+/// # Errors
+///
+/// Returns errors for non-integer operands, invalid operators, negative shift counts,
+/// bounded exact overflow, or unbounded-integer resource exhaustion, at `span`.
 pub fn int_bitwise_binop(
     left: Value,
     right: Value,
@@ -2384,6 +2907,7 @@ pub fn int_bitwise_binop(
     }
 }
 
+/// Shared diagnostic detail for a rejected raw-bits shift count.
 const NEGATIVE_BITS_SHIFT: &str = "negative shift count";
 
 /// The stored pattern of a raw-bits value. A `bN` cell always holds its
@@ -2430,7 +2954,8 @@ pub(crate) fn bits_not(
 
 /// `∧ ∨ ⊻ ⇐ ⇒` on a `bN`: every result stays inside N bits. A shift count of
 /// N or more gives all zeros (the count is not wrapped); a negative count is
-/// a run-time error; a right shift fills with zeros.
+/// a run-time error; a right shift fills with zeros. Pattern operands must already
+/// fit the width; malformed carriers and unsupported operators return errors at `span`.
 pub(crate) fn bits_binop(
     left: &Value,
     right: &Value,
@@ -2475,11 +3000,10 @@ pub(crate) fn bits_binop(
     Ok(Value::UInt(pattern))
 }
 
-/// Width authority for `wrapping<W>` execution: the ring Z/2^W whose
-/// representatives are `[lo, hi]` of the width, so unsigned words hold
-/// `0..=2^W-1` and signed words hold `-2^(W-1)..=2^(W-1)-1`. Arithmetic runs
-/// on exact `i128` representatives and every result reduces into the ring.
-/// Results surface as `UInt` at `u64` and as `Int` for every other width.
+/// Inclusive representative range of a bounded integer word, widened to i128.
+/// Unsigned words use `0..=2^W-1`; signed words use `-2^(W-1)..=2^(W-1)-1`.
+/// Callers admit the width before reaching here; non-word widths take the u64 fallback
+/// rather than returning an error or establishing a valid arithmetic policy.
 fn modular_word_range(width: NumericWidth) -> (i128, i128) {
     // Total on admitted widths (words never name `inf`: `wrapping<inf>` is bare
     // `inf`); the fallback keeps the helper panic-free.
@@ -2508,8 +3032,9 @@ pub(crate) fn modular_word_reduce(value: i128, width: NumericWidth) -> i128 {
 }
 
 /// Reduce an integer-valued float into the ring of `width` exactly. Every
-/// finite double is an exact integer here, so `% 2^W` (an exact `fmod`) gives
-/// the residue without first narrowing the magnitude through `i128`.
+/// finite input must already be integer-valued; the helper does not check that precondition.
+/// `% 2^W` gives the residue without first narrowing the original magnitude through `i128`.
+/// Width must be a bounded integer word width; NaN/infinity are not admitted inputs.
 pub(crate) fn modular_word_float_result(value: f64, width: NumericWidth) -> Value {
     let modulus = 2f64.powi(i32::try_from(modular_word_bits(width)).unwrap_or(64));
     // `|residue| < 2^W <= 2^64`, so the cast is exact.
@@ -2534,8 +3059,9 @@ pub(crate) fn modular_operand(
     }
 }
 
-/// Floor quotient and remainder of representatives (`/` and `%` floor); `None`
-/// on a zero divisor.
+/// Floor quotient and divisor-signed remainder for at-most-64-bit word representatives.
+/// `None` means checked division failed (zero divisor, or `i128::MIN / -1` if misused).
+/// The representative bound keeps the intermediate quotient product inside `i128`.
 fn floor_div_rem(left: i128, right: i128) -> Option<(i128, i128)> {
     let quotient = left.checked_div(right)?;
     let remainder = left - quotient * right;
@@ -2561,7 +3087,9 @@ pub(crate) fn modular_division_by_zero(span: Span) -> RunnerError {
 /// divisor's zero is still a modular failure.
 ///
 /// A nonzero divisor returns `None`: the operation stays exact and reduces only
-/// at the store boundary, never through per-operation wrapping.
+/// at the store boundary, never through per-operation wrapping. Inapplicable operators,
+/// non-modular origins, and non-`Int`/`UInt` divisors also return `None`; this is a diagnostic
+/// guard, not validation of the divisor's carrier or type.
 pub(crate) fn modular_zero_divisor(
     op: MirBinOp,
     divisor: &Value,
@@ -2584,7 +3112,15 @@ pub(crate) fn modular_zero_divisor(
 }
 
 /// Execute one `wrapping<W>` arithmetic operation. Conversion at this boundary
-/// keeps modular wraparound separate from checked `numerus` math.
+/// keeps modular wraparound separate from checked `numerus` math. `width` must be a
+/// bounded integer word width. Inputs must be `Int`/`UInt` representatives; this boundary
+/// reduces the result, not the operands. Division floors and remainder takes the divisor's
+/// sign. Results use `UInt` for u64 and `Int` for other admitted widths.
+///
+/// # Errors
+///
+/// Non-integer carriers and operators other than add/subtract/multiply/divide/remainder
+/// return internal errors at `span`. Zero divisors report `modular_division_by_zero`.
 pub fn modular_word_numeric_binop(
     left: Value,
     right: Value,
@@ -2614,6 +3150,12 @@ pub fn modular_word_numeric_binop(
     Ok(modular_word_result(value, width))
 }
 
+/// Negate an `Int`/`UInt` representative and reduce into a bounded integer word width.
+/// Returns `UInt` for u64 and `Int` otherwise; the signed minimum wraps to itself.
+///
+/// # Errors
+///
+/// Returns an internal error at `span` for other carriers. Width validity is a caller duty.
 pub fn modular_word_neg(
     value: Value,
     width: NumericWidth,
@@ -2623,6 +3165,12 @@ pub fn modular_word_neg(
     Ok(modular_word_result(-value, width))
 }
 
+/// Complement an integer representative and reduce to the bounded word's bit range.
+/// `width` must be a bounded integer width; results use the word's signed/unsigned carrier.
+///
+/// # Errors
+///
+/// Returns an internal error at `span` for carriers other than `Int`/`UInt`.
 pub fn modular_word_bitnot(
     value: Value,
     width: NumericWidth,
@@ -2632,6 +3180,15 @@ pub fn modular_word_bitnot(
     Ok(modular_word_result(!value, width))
 }
 
+/// Apply and/or/xor or an unmasked shift, then reduce to a bounded integer word width.
+/// Inputs are `Int`/`UInt` representatives. Right shifts are arithmetic on the representative;
+/// oversized counts give zero on the left and the sign on the right. Currently negative
+/// counts take that same oversized-count path instead of returning a shift-count error.
+/// `width` must be a bounded integer width; results use `UInt` at u64 and `Int` otherwise.
+///
+/// # Errors
+///
+/// Returns internal errors at `span` for other carriers or unsupported operators.
 pub fn modular_word_bitwise_binop(
     left: Value,
     right: Value,
@@ -2666,6 +3223,13 @@ pub fn modular_word_bitwise_binop(
     Ok(modular_word_result(value, width))
 }
 
+/// Compare two `Int`/`UInt` representatives by mathematical value, returning `Value::Bool`.
+/// No width is available here: callers must already choose the intended representatives.
+///
+/// # Errors
+///
+/// Returns an internal error at `span` for non-integer carriers or operators other than
+/// less-than, greater-than, less-or-equal, and greater-or-equal.
 pub fn modular_word_compare_values(
     left: Value,
     right: Value,
@@ -2695,7 +3259,9 @@ pub fn modular_word_compare_values(
 // INVARIANT: integer overflow here is decided by the declared width, not by
 // host i64 bounds. The signed path computes in i128 but fails closed if the
 // result cannot fit its i64 carrier; the unsigned path keeps upper-half u64
-// magnitudes exact. Scalar float rounding is handled separately.
+// magnitudes exact. The signed/unsigned width-checked paths test results, not input membership
+// in the declared width; they do not apply wrapping or saturation. Scalar float rounding and
+// arbitrary-precision arithmetic are handled separately.
 
 /// Clamp an exact i128 result into `W`. The carrier follows the width like
 /// `modular_word_result`: `UInt` at `u64`, `Int` below it.
@@ -2717,6 +3283,8 @@ fn word_carrier(value: i128, width: NumericWidth) -> Value {
 
 /// Signed `[min, max]` of an integer width as i128, so every Faber integer width
 /// — including `u64` — range-checks without host overflow.
+/// Float widths and d64 return the i64 carrier range, not their mathematical value bounds;
+/// `Inf` returns the i128 window only to keep this helper total, not an unbounded limit.
 #[must_use]
 pub fn int_width_range(width: NumericWidth) -> (i128, i128) {
     match width {
@@ -2744,6 +3312,8 @@ pub fn int_width_range(width: NumericWidth) -> (i128, i128) {
 
 /// True when `value` is finite and its truncation toward zero lies in the
 /// integer range of `width` (`↦` float-to-integer is a check).
+/// Intended for bounded integer widths; the `Inf` fallback is only an i128 window and
+/// cannot establish representability of arbitrary-precision conversions.
 #[must_use]
 pub fn float_truncation_fits_width(value: f64, width: NumericWidth) -> bool {
     if !value.is_finite() {
@@ -2758,8 +3328,10 @@ pub fn float_truncation_fits_width(value: f64, width: NumericWidth) -> bool {
 
 /// Truncate a float carrier into the declared `numerus<W>` width, with Rust
 /// `as` semantics (clamping). Callers own the range check: `fractus ↦ numerus`
-/// only reaches this after `float_truncation_fits_width`; no
-/// `∷` path reaches it, since a float-to-integer ascription is a compile error.
+/// only reaches this after [`float_truncation_fits_width`]. Without that precheck, this
+/// helper silently clamps infinities/out-of-range values and maps NaN to zero.
+/// Bounded unsigned widths return `UInt`, signed widths return `Int`; other widths use
+/// the i64 fallback rather than decimal or arbitrary-precision conversion.
 #[must_use]
 pub fn float_to_numerus_width(value: f64, width: NumericWidth) -> Value {
     match width {
@@ -2784,13 +3356,16 @@ pub fn float_to_numerus_width(value: f64, width: NumericWidth) -> Value {
     }
 }
 
-// Decimal scale factors and round-half-even quotients share the implementation
-// used by literal folding and emitted runtime code. Re-exported here so
-// `conversio` and the decimal tests keep their `crate::value` import paths.
+// Reuse the same decimal primitives as literal folding and emitted runtime code.
+/// Decimal power-of-ten helper owned by `radix_codegen_shared::decimal`.
 pub(crate) use radix_codegen_shared::decimal::decimal_scale_factor;
+/// Nearest-even quotient helper owned by `radix_codegen_shared::decimal`.
 pub(crate) use radix_codegen_shared::decimal::round_half_even_quotient;
 
-/// Execute one decimal arithmetic operation over exact decimal values.
+/// Delegate exact decimal arithmetic to `crate::decimal::binop`.
+/// Stored `Int` operands have scale 8; `Dec` operands carry their own scale. The supplied
+/// width is unused: destination rounding/range policy belongs to the store boundary.
+/// Returns errors for wrong carriers/operators, zero divisors, or intermediate overflow.
 pub(crate) fn decimal_numeric_binop(
     left: Value,
     right: Value,
@@ -2801,6 +3376,8 @@ pub(crate) fn decimal_numeric_binop(
     crate::decimal::binop(&left, &right, op, span)
 }
 
+/// Require both the declared range and the signed output carrier to contain an exact result.
+/// All failures reuse the caller's diagnostic detail at `span`; no clamping occurs.
 fn check_int_width(
     result: i128,
     width: NumericWidth,
@@ -2822,10 +3399,22 @@ fn check_int_width(
     Ok(encoded)
 }
 
+/// Negate a signed carrier through i128, then check the declared width and i64 result.
+///
+/// # Errors
+///
+/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_neg(v: i64, width: NumericWidth, span: Span) -> Result<i64, RunnerError> {
     check_int_width(-(v as i128), width, span, trap_text::NUMERUS_OVERFLOW)
 }
 
+/// Add signed carriers exactly in i128, then check the declared width and i64 result.
+///
+/// # Errors
+///
+/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_add(
     a: i64,
     b: i64,
@@ -2840,6 +3429,12 @@ pub fn width_checked_add(
     )
 }
 
+/// Subtract signed carriers in i128, then check the declared width and i64 result.
+///
+/// # Errors
+///
+/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_sub(
     a: i64,
     b: i64,
@@ -2854,6 +3449,12 @@ pub fn width_checked_sub(
     )
 }
 
+/// Multiply signed carriers in i128, then check the declared width and i64 result.
+///
+/// # Errors
+///
+/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_mul(
     a: i64,
     b: i64,
@@ -2870,7 +3471,11 @@ pub fn width_checked_mul(
 
 /// Floor division. A zero divisor reports `numerus division
 /// failed`; `MIN / -1` is the exact quotient and is range-checked like any
-/// other result.
+/// other result. The returned quotient must also fit the signed i64 carrier.
+///
+/// # Errors
+///
+/// Returns a numerus-division failure at `span` for zero divisors or an out-of-range quotient.
 pub fn width_checked_div(
     a: i64,
     b: i64,
@@ -2888,6 +3493,12 @@ pub fn width_checked_div(
     )
 }
 
+/// Floor remainder with the divisor's sign, checked against the declared width and i64 carrier.
+/// An exact multiple returns zero, including `i64::MIN` divided by -1.
+///
+/// # Errors
+///
+/// Returns a numerus-division failure at `span` for zero divisors or an out-of-range remainder.
 pub fn width_checked_rem(
     a: i64,
     b: i64,
@@ -2907,7 +3518,8 @@ pub fn width_checked_rem(
 
 /// Unsigned counterparts of the width-checked ops above. They compute in u128
 /// and range-check against the declared width so `numerus<u64>` upper-half
-/// magnitudes stay exact — never sign-encoded into i64.
+/// magnitudes stay exact — never sign-encoded into i64. Callers must supply a bounded
+/// integer width: only the upper limit is checked, and the final conversion assumes u64 fits.
 fn check_uint_width(
     result: u128,
     width: NumericWidth,
@@ -2922,7 +3534,11 @@ fn check_uint_width(
     }
 }
 
-/// Unsigned negation: only zero is representable; anything else overflows.
+/// Unsigned negation: only zero is representable; the width argument is unused.
+///
+/// # Errors
+///
+/// Every nonzero operand returns a numerus-overflow error at `span`.
 pub fn uint_width_checked_neg(
     v: u64,
     _width: NumericWidth,
@@ -2935,6 +3551,12 @@ pub fn uint_width_checked_neg(
     }
 }
 
+/// Add unsigned carriers in u128 and check the declared bounded integer width.
+/// The result stays unsigned; upper-half u64 magnitudes are never sign-encoded.
+///
+/// # Errors
+///
+/// Returns a numerus-overflow error at `span` when the result exceeds that width.
 pub fn uint_width_checked_add(
     a: u64,
     b: u64,
@@ -2949,6 +3571,13 @@ pub fn uint_width_checked_add(
     )
 }
 
+/// Subtract unsigned carriers and check the declared bounded integer width.
+/// The result stays unsigned; upper-half u64 magnitudes are never sign-encoded.
+///
+/// # Errors
+///
+/// Returns a numerus-overflow error at `span` when subtraction underflows or the result
+/// exceeds that width.
 pub fn uint_width_checked_sub(
     a: u64,
     b: u64,
@@ -2961,6 +3590,12 @@ pub fn uint_width_checked_sub(
     check_uint_width(result as u128, width, span, trap_text::NUMERUS_OVERFLOW)
 }
 
+/// Multiply unsigned carriers in u128 and check the declared bounded integer width.
+/// The result stays unsigned; upper-half u64 magnitudes are never sign-encoded.
+///
+/// # Errors
+///
+/// Returns a numerus-overflow error at `span` when the result exceeds that width.
 pub fn uint_width_checked_mul(
     a: u64,
     b: u64,
@@ -2975,6 +3610,13 @@ pub fn uint_width_checked_mul(
     )
 }
 
+/// Divide unsigned carriers and check the declared bounded integer width.
+/// The result stays unsigned; upper-half u64 magnitudes are never sign-encoded.
+///
+/// # Errors
+///
+/// Returns a numerus-division failure at `span` when the divisor is zero or the quotient
+/// exceeds that width.
 pub fn uint_width_checked_div(
     a: u64,
     b: u64,
@@ -2987,6 +3629,13 @@ pub fn uint_width_checked_div(
     check_uint_width((a / b) as u128, width, span, "numerus division failed")
 }
 
+/// Take unsigned remainder and check the declared bounded integer width.
+/// The result stays unsigned; upper-half u64 magnitudes are never sign-encoded.
+///
+/// # Errors
+///
+/// Returns a numerus-division failure at `span` when the divisor is zero or the remainder
+/// exceeds that width.
 pub fn uint_width_checked_rem(
     a: u64,
     b: u64,
@@ -3007,7 +3656,8 @@ pub fn uint_width_checked_rem(
 ///
 /// This wraps [`radix_types::effective_width`] rather than extending it: that
 /// function also answers the type checker's widening predicates, where a bare
-/// float must not read as widening into a cell.
+/// float must not read as widening into a cell. `ty` must belong to `types`; `None`
+/// means no effective numeric width, not a pending inference result. Alias chains recurse.
 pub(crate) fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     match types.get(ty) {
         Type::PolicyFloat(_, width) => Some(*width),
@@ -3017,6 +3667,8 @@ pub(crate) fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWi
 }
 
 /// The overflow policy and width of a policy-float cell, alias-peeled.
+/// `None` means the resolved type is not a policy float. `ty` must belong to `types`,
+/// with well-founded alias chains; this helper does not validate arena identities.
 pub(crate) fn policy_float_cell(
     types: &TypeTable,
     ty: TypeId,
@@ -3030,7 +3682,7 @@ pub(crate) fn policy_float_cell(
 
 /// Whether storing `value` into a `trapping<width>` cell traps. NaN and
 /// both infinities trap. Bare `f16` and `bf16` slots round at the store via
-/// [`round_float_at_slot`], so a trapping store traps exactly when the
+/// `round_float_at_slot`, so a trapping store traps exactly when the
 /// slot-rounded value is infinite. Nothing clamps.
 #[must_use]
 pub(crate) fn trapping_float_store_fails(value: f64, width: NumericWidth) -> bool {
@@ -3051,9 +3703,11 @@ pub(crate) fn trapping_float_store_fails(value: f64, width: NumericWidth) -> boo
 
 /// Round a scalar float to the runner's declared arithmetic width.
 ///
-/// WHY: `Value::Float` is a single f64 carrier, but Faber scalar arithmetic
-/// still executes at the declared width. The fuzzy-value path uses this same
-/// f32-round-trip policy for every non-f64 width.
+/// `Value::Float` has a single f64 carrier. The current arithmetic path preserves f64
+/// at F64 and uses an f32 round trip for every other width, including f16/bf16. This is
+/// distinct from `round_float_at_slot`, which implements the narrower slot formats.
+/// Callers select the floating width; non-float widths also take the f32 fallback here.
+#[inline]
 pub(crate) fn round_float(value: f64, width: NumericWidth) -> f64 {
     if matches!(width, NumericWidth::F64) {
         value
@@ -3078,6 +3732,8 @@ pub(crate) fn round_float_at_slot(value: f64, width: NumericWidth) -> f64 {
     }
 }
 
+/// Round both operands before invoking the supplied host operation, then round its result.
+/// Rounding only the result would incorrectly retain precision from widened carriers.
 fn float_binop(
     left: f64,
     right: f64,
@@ -3092,7 +3748,21 @@ fn float_binop(
 /// Numeric binary dispatch. Bounded integer operands compute exactly within
 /// `[i64::MIN, u64::MAX]`; `inf` uses the unbounded carrier. The store into a
 /// slot applies the slot's policy. Scalar float operands and results are
-/// rounded at the declared width before and after the operation.
+/// rounded using `round_float` before and after the operation.
+/// `op` selects integer behavior; `float_op` selects floating behavior and must implement
+/// the same operation. Integer/float mixtures convert bounded integers to f64 first;
+/// arbitrary-precision integer/float mixtures are not handled here. Decimal callers use
+/// the separate decimal dispatch. A floating result may be NaN or infinite without error.
+///
+/// # Errors
+///
+/// Returns errors at `span` for unsupported carriers/operators, exact integer overflow,
+/// integer division by zero, negative integer shifts, or unbounded-integer resource limits.
+///
+/// # Panics
+///
+/// Panics from the caller-supplied floating operation are not intercepted. The callback is
+/// invoked only on the floating path, once, after operand rounding; integer dispatch ignores it.
 pub fn numeric_binop(
     left: Value,
     right: Value,
@@ -3122,6 +3792,13 @@ pub fn numeric_binop(
     }
 }
 
+/// Add numbers, or concatenate two owned text carriers without coercing other text forms.
+/// Decimal widths dispatch before text/numeric matching; other widths use [`numeric_binop`].
+///
+/// # Errors
+///
+/// Propagates numeric/decimal overflow, resource-limit, or carrier-mismatch errors at `span`.
+/// ASCII and character carriers do not participate in string concatenation here.
 pub fn add_values(
     left: Value,
     right: Value,
@@ -3132,13 +3809,16 @@ pub fn add_values(
         return decimal_numeric_binop(left, right, MirBinOp::Add, width, span);
     }
     match (left, right) {
-        (Value::Str(left), Value::Str(right)) => Ok(Value::Str(format!("{left}{right}"))),
+        (Value::Str(left), Value::Str(right)) => Ok(Value::Str(left.concat(&right))),
         (left, right) => numeric_binop(left, right, MirBinOp::Add, |a, b| a + b, width, span),
     }
 }
 
-/// Sort comparator for `lista` `.sort()`/`.sorted()`: a total order over
-/// runner scalars (floats by IEEE 754 totalOrder).
+/// Comparator for list sorting: integers compare exactly within their family, float pairs
+/// use IEEE 754 totalOrder, strings compare lexically, and booleans order false before true.
+/// Unsupported pairs, including integer/float mixtures and characters, compare lexicographic
+/// debug spellings instead. Callers must not treat that fallback as a heterogeneous ordering
+/// contract; it is not the ordered-predicate semantics of [`compare_values`].
 pub(crate) fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Ordering {
     match (left, right) {
         // `inf` has exact order against any integer carrier.
@@ -3179,7 +3859,8 @@ pub(crate) fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Orde
 /// Integers by value, `fractus` by IEEE 754 totalOrder, text by Unicode code
 /// point, `instans` by point in time, and tuples lexicographically. `None` for
 /// any other operand pair: a genus witness calls its own `compare` and never
-/// reaches this helper.
+/// reaches this helper. Equal-length tuples recurse; unequal lengths are unsupported.
+/// Instant comparison can also return `None` when coarser-precision comparison fails.
 pub(crate) fn contract_compare_values(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     match (left, right) {
         (
@@ -3228,6 +3909,16 @@ pub(crate) fn ieee_maximum(a: f64, b: f64) -> f64 {
     }
 }
 
+/// Evaluate an ordered scalar predicate and return `Value::Bool`.
+/// Numeric mixtures compare exact mathematical values without rounding integers to floats.
+/// NaN makes all four ordered predicates false. Text uses lexical Unicode order; ASCII
+/// and character carriers interoperate by scalar value, booleans order false before true,
+/// and instants compare at coarser precision. Tuples are not accepted by this helper.
+///
+/// # Errors
+///
+/// Returns an internal error at `span` for unsupported carrier pairs, failed instant
+/// comparison, or operators other than less/greater and their inclusive forms.
 pub fn compare_values(
     left: Value,
     right: Value,
@@ -3266,6 +3957,16 @@ pub fn compare_values(
     Ok(Value::Bool(result))
 }
 
+/// Test runner equality, including exact mixed integer/float and one-scalar text carriers.
+/// NaN compares unequal; signed float zeros compare equal. Instants use coarser precision.
+/// Arrays, vectors, and tuples recursively use this helper; ledgers use order-sensitive
+/// derived entry equality (with an identity shortcut), and other carriers use `PartialEq`.
+/// Consequently cross-carrier normalization is not applied recursively to every aggregate.
+/// This is exact equality, not the approximate-collection operation.
+///
+/// # Panics
+///
+/// Conflicting mutable aggregate borrows panic; recursive equality has no cycle detector.
 #[must_use]
 pub fn values_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
@@ -3299,7 +4000,7 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             chars.next() == Some(*a) && chars.next().is_none()
         }
         // A ledger's insertion order is part of its value: entries
-        // compare slot-by-slot through [`LedgerValue::eq`]. `Rc::ptr_eq`
+        // compare slot-by-slot through `LedgerValue::eq`. `Rc::ptr_eq`
         // short-circuits the same cell before either side is borrowed, so a
         // shared ledger is never borrowed twice here.
         (Value::Ledger(a), Value::Ledger(b)) => Rc::ptr_eq(a, b) || *a.borrow() == *b.borrow(),
@@ -3320,7 +4021,11 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
 
 // Text, interpolation, and interval indices
 
-/// One-byte `ascii<1>` from a Unicode scalar. Non-ASCII fails closed.
+/// Construct a compact one-byte ASCII carrier from a Unicode scalar.
+///
+/// # Errors
+///
+/// Non-ASCII scalars fail with a text-index trap at `span`; no truncation is performed.
 pub fn ascii1_from_scalar(ch: char, span: Span) -> Result<Value, RunnerError> {
     if u32::from(ch) > 0x7f {
         return Err(RunnerError::internal(span, "textus index trap"));
@@ -3331,7 +4036,12 @@ pub fn ascii1_from_scalar(ch: char, span: Span) -> Result<Value, RunnerError> {
 /// Scalar `[i]` on a textus/ascii payload: the i-th Unicode character. An
 /// ASCII character keeps the compact one-byte `ascii<1>` carrier; any other
 /// scalar is a one-character heap textus (the one-byte carrier cannot hold it).
-/// Fails only when `index` is past the last character.
+/// Counts Unicode scalars, not UTF-8 bytes or grapheme clusters; reaching index `i`
+/// scans the preceding scalars rather than using a byte offset.
+///
+/// # Errors
+///
+/// Returns the text-index-out-of-bounds trap at `span` when no scalar exists at `index`.
 pub fn scalar_text_index(text: &str, index: usize, span: Span) -> Result<Value, RunnerError> {
     let ch = text
         .chars()
@@ -3340,13 +4050,14 @@ pub fn scalar_text_index(text: &str, index: usize, span: Span) -> Result<Value, 
     if ch.is_ascii() {
         ascii1_from_scalar(ch, span)
     } else {
-        Ok(Value::Str(ch.to_string()))
+        Ok(Value::Str(ch.to_string().into()))
     }
 }
 
 /// The position a proven index names. The checker showed `0 <= index`, so the
-/// sign is not tested; `None` only for a value that is not an integer, which
-/// keeps the checked read.
+/// sign is not tested for `Int`, which casts directly. `UInt` still must fit `usize`.
+/// `None` means a non-integer or unrepresentable unsigned position, keeping the checked
+/// read. Callers must supply the non-negative, machine-representable signed-index proof.
 #[must_use]
 pub(crate) fn proven_position(index: &Value) -> Option<usize> {
     match index {
@@ -3357,18 +4068,33 @@ pub(crate) fn proven_position(index: &Value) -> Option<usize> {
 }
 
 /// Text of a value a `textus` consumer accepts. A scalar bracket projection
-/// (`s[i]`) carries the compact one-byte `Value::Ascii` because MIR places have
-/// no static type for the runner to widen by; every `Str`-only consumer
-/// reads its text through here so both carriers mean the same text.
+/// (`s[i]`) carries compact `Value::Ascii`; consumers get a shared immutable text value
+/// without copying an existing `Str`. An ASCII carrier allocates one scalar's text. `None`
+/// means another carrier, including `Char`, not empty text or failed Unicode conversion.
 #[must_use]
-pub fn as_text_str(value: Value) -> Option<String> {
+pub fn as_text_str(value: Value) -> Option<Text> {
     match value {
         Value::Str(text) => Some(text),
-        Value::Ascii(byte) => Some(char::from(byte).to_string()),
+        Value::Ascii(byte) => Some(char::from(byte).to_string().into()),
         _ => None,
     }
 }
 
+/// Interpolate `§` placeholders using argument-indexed width and character hints.
+/// Bare `§` consumes the next implicit argument; `§N` names zero-based argument N without
+/// advancing the implicit counter. Missing arguments remain verbatim, including indices
+/// too large for `usize`. There is no escape syntax for the placeholder marker here.
+/// Missing metadata entries mean no width/character hint, not an argument error.
+/// This wrapper supplies no tuple, raw-bits, or interval hints; use
+/// [`format_template_shaped`] when those declared distinctions matter.
+///
+/// # Errors
+///
+/// Propagates argument display failures with the contracts of [`Value::display_typed`].
+///
+/// # Panics
+///
+/// Selected arguments inherit the borrow and recursion preconditions of [`Value::display_typed`].
 pub fn format_template(
     template: &str,
     args: &[Value],
@@ -3392,7 +4118,21 @@ pub fn format_template(
     )
 }
 
-/// [`format_template`] with the static tuple shape of each argument.
+/// Interpolate with per-argument tuple, raw-bits, and interval hints as well as numeric width.
+/// Placeholder selection follows [`format_template`]. All metadata slices index `args`,
+/// not placeholder occurrences; shorter slices default to absent hints, and excess entries
+/// are ignored. Per-argument hints replace the incoming value hints, while shared field
+/// tables, tokens, and dynamic mode remain in effect. Unused arguments are not displayed.
+///
+/// # Errors
+///
+/// Propagates display errors only from arguments actually selected by a placeholder,
+/// including tensor residency/layout errors. Unknown argument indices are retained as text.
+/// Repeated references render again rather than caching text, and may repeat read effects.
+///
+/// # Panics
+///
+/// Selected arguments inherit the borrow and recursion preconditions of [`Value::display_typed`].
 #[expect(clippy::too_many_arguments)]
 pub fn format_template_shaped(
     template: &str,
@@ -3421,6 +4161,8 @@ pub fn format_template_shaped(
             };
             index.push(digit);
         }
+        // Explicit references must not consume implicit positions: a later bare marker
+        // still names the next implicit argument, even after an indexed substitution.
         let arg_index = if index.is_empty() {
             let current = next_arg;
             next_arg += 1;
@@ -3471,7 +4213,9 @@ fn window_interval(value: &Value) -> Option<(Value, Value, bool)> {
 
 /// The half-open bounds of a range index (an inclusive end advanced by one),
 /// `None` when the index is not a range. A negative bound is the negative
-/// index failure, as for a scalar index.
+/// index failure, as for a scalar index. Non-integer bounds use that same error.
+/// Does not check bound ordering, collection length, or a fourth step component; callers
+/// apply those independently. i128 bounds retain every u64 endpoint plus the inclusive bump.
 pub(crate) fn window_bounds(
     index: &Value,
     span: Span,

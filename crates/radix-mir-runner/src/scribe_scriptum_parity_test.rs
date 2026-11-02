@@ -117,7 +117,7 @@ fn cases(types: &mut TypeTable) -> Vec<Case> {
         Case {
             what: "textus",
             ty: textus,
-            value: Value::Str("Aurelia".to_owned()),
+            value: Value::Str("Aurelia".into()),
             expected: Some(("Aurelia", "Aurelia")),
         },
         Case {
@@ -230,7 +230,7 @@ fn render_both(case: &Case, types: &TypeTable, tokens: &DisplayTokens) -> (Strin
             )
             .expect("the scriptum template renders the value");
         match rendered {
-            Value::Str(text) => text,
+            Value::Str(text) => text.to_string(),
             other => panic!("scriptum must render text, got {other:?}"),
         }
     };

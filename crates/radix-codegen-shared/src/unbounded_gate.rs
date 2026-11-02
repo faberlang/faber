@@ -1,12 +1,14 @@
-//! Fail-closed gate for the unbounded integer `inf` on HIR-backed targets.
+//! Type-arena admission for unbounded integers before target emission.
 //!
-//! `inf` (`numerus<inf>`, inf-delivery ruling 32) has no value bound and no
-//! native carrier: every target needs a bignum (ruling 46). Until a target's
-//! carrier lands, its emitter would read the width as "not an integer" or
-//! print a bounded primitive for it, which is a wrong program, not a missing
-//! one. This gate rejects any module whose type table names `inf` before a
-//! HIR emitter runs, naming the target, so no backend can miscompile it
-//! silently. A target that gains a carrier is added to [`target_admits_inf`].
+//! `numerus<inf>` needs a carrier that cannot silently truncate it to a machine width. This gate
+//! scans the complete analyzed `TypeTable`, not HIR reachability, for its `SizedNumeric` entry.
+//! The local target list controls exemptions; it is not a test of compiled-in backend availability
+//! or a capability query for MIR execution. Type construction owns arena validity.
+//!
+//! Callers receive `Ok(())` or a named `CodegenError`; the literal helper constructs the same
+//! rejection for emitter fallback arms. Neither path mutates types, emits diagnostics directly,
+//! performs I/O or launches tools. `radix-module` dispatch and individual emission adapters decide
+//! when to apply the gate; actual integer representation belongs to the selected consumer.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -15,11 +17,10 @@ use radix_types::{Primitive, Type, TypeId, TypeTable};
 
 const ISSUE: &str = "inf_target_unsupported";
 
-/// Targets whose emitters carry `inf` faithfully. The Faber re-emitter keeps
-/// the authored spelling; Rust carries it as the runtime bignum
-/// (`faber::Magnus`, unit U6r), Python as its native unbounded `int` (unit
-/// U6p) and TypeScript as a native `bigint` (unit U6t). Go carries it as
-/// `*big.Int` (unit U6g) and has no gate call of its own.
+/// Targets exempt from this arena scan: source/artifact preservation and selected carriers.
+///
+/// This is the gate's local allowlist, not a complete inventory of runtime representations.
+/// In particular, Go is not exempt here, even though the runtime catalog contains Go `inf` rows.
 fn target_admits_inf(target: Target) -> bool {
     matches!(
         target,
@@ -31,10 +32,12 @@ fn target_admits_inf(target: Target) -> bool {
     )
 }
 
-/// The error for a big integer literal (beyond `u64`, ruling 34) reaching a
-/// backend that has no bignum carrier. [`reject_unbounded_integer`] refuses
-/// such a module first (a big literal can only type as `inf`), so this arm is
-/// the named fail-closed backstop, never a silent wrong emit.
+/// Construct the unsupported-`inf` error for an emitter's beyond-`u64` literal fallback.
+///
+/// `target` is a caller-supplied display label, copied verbatim into the message and named
+/// diagnostic argument. This function does not inspect a literal or check target support;
+/// callers must already have decided to reject it. The issue is `inf_target_unsupported`,
+/// shared with [`reject_unbounded_integer`].
 #[must_use]
 pub fn big_literal_unsupported(target: &str) -> CodegenError {
     CodegenError {
@@ -50,14 +53,24 @@ pub fn big_literal_unsupported(target: &str) -> CodegenError {
     }
 }
 
+/// Reject any unbounded integer entry unless `target` is locally exempt.
+///
+/// Unused entries count. `Ok(())` means the target is exempt or no
+/// `SizedNumeric(Primitive::Numerus, width)` has an unbounded width; it does not prove that
+/// the target is available or that any particular integer operation is implemented.
+///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] (`inf_target_unsupported`) when the module's
-/// type table names the unbounded integer and `target` has no carrier for it.
+/// Returns a [`CodegenError`] (`inf_target_unsupported`) when the complete arena names an
+/// unbounded integer and `target` is not on the local admission list. The diagnostic carries
+/// `type = inf` and the debug-form target name as well as the issue.
 pub fn reject_unbounded_integer(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     if target_admits_inf(target) {
         return Ok(());
     }
+    // Admission is by arena, not by use: a target that cannot carry `inf` is
+    // refused even when no surviving expression mentions the type, so the scan
+    // visits every index rather than walking HIR.
     let names_inf = (0..types.type_count()).any(|index| {
         #[expect(
             clippy::cast_possible_truncation,

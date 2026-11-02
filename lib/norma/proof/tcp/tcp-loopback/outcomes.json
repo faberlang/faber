@@ -3,8 +3,8 @@
     "clif": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "clif-subset",
-      "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the tcp loopback is never lowered. The clif lane carries no `caelum:*` port for this family yet; re-measure this row when that port lands."
+      "diagnostic_contains": "leaf_unsupported_on_target",
+      "reason": "The clif target declares only the fs, stdio, process and clock leaves, so its leaf gate refuses this proof's first tcp route (`caelum:ausculta`) by name before any code is generated; the tcp leaf has no port in the `runtime/clif` conversation runtime. Re-measure this row when a tcp leaf port lands."
     },
     "c": {
       "outcome": "known-fail",
@@ -33,8 +33,8 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `tcp/tcp-loopback` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the tcp leaf is not supported on the python target (route `caelum:ausculta`)",
+      "reason": "The python target has no port of the tcp leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

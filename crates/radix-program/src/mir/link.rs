@@ -1,4 +1,29 @@
-//! Package-local namespace-call linking and rewrite passes.
+//! Cross-module HIR linking before package MIR lowering.
+//!
+//! Builds `PackageMirLinks` from an analyzed package and library interfaces, then rewrites linked
+//! namespace calls, const reads, enum-variant values, and imported struct-method calls to explicit
+//! definition paths. Analysis and import resolution live in `analyze.rs`, `import_graph.rs`, and
+//! `library.rs`; this module does not typecheck source or merge MIR arenas.
+//!
+//! Source definitions are keyed by `(source path, source DefId)` because independent analyses can
+//! reuse numeric IDs. Call and const targets use `(caller path, import-item DefId, member name)`;
+//! method targets use the caller's imported nominal identity. Synthetic IDs are shared across these
+//! tables and allocated from `PACKAGE_MIR_SYNTHETIC_DEF_BASE`. Allocation assumes that the reserved
+//! range is not exhausted; increments here are not checked. HIR symbols, types, and resolver facts
+//! must come from the same analysis, and paths must match the package/cache keys exactly.
+//!
+//! Successful linking returns source rewrites, export sets, const declarations, parameter metadata,
+//! device routes, and the library closure, not validated MIR. Consts and defaults still refer to
+//! their source arenas and must be transplanted by `lower.rs`. Rewriting preserves type arguments
+//! and result types, and recovers available callee signatures so failable calls retain error edges.
+//! The driver in `driver.rs` sequences these operations before `lower.rs`, `sources.rs`, and
+//! `remap.rs` lower and merge the program; MIR validation remains a later boundary.
+//!
+//! Interpreted consumers collect diagnostics for unlinkable libraries and unsupported namespace
+//! calls; external-target linking leaves external providers unresolved. Missing local link entries
+//! and unsupported import resolutions are skipped. Library queries can read/analyze source and
+//! populate the supplied cache. Rewrites mutate HIR and may extend its type table and interner;
+//! errors do not roll back those mutations. No output files are written or processes launched here.
 
 use super::{
     AnalyzedProgram, AnalyzedProgramNode, BTreeMap, BTreeSet, DataMemberLink, DefId, Diagnostic,
@@ -15,19 +40,14 @@ use radix_module::hir::visit::{
     HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_program_mut,
 };
 
-/// Post-rewrite pass: recover the function type for synthetic-path call
-/// callees (pkg001-mir-fix).
+/// Restore caller-owned function types on direct calls to synthetic namespace targets.
 ///
-/// `rewrite_analysis_namespace_calls` replaces a typed namespace call
-/// (`forma.quantitas(f)`) with `Call(Path(synthetic), …)` whose callee
-/// carries no type. The radix MIR lowerer keys failable-ness by the callee
-/// def's registered error type (`function_errors`); a synthetic def allocated
-/// after analysis is absent there, so a FAILABLE library call would otherwise
-/// lower as a plain `Call` — no try-call edge to the `fac/cape` handler — and
-/// the handler's blocks become orphaned ("block bbN is not reachable from
-/// entry", PKG001). Recovering the callee's function type (with its error
-/// half) lets the lowerer fall back to the callee type and emit the try-call.
+/// Synthetic definitions are allocated after analysis, so the MIR lowerer's `function_errors` map
+/// does not contain them. Its callee-type fallback needs the complete function signature, including
+/// the error type, to emit a try-call rather than an ordinary call with no edge to the handler.
+/// Only matching call callees are changed; a missing map entry leaves the existing type untouched.
 struct SyntheticCalleeTypePass<'a> {
+    /// Synthetic definition to function type in the analysis being rewritten.
     method_types: &'a HashMap<radix_module::hir::DefId, radix_types::TypeId>,
 }
 
@@ -43,17 +63,17 @@ impl HirVisitorMut for SyntheticCalleeTypePass<'_> {
     }
 }
 
-/// Link a bare call of a selectively imported function to the synthetic
-/// function a `module.f(x)` call reaches.
+/// Link a bare call of a selectively imported function to the synthetic function a `module.f(x)`
+/// call reaches.
 ///
-/// A selective member (`import from "lib:mod" const f`) is a caller-owned value
-/// local with no namespace receiver, so the namespace-call rewrite never keys
-/// on `f(x)`. The linker registers every export under each import item def
-/// (`links.targets`), so the member's own item def plus its exported name
-/// already names the synthetic target; only the callee needs the swap. The
-/// callee keeps the interface-supplied function type the typechecker gave the
-/// local, so a failable call keeps its try-call edge.
+/// A selective member (`import from "lib:mod" const f`) is a caller-owned value local with no
+/// namespace receiver, so the namespace-call rewrite never keys on `f(x)`. The linker registers
+/// every export under each import item def (`links.targets`), so the member's own item def plus its
+/// exported name already names the synthetic target; only the callee needs the swap. The callee
+/// keeps the interface-supplied function type the typechecker gave the local, so a failable call
+/// keeps its try-call edge.
 struct SelectiveMemberCallRewriter<'a> {
+    /// Caller import-item definition to package synthetic function definition.
     synthetic: &'a HashMap<DefId, DefId>,
 }
 
@@ -69,9 +89,11 @@ impl HirVisitorMut for SelectiveMemberCallRewriter<'_> {
     }
 }
 
-/// The synthetic function each selectively imported member of `analysis`
-/// links to, keyed by the member's import item def. Members the linker
-/// registered no function target for (consts, types) stay absent.
+/// Build selective-function import-item to synthetic-target mappings for this caller.
+///
+/// Lookup uses the declared imported name, not the local alias. Consts, types, and members without
+/// a function target are absent. An empty result means no selective import has a linked function;
+/// the consuming rewriter changes direct calls only, not references to function values.
 fn selective_member_targets(
     unit_path: &Path,
     analysis: &radix_module::driver::AnalyzedModule,
@@ -95,16 +117,16 @@ fn selective_member_targets(
     members
 }
 
-/// Link a bare read of a selectively imported const member to the synthetic
-/// const a `module.K` read reaches.
+/// Link a bare read of a selectively imported const member to the synthetic const a `module.K` read
+/// reaches.
 ///
-/// A selective member (`import from "lib:mod" const K`) is a caller-owned
-/// value local with no namespace receiver, so the namespace data-member
-/// rewrite never keys on the bare read `K`. The linker registered the exported
-/// const under the member's own import item def in `data_member_targets`; the
-/// read's `Path` def only needs the swap to the synthetic const so the
+/// A selective member (`import from "lib:mod" const K`) is a caller-owned value local with no
+/// namespace receiver, so the namespace data-member rewrite never keys on the bare read `K`. The
+/// linker registered the exported const under the member's own import item def in
+/// `data_member_targets`; the read's `Path` def only needs the swap to the synthetic const so the
 /// transplant seam materializes its value.
 struct SelectiveMemberConstRewriter<'a> {
+    /// Caller import-item definition to package synthetic const definition.
     synthetic: &'a HashMap<DefId, DefId>,
 }
 
@@ -119,10 +141,11 @@ impl HirVisitorMut for SelectiveMemberConstRewriter<'_> {
     }
 }
 
-/// The synthetic const each selectively imported member of `analysis` links
-/// to, keyed by the member's import item def. Function members are absent
-/// (they link through `NamespaceCallTargets`), so function-value references
-/// are untouched.
+/// Build selective-const import-item to synthetic-target mappings for this caller.
+///
+/// Lookup uses the declared imported name, not the local alias. Function members are absent because
+/// they link through `NamespaceCallTargets`; an empty map means no selective const can be linked.
+/// Applying this map therefore leaves function-value references untouched.
 fn selective_member_const_targets(
     unit_path: &Path,
     analysis: &radix_module::driver::AnalyzedModule,
@@ -148,22 +171,18 @@ fn selective_member_const_targets(
     members
 }
 
-/// Post-rewrite pass: recover a cape handler binding whose error type was
-/// typed before the shadowed-alias namespace rewrite resolved its body.
+/// Recover unresolved `Handled` catch-binding types after namespace-call rewriting.
 ///
-/// `rewrite_analysis_namespace_calls` resolves a shadowed namespace call
-/// (`forma.quantitas(forma)` where the local param `forma` shadows the
-/// import binding) only AFTER type checking. The cape's binding was therefore
-/// fixed from the unresolved error sink — `ignotum` (`check_cape`'s fallback)
-/// — and the merged program's strict MIR validation rejects passing that
-/// value to a concrete enum/struct param. The recovery walks each `Handled`
-/// expression and re-derives the binding from the body's failable synthetic
-/// calls: when every such call agrees on one error type, the handler receives
-/// that type — exactly what the analysis would have produced had the receiver
-/// resolved. Bindings that are already concrete, or bodies whose failable
-/// calls disagree, are left untouched (fail-closed, no invented types).
+/// A shadowed import can leave a catch binding absent or typed as `ignotum` before its body's calls
+/// acquire synthetic targets. This pass sets only such bindings, and only when the synthetic
+/// namespace calls found by `CapeFailableCollector` provide at least one error type and all agree
+/// on the same `TypeId`. Already concrete bindings and ambiguous bodies remain unchanged for later
+/// lowering/validation to handle. This is a syntactic collection, not an error-flow analysis, and
+/// it changes the catch's `binding_ty`, not every use of the binding in the handler.
 struct SyntheticCapeBindingPass<'a> {
+    /// Synthetic namespace signatures whose error types can supply a missing binding type.
     method_types: &'a HashMap<radix_module::hir::DefId, radix_types::TypeId>,
+    /// Caller arena owning both the recovered signatures and catch-binding types.
     types: &'a TypeTable,
 }
 
@@ -195,13 +214,20 @@ impl HirVisitorMut for SyntheticCapeBindingPass<'_> {
     }
 }
 
-/// Read-only collector over one handled body: the distinct error types of
-/// the failable synthetic namespace calls it contains.
+/// Accumulate error-type agreement among mapped synthetic calls in a handled body's HIR subtree.
+///
+/// The ordinary visitor also enters nested handlers and closures; this collector does not model
+/// which errors escape those boundaries. Non-synthetic and non-failable calls contribute nothing.
 struct CapeFailableCollector<'a> {
+    /// Synthetic definition to function type; only entries here participate in recovery.
     method_types: &'a HashMap<radix_module::hir::DefId, radix_types::TypeId>,
+    /// Arena in which error-type identity is compared without unification or substitution.
     types: &'a TypeTable,
+    /// First error type seen, or `None` before any mapped failable call.
     agreed: Option<TypeId>,
+    /// Distinguishes no evidence from agreement on an error type.
     has_failable: bool,
+    /// Sticky flag set once a later error type differs from the first.
     ambiguous: bool,
 }
 
@@ -222,7 +248,10 @@ impl HirVisitor for CapeFailableCollector<'_> {
 }
 
 impl CapeFailableCollector<'_> {
-    /// The error type carried by a synthetic namespace callee, when failable.
+    /// Return the mapped function's error type, without substituting call-site type arguments.
+    ///
+    /// `None` means a non-path callee, an unmapped definition, a non-function type, or a function
+    /// without an error result. The map's type IDs must belong to `types`.
     fn synthetic_callee_error_ty(
         &self,
         callee: &radix_module::hir::HirExpression,
@@ -238,13 +267,13 @@ impl CapeFailableCollector<'_> {
     }
 }
 
-/// Collect the function type for every synthetic namespace-call target the
-/// caller can reach: the caller's file-interface resolver remaps the linked
-/// library's export signatures into the caller's type table, and the
-/// `targets` table maps (import item, verb) to the synthetic def the rewrite
-/// installed. Generic exports are included: the rewrite forwards call-site
-/// type arguments onto the rewritten call, and the recovered type's error
-/// half is what keeps the try-call edge for failable generics.
+/// Intern recoverable namespace function signatures in the caller's type table.
+///
+/// The caller's resolver supplies imported signatures already remapped into its arenas; `targets`
+/// joins caller-path/import-item/member keys to synthetic definitions. Includes generic signatures
+/// without substituting call-site type arguments. Missing export metadata or target entries are
+/// omitted without diagnostics, so an empty map means no recoverable namespace signatures. The
+/// recovered error type enables the lowerer's failable-call fallback after rewriting.
 fn synthetic_namespace_function_types(
     unit_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
@@ -286,25 +315,18 @@ fn synthetic_namespace_function_types(
     method_types
 }
 
-/// Collect the function type for every synthetic method-call target the
-/// caller can reach (CG2-R08): the caller's resolver carries the linked
-/// library's struct methods remapped into the caller's type table (canonical
-/// name + consumer-locale surface name + remapped signature), and the
-/// `methods` map keys them by `(receiver nominal struct def, method name)`.
+/// Intern caller-owned signatures for linked methods, keyed by caller nominal and method name.
 ///
-/// The recovered callee type — with its error half — lets the radix MIR
-/// lowerer emit the try-call for a failable method; a synthetic callee
-/// without a type would otherwise lower as an ordinary call and orphan the
-/// cape handler's blocks ("block bbN is not reachable from entry", PKG001).
-/// Targets whose signature cannot be recovered stay absent and the
-/// [`LibraryMethodCallRewriter`] fails closed at the nominal-method site
-/// instead of installing a silent `ty: None` callee.
+/// Imported struct metadata supplies canonical and consumer-locale method names and signatures
+/// already remapped into `analysis.types`. Lookup accepts either name. Missing receivers or method
+/// signatures are omitted; `LibraryMethodCallRewriter` diagnoses a linked call lacking a recovered
+/// type rather than installing a callee that would lose its failable-call error edge.
 fn synthetic_method_function_types(
     analysis: &mut radix_module::driver::AnalyzedModule,
     methods: &HashMap<(DefId, String), DefId>,
 ) -> HashMap<(DefId, String), radix_types::TypeId> {
     let mut function_types = HashMap::new();
-    // Group the caller's imported struct methods by receiver nominal def.
+    // Index resolver metadata once so stable target lookup need not rescan all imported structs.
     let mut methods_by_receiver: HashMap<DefId, Vec<_>> = HashMap::new();
     for (def_id, _fields, struct_methods, _type_params) in analysis.resolver.imported_file_structs()
     {
@@ -329,8 +351,10 @@ fn synthetic_method_function_types(
     function_types
 }
 
-/// The synthetic method-call keys in a stable `(receiver def, method name)`
-/// order, independent of the map's hash seed.
+/// Borrow method-target keys in numeric receiver-definition, then lexicographic name order.
+///
+/// Values do not participate in ordering. Empty input yields an empty vector. Callers that intern
+/// types while traversing the result avoid making arena IDs depend on the map's random hash seed.
 pub(super) fn ordered_method_keys(
     methods: &HashMap<(DefId, String), DefId>,
 ) -> Vec<&(DefId, String)> {
@@ -339,20 +363,35 @@ pub(super) fn ordered_method_keys(
     keys
 }
 
+/// Mutable link construction state, published as `PackageMirLinks` only without diagnostics.
+///
+/// `source_rewrites` is the allocation authority: repeated imports of a source definition reuse its
+/// synthetic ID. The vectors may contain repeated const/device rows from different import items;
+/// only `libraries` is explicitly deduplicated by source path.
 struct PackageMirLinkAccumulator {
+    /// Exported function targets keyed by caller path, import definition, and member name.
     targets: NamespaceCallTargets,
+    /// Exported const targets, separate from callable targets to avoid treating data as functions.
     data_member_targets: NamespaceDataMemberTargets,
+    /// Source-arena const declarations, including private dependencies, for later transplantation.
     data_members: Vec<DataMemberLink>,
+    /// Known exported names per caller/import, including names that are not callable.
     namespaces: NamespaceExports,
+    /// Source path/definition pairs to synthetic IDs, including module-private functions and
+    /// consts.
     source_rewrites: SourceRewrites,
+    /// Parameter omission/default metadata keyed by synthetic function definition.
     imported_function_params: HashMap<DefId, ImportedFunctionParams>,
+    /// Next unused package synthetic ID; shared by function, method, and const allocation.
     next_synthetic: u32,
+    /// Collected refusals; any entry prevents publishing the partial link tables.
     diagnostics: Vec<Diagnostic>,
+    /// Discovery-ordered library closure, with at most one entry per interface path.
     libraries: Vec<LibraryLinkTarget>,
+    /// Per-caller imported nominal/method pairs to synthetic method definitions.
     method_targets: MethodCallTargets,
-    /// Imported-device routes joined to their synthetic template source
-    /// `DefId` (KPC-WIRE): one entry per device-bearing library function,
-    /// carried to package lowering for the device-aware instantiation index.
+    /// Device contracts joined to synthetic template sources for package generic instantiation.
+    /// Absence means no device contract was found in the corresponding function export.
     imported_device_routes: Vec<(DefId, radix_mir_lower::lower::ImportedDeviceRoute)>,
 }
 
@@ -374,18 +413,43 @@ impl Default for PackageMirLinkAccumulator {
     }
 }
 
+/// Owned import description that outlives a library-cache borrow during closure expansion.
 struct LibraryImportSite {
+    /// Exact package or library source path used to scope caller definitions and diagnostics.
     caller_path: PathBuf,
+    /// Import specifier as written, used for library resolution and diagnostic arguments.
     import_path: String,
+    /// Import visibility forwarded to the cached library binding.
     visibility: radix_module::syntax::Visibility,
+    /// Declared bindings in HIR order; an empty site performs no linking.
     items: Vec<LibraryImportSiteItem>,
 }
 
+/// Caller-side import identity with an owned spelling, independent of the caller's interner.
 struct LibraryImportSiteItem {
+    /// Import-item definition in the caller, not a source-library definition.
     def_id: DefId,
+    /// Alias when present, otherwise the declared name.
     binding: String,
 }
 
+/// Build package-local link tables, optionally including the interpreted library closure.
+///
+/// `package` must carry coherent analyzed HIR and namespace export tables. `loaded_links == None`
+/// selects ordinary import resolution; `Some` supplies caller-path/binding-to-module edges and
+/// bypasses that resolution, even for bindings absent from the supplied table. Interpreted
+/// consumers additionally expand nested libraries and register cross-module struct methods.
+/// External-target consumers link siblings/self-imports but leave external libraries
+/// provider-backed.
+///
+/// Returns owned link metadata without changing `package`. Cache misses may read/analyze library
+/// source and populate `library_cache`; the cache must use the same import/locale context as
+/// analysis. An empty package yields empty tables with the synthetic allocator at its base.
+///
+/// # Errors
+/// Returns all collected import-resolution, unsupported-library, and unresolved-companion
+/// diagnostics. Partial tables are discarded, but cache changes remain. Missing local modules,
+/// missing loaded edges, and `Unsupported` resolutions are skipped rather than diagnosed here.
 pub(super) fn local_namespace_call_targets(
     package: &AnalyzedProgram,
     consumer: PackageMirConsumer,
@@ -405,10 +469,8 @@ pub(super) fn local_namespace_call_targets(
 
     if consumer == PackageMirConsumer::Interpreted {
         link_nested_library_imports(&mut links, library_resolver, library_cache);
-        // FMIR e2e-hardening (CTO-1): link genus-method call targets for
-        // methods on linked library nominals (receiver.method(args) →
-        // Path(synthetic)(receiver, args)). Runs after the library closure is
-        // final so every library that can receive method calls is registered.
+        // Method lookup must see the complete library closure: both the receiver's defining
+        // module and callers discovered through nested imports need source identities.
         link_library_method_targets(&mut links, package, library_resolver, library_cache);
     }
 
@@ -431,6 +493,11 @@ pub(super) fn local_namespace_call_targets(
     })
 }
 
+/// Register direct package imports, retaining the distinction between local bodies and providers.
+///
+/// A resolved library path already present among package nodes is linked as a sibling for either
+/// consumer. Other libraries and resolution errors participate only for interpreted consumers. With
+/// explicit loaded edges, only the edge table is consulted for each import item.
 fn link_package_unit_imports(
     links: &mut PackageMirLinkAccumulator,
     package: &AnalyzedProgram,
@@ -459,10 +526,9 @@ fn link_package_unit_imports(
                 continue;
             };
             if let Some(loaded_links) = loaded_links {
-                // Loaded-package path: local imports resolve from the explicit
-                // link table (import binding → target module path) instead of
-                // the filesystem. Library imports are not linked here — the
-                // store owns library closure (Stage 5 of the package delivery).
+                // Loaded packages carry authoritative binding-to-module edges. Do not rediscover
+                // them from the filesystem or independently reconstruct an external library
+                // closure.
                 link_loaded_import_items(links, unit, import, loaded_links, &units_by_path);
                 continue;
             }
@@ -518,6 +584,12 @@ fn link_package_unit_imports(
     }
 }
 
+/// Link import bindings through explicit loaded-package edges without filesystem resolution.
+///
+/// Missing caller maps, bindings, and target nodes are ignored. Export sets come from the caller's
+/// namespace table. All target functions and consts receive source IDs, but only exported names
+/// become caller targets. Unlike ordinary sibling linking, this path records no parameter metadata
+/// or device routes.
 fn link_loaded_import_items(
     links: &mut PackageMirLinkAccumulator,
     unit: &AnalyzedProgramNode,
@@ -549,9 +621,8 @@ fn link_loaded_import_items(
         links
             .namespaces
             .insert((unit.path.clone(), import_item.def_id), exports.clone());
-        // D5.1: allocate every function source; module-private
-        // helpers are reached from exported functions of the
-        // same module. Only exports become call targets.
+        // Exported bodies can call module-private helpers, so all function sources need identities
+        // even though the caller's namespace exposes only exported names.
         for function in top_level_functions(sibling) {
             let synthetic = *links
                 .source_rewrites
@@ -582,6 +653,10 @@ fn link_loaded_import_items(
     }
 }
 
+/// Copy a package import's names out of its interner before querying the mutable library cache.
+///
+/// The delegated site linker records refusals in `links.diagnostics` and leaves partial state
+/// private to the accumulator.
 fn link_library_import_module(
     links: &mut PackageMirLinkAccumulator,
     unit: &AnalyzedProgramNode,
@@ -611,6 +686,10 @@ fn link_library_import_module(
     link_library_import_site(links, &site, module, library_resolver, library_cache);
 }
 
+/// Derive the caller-visible export set for each sibling import item and register its sources.
+///
+/// A selective import's export surface is stored under its import-path spelling rather than the
+/// bound member name. Missing namespace metadata is treated as an empty export set.
 fn link_sibling_import_items(
     links: &mut PackageMirLinkAccumulator,
     unit: &AnalyzedProgramNode,
@@ -648,6 +727,13 @@ fn link_sibling_import_items(
     }
 }
 
+/// Share one sibling's source identities across imports while exposing only `exports` to this
+/// caller.
+///
+/// Records all top-level functions, their parameter metadata, and all const declarations, including
+/// private dependencies. Device-bearing function exports also carry the supplied package product
+/// name and sibling module segments as their external identity. Repeated imports reuse synthetic
+/// IDs but may append duplicate const or device-route rows.
 fn link_sibling_import_item(
     links: &mut PackageMirLinkAccumulator,
     caller_path: &Path,
@@ -659,13 +745,9 @@ fn link_sibling_import_item(
     links
         .namespaces
         .insert((caller_path.to_path_buf(), import_def_id), exports.clone());
-    // SGR-U0: a sibling device export is an imported-device route for every
-    // consumer unit of the package. The body is package-owned source, so the
-    // route is composable by construction; without the route the consumer's
-    // generic instantiation registers no device entry (the spike-3 gap) and
-    // the target seam sees a zero-kernel package.
-    // D5.1: allocate every function source, not only exports — module-private
-    // helpers are reached from exported functions of the same module.
+    // Device-bearing siblings need the same route-to-template association as libraries so a
+    // caller's generic instantiation can register a device entry. Private helper functions also
+    // need source IDs because exported bodies may call them, even without a caller-visible target.
     for function in top_level_functions(sibling) {
         let synthetic = *links
             .source_rewrites
@@ -726,6 +808,13 @@ fn link_sibling_import_item(
     }
 }
 
+/// Register a resolved library's functions, consts, and device routes for every binding at a site.
+///
+/// An empty item list is a no-op. Interface or analysis failures become an unsupported-library
+/// diagnostic rather than exposing a partial link as success. All source functions and consts are
+/// allocated, but only interface exports become caller targets. The library is appended to the
+/// lowering closure once per interface path; caller-specific namespace edges are never deduplicated
+/// away. Cached reads/analysis may occur even if a later step records a diagnostic.
 fn link_library_import_site(
     links: &mut PackageMirLinkAccumulator,
     site: &LibraryImportSite,
@@ -774,12 +863,9 @@ fn link_library_import_site(
             .insert((site.caller_path.clone(), item.def_id), exports.clone());
         // Allocate every function source, not only public call targets. Private
         // functions can be reached from an exported function in the same module.
-        // Route→synthetic join (KPC-WIRE done_when (c)): every device-bearing
-        // function of the linked library becomes an imported-device route
-        // keyed by the synthetic template source the package rewrite will
-        // give that function's generic template. Joining here — where both
-        // the interface (role + body channel) and the allocated synthetic
-        // live — is caller-independent, so one route serves every consumer.
+        // Join device contracts while both the source interface and synthetic template ID are
+        // available. The resulting identity is independent of the importing caller and can follow
+        // the template into package instantiation.
         for function in &functions {
             let synthetic = *links
                 .source_rewrites
@@ -833,9 +919,8 @@ fn link_library_import_site(
                 );
             }
         }
-        // D5.1: module-private consts are linked too — an exported const
-        // initializer or function body may reference them — but only exports
-        // become member-reference targets.
+        // Exported initializers and bodies can reference private consts. Carry their declarations
+        // for transplantation without making them namespace member targets.
         for member in &consts {
             let exported = exports.contains(&member.name);
             link_const_member(
@@ -861,6 +946,11 @@ fn link_library_import_site(
     }
 }
 
+/// Snapshot declared top-level functions and resolvable reverse-AD companions from a library.
+///
+/// Declared functions retain parameter omission/default metadata in their source arenas. Generated
+/// companions have no HIR parameter list and use an empty metadata vector. An unresolvable
+/// companion is omitted and adds a diagnostic; other functions are still collected.
 fn collect_library_functions(
     links: &mut PackageMirLinkAccumulator,
     site: &LibraryImportSite,
@@ -918,6 +1008,9 @@ fn collect_library_functions(
     functions
 }
 
+/// Clone every declared top-level library const in HIR order, without filtering visibility.
+///
+/// These declarations still require the library's type table and interner for transplantation.
 fn collect_library_consts(analysis: &radix_module::driver::AnalyzedModule) -> Vec<TopLevelConst> {
     analysis
         .hir
@@ -936,17 +1029,14 @@ fn collect_library_consts(analysis: &radix_module::driver::AnalyzedModule) -> Ve
         .collect::<Vec<_>>()
 }
 
-/// Whether a declared `@ radix backward` companion can be linked by the
-/// package-MIR path.
+/// Check the symbol and primal prerequisites for linking a reverse-AD companion.
 ///
-/// The companion must carry a typed resolver symbol — the same gate the
-/// file-interface extractor applies, since the interface only declares
-/// companions whose symbol resolves (`file_interface.rs` companion loop) —
-/// and its primal must be a valid reverse-AD companion candidate (present in
-/// HIR with a return type and at least one tensor parameter). Without the
-/// latter, radix's snapshot pass skips the primal and no companion function
-/// is generated, so the link target would dangle into an unstable
-/// runner-internal `missing MIR function` error.
+/// Requires a typed resolver symbol for the companion and a top-level HIR function for the primal,
+/// with a return type and at least one parameter accepted by `companion_abi::differentiates` (a
+/// tensor after access/alias peeling). A failed prerequisite returns false so collection can emit a
+/// named refusal instead of installing a target whose generated body would be missing. This checks
+/// presence of a symbol type, not that it is a particular function signature or a generated MIR
+/// body.
 fn companion_resolves(
     analysis: &radix_module::driver::AnalyzedModule,
     primal_def_id: DefId,
@@ -973,10 +1063,15 @@ fn companion_resolves(
         return false;
     }
     function.params.iter().any(|param| {
-        radix_module::semantic::tensor_type_directed::is_tensor_type(param.ty, &analysis.types)
+        radix_module::semantic::companion_abi::differentiates(param.ty, &analysis.types)
     })
 }
 
+/// Expand interpreted library imports breadth-first, appending newly discovered library sources.
+///
+/// Interface paths deduplicate the work queue so cycles terminate, while every import site still
+/// installs caller-specific targets. Cache/resolve failures add unsupported-library diagnostics and
+/// traversal continues through the remaining sites.
 fn link_nested_library_imports(
     links: &mut PackageMirLinkAccumulator,
     library_resolver: &LibraryResolver,
@@ -1021,6 +1116,11 @@ fn link_nested_library_imports(
     }
 }
 
+/// Snapshot a cached library's HIR imports in declaration order, owning all relevant spellings.
+///
+/// Returns an empty vector when there are no imports and propagates a cache/analysis diagnostic on
+/// failure. Every import kind is included here; the caller asks `LibraryResolver` to resolve each
+/// specifier and rejects any that cannot be resolved as a library.
 fn nested_library_import_sites(
     import: &LibraryImportBinding,
     library_resolver: &LibraryResolver,
@@ -1055,18 +1155,16 @@ fn nested_library_import_sites(
         .collect())
 }
 
-/// Link genus-method call targets for methods on linked source nominals
-/// (FMIR e2e-hardening CTO-1).
+/// Register cross-module struct-method targets using each caller's imported nominal identities.
 ///
-/// Every linked source module's public struct methods get a package-MIR
-/// synthetic source (same discipline as top-level functions, so cross-unit
-/// def-id collisions stay impossible and S1 U3 reachability prunes unused
-/// methods), and each method call is registered per caller: key = the
-/// caller's entry-side nominal `DefId` for the source struct (the receiver
-/// type every caller analysis carries after the canonical nominal import) +
-/// method name → the synthetic. The rewrite pass then lowers
-/// `receiver.method(args)` to `Path(synthetic)(receiver, args)`, which the
-/// merged program resolves to the source method function.
+/// Source methods are taken from HIR structs whose names occur as struct exports in their file
+/// interfaces; this collection does not separately filter method visibility. A caller must carry
+/// the matching imported struct identity in its resolver. Sources lacking interface identity,
+/// unmatched nominals, and failed cache queries are skipped. Same-module calls need no link here.
+///
+/// Each source-path/method-definition pair shares one synthetic ID across callers. Keys remain
+/// caller-specific because imported nominal definitions belong to the caller's analysis. This runs
+/// after library closure discovery so nested library callers are included as well as package nodes.
 fn link_library_method_targets(
     links: &mut PackageMirLinkAccumulator,
     package: &AnalyzedProgram,
@@ -1077,10 +1175,15 @@ fn link_library_method_targets(
     // units are already in `package`; library units come from the cache. The
     // cache borrows are released after each extraction so the caller pass
     // below can re-borrow each library analysis independently.
+    /// Owned source-method catalogue, separated from cache borrows used for caller lookup.
     struct SourceStruct {
+        /// Source key for synthetic method allocation.
         source_path: PathBuf,
+        /// Interface identity used for imported nominal lookup; `None` makes this source
+        /// ineligible.
         identity: Option<radix_module::file_interface::InterfaceLibraryIdentity>,
-        /// (struct export name, method name, method def id)
+        /// Struct export name, source method name, and source method definition, in discovery
+        /// order.
         methods: Vec<(String, String, DefId)>,
     }
     let collect_methods =
@@ -1202,9 +1305,11 @@ fn link_library_method_targets(
     }
 }
 
-/// Fail-closed diagnostic for a library import the MIR package path cannot
-/// link. Preserves the `package_mir_library_imports_unsupported` identity;
-/// external-target consumers keep the previous silent-skip behavior.
+/// Append an unsupported-library diagnostic only for an interpreted consumer.
+///
+/// Adds `PKG001` with issue `package_mir_library_imports_unsupported`, the displayed caller file,
+/// and the original `import` argument. External-target consumers leave `diagnostics` unchanged; the
+/// helper does not print or terminate execution.
 pub(super) fn push_library_import_unsupported(
     diagnostics: &mut Vec<Diagnostic>,
     unit_path: &Path,
@@ -1224,10 +1329,12 @@ pub(super) fn push_library_import_unsupported(
     );
 }
 
-/// Fail-closed diagnostic for a declared `@ radix backward` companion that
-/// has no resolvable symbol in the library analysis. Stable identity
-/// `package_mir_companion_unresolved`; external-target consumers keep the
-/// previous silent-skip behavior.
+/// Append an unresolved reverse-AD companion diagnostic only for an interpreted consumer.
+///
+/// Used when `companion_resolves` rejects either the companion symbol or its primal's generation
+/// prerequisites. Adds `PKG001` with issue `package_mir_companion_unresolved`, caller file,
+/// `import`, and `companion` arguments. External-target consumers leave the diagnostic vector
+/// unchanged.
 pub(super) fn push_companion_unresolved(
     diagnostics: &mut Vec<Diagnostic>,
     unit_path: &Path,
@@ -1249,12 +1356,24 @@ pub(super) fn push_companion_unresolved(
     );
 }
 
+/// Source function identity and argument-omission metadata before synthetic ID allocation.
+///
+/// This is not a callable signature: defaults still belong to the defining analysis. For generated
+/// companions, an empty `params` vector means no HIR metadata, not necessarily a zero-argument ABI.
 pub(super) struct TopLevelFunction {
+    /// Source-interner spelling copied into an owned name for export matching.
     name: String,
+    /// Definition in the source analysis; meaningful across modules only with its source path.
     def_id: DefId,
+    /// Source-order parameter metadata; empty for zero-parameter declarations or generated
+    /// companions.
     params: Vec<ImportedParamMeta>,
 }
 
+/// Snapshot all declared top-level functions in HIR order, including module-private functions.
+///
+/// Names are resolved with the source interner and defaults are cloned without arena remapping. No
+/// methods or generated companions are included. An empty result means no function items.
 pub(super) fn top_level_functions(unit: &AnalyzedProgramNode) -> Vec<TopLevelFunction> {
     unit.analysis
         .hir
@@ -1281,28 +1400,45 @@ pub(super) fn top_level_functions(unit: &AnalyzedProgramNode) -> Vec<TopLevelFun
         .collect()
 }
 
+/// Source-side metadata used to fill omitted arguments after a function is package-linked.
+///
+/// This carries neither a parameter type nor its binding definition. Default expressions must be
+/// transplanted into the caller's arenas before being passed to MIR lowering.
 #[derive(Clone)]
 pub(super) struct ImportedParamMeta {
+    /// Whether callers may omit this argument, including optional markers and explicit defaults.
     pub optional: bool,
+    /// Analyzed default in the defining module's arenas, or `None` when no default was declared.
     pub default: Option<HirExpression>,
 }
 
+/// Defining-module context for a linked function's parameter omission/default metadata.
+///
+/// Stored under a synthetic function ID. `lower.rs` locates the source analysis by `source_path`
+/// and imports default expressions into each caller before supplying them to argument lowering.
 #[derive(Clone)]
 pub(super) struct ImportedFunctionParams {
+    /// Exact package-node or linked-library path owning the metadata's types, symbols, and
+    /// definitions.
     pub source_path: PathBuf,
+    /// One entry per source parameter in declaration order; an empty vector carries no defaults.
     pub params: Vec<ImportedParamMeta>,
 }
 
+/// Cloned top-level const paired with its source name and definition for later link allocation.
 pub(super) struct TopLevelConst {
+    /// Owned source spelling used to test export membership.
     name: String,
+    /// Definition in the source analysis, not yet a package synthetic definition.
     def_id: DefId,
+    /// Declaration whose initializer, type IDs, and symbols still belong to the source analysis.
     konst: HirConst,
 }
 
-/// Every top-level const data member of a sibling unit, exported or
-/// module-private (D5.1: exported initializers and bodies may reference
-/// private consts). Like [`top_level_functions`], this walks the analysis HIR
-/// so the synthetic def id and the const's value travel together.
+/// Snapshot all declared top-level consts in HIR order, including module-private dependencies.
+///
+/// Names are owned strings, but cloned declarations still use the source analysis's arenas. No
+/// synthetic IDs are allocated here. An empty result means the module has no constant items.
 pub(super) fn top_level_consts(unit: &AnalyzedProgramNode) -> Vec<TopLevelConst> {
     unit.analysis
         .hir
@@ -1322,10 +1458,11 @@ pub(super) fn top_level_consts(unit: &AnalyzedProgramNode) -> Vec<TopLevelConst>
         .collect()
 }
 
-/// Link one const data member: allocate a synthetic def id in the
-/// package-MIR range (same discipline as function sources), register the
-/// member reference target when the member is exported, and carry the const
-/// declaration for the entry lowering's transplant.
+/// Link one const data member: allocate a synthetic def id in the package-MIR range (same
+/// discipline as function sources), register the member reference target when the member is
+/// exported, and carry the const declaration for lowering's transplant. Repeated links reuse the
+/// synthetic ID but append another declaration row; the caller-target table is updated only when
+/// `exported` is true.
 fn link_const_member(
     links: &mut PackageMirLinkAccumulator,
     caller_path: &Path,
@@ -1359,6 +1496,14 @@ fn link_const_member(
     });
 }
 
+/// Rewrite one package node using its path and coherent analyzed state as the lookup context.
+///
+/// The tables must come from linking this package, not another analysis with coincident numeric
+/// IDs. Mutates the node's analysis exactly as `rewrite_analysis_namespace_calls` does.
+///
+/// # Errors
+/// Returns linked-method signature or namespace-call diagnostics. Earlier mutations are retained;
+/// callers must not proceed to lowering after an error.
 pub(super) fn rewrite_unit_namespace_calls(
     unit: &mut AnalyzedProgramNode,
     targets: &NamespaceCallTargets,
@@ -1376,6 +1521,29 @@ pub(super) fn rewrite_unit_namespace_calls(
     )
 }
 
+/// Make a caller's linked imports explicit in HIR before MIR lowering.
+///
+/// `unit_path` must exactly match the caller path used to build all four link tables. HIR,
+/// resolver, interner, and types must belong to the same analysis. Locale expansion adds consumer
+/// spellings to local copies of the namespace tables; the supplied tables themselves are not
+/// changed.
+///
+/// Rewrites enum variants first, then imported struct methods, shadowed namespace aliases, ordinary
+/// namespace calls/const reads, and selective imports. Ordinary namespace traversal covers entry,
+/// top-level function, and struct-method bodies, not top-level const initializers or parameter
+/// defaults. The supporting visitor passes use their normal whole-HIR traversal. Finally, available
+/// namespace signatures restore synthetic callee types and can recover unresolved catch bindings.
+/// Result types and explicit call-site type arguments survive successful call rewrites.
+///
+/// Success means these passes reported no refusal, not that every call has a link or that MIR is
+/// valid. Unknown receivers/targets can remain for subsequent lowering. This mutates HIR, interns
+/// locale spellings, and interns recovered function types; it performs no I/O.
+///
+/// # Errors
+/// Returns package diagnostics for a linked struct method with no recoverable signature or a
+/// recognized namespace call that has no supported function target. Method diagnostics stop before
+/// the ordinary namespace walk. Namespace diagnostics stop before final type recovery. Neither
+/// failure path rolls back earlier changes, so the caller must discard or stop using partial HIR.
 pub(super) fn rewrite_analysis_namespace_calls(
     unit_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
@@ -1395,24 +1563,16 @@ pub(super) fn rewrite_analysis_namespace_calls(
     let data_member_targets = &data_member_targets;
     let namespaces = &namespaces;
 
-    // S1 U2 VALUE members (operator ruling O1): namespace enum-variant value
-    // references (`module.VARIANT`) rewrite to the consumer variant `Path`
-    // before lowering, riding the nominal remap. The consumer analysis
-    // registered the imported enum variants (with their consumer defs) when
-    // it installed the file interface.
+    // Imported enum variants already have caller-side nominal identities. Resolve their value
+    // paths before the general member walk so they use variant construction, not const linking.
     rewrite_namespace_variant_members(analysis);
-    // FMIR e2e-hardening (CTO-1): method calls on linked library nominals
-    // rewrite to synthetic-path calls. The library's method is a separate
-    // definition in its own analysis, so the caller's `MethodCall` cannot
-    // resolve through the caller's own genus table — the rewrite makes the
-    // link explicit before lowering.
+    // Imported struct methods are definitions in another analysis, not in the caller's own method
+    // table. Explicit synthetic callees let lowering resolve those bodies after package merging.
     if let Some(methods) = method_targets.get(unit_path)
         && !methods.is_empty()
     {
-        // CG2-R08: recover the callee function type for every synthetic
-        // method-call target so a failable linked method keeps its
-        // try-call edge (a ty:None callee would lower as a plain call and
-        // orphan the cape handler's blocks, PKG001).
+        // Recover signatures before replacing methods: an untyped synthetic callee would lose the
+        // error continuation of a failable call, leaving its handler blocks unreachable.
         let method_function_types = synthetic_method_function_types(analysis, methods);
         let mut rewriter = LibraryMethodCallRewriter {
             types: &analysis.types,
@@ -1434,10 +1594,8 @@ pub(super) fn rewrite_analysis_namespace_calls(
         }
     }
     let mut diagnostics = Vec::new();
-    // FMIR e2e-hardening (CTO-1): fix up namespace calls whose receiver is
-    // keyed by a non-import `DefId` (an import alias shadowed by a local of
-    // the same name can make the semantic namespace reference carry a
-    // generated def instead of the import item's def).
+    // A shadowed import alias can leave a namespace receiver keyed by a local definition. Repair
+    // those identities before the ordinary walk, which only recognizes import-item definitions.
     rewrite_shadowed_alias_namespace_calls(unit_path, analysis, targets, &mut diagnostics);
     if let Some(entry) = &mut analysis.hir.entry {
         rewrite_block(
@@ -1507,11 +1665,8 @@ pub(super) fn rewrite_analysis_namespace_calls(
         );
     }
 
-    // pkg001-mir-fix: recover the callee function type on every synthetic
-    // namespace-call target the rewrites above installed, so the radix MIR
-    // lowerer can emit the try-call for failable library calls (a callee
-    // without a type cannot be distinguished from a non-failable call and the
-    // cape handler's blocks orphan).
+    // Do not run type recovery on a rejected rewrite. On success, restore available synthetic
+    // namespace signatures so the lowerer's callee-type fallback preserves failable-call edges.
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -1539,6 +1694,11 @@ pub(super) fn rewrite_analysis_namespace_calls(
     Ok(())
 }
 
+/// Rewrite statement payloads in order, then the block's optional tail expression.
+///
+/// Uses the caller path/interner and link tables under `rewrite_expr`'s contract. Empty blocks are
+/// unchanged. Refusals append to `diagnostics` without stopping or rolling back the block walk;
+/// this helper does not run the whole-analysis callee/catch type recovery passes.
 pub(super) fn rewrite_block(
     unit_path: &Path,
     block: &mut HirBlock,
@@ -1572,6 +1732,11 @@ pub(super) fn rewrite_block(
     }
 }
 
+/// Rewrite a statement's expressions and nested guard bodies without changing its binding shape.
+///
+/// Uses the same caller context as `rewrite_expr` and appends diagnostics to the supplied sink.
+/// Locals without initializers and control-only statements need no traversal. This operates on HIR
+/// structure, not runtime control flow: later statements are still visited after a return.
 pub(super) fn rewrite_stmt(
     unit_path: &Path,
     stmt: &mut HirStatement,
@@ -1649,10 +1814,11 @@ pub(super) fn rewrite_stmt(
 
 /// The synthetic direct call that replaces a linked namespace call.
 ///
-/// Explicit call-site type arguments ride the rewritten direct call so
-/// same-module generic lowering runs. Inferred call sites carry empty
-/// `type_args` (semantic lowering writes HIR type args only for spelled
-/// `<...>` arguments), so one forward covers both forms.
+/// Explicit call-site type arguments ride the rewritten direct call so same-module generic lowering
+/// runs. Empty `type_args` remain empty for inference. The namespace receiver is not an argument;
+/// it supplies the new callee's ID and span. Argument/type-argument vectors are consumed with
+/// `mem::take`, and the new callee starts untyped pending recovery by `SyntheticCalleeTypePass`.
+/// The enclosing call's conversion slot is initialized to `None`.
 fn synthetic_namespace_call_kind(
     receiver: &HirExpression,
     target_def: DefId,
@@ -1673,6 +1839,18 @@ fn synthetic_namespace_call_kind(
     )
 }
 
+/// Recursively rewrite supported namespace calls and const reads within one HIR expression.
+///
+/// `unit_path`, receiver definitions, member symbols, and `interner` must refer to the caller used
+/// to build the tables. A call target replaces `Call(Field(...), ...)` or `MethodCall(...)` with a
+/// direct synthetic path call, forwarding type arguments and arguments without a namespace
+/// receiver. A const target replaces a field read with a synthetic path while retaining its
+/// analyzed type. The enclosing expression's ID, result type, and span are preserved.
+///
+/// A known namespace without a callable target adds a diagnostic; an unrecognized receiver remains
+/// for other lowering. Recursive payloads continue to be visited even when diagnostics accumulate.
+/// This helper neither expands locale aliases nor rewrites selective imports, nominal methods, or
+/// variants, and freshly built namespace callees have no type until whole-analysis recovery runs.
 pub(super) fn rewrite_expr(
     unit_path: &Path,
     expr: &mut HirExpression,
@@ -2085,10 +2263,8 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        // NR-3 (nary-range-walk): the Cartesian range product rewrites every
-        // range extent and the body exactly like the lockstep series — one
-        // rewrite walk, no equal-length policy attached (the product is a
-        // declared-domain walk, never a zip).
+        // Every Cartesian range extent can contain a linked call, just like the loop body. This
+        // traversal adds no equal-length policy: range products are not lockstep iteration.
         HirExpressionKind::IteraRange { ranges, body, .. } => {
             for range in ranges {
                 rewrite_expr(
@@ -2341,8 +2517,7 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        // UT: the capture boundary's body is an ordinary block for namespace
-        // rewriting.
+        // Error capture changes runtime control flow, not the namespace identities inside its body.
         HirExpressionKind::Trap(body) => rewrite_block(
             unit_path,
             body,
@@ -2493,6 +2668,12 @@ pub(super) fn rewrite_expr(
     }
 }
 
+/// Clone a target table and add caller-locale aliases for this unit's imported export names.
+///
+/// Starts from a clone and adds or updates only this caller's surface-name keys. Definitions absent
+/// from the resolver are skipped. Resolving canonical names can intern new symbols, so entries are
+/// processed in stable import-definition/name order. Values support function and const target
+/// tables.
 fn expand_locale_namespace_targets<V: Clone>(
     unit_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
@@ -2519,6 +2700,11 @@ fn expand_locale_namespace_targets<V: Clone>(
     expanded
 }
 
+/// Add caller-locale export spellings to a cloned namespace-recognition table.
+///
+/// Both canonical and surface names must be recognized by diagnostics, just as they are by target
+/// lookup. Definitions missing from the resolver are skipped; names and unrelated callers remain
+/// intact. Sorting import definitions keeps any interner growth independent of hash iteration.
 fn expand_locale_namespace_exports(
     unit_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
@@ -2557,6 +2743,11 @@ fn expand_locale_namespace_exports(
     expanded
 }
 
+/// Look up a synthetic function for a direct namespace receiver and member symbol.
+///
+/// Requires the caller's interner and exact link-table path. Only `Path(import_def)` receivers are
+/// eligible. `None` means a different receiver shape or no exact caller/import/member key; it does
+/// not itself diagnose an unsupported call or prove that the receiver is not a namespace.
 pub(super) fn namespace_call_target(
     unit_path: &Path,
     receiver: &HirExpression,
@@ -2573,8 +2764,11 @@ pub(super) fn namespace_call_target(
         .copied()
 }
 
-/// Resolve a linked const data-member reference (`Field(Path(namespace),
-/// member)` value position) to its synthetic def id.
+/// Look up the synthetic const for a direct namespace member read.
+///
+/// `receiver` must be `Path(import_def)` and `member` must belong to the caller's `interner`.
+/// `None` means another receiver shape or no exact caller-path/import/member entry. This performs
+/// no mutation or diagnostic emission and does not accept callable targets.
 pub(super) fn namespace_data_member_target(
     unit_path: &Path,
     receiver: &HirExpression,
@@ -2591,6 +2785,14 @@ pub(super) fn namespace_data_member_target(
         .copied()
 }
 
+/// Describe a recognized namespace call that failed function-target lookup.
+///
+/// Call only after `namespace_call_target` returned `None`: an exported name is classified as a
+/// non-function here without independently consulting the call table. Reasons distinguish
+/// `non_function_namespace_member`, `namespace_member_not_exported`, and `nested_namespace_call`.
+/// The returned package diagnostic includes the caller file, `reason`, and `member` arguments.
+/// `None` means the receiver is not a path/field chain or its root has no namespace export entry;
+/// even an empty registered export set is sufficient to recognize a namespace and report failure.
 pub(super) fn namespace_call_diagnostic(
     unit_path: &Path,
     receiver: &HirExpression,
@@ -2632,6 +2834,10 @@ pub(super) fn namespace_call_diagnostic(
     ))
 }
 
+/// Decompose a path-rooted field chain into its root definition and ordered field spellings.
+///
+/// A bare path yields an empty vector. `None` means any non-path/non-field receiver occurs in the
+/// chain. Symbols must belong to `interner`; this only recognizes shape, not namespace membership.
 pub(super) fn namespace_receiver_path(
     expr: &HirExpression,
     interner: &Interner,
@@ -2647,19 +2853,16 @@ pub(super) fn namespace_receiver_path(
     }
 }
 
-/// Rewrite namespace enum-variant value references (`module.VARIANT`) into
-/// `Path(consumer variant def)` before lowering (codex-gap S1 U2, operator
-/// ruling O1 VALUE members).
+/// Replace namespace enum-variant value reads with the resolver's caller-side variant paths.
 ///
-/// The entry's HIR carries `Field(Path(namespace), variant)` for variant
-/// value references (the resolve/lower path only special-cases enum variants
-/// reached through a local enum identifier). The consumer analysis registered
-/// the imported enum's variants — with their consumer `DefId`s — when it
-/// installed the module's file interface, so the rewrite resolves the variant
-/// through the analysis resolver and lowers through the entry's variant
-/// aggregate seam.
+/// Imported file-interface metadata supplies the variant definitions. Only fields whose receiver is
+/// a path and whose namespace/member pair resolves as a variant change. The expression retains its
+/// analyzed enum type so lowering can construct the aggregate using caller nominal metadata;
+/// unresolved fields are left for the other member passes or later lowering.
 fn rewrite_namespace_variant_members(analysis: &mut radix_module::driver::AnalyzedModule) {
+    /// Use imported variant identities rather than allocating source-function/const identities.
     struct VariantMemberRewriter<'a> {
+        /// Resolver from the same analysis as the HIR being visited.
         resolver: &'a Resolver,
     }
 
@@ -2691,27 +2894,45 @@ fn rewrite_namespace_variant_members(analysis: &mut radix_module::driver::Analyz
     rewriter.visit_program_mut(&mut analysis.hir);
 }
 
+/// Recover synthetic call targets when a namespace alias is represented by a local definition.
+///
+/// All borrowed semantic tables must describe the HIR being visited. The import/name indexes are
+/// prepared by `rewrite_shadowed_alias_namespace_calls`; this is not a general name-based overload
+/// search. Synthetic local receivers are protected when a genuine intrinsic or local nominal method
+/// resolves on their type. Rewrites retain the call result type and leave new callee types for the
+/// later namespace-signature recovery pass.
 pub(super) struct ShadowedAliasRewriter<'a> {
+    /// Caller path scoping every target lookup and any caller-owned diagnostics.
     pub(super) unit_path: &'a Path,
+    /// Caller symbol table, used when the receiver is not a HIR-synthetic binding.
     pub(super) resolver: &'a Resolver,
+    /// Caller interner owning method symbols and binding names.
     pub(super) interner: &'a Interner,
+    /// Linked namespace functions keyed by caller path, import definition, and member spelling.
     pub(super) targets: &'a NamespaceCallTargets,
+    /// Effective import binding spelling to its caller-side import-item definition.
     pub(super) imports: &'a HashMap<String, DefId>,
-    /// `DefId` → binding name for every definition introduced by HIR lowering
-    /// (params, locals, itera/cape/pattern bindings, closure params, entry
-    /// args). These synthetic defs (>= `1_000_000`) are never registered in the
-    /// resolver's symbol table, so this HIR-derived map is the only way to
-    /// recover a synthetic receiver's name.
+    /// HIR definition to binding symbol, including params, locals, patterns, handlers, and loops.
+    /// HIR-synthetic definitions need this index because resolver lookup may not provide a symbol.
     pub(super) local_names: &'a HashMap<DefId, Symbol>,
+    /// Caller type arena used to distinguish genuine methods from shadowed namespace references.
     pub(super) types: &'a TypeTable,
-    /// `(owner def, method symbol)` pairs for the unit's own genus/interface
-    /// methods: a synthetic receiver whose method resolves on its own type is
-    /// a genuine method call and must never be rewritten into a namespace
-    /// call, even when the receiver's name shadows an import binding.
+    /// `(owner def, method symbol)` pairs for the unit's own genus/interface methods: a synthetic
+    /// receiver whose method resolves on its own type is a genuine method call and must never be
+    /// rewritten into a namespace call, even when the receiver's name shadows an import binding.
     pub(super) genus_methods: &'a HashSet<(DefId, Symbol)>,
+    /// Borrowed diagnostic sink; the current visitor and lookup do not append to it.
     pub(super) diagnostics: &'a mut Vec<Diagnostic>,
 }
 impl ShadowedAliasRewriter<'_> {
+    /// Return a shadowed alias's linked function target, leaving directly keyed calls to the main
+    /// walk.
+    ///
+    /// Requires a path receiver. HIR-synthetic receivers use `local_names` and must not resolve a
+    /// genuine method on their type. Other receivers require a resolver `Module` or `Local` symbol
+    /// whose spelling matches an import binding. `arg_count` is used only for intrinsic-method
+    /// recognition, not target arity checking. `None` also covers missing names, types of symbol
+    /// other than module/local, or absent link entries; this lookup emits no diagnostic.
     pub(super) fn import_target(
         &self,
         receiver: &HirExpression,
@@ -2733,16 +2954,9 @@ impl ShadowedAliasRewriter<'_> {
         {
             return None;
         }
-        // A HIR-generated receiver def (>= 1_000_000) is a synthetic binding
-        // introduced by HIR lowering. The `forma`-shadowing shape is exactly a
-        // LOCAL whose name shadows an import binding: the semantic namespace
-        // reference then carries the local's synthetic def instead of the
-        // import item's def. Synthetic defs are absent from the resolver
-        // symbol table, so the binding name is recovered from the HIR
-        // def→name map and resolved to the receiver's OWN import binding —
-        // never a name sweep across the unit's imports (which rewrites any
-        // ordinary method call on a local whose method happens to match an
-        // imported module's export, e.g. `h1b.gelu()` → `nn.gelu(h1b)`).
+        // Match the receiver's own binding name, never all imports exporting the same method.
+        // Otherwise an ordinary local method call could be captured by an unrelated namespace.
+        // HIR-synthetic bindings need the HIR name index rather than resolver-symbol lookup.
         if def.is_hir_synthetic() {
             let binding_name = self.local_names.get(def).copied()?;
             let local_name = self.interner.resolve(binding_name).to_owned();
@@ -2787,9 +3001,12 @@ impl ShadowedAliasRewriter<'_> {
         )
     }
 
-    /// Whether `method` resolves as a genuine method on `receiver`'s type:
-    /// the promoted intrinsic registry, or a genus/interface method on the
-    /// receiver's (normalized) struct type.
+    /// Protect synthetic local receivers with a recognized intrinsic or local struct method.
+    ///
+    /// Peels one alias layer, checks the intrinsic registry with the argument count, then checks a
+    /// struct or applied-struct owner in `genus_methods`. Missing types and other shapes return
+    /// false; this is a guard for the rewrite, not full method resolution or recursive type
+    /// normalization.
     fn method_resolves_on_receiver_type(
         &self,
         receiver: &HirExpression,
@@ -2863,17 +3080,12 @@ impl HirVisitorMut for ShadowedAliasRewriter<'_> {
     }
 }
 
-/// Rewrite namespace calls whose receiver `Path` carries a NON-import
-/// `DefId` (FMIR e2e-hardening CTO-1).
+/// Recover namespace calls whose receiver path carries a shadowing local's definition.
 ///
-/// When an import alias is shadowed by a local of the same name (gradus uses
-/// `importa ex "gradus:shape" … forma` and function params named `forma`),
-/// the semantic analysis can key the namespace reference by a generated def
-/// instead of the import item's def; the main namespace-call rewrite then
-/// misses the target and the call fails with "method call before
-/// runtime/provider MIR lowering" at library lowering. This pass resolves the
-/// receiver's symbol name back to the import binding and rewrites the call to
-/// the linker's synthetic target.
+/// The ordinary namespace walk only keys import-item definitions. Build import binding names,
+/// HIR-introduced definition names, and local nominal method names so `ShadowedAliasRewriter` can
+/// recover the receiver's own import without sweeping unrelated namespaces. No imports means no
+/// work. This mutates HIR but the current rewriter does not append to the supplied diagnostic sink.
 fn rewrite_shadowed_alias_namespace_calls(
     unit_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
@@ -2897,11 +3109,8 @@ fn rewrite_shadowed_alias_namespace_calls(
     if imports.is_empty() {
         return;
     }
-    // Synthetic HIR bindings (params, locals, itera/cape/pattern bindings,
-    // closure params) are allocated >= 1_000_000 by HIR lowering and are never
-    // registered in the resolver's symbol table, so their names must be
-    // recovered from the HIR itself: every definition introduction in the
-    // program (items, params, locals, patterns, handlers, loop bindings).
+    // HIR lowering introduces bindings that resolver-symbol lookup does not cover. The definition
+    // visitor recovers their names without trying to infer a binding from uses of the receiver.
     let mut local_names: HashMap<DefId, Symbol> = HashMap::new();
     {
         let mut collector = LocalNameCollector {
@@ -2944,10 +3153,12 @@ fn rewrite_shadowed_alias_namespace_calls(
 
 /// Collect every `DefId → Symbol` definition introduction in a program.
 ///
-/// The HIR visitor's `visit_def` fires for items, parameters, locals,
-/// patterns, imports, methods, fields, handlers, and loop bindings — exactly
-/// the bindings a synthetic method-call receiver can carry.
+/// The HIR visitor's `visit_def` fires for items, parameters, locals, patterns, imports, methods,
+/// fields, handlers, and loop bindings — exactly the bindings a synthetic method-call receiver can
+/// carry.
 struct LocalNameCollector<'a> {
+    /// Definition/name index in the visited analysis; repeated definitions overwrite earlier
+    /// entries.
     names: &'a mut HashMap<DefId, Symbol>,
 }
 impl radix_module::hir::visit::HirVisitor for LocalNameCollector<'_> {
@@ -2956,33 +3167,39 @@ impl radix_module::hir::visit::HirVisitor for LocalNameCollector<'_> {
     }
 }
 
-/// Rewrite method calls on linked library nominals into synthetic-path calls
-/// (FMIR e2e-hardening CTO-1).
+/// Rewrite method calls on linked source structs into typed synthetic-path calls.
 ///
-/// `receiver.method(args)` where `receiver`'s type is a linked library
-/// nominal becomes `Path(synthetic)(receiver, args)`: the receiver becomes
-/// the first positional argument (the library's method function takes the
-/// receiver as its first parameter), and the synthetic def id was allocated
-/// by [`link_library_method_targets`] for the library's method function, so
-/// the merged program resolves the call through the shared source key.
+/// `receiver.method(args)` where `receiver`'s type is a linked library nominal becomes
+/// `Path(synthetic)(receiver, args)`: the receiver becomes the first positional argument (the
+/// library's method function takes the receiver as its first parameter), and the synthetic def id
+/// was allocated by `link_library_method_targets` for the source method function, so the merged
+/// program resolves the call through the shared source key.
 struct LibraryMethodCallRewriter<'a> {
+    /// Caller arena used to peel receiver wrappers and identify imported nominal structs.
     types: &'a radix_module::semantic::TypeTable,
+    /// Caller interner owning method-name symbols.
     interner: &'a Interner,
+    /// Caller nominal struct definition and method spelling to synthetic source definition.
     methods: &'a HashMap<(DefId, String), DefId>,
-    /// CG2-R08: recovered function type (with its error half) per
-    /// `(receiver nominal struct def, method name)`, so a failable linked
-    /// method's synthetic callee keeps its try-call edge. A method absent
-    /// from this map fails closed (diagnostic) instead of installing a
-    /// silent `ty: None` callee.
+    /// Recovered function types in `types`, including their error result. A linked method missing
+    /// from this map produces a diagnostic instead of an untyped synthetic callee.
     method_function_types: &'a HashMap<(DefId, String), radix_types::TypeId>,
+    /// Signature-recovery refusals converted to file-scoped package diagnostics by the caller.
     diagnostics: Vec<String>,
 }
 
 impl LibraryMethodCallRewriter<'_> {
+    /// Resolve a receiver's struct identity, or return `None` if it has no type or no struct
+    /// payload.
     fn receiver_struct_def(&self, receiver: &HirExpression) -> Option<DefId> {
         self.receiver_struct_def_from_ty(receiver.ty?)
     }
 
+    /// Peel access/nullability and alias, reference, or applied wrappers to find a struct
+    /// definition.
+    ///
+    /// `ty` belongs to the caller arena. Other terminal types return `None`. Recursion assumes
+    /// valid, acyclic wrapper types; it performs no cycle detection.
     fn receiver_struct_def_from_ty(&self, ty: radix_types::TypeId) -> Option<DefId> {
         // Typecheck peels access markers and nullability before method lookup.
         // The package-MIR rewrite must too: `mut t.get()` / `t ∪ nihil` on a
@@ -3001,10 +3218,14 @@ impl LibraryMethodCallRewriter<'_> {
         }
     }
 
-    /// Build the synthetic call pieces for either HIR method-call shape:
-    /// the canonical `MethodCall(receiver, method, …)` form or the converted
-    /// `Call(Field(receiver, method), …)` form. The latter is also used for
-    /// method calls whose receiver is itself a projection.
+    /// Build the synthetic call pieces for either HIR method-call shape: the canonical
+    /// `MethodCall(receiver, method, …)` form or the converted `Call(Field(receiver, method), …)`
+    /// form. The latter is also used for method calls whose receiver is itself a projection.
+    ///
+    /// On success consumes both vectors, prepends a cloned receiver as an unnamed, non-spread
+    /// argument without an access marker, and returns a callee with the recovered function type.
+    /// `None` leaves the vectors unchanged: unlinked receivers/methods are ignored, while linked
+    /// methods missing a signature append a diagnostic. Receiver/type IDs use the caller's arenas.
     fn synthetic_call_parts(
         &mut self,
         receiver: &HirExpression,
@@ -3018,10 +3239,8 @@ impl LibraryMethodCallRewriter<'_> {
             .methods
             .get(&(struct_def, method_name.clone()))
             .copied()?;
-        // CG2-R08: recover the callee's function type so the MIR lowerer
-        // keeps the try-call edge for failable methods; a method whose
-        // signature cannot be recovered fails closed instead of silently
-        // emitting a ty:None callee.
+        // A known link without a signature is not safe to rewrite: an untyped callee would erase
+        // the distinction between ordinary calls and calls with an error continuation.
         let Some(function_ty) = self
             .method_function_types
             .get(&(struct_def, method_name.clone()))
@@ -3032,6 +3251,8 @@ impl LibraryMethodCallRewriter<'_> {
             ));
             return None;
         };
+        // The old receiver disappears with the method-call node. Putting it only in the argument
+        // vector preserves one evaluation and exposes the source method's receiver parameter.
         let mut call_args = std::mem::take(args);
         let mut new_args = Vec::with_capacity(call_args.len() + 1);
         new_args.push(HirCallArg {
@@ -3052,8 +3273,9 @@ impl LibraryMethodCallRewriter<'_> {
     }
 }
 
-/// Replace a rewritten method call in place with its synthetic direct-call
-/// form, keeping the original expression's id, type and span.
+/// Replace a rewritten method call in place with its synthetic direct-call form, keeping the
+/// original expression's id, type and span. The direct-call conversion slot becomes `None`; the
+/// supplied callee already carries its recovered caller-owned function type.
 fn replace_with_synthetic_call(
     expr: &mut HirExpression,
     callee: HirExpression,
@@ -3098,6 +3320,10 @@ impl HirVisitorMut for LibraryMethodCallRewriter<'_> {
     }
 }
 
+/// Rewrite argument expressions in slice order, retaining names, spread flags, markers, and spans.
+///
+/// Uses `rewrite_expr`'s caller context and appends to the shared diagnostic sink. An empty slice
+/// is a no-op; this does not insert omitted defaults or change argument binding/order.
 pub(super) fn rewrite_call_args(
     unit_path: &Path,
     args: &mut [HirCallArg],
@@ -3120,6 +3346,10 @@ pub(super) fn rewrite_call_args(
     }
 }
 
+/// Rewrite a handler's body under the caller context used by `rewrite_block`.
+///
+/// Binding definition, name, and type are unchanged here. Catch-type recovery is a separate
+/// whole-analysis pass; diagnostics from nested namespace calls append to the supplied sink.
 pub(super) fn rewrite_cape(
     unit_path: &Path,
     cape: &mut HirCape,
@@ -3140,6 +3370,10 @@ pub(super) fn rewrite_cape(
     );
 }
 
+/// Rewrite a match arm's body using `rewrite_expr` without changing its pattern or bindings.
+///
+/// Caller paths, symbols, and tables must match the arm's analysis. Namespace refusals append to
+/// the shared diagnostic sink; this traversal does not test whether the arm can execute.
 pub(super) fn rewrite_casu_arm(
     unit_path: &Path,
     arm: &mut HirCasuArm,
@@ -3160,6 +3394,10 @@ pub(super) fn rewrite_casu_arm(
     );
 }
 
+/// Rewrite computed/spread keys and an optional field value, preserving literal/identifier keys.
+///
+/// Uses `rewrite_expr`'s caller context and accumulates diagnostics. Key expressions are visited
+/// before values; `value == None` means there is no separate value expression to traverse.
 pub(super) fn rewrite_object_field(
     unit_path: &Path,
     field: &mut HirObjectField,
@@ -3197,6 +3435,11 @@ pub(super) fn rewrite_object_field(
     }
 }
 
+/// Rewrite index or call payload expressions inside an optional-chain link.
+///
+/// A member-only link contains no expression to rewrite. The enclosing receiver is handled by
+/// `rewrite_expr`; this helper preserves the link kind and does not turn the link's call itself
+/// into a direct namespace call. Nested payload refusals append to the supplied diagnostic sink.
 pub(super) fn rewrite_optional_chain(
     unit_path: &Path,
     chain: &mut HirOptionalChainKind,
@@ -3229,6 +3472,11 @@ pub(super) fn rewrite_optional_chain(
     }
 }
 
+/// Rewrite index or call payload expressions inside a non-null operation.
+///
+/// Value-only/member-only forms have no expression payload. Uses the same caller context and
+/// diagnostic policy as `rewrite_expr`, which already visits the enclosing receiver. The link kind
+/// and non-null assertion remain unchanged; only calls nested in its payloads can be linked here.
 pub(super) fn rewrite_non_null_chain(
     unit_path: &Path,
     chain: &mut radix_module::hir::HirNonNullKind,

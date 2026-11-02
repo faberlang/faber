@@ -151,6 +151,39 @@ fn lane_owned_scratch_row_with_inner_range_accepted() {
 }
 
 #[test]
+fn row_writes_two_constant_fields_accepted() {
+    accepted(&kernel(
+        "scratch[[i, 0]] ← 1.0
+        scratch[[i, 1]] ← 2.0",
+    ));
+    // Reads are compared with the whole write set, not just the last store.
+    accepted(&kernel(
+        "scratch[[i, 0]] ← 1.0
+        scratch[[i, 1]] ← 2.0
+        out[[i]] ← scratch[[i, 0]] + scratch[[i, 1]]",
+    ));
+    rejected(
+        &kernel(
+            "scratch[[i, 0]] ← 1.0
+            scratch[[i, 1]] ← 2.0
+            out[[i]] ← scratch[[i, 2]]",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn shifted_row_write_is_still_rejected() {
+    rejected(
+        &kernel(
+            "scratch[[i, 0]] ← 1.0
+            scratch[[i + 1, 1]] ← 2.0",
+        ),
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
 fn scratch_write_with_non_lane_leading_coordinate_rejected() {
     rejected(
         &kernel(

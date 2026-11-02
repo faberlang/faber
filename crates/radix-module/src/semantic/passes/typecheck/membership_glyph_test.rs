@@ -3,7 +3,7 @@
 //! the HIR.
 //!
 //! Tests assert diagnostic code, issue and args only, never prose. Acceptance is
-//! checked on the analysis path: `∉` has no emitter until unit 3b.
+//! checked on the analysis path without depending on a target emitter.
 
 use super::test_support::{analyze_ok_la, assert_analysis_accepts_la as assert_accepts};
 use crate::hir::{HirBinOp, HirExpressionKind, HirStatementKind};
@@ -79,9 +79,17 @@ fn collection_right_operand_negated_resolves_to_not_between() {
 #[test]
 fn range_held_in_a_binding_resolves_by_its_type() {
     let ops = resolved_ops(
-        "incipit { sit numerus x ← 5\n sit intervallum<numerus> fines ← 0‥10\n sit bivalens r ← x ∈ fines }",
+        "incipit { sit numerus x ← 5\n sit intervallum<numerus> fines ← 0‥10\n sit bivalens r ← x ∈ fines\n sit bivalens s ← x ∉ fines }",
     );
-    assert_eq!(ops, [HirBinOp::InRange]);
+    assert_eq!(ops, [HirBinOp::InRange, HirBinOp::NotInRange]);
+}
+
+#[test]
+fn stepped_range_membership_keeps_both_polarities() {
+    let ops = resolved_ops(
+        "incipit { sit numerus x ← 5\n sit intervallum<numerus, 2> fines ← 0‥10 per 2\n sit bivalens r ← x ∈ fines\n sit bivalens s ← x ∉ fines }",
+    );
+    assert_eq!(ops, [HirBinOp::InRange, HirBinOp::NotInRange]);
 }
 
 #[test]
@@ -131,16 +139,35 @@ fn collection_shapes_accept() {
 #[test]
 fn range_accepts_numeric_left_and_rejects_text_left() {
     assert_accepts("incipit { sit numerus n ← 5\n nota n ∈ 0‥10\n nota n ∉ 0‥10 }");
-    rejects("incipit { nota \"text\" ∈ 0‥3 }", "SEM011", "range_operand_must_be_numeric");
+    for glyph in ["∈", "∉"] {
+        rejects(
+            &format!("incipit {{ nota \"text\" {glyph} 0‥3 }}"),
+            "SEM011",
+            "range_operand_must_be_numeric",
+        );
+    }
 }
 
 #[test]
 fn float_left_is_not_a_range_bound() {
-    rejects(
-        "incipit { sit fractus f ← 5.0\n nota f ∈ 0‥10 }",
-        "SEM011",
-        "range_operand_must_be_numeric",
-    );
+    for glyph in ["∈", "∉"] {
+        rejects(
+            &format!("incipit {{ sit fractus f ← 5.0\n nota f {glyph} 0‥10 }}"),
+            "SEM011",
+            "range_operand_must_be_numeric",
+        );
+    }
+}
+
+#[test]
+fn range_membership_rejects_a_different_admitted_bound_type() {
+    for glyph in ["∈", "∉"] {
+        rejects(
+            &format!("functio probe(instans t) → bivalens {{ redde t {glyph} 0‥10 }}"),
+            "SEM010",
+            "range_operand_type_mismatch",
+        );
+    }
 }
 
 #[test]

@@ -2,6 +2,11 @@ use super::*;
 
 use radix::module::driver::Config;
 
+#[test]
+fn manifestless_runs_use_process_scoped_scratch_roots() {
+    assert_ne!(super::run_scratch_root(1), super::run_scratch_root(2));
+}
+
 fn tool_available(tool: &str) -> bool {
     super::super::ts_recipe::find_tool(tool, std::env::var_os("PATH").as_deref()).is_some()
 }
@@ -244,12 +249,13 @@ fn corpus_product(name: &str) -> PathBuf {
 /// Build one product corpus package through the real route and run the
 /// compiled launcher with `node`, asserting success and returning stdout.
 /// The build writes only under the package's own (git-ignored) `target/`.
-/// Returns `None` when `tsc`/`node` are not on `PATH`.
-fn build_and_run_corpus_product(name: &str) -> Option<String> {
-    if !tool_available("tsc") || !tool_available("node") {
-        eprintln!("tsc/node missing on PATH; skipping ts package run of {name}");
-        return None;
-    }
+/// These product checks require both external tools so they cannot pass by
+/// taking a tool-missing early exit.
+fn build_and_run_corpus_product(name: &str) -> String {
+    assert!(
+        tool_available("tsc") && tool_available("node"),
+        "tsc and node are required to verify the TypeScript product case {name}"
+    );
     let root = corpus_product(name);
     let program = build(&root).expect("package builds through the ts product route");
     assert!(program.launcher.is_file());
@@ -261,7 +267,7 @@ fn build_and_run_corpus_product(name: &str) -> Option<String> {
         output.status.success(),
         "node run of {name} failed: {output:?}"
     );
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 #[test]
@@ -275,9 +281,7 @@ fn the_four_contract_forms_build_and_run_on_ts() {
         ("alias-contract-import", "alias-contract-import.expected"),
         ("contract-import-wildcard", "contract-import.expected"),
     ] {
-        let Some(stdout) = build_and_run_corpus_product(name) else {
-            return;
-        };
+        let stdout = build_and_run_corpus_product(name);
         let expected =
             fs::read_to_string(corpus_product(name).join(golden)).expect("golden stdout");
         assert_eq!(stdout, expected, "{name} stdout");
@@ -290,9 +294,7 @@ fn hindi_combining_mark_identifiers_build_and_run_on_ts() {
     // signs): `स्वागत`, `संदेश`. The build must emit them whole, compile
     // them with the real `tsc`, and run with the real `node` to the
     // package's golden stdout.
-    let Some(stdout) = build_and_run_corpus_product("reader-locale/hi") else {
-        return;
-    };
+    let stdout = build_and_run_corpus_product("reader-locale/hi");
     let expected = fs::read_to_string(corpus_product("reader-locale/hi").join("src/main.expected"))
         .expect("golden stdout");
     assert_eq!(stdout, expected);
@@ -303,9 +305,7 @@ fn thai_combining_mark_identifiers_build_and_run_on_ts() {
     // Thai identifiers carry combining tone marks (`ค่า`, `ชื่อ`). The
     // expected stdout is the interpreter's own output for this package
     // (it ships no golden file).
-    let Some(stdout) = build_and_run_corpus_product("reader-locale/th-TH") else {
-        return;
-    };
+    let stdout = build_and_run_corpus_product("reader-locale/th-TH");
     assert_eq!(stdout, "ขอต้อนรับ, ทุกคน!\nจริง\n0\n0\n");
 }
 
@@ -314,9 +314,7 @@ fn regio_default_module_binding_builds_and_runs_on_ts() {
     // `import from "./planum"` with no spelled binding binds the sibling's
     // declared `module geometry` name, not the path segment; the built
     // program runs to its golden stdout.
-    let Some(stdout) = build_and_run_corpus_product("regio") else {
-        return;
-    };
+    let stdout = build_and_run_corpus_product("regio");
     let expected =
         fs::read_to_string(corpus_product("regio").join("regio.expected")).expect("golden stdout");
     assert_eq!(stdout, expected);

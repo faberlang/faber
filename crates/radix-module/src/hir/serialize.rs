@@ -90,6 +90,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         shape_obligations: shape_obligations_wire(&unit.shape_obligations),
         contract_roles: contract_roles_wire(&unit.types),
         kernel_requirements: kernel_requirements_wire(&unit.kernel_requirements),
+        kernel_eligibility: kernel_eligibility_wire(&unit.kernel_eligibility),
         tensor_edge_policies: tensor_edge_policies_wire(&unit.tensor_edge_policies),
         display_tokens: DisplayTokensWire {
             true_: unit.display_tokens.true_.clone(),
@@ -749,7 +750,7 @@ fn cli_command_wire(c: &crate::cli::CliCommand) -> CliCommandWire {
     }
 }
 
-fn cli_mode_wire(m: &crate::cli::CliMode) -> CliModeWire {
+fn cli_mode_wire(m: crate::cli::CliMode) -> CliModeWire {
     match m {
         crate::cli::CliMode::NotCli => CliModeWire::NotCli,
         crate::cli::CliMode::SingleCommand => CliModeWire::SingleCommand,
@@ -761,7 +762,7 @@ fn cli_program_wire(p: &crate::cli::CliProgram) -> CliProgramWire {
     CliProgramWire {
         name: p.name.clone(),
         entry_args: p.entry_args.clone(),
-        mode: cli_mode_wire(&p.mode),
+        mode: cli_mode_wire(p.mode),
         version: p.version.clone(),
         description: p.description.clone(),
         global_options: p.global_options.iter().map(cli_option_wire).collect(),
@@ -776,3 +777,49 @@ fn cli_program_wire(p: &crate::cli::CliProgram) -> CliProgramWire {
 #[cfg(test)]
 #[path = "serialize_test.rs"]
 mod tests;
+
+/// Portable proof facts retain stable diagnostic identity, never rendered text.
+pub(crate) fn kernel_eligibility_wire(
+    report: &crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
+) -> radix_hir_fhir::KernelEligibilityWire {
+    use crate::semantic::passes::kernel_eligibility::{EligibilityReason as R, EligibilityStatus as S};
+    use radix_hir_fhir::{EligibilityReasonWire as W, EligibilityStatusWire as T};
+    let mut functions: Vec<_> = report
+        .functions
+        .iter()
+        .map(|(id, row)| {
+            let status = match row.status {
+                S::Proven => T::Proven,
+                S::Conditional => T::Conditional,
+                S::Rejected => T::Rejected,
+                S::Unproven => T::Unproven,
+            };
+            let reasons = row
+                .reasons
+                .iter()
+                .map(|reason| match reason {
+                    R::Legality(error) => W::Legality(radix_hir_fhir::EligibilityDiagnosticWire {
+                        code: error.code.clone(),
+                        issue: error.issue.clone(),
+                        span: error.span,
+                        args: error.args.clone(),
+                    }),
+                    R::MissingBody => W::MissingBody,
+                    R::MissingAnalysis => W::MissingAnalysis,
+                    R::UnresolvedDependency(id) => W::UnresolvedDependency(*id),
+                    R::Generic => W::Generic,
+                    R::OutsideSupportedSubset(span) => W::OutsideSupportedSubset(*span),
+                    R::UnknownCall(span) => W::UnknownCall(*span),
+                    R::Recursion => W::Recursion,
+                    R::Dependency(id) => W::Dependency(*id),
+                })
+                .collect();
+            (
+                *id,
+                radix_hir_fhir::FunctionEligibilityWire { status, reasons, dependencies: row.dependencies.clone() },
+            )
+        })
+        .collect();
+    functions.sort_unstable_by_key(|(id, _)| id.0);
+    radix_hir_fhir::KernelEligibilityWire { functions }
+}

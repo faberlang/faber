@@ -2,7 +2,7 @@
 //! slot, `saturatus<u32, 0‥8>`. Both ends are always written, `∞` / `-∞` mean
 //! "no bound on that side", and a one-sided range is refused by name.
 
-use crate::test_support::{assert_parse_error_issue, parse_ok, parse_ok_la};
+use crate::test_support::{assert_parse_error_issue, has_arg, parse_ok, parse_ok_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind, StmtKind, TypeExprKind};
@@ -85,6 +85,26 @@ fn a_size_lift_is_a_lifted_named_bound() {
 }
 
 #[test]
+fn affine_size_terms_parse_with_their_witness_and_offset() {
+    let (lo, hi, _) = range_of("sit modulus<u32, A + 2‥B - 1> x ← 1\n");
+    assert!(matches!(lo, RangeBoundExpr::Affine { offset: 2, .. }));
+    assert!(matches!(hi, RangeBoundExpr::Affine { offset: -1, .. }));
+}
+
+#[test]
+fn a_size_lift_can_be_adjusted_by_a_literal() {
+    let (_, hi, _) = range_of("sit modulus<u32, 0‥magnitudo A - 1> x ← 1\n");
+    assert!(matches!(
+        hi,
+        RangeBoundExpr::Affine {
+            lifted: true,
+            offset: -1,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_one_sided_range_is_refused_by_name() {
     assert_parse_error_issue("sit saturatus<u32, 0…> x ← 1\n", "range_bound_required");
 }
@@ -93,6 +113,27 @@ fn a_one_sided_range_is_refused_by_name() {
 fn a_range_missing_its_low_end_is_a_parse_error() {
     let result = crate::test_support::parse_program("sit saturatus<u32, ‥8> x ← 1\n");
     assert!(!result.success(), "a low end is always written");
+}
+
+/// The English surface refuses the same malformed ranges: a one-sided range
+/// fails by the same issue identity as the Latin surface, and a missing low
+/// end is a parse error, never a silent half-range. Both sources use only
+/// words the en pack maps.
+#[test]
+fn malformed_ranges_are_refused_in_en() {
+    let one_sided = parse_en("let saturating<u32, 0…> x ← 1\n");
+    assert!(
+        one_sided
+            .errors
+            .iter()
+            .any(|err| has_arg(err, "issue", "range_bound_required")),
+        "expected range_bound_required, got {:?}",
+        one_sided.errors
+    );
+    assert!(
+        !parse_en("let trapping<u32, ‥8> x ← 1\n").success(),
+        "a low end is always written"
+    );
 }
 
 #[test]

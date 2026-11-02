@@ -72,6 +72,90 @@ main {
 }
 "#;
 
+const LANE_TEMPLATE_GAS: &str = r#"+++
+locale = "en"
++++
+@ kernel
+@ public
+fn pressure_lanes<size N>(
+    tensor<f32, [N]> density,
+    tensor<f32, [N]> momentum_x,
+    tensor<f32, [N]> total_energy,
+    f32 gamma,
+    mut tensor<f32, [N]> pressure
+) → void {
+    for from density at [i] thread lane let rho {
+        let f32 kinetic_energy ← 0.5 * momentum_x[[i]] * momentum_x[[i]] / rho
+        pressure[[i]] ← (gamma - 1.0) * (total_energy[[i]] - kinetic_energy)
+    }
+}
+"#;
+
+const LANE_TEMPLATE_CONSUMER: &str = r#"+++
+locale = "en"
++++
+import from "./gas" gas
+
+@ kernel
+@ public
+fn face_conserved_component<size N, size F>(
+    tensor<f32, [N]> rho_left_face,
+    tensor<f32, [N]> velocity_left_face,
+    tensor<f32, [N]> pressure_left_face,
+    tensor<f32, [N]> rho_right_face,
+    tensor<f32, [N]> velocity_right_face,
+    tensor<f32, [N]> pressure_right_face,
+    tensor<f32, [N]> inlet_component,
+    tensor<f32, [N]> outlet_component,
+    f32 gamma,
+    i32 component,
+    i32 side,
+    mut tensor<f32, [F]> output
+) → void {
+    for from output at [face] thread lane let unused {
+        output[[face]] ← 0.0
+    }
+}
+
+@ public
+fn spatial_operator<size N, size F>(
+    tensor<f32, [N]> density,
+    tensor<f32, [N]> momentum_x,
+    tensor<f32, [N]> total_energy,
+    f32 gamma,
+    mut tensor<f32, [N]> pressure,
+    mut tensor<f32, [F]> face_output
+) → void ⇥ string {
+    gas.pressure_lanes(density, momentum_x, total_energy, gamma, mut pressure)
+    face_conserved_component(
+        density, momentum_x, total_energy, density, momentum_x, total_energy,
+        density, momentum_x, gamma, 0, 0, mut face_output
+    )
+    return
+}
+"#;
+
+const LANE_TEMPLATE_MAIN: &str = r#"+++
+locale = "en"
++++
+import from "./q1d_device_fields" device_fields
+
+main {
+    const size N ← 4
+    const size F ← 5
+    mut tensor<f32, [N]> density ← tf32[N] {}
+    mut tensor<f32, [N]> momentum_x ← tf32[N] {}
+    mut tensor<f32, [N]> total_energy ← tf32[N] {}
+    mut tensor<f32, [N]> pressure ← tf32[N] {}
+    mut tensor<f32, [F]> output ← tf32[F] {}
+    device_fields.spatial_operator(
+        density, momentum_x, total_energy, 1.4 ↦ f32, mut pressure, mut output
+    )
+    print pressure[[0]]
+    print output[[0]]
+}
+"#;
+
 fn write_device_package(dir: &std::path::Path) -> std::path::PathBuf {
     write_device_package_with_main(dir, DEVICE_MAIN)
 }
@@ -110,6 +194,35 @@ optlib = "1.0.0"
     fs::write(library.join("src/devicemath.fab"), DEVICE_MATH_LIB).expect("write library module");
     fs::write(src.join("main.fab"), main).expect("write main.fab");
     src.join("main.fab")
+}
+
+fn write_lane_template_collision_package(dir: &std::path::Path) -> std::path::PathBuf {
+    fs::create_dir_all(dir).expect("create package root");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "lane-template-collision"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "."
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write faber.toml");
+    fs::write(dir.join("gas.fab"), LANE_TEMPLATE_GAS).expect("write gas.fab");
+    fs::write(dir.join("q1d_device_fields.fab"), LANE_TEMPLATE_CONSUMER)
+        .expect("write q1d_device_fields.fab");
+    fs::write(dir.join("main.fab"), LANE_TEMPLATE_MAIN).expect("write main.fab");
+    dir.join("main.fab")
 }
 
 fn literal_shape(types: &radix_types::TypeTable, index: radix_types::IndexId) -> Option<i64> {
@@ -219,6 +332,101 @@ fn package_mir_registers_imported_device_instances() {
         },
     )
     .unwrap_or_else(|errors| panic!("device package MIR must link, got {errors:?}"));
+}
+
+/// A consumer-local generic lane kernel must not donate its lane-domain
+/// metadata to an imported generic kernel when their unit-local template IDs
+/// collide during package append.
+#[test]
+fn package_mir_keeps_imported_and_consumer_lane_template_identity() {
+    let dir = crate::test_support::test_temp_dir("lane-template-id-collision");
+    let entry = write_lane_template_collision_package(dir.as_ref());
+
+    with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let pressure = lowered
+                .generic_templates
+                .iter()
+                .find(|template| {
+                    template
+                        .name
+                        .is_some_and(|name| lowered.interner.resolve(name) == "pressure_lanes")
+                })
+                .expect("imported pressure_lanes generic template");
+            let adapter = lowered
+                .generic_templates
+                .iter()
+                .find(|template| {
+                    template.name.is_some_and(|name| {
+                        lowered.interner.resolve(name) == "face_conserved_component"
+                    })
+                })
+                .expect("consumer face_conserved_component generic template");
+
+            assert_ne!(
+                pressure.source, adapter.source,
+                "the imported and consumer declarations have distinct source identities"
+            );
+            assert_ne!(
+                pressure.id, adapter.id,
+                "templates from different modules must have distinct package function IDs"
+            );
+
+            let pressure_instance = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .find(|function| function.source == pressure.source)
+                .expect("concrete imported pressure_lanes instance");
+            let adapter_instance = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .find(|function| function.source == adapter.source)
+                .expect("concrete consumer adapter instance");
+            assert_ne!(
+                pressure_instance.id, adapter_instance.id,
+                "concrete instances keep their declaration identities separate"
+            );
+
+            let pressure_metadata = lowered
+                .device_function_metadata
+                .get(&pressure_instance.id)
+                .expect("pressure_lanes metadata row");
+            let adapter_metadata = lowered
+                .device_function_metadata
+                .get(&adapter_instance.id)
+                .expect("face_conserved_component metadata row");
+            assert_eq!(pressure_metadata.identity.parent, pressure_instance.id);
+            assert_eq!(adapter_metadata.identity.parent, adapter_instance.id);
+            assert_eq!(pressure_metadata.role, radix_mir::MirDeviceRole::Kernel);
+            assert_eq!(adapter_metadata.role, radix_mir::MirDeviceRole::Kernel);
+            assert_eq!(
+                pressure_metadata.visibility,
+                radix_mir::MirFunctionVisibility::Public
+            );
+            assert_eq!(
+                adapter_metadata.visibility,
+                radix_mir::MirFunctionVisibility::Public
+            );
+            assert_eq!(
+                pressure_metadata.lane_domain_local,
+                Some(radix_mir::MirLocalId(0)),
+                "pressure_lanes iterates its density input"
+            );
+            assert_eq!(
+                adapter_metadata.lane_domain_local,
+                Some(radix_mir::MirLocalId(11)),
+                "the consumer adapter iterates its twelfth output parameter"
+            );
+        },
+    )
+    .unwrap_or_else(|errors| panic!("lane-template package MIR must link, got {errors:?}"));
 }
 
 /// `done_when` (g): repeated imports and instantiations deduplicate by
