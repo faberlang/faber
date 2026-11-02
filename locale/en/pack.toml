@@ -5748,10 +5748,6 @@ help = "write `{reducta} {via} {prima} {ex} source` followed by a binder and a b
 message = "reduction source is not a shaped iterable"
 help = "Use a tensor or matrix as the reduction source; lists are not supported"
 
-[diagnostics.SEM010.issues.reducta_tail_not_aligned]
-message = "reduction tail is not aligned"
-help = "For `{filum}` reductions, make the total element count a multiple of 32"
-
 [diagnostics.SEM010.issues.reducta_term_type_non_scalar]
 message = "reduction term type is not scalar"
 help = "Use a numeric scalar as each reduction term"
