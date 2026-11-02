@@ -76,6 +76,41 @@ fn go_calls_the_conversio_function() {
 }
 
 #[test]
+fn go_conversio_recovery_restores_the_enclosing_failure_context() {
+    let source = format!(
+        r"{DECLS}
+functio recupera(Lectio l) → Mensura ⇥ textus {{
+    redde l ↦ Mensura ⊥ Mensura {{ valor = 0 }}
+}}
+incipit {{
+    sit Mensura recovered ← Lectio {{ valor = -4 }} ↦ Mensura ⊥ Mensura {{ valor = 0 }}
+    nota recovered.valor
+    sit Mensura bare ← adMensuram(Lectio {{ valor = 1 }})
+    nota bare.valor
+}}
+"
+    );
+    let code = emit(Target::HirGo, &source);
+    // Both the entry and the failable function must unpack the raw pair.
+    assert_eq!(
+        code.matches("faberConversio, faberConversioErr := adMensuram(")
+            .count(),
+        2,
+        "{code}"
+    );
+    assert_eq!(
+        code.matches("; if faberConversioErr != nil { return &Mensura{")
+            .count(),
+        2,
+        "fallback construction stays in the error branch: {code}"
+    );
+    // After the recovered conversion, an unrelated bare call in the entry
+    // must still panic on error, not inherit the route's local failure frame.
+    assert!(code.contains("v, err := adMensuram("), "{code}");
+    assert!(code.contains("; if err != nil { panic(err) }; return v }()"), "{code}");
+}
+
+#[test]
 fn ts_calls_the_conversio_function() {
     let code = emit(Target::HirTypeScript, &format!("{DECLS}{USES}"));
     assert!(code.contains("const l_f: Fahrenheit = adFahrenheit("), "{code}");

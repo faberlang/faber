@@ -1193,7 +1193,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                     | MirCollectionOp::TensorRelu
                                     | MirCollectionOp::TensorGelu
                                     | MirCollectionOp::TensorMath(
-                                        MirMathFunction::Sqrt | MirMathFunction::Exp,
+                                        MirMathFunction::Sqrt | MirMathFunction::Exp
+                                            | MirMathFunction::Sin | MirMathFunction::Cos,
                                     ),
                             )
                             | MirIntrinsic::FilumReduce(_)
@@ -1208,6 +1209,7 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                 | MirLiftOp::Neg
                                 | MirLiftOp::Div
                                 | MirLiftOp::TrueDiv
+                                | MirLiftOp::Gt
                                 | MirLiftOp::Select,
                             ),
                         ..

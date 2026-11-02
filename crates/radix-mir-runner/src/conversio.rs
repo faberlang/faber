@@ -694,20 +694,20 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
     let Value::Float(v) = value else { return None };
     let pattern = match (float, width) {
         (NumericWidth::F16, BitsWidth::B16) => {
-            // cast: the half encoder's f32 intermediate is part of its specified rounding path.
-            let wide = (*v as f32).to_bits();
+            // The half encoder's f32 intermediate is part of its specified rounding path.
+            let wide = crate::round_f64_to_f32(*v).to_bits();
             if v.is_nan() {
                 // Keep the sign and the top payload bits; never collapse to infinity.
                 let payload = ((wide >> 13) & 0x03ff).max(0x0200);
                 u64::from(u16::try_from(((wide >> 16) & 0x8000) | 0x7c00 | payload).ok()?)
             } else {
-                // cast: the half encoder's f32 intermediate is part of its specified rounding path.
-                u64::from(super::f32_to_f16_rn(*v as f32))
+                // The half encoder's f32 intermediate is part of its specified rounding path.
+                u64::from(super::f32_to_f16_rn(crate::round_f64_to_f32(*v)))
             }
         }
         (NumericWidth::BF16, BitsWidth::B16) => {
-            // cast: bfloat16 encoding rounds through binary32 by definition.
-            let wide = (*v as f32).to_bits();
+            // Bfloat16 encoding rounds through binary32 by definition.
+            let wide = crate::round_f64_to_f32(*v).to_bits();
             if v.is_nan() {
                 u64::from(u16::try_from((wide >> 16) | 0x0040).ok()?)
             } else {
@@ -716,8 +716,8 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
             }
         }
         (NumericWidth::F32, BitsWidth::B32) => {
-            // cast: f32 bit encoding requires the IEEE binary32 rounded pattern.
-            u64::from((*v as f32).to_bits())
+            // f32 bit encoding requires the IEEE binary32 rounded pattern.
+            u64::from(crate::round_f64_to_f32(*v).to_bits())
         }
         (NumericWidth::F64, BitsWidth::B64) => v.to_bits(),
         _ => return None,

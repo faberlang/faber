@@ -1,26 +1,24 @@
-//! Analyzed HIR calls, intrinsics, and supporting MIR control flow.
+//! Analyzed HIR calls, runtime intrinsics, and their supporting MIR control flow.
 //!
-//! Owns call dispatch, shaped arithmetic, diagnostics, formatting, runtime conversions,
-//! conversation operations, and shared checked helpers. `expr.rs` dispatches expressions;
-//! `aggregate.rs` builds aggregates; `conversio_route.rs` handles registered conversion routes;
-//! `collection_higher_order.rs` builds list loops. Runtime execution belongs to MIR consumers.
+//! Owns calls, shaped arithmetic, diagnostics, formatting, conversions, conversations, and checked
+//! helpers. Expression dispatch lives in `expr.rs`, aggregates in `aggregate.rs`, registered rows
+//! in `conversio_route.rs`, and list loops in `collection_higher_order.rs`.
 //!
-//! Inputs use the builder's analyzed HIR IDs and matching type/symbol arenas. Context tables supply
-//! signatures, imports, method/conversion targets, tensor policies, and shape obligations. Operands
-//! must be usable at the current frontier; parameter offsets account for implicit receivers.
-//! Emission extends function-local storage/CFG and the synthetic-function cache. Custom tensor
-//! policies also enqueue fixups in the shared, mutex-protected pending-policy table.
+//! Entry requires analyzed HIR with matching type/symbol arenas and context facts for signatures,
+//! imports, methods, tensor policies, and shape obligations. Operands must be available at the
+//! current frontier; receiver offsets map source parameters to ABI operands. Emission extends
+//! function-local storage/CFG and cached synthetic functions. Custom tensor policies enqueue
+//! fixups in the shared mutex-protected pending table. Conversion defaults evaluate in the caller
+//! and cross helper boundaries as parameters, never as references to caller-local storage.
 //!
-//! Value calls produce temps; canonical `vacuum` calls yield unit without a destination. Failable
-//! calls use `TryCall` with capture, declared-error, or panic continuations. Generic `ShapeSize`
-//! placeholders survive until instantiation/finalization in `lower.rs` and `monomorphize.rs`.
-//! This file does not validate completed MIR: `lower_analyzed_unit` owns that publication boundary.
+//! Calls yield temps or unit for canonical `vacuum`; failable calls construct `TryCall` edges.
+//! Generic `ShapeSize` terms await finalization in `lower.rs` and `monomorphize.rs`.
+//! `lower_analyzed_unit` validates completed MIR before publication; emission here is not proof.
 //!
-//! Most lowering methods return `None` when no value is produced, including divergent children;
-//! probes document separate no-match results. Missing facts and unsupported forms append
-//! `MirError`; partial state is not rolled back and must not be published on error. Arena indices
-//! and acyclic type/index graphs are trusted. Lowering constructs data, not host effects: emitted
-//! reads, writes, diagnostics, and panics do not perform I/O or launch processes here.
+//! Missing facts and unsupported forms append `MirError`; partial state is not rolled back or
+//! published on error. `None` can also mean divergence or a probe's no-match result. Arena IDs
+//! and acyclic type/index graphs are trusted. Emitted I/O, diagnostics, and panics are data only:
+//! lowering neither reads files nor launches processes nor executes runtime effects.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -113,13 +111,16 @@ pub(super) enum SyntheticHelperKey {
     },
     /// Runtime conversion isolated behind a function error channel.
     Conversio {
-        /// Source type, then optional runtime shape type; never empty.
+        /// ABI types: source, optional runtime shape, then flattened declared defaults; not empty.
         params: Vec<MirType>,
         /// Semantic conversion target, distinct from a nullable result carrier.
         target: TypeId,
         /// Interned conversion modifiers in authored order; empty means none.
         conversion_params: Vec<Symbol>,
+        /// Ordered struct IDs and field name/type pairs; empty means no declared defaults.
+        /// Values are call arguments, not part of cache identity.
         struct_defaults: Vec<(DefId, Vec<(Symbol, MirType)>)>,
+        /// Analyzed success carrier, which may be nullable rather than identical to `target`.
         return_ty: MirType,
         /// Helper's failure payload type.
         error_ty: MirType,
@@ -209,7 +210,9 @@ struct HandledConversio<'a> {
     params: &'a [Symbol],
     /// Analyzed success carrier for the call destination.
     return_ty: MirType,
+    /// Caller-evaluated field defaults; empty means none. Remapped to helper parameters on emission.
     struct_defaults: Vec<MirStructFieldDefaults>,
+    /// Selected handler's error type, destination, and continuation; used without trap selection.
     handler: HandlerContext,
     /// Source conversion span used for generated MIR.
     span: Span,
@@ -421,18 +424,15 @@ impl FunctionBuilder<'_> {
 
     /// Translate a scalar semantic index into an operand-indexed MIR shape expression.
     ///
-    /// `arguments` starts with the call's ABI operands, or empty for other boundaries; additional
-    /// witness operands are deduplicated into it. `expression_value` exposes only the named HIR
-    /// expression at a store/return boundary; `None` makes expression sources unavailable. Call
-    /// parameter ordinals use `callee_parameter_offset`, while other boundaries use formal locals.
-    /// Known size parameters without usable witnesses retain a `ShapeSize` constant for
-    /// substitution.
+    /// `arguments` starts with ABI operands (empty outside calls); witness operands are deduplicated
+    /// into it. `expression_value` exposes one HIR expression at stores/returns; `None` exposes none.
+    /// Call ordinals use `callee_parameter_offset`; other boundaries use formal locals. Known size
+    /// parameters without usable witnesses retain `ShapeSize` placeholders for substitution.
     ///
     /// # Errors
-    /// Returns descriptive text for unresolved/unbound indices, tuple-valued scalar dimensions,
-    /// zero divisors, unavailable witnesses, or unaddressable argument ordinals. Does not diagnose
-    /// or roll back appended operands; the caller owns error reporting. Indices must be valid and
-    /// acyclic in the builder's type table.
+    /// Returns text for unresolved/unbound indices, tuple-valued dimensions, zero divisors,
+    /// unavailable witnesses, or unaddressable ordinals. Caller diagnoses; appended operands are not
+    /// rolled back. Indices must be valid and acyclic in the builder's type table.
     pub(super) fn lower_shape_expr(
         &mut self,
         index: IndexId,
@@ -675,11 +675,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower argument expressions in slice order, preserving contextual scalar constant types.
+    /// Lower argument expressions in order, preserving contextual scalar constant types.
     ///
-    /// Names, spread flags, and access markers are not interpreted here; callers must already have
-    /// selected the positional layout. Empty input yields an empty vector; a failed/divergent child
-    /// returns `None` and leaves preceding emission intact.
+    /// Caller selects positions; names/spread/access flags are ignored. Empty input yields an empty
+    /// vector; failed/divergent children return `None`, retaining earlier emission.
     pub(super) fn lower_hir_call_args(&mut self, args: &[HirCallArg]) -> Option<Vec<MirOperand>> {
         let mut lowered = Vec::with_capacity(args.len());
         for arg in args {
@@ -688,13 +687,12 @@ impl FunctionBuilder<'_> {
         Some(lowered)
     }
 
-    /// Resolve a method call and restore any nullable receiver places it mutates.
+    /// Resolve a method call and write back nullable receiver assertions only for registry mutations.
     ///
-    /// Requires analyzed receiver/result types and canonical method symbols. Definition, bound,
-    /// union, provider, callable-field, and intrinsic routes are tried by the inner dispatcher.
-    /// `conversion` is the optional analyzed error-conversion row for definition/value calls.
-    /// Asserted receiver write-backs occur only for registry-marked mutations; other assertions are
-    /// discarded. `None` means no value; unsupported methods diagnose.
+    /// Requires analyzed receiver/result types and canonical symbols. The inner dispatcher selects
+    /// definition, bound, union, provider, callable-field, or intrinsic routes. `conversion` is the
+    /// optional error row for definition/value calls. Other assertions are discarded; `None` means
+    /// no value, and unsupported methods diagnose.
     pub(super) fn lower_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -1489,12 +1487,11 @@ impl FunctionBuilder<'_> {
         Some(lowered)
     }
 
-    /// Lower an analyzed shaped binary operation through its vector/matrix/tensor method
-    /// equivalent.
+    /// Lower shaped arithmetic through vector/matrix/tensor method equivalents.
     ///
-    /// Includes elementwise addition/subtraction, dot/cross, outer, and Hadamard operations.
-    /// Missing operand types and unsupported families diagnose; Kronecker products are explicitly
-    /// refused. Operands are lowered once by the selected route; failures propagate as `None`.
+    /// Covers elementwise addition/subtraction, dot/cross, outer, and Hadamard operations; Kronecker
+    /// products are refused. Missing types/unsupported families diagnose. Selected routes evaluate
+    /// operands once; failure returns `None`.
     pub(super) fn lower_glyph_product(
         &mut self,
         op: HirBinOp,
@@ -3335,14 +3332,12 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    /// Build ABI-order operands using known defaults and omitted-optional metadata for `callee`.
+    /// Build ABI-order operands from known defaults and omitted-optional metadata for `callee`.
     ///
-    /// Assumes semantic analysis has arranged positional arguments and checked arity; it does not
-    /// resolve names. A sole spread expands only for multiple required known parameters. Local
-    /// metadata wins over imported metadata; imported metadata is used only if long enough for all
-    /// provided arguments. Otherwise expressions lower as given. Missing required positions
-    /// diagnose; empty input may still synthesize defaults. Child failure returns `None` without
-    /// rollback.
+    /// Analysis must arrange positions and check arity; names are not resolved here. A sole spread
+    /// expands only for multiple required known parameters. Local metadata wins; imported metadata
+    /// applies only if it covers all actual arguments. Otherwise lower as given. Missing required
+    /// arguments diagnose; empty input may synthesize defaults. Child failure returns `None`.
     pub(super) fn lower_direct_call_args(
         &mut self,
         callee: DefId,
@@ -3453,12 +3448,11 @@ impl FunctionBuilder<'_> {
 
     /// Lower analyzed definition, provider, constructor, or callable-value calls.
     ///
-    /// Callable values permit positional operands but reject explicit type arguments. Known
-    /// functions use default/spread-aware arguments; generators create cursor streams, and async
-    /// calls use their success payload type. Linked signatures supply missing generator/error
-    /// facts. `conversion` names an optional analyzed error-conversion row. Shape checks precede
-    /// most call routes; calls return temp/unit, while missing facts or unsupported forms diagnose
-    /// and return `None`. Failed/divergent children also produce no operand.
+    /// Callable values reject explicit type arguments. Known functions support defaults/spreads;
+    /// generators construct cursors, async calls use success payloads, and linked signatures supply
+    /// missing generator/error facts. `conversion` is an optional analyzed error row. Most routes
+    /// check shapes before calling. Returns temp/unit, or `None` for diagnosed missing/unsupported
+    /// facts or failed/divergent children.
     pub(super) fn lower_call(
         &mut self,
         callee: &HirExpression,
@@ -3641,10 +3635,10 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// Lower positional argument expressions in slice order with contextual constant typing.
+    /// Lower positional expressions in order with contextual constant typing.
     ///
-    /// Does not apply defaults, expand spreads, or interpret names. Empty input succeeds with an
-    /// empty vector; child failure returns `None` after retaining earlier emission.
+    /// No defaults, spread expansion, or name handling. Empty input yields an empty vector; failed
+    /// children return `None`, retaining prior emission.
     pub(super) fn lower_positional_call_args(&mut self, args: &[HirCallArg]) -> Option<Vec<MirOperand>> {
         let mut lowered = Vec::with_capacity(args.len());
         for arg in args {
@@ -4224,11 +4218,10 @@ impl FunctionBuilder<'_> {
         None
     }
 
-    /// Emit a target-neutral stdin read using the analyzed result type.
+    /// Emit stdin read with the analyzed result type: all input for `ReadLine(false)`, else one line.
     ///
-    /// `ReadLine(false)` selects all input; other callers select one line. Expression dispatch must
-    /// supply the intended read form. No input is read during lowering; missing result type returns
-    /// `None`, while runtime read failures belong to the selected consumer.
+    /// Dispatch supplies the read form. Missing type returns `None`; execution and read failures
+    /// belong to the consumer, not lowering.
     pub(super) fn lower_read_line(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         let intrinsic = match expr.kind {
@@ -4464,12 +4457,10 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(result)
     }
 
-    /// Emit a target-neutral assertion with condition first and optional message second.
+    /// Emit a target-neutral assertion, evaluating condition before optional message.
     ///
-    /// Analysis must supply a Boolean condition and valid result/message types; validation rechecks
-    /// operand compatibility. `None` message omits that operand. Children evaluate in that order;
-    /// failed children or missing result types return `None`. No assertion executes during
-    /// lowering.
+    /// Analysis supplies Boolean condition and valid result/message types; validation rechecks
+    /// compatibility. Absent message omits its operand; child/type failure returns `None`.
     pub(super) fn lower_adfirma(
         &mut self,
         cond: &HirExpression,
@@ -4517,17 +4508,16 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::FormatValue { spec }, vec![value], ty, expr.span))
     }
 
-    /// Lower an analyzed conversion or implicit store, retaining runtime work as explicit MIR.
+    /// Lower an analyzed conversion or implicit store to explicit MIR.
     ///
-    /// `target` and parameter symbols use this builder's arenas; `expr` supplies the resolved
-    /// result type. `implicit` marks a store site, whose failure traps instead of using a local
-    /// handler. `recovery` normally supplies a fallback, but padded list snapshots use it as an
-    /// element fill. Register/tensor crossings and interval materialization have dedicated paths
-    /// before `Convert`. A recovery-free authored conversion under a handler uses a failable
-    /// helper; call-containing fallbacks use a detached recovery region. Registered conversion rows
-    /// are handled separately in `conversio_route.rs`. Returns `None` on failed children or
-    /// unavailable required facts; previous emission is retained. Final validation, not this
-    /// helper, certifies the conversion contract.
+    /// `target`/symbols use the builder's arenas; `expr` supplies the result type. `implicit` marks
+    /// a trapping store, bypassing handlers. `recovery` is a fallback except for padded snapshots,
+    /// where it is an eager fill. Register/tensor and interval paths precede ordinary `Convert`.
+    /// Recovery-free authored conversions under a handler use a helper; call-containing fallbacks
+    /// use detached regions. Registered rows live in `conversio_route.rs`. Declared defaults for
+    /// `valor`/`json` sources evaluate after source/shape lowering, before fallback/helper emission.
+    /// Failed children or missing facts return `None` without rollback; final validation certifies
+    /// the conversion, not this emitter.
     pub(super) fn lower_conversio(
         &mut self,
         source: &HirExpression,
@@ -4711,12 +4701,10 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Store an awaited call's success payload using an implicit checked conversion into
-    /// `destination`.
+    /// Store an awaited success payload by implicit checked conversion into `destination`.
     ///
-    /// `site` preserves the store posture; `slot_ty` must match the destination. The initializer's
-    /// promise wrapper is removed for the conversion source type. Store failures trap, independent
-    /// of ambient handlers; missing initializer type or child failure returns `None`.
+    /// `site` retains store posture; `slot_ty` must match storage. The promise wrapper is removed
+    /// from the source type. Store failures trap despite handlers; child/type failure returns `None`.
     pub(super) fn lower_await_store(
         &mut self,
         init: &HirExpression,
@@ -4972,10 +4960,10 @@ impl FunctionBuilder<'_> {
         Some(sermo)
     }
 
-    /// Collect construction defaults for a `valor` or `json` conversion target; other sources
-    /// return an empty set.
+    /// Collect defaults for a `valor`/`json` source's target, once per struct definition.
     ///
-    /// Defaults lower in the caller; failures propagate as `None`.
+    /// Other sources yield an empty vector. Defaults evaluate eagerly in the caller, not lazily per
+    /// decoded instance or missing field. Child failure returns `None` without rollback.
     fn valor_genus_struct_defaults(
         &mut self,
         source: TypeId,
@@ -4994,11 +4982,11 @@ impl FunctionBuilder<'_> {
         Some(defaults)
     }
 
-    /// Walk supported struct/container target types, accumulating per-definition defaults.
+    /// Walk target wrappers/containers, collecting defaults once per reachable struct.
     ///
-    /// Every `Alias`/`Ref` layer is peeled, not just one: a target may be reached
-    /// through an alias of an alias. Collection wrappers and nullable payloads recurse;
-    /// other type families stop.
+    /// Peels aliases/references; visits nullable unions, elements, map/ledger values, and applied
+    /// bases without argument substitution. Other families stop. `seen` cuts struct recursion, not
+    /// wrapper cycles. Child failure returns `None`, retaining prior defaults and emission.
     fn collect_type_struct_defaults(
         &mut self,
         ty: TypeId,
@@ -5034,10 +5022,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Materialize a struct's construction fields once, then recurse through its field types.
+    /// Lower declared initializers once per struct, then visit field types for nested defaults.
     ///
-    /// The definition set prevents recursive type cycles and duplicate entries; structs with no
-    /// materialized fields add no row. Missing field metadata ends recursion for that definition.
+    /// Local declarations override imported defaults. `seen` cuts cycles/duplicates; structs without
+    /// initializers add no row. Missing field-type metadata stops recursion for that definition.
+    /// Child failure returns `None` without rollback.
     fn collect_struct_defaults(
         &mut self,
         def_id: DefId,
@@ -5048,11 +5037,8 @@ impl FunctionBuilder<'_> {
         if !seen.insert(def_id) {
             return Some(());
         }
-        // Only a declared default travels with the conversion. A bare
-        // optional's nil is not a default: absence already decodes to nil
-        // through the optional metadata, and on a failable conversion edge
-        // the defaults become call arguments that must carry the field's
-        // type, which an untyped nil cannot.
+        // Optional absence already decodes to nil; it is not a declared default. Synthesizing an
+        // untyped nil here would also lose the field type when defaults become helper arguments.
         let mut fields = Vec::new();
         if let Some(field_defs) = self.context.structs.get(&def_id).cloned() {
             for field in field_defs {
@@ -5618,6 +5604,11 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Call a conversion helper using the selected handler's error place and continuation.
+    ///
+    /// Source, optional shape, and defaults are already evaluated. Unlike `lower_failable_call`,
+    /// this route does not select an innermost trap or declared error conversion. Success selects
+    /// a fresh block and yields temp/unit; missing default field types diagnose and return `None`.
     fn lower_handled_conversio(&mut self, request: HandledConversio<'_>) -> Option<MirOperand> {
         let HandledConversio { source, shape, source_ty, target, params, return_ty, struct_defaults, handler, span } =
             request;
@@ -5670,10 +5661,15 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Temp(destination))
     }
 
-    /// A synthetic function that runs one `Convert` and returns its result.
-    /// `param_tys` is the source type, then the shape type when the target
-    /// has run-time extents; default values follow as additional helper
-    /// parameters so the conversion's field-default metadata stays in scope.
+    /// Cache a failable function containing one `Convert`, returning its ID and default arguments.
+    ///
+    /// `param_tys` contains source then optional runtime shape; defaults follow as owned parameters
+    /// in row/field order. Returned operands stay caller-scoped, even on cache hits. Equal keys
+    /// reuse the first helper/span, never a caller's default values. Missing field type metadata
+    /// diagnoses and returns `None`; helper errors merge into `errors`.
+    ///
+    /// # Panics
+    /// Panics on a cache miss if `param_tys` is empty; callers must supply a source type.
     fn push_conversio_helper(
         &mut self,
         param_tys: &[MirType],
@@ -5750,6 +5746,8 @@ impl FunctionBuilder<'_> {
             nested_args.push(MirOperand::Place(MirPlace::local(param)));
         }
         let source_ty = param_tys[0];
+        // Caller temp/local IDs cannot appear in another function's metadata. Rebind each default
+        // to its owned helper parameter while preserving the signature's row/field order.
         let mut default_param_index = param_tys.len();
         let nested_defaults = struct_defaults
             .iter()
@@ -5809,10 +5807,9 @@ impl FunctionBuilder<'_> {
         Some((id, default_args))
     }
 
-    /// Strip access markers from any checked helper receiver's type, not only tensors.
+    /// Strip access markers from any checked receiver, not just tensors.
     ///
-    /// The helper's parameter mode carries access intent separately; missing expression type
-    /// diagnoses.
+    /// Parameter modes carry access intent. Missing expression type diagnoses and returns `None`.
     fn checked_tensor_receiver_ty(&mut self, receiver: &HirExpression) -> Option<MirType> {
         let ty = self.expr_ty(receiver)?;
         Some(MirType::semantic(self.method_receiver_payload_id(ty.semantic_id())))
@@ -6565,12 +6562,11 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// Emit a runtime intrinsic and provide its temp, or unit for canonical `vacuum`.
+    /// Emit an intrinsic, returning its temp or unit for canonical `vacuum`.
     ///
-    /// Arguments must already be evaluated and types compatible with the intrinsic. Value returns
-    /// allocate exactly one destination temp; this helper neither validates nor adds failure edges.
-    /// A sealed frontier records a builder error, so a returned operand alone is not proof of
-    /// success.
+    /// Arguments must be evaluated with compatible types. Value returns allocate one temp; no
+    /// validation or failure edges are added. Sealed frontiers record builder errors even though an
+    /// operand is returned.
     pub(super) fn runtime_call_value(
         &mut self,
         intrinsic: MirIntrinsic,
@@ -6588,12 +6584,11 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(temp)
     }
 
-    /// Append an intrinsic statement with an explicit destination, without allocating result
-    /// storage.
+    /// Append an intrinsic with an explicit destination, allocating no result storage.
     ///
-    /// `None` discards the result (required for vacuum calls); `Some(place)` must accept
-    /// `return_ty`. Uses this builder's arenas/storage. A sealed block records an error without
-    /// appending; no type validation, error continuation, or execution occurs.
+    /// `None` discards results (required for vacuum); `Some(place)` must accept `return_ty` in this
+    /// builder's storage/arenas. Sealed frontiers diagnose without appending. No validation, error
+    /// continuation, or execution occurs.
     pub(super) fn runtime_call_to_place(
         &mut self,
         destination: Option<MirPlace>,

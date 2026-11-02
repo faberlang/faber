@@ -9,7 +9,8 @@
 //! Unavailable declarations and generic AIR source templates are not executable bodies
 //! here. Other declarations (including constants) emit no standalone MIR in this visitor;
 //! their uses and metadata are handled by context collection and expression lowering.
-//! Structs still contribute their methods in declaration order. Entry-block lowering runs
+//! Structs still contribute their methods in declaration order, with their enclosing struct
+//! passed to receiver lowering. An empty item list is valid: entry-block lowering runs
 //! separately after this pass in `lower.rs`, followed by whole-program processing/validation.
 //!
 //! This is selection, not another semantic walk: it does not descend into function bodies
@@ -27,7 +28,9 @@ use radix_hir::visit::HirVisitor;
 /// The pass borrows whole-unit context collected before item lowering. It does
 /// not discover semantic facts itself; it selects free functions and struct methods for
 /// the main lowerer. The borrows keep the lowerer and its context maps together for the
-/// visit; output and errors accumulate in `lowerer`, not in a returned program.
+/// visit; output and errors accumulate in `lowerer`, not in a returned program. Skipping a
+/// declaration does not erase its metadata from the collected context and does not imply
+/// that every use of that declaration has an implemented MIR route.
 pub(super) struct ItemLoweringPass<'lowerer, 'unit, 'maps> {
     /// Destination for emitted functions and diagnostics; also supplies the analyzed HIR.
     lowerer: &'lowerer mut MirLowerer<'unit>,
@@ -52,7 +55,12 @@ impl<'lowerer, 'unit, 'maps> ItemLoweringPass<'lowerer, 'unit, 'maps> {
     /// Free functions and methods retain source traversal order, with synthetic functions
     /// inserted by the delegated lowerer next to their parent. An empty item list emits
     /// nothing here; it does not suppress the separately lowered module entry block.
-    /// Errors remain in the lowerer for the whole-program failure check.
+    ///
+    /// # Errors
+    ///
+    /// There is no per-item result or early-abort check. Delegated failures append errors
+    /// to the lowerer and the walk continues; the outer pipeline rejects error-bearing output.
+    /// Functions already appended before an error are not rolled back.
     pub(super) fn lower_items(&mut self) {
         let items = &self.lowerer.unit.hir.items;
         for item in items {

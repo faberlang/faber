@@ -9,20 +9,70 @@
 # tests/fixtures/reject/*.fab: emission must fail with a named "unsupported on
 # target c" rejection and must not produce a program.
 # Run by hand from anywhere; no crate test depends on it.
-#   scripta/diffcheck [run-fixture.fab ...] runs only those run fixtures; with no
-# arguments it checks every run, reject and trap fixture in the crate.
+#   scripta/diffcheck [run-fixture.fab ...] runs only those run fixtures;
+#   scripta/diffcheck --genus-lists checks the genus-list storage fixture and
+#   the corpus pass subset in tests/genus-list-corpus.txt with the strict flags.
+# With no arguments it checks every run, reject and trap fixture in the crate,
+# plus that corpus pass subset. This subset is not a complete genus-list inventory.
 #
 # The faber binary is rebuilt every time (a no-op when current), with every
 # novelty feature, so the novelty diffchecks share one binary and never undo
 # each other's build. Compiler lookup order: $CC, then cc, gcc, clang. A
 # missing compiler is a loud skip that says nothing was checked and exits 77;
-# zero fixtures is a failure. $CFLAGS replaces the default flags.
+# zero fixtures is a failure. $CFLAGS replaces the default flags except for
+# --genus-lists, which always uses the strict defaults.
 #
 # -Wno-unused-variable: an immutable integer local whose reads all fold is
 # declared but never named again; that is the emitter's choice, not a defect.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 radix=$(cd "$here/../.." && pwd)
+genus_lists=0
+if [ "${1:-}" = --genus-lists ]; then
+  if [ $# -ne 1 ]; then
+    echo "usage: diffcheck --genus-lists | [run-fixture.fab ...]" >&2
+    exit 2
+  fi
+  genus_lists=1
+elif [[ "${1:-}" == --* ]]; then
+  echo "usage: diffcheck --genus-lists | [run-fixture.fab ...]" >&2
+  exit 2
+fi
+corpus_fixtures=()
+if [ $# -eq 0 ] || [ "$genus_lists" -eq 1 ]; then
+  manifest=$here/tests/genus-list-corpus.txt
+  if [ ! -f "$manifest" ]; then
+    echo "FAIL: missing genus-list corpus manifest: $manifest" >&2
+    exit 1
+  fi
+  while IFS= read -r relative || [ -n "$relative" ]; do
+    [[ -z "$relative" || "$relative" == \#* ]] && continue
+    corpus_fixtures+=("$radix/$relative")
+  done <"$manifest"
+  if [ ${#corpus_fixtures[@]} -eq 0 ]; then
+    echo "FAIL: empty genus-list corpus manifest; nothing was checked" >&2
+    exit 1
+  fi
+fi
+if [ "$genus_lists" -eq 1 ]; then
+  fixtures=("$here/tests/fixtures/run/genus_list_storage.fab" "${corpus_fixtures[@]}")
+  rejects=()
+  check_traps=0
+elif [ $# -gt 0 ]; then
+  fixtures=("$@")
+  rejects=()
+  check_traps=0
+else
+  fixtures=("$here"/tests/fixtures/run/*.fab "${corpus_fixtures[@]}")
+  rejects=("$here"/tests/fixtures/reject/*.fab)
+  check_traps=1
+fi
+for fab in "${fixtures[@]}"; do
+  if [ ! -f "$fab" ]; then
+    echo "FAIL: missing run source: $fab" >&2
+    exit 1
+  fi
+done
 cc=${CC:-}
 for candidate in cc gcc clang; do
   [ -n "$cc" ] && break
@@ -33,7 +83,11 @@ if [ -z "$cc" ] || ! command -v "$cc" >/dev/null 2>&1; then
   echo "SKIPPED: install one or set CC=/path/to/cc to run the c differential check." >&2
   exit 77
 fi
-cflags=${CFLAGS:--std=c11 -pedantic -Wall -Wextra -Werror -Wno-unused-variable -fsanitize=undefined,address -fno-sanitize-recover=all}
+strict_cflags='-std=c11 -pedantic -Wall -Wextra -Werror -Wno-unused-variable -fsanitize=undefined,address -fno-sanitize-recover=all'
+cflags=${CFLAGS:-$strict_cflags}
+if [ "$genus_lists" -eq 1 ]; then
+  cflags=$strict_cflags
+fi
 # The arena never frees by design (goal unit C5), so leak reports are noise;
 # every other AddressSanitizer report fails the fixture.
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
@@ -78,15 +132,6 @@ echo "ok   runtime (collection allocation overflow traps by name)"
   tail -n 30 "$work/cargo.err" >&2
   exit 1
 }
-if [ $# -gt 0 ]; then
-  fixtures=("$@")
-  rejects=()
-  check_traps=0
-else
-  fixtures=("$here"/tests/fixtures/run/*.fab)
-  rejects=("$here"/tests/fixtures/reject/*.fab)
-  check_traps=1
-fi
 pass=0
 fail=0
 checked=0
@@ -121,6 +166,14 @@ for fab in "${fixtures[@]}"; do
     head -n 8 "$work/$name.bin.err"
     fail=$((fail + 1))
   elif [ "$bin_code" -eq "$run_code" ] && cmp -s "$work/$name.bin.out" "$work/$name.run.out"; then
+    # Corpus pass sources must also succeed against their independent golden:
+    # two equally failing executions are not evidence for a pass expectation.
+    if [[ "$fab" == "$radix"/corpus/* ]] \
+      && { [ "$run_code" -ne 0 ] || ! cmp -s "$work/$name.bin.out" "${fab%.fab}.expected"; }; then
+      echo "FAIL $name: corpus pass source did not exit 0 with its golden stdout"
+      fail=$((fail + 1))
+      continue
+    fi
     echo "ok   $name"
     pass=$((pass + 1))
   else
