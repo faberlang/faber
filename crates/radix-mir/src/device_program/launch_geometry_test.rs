@@ -9,8 +9,8 @@ use crate::device_program::{
 use crate::kernel_plan::{
     CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
     MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,
-    MatMulSharedMemory, OobPaddingPolicy, ReduceOp, ReductionPlan, RowOpDims, SharedMemoryLayout,
-    TRANSPOSE_WORKGROUP_X, TransposePlan,
+    MatMulSharedMemory, OobPaddingPolicy, ReduceOp, ReductionPlan, RmsNormalizationPlan, RowOpDims,
+    SharedMemoryLayout, TRANSPOSE_WORKGROUP_X, TransposePlan,
 };
 use crate::layout::MirTensorStorageLayout;
 use crate::{MirFunctionId, MirScalarLayout, MirType};
@@ -309,6 +309,32 @@ fn extent_product_overflow_is_an_error() {
     assert_eq!(
         geometry_for_call(&elementwise(), &shapes),
         Err(error(GEOMETRY_EXTENT_OVERFLOW, &[("resource", "2")]))
+    );
+}
+
+#[test]
+fn uncovered_plan_is_a_named_error() {
+    use MirKernelResourceAccess::{Read, Write};
+    let plan = CollectionKernelPlan::RmsNormalization(RmsNormalizationPlan {
+        dims: RowOpDims::Literal { rows: 3, width: 4 },
+        axis: 1,
+        epsilon_bits: 1e-5_f32.to_bits(),
+        width: 4,
+    });
+    let unit = unit(
+        plan,
+        vec![
+            resource(0, Read, Some(vec![3, 4])),
+            resource(1, Read, Some(vec![4])),
+            resource(2, Write, Some(vec![3, 4])),
+        ],
+    );
+    assert_eq!(
+        geometry_for_call(&unit, &[vec![3, 4], vec![4], vec![3, 4]]),
+        Err(error(
+            GEOMETRY_PLAN_NOT_COVERED,
+            &[("plan", "RmsNormalization")]
+        ))
     );
 }
 
