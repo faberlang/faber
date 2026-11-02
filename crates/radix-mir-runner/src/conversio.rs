@@ -4,7 +4,9 @@
 //! selects runtime conversion rather than cast or proven narrowing. This module then dispatches
 //! by `MirConversion`'s semantic source and target types, not just by the `Value` carrier. The
 //! runner's type table, interner, validation metadata, and any active-frame default/recovery
-//! operands must belong to the same MIR program. Target aliases must be acyclic.
+//! operands must belong to the same MIR program. Target aliases must be acyclic; the dispatcher
+//! resolves them but does not uniformly resolve source aliases in every child row. Values must
+//! agree with their declared source representation, and shared cells must be available to borrow.
 //!
 //! Results are runtime `Value`s, sometimes in freshly allocated collection cells and sometimes
 //! sharing an existing cell. `aggregate` owns collection and dynamic extraction, `scalar` owns
@@ -15,8 +17,10 @@
 //! produces a conversion error. Unsupported targets and broken carrier/metadata assumptions can
 //! instead return unsupported or internal errors without recovery. Errors carry the supplied
 //! source span; they are returned, not rendered here. Conversion may consume conversation replies
-//! through `sermo.rs`, and recovery may execute MIR with host effects. This dispatcher itself does
-//! not open files or launch processes, and success does not promise a deep copy of the source.
+//! through `sermo.rs`; tensor reads can invoke custom edge callbacks, and recovery may execute MIR
+//! with host effects. Those effects are not rolled back on a later conversion failure. This
+//! dispatcher itself does not open files or launch processes, and success does not promise a deep
+//! copy of the source. Destination writes and their storage policy remain in `lib.rs`/`store.rs`.
 
 use super::regex_program::RegexProgram;
 use super::value::{
@@ -59,12 +63,14 @@ mod scalar_octeti;
 /// Source-origin policy for absent fields during recursive map-to-struct extraction.
 ///
 /// Declared defaults and optional-field metadata take precedence over this policy. It does not
-/// select a parser or change how a target's field identities are resolved.
+/// select a parser or change how a target's field identities are resolved. Recursive dynamic
+/// extraction carries the same policy into nested collections and structs; static struct-field
+/// conversion uses it to choose dynamic JSON extraction or ordinary target conversion.
 #[derive(Clone, Copy)]
 pub(crate) enum MissingFieldPolicy {
     /// Supply zero/empty values for the defaultable types listed by `missing_struct_field_default`.
     Valor,
-    /// Require a declared default, except that absent nihil/option fields may become nil.
+    /// Require a declared default, except that absent nihil/nullable fields may become nil.
     Json,
 }
 
@@ -104,13 +110,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Convert an already evaluated source according to a runtime conversion's typed payload.
     ///
     /// `conversion` supplies types, interned hints, per-struct defaults, and optional recovery.
-    /// This bypasses the outer evaluator's nil/store/flavor handling; callers must select the
-    /// runtime path first. An empty defaults slice means no declared defaults at this site.
+    /// `value` must have the declared source representation; it is not evaluated again. This
+    /// bypasses the outer evaluator's nil/store/flavor handling; callers must select the runtime
+    /// path first. An empty defaults slice means no declared defaults at this site. Hints apply
+    /// to the selected outer row: recursive element conversion generally receives empty hints.
+    /// The returned carrier is not written to the conversion's destination by this method.
     ///
     /// # Errors
     ///
     /// Returns row-specific conversion, unsupported, or internal errors. A fallback is evaluated
     /// only on paths that explicitly request recovery; errors from that evaluation propagate.
+    /// A recovery value is returned as supplied, without retrying conversion. Conversation or
+    /// tensor materialization may already have effects even when this method returns an error.
     pub(crate) fn eval_runtime_convert(
         &mut self,
         conversion: &MirConversion,
@@ -175,6 +186,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Dynamic extraction must precede static coercion: a boxed string must not acquire the
     /// numeric parse semantics of a statically typed string. Bit reinterpretation and width/text
     /// codecs likewise precede ordinary array conversion. Child rows decide recovery policy.
+    /// The static dispatcher then handles byte-carrier normalization and the target-family match.
+    /// A source `valor` converted to `valor` deliberately skips extraction so it can preserve its
+    /// existing carrier and sharing. Target aliases are resolved, but dynamic-source recognition
+    /// itself checks the direct source type only.
+    ///
+    /// Recursive calls receive the same struct-default table; empty hints and absent recovery
+    /// at an element boundary prevent an outer byte-order hint or fallback from being treated
+    /// as an independent conversion instruction for every element.
     #[allow(clippy::too_many_arguments)]
     fn convert_to_target(
         &mut self,
@@ -471,6 +490,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 &format!("runtime conversio to Matrix from {value:?}"),
             ));
         };
+        // Snapshot rows before running element conversions, which may reenter the interpreter.
+        // Uniformly nested input preserves row boundaries for the dimension checks below;
+        // mixed flat/nested input instead takes the flat-list path.
         let items = cell.borrow().clone();
         let expected = usize::from(rows) * usize::from(columns);
         let nested = !items.is_empty() && items.iter().all(|item| matches!(item, Value::Array(_)));
@@ -599,7 +621,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
-    /// Peel aliases in the runner's type table. The caller must provide an acyclic alias chain.
+    /// Peel aliases in the runner's type table, without changing the table or interning a type.
+    ///
+    /// The caller must provide an in-table id and an acyclic alias chain. No visited set or
+    /// cycle error is provided here; an alias cycle would keep this loop from terminating.
     fn resolve_conversion_target(&self, mut target_ty: TypeId) -> TypeId {
         while let Type::Alias(_, inner) = self.types.get(target_ty) {
             target_ty = *inner;
@@ -635,6 +660,8 @@ fn is_signed_width(width: NumericWidth) -> bool {
 /// A byte value as the `lista<b8>` the language sees: one unsigned pattern
 /// per byte in a new array cell, preserving byte order and emptiness. Any other value passes
 /// through unchanged, including existing array cells; this helper does not validate their type.
+/// This is a representation bridge, not general list conversion: it has no element hints,
+/// recovery path, or runner/frame dependency.
 pub(crate) fn octeti_into_bits_list(value: Value) -> Value {
     match value {
         Value::Octeti(bytes) => Value::Array(Rc::new(RefCell::new(
@@ -689,7 +716,9 @@ fn float_from_pattern(pattern: u64, width: BitsWidth, float: NumericWidth) -> Op
 /// Encode a float carrier into the matching bits width; `None` means a wrong carrier or pair.
 ///
 /// Half and bfloat encodings round to nearest, ties to even; NaN branches retain sign and upper
-/// payload bits while ensuring the result remains a NaN rather than infinity.
+/// payload bits while ensuring the result remains a NaN rather than infinity. Half/bfloat
+/// encoding goes through binary32; unlike the specialized f32 list codec in `bits_list`, these
+/// helpers do not promise preservation of every signaling-NaN payload across host float casts.
 fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> Option<Value> {
     let Value::Float(v) = value else { return None };
     let pattern = match (float, width) {
