@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "direct failable Go call requires",
-      "reason": "The Go emitter reaches a failable call in a position that is neither a failable function body nor a fac/cape handler (the carried `norma:http/server.fab` listener loop), so it fails closed at compile time; hoisting that call shape is a separate emitter unit."
+      "diagnostic_contains": "go_bare_conversio_in_failable_context",
+      "reason": "The Go emitter refuses a bare scalar conversio in a failable expression context in carried norma:http/server (`go_bare_conversio_in_failable_context`); statement-position propagation is not implemented."
     },
     "ts": {
       "outcome": "known-fail",
