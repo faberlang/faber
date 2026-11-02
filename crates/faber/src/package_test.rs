@@ -14661,7 +14661,7 @@ fn web4_lib_kind_package_emits_a_library_crate() {
     let pkg = web4_library_package("web4-lib-kind");
     let (layout, plan, code) = web4_emit_crate(&pkg);
     assert!(
-        plan.library_crate,
+        plan.is_library_crate(),
         "build.kind = \"lib\" plans a library crate"
     );
     let src = layout.generated_crate_root.join("src");
@@ -14686,7 +14686,7 @@ fn web4_manifestless_file_without_entry_point_emits_a_library_crate() {
     fs::write(&file, WEB4_SPAN_SOURCE).expect("source");
     let (layout, plan, _code) = web4_emit_crate(&file);
     assert!(
-        plan.library_crate,
+        plan.is_library_crate(),
         "a file with no entry point plans a library"
     );
     let src = layout.generated_crate_root.join("src");
@@ -14701,7 +14701,7 @@ fn web4_file_with_entry_point_stays_a_binary_crate() {
     let file = pkg.join("hello.fab");
     fs::write(&file, "main {\n    print \"hi\"\n}\n").expect("source");
     let (layout, plan, _code) = web4_emit_crate(&file);
-    assert!(!plan.library_crate);
+    assert!(!plan.is_library_crate());
     let src = layout.generated_crate_root.join("src");
     assert!(src.join("main.rs").is_file());
     assert!(!src.join("lib.rs").exists());

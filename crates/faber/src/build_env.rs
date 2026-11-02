@@ -45,10 +45,10 @@ pub(crate) fn outer_remap_pairs(ambient: &AmbientEnv) -> Vec<(String, String)> {
             .and_then(|value| value.split_once('='))
         {
             remaps.push((value.0.to_string(), value.1.to_string()));
-        } else if flag == "--remap-path-prefix" {
-            if let Some(value) = flags.peek().and_then(|next| next.split_once('=')) {
-                remaps.push((value.0.to_string(), value.1.to_string()));
-            }
+        } else if flag == "--remap-path-prefix"
+            && let Some(value) = flags.peek().and_then(|next| next.split_once('='))
+        {
+            remaps.push((value.0.to_string(), value.1.to_string()));
         }
     }
     remaps
@@ -73,6 +73,8 @@ pub(crate) fn outer_remap_pairs(ambient: &AmbientEnv) -> Vec<(String, String)> {
 /// and the prefix maps are appended. With no outer remaps the nested env is
 /// empty: the nested build is exactly a bare one.
 pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> {
+    use std::fmt::Write as _;
+
     let remaps = outer_remap_pairs(ambient);
     if remaps.is_empty() {
         return Vec::new();
@@ -84,9 +86,11 @@ pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> 
         if !maps.is_empty() {
             maps.push(' ');
         }
-        maps.push_str(&format!("-fdebug-prefix-map={old}={new}"));
+        write!(&mut maps, "-fdebug-prefix-map={old}={new}")
+            .expect("writing prefix maps to a String cannot fail");
         maps.push(' ');
-        maps.push_str(&format!("-ffile-prefix-map={old}={new}"));
+        write!(&mut maps, "-ffile-prefix-map={old}={new}")
+            .expect("writing prefix maps to a String cannot fail");
     }
     let with_inherited = |inherited: Option<&String>| {
         let mut flags = inherited

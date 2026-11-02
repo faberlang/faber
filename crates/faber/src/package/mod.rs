@@ -125,7 +125,8 @@ pub use binding::{load_target_bindings, verify_library_bindings};
 #[cfg(feature = "hir-rust")]
 /// Rust runtime selection and package diagnostics owned by `cargo`.
 pub(crate) use cargo::{
-    RustRuntimePlan, package_host_selection_diagnostic, rust_runtime_plan_for_package,
+    RustCrateRoot, RustRuntimePlan, package_host_selection_diagnostic,
+    rust_runtime_plan_for_package,
 };
 #[cfg(feature = "hir-rust")]
 #[cfg(test)]
