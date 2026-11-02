@@ -57,8 +57,9 @@ pub use resource::*;
 pub use signature::{ParameterAliases, grid_reduce_helper_tensors};
 /// Signature assembly details shared within MIR, not additional public entry recognition APIs.
 pub(crate) use signature::{
-    append_gather_axis_extent_resources, append_matmul_runtime_extent_resources, grid_reduce_node,
-    grid_reduce_partial_layout, scan_node, scan_partial_layout,
+    append_gather_axis_extent_resources, append_matmul_runtime_extent_resources,
+    append_tensor_axis_extent_resources, grid_reduce_node, grid_reduce_partial_layout, scan_node,
+    scan_partial_layout,
 };
 /// Constant-throw site recovery in MIR order; owned by `throw_sites.rs`.
 pub use throw_sites::{ThrowSite, throw_sites};

@@ -734,6 +734,13 @@ pub fn transformer_shape_signature(
     op: MirCollectionOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
+    let runtime_softmax_dims = (op == MirCollectionOp::TensorSoftmax)
+        .then(|| crate::kernel_plan::transformer_recipe_shape_typed(function, validation, op))
+        .flatten()
+        .filter(|(dims, _)| {
+            dims.iter()
+                .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
+        });
     let (dims, axis) = if op == MirCollectionOp::TensorGather {
         // Gather plan facts support run-time dimensions; the signature uses
         // the typed table shape directly instead of the literal-only recipe
@@ -753,6 +760,8 @@ pub fn transformer_shape_signature(
             ));
         }
         (Vec::new(), 0)
+    } else if let Some((_, axis)) = &runtime_softmax_dims {
+        (Vec::new(), *axis)
     } else {
         crate::kernel_plan::transformer_recipe_shape(function, validation, op).ok_or_else(|| {
             PlanMappingError::mapping(format!(
@@ -775,6 +784,8 @@ pub fn transformer_shape_signature(
         let dims = crate::tensor_type::tensor_dims(operand_ty, validation)
             .map_err(PlanMappingError::mapping)?;
         runtime_capable_dim_product(&dims)?
+    } else if runtime_softmax_dims.is_some() {
+        crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
     } else {
         literal_dim_product(&dims)?
     };
@@ -878,6 +889,16 @@ pub fn transformer_shape_signature(
         };
         signature.extra_inputs.push(ids_input);
         signature.output.binding = 2;
+    }
+    if let Some((dims, _)) = &runtime_softmax_dims {
+        let input_binding = signature.input.binding;
+        crate::abi::append_tensor_axis_extent_resources(
+            &mut signature,
+            dims,
+            input_binding,
+            validation,
+        )
+        .map_err(|error| PlanMappingError::mapping(error.message))?;
     }
     Ok(signature)
 }

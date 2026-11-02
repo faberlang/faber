@@ -822,6 +822,7 @@ fn append_tensor_extent_resources(
     collected.visit_function(function);
     collect_matmul_runtime_reads(function, validation, &mut collected.reads);
     collect_gather_runtime_reads(function, validation, &mut collected.reads);
+    collect_rowop_runtime_reads(function, validation, &mut collected.reads);
     if collected.non_parameter_operand {
         return Err(MirAbiError::new(ERR_KERNEL_TENSOR_EXTENT_OPERAND));
     }
@@ -1014,18 +1015,24 @@ pub(crate) fn append_gather_axis_extent_resources(
     ids_binding: u32,
     validation: &MirValidationContext<'_>,
 ) -> Result<(), MirAbiError> {
-    let runtime_axes = |dims: &[crate::tensor_type::Dim]| {
-        dims.iter()
-            .enumerate()
-            .filter(|(_, dim)| matches!(dim, crate::tensor_type::Dim::Runtime))
-            .map(|(axis, _)| axis as u32)
-            .collect::<Vec<u32>>()
-    };
-    for axis in runtime_axes(table_dims) {
-        push_axis_extent_resource(signature, table_binding, axis, validation)?;
-    }
-    for axis in runtime_axes(ids_dims) {
-        push_axis_extent_resource(signature, ids_binding, axis, validation)?;
+    append_tensor_axis_extent_resources(signature, table_dims, table_binding, validation)?;
+    append_tensor_axis_extent_resources(signature, ids_dims, ids_binding, validation)
+}
+
+/// Appends one count-one `u32` axis resource for each runtime axis of a
+/// tensor resource. The binding links each extent to its storage buffer.
+pub(crate) fn append_tensor_axis_extent_resources(
+    signature: &mut MirKernelSignature,
+    dims: &[crate::tensor_type::Dim],
+    tensor_binding: u32,
+    validation: &MirValidationContext<'_>,
+) -> Result<(), MirAbiError> {
+    for axis in dims.iter().enumerate().filter_map(|(axis, dim)| {
+        matches!(dim, crate::tensor_type::Dim::Runtime)
+            .then(|| u32::try_from(axis).ok())
+            .flatten()
+    }) {
+        push_axis_extent_resource(signature, tensor_binding, axis, validation)?;
     }
     Ok(())
 }
@@ -1131,6 +1138,46 @@ fn matmul_runtime_axes(
             .collect::<Vec<u32>>()
     };
     (runtime(left), runtime(right))
+}
+
+/// A row-softmax recipe consumes its operand's shape without a MIR
+/// `TensorExtent` read. Collect dynamic input axes so the Metal body can
+/// address the corresponding `TensorAxisExtent` resources.
+fn collect_rowop_runtime_reads(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    reads: &mut Vec<(MirLocalId, u32)>,
+) {
+    for block in &function.blocks {
+        for statement in &block.statements {
+            if crate::collection_ops::statement_collection_op(statement)
+                != Some(crate::MirCollectionOp::TensorSoftmax)
+            {
+                continue;
+            }
+            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                continue;
+            };
+            let Some(operand) = call.args.first() else {
+                continue;
+            };
+            let Some(local) = crate::read_analysis::operand_local(operand) else {
+                continue;
+            };
+            let Some(ty) = crate::local_ty::operand_ty(function, operand) else {
+                continue;
+            };
+            let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
+                continue;
+            };
+            reads.extend(
+                dims.iter()
+                    .enumerate()
+                    .filter(|(_, dim)| matches!(dim, crate::tensor_type::Dim::Runtime))
+                    .filter_map(|(axis, _)| u32::try_from(axis).ok().map(|axis| (local, axis))),
+            );
+        }
+    }
 }
 
 /// Design-note item 4: a collection-op matmul with run-time extents consumes
