@@ -381,6 +381,34 @@ fn multi_input_return_buffer_kernel_synthesizes_signature() {
 }
 
 #[test]
+fn multi_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let scalar_ty = MirType::semantic(f32);
+    let shape = types.intern_index(IndexExpr::Literal(3));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let function = multi_input_return_kernel_function(tensor_ty, tensor_ty, scalar_ty);
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("scalar result uses the one-invocation return-buffer ABI");
+
+    assert_eq!(signature.input.element_ty, scalar_ty);
+    assert_eq!(signature.input.element_count, 3);
+    assert_eq!(signature.input.binding, 0);
+    assert_eq!(signature.extra_inputs.len(), 1);
+    assert_eq!(signature.extra_inputs[0].element_ty, scalar_ty);
+    assert_eq!(signature.extra_inputs[0].element_count, 3);
+    assert_eq!(signature.extra_inputs[0].binding, 1);
+    assert_eq!(signature.output.element_ty, scalar_ty);
+    assert_eq!(signature.output.element_count, 1);
+    assert_eq!(signature.output.binding, 2);
+    assert_eq!(
+        signature.dispatch_size,
+        MirKernelDispatchSize { x: 1, y: 1, z: 1 }
+    );
+}
+
+#[test]
 fn multi_input_return_buffer_kernel_rejects_mismatched_counts() {
     // C3-a: mismatched element counts reject with the equality law's
     // error instead of silently producing a mismatched-shape signature.

@@ -1,10 +1,10 @@
 //! Execute validated MIR to classify the runner's observed completion outcome.
 //!
 //! `capability.rs` answers the structural dispatch question without running code. This module
-//! instead passes a [`ValidatedMir`] program and its validation context to
-//! [`run_entry_with_limits`], then translates success, runner errors, and unwind payloads into
-//! [`Lowerability`]. Execution still requires an interner and an explicit entry function; MIR
-//! validation alone does not establish those runner-specific prerequisites.
+//! instead executes the explicit entry with [`run_function_with_limits_and_kernel_policy`], then
+//! translates success, runner errors, and unwind payloads into [`Lowerability`]. Execution still
+//! requires an interner and an explicit entry function; MIR validation alone does not establish
+//! those runner-specific prerequisites.
 //!
 //! A fresh [`BufferHost`] captures diagnostics and supplies default input and process state.
 //! A wrapper traps host exit/abort as typed unwind payloads; output is discarded, not verified.
@@ -16,7 +16,7 @@
 
 use crate::{
     BufferHost, Host, RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED, RUNNER_ISSUE_WALL_CLOCK_TIMEOUT,
-    RunnerError, Value, run_entry_with_limits,
+    RunnerError, RunnerKernelPolicy, Value, run_function_with_limits_and_kernel_policy,
 };
 use radix_lexer::Span;
 use radix_mir::{CapabilityGap, Lowerability, MirDiagnosticKind, MirProvider, ValidatedMir};
@@ -141,16 +141,35 @@ impl Host for RunTierTrapHost<'_> {
 /// result describes this execution only, not all inputs, paths, or hosts.
 #[must_use]
 pub fn classify_run_tier(validated: &ValidatedMir<'_>) -> Lowerability {
+    classify_run_tier_with_policy(validated, RunnerKernelPolicy::Refuse)
+}
+
+/// Observe one entry execution while allowing compute-stage bodies to run sequentially.
+///
+/// This measures the runner backend's actual kernel interpreter capability; it does not install a
+/// device dispatcher. The limits and host-effect caveats are those of [`classify_run_tier`].
+#[must_use]
+pub fn classify_run_tier_with_kernel_execution(validated: &ValidatedMir<'_>) -> Lowerability {
+    classify_run_tier_with_policy(validated, RunnerKernelPolicy::Execute)
+}
+
+fn classify_run_tier_with_policy(
+    validated: &ValidatedMir<'_>,
+    kernel_policy: crate::RunnerKernelPolicy,
+) -> Lowerability {
     // The host and interpreter are created inside the unwind boundary and are never reused
     // afterward; catching a script trap must not turn it into a crash or resume partial state.
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut host = BufferHost::default();
         let mut trap_host = RunTierTrapHost { inner: &mut host };
-        run_entry_with_limits(
+        let entry = crate::explicit_entry_id(validated)?;
+        run_function_with_limits_and_kernel_policy(
             validated,
+            entry,
             &mut trap_host,
             Some(RUN_TIER_STEP_BUDGET),
             Some(std::time::Instant::now() + RUN_TIER_WALL_CLOCK),
+            kernel_policy,
         )
     }));
 

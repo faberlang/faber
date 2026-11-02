@@ -1629,7 +1629,7 @@ impl MirKernelSignature {
                 buffer_element_type(param.ty, validation, allow_host_owned_tensor_entry)?;
             let element_count = if param.local == source_local {
                 source_element_count
-            } else if Self::is_kernel_scalar_input(param.ty, validation)? {
+            } else if Self::is_kernel_scalar_type(param.ty, validation)? {
                 buffer_element_count(param.ty, validation)?
             } else {
                 device_view_element_count_or_runtime(param.ty, validation)?
@@ -2034,7 +2034,7 @@ impl MirKernelSignature {
             [input]
                 if extra_outputs.is_empty()
                     && genus_param_layout(input.ty, validation)?.is_none()
-                    && !Self::is_kernel_scalar_input(input.ty, validation)? =>
+                    && !Self::is_kernel_scalar_type(input.ty, validation)? =>
             {
                 Some(input)
             }
@@ -2409,13 +2409,12 @@ impl MirKernelSignature {
 
     /// Synthesize the storage-buffer ABI for a multi-input device kernel
     /// entry (C3): every param becomes a read input buffer and the tensor
-    /// return becomes the write output buffer.
+    /// return becomes the write output buffer. A scalar return instead uses
+    /// the same full-size inputs with a one-element output and one invocation.
     ///
-    /// Shared ABI law for every compute lane: each backend consumes this
-    /// resource shape through its own syntax. Equal element counts across
-    /// every input and the return are enforced with the same equality law the
-    /// single-input return-buffer path uses, so a host can assume one
-    /// elementwise shape across bindings.
+    /// Shared ABI law for every compute lane: tensor returns require equal
+    /// element counts across every input and the return, so a host can assume
+    /// one elementwise shape across bindings.
     fn multi_input_return_buffer_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -2430,6 +2429,7 @@ impl MirKernelSignature {
         )?;
         let return_element_count = buffer_element_count(function.return_ty, validation)?;
 
+        let scalar_return = Self::is_kernel_scalar_type(function.return_ty, validation)?;
         let mut input_resources = Vec::with_capacity(inputs.len());
         for (binding, input) in inputs.iter().enumerate() {
             let vector = vector_param_layout(input.ty, validation)?;
@@ -2448,12 +2448,12 @@ impl MirKernelSignature {
                     buffer_element_count(input.ty, validation)?,
                 )
             };
-            // A device-safe scalar is a count-one input resource. It does
-            // not participate in the tensor elementwise equality law: its
-            // value is supplied once and broadcast by the kernel body.
-            if vector.is_none() && !Self::is_kernel_scalar_input(input.ty, validation)? {
+            // A scalar result is written by the single invocation dispatched
+            // for its one-element output; tensor results retain the
+            // elementwise input/output count equality law.
+            if vector.is_none() && !Self::is_kernel_scalar_type(input.ty, validation)? {
                 require_same_element_type(input_element_ty, return_element_ty, validation)?;
-                if input_element_count != return_element_count {
+                if !scalar_return && input_element_count != return_element_count {
                     return Err(MirAbiError::new(ERR_KERNEL_IO_ELEMENT_MISMATCH));
                 }
             }
@@ -2513,7 +2513,7 @@ impl MirKernelSignature {
 
     /// True when `ty` is a device-safe scalar represented as a count-one
     /// storage resource rather than a tensor device view.
-    fn is_kernel_scalar_input(
+    fn is_kernel_scalar_type(
         ty: MirType,
         validation: &MirValidationContext<'_>,
     ) -> Result<bool, MirAbiError> {
@@ -2804,7 +2804,7 @@ impl MirKernelSignature {
                 // element is the struct itself; its layout travels beside the
                 // artifact. It does not take part in tensor compatibility.
                 (input.ty, 1)
-            } else if Self::is_kernel_scalar_input(input.ty, validation)? {
+            } else if Self::is_kernel_scalar_type(input.ty, validation)? {
                 // Indexed kernels may carry explicit scalar resources beside
                 // their device-view inputs. The count-one resource is bound
                 // and reflected like every other input; only tensor inputs
@@ -2931,7 +2931,7 @@ impl MirKernelSignature {
             && function.params.iter().all(|param| {
                 is_tensor(param)
                     || genus_param_layout(param.ty, validation).is_ok_and(|genus| genus.is_some())
-                    || Self::is_kernel_scalar_input(param.ty, validation).is_ok_and(|scalar| {
+                    || Self::is_kernel_scalar_type(param.ty, validation).is_ok_and(|scalar| {
                         scalar && require_u32_index(param.ty, validation).is_err()
                     })
             })

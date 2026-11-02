@@ -97,7 +97,7 @@ pub mod value;
 /// Classification APIs owned by [`capability`]; a structural verdict does not execute MIR.
 pub use capability::{RunnerDispatchStatus, classify_runner_lowerability, runner_dispatch_status};
 /// Bounded behavioral classifier implemented in `run_tier`, using a trapping host.
-pub use run_tier::classify_run_tier;
+pub use run_tier::{classify_run_tier, classify_run_tier_with_kernel_execution};
 
 /// Host capability contract and buffered/process implementations, defined in `host.rs`.
 pub use host::{BufferHost, Host, StdioHost};
