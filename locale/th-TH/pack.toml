@@ -2009,10 +2009,6 @@ help = "ทำให้ชนิดของนิพจน์ตรงกับ
 message = "ชนิดตัวถูกดำเนินการสำหรับการจำกัดค่า intervallum ไม่ตรงกัน"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra ต้องใช้ช่วง intervallum"
-help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "รูปร่างดัชนีเข้ากันไม่ได้"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"

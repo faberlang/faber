@@ -2037,10 +2037,6 @@ help = "使運算式型別符合預期型別"
 message = "intervallum clamp 運算元型別不相符"
 help = "使運算式型別符合預期型別"
 
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra 需要 intervallum 範圍"
-help = "使運算式型別符合預期型別"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "索引形狀不相容"
 help = "使運算式型別符合預期型別"

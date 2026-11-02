@@ -882,10 +882,16 @@ impl TypeChecker<'_> {
             HirExpressionKind::Vacua if empty_refused => expected.unwrap_or(self.error_type),
             HirExpressionKind::Vacua => self.check_vacua(expected, expr.span),
             HirExpressionKind::Binary(op, lhs, rhs)
-                if matches!(*op, HirBinOp::Between | HirBinOp::NotBetween) =>
+                if matches!(
+                    *op,
+                    HirBinOp::Between
+                        | HirBinOp::NotBetween
+                        | HirBinOp::InRange
+                        | HirBinOp::NotInRange
+                ) =>
             {
-                // The unified membership operator: the right operand's type
-                // picks range or collection, and the node records the pick.
+                // The right operand's type picks range or collection, including
+                // when a previously resolved range-membership node is rechecked.
                 self.check_membership(op, lhs, rhs)
             }
             HirExpressionKind::Binary(op, lhs, rhs) => self.check_binary(*op, lhs, rhs, expected),

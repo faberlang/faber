@@ -1975,11 +1975,6 @@ pub enum BinOp {
     Is,
     /// Negated value-form `est`.
     IsNot,
-    // Range
-    /// Range-test operator identity.
-    InRange,
-    /// Between-test operator identity.
-    Between,
     // Membership glyphs: `∈` / `∉` (the checker picks range or collection)
     /// Membership (`∈`); semantic analysis selects range or collection behavior.
     Member,

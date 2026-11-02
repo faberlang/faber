@@ -585,10 +585,9 @@ impl Lowerer<'_> {
             radix_syntax::BinOp::Shr => HirBinOp::Shr,
             radix_syntax::BinOp::Is => HirBinOp::Is,
             radix_syntax::BinOp::IsNot => HirBinOp::IsNot,
-            radix_syntax::BinOp::InRange => HirBinOp::InRange,
             // WHY: placeholders; the checker retargets `Between` / `NotBetween`
             // to the range forms by right-operand type.
-            radix_syntax::BinOp::Between | radix_syntax::BinOp::Member => HirBinOp::Between,
+            radix_syntax::BinOp::Member => HirBinOp::Between,
             radix_syntax::BinOp::NotMember => HirBinOp::NotBetween,
             radix_syntax::BinOp::Maximum => {
                 return self.lower_extremum_method_call("maximus", lhs, rhs);

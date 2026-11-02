@@ -24,8 +24,8 @@
 //! Some paths return `error_type`; others retain a boolean or destination type to
 //! limit cascades. Callers must inspect diagnostics rather than treating a non-error
 //! type as acceptance. Unsupported glyph shapes are rejected, not treated as scalar
-//! arithmetic. Binary dispatch assumes unresolved membership has been intercepted
-//! by `check_membership` and panics if that internal ordering is violated.
+//! arithmetic. Binary dispatch assumes membership has been intercepted by
+//! `check_membership` and panics if that internal ordering is violated.
 //! These routines perform no filesystem I/O, launch no processes, and execute no program.
 
 use super::store::StoreSite;
@@ -1546,8 +1546,8 @@ impl TypeChecker<'_> {
     ///
     /// # Panics
     ///
-    /// Panics for `Between` or `NotBetween`: the expression dispatcher must send
-    /// unresolved membership to `check_membership` before this function.
+    /// Panics for membership operators: the expression dispatcher must send them
+    /// to `check_membership` before this function.
     pub fn check_binary(
         &mut self,
         op: HirBinOp,
@@ -1711,13 +1711,7 @@ impl TypeChecker<'_> {
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
                 self.check_ordering_binary(op, lhs, rhs)
             }
-            HirBinOp::InRange | HirBinOp::NotInRange => {
-                let lhs_ty = self.check_expr(lhs);
-                let rhs_ty = self.check_expr(rhs);
-                self.check_intra_operand(lhs_ty, rhs_ty, lhs.span, rhs.span);
-                self.bool_type()
-            }
-            HirBinOp::Between | HirBinOp::NotBetween => {
+            HirBinOp::InRange | HirBinOp::NotInRange | HirBinOp::Between | HirBinOp::NotBetween => {
                 unreachable!("membership is resolved by check_membership before check_binary")
             }
             HirBinOp::Coalesce => self.check_coalesce(lhs, rhs),
@@ -2874,11 +2868,12 @@ impl TypeChecker<'_> {
 impl TypeChecker<'_> {
     /// Resolve `∈`/`∉` from the right operand's static carrier.
     ///
-    /// The caller supplies `Between` or `NotBetween` and mutable resolved-HIR operands.
-    /// Both operands are checked first. An `intervallum` rewrites the operator in place
-    /// to `InRange`/`NotInRange` and uses range admission; other carriers keep the
-    /// collection operator and use `check_membership_rhs`. This prevents lowering
-    /// from having to guess whether membership means range or collection containment.
+    /// The caller supplies a membership operator and mutable resolved-HIR operands.
+    /// Both operands are checked first. An `intervallum` selects `InRange`/`NotInRange`
+    /// and uses range admission; other carriers select `Between`/`NotBetween` and use
+    /// `check_membership_rhs`. Negation is preserved even when rechecking a node whose
+    /// operator was already resolved. This prevents lowering from having to guess
+    /// whether membership means range or collection containment.
     /// Always returns `bivalens`, including after operand diagnostics.
     pub(super) fn check_membership(
         &mut self,
@@ -2886,15 +2881,22 @@ impl TypeChecker<'_> {
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
     ) -> TypeId {
+        let negated = matches!(*op, HirBinOp::NotBetween | HirBinOp::NotInRange);
         let lhs_ty = self.check_expr(lhs);
         let rhs_ty = self.check_expr(rhs);
-        if self.intervallum_bound_type(rhs_ty).is_some() {
-            *op = match *op {
-                HirBinOp::NotBetween => HirBinOp::NotInRange,
-                _ => HirBinOp::InRange,
+        if let Some(bound) = self.intervallum_bound_type(rhs_ty) {
+            *op = if negated {
+                HirBinOp::NotInRange
+            } else {
+                HirBinOp::InRange
             };
-            self.check_intra_operand(lhs_ty, rhs_ty, lhs.span, rhs.span);
+            self.check_range_membership_operand(lhs_ty, bound, lhs.span);
         } else {
+            *op = if negated {
+                HirBinOp::NotBetween
+            } else {
+                HirBinOp::Between
+            };
             self.check_membership_rhs(lhs_ty, rhs_ty, lhs.span, rhs.span);
         }
         self.bool_type()
