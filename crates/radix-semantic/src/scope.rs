@@ -36,12 +36,16 @@
 use super::types::{FuncSig, Type, TypeId, TypeTable};
 use crate::file_interface::{
     FileExportKind, FileInterface, FileInterfaceError, InterfaceBodyChannel,
-    InterfaceBuiltinNominal, InterfaceCanonicalBody, InterfaceConstValue, InterfaceDeviceContract,
-    InterfaceDeviceRole, InterfaceDeviceVisibility, InterfaceEligibilityContract,
-    InterfaceEligibilityProof, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceBuiltinNominal, InterfaceConstValue, InterfaceDeviceContract,
+    InterfaceEligibilityContract, InterfaceGenericParam, InterfaceLibraryIdentity,
     InterfaceMemberKind, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
     InterfaceStructExport, InterfaceUnavailable, import_interface_callable_with_resolver,
     import_interface_type_with_resolver,
+};
+#[cfg(feature = "hir-fhir")]
+use crate::file_interface::{
+    InterfaceCanonicalBody, InterfaceDeviceRole, InterfaceDeviceVisibility,
+    InterfaceEligibilityProof,
 };
 use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;
