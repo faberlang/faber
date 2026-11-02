@@ -5186,6 +5186,7 @@ fn data_flow_or_runtime_binds_runtime_dims_at_the_marker() {
     let runtime = rank2_tensor_ty_mixed(&mut types, [Err(0), Ok(4)]);
     let literal = rank2_tensor_ty(&mut types, [3, 5]);
     let overflow = rank2_tensor_ty(&mut types, [4_294_967_296, 4_294_967_296]);
+    let marker_collision = rank2_tensor_ty(&mut types, [RUNTIME_SHAPED_ELEMENT_COUNT, 1]);
     let expected_element_ty = f32_ty(&mut types);
     let validation = MirValidationContext::new(&types);
 
@@ -5202,6 +5203,18 @@ fn data_flow_or_runtime_binds_runtime_dims_at_the_marker() {
     assert_eq!(literal_count, 15);
 
     assert!(data_flow_element_ty_and_count_or_runtime(overflow, &validation).is_err());
+    let error = data_flow_element_ty_and_count_or_runtime(marker_collision, &validation)
+        .expect_err("a literal shape product cannot use the run-time marker");
+    assert_eq!(
+        error.message,
+        crate::tensor_type::DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE
+    );
+    let literal_error = data_flow_element_ty_and_count(marker_collision, &validation)
+        .expect_err("literal-only subchain counts also reserve the marker");
+    assert_eq!(
+        literal_error.message,
+        crate::tensor_type::DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE
+    );
 }
 
 #[test]

@@ -1077,10 +1077,15 @@ const ERR_RUNTIME_SHAPED_BYTE_LEN: &str =
 
 /// Reserved cell-count marker for a tensor whose extent is known only at launch.
 ///
-/// Test with [`MirKernelResource::is_runtime_shaped`] before arithmetic. Byte-length multiplication
-/// refuses the marker; tensor resource reflection instead reports zero bytes as no static minimum,
-/// leaving the host to size the actual binding. The value is reserved, not a literal allocation
-/// count. `u64::MAX` remains subject to ordinary checked byte-length overflow, not this marker.
+/// This is the settled representation: the marker carries the flattened buffer count, while
+/// [`MirKernelResourceKind::RuntimeExtent`], [`MirKernelResourceKind::TensorAxisExtent`], and
+/// [`MirKernelResourceKind::TensorElementCount`] carry the launch-time extent facts. Invariant:
+/// no literal shape product may equal this marker; checked product readers reject that collision
+/// so the marker is exclusive to launch-time extents. Test with
+/// [`MirKernelResource::is_runtime_shaped`] before arithmetic. Byte-length multiplication refuses
+/// the marker; tensor resource reflection instead reports zero bytes as no static minimum, leaving
+/// the host to size the actual binding. The value is reserved, not a literal allocation count. `u64::MAX` remains subject to ordinary
+/// checked byte-length overflow, not this marker.
 pub const RUNTIME_SHAPED_ELEMENT_COUNT: u64 = u64::MAX - 1;
 
 impl MirKernelResource {

@@ -129,16 +129,26 @@ pub(crate) fn data_flow_element_ty_and_count(
         ))),
         MirLayoutKind::DeviceView(_) => {
             let element_ty = tensor_element_ty(ty, validation)?;
-            let count = crate::tensor_type::tensor_literal_dims(ty, validation)
-                .map_err(PlanMappingError::mapping)?
-                .into_iter()
-                .fold(1u64, u64::saturating_mul);
+            let dims = crate::tensor_type::tensor_literal_dims(ty, validation)
+                .map_err(PlanMappingError::mapping)?;
+            let count = literal_dim_product(&dims)?;
             Ok((element_ty, count))
         }
         _ => Err(PlanMappingError::mapping(
             "data-flow input requires a tensor or kernel-scalar type",
         )),
     }
+}
+
+/// Product of literal extents for a resource count. The shared checker rejects zero, overflow,
+/// and the reserved run-time marker so literal resources can never masquerade as run-time shaped.
+fn literal_dim_product(dims: &[u64]) -> Result<u64, PlanMappingError> {
+    let typed_dims = dims
+        .iter()
+        .copied()
+        .map(crate::tensor_type::Dim::Literal)
+        .collect::<Vec<_>>();
+    crate::tensor_type::dims_product_checked(&typed_dims).map_err(PlanMappingError::mapping)
 }
 
 /// Resolve a data-flow buffer's kernel element type and extent, preserving a
@@ -413,8 +423,9 @@ pub fn contract_shape_signature(
         CollectionOpContract::Transpose { m, n } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorTranspose)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            signature.input = storage_input(0, element_ty, m.saturating_mul(n));
-            signature.output = storage_output(1, element_ty, m.saturating_mul(n));
+            let count = literal_dim_product(&[m, n])?;
+            signature.input = storage_input(0, element_ty, count);
+            signature.output = storage_output(1, element_ty, count);
             signature.output.source_local =
                 recipe_destination_local_for(function, MirCollectionOp::TensorTranspose);
             signature.workgroup = MirWorkgroupSize {
@@ -423,7 +434,7 @@ pub fn contract_shape_signature(
                 z: 1,
             };
             signature.dispatch_size = MirKernelDispatchSize {
-                x: m.saturating_mul(n),
+                x: count,
                 y: 1,
                 z: 1,
             };
@@ -435,7 +446,7 @@ pub fn contract_shape_signature(
         CollectionOpContract::BatchedTranspose { batch, m, n } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorTranspose)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let count = batch.saturating_mul(m).saturating_mul(n);
+            let count = literal_dim_product(&[batch, m, n])?;
             signature.input = storage_input(0, element_ty, count);
             signature.output = storage_output(1, element_ty, count);
             signature.output.source_local =
@@ -461,11 +472,13 @@ pub fn contract_shape_signature(
         } => {
             let left_ty = recipe_operand_ty(function, MirCollectionOp::TensorQuantizedMatMul)?;
             let element_ty = tensor_element_ty(left_ty, validation)?;
-            signature.input = storage_input(0, element_ty, m.saturating_mul(k));
-            signature
-                .extra_inputs
-                .push(storage_input(1, element_ty, k.saturating_mul(n)));
-            signature.output = storage_output(2, element_ty, m.saturating_mul(n));
+            signature.input = storage_input(0, element_ty, literal_dim_product(&[m, k])?);
+            signature.extra_inputs.push(storage_input(
+                1,
+                element_ty,
+                literal_dim_product(&[k, n])?,
+            ));
+            signature.output = storage_output(2, element_ty, literal_dim_product(&[m, n])?);
             signature.output.source_local =
                 recipe_destination_local_for(function, MirCollectionOp::TensorQuantizedMatMul);
             signature.workgroup = MirWorkgroupSize {
@@ -490,13 +503,13 @@ pub fn contract_shape_signature(
         } => {
             let left_ty = recipe_operand_ty(function, MirCollectionOp::TensorGroupedMatMul)?;
             let element_ty = tensor_element_ty(left_ty, validation)?;
-            signature.input = storage_input(0, element_ty, m.saturating_mul(k));
+            signature.input = storage_input(0, element_ty, literal_dim_product(&[m, k])?);
             signature.extra_inputs.push(storage_input(
                 1,
                 element_ty,
-                groups.saturating_mul(k).saturating_mul(n),
+                literal_dim_product(&[groups, k, n])?,
             ));
-            signature.output = storage_output(2, element_ty, m.saturating_mul(n));
+            signature.output = storage_output(2, element_ty, literal_dim_product(&[m, n])?);
             signature.output.source_local =
                 recipe_destination_local_for(function, MirCollectionOp::TensorGroupedMatMul);
             signature.workgroup = MirWorkgroupSize {
@@ -525,7 +538,7 @@ pub fn contract_shape_signature(
             .unwrap_or(MirCollectionOp::TensorCausalMaskedSoftmax);
             let operand_ty = recipe_operand_ty(function, op)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let extent = rows.saturating_mul(width);
+            let extent = literal_dim_product(&[rows, width])?;
             signature.input = storage_input(0, element_ty, extent);
             signature.output = storage_output(1, element_ty, extent);
             signature.output.source_local = recipe_destination_local_for(function, op);
@@ -657,7 +670,7 @@ pub fn contract_shape_signature(
         } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorSsmConv1d)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let extent = length.saturating_mul(channels);
+            let extent = literal_dim_product(&[length, channels])?;
             signature.input = storage_input(0, element_ty, extent);
             signature.output = storage_output(1, element_ty, extent);
             signature.output.source_local =
@@ -678,7 +691,7 @@ pub fn contract_shape_signature(
         } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorSsmScan)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let extent = length.saturating_mul(state_dim);
+            let extent = literal_dim_product(&[length, state_dim])?;
             signature.input = storage_input(0, element_ty, extent);
             signature.output = storage_output(1, element_ty, extent);
             signature.output.source_local =
@@ -761,15 +774,18 @@ pub fn transformer_shape_signature(
     let input_count = if op == MirCollectionOp::TensorGather {
         let dims = crate::tensor_type::tensor_dims(operand_ty, validation)
             .map_err(PlanMappingError::mapping)?;
-        runtime_capable_dim_product(&dims)
+        runtime_capable_dim_product(&dims)?
     } else {
-        dims.iter().copied().fold(1u64, u64::saturating_mul)
+        literal_dim_product(&dims)?
     };
     let output_count = if op == MirCollectionOp::TensorSumAxis {
-        dims.iter()
+        let reduced_dims = dims
+            .iter()
             .enumerate()
             .filter(|(index, _)| *index as u64 != axis)
-            .fold(1u64, |acc, (_, &dim)| acc.saturating_mul(dim))
+            .map(|(_, &dim)| dim)
+            .collect::<Vec<_>>();
+        literal_dim_product(&reduced_dims)?
     } else if op == MirCollectionOp::TensorGather {
         // The row-gather result shape `[T, D]` is typed on the
         // statement; a run-time axis carries the launch-shaped marker.
@@ -907,18 +923,16 @@ fn bind_rms_norm_affine_resources(
 }
 
 /// The product of typed dimensions for a device resource. Any launch-bound
-/// axis makes its flattened count run-time shaped.
-fn runtime_capable_dim_product(dims: &[crate::tensor_type::Dim]) -> u64 {
-    if dims
-        .iter()
-        .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
-    {
-        return crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+/// axis makes its flattened count run-time shaped, but known literal failures
+/// are still refused before that marker can be returned.
+fn runtime_capable_dim_product(dims: &[crate::tensor_type::Dim]) -> Result<u64, PlanMappingError> {
+    match crate::tensor_type::dims_product_checked(dims) {
+        Ok(count) => Ok(count),
+        Err(crate::tensor_type::NON_LITERAL_DIM_MESSAGE) => {
+            Ok(crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT)
+        }
+        Err(message) => Err(PlanMappingError::mapping(message)),
     }
-    dims.iter().fold(1u64, |product, dim| match dim {
-        crate::tensor_type::Dim::Literal(count) => product.saturating_mul(*count),
-        crate::tensor_type::Dim::Runtime => product,
-    })
 }
 
 /// The row-gather return element count: the product of the gather
@@ -929,7 +943,7 @@ fn gather_return_count(
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, PlanMappingError> {
     let dims = gather_statement_return_dims(function, validation)?;
-    Ok(runtime_capable_dim_product(&dims))
+    runtime_capable_dim_product(&dims)
 }
 
 /// The typed dims of the gather statement's return type.
@@ -1610,9 +1624,11 @@ fn finish_subchain_emission_signature(
         // the carried fact, never by count-equality inference.
         let projection = source
             .and_then(|source| sum_axis_destination_projection(source, param.local, validation));
-        let count = source
-            .and_then(|source| sum_axis_destination_count(source, param.local, validation))
-            .unwrap_or(count);
+        let count = if let Some(source) = source {
+            sum_axis_destination_count(source, param.local, validation)?.unwrap_or(count)
+        } else {
+            count
+        };
         let mut input = storage_input_with_local(next_binding, element_ty, count, param.local);
         input.reduced_projection = projection;
         signature.extra_inputs.push(input);
@@ -1649,14 +1665,17 @@ fn sum_axis_destination_count(
     source: &MirFunction,
     local: MirLocalId,
     validation: &MirValidationContext<'_>,
-) -> Option<u64> {
-    let (dims, axis) = sum_axis_destination_shape(source, local, validation)?;
-    Some(
-        dims.iter()
-            .enumerate()
-            .filter(|(index, _)| *index as u64 != axis)
-            .fold(1u64, |acc, (_, &dim)| acc.saturating_mul(dim)),
-    )
+) -> Result<Option<u64>, PlanMappingError> {
+    let Some((dims, axis)) = sum_axis_destination_shape(source, local, validation) else {
+        return Ok(None);
+    };
+    let reduced_dims = dims
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index as u64 != axis)
+        .map(|(_, &dim)| dim)
+        .collect::<Vec<_>>();
+    Ok(Some(literal_dim_product(&reduced_dims)?))
 }
 
 /// The producer-defined reduced-resource projection of a `TensorSumAxis`

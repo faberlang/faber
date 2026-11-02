@@ -2257,6 +2257,7 @@ fn device_view_element_count_refuses_zero_and_overflow() {
     let mut types = TypeTable::new();
     let zero = rank2_ty(&mut types, [0, 4]);
     let overflow = rank2_ty(&mut types, [4_294_967_296, 4_294_967_296]);
+    let marker_collision = rank2_ty(&mut types, [RUNTIME_SHAPED_ELEMENT_COUNT, 1]);
     let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let runtime_dim = types.intern_index(IndexExpr::Runtime(
         radix_types::RuntimeExtentId::ScalarParameter { parameter: 0 },
@@ -2274,13 +2275,20 @@ fn device_view_element_count_refuses_zero_and_overflow() {
         .expect_err("a zero literal dimension is refused");
     let overflow_error = device_view_element_count(overflow, &validation)
         .expect_err("an overflowing element count is refused");
+    let marker_error = device_view_element_count(marker_collision, &validation)
+        .expect_err("a literal count cannot collide with the run-time marker");
     assert_eq!(zero_error.issue, "mir_kernel_tensor_zero_extent");
     assert_eq!(
         overflow_error.issue,
         "mir_kernel_tensor_element_count_overflow"
     );
+    assert_eq!(
+        marker_error.issue,
+        "mir_kernel_tensor_element_count_runtime_marker_collision"
+    );
     assert_eq!(zero_error.detail, None);
     assert_eq!(overflow_error.detail, None);
+    assert_eq!(marker_error.detail, None);
     assert_eq!(
         device_view_element_count_or_runtime(runtime_ty, &validation),
         Ok(RUNTIME_SHAPED_ELEMENT_COUNT)
