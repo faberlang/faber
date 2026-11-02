@@ -622,7 +622,7 @@ impl Target {
             | Target::MirFmirBinary
             | Target::HirFaber
             | Target::HirFhir => Leaf::ALL,
-            Target::HirGo => &[Leaf::Stdio, Leaf::Process, Leaf::Clock, Leaf::Entropy],
+            Target::HirGo => Leaf::ALL,
             Target::MirWasm => &[Leaf::Stdio],
             Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
             Target::HirTypeScript
