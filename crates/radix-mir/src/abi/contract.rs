@@ -737,6 +737,16 @@ pub fn collection_op_contract(
                         return Ok(Some(contract));
                     }
                 }
+                MirCollectionOp::TensorLayerNorm => {
+                    if let Some(contract) = row_reduction_contract(
+                        function,
+                        validation,
+                        op,
+                        crate::kernel_plan::layernorm_row_reduction_admission,
+                    ) {
+                        return Ok(Some(contract));
+                    }
+                }
                 // The additive-mask idiom can share the causal row recipe. This recognizes
                 // only the binding shape; it does not inspect whether mask values encode a
                 // causal triangle. A direct-input softmax does not match this path.
@@ -1023,14 +1033,49 @@ fn row_reduction_contract(
     op: MirCollectionOp,
     admission: fn(u64, u64) -> Option<crate::kernel_plan::RowReductionFacts>,
 ) -> Option<CollectionOpContract> {
-    // `transformer_recipe_shape` resolves the additive-idiom softmax's
-    // elementwise temp (`(x + mask)`) as well as a direct operand, so its
-    // dims are the row-reduction dims here.
-    let (dims, _) = crate::kernel_plan::transformer_recipe_shape(function, validation, op)?;
-    if dims.len() != 2 {
-        return None;
+    // LayerNorm's workgroup launch has one row's worth of groups, not one thread per output
+    // element. A same-kernel consumer could observe unwritten columns, so only use it when the
+    // result is forwarded or returned without another read.
+    if op == MirCollectionOp::TensorLayerNorm {
+        let destination = function.blocks.iter().find_map(|block| {
+            block
+                .statements
+                .iter()
+                .find_map(|statement| match &statement.kind {
+                    MirStatementKind::RuntimeCall {
+                        destination,
+                        call:
+                            MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(found),
+                                ..
+                            },
+                        ..
+                    } if *found == op => destination.as_ref(),
+                    _ => None,
+                })
+        });
+        if !destination.is_some_and(|dest| crate::result_use::result_only_returned(function, dest))
+        {
+            return None;
+        }
     }
-    let (rows, width) = (dims[0], dims[1]);
+    // `transformer_recipe_shape` resolves the additive-idiom softmax's
+    // elementwise temp (`(x + mask)`) as well as a direct operand. LayerNorm is last-axis
+    // normalization at any tensor rank, so all leading axes fold into its row count; the other
+    // specialized recipes currently carry rank-2 row facts.
+    let (dims, _) = crate::kernel_plan::transformer_recipe_shape(function, validation, op)?;
+    let (rows, width) = if op == MirCollectionOp::TensorLayerNorm {
+        let (&width, leading) = dims.split_last()?;
+        let rows = leading
+            .iter()
+            .try_fold(1u64, |product, dim| product.checked_mul(*dim))?;
+        (rows, width)
+    } else {
+        if dims.len() != 2 {
+            return None;
+        }
+        (dims[0], dims[1])
+    };
     admission(rows, width)?;
     Some(CollectionOpContract::RowReduction { rows, width })
 }

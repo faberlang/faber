@@ -2701,6 +2701,24 @@ fn elementwise_only_multi_op_body_is_elementwise() {
 // -----------------------------------------------------------------------
 
 #[test]
+fn layer_norm_workgroup_descriptor_accounts_for_the_shared_reduction() {
+    let plan =
+        CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
+            dims: crate::kernel_plan::RowOpDims::Literal { rows: 3, width: 37 },
+            axis: 1,
+            epsilon_bits: 1e-5_f32.to_bits(),
+        });
+    assert_eq!(
+        plan_shared_memory_bytes(&plan, MirWorkgroupSize { x: 32, y: 1, z: 1 }),
+        32 * 4
+    );
+    assert_eq!(
+        plan_shared_memory_bytes(&plan, MirWorkgroupSize { x: 1, y: 1, z: 1 }),
+        0
+    );
+}
+
+#[test]
 fn elementwise_kernel_descriptor_carries_typed_facts() {
     let program = elementwise_device_program();
     let descriptors = launch_descriptors(&program);
@@ -5092,9 +5110,19 @@ fn distributed_sum_floor_is_the_tree_reduction_recipe() {
         RecipeKind::from_plan(&declared),
         RecipeKind::from_plan(&recognized)
     );
+    let declared_workgroup = MirWorkgroupSize {
+        x: declared_plan.workgroup_x,
+        y: 1,
+        z: 1,
+    };
+    let recognized_workgroup = MirWorkgroupSize {
+        x: tree.workgroup_x,
+        y: 1,
+        z: 1,
+    };
     assert_eq!(
-        plan_shared_memory_bytes(&declared),
-        plan_shared_memory_bytes(&recognized)
+        plan_shared_memory_bytes(&declared, declared_workgroup),
+        plan_shared_memory_bytes(&recognized, recognized_workgroup)
     );
     let _ = validation;
 }
