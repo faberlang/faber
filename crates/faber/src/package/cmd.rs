@@ -1130,23 +1130,22 @@ pub fn cmd_check_package(
     // default must not turn plain checking into compilation. Libraries are exempt from a
     // declaration-only probe because image builders require an entry that libraries lack.
     // An explicit target still asks for the full refusal surface, even for a library.
-    let refusal_target = match check_target {
-        Some(target) => Some(target),
-        None => {
-            let declared = match super::manifest_declared_build_target(&input_path) {
-                Ok(declared) => declared,
-                Err(diag) => fail_with_diagnostic(&diag),
-            };
-            match declared {
-                Some(target) => {
-                    let library = match super::manifest_declares_library(&input_path) {
-                        Ok(library) => library,
-                        Err(diag) => fail_with_diagnostic(&diag),
-                    };
-                    if library { None } else { Some(target) }
-                }
-                None => None,
+    let refusal_target = if let Some(target) = check_target {
+        Some(target)
+    } else {
+        let declared = match super::manifest_declared_build_target(&input_path) {
+            Ok(declared) => declared,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        match declared {
+            Some(target) => {
+                let library = match super::manifest_declares_library(&input_path) {
+                    Ok(library) => library,
+                    Err(diag) => fail_with_diagnostic(&diag),
+                };
+                if library { None } else { Some(target) }
             }
+            None => None,
         }
     };
     if let Some(target) = refusal_target
@@ -1739,8 +1738,7 @@ fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<Lowe
                 .nodes
                 .values()
                 .find(|node| node.is_entry)
-                .map(|node| node.path.clone())
-                .unwrap_or_else(|| input_path.to_path_buf());
+                .map_or_else(|| input_path.to_path_buf(), |node| node.path.clone());
             vec![LoweringUnit {
                 path: input_path.to_path_buf(),
                 entry,

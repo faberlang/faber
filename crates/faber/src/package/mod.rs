@@ -107,8 +107,8 @@ pub(crate) use binding::verify_library_binding_shapes;
 /// Map a native architecture/OS pair to the embedded runtime's archive triple.
 ///
 /// Accepts Rust's architecture and OS spellings. `None` means the pair is not
-/// in the macOS/Linux aarch64/x86_64 table, not that a toolchain was probed and
-/// failed. Linux entries select GNU triples; this is not cross-compilation or
+/// in the `macOS`/`Linux` `aarch64`/`x86_64` table, not that a toolchain was probed and
+/// failed. Linux entries select `GNU` triples; this is not cross-compilation or
 /// host-environment detection.
 pub(crate) fn host_target_triple(arch: &str, os: &str) -> Option<String> {
     match (arch, os) {

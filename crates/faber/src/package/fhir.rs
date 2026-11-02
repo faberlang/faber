@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 /// Read a `.fhirpkg` envelope and reconstruct its analyzed modules without source access.
 ///
-/// The compiler loader accepts the current MessagePack package format, rejects legacy postcard
+/// The compiler loader accepts the current `MessagePack` package format, rejects legacy postcard
 /// envelopes, validates package/unit versions, module/link tables, source hashes, and unit
 /// integrity, then rebuilds each module's matching HIR, type, symbol, and analysis state. It also
 /// reconstructs device-body metadata. This wrapper reads only `path`; it does not adapt the graph.
