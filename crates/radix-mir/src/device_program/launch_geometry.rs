@@ -302,7 +302,7 @@ fn row_normalization_geometry(
         ));
     }
     let rows = count / width;
-    if !admission(rows, width).is_some_and(|facts| facts.workgroup_x == row_workgroup.x) {
+    if admission(rows, width).is_none_or(|facts| facts.workgroup_x != row_workgroup.x) {
         // A stale or externally supplied row workgroup does not force a body the actual shape
         // cannot use; retain the generic flat launch whenever admission fails.
         return generic_1d(unit, count);
