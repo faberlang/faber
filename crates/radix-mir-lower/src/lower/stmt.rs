@@ -10,10 +10,12 @@
 //! Ordinary block traversal stops when the frontier closes, skipping unreachable statements and
 //! the tail expression. Directly visiting a statement on a closed frontier instead records an
 //! error. `redde` may yield a captured term, fold a reduction, or return from the function, in that
-//! priority order. Fall-through scopes emit resource releases; handled and terminated edges defer
-//! cleanup to their handler or exit machinery. Assignment expressions used as statements retain
-//! place-aware lowering. Lexical resource scopes are not binding-map snapshots: this visitor does
-//! not remove local definition bindings when a block ends; resolved HIR IDs distinguish the locals.
+//! priority order. Only ordinary valued function returns request the function-return shape check;
+//! captured and folded returns instead leave through their installed iteration continuation.
+//! Fall-through scopes emit resource releases; handled and terminated edges defer cleanup to their
+//! handler or exit machinery. Assignment expressions used as statements retain place-aware lowering.
+//! Lexical resource scopes are not binding-map snapshots: this visitor does not remove local
+//! definition bindings when a block ends; resolved HIR IDs distinguish the locals.
 //!
 //! Unsupported forms record errors, and delegated failures may leave partial construction. This
 //! visitor returns no success token and does not undo builder changes. `lower.rs` supplies body entry
@@ -77,6 +79,9 @@ impl HirVisitor for FunctionBuilder<'_> {
     /// Other failures come from delegated lowering and may leave partial MIR. Non-no-op statements
     /// reaching the common epilogue request the device delivery check, which itself needs an open
     /// frontier in an active delivery region.
+    ///
+    /// Guard clauses are visited independently in source order, so a later clause still runs after
+    /// an earlier clause whose body falls through.
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         if !self.current_is_open() {
             self.errors
@@ -129,6 +134,8 @@ impl HirVisitor for FunctionBuilder<'_> {
                     }
                     return;
                 }
+                // The declared return boundary uses this expression's HIR identity to find shape
+                // obligations. Term-yield paths above are not calls to that boundary.
                 if let Some(value) = self.lower_return_expr(expr) {
                     self.emit_function_return_shape_check(expr.id.0, value.clone(), stmt.span);
                     self.emit_device_exits_to(0, stmt.span);
