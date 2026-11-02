@@ -165,7 +165,8 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
     // file-interface `Struct` export referencing such a def must load,
     // not fail with a false `DanglingIndex`.
     use crate::artifact::{
-        FileExportSnapshot, FileInterfaceSnapshot, NominalKind, ResolverSnapshot,
+        FileExportSnapshot, FileInterfaceSnapshot, InterfaceLibraryIdentityWire, NominalKind,
+        ResolverSnapshot,
     };
     use radix_lexer::Symbol;
     use radix_types::{DefId, Type, TypeTable, USER_DEF_ID_BASE};
@@ -198,7 +199,11 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
-                identity: None,
+                identity: Some(InterfaceLibraryIdentityWire {
+                    provider: "norma".to_owned(),
+                    package: Some("faber-standard-library".to_owned()),
+                    module_path: vec!["collections".to_owned(), "map".to_owned()],
+                }),
             },
         )],
         used_namespaces: vec![Symbol(0)],

@@ -286,7 +286,9 @@ impl<'a> InstantiationChecker<'a> {
         span: Span,
     ) {
         let Some((callee_id, callee_role, definition_span)) = self.resolve_callee(target) else {
-            if matches!(caller, RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel)
+            if let Some((callee_role, definition_span)) = self.uninstantiated_definition_role(target) {
+                self.check_uninstantiated_role(caller, callee_role, span, definition_span);
+            } else if matches!(caller, RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel)
                 && matches!(target, MirCallee::Closure(_) | MirCallee::Value(_))
             {
                 self.context(caller, "host_callable", span, None);
@@ -550,6 +552,52 @@ impl<'a> InstantiationChecker<'a> {
                     | DeviceEffectKind::DeviceIntrinsic
             )
         })
+    }
+
+    /// Classify an explicit definition even when its requested specialization was
+    /// not instantiated. The source body is consulted only for its role and
+    /// definition location, never as a substitute signature.
+    fn uninstantiated_definition_role(&self, callee: &MirCallee) -> Option<(RoleKind, Option<Span>)> {
+        let MirCallee::Definition { source, type_args } = callee else {
+            return None;
+        };
+        if type_args.is_empty() {
+            return None;
+        }
+        if let Some(function) = self.functions_by_source.get(source) {
+            return Some((self.role_of_function(function), Some(function.span)));
+        }
+        let role = match self.roles.get(source)? {
+            MirDeviceRole::Kernel => RoleKind::Entry,
+            MirDeviceRole::Fragment => RoleKind::Fragment,
+        };
+        Some((role, None))
+    }
+
+    /// Apply role-only prohibitions when an explicit specialization is absent.
+    /// Signature obligations require the exact requested instance and are not
+    /// inferred from a different same-source body.
+    fn check_uninstantiated_role(
+        &mut self,
+        caller: RoleKind,
+        callee: RoleKind,
+        span: Span,
+        definition_span: Option<Span>,
+    ) {
+        let reason = match (caller, callee) {
+            (RoleKind::Fragment, RoleKind::Entry) => Some("entry_callee"),
+            (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Graphics) => {
+                Some("graphics_stage")
+            }
+            (RoleKind::Ordinary | RoleKind::Graphics, RoleKind::Fragment)
+            | (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Ordinary) => {
+                Some("host_callable")
+            }
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            self.context(caller, reason, span, definition_span);
+        }
     }
 
     /// Prefer the first source/type-argument monomorphization, then the first same-source body.
