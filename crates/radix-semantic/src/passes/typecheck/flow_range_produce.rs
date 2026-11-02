@@ -253,6 +253,26 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Whether a conversion target preserves every successful integer value: plain
+    /// trapping integers (including `inf`) and trapping ranged integers. Modular or
+    /// saturating destinations can change a value and therefore cannot carry its facts.
+    fn is_value_preserving_integer_target(&self, ty: TypeId) -> bool {
+        let mut resolved = self.resolve_inferred_type(ty);
+        loop {
+            resolved = self.types.peel_access_marker(resolved).1;
+            match self.types.get(resolved) {
+                Type::Alias(_, inner) => resolved = self.resolve_inferred_type(*inner),
+                Type::Primitive(Primitive::Numerus)
+                | Type::SizedNumeric(Primitive::Numerus, _)
+                | Type::RangedInt {
+                    policy: radix_types::IntPolicy::Trapping,
+                    ..
+                } => return true,
+                _ => return false,
+            }
+        }
+    }
+
     /// Recover a size parameter's symbolic extent from the active function map or resolver.
     /// `None` means no recognized parameter identity. Names use the current checker context;
     /// callers must not compare unrelated modules' interned symbols.
@@ -341,9 +361,9 @@ impl TypeChecker<'_> {
     fn symbolic_range(&self, expr: &HirExpression) -> IntRange {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.path_range(*def_id),
-            // An implicit store node into a plain trapping slot either traps
-            // or keeps the value; a lossless `inf` widening always keeps it.
-            // A `wrapping` or `saturating` slot reduces: nothing carries over.
+            // An implicit store into a plain trapping integer either traps or
+            // keeps the value; a lossless `inf` widening always keeps it. A
+            // modular or saturating slot reduces, so it carries no source fact.
             HirExpressionKind::Widen { operand, .. } => self.range_of_expr(operand),
             HirExpressionKind::Conversio {
                 source,
@@ -351,6 +371,33 @@ impl TypeChecker<'_> {
                 implicit: Some(_),
                 ..
             } if self.is_plain_integer(*slot) => self.range_of_expr(source),
+            // A standard integer conversion to a trapping target keeps its source
+            // value on the success edge. A `⊥` recovery is another normal result,
+            // so join it with the successful range rather than letting the source's
+            // proof incorrectly describe the fallback. Custom conversion routes and
+            // `via` hints have no value-preservation contract here.
+            HirExpressionKind::Conversio {
+                source,
+                target: radix_hir::HirConversioTarget::Type(slot),
+                params,
+                recovery,
+                route: None,
+                implicit: None,
+                ..
+            } if params.is_empty()
+                && self.is_value_preserving_integer_target(*slot)
+                && self.is_integer_expr(source) =>
+            {
+                let success = self.range_of_expr(source);
+                recovery.as_deref().map_or_else(
+                    || success.clone(),
+                    |fallback| {
+                        success
+                            .hull(&self.range_of_expr(fallback))
+                            .unwrap_or_default()
+                    },
+                )
+            }
             HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
                 self.method_range(receiver, *name, args)
             }
