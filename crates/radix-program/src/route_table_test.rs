@@ -144,6 +144,12 @@ fn duplicate_route_across_local_modules_is_rejected() {
     assert_eq!(arg(duplicate(&diagnostics), "route"), "x:y");
 }
 
+#[test]
+fn checked_source_offsets_do_not_wrap() {
+    assert_eq!(super::source_byte_offset(12, 7), Some(19));
+    assert_eq!(super::source_byte_offset(u32::MAX, 1), None);
+}
+
 // ---- A5/U10: imported handlers type the caller's conversation (D6.11) ----
 
 fn issue_present(diagnostics: &[Diagnostic], issue: &str) -> bool {
