@@ -1480,7 +1480,7 @@ additive_expr   := multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicati
 multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # `vel` is local nullable elimination (`T ∪ nihil vel T → T`), not logical `aut`.
 # It binds tighter than arithmetic so `prefix + item vel ""` is `prefix + (item vel "")`.
-# `velRhs` greedily consumes a following range tail, so `a vel b‥c` is `a vel (b‥c)`.
+# `velRhs` greedily consumes a following range tail, so `a vel b ‥ c` is `a vel (b ‥ c)`.
 vel_expr   := unary_expr ('vel' vel_rhs)*
 vel_rhs     := unary_expr vel_range_tail?
 vel_range_tail := ('‥' | '…' | 'ante' | 'usque') unary_expr ('per' unary_expr)?
@@ -1510,17 +1510,17 @@ gradient_place := expression  (* semantic analysis requires a direct call_expr a
 # rejection: one default per expression.
 cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
 # `via` (D11.9) is the convert-hint clause: a modifier of the conversion, not
-# part of the target type (`"ff" ↦ i32 via Hex`, `lista<b8>[0‥2] ↦ u16 via Le`).
+# part of the target type (`"ff" ↦ i32 via Hex`, `lista<b8>[0 ‥ 2] ↦ u16 via Le`).
 # It binds tighter than the `⊥` default: `x ↦ u32 via Hex ⊥ 0` is
 # `(x ↦ u32 via Hex) ⊥ 0`. The retired spellings — the hint as a further type
 # argument (`ascii<N, Hex>`, `littera<Code>`) and as a bracketed tail
 # (`lista<b8, 16><Le>`) — are parse errors (`conversio_hint_type_argument`,
 # `conversio_hint_tail_argument`), not productions of this grammar.
 conversio_expr        := '↦' (type_annotation | interval_target) via_clause? inline_default?
-# `interval_target` is the interval clamp: `15 ↦ 0‥10` clamps the value into the
-# half-open range (9), `15 ↦ 0…10` into the closed one (10), and `x ↦ fines`
+# `interval_target` is the interval clamp: `15 ↦ 0 ‥ 10` clamps the value into the
+# half-open range (9), `15 ↦ 0 … 10` into the closed one (10), and `x ↦ fines`
 # clamps into a stored `intervallum` value; a range-typed source clamps into the
-# target range (`wide ↦ 10…50`). The parser reads the target as an interval
+# target range (`wide ↦ 10 … 50`). The parser reads the target as an interval
 # operand — instead of a type — when it opens with a number literal or a
 # non-type identifier (a capitalized name, a known type word or a qualified
 # `ns.Type` stays a type). A clamp takes no `via` hint

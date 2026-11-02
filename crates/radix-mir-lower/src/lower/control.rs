@@ -3800,11 +3800,13 @@ impl FunctionBuilder<'_> {
 
     /// Select a collection walk from its analyzed type, mode, and coordinate count.
     ///
-    /// Peels reference markers recursively. Tensor rank must be known; coordinates
-    /// must match it, or be absent for rank one. Matrices need two literal `u8` axes.
-    /// Small bounded lists/buffers may split by length; maps/sets use snapshots,
-    /// cursors use their dedicated path. Does not allocate or diagnose: `Unsupported`
-    /// means this type/mode/coordinate combination has no represented route here.
+    /// Peels reference markers recursively. Arrays support value/index walks; bounded
+    /// arrays also split small literal capacities, and bounded byte/text buffers split
+    /// capacities through ten. Byte/text values, queues, stacks, sets, maps/ledgers,
+    /// and sync/async cursors have their dedicated `ex`/`de` paths. Tensors support rank
+    /// one or matching coordinates; matrices require two coordinates and literal `u8` axes.
+    /// Unsupported type/mode/coordinate combinations return `Unsupported`; the caller
+    /// rejects them with `MirError::unsupported` rather than emitting partial iteration MIR.
     pub(super) fn classify_collection_itera(
         &self,
         ty: TypeId,
