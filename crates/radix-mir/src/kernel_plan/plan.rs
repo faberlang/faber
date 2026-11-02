@@ -437,6 +437,23 @@ pub fn rmsnorm_row_reduction_admission(rows: u64, width: u64) -> Option<RowReduc
     row_reduction_admission(rows, width)
 }
 
+/// Admit a layer-normalization row shape for the 32-lane reduction contract.
+///
+/// Returns `Some` exactly when `rows > 0` and `width >= 32`. The emitter uses scalar
+/// strided loads and writes, so widths need not be four-element aligned; lanes past a ragged
+/// tail simply do no row work. `None` keeps the generic per-element contract.
+#[must_use]
+pub fn layernorm_row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
+    if rows == 0 || width < u64::from(ROW_REDUCTION_WORKGROUP_X) {
+        return None;
+    }
+    Some(RowReductionFacts {
+        rows,
+        width,
+        workgroup_x: ROW_REDUCTION_WORKGROUP_X,
+    })
+}
+
 /// Admit a causal-softmax shape for the 32-lane reduction contract.
 ///
 /// Returns `Some` exactly when `rows > 1`, `cols >= 32`, and `cols` is a multiple of four. A single

@@ -3,20 +3,18 @@
 //! `KernelLaunchPlan` is derived at compile time from the static signature
 //! plan. A runtime-extent tensor has no static shape, so a launch must derive
 //! its geometry from the shapes of the actual call arguments.
-//! `geometry_for_call` is that pure derivation. It owns no geometry rule of
-//! its own: the generic one-dimensional workgroup policy is
-//! [`generic_1d_workgroup`] (with its [`GENERIC_1D_MAX_ELEMENTS`] bound), the
-//! per-axis grid is the shared `ceil(dispatch / workgroup)` rule, and a matmul
-//! plan launches its tile grid verbatim (the rule
-//! [`collection_op_workgroup_count`](crate::abi::collection_op_workgroup_count)
-//! applies to matmul bodies). A missing fact fails closed with a
-//! `GeometryError`; no plan is special-cased and nothing is guessed.
+//! `geometry_for_call` is that pure derivation. Generic one-dimensional sizing uses
+//! [`generic_1d_workgroup`] (with its [`GENERIC_1D_MAX_ELEMENTS`] bound), the per-axis grid is the
+//! shared `ceil(dispatch / workgroup)` rule, matmul launches its tile grid verbatim, and LayerNorm
+//! selects either its flat domain or the admitted workgroup-per-row contract. A missing fact fails
+//! closed with a `GeometryError`; no dimensions are guessed.
 //!
 //! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
-//! use output element counts; lane grids use their named source; transpose uses the first read
-//! resource; tree reductions use plan partials; single-lane bodies use one lane; matmul uses the
-//! call's tile grid. `launch_stages_for_call` adds two-stage whole-grid reduction and three-stage
-//! scan. Other plans return `GEOMETRY_PLAN_NOT_COVERED` instead of guessed dimensions.
+//! use output element counts; layer normalization follows its selected flat or one-workgroup-per-row
+//! body; lane grids use their named source; transpose uses the first read resource; tree reductions
+//! use plan partials; single-lane bodies use one lane; matmul uses the call's tile grid.
+//! `launch_stages_for_call` adds two-stage whole-grid reduction and three-stage scan. Other plans
+//! return `GEOMETRY_PLAN_NOT_COVERED` instead of guessed dimensions.
 //!
 //! Callers supply an already admitted, internally consistent plan and correctly ordered resources.
 //! The common single-launch checks enforce resource count, any declared rank, nonzero extents,
@@ -120,10 +118,13 @@ impl GeometryError {
 /// static flattened count. Shapes are otherwise used as runtime facts.
 ///
 /// Plan-specific domains follow the module's coverage list. Matmul expects its two operand shapes
-/// first; generic output selection uses the first non-read resource. `unit.launch` is not used as
-/// a runtime override. The caller must establish all remaining call/plan relationships, including
-/// buffer sizes and output-shape correctness. Use [`launch_stages_for_call`] for reductions/scans
-/// requiring companion launches; a tree-reduction geometry only covers its partial-producing pass.
+/// first; generic output selection uses the first non-read resource. Stored dispatch dimensions are
+/// never reused. For `LayerNormalization`, the stored workgroup size is consulted only to
+/// distinguish the compile-time body family (generic or cooperative row reduction); its grid is
+/// still derived from call-site shapes. The caller must establish all remaining call/plan
+/// relationships, including buffer sizes and output-shape correctness. Use [`launch_stages_for_call`]
+/// for reductions/scans requiring companion launches; a tree-reduction geometry only covers its
+/// partial-producing pass.
 ///
 /// # Errors
 ///
@@ -147,6 +148,9 @@ pub fn geometry_for_call(
         }
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
+        }
+        CollectionKernelPlan::LayerNormalization(plan) => {
+            layer_normalization_geometry(unit, plan, shapes, &counts)
         }
         CollectionKernelPlan::GridReduce { .. } => Err(GeometryError::new(
             GEOMETRY_PLAN_NOT_COVERED,
@@ -232,6 +236,92 @@ pub fn geometry_for_call(
             vec![("plan", plan_name(other).to_owned())],
         )),
     }
+}
+
+/// Match the compile-time LayerNorm body contract while deriving its grid from call-site shapes.
+/// A 32-thread workgroup marks the cooperative one-group-per-row body; all other admitted
+/// signatures retain the generic flattened launch. Dispatch is recomputed from the runtime output
+/// shape rather than copied from the stored launch descriptor.
+fn layer_normalization_geometry(
+    unit: &KernelUnit,
+    plan: &crate::kernel_plan::LayerNormalizationPlan,
+    shapes: &[Vec<u64>],
+    counts: &[u64],
+) -> Result<CallGeometry, GeometryError> {
+    let count = output_count(unit, counts)?;
+    let row_workgroup = MirWorkgroupSize {
+        x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
+        y: 1,
+        z: 1,
+    };
+    if unit.launch.workgroup != row_workgroup {
+        return generic_1d(unit, count);
+    }
+    let output_index = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access != MirKernelResourceAccess::Read)
+        .ok_or_else(|| {
+            GeometryError::new(
+                GEOMETRY_SHAPE_NOT_COVERED,
+                vec![("reason", "layer norm has no output resource".to_owned())],
+            )
+        })?;
+    let shape = &shapes[output_index];
+    let Some(&width) = shape.last() else {
+        return Err(GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![("reason", "layer norm output has no row axis".to_owned())],
+        ));
+    };
+    if count % width != 0 {
+        return Err(GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![("reason", "layer norm output is not whole rows".to_owned())],
+        ));
+    }
+    let rows = count / width;
+    let admitted = crate::kernel_plan::layernorm_row_reduction_admission(rows, width)
+        .is_some_and(|facts| facts.workgroup_x == row_workgroup.x);
+    if !admitted {
+        return Err(GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![(
+                "reason",
+                "layer norm row reduction shape is not admitted".to_owned(),
+            )],
+        ));
+    }
+    if let crate::kernel_plan::RowOpDims::Literal {
+        rows: planned_rows,
+        width: planned_width,
+    } = plan.dims
+        && (planned_rows != rows || planned_width != width)
+    {
+        return Err(GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![(
+                "reason",
+                "layer norm call shape disagrees with its plan".to_owned(),
+            )],
+        ));
+    }
+    let dispatch_x = rows
+        .checked_mul(u64::from(row_workgroup.x))
+        .ok_or_else(|| {
+            GeometryError::new(
+                GEOMETRY_EXTENT_OVERFLOW,
+                vec![("reason", "layer norm row dispatch overflows".to_owned())],
+            )
+        })?;
+    finish(
+        MirKernelDispatchSize {
+            x: dispatch_x,
+            y: 1,
+            z: 1,
+        },
+        row_workgroup,
+    )
 }
 
 /// Checked per-resource products for the single-launch path; no resource may be empty.

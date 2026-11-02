@@ -7,9 +7,10 @@ use crate::device_program::{
     KernelLaunchPlan,
 };
 use crate::kernel_plan::{
-    CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, MATMUL_SHARED_A_BUFFER_NAME,
-    MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan, MatMulSharedMemory, OobPaddingPolicy,
-    ReduceOp, ReductionPlan, SharedMemoryLayout, TRANSPOSE_WORKGROUP_X, TransposePlan,
+    CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
+    MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,
+    MatMulSharedMemory, OobPaddingPolicy, ReduceOp, ReductionPlan, RowOpDims, SharedMemoryLayout,
+    TRANSPOSE_WORKGROUP_X, TransposePlan,
 };
 use crate::layout::MirTensorStorageLayout;
 use crate::{MirFunctionId, MirScalarLayout, MirType};
@@ -178,6 +179,45 @@ fn generic_1d_above_bound_keeps_signature_workgroup_until_index_limit() {
 }
 
 #[test]
+fn layer_normalization_geometry_tracks_the_selected_body() {
+    let plan = CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
+        dims: RowOpDims::Literal { rows: 3, width: 37 },
+        axis: 1,
+        epsilon_bits: 1e-5_f32.to_bits(),
+    });
+    let resources = vec![
+        resource(0, MirKernelResourceAccess::Read, Some(vec![3, 37])),
+        resource(1, MirKernelResourceAccess::Write, Some(vec![3, 37])),
+    ];
+    let shapes = [vec![3, 37], vec![3, 37]];
+    let mut cooperative = unit(plan.clone(), resources.clone());
+    cooperative.launch.workgroup = MirWorkgroupSize { x: 32, y: 1, z: 1 };
+    assert_eq!(
+        geometry_for_call(&cooperative, &shapes),
+        Ok(CallGeometry {
+            grid: [3, 1, 1],
+            block: [32, 1, 1],
+        })
+    );
+
+    let generic = unit(plan, resources);
+    assert_eq!(
+        geometry_for_call(&generic, &shapes),
+        Ok(CallGeometry {
+            grid: [111, 1, 1],
+            block: [1, 1, 1],
+        })
+    );
+    assert_eq!(
+        geometry_for_call(&cooperative, &[vec![3, 37], vec![3, 38]])
+            .unwrap_err()
+            .code,
+        GEOMETRY_SHAPE_NOT_COVERED,
+        "a call shape that contradicts the literal layer-norm plan is refused"
+    );
+}
+
+#[test]
 fn tiled_matmul_geometry_is_the_verbatim_tile_grid() {
     // [10,16] x [16,20] -> [10,20]: grid (ceil(20/8), ceil(10/8)).
     let shapes = vec![vec![10, 16], vec![16, 20], vec![10, 20]];
@@ -273,7 +313,7 @@ fn extent_product_overflow_is_an_error() {
 }
 
 #[test]
-fn uncovered_plan_is_a_named_error() {
+fn layer_normalization_generic_geometry_uses_flat_output_count() {
     use MirKernelResourceAccess::{Read, Write};
     let plan =
         CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
@@ -287,10 +327,10 @@ fn uncovered_plan_is_a_named_error() {
     );
     assert_eq!(
         geometry_for_call(&unit, &[vec![4], vec![4]]),
-        Err(error(
-            GEOMETRY_PLAN_NOT_COVERED,
-            &[("plan", "LayerNormalization")]
-        ))
+        Ok(CallGeometry {
+            grid: [4, 1, 1],
+            block: [1, 1, 1],
+        })
     );
 }
 

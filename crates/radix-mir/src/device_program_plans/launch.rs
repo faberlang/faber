@@ -1551,7 +1551,7 @@ impl KernelLaunchDescriptor {
             dispatch: kernel.launch.dispatch_size,
             workgroup_count: kernel.launch.workgroup_count,
             slots: kernel.resources.iter().map(launch_buffer_slot).collect(),
-            shared_memory_bytes: plan_shared_memory_bytes(&kernel.plan),
+            shared_memory_bytes: plan_shared_memory_bytes(&kernel.plan, kernel.launch.workgroup),
             output_domains: per_output_domains(kernel),
         }
     }
@@ -2048,12 +2048,9 @@ fn dispatched_lanes(kernel: &KernelUnit) -> u64 {
             CollectionKernelPlan::CausalMaskedSoftmax(plan) => {
                 return workgroups.saturating_mul(plan.cols);
             }
-            // The additive-mask softmax idiom (a `RowSoftmax` plan under
-            // the row launch): the row width is the output extent
-            // partitioned by the row workgroups — coverage is the row
-            // partition itself (an indivisible extent keeps the lane law
-            // and fails closed).
-            CollectionKernelPlan::RowSoftmax(_) => {
+            // The transformer row recipes write the full output row per workgroup; coverage is
+            // the row partition itself (an indivisible extent keeps the lane law and fails closed).
+            CollectionKernelPlan::LayerNormalization(_) | CollectionKernelPlan::RowSoftmax(_) => {
                 if let Some(output) = kernel.resources.iter().rev().find(|resource| {
                     matches!(
                         resource.access,
@@ -2074,14 +2071,24 @@ fn dispatched_lanes(kernel: &KernelUnit) -> u64 {
 
 /// The recipe's shared-memory footprint in bytes (the host sizes the
 /// workgroup-memory budget from this; 0 for elementwise kernels).
-pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
+pub(super) fn plan_shared_memory_bytes(
+    plan: &CollectionKernelPlan,
+    workgroup: MirWorkgroupSize,
+) -> u64 {
+    if matches!(plan, CollectionKernelPlan::LayerNormalization(_))
+        && workgroup
+            == (MirWorkgroupSize {
+                x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
+                y: 1,
+                z: 1,
+            })
+    {
+        return u64::from(crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X) * 4;
+    }
     match plan {
         CollectionKernelPlan::Elementwise
         | CollectionKernelPlan::Transpose(_)
-        // The transformer row recipes declare no shared-memory layout —
-        // each row is one thread's serial pass (max → exp → row sum →
-        // divide), so the launch descriptor reports a zero workgroup-memory
-        // footprint.
+        // The remaining transformer row recipes are serial passes with no shared-memory layout.
         | CollectionKernelPlan::AxisReduction(_)
         | CollectionKernelPlan::RowSoftmax(_)
         | CollectionKernelPlan::LayerNormalization(_)
