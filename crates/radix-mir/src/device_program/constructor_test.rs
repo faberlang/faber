@@ -1603,6 +1603,79 @@ fn an_in_place_update_in_a_host_loop_is_a_loop_carry_not_a_cycle() {
         .expect("the loop-carried program passes the shared semantic gate");
 }
 
+/// An unrelated caller's mutually exclusive branch arms have an RPO order opposite to the
+/// loop body. That rank must not borrow reachability from the loop and manufacture a cycle.
+#[test]
+fn caller_order_witnesses_remain_scoped_during_construction() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut functions = in_place_update_functions(&mut types, &mut interner, true);
+    let mut branch_host = functions[2].clone();
+    branch_host.id = MirFunctionId(4);
+    branch_host.name = Some(interner.intern("branch_host"));
+    let block = |id, statements, kind| MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator: MirTerminator { kind, span: span() },
+        span: span(),
+    };
+    branch_host.blocks = vec![
+        block(
+            0,
+            Vec::new(),
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(crate::MirConstant::Bool(true)),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+        ),
+        block(
+            1,
+            vec![host_call_into(2, &[20], 21)],
+            MirTerminatorKind::Return(None),
+        ),
+        block(
+            2,
+            vec![host_call_into(1, &[21], 20)],
+            MirTerminatorKind::Return(None),
+        ),
+    ];
+    functions.push(branch_host);
+    let validated = validated(&types, functions);
+    let (program, semantics, _) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect("a branch-only caller cannot turn the other caller's loop carry into a cycle");
+
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| launch.id)
+            .collect::<Vec<_>>(),
+        vec![LaunchId(2), LaunchId(1)]
+    );
+    assert_eq!(
+        semantics
+            .dependencies
+            .iter()
+            .map(|edge| (edge.producer, edge.consumer))
+            .collect::<Vec<_>>(),
+        vec![(LaunchId(2), LaunchId(1))],
+        "the within-iteration value flow remains; only the loop carry is omitted"
+    );
+    assert_eq!(semantics.roots, vec![LaunchId(2)]);
+    program
+        .validate_with_semantics(&semantics)
+        .expect("caller-scoped ordering and value dependencies validate together");
+}
+
 /// `fwd(w, y)` then `upd(y, w)` is an ordinary sequential reuse: `fwd` consumes
 /// the caller's initial `w`, then `upd` overwrites it. Only the `y` generation
 /// produced by `fwd` orders the second launch.
