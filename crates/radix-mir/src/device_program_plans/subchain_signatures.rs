@@ -866,7 +866,7 @@ pub fn transformer_shape_signature(
     Ok(signature)
 }
 
-/// Bind RMSNorm's affine peers as kernel resources: the optional epsilon
+/// Bind `RMSNorm`'s affine peers as kernel resources: the optional epsilon
 /// parameter at binding 1 (a literal epsilon is specialized into the recipe
 /// plan and binds nothing), then the mandatory gamma vector, shifting the
 /// output past them. The input order x, (epsilon,) gamma, out is the stable
