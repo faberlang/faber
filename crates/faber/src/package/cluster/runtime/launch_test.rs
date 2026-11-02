@@ -1,5 +1,6 @@
 use super::super::tests::local_runtime;
 use super::*;
+use radix_device_core::runtime::DeviceRuntime;
 
 #[test]
 fn private_lane_bindings_trim_reused_halos_to_current_radius() {
