@@ -5073,14 +5073,16 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Text => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_TEXT, &[handle, fallback])?,
                     Rep::Text,
                 )
             }
             Reply::Bytes => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle, fallback])?,
@@ -5088,7 +5090,8 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Strs => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_STRS, &[handle, fallback])?,
@@ -5096,7 +5099,8 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Valor => {
-                let fallback = self.sermo_fallback(conversion, types::I64)?;
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_VALOR, &[handle, fallback])?,
                     Rep::Opt,
@@ -5110,6 +5114,8 @@ impl FunctionLower<'_, '_> {
                 self.sermo_recovery_branch(handle, conversion)?;
                 if crossing {
                     self.sermo_fault_crossing(handle)?;
+                } else {
+                    epoch = self.finish_sermo_region(handle, epoch, Rep::Int, region)?;
                 }
                 let convert::Num::Ins(code) =
                     convert::num_of(types, conversion.target_ty.semantic_id())
@@ -5129,8 +5135,8 @@ impl FunctionLower<'_, '_> {
             self.sermo_fault_crossing(handle)?;
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
+        let value = self.finish_sermo_region(handle, value, rep, region)?;
         let value = if rep == Rep::List {
-            let region = self.recovery_region(conversion);
             let recovery = match (&conversion.recovery, region, list_fallback) {
                 (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
                 _ => None,
