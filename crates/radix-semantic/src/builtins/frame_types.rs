@@ -483,17 +483,6 @@ pub fn program_needs_frame_types(
         DepthExceeded, ExprKind, Program, StmtKind, Visitor, walk_stmt, walk_type_expr,
     };
 
-    // `norma:db` values own private compiler frame leases. Their imported
-    // signatures need the frame HIR shells for MIR ownership classification,
-    // even when consumer code does not spell `channel`/`sermo` itself. Do not
-    // infer that need from resolver registration alone: package interfaces
-    // may be present without the consumer importing this API.
-    if program.statements.iter().any(|stmt| {
-        matches!(&stmt.kind, StmtKind::Import(import) if interner.resolve(import.path) == "norma:db")
-    }) {
-        return true;
-    }
-
     /// First-match scanner: `found` latches at the first frame use so the
     /// walk can stop early instead of visiting the whole program.
     struct FrameUsageVisitor<'a> {
@@ -585,6 +574,17 @@ pub fn program_needs_frame_types(
             }
             walk_type_expr(self, ty);
         }
+    }
+
+    // `norma:db` values own private compiler frame leases. Their imported
+    // signatures need the frame HIR shells for MIR ownership classification,
+    // even when consumer code does not spell `channel`/`sermo` itself. Do not
+    // infer that need from resolver registration alone: package interfaces
+    // may be present without the consumer importing this API.
+    if program.statements.iter().any(|stmt| {
+        matches!(&stmt.kind, StmtKind::Import(import) if interner.resolve(import.path) == "norma:db")
+    }) {
+        return true;
     }
 
     let mut visitor = FrameUsageVisitor {

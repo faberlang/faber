@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 
 /// Package wire records, schema constants, and codecs owned by `radix_hir_fhir`.
 /// `encode_package`/`decode_package` are the legacy postcard codec; `load_package` uses
-/// MessagePack.
+/// `MessagePack`.
 pub use radix_hir_fhir::{
     DecodedFhirPackage, FhirPackage, FhirPackageError, LEGACY_PACKAGE_SCHEMA_VERSION, LibraryImportWire, LocalLinkWire,
     PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire, decode_package, decode_package_msgpack,
@@ -125,7 +125,7 @@ pub fn build_package(
 /// compiler/ABI identity, but no canonical MIR bytes. HIR-body presence and the recorded call graph
 /// are checked; canonical-body attachment and verification remain separate. Launch-name queries
 /// include only public items with role `Entry`, never fragments solely because they are public.
-/// This function does not validate the envelope, encode its MessagePack form, or perform I/O.
+/// This function does not validate the envelope, encode its `MessagePack` form, or perform I/O.
 ///
 /// # Errors
 ///
@@ -230,7 +230,7 @@ pub struct LoadedHirPackage {
     pub nucleum: NucleumProgramMetadata,
 }
 
-/// Load live `.fhirpkg` MessagePack bytes without acquiring dependencies or reopening source.
+/// Load live `.fhirpkg` `MessagePack` bytes without acquiring dependencies or reopening source.
 ///
 /// The format decoder checks package/unit schema versions, wire shapes, reference integrity,
 /// source-hash consistency, entry flags, module/dependency ordering, and local link targets. Its
@@ -742,6 +742,11 @@ impl NucleumProgramMetadata {
     ///
     /// Returns the first `NucleumPackageError::MirBodyMissing` in item order for a fragment with no
     /// artifact or empty bytes. Metadata containing no fragments succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NucleumPackageError::MirBodyMissing` for the first fragment without a nonempty
+    /// canonical MIR body.
     pub fn require_canonical_mir(&self) -> Result<(), NucleumPackageError> {
         for item in &self.items {
             if item.role != NucleumRole::Fragment {

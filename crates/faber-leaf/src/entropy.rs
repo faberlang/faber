@@ -189,7 +189,7 @@ struct Rng {
 }
 
 impl Rng {
-    /// Expand the seed with four SplitMix64 outputs; the caller chooses seed acceptance policy.
+    /// Expand the seed with four `SplitMix64` outputs; the caller chooses seed acceptance policy.
     fn seed_from_u64(seed: u64) -> Self {
         let mut sm = seed;
         let mut state = [0_u64; 4];
