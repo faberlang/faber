@@ -11,17 +11,19 @@
 //! Grouped sum/count instead build a typed, zero-initialized bucket tensor with literal shape.
 //! Helper functions execute through the runner; tensor reads may synchronize device residency.
 //!
-//! Binary32 term metadata rounds the first scalar term and float sum/product partials. Extrema
-//! prefer a number to NaN and retain the previous value on ties. This sequential order is not a
-//! promise of bitwise agreement with a parallel device reduction. Flat inline term bodies and
-//! unsupported carrier/operator combinations fail with `RunnerError`; malformed arguments, shape
-//! mismatch, overflow, and invalid group keys also stop the run. There is no file or process I/O
-//! here beyond effects reached through tensor access or invoked helper functions. `scan.rs` shares
-//! the scalar combine helper, while lowering and validation own construction of the operand ABI.
+//! Binary32 term metadata rounds the first scalar term and float sum/product partials. Ungrouped
+//! decimal sums use exact scaled `i128` intermediates and defer stored-carrier range checks to the
+//! destination. Extrema prefer a number to NaN and retain the previous value on ties. This
+//! sequential order is not a promise of bitwise float agreement with a parallel device reduction.
+//! Flat inline term bodies and unsupported carrier/operator combinations fail with `RunnerError`;
+//! malformed arguments, shape mismatch, overflow, and invalid group keys also stop the run. There
+//! is no file or process I/O here beyond effects reached through tensor access or invoked helper
+//! functions. `scan.rs` shares the scalar combine helper, while lowering and validation own
+//! construction of the operand ABI.
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
-use radix_mir::{MirConstant, MirFilumReduceOp, MirOperand, MirReduceOp};
+use radix_mir::{MirBinOp, MirConstant, MirFilumReduceOp, MirOperand, MirReduceOp};
 use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
@@ -43,7 +45,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Returns `RunnerError` for malformed operands/extents, inaccessible elements, missing empty
     /// identity, helper/tensor-access failures, inline term bodies, or unsupported combinations.
-    /// Integer combine overflow is currently reported through the unsupported-combination path.
+    /// Scalar decimal sums retain wide intermediates until a destination store checks the range;
+    /// other integer combine overflow is reported through the unsupported-combination path.
     /// Helper effects and completed tensor reads are not rolled back on failure.
     pub(crate) fn eval_filum_grid_reduce(
         &mut self,
@@ -114,6 +117,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             self.types.get(op.term_ty.semantic_id()),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
         );
+        let sum_d64 = op.op == MirReduceOp::Sum
+            && self
+                .prepared
+                .width_facts
+                .effective(self.types, op.term_ty.semantic_id())
+                == Some(NumericWidth::D64);
         let total = extents
             .iter()
             .try_fold(1_usize, |acc, extent| acc.checked_mul(*extent))
@@ -157,6 +166,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             };
             folded = Some(match folded {
                 None => round_term(value, round_f32),
+                // A stored decimal's Int carrier is not an i64 accumulator: cancellation can
+                // bring a wide partial back into range, so only the destination may narrow it.
+                Some(previous) if sum_d64 => {
+                    crate::decimal::binop(&previous, &value, MirBinOp::Add, span)?
+                }
                 Some(previous) => {
                     let combined =
                         combine(arg.unwrap_or(op.op), previous.clone(), value, round_f32)
