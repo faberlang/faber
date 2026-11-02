@@ -421,10 +421,13 @@ impl Lowerer<'_> {
                             negative: *negative,
                         }
                     }
-                    RangeBoundExpr::Name { name, lifted, .. } => radix_hir::HirRangeBound::Name {
-                        name: name.name,
-                        lifted: *lifted,
-                    },
+                    RangeBoundExpr::Name { name, lifted, .. }
+                    | RangeBoundExpr::Affine { name, lifted, .. } => {
+                        radix_hir::HirRangeBound::Name {
+                            name: name.name,
+                            lifted: *lifted,
+                        }
+                    }
                 };
                 Some(radix_hir::HirTypeFormArg::Range(
                     radix_hir::HirRangeArgument {

@@ -2472,14 +2472,28 @@ pub enum RangeBoundExpr {
     /// `∞` or `-∞`: no bound on this side. `negative` retains the written sign
     /// and `span` covers that spelling; it is not a finite numeric sentinel.
     Unbounded { negative: bool, span: Span },
-    /// A name (`W`), optionally spelled as a size lift (`size W`). A size
-    /// bound is not a compile-time integer, so the checker refuses it by name.
+    /// A name (`W`), optionally spelled as a size lift (`size W`). The identifier
+    /// remains unresolved here; semantic analysis determines whether it denotes an
+    /// admissible size witness or a value name that must be refused.
     Name {
         /// Unresolved bound identifier.
         name: Ident,
         /// Whether the `size` lift marker was explicitly written.
         lifted: bool,
         /// Span of the complete written name bound.
+        span: Span,
+    },
+    /// A size name adjusted by an integer literal (`A + 1`, `A - 1`).
+    /// This preserves the affine shape for semantic resolution; it is not a
+    /// general expression and does not imply that the name is a valid size witness.
+    Affine {
+        /// Unresolved size-name identifier.
+        name: Ident,
+        /// Whether the `size` lift marker was explicitly written.
+        lifted: bool,
+        /// Signed integer adjustment applied to the name.
+        offset: i128,
+        /// Span of the complete written term.
         span: Span,
     },
 }
@@ -2489,9 +2503,10 @@ impl RangeBoundExpr {
     #[must_use]
     pub fn span(&self) -> Span {
         match self {
-            Self::Literal { span, .. } | Self::Unbounded { span, .. } | Self::Name { span, .. } => {
-                *span
-            }
+            Self::Literal { span, .. }
+            | Self::Unbounded { span, .. }
+            | Self::Name { span, .. }
+            | Self::Affine { span, .. } => *span,
         }
     }
 }

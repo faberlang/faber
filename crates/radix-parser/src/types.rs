@@ -1005,9 +1005,10 @@ impl Parser {
     /// Number of tokens the range bound starting `offset` tokens ahead
     /// occupies, or `None` when no bound starts there.
     ///
-    /// A bound is a natural literal, `∞`, either one negated, or a name
-    /// (optionally spelled as a `size` lift). Length counts non-trivia tokens. This
-    /// read-only prefix check does not require or validate the range's upper endpoint.
+    /// A bound is a natural literal, `∞`, either one negated, a name, or a name
+    /// plus/minus a natural literal (optionally preceded by a `size` lift). Length
+    /// counts non-trivia tokens. This read-only prefix check does not require or
+    /// validate the range's upper endpoint.
     fn range_bound_len(&self, offset: usize) -> Option<usize> {
         let negative = matches!(self.peek_at(offset).kind, TokenKind::Minus);
         let at = offset + usize::from(negative);
@@ -1015,11 +1016,21 @@ impl Parser {
             TokenKind::Integer(_) => Some(at + 1 - offset),
             TokenKind::Float(value) if value.is_infinite() => Some(at + 1 - offset),
             TokenKind::Ident(_) if !negative => {
-                if self.keyword_ident_at(at) == Some(TokenKind::Magnitudo) {
-                    matches!(self.peek_at(at + 1).kind, TokenKind::Ident(_))
-                        .then_some(at + 2 - offset)
+                let name_at = if self.keyword_ident_at(at) == Some(TokenKind::Magnitudo) {
+                    if !matches!(self.peek_at(at + 1).kind, TokenKind::Ident(_)) {
+                        return None;
+                    }
+                    at + 1
                 } else {
-                    Some(at + 1 - offset)
+                    at
+                };
+                let end = name_at + 1;
+                if matches!(self.peek_at(end).kind, TokenKind::Plus | TokenKind::Minus)
+                    && matches!(self.peek_at(end + 1).kind, TokenKind::Integer(_))
+                {
+                    Some(end + 2 - offset)
+                } else {
+                    Some(end - offset)
                 }
             }
             _ => None,
@@ -1056,7 +1067,8 @@ impl Parser {
     ///
     /// ```text
     /// range-argument := range-bound ('‥' | '…') range-bound
-    /// range-bound    := optional-minus NATURAL | optional-minus `∞` | optional-size IDENTIFIER
+    /// range-bound    := optional-minus NATURAL | optional-minus `∞`
+    ///                  | optional-size IDENTIFIER [ ('+' | '-') NATURAL ]
     /// ```
     ///
     /// Both ends are always written: `0…` alone is refused by name, and `∞` /
@@ -1083,11 +1095,13 @@ impl Parser {
         })
     }
 
-    /// Consume one literal, infinity marker, or optionally lifted name as a range endpoint.
+    /// Consume one literal, infinity marker, name, or name adjusted by an integer literal.
     ///
-    /// A minus is legal only on an integer or infinity, never a name. Integer payloads widen
-    /// to `i128` before negation; no range evaluation or name resolution is performed. Missing
-    /// bounds return `range_bound_required`, possibly after a minus was consumed.
+    /// A minus is legal on literals and infinity, never before a name. Affine name bounds
+    /// are deliberately limited to one size name plus or minus one natural literal; this
+    /// parser does not admit arbitrary expressions. Name resolution and size-witness checks
+    /// are deferred. Missing bounds return `range_bound_required`, possibly after a minus
+    /// was consumed.
     fn parse_range_type_bound(&mut self) -> Result<RangeBoundExpr, ParseError> {
         let start = self.current_span();
         let negative = self.eat(&TokenKind::Minus);
@@ -1110,6 +1124,25 @@ impl Parser {
             TokenKind::Ident(_) if !negative => {
                 let lifted = self.eat_keyword_ident(TokenKind::Magnitudo);
                 let name = self.parse_ident()?;
+                let adjustment = match self.peek().kind {
+                    TokenKind::Plus => Some(1_i8),
+                    TokenKind::Minus => Some(-1_i8),
+                    _ => None,
+                };
+                if let Some(sign) = adjustment
+                    && let TokenKind::Integer(value) = self.peek_at(1).kind
+                {
+                    self.advance();
+                    self.advance();
+                    let magnitude = i128::from(value);
+                    let offset = if sign < 0 { -magnitude } else { magnitude };
+                    return Ok(RangeBoundExpr::Affine {
+                        name,
+                        lifted,
+                        offset,
+                        span: start.merge(self.previous_span()),
+                    });
+                }
                 Ok(RangeBoundExpr::Name {
                     name,
                     lifted,
