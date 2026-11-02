@@ -218,8 +218,8 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects unsupported types or class pairs, mismatched scalar bit widths, unsupported list
     /// routes, unresolved ASCII capacities, missing required hints, or an incompatible recovery
-    /// class. Expression-emission errors propagate. General results inherit the source effect
-    /// flag; callers must not infer that all possible recovery effects have been combined here.
+    /// class. Expression-emission errors propagate. General scalar results inherit the source
+    /// effect; path-specific helpers may also combine recovery effects, which callers preserve.
     pub(crate) fn conversion(
         &mut self,
         source: &HirExpression,
@@ -237,8 +237,7 @@ impl Emitter<'_> {
                     "conversion to a bounded list of another element class",
                 ));
             }
-            let operand = self.bounded_list(&value, elem, capacity, recovery)?;
-            return Ok(operand.with_effect(value.effect));
+            return self.bounded_list(&value, elem, capacity, recovery);
         }
         // Bounded ASCII shares the counted-text carrier, but its literal capacity must remain
         // visible here. An inference hole cannot be treated as an unconstrained text conversion.
