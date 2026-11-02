@@ -1133,6 +1133,14 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             MirStatementKind::RuntimeCall {
                 call:
                     MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                        ..
+                    },
+                ..
+            } => crate::visit::walk_stmt(self, stmt),
+            MirStatementKind::RuntimeCall {
+                call:
+                    MirRuntimeCall {
                         intrinsic: MirIntrinsic::Atomic(op),
                         ..
                     },
@@ -1197,7 +1205,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                 | MirLiftOp::Mul
                                 | MirLiftOp::Neg
                                 | MirLiftOp::Div
-                                | MirLiftOp::TrueDiv,
+                                | MirLiftOp::TrueDiv
+                                | MirLiftOp::Select,
                             ),
                         ..
                     },

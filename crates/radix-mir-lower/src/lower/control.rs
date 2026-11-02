@@ -4204,6 +4204,15 @@ impl FunctionBuilder<'_> {
                 self.normalized_type(collection_semantic),
                 Type::BoundedAscii { .. } | Type::BoundedTextus { .. }
             );
+            if self.is_device_lowering() {
+                return self.lower_bounded_array_itera_kernel_reduction(
+                    iter,
+                    iteration_place,
+                    binding_ty,
+                    *capacity,
+                    text,
+                );
+            }
             return self.lower_bounded_array_itera_split(iter, iteration_place, binding_ty, *capacity, text);
         }
 
@@ -4895,6 +4904,120 @@ impl FunctionBuilder<'_> {
             span,
         );
         Some(self.materialize_operand_place(snapshot, array_ty, span))
+    }
+
+    /// Lower a supported bounded-list reduction in a device body as N straight-line steps.
+    /// The lane value is selected against the reduction identity before the body runs, so dead
+    /// slots cannot affect the accumulator. Other bodies fail closed until their effects can be
+    /// represented safely without control flow.
+    fn lower_bounded_array_itera_kernel_reduction(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: MirPlace,
+        binding_ty: MirType,
+        capacity: i64,
+        text: bool,
+    ) -> Option<()> {
+        let Some((accumulator, identity)) = bounded_kernel_reduction_identity(iter, binding_ty, self.types) else {
+            self.errors.push(MirError::unsupported(
+                iter.span,
+                "device bounded-list iteration requires a supported pure reduction body",
+            ));
+            return None;
+        };
+        if text || !(0..=10).contains(&capacity) {
+            self.errors.push(MirError::unsupported(
+                iter.span,
+                "device bounded-list reduction capacity must be between 0 and 10",
+            ));
+            return None;
+        }
+
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let length = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![MirOperand::Place(collection.clone())],
+            numerus,
+            iter.iter.span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+
+        let binding = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: binding,
+            name: Some(iter.name),
+            ty: binding_ty,
+            mutable: true,
+            span: iter.span,
+        });
+        self.bindings
+            .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
+
+        for lane in 0..capacity {
+            let live = self.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Constant(MirConstant::Int(lane)),
+                length.clone(),
+                boolean,
+                iter.span,
+            );
+            let mut indexed = collection.clone();
+            indexed
+                .projections
+                .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(lane))));
+            let selected = self.runtime_call_value(
+                MirIntrinsic::TensorLift(MirLiftOp::Select),
+                vec![
+                    live.clone(),
+                    MirOperand::Place(indexed),
+                    MirOperand::Constant(identity.clone()),
+                ],
+                binding_ty,
+                iter.span,
+            );
+            self.assign(MirPlace::local(binding), selected, binding_ty, iter.span);
+
+            // Input selection makes eager evaluation safe; selecting the result as well keeps the
+            // accumulator unchanged for dead lanes, including signed-zero edge cases.
+            let reduction = match &iter.body.statements[0].kind {
+                radix_hir::HirStatementKind::Expr(expression) => match &expression.kind {
+                    HirExpressionKind::Assign(_, value) => value.as_ref(),
+                    _ => unreachable!("the reduction recognizer admitted only an assignment"),
+                },
+                _ => unreachable!("the reduction recognizer admitted only an expression statement"),
+            };
+            let reduced = self.lower_expr_value(reduction)?;
+            let Some(accumulator_binding) = self.bindings.get(&accumulator).copied() else {
+                self.errors.push(MirError::validation(
+                    iter.span,
+                    "bounded-list reduction accumulator binding is unavailable",
+                ));
+                return None;
+            };
+            let selected_result = self.runtime_call_value(
+                MirIntrinsic::TensorLift(MirLiftOp::Select),
+                vec![
+                    live,
+                    reduced,
+                    MirOperand::Place(MirPlace::local(accumulator_binding.local)),
+                ],
+                accumulator_binding.ty,
+                iter.span,
+            );
+            self.assign(
+                MirPlace::local(accumulator_binding.local),
+                selected_result,
+                accumulator_binding.ty,
+                iter.span,
+            );
+            if !self.current_is_open() {
+                return None;
+            }
+        }
+        Some(())
     }
 
     /// Split runtime length into `capacity + 1` unrolled arms; capacity must be 0..=10.
@@ -5769,6 +5892,63 @@ impl FunctionBuilder<'_> {
             self.visit_expr(expr);
         }
     }
+}
+
+/// Recognize the deliberately small pure-reduction subset that can safely run through every
+/// bounded-list lane. The accumulator is read exactly once and the other operand is the iteration
+/// binding; calls, control flow, and unrelated effects are rejected by omission.
+fn bounded_kernel_reduction_identity(
+    iter: &ArrayIteraLowering<'_>,
+    binding_ty: MirType,
+    types: &TypeTable,
+) -> Option<(DefId, MirConstant)> {
+    let [statement] = iter.body.statements.as_slice() else {
+        return None;
+    };
+    if iter.body.expr.is_some() {
+        return None;
+    }
+    let radix_hir::HirStatementKind::Expr(expression) = &statement.kind else {
+        return None;
+    };
+    let HirExpressionKind::Assign(target, value) = &expression.kind else {
+        return None;
+    };
+    let HirExpressionKind::Path(accumulator) = target.kind else {
+        return None;
+    };
+    let HirExpressionKind::Binary(op, lhs, rhs) = &value.kind else {
+        return None;
+    };
+    let reduction_shape_matches = matches!(
+        (&lhs.kind, &rhs.kind),
+        (HirExpressionKind::Path(left), HirExpressionKind::Path(right))
+            if *left == accumulator && *right == iter.binding
+    ) || matches!(
+        (&lhs.kind, &rhs.kind),
+        (HirExpressionKind::Path(left), HirExpressionKind::Path(right))
+            if *right == accumulator && *left == iter.binding
+    );
+    if !reduction_shape_matches {
+        return None;
+    }
+    let identity = match op {
+        HirBinOp::Add => 0.0,
+        HirBinOp::Mul => 1.0,
+        _ => return None,
+    };
+    Some((
+        accumulator,
+        match types.get(binding_ty.semantic_id()) {
+            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+                MirConstant::Float(identity)
+            }
+            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+                MirConstant::Int(identity as i64)
+            }
+            _ => return None,
+        },
+    ))
 }
 
 /// Recognize only literal true, without folding.

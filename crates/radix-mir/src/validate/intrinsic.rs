@@ -26,8 +26,8 @@ use super::{
 use crate::lista_tensor_conversio::validate_lista_to_tensor_source;
 use crate::{
     MirAtomicOp, MirBinOp, MirCollectionOp, MirConstant, MirConversion, MirDeviceBlockOp,
-    MirFilumForm, MirGradientOp, MirIntrinsic, MirLayoutKind, MirOperand, MirPlace, MirRuntimeCall,
-    MirSermoOp, MirShapeExpr, MirType,
+    MirFilumForm, MirGradientOp, MirIntrinsic, MirLayoutKind, MirLiftOp, MirOperand, MirPlace,
+    MirRuntimeCall, MirSermoOp, MirShapeExpr, MirType,
 };
 use radix_lexer::Span;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, i64s_from_literal_index};
@@ -775,7 +775,18 @@ impl Validator<'_, '_> {
                     self.validate_operand(scope, arg, span);
                 }
                 if op.returns_tensor() {
-                    if !matches!(self.type_kind(call.return_ty), Type::Tensor(..)) {
+                    let return_type = self.type_kind(call.return_ty);
+                    if !matches!(return_type, Type::Tensor(..))
+                        && !(*op == MirLiftOp::Select
+                            && matches!(
+                                return_type,
+                                Type::Primitive(Primitive::Fractus | Primitive::Numerus)
+                                    | Type::SizedNumeric(
+                                        Primitive::Fractus | Primitive::Numerus,
+                                        _
+                                    )
+                            ))
+                    {
                         self.error(span, "tensor lift runtime call does not return a tensor");
                     }
                 } else if !matches!(
