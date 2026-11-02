@@ -178,6 +178,7 @@ fn rewrite_lowered_type_ids_applies_remapped_validation_off_rewritten_keys() {
         monomorphizations: Vec::new(),
         closure_environments: Vec::new(),
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
+        kernel_eligibility_rejections: Vec::new(),
         generic_templates: Vec::new(),
         generic_params: Vec::new(),
         tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata::default(),

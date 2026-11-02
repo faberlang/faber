@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # net.fab - Network Socket Device (TCP)
 #
 # Public import: import from "norma:net" net
@@ -10,8 +9,11 @@ locale = "en"
 # TLS: `listen_tls(port, cert, key)` for PEM paths; `connect` takes `secure`.
 
 import from "norma:fault" fault
+
 import from "norma:net/endpoint" endpoint
+
 import from "norma:net/connection" connection
+
 import from "norma:net/listener" listener
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this

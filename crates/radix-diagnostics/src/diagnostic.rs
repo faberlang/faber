@@ -1,8 +1,21 @@
-//! Core diagnostic data model for the Radix compiler.
+//! Diagnostic records, phase-error identities, and source-context extraction.
 //!
-//! Owns the transport types and typed phase-error kinds shared across compiler
-//! phases. Phase-specific error conversion and catalogs live outside this crate
-//! to keep the foundation dependency-free.
+//! Producers supply error kinds and named facts; normalization in
+//! `radix-module::diagnostics` combines them with codes from `radix-semantic`.
+//! The resulting `Diagnostic` owns display data but not a source buffer or file
+//! registry. Rendering and the policy that stops compilation live downstream.
+//!
+//! Builders preserve the supplied values without checking catalog membership,
+//! argument uniqueness, or agreement between severity, phase, code, and kind.
+//! Producers must keep those facts coherent and spans relative to the source
+//! buffer used for context. Optional context may be absent for tooling and I/O
+//! failures. Source helpers tolerate oversized and non-boundary byte offsets,
+//! but do not validate a span's end or repair its stored coordinates.
+//!
+//! All operations are in-memory: even I/O-error conversion only describes an
+//! existing failure. No files are read, diagnostics printed, or phases stopped.
+//! `crate::Span` owns range operations; `crate::DiagnosticSpec` supplies shared
+//! static metadata. Source-aware rendering lives in `radix-module::diagnostics`.
 
 use std::fmt;
 use std::path::Path;
@@ -11,17 +24,28 @@ use serde::{Deserialize, Serialize};
 
 use super::Span;
 
-/// Named fact attached to a diagnostic template.
+/// Named, owned fact for catalog templates and machine-readable diagnostic matching.
+///
+/// Names are static keys, not positional slots; values need no interner or type
+/// arena to interpret. This type performs no escaping or template validation.
+/// Duplicate names are representable; argument lookup helpers use the first
+/// match, so producers should supply each logical key once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticArg {
-    /// Stable template argument name.
+    /// Static template key, such as `issue`, `expected`, or `name`.
+    ///
+    /// Empty and duplicate keys are not rejected by construction.
     pub name: &'static str,
 
-    /// Source, keyword, type, or computed value used by the template.
+    /// Owned source spelling, type description, or other template fact.
+    ///
+    /// Empty text is a present value, not a missing argument; renderers are
+    /// responsible for presentation and terminal sanitization.
     pub value: String,
 }
 
 impl DiagnosticArg {
+    /// Own the supplied value under a static key without validating either.
     #[must_use]
     pub fn new(name: &'static str, value: impl Into<String>) -> Self {
         Self {
@@ -31,7 +55,11 @@ impl DiagnosticArg {
     }
 }
 
-/// User-visible severity and compilation policy for a diagnostic.
+/// Reporting priority used by renderers and compilation policy.
+///
+/// This is data, not an instruction to terminate a phase. In particular,
+/// `Diagnostic::is_error` checks only this value, independent of code or kind;
+/// callers may explicitly change it when applying warning or permissive policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Severity {
     /// Fatal diagnostic that should prevent successful compilation.
@@ -44,7 +72,12 @@ pub enum Severity {
     Info,
 }
 
-/// Compiler phase that produced or normalized a diagnostic.
+/// Attribution supplied by the producer or phase-error converter.
+///
+/// Phase is independent of severity and typed error kind. A converter may use
+/// the coarse `Analysis` attribution even for a more specific semantic finding.
+/// `Display` produces lowercase labels such as `typecheck` and `codegen`, not
+/// localized prose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DiagnosticPhase {
     /// Filesystem or source-loading failure.
@@ -125,61 +158,94 @@ pub enum LexErrorKind {
     InlineComment,
 }
 
-/// Parser diagnostic taxonomy.
+/// Broad syntax-failure categories, independent of parser recovery state.
 ///
-/// Variants are intentionally grouped by the part of the grammar that failed.
-/// Add new variants when a category unlocks clearer recovery, tests, or user
-/// messaging; otherwise prefer an existing bucket with a precise message.
+/// A category selects a phase catalog row; named arguments, notably `issue`,
+/// distinguish causes within that row. The kind alone does not establish that
+/// parsing stopped, recovered, or produced a usable syntax tree. Lexer failures
+/// can pass through `LexError` while retaining their original typed identity in
+/// `PhaseErrorKind`. Catalog mappings live in `radix-semantic`.
 ///
-/// Variants use a fact-noun grammar, naming the failed fact or state.
+/// Variants name the failed fact or state, grouped by grammar area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParseErrorKind {
     // Lexer passthrough - allows treating lex/parse errors uniformly
+    /// Lexer failure bridged through the parser; the original typed lexer kind
+    /// may be retained separately.
     LexError,
 
     // General errors - fallback for uncommon cases
+    /// Required token or grammar component is absent; arguments identify the expectation.
     Expected,
+    /// Token or construct is not admitted at this syntax position.
     Unexpected,
 
     // Declaration errors - structural issues in top-level constructs
+    /// A declaration repeats a modifier that may appear only once.
     ModifierDuplicate,
+    /// Annotation syntax or its placement fails the parser contract.
     AnnotationInvalid,
+    /// Declaration structure is invalid; the issue identifies the specific restriction.
     DeclarationInvalid,
+    /// Modifier is not permitted on this declaration or in this position.
     ModifierInvalid,
+    /// Function or closure parameter syntax or ordering is invalid.
     ParameterInvalid,
+    /// Generic parameter syntax or its default is invalid.
     TypeParameterInvalid,
+    /// Type declaration has no required body.
     ClassBodyAbsent,
+    /// Type declaration has no required name.
     ClassNameAbsent,
+    /// Function declaration has no required body.
     FunctionBodyAbsent,
+    /// Function declaration has no required name.
     FunctionNameAbsent,
 
     // Statement errors - control flow and block structure issues
+    /// Case arm does not satisfy the surrounding match or selection syntax.
     CasuArmInvalid,
+    /// Case value is not a valid expression for this syntax form.
     CasuValueInvalid,
+    /// Pattern does not satisfy the grammar at this position.
     PatternInvalid,
+    /// Statement form or context is invalid; arguments distinguish its cause.
     StatementInvalid,
+    /// Required block or statement body is missing.
     BlockAbsent,
     /// `∴` used where a compact statement body requires `ergo`.
     ThereforeWrongContext,
     /// `ergo` used where a compact clausura requires `∴`.
     ErgoWrongContext,
+    /// Control-flow construct has no required condition expression.
     ConditionAbsent,
 
     // Expression errors - malformed expressions and operators
+    /// Expression is not a syntactically permitted assignment target.
     AssignmentTargetInvalid,
+    /// Call argument syntax or argument-list structure is invalid.
     CallArgumentInvalid,
+    /// Expression cannot be parsed or exceeds a parser expression limit.
     ExpressionInvalid,
+    /// Literal form fails parser-level requirements after tokenization.
     LiteralInvalid,
+    /// Member access lacks a valid member name or structure.
     MemberAccessInvalid,
+    /// Operator placement or use does not satisfy expression grammar.
     OperatorInvalid,
+    /// Grouping expression has no required closing delimiter.
     UnterminatedGroup,
 
     // Type annotation errors
+    /// Type syntax is invalid or exceeds a parser type limit.
     TypeInvalid,
+    /// Type annotation does not satisfy its surrounding syntax contract.
     TypeAnnotationInvalid,
+    /// Generic parameter or argument list lacks its closing delimiter.
     UnterminatedTypeParams,
 
     // Import errors
+    /// Import declaration does not satisfy import syntax.
     ImportInvalid,
 
     // Comment/trivia errors
@@ -188,26 +254,37 @@ pub enum ParseErrorKind {
     CommentPlacementInvalid,
 }
 
-/// Non-fatal semantic findings that share the normal diagnostic transport.
+/// Semantic advisory categories normally reported with warning severity.
 ///
-/// These variants communicate quality, portability, or intent issues without
-/// causing a result to fail unless a caller layers on a stricter
-/// warnings-as-errors policy.
+/// `SemanticErrorKind::Warning` carries these through the same transport as hard
+/// errors. The category does not enforce severity: command policy may promote
+/// warnings, and `Diagnostic` stores severity independently. Named facts describe
+/// the particular finding; catalog code mappings live in `radix-semantic`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WarningKind {
+    /// A local binding is not used by the lint analysis.
     UnusedVariable,
+    /// An import is not used by the lint analysis.
     UnusedImport,
+    /// A function is not used by the lint analysis.
     UnusedFunction,
+    /// Control flow cannot reach a statement or block.
     UnreachableCode,
+    /// A cast is redundant for the analyzed source and destination types.
     UnnecessaryCast,
+    /// A construct has no effect for the selected target.
     TargetNoop,
+    /// A `mut` parameter has no body demand requiring its exclusive mutable access.
     UnusedMutRefParam,
+    /// An `own` parameter has no body demand requiring ownership transfer.
     UnusedMoveParam,
+    /// An explicit unknown-type annotation weakens static type precision.
     ExplicitIgnotumAnnotation,
     /// An unguarded wildcard/binding arm absorbed the null constituent of a
     /// nullable scrutinee (`Option(_)` or a union containing `nihil`),
     /// silently treating null as a value.
     WildcardAbsorbsNull,
+    /// A reassignable local binding is never reassigned.
     UnnecessaryVaria,
     /// A provider/file-interface export could not be remapped and was skipped;
     /// sibling exports in the same namespace may still be usable.
@@ -223,154 +300,193 @@ pub enum WarningKind {
     /// A string-typed `+` chain of 3+ operands contains at least one
     /// string-literal operand; a `§` string template would read better.
     PreferStringTemplate,
-    /// A local binding declared `mut`. Grammar allows it (borrowed-into-local);
-    /// the lint discourages the form in favor of a `mut` parameter (OQ-3).
+    /// A local binding uses `mut`; the lint recommends expressing the exclusive
+    /// borrow as a `mut` parameter instead.
     DiscouragedMutLocal,
     /// A value binding uses the active locale's empty-collection marker
     /// spelling, making bare marker expressions visually ambiguous.
     EmptyMarkerShadowing,
-    /// Scalar indexing on unbounded UTF-8 `textus` walks from the start and
-    /// traps when the selected scalar is not representable as one ASCII byte.
+    /// Scalar indexing is applied to unbounded UTF-8 `textus`. The catalog
+    /// recommends a bounded carrier or scalar iteration rather than repeated
+    /// scalar selection from the start of the string.
     UnboundedTextusIndex,
-    /// An `est M` type test names a member its operand union cannot hold —
-    /// a statically dead test (U1R).
+    /// An `est M` type test names a member its operand union cannot hold,
+    /// making the test statically dead.
     TypeTestMemberAbsent,
-    /// An all-nominal `∪` whose constituents share no members is store-only
-    /// until narrowed (U1R guardrail 3).
+    /// An all-nominal union has no common members and must be narrowed before
+    /// member access.
     UnionNoCommonMembers,
-    /// A same-name method with incompatible signatures across `∪`
-    /// constituents silently leaves the common set (U1R guardrail 4).
+    /// Incompatible same-name method signatures across union constituents
+    /// exclude the method from the union's common member set.
     UnionMethodSignatureShadowed,
     /// A declared function's cyclomatic complexity exceeded the applicable
     /// budget. Warn-only; promotion is the caller's deny policy.
     ComplexityBudgetExceeded,
-    /// A `genus` member carries `@ publica`, which is redundant because members
-    /// are public by default (D5.5 interim).
+    /// A `genus` member carries redundant `@ publica` visibility because members
+    /// are public by default.
     RedundantMemberVisibility,
-    /// A `discerne` whose coverage could not be computed for its pattern
-    /// kinds (D4.8): the match is compiled, but exhaustiveness was not
-    /// checked, so the author is told rather than left in silence.
+    /// Match coverage could not be computed for the supplied pattern kinds.
+    /// Acceptance of the match is not proof that exhaustiveness was checked.
     CoverageUnchecked,
-    /// A declared identifier starts with `_` (other than the bare `_` hole).
-    /// Not Faber style: unmarked top-level declarations are already private
-    /// (D5.6). Warn-only; strict builds deny it through `deny_warnings`.
+    /// A declared identifier starts with `_`, other than the bare `_` hole.
+    /// The style lint discourages this because unmarked top-level declarations
+    /// are already private.
     LeadingUnderscore,
-    /// A field of a type on a reference cycle can hold a closable value
-    /// (`sermo`, or a type implementing norma's `Closable`). Reference
-    /// cycles never reach their last reference, so the value never
-    /// auto-closes (D8.3). Warn-only.
+    /// A type on a reference cycle can hold a closable field (`sermo` or a
+    /// type implementing Norma's `Closable`). A retained reference cycle can
+    /// prevent the last-reference cleanup that would otherwise close it.
     ClosableInCycle,
-    /// A kernel's trailing `u32` parameter is bound by the compiler as its
-    /// lane id, whatever it is named (gpu-reset rule 12.5). The positional
-    /// lane ABI is retiring in favor of a `filum` loop. Warn-only until
-    /// `filum` ships on the runner.
+    /// A kernel has a trailing `u32` parameter with no recognized builtin name,
+    /// suggesting reliance on the positional lane-id convention. The catalog
+    /// recommends binding a `filum` iteration coordinate explicitly.
     PositionalLaneParam,
-    /// A tensor index form `t[i]` inside a kernel whose index the checker
-    /// cannot prove in range. The form stays checked (one compare per lane);
-    /// the warning suggests the range type (`x ↦ 0‥N`) and `get` (gpu-reset
-    /// K11). Warn-only.
+    /// A tensor index inside a kernel is not proven in bounds by the checker.
+    /// The warning recommends a range-carrying index or `get`; it does not
+    /// authorize unchecked access or prove a particular backend's check shape.
     UnprovenKernelIndex,
-    /// A `"…"` string literal escapes a quote (`\"`). A guillemet block
-    /// `«…»` wraps the same text with no escape needed for `"` or `'`.
-    /// Warn-only (operator proposal 4, 2026-10-13).
+    /// A quoted string literal escapes a quote; a guillemet block can express
+    /// that text without escaping either quote character.
     PreferGuillemetQuote,
-    /// One template literal holds both plain holes (`§`, `§{name}`) and
-    /// numbered holes (`§N`). Plain holes count from 0 in their own order and
-    /// ignore the numbered ones, which routinely reads a different argument
-    /// than the author meant. Warn-only; numbering is unchanged (operator
-    /// ruling 2026-10-14, template-hole rule P5).
+    /// A template mixes plain and numbered holes. Plain holes count from zero
+    /// in their own order, ignoring numbered holes; the warning highlights
+    /// potentially surprising argument selection without changing numbering.
     MixedTemplateHoles,
+    /// A `capta` boundary has an infallible body, so its result's error variant
+    /// is uninhabited and the boundary only wraps the normal result.
+    TrapErrorChannelEmpty,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.
 ///
-/// Variants are intentionally phase-oriented rather than renderer-oriented:
-/// renderers should use the message/help text for display, while compiler
-/// policy can match the kind when it needs to distinguish unresolved names,
-/// type failures, ownership failures, or warnings.
+/// Kinds distinguish resolution, typing, control-flow, and access failures
+/// without parsing display text. A kind selects a catalog family; `issue` and
+/// other named arguments carry the precise cause. Membership does not prove
+/// that a pass ran, that analysis completed, or that a target supports a form.
+/// Renderers use catalog identity and templates rather than enum debug text.
 ///
 /// Variants use a fact-noun grammar, naming the failed fact or state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SemanticErrorKind {
     // Name resolution
+    /// A referenced variable cannot be resolved in the current scope.
     VariableUndefined,
+    /// A referenced type cannot be resolved.
     TypeUndefined,
+    /// A referenced function cannot be resolved.
     FunctionUndefined,
+    /// A field or method is absent from the resolved receiver surface.
     MemberUndefined,
+    /// Two definitions conflict in a namespace that requires uniqueness.
     DefinitionDuplicate,
+    /// A required import cannot be found or supplied.
     ImportAbsent,
+    /// Dependency resolution encountered a prohibited cycle.
     CircularDependency,
+    /// AST-to-HIR lowering cannot represent or resolve the supplied construct.
     LoweringError,
+    /// A CLI annotation or entry declaration violates its semantic contract.
     CliValidation,
+    /// An annotation violates semantic placement or argument requirements.
     AnnotationInvalid,
     /// A declaration mixes distinct visibility tiers (`@ publica @ privata`).
     ConflictingVisibility,
+    /// A binding hides another variable where shadowing is refused.
     ShadowedVariable,
 
     // Type errors
+    /// An expression or value does not satisfy the expected type.
     TypeMismatch,
+    /// Operand types do not support the requested operation.
     OperandTypesInvalid,
+    /// A call targets a value that is not callable.
     NonCallable,
+    /// The supplied argument count does not match the callable contract.
     ArityMismatch,
+    /// Analysis requires an explicit type annotation that was not supplied.
     TypeAnnotationAbsent,
+    /// A cast is not admitted for the source and destination types.
     CastInvalid,
+    /// A conversion violates the source, target, or fallback contract.
     ConversionInvalid,
+    /// A referenced declaration is marked unavailable for this use.
     UnavailableDeclaration,
+    /// A function assigned to the air lane leaves its accepted pure subset.
     AirPurityViolation,
-    /// A module-level constant initializer that is not a compile-time constant,
-    /// or whose evaluation overflows or divides by zero (D5.9).
+    /// A module constant initializer is not a compile-time constant, or its
+    /// evaluation overflows or divides by zero.
     StaticInitializerInvalid,
-    /// A build-time file embed (`insere "path"`, D8.10) that cannot be
-    /// resolved or does not fit its declared type.
+    /// A build-time file embed cannot be resolved or does not fit its declared type.
     InsereInvalid,
-    /// A read, write, or call of a `genus` member its visibility does not
-    /// admit here (`@ privata` outside the type's own methods, `@ interna`
-    /// from another package; D5.3).
+    /// A read, write, or call crosses a member's visibility boundary, such as
+    /// private access outside the type's methods or internal access across packages.
     MemberInaccessible,
-    /// A `praefixum { … }` build-time initializer (D8.4–D8.6) that is
-    /// misplaced, reaches a forbidden effect, fails, or yields a value with
-    /// no literal form.
+    /// A build-time initializer is misplaced, reaches a forbidden effect,
+    /// fails, or yields a value with no literal form.
     PraefixumInvalid,
 
     // Assignment
+    /// An assignment attempts to change a non-reassignable binding.
     ImmutableAssignment,
+    /// Assignment destination is not a writable place under semantic rules.
     AssignmentTargetInvalid,
+    /// A binding is read before analysis can establish its initialization.
     UseBeforeInit,
 
     // Control flow
+    /// A break has no enclosing construct that permits it.
     BreakOutsideBreakable,
+    /// A continue has no enclosing loop.
     ContinueOutsideLoop,
+    /// A return appears outside a function context.
     ReturnOutsideFunction,
+    /// A required function result is not returned on all relevant paths.
     ReturnAbsent,
 
     // Pattern matching
+    /// Checked match coverage leaves an input case unhandled.
     NonExhaustiveMatch,
+    /// An earlier pattern already covers the inputs of this pattern.
     UnreachablePattern,
+    /// A pattern repeats a case that must be unique.
     PatternDuplicate,
+    /// An `omnia` match does not have the required single-enum scrutinee.
     OmniaRequiresEnum,
+    /// An `omnia` match uses a catch-all instead of listing variants.
     OmniaForbidsCatchall,
 
-    // Borrowing (for Rust target)
+    // Ownership and access checks are classified independently of rendering.
+    /// A value is used after its ownership has been transferred.
     UseAfterMove,
+    /// A borrow refers to a value whose ownership has already been transferred.
     BorrowOfMoved,
+    /// Requested access conflicts with an existing mutable borrow.
     MutableBorrowConflict,
+    /// Ownership cannot be extracted from this place or access mode.
     CannotMoveOut,
+    /// A borrowed value cannot satisfy the required lifetime relationship.
     LifetimeMismatch,
+    /// Mutation is attempted through a read-only borrowed value.
     AssignToImmutableBorrow,
+    /// Acquisition or argument access modes do not satisfy the required contract.
     ModeMismatch,
 
-    /// A legacy top-level `fixum`/`varia` binding. Module-level mutable
-    /// state does not exist; the migration target is a module-level
-    /// `fixum T X = e` constant (D5.7). Was WARN030 `top_level_binding` until
-    /// the library sweep landed; now an error.
+    /// A legacy runtime-style top-level binding is used where only a
+    /// compile-time constant is admitted. Runtime state belongs in a function.
     TopLevelBindingForbidden,
 
-    /// A plain `mut T y ← x` that would share a read-only (`const` or `ref`)
-    /// value into a writable name (need, rule 2: `const` is deep).
-    /// The legal spellings are `← copy x` and `← own x`.
+    /// A read-only value is shared into a writable binding without an explicit
+    /// copy or ownership acquisition, which would bypass deep read-only access.
     ConstSharedIntoVar,
 
+    /// A `copy` acquisition (value-side `copy e`, a `copy`-marked binding or
+    /// parameter, or a call-site `copy` echo) whose value transitively holds a
+    /// member that cannot be duplicated (a conversation handle or another
+    /// closable resource with identity). The deep duplicate would silently
+    /// share the resource; the refusal names the member path.
+    CopyNonduplicable,
+
     // Warnings
+    /// Advisory finding carried alongside semantic errors; normally non-fatal.
     Warning(WarningKind),
 }
 
@@ -380,7 +496,8 @@ impl SemanticErrorKind {
     /// The downgrade set is restricted to missing symbols/imports because those
     /// can arise while users explore incomplete files. Type, control-flow, and
     /// lowering failures still indicate that the current program shape is known
-    /// to be invalid.
+    /// to be invalid. Returns `false` for all warnings and all other error kinds.
+    /// This predicate does not change severity or grant permission to emit code.
     #[must_use]
     pub fn is_permissive_check_downgrade(self) -> bool {
         matches!(
@@ -401,12 +518,26 @@ impl SemanticErrorKind {
 /// kinds from Debug text or argument strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PhaseErrorKind {
+    /// Tokenization failure, including one carried through a parser error.
     Lex(LexErrorKind),
+    /// Syntax failure produced by parsing rather than tokenization.
     Parse(ParseErrorKind),
+    /// Semantic failure or advisory from analysis.
     Semantic(SemanticErrorKind),
 }
 
-/// Reportable compiler message after phase-specific errors are normalized.
+/// Self-contained reporting record after phase-specific error normalization.
+///
+/// Severity controls `is_error`; phase, code, typed kind, and arguments describe
+/// independent aspects of identity. Constructors and builders do not reconcile
+/// them or enforce a catalog schema. Producers must also keep file, span, line,
+/// and captured text in the same coordinate system. Changing one field later
+/// does not refresh the others.
+///
+/// Missing context is valid for source-free failures. This record owns strings,
+/// not a source registry or locale pack: consumers still need the matching
+/// source buffer for rich span rendering. No constructor prints the diagnostic
+/// or decides whether compilation may proceed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Diagnostic {
     /// Compilation policy and visual priority for the message.
@@ -415,41 +546,70 @@ pub struct Diagnostic {
     /// Compiler phase that owns the diagnostic.
     pub phase: DiagnosticPhase,
 
-    /// Compact diagnostic identity or minimal tooling message.
+    /// Default message: often a compact catalog identity, or prose for tooling.
+    ///
+    /// Localized renderers may select a template using `code` and `args` instead.
+    /// The string is neither validated nor sanitized during construction.
     pub message: String,
 
-    /// Stable catalog code used by docs, tests, and external tooling.
+    /// Static catalog code used by documentation, tests, and external tooling.
+    ///
+    /// `None` means no catalog identity was attached; arbitrary codes, including
+    /// empty strings, are accepted without catalog validation.
     pub code: Option<&'static str>,
 
-    /// Typed phase error kind when conversion preserved one; absent for
-    /// uncoded tooling messages and phases that have not yet adopted typed kinds.
+    /// Optional typed phase identity, independent of `code` and `phase`.
+    ///
+    /// `None` means no kind was attached, as for tooling messages or phases
+    /// without a variant in `PhaseErrorKind`; it does not mean no error occurred.
     pub error_kind: Option<PhaseErrorKind>,
 
-    /// Named facts used by reader-pack templates and documentation lookup.
+    /// Ordered named facts for locale templates and documentation lookup.
+    ///
+    /// Empty means no facts were supplied. Duplicate keys are allowed, but
+    /// `issue` and the lookup helpers select the first matching argument.
     pub args: Vec<DiagnosticArg>,
 
-    /// Source filename or path to display in reports.
+    /// Source name or path used for display and downstream source-buffer lookup.
+    ///
+    /// Empty means no file context. It need not identify an existing file;
+    /// assigning it does not read, canonicalize, or resolve a path.
     pub file: String,
 
-    /// Byte span in `file`; absent when the error is not tied to source text.
+    /// Byte range in the source associated with `file`, or `None` if not supplied.
+    ///
+    /// A present span need not have a captured line. Producers, not builders,
+    /// must establish bounds and coordinate agreement with the renderer's source.
     pub span: Option<Span>,
 
-    /// One-based physical line in `file` when source context was available.
+    /// One-based physical line in `file`, or `None` if no line was supplied.
     ///
-    /// Plain `file:N` locations must use this, not [`Span::start`]. Byte offsets
-    /// printed as line numbers leak past physical EOF (`main.fab:1846` in a
-    /// 93-line file).
+    /// `with_source_context` computes this from the start offset; `serde` defaults
+    /// it to `None` when absent in serialized data. Direct field assignment can
+    /// bypass that computation. Consumers must not interpret [`Span::start`] as
+    /// a physical line number; `display_location` uses bytes only as a fallback.
     #[serde(default)]
     pub line: Option<u32>,
 
-    /// Full source line containing `span`, captured for plain renderers.
+    /// Captured source-line text for renderers, or `None` if not supplied.
+    ///
+    /// `with_source_context` omits the terminating LF and clips long lines;
+    /// `with_source_line` accepts arbitrary text. `Some("")` is a present empty
+    /// line, distinct from missing context. This is not the full source buffer.
     pub source_line: Option<String>,
 
-    /// Actionable guidance shown after the primary message.
+    /// Optional remediation text, with `None` meaning no guidance was supplied.
+    ///
+    /// Locale templates may supply their own help. Empty text is accepted as a
+    /// present value; this field does not encode a success or failure condition.
     pub help: Option<String>,
 }
 
 impl Diagnostic {
+    /// Create a source-free, uncoded diagnostic with the given severity and message.
+    ///
+    /// Attribution defaults to `DiagnosticPhase::Tool`; arguments and filename
+    /// are empty and all optional fields are `None`. No catalog lookup occurs.
     #[must_use]
     pub fn new(severity: Severity, message: impl Into<String>) -> Self {
         Self {
@@ -467,40 +627,57 @@ impl Diagnostic {
         }
     }
 
+    /// Create an error-severity diagnostic with the other defaults of `Self::new`.
+    ///
+    /// Construction records a fault; it does not stop compilation.
     #[must_use]
     pub fn error(message: impl Into<String>) -> Self {
         Self::new(Severity::Error, message)
     }
 
+    /// Create a warning-severity diagnostic with the other defaults of `Self::new`.
+    ///
+    /// A caller may later promote it through explicit command policy.
     #[must_use]
     pub fn warning(message: impl Into<String>) -> Self {
         Self::new(Severity::Warning, message)
     }
 
+    /// Replace phase attribution without changing severity, code, or typed kind.
+    ///
+    /// The caller is responsible for agreement with the diagnostic's producer.
     #[must_use]
     pub fn with_phase(mut self, phase: DiagnosticPhase) -> Self {
         self.phase = phase;
         self
     }
 
+    /// Attach or replace a catalog code without checking membership or changing the message.
     #[must_use]
     pub fn with_code(mut self, code: &'static str) -> Self {
         self.code = Some(code);
         self
     }
 
+    /// Replace the typed error identity without inferring phase, severity, or catalog code.
     #[must_use]
     pub fn with_error_kind(mut self, kind: PhaseErrorKind) -> Self {
         self.error_kind = Some(kind);
         self
     }
 
+    /// Store a lexer kind, replacing any previous typed identity.
+    ///
+    /// Does not set phase to `Lex` or select the corresponding catalog code.
     #[must_use]
     pub fn with_lex_kind(mut self, kind: LexErrorKind) -> Self {
         self.error_kind = Some(PhaseErrorKind::Lex(kind));
         self
     }
 
+    /// Return the stored lexer kind, regardless of phase attribution.
+    ///
+    /// `None` means no typed kind is present or it belongs to another phase.
     #[must_use]
     pub fn lex_kind(&self) -> Option<LexErrorKind> {
         match self.error_kind {
@@ -509,12 +686,18 @@ impl Diagnostic {
         }
     }
 
+    /// Store a parser kind, replacing any previous typed identity.
+    ///
+    /// Does not set phase to `Parse` or select the corresponding catalog code.
     #[must_use]
     pub fn with_parse_kind(mut self, kind: ParseErrorKind) -> Self {
         self.error_kind = Some(PhaseErrorKind::Parse(kind));
         self
     }
 
+    /// Return the stored parser kind, regardless of phase attribution.
+    ///
+    /// `None` means no typed kind is present or it belongs to another phase.
     #[must_use]
     pub fn parse_kind(&self) -> Option<ParseErrorKind> {
         match self.error_kind {
@@ -523,12 +706,18 @@ impl Diagnostic {
         }
     }
 
+    /// Store a semantic kind, replacing any previous typed identity.
+    ///
+    /// Does not change phase, code, or severity, even for a warning kind.
     #[must_use]
     pub fn with_semantic_kind(mut self, kind: SemanticErrorKind) -> Self {
         self.error_kind = Some(PhaseErrorKind::Semantic(kind));
         self
     }
 
+    /// Return the stored semantic kind, regardless of phase attribution.
+    ///
+    /// `None` means no typed kind is present or it belongs to another phase.
     #[must_use]
     pub fn semantic_kind(&self) -> Option<SemanticErrorKind> {
         match self.error_kind {
@@ -537,44 +726,78 @@ impl Diagnostic {
         }
     }
 
+    /// Replace all named facts with the supplied vector, preserving its order.
+    ///
+    /// An empty vector clears the facts. Keys and values are not validated or
+    /// deduplicated, and the message is not rebuilt from the new arguments.
     #[must_use]
     pub fn with_args(mut self, args: Vec<DiagnosticArg>) -> Self {
         self.args = args;
         self
     }
 
+    /// Append one owned named fact without replacing earlier occurrences of its key.
+    ///
+    /// Lookup helpers return the first match; appending a repeated `issue` does
+    /// not override the issue used for labels or documentation lookup.
     #[must_use]
     pub fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.args.push(DiagnosticArg::new(name, value));
         self
     }
 
-    /// Override severity when command policy intentionally downgrades a fault.
+    /// Replace severity for explicit command policy, including promotion or downgrade.
+    ///
+    /// Identity, phase, and message are unchanged; subsequent `is_error` calls
+    /// observe the replacement severity only.
     #[must_use]
     pub fn with_severity(mut self, severity: Severity) -> Self {
         self.severity = severity;
         self
     }
 
+    /// Replace the display/source-lookup name without touching any source context.
+    ///
+    /// Empty removes the name. Existing span, line, and snippet remain unchanged;
+    /// no file is opened or path resolved.
     #[must_use]
     pub fn with_file(mut self, file: impl Into<String>) -> Self {
         self.file = file.into();
         self
     }
 
+    /// Attach or replace a byte span without validating bounds or deriving line context.
+    ///
+    /// The caller must keep the filename, source buffer, and any existing line
+    /// information consistent with the new coordinates.
     #[must_use]
     pub fn with_span(mut self, span: Span) -> Self {
         self.span = Some(span);
         self
     }
 
+    /// Attach an owned snippet without deriving a line number or changing the span.
+    ///
+    /// Text is accepted verbatim, including empty text, newlines, and long lines;
+    /// this setter does not apply the source-extraction clipping limit.
     #[must_use]
     pub fn with_source_line(mut self, line: impl Into<String>) -> Self {
         self.source_line = Some(line.into());
         self
     }
 
-    /// Attach file, span, physical line, and containing source line for phase conversions.
+    /// Attach coherent source context from an already available UTF-8 buffer.
+    ///
+    /// `file` is a display/lookup name, not a path to read. The caller must pass
+    /// the buffer and coordinate origin that produced `span`. The span is stored
+    /// unchanged; only extraction clamps its start to the buffer length and
+    /// snaps it down to a UTF-8 boundary. Its end is not consulted or validated.
+    ///
+    /// Replaces file, span, physical line, and captured snippet. The snippet is
+    /// clipped by `get_line_at_offset`; `offset_to_line` supplies the line number.
+    /// Their EOF policies differ: after a final LF the snippet is empty while
+    /// the line number remains on the final physical line. No source is retained
+    /// beyond the owned snippet, and no I/O is performed.
     #[must_use]
     pub fn with_source_context(mut self, file: &str, source: &str, span: Span) -> Self {
         file.clone_into(&mut self.file);
@@ -584,10 +807,13 @@ impl Diagnostic {
         self
     }
 
-    /// User-facing `file:line` when source context mapped a physical line.
+    /// Return the best available location, preferring a physical line over bytes.
     ///
-    /// Span-only diagnostics fall back to `file:byte` so tests that never saw
-    /// source text keep a stable location token.
+    /// A stored line produces `file:line`; otherwise a span produces
+    /// `file:start_byte`. The numeric value is returned alone if the filename is
+    /// empty. With neither line nor span, returns the filename, possibly empty.
+    /// No source is read to improve or validate the location, and the byte
+    /// fallback has no suffix distinguishing it from a physical line number.
     #[must_use]
     pub fn display_location(&self) -> String {
         match (self.line, self.span) {
@@ -599,13 +825,18 @@ impl Diagnostic {
         }
     }
 
+    /// Attach or replace remediation text without applying locale or display escaping.
+    ///
+    /// Empty text remains `Some("")`, rather than clearing the field.
     #[must_use]
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
     }
 
-    /// Sub-variant selected inside a stable diagnostic code, when present.
+    /// Borrow the first `issue` argument, including an explicitly empty value.
+    ///
+    /// `None` means the key is absent, not that the diagnostic lacks a code.
     #[must_use]
     pub fn issue(&self) -> Option<&str> {
         self.args
@@ -614,7 +845,12 @@ impl Diagnostic {
             .map(|arg| arg.value.as_str())
     }
 
-    /// Lookup key for documentation and explain surfaces.
+    /// Allocate a documentation/explain key from code and the first issue.
+    ///
+    /// Returns `None` without a code, even when an issue exists. Otherwise returns
+    /// `CODE:issue` if the argument is present, or `CODE` if absent. Empty issues
+    /// are preserved as a trailing colon; this differs from `diagnostic_identity`,
+    /// which omits an empty issue and uses a dot for a nonempty one.
     #[must_use]
     pub fn lookup_key(&self) -> Option<String> {
         self.code.map(|code| match self.issue() {
@@ -623,22 +859,30 @@ impl Diagnostic {
         })
     }
 
-    /// Compact code label used in default CLI output.
+    /// Return the same optional identity as `lookup_key` for renderer labels.
+    ///
+    /// No code means no label; the message is not used as a fallback here.
     #[must_use]
     pub fn display_label(&self) -> Option<String> {
         self.lookup_key()
     }
 
+    /// Return whether the current severity is exactly `Severity::Error`.
+    ///
+    /// Code, phase, and typed kind have no effect on this predicate.
     #[must_use]
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
     }
 
-    /// Convert a filesystem read failure into a path-scoped diagnostic.
+    /// Describe an existing filesystem read failure without attempting another read.
     ///
-    /// The attempted path belongs to [`Self::file`], so keeping it out of the
-    /// message prevents plain renderers from displaying it twice. The named
-    /// arguments preserve the path facts for structured renderers and tools.
+    /// Produces an uncoded error attributed to `Io`, with no span or line.
+    /// [`Self::file`] and the `path` argument use the display form of the supplied
+    /// path. The `base` fact is its nonempty parent or `.`, not a canonicalized
+    /// working directory; `artifact` is inferred from its filename or extension.
+    /// The prose names the artifact, base, and I/O error instead of repeating
+    /// the full attempted path as a separate message component.
     #[must_use]
     pub fn io_error(path: &Path, err: &std::io::Error) -> Self {
         let base = path
@@ -657,7 +901,11 @@ impl Diagnostic {
         .with_arg("artifact", artifact)
     }
 
-    /// Create a backend diagnostic when generation fails outside source spans.
+    /// Wrap backend failure text in an error with code `CODEGEN001` and phase `Codegen`.
+    ///
+    /// The message is prefixed with `code generation failed: `. File, source
+    /// context, typed kind, arguments, and help retain the empty defaults; callers
+    /// may attach a span or issue afterward. No backend or renderer is invoked.
     #[must_use]
     pub fn codegen_error(message: &str) -> Self {
         Self::error(format!("code generation failed: {message}"))
@@ -666,6 +914,10 @@ impl Diagnostic {
     }
 }
 
+/// Classify the attempted artifact by case-sensitive UTF-8 basename or extension.
+///
+/// This is a reporting hint, not a filesystem probe: missing or unrecognized
+/// names fall back to `file`. Special basenames take precedence over extensions.
 fn io_artifact(path: &Path) -> &'static str {
     match (
         path.file_name().and_then(|name| name.to_str()),
@@ -678,13 +930,20 @@ fn io_artifact(path: &Path) -> &'static str {
     }
 }
 
-/// Build the compact diagnostic identity string used as the default message.
+/// Build the compact default message from a code and named facts.
+///
+/// Uses the first `issue`: missing or empty yields `CODE`, otherwise
+/// `CODE.issue`. For `file_interface_export_skipped`, also appends
+/// `:namespace.export`, using `?` for each missing name so identity-only output
+/// still identifies the skipped export. Empty name values are kept verbatim.
+/// This performs no catalog lookup or escaping and differs from the colon-based
+/// documentation key returned by `Diagnostic::lookup_key`.
 #[must_use]
 pub fn diagnostic_identity(code: &str, args: &[DiagnosticArg]) -> String {
     match parse_arg_value(args, "issue") {
         Some(issue) if !issue.is_empty() => {
-            // WARN014: plain check one-liners use identity only — fold export
-            // names so hollow skip is not silent about *which* export died.
+            // Identity-only output would otherwise collapse all skipped exports
+            // into the same message, hiding which sibling export was unavailable.
             if issue == "file_interface_export_skipped" {
                 let namespace =
                     parse_arg_value(args, "namespace").unwrap_or_else(|| "?".to_owned());
@@ -697,6 +956,11 @@ pub fn diagnostic_identity(code: &str, args: &[DiagnosticArg]) -> String {
     }
 }
 
+/// Clone the first argument with the exact, case-sensitive name.
+///
+/// `None` means no matching key, including when the slice is empty. An empty
+/// matching value returns `Some("")`; later duplicates never override it.
+/// Values are already strings: despite the name, no value parsing occurs.
 #[must_use]
 pub fn parse_arg_value(args: &[DiagnosticArg], name: &str) -> Option<String> {
     args.iter()
@@ -704,39 +968,55 @@ pub fn parse_arg_value(args: &[DiagnosticArg], name: &str) -> Option<String> {
         .map(|arg| arg.value.clone())
 }
 
-/// Longest unclipped line [`get_line_at_offset`] returns, in characters.
+/// Maximum source-line prefix retained by `get_line_at_offset`, in Unicode scalars.
 ///
-/// A hostile single-line input (multi-megabyte, newline-free) must not drive
-/// renderer output volume; longer lines clip to this head plus an ellipsis
-/// marker. Documented SEC-A1 default — an exact value may be pinned later.
+/// Longer lines add an ellipsis after this prefix, bounding captured snippet
+/// size even for newline-free input. The marker is not included in this count;
+/// this limits output length, not the work required to locate a line.
 pub const MAX_SOURCE_LINE_CHARS: usize = 400;
 
+// Keep truncation visible without spending the retained source-character budget.
 const SOURCE_LINE_ELLIPSIS: &str = "…";
 
-/// Source line containing a byte offset, clamped to the source length.
+/// Copy the source line selected by a byte offset, safely handling any `usize` offset.
 ///
-/// The offset snaps down to a UTF-8 char boundary, and the returned line
-/// excludes its terminating `\n`. A line longer than `MAX_SOURCE_LINE_CHARS`
-/// returns that many characters plus an ellipsis marker.
+/// Clamps past EOF and snaps an interior UTF-8 offset down to a scalar boundary.
+/// An offset on LF selects the preceding line; just after LF selects the next.
+/// The returned text omits LF but retains CR in CRLF input. Empty input, or EOF
+/// immediately after a final LF, yields an empty string.
+///
+/// Lines longer than 400 Unicode scalars retain the first 400 plus `…`, even
+/// when the requested offset lies beyond that prefix. This is a copy, not a
+/// borrow, and is neither column-aligned nor sanitized for terminal display.
+/// Invalid offsets do not panic; locating the line can still scan the buffer.
 #[must_use]
 pub fn get_line_at_offset(source: &str, offset: usize) -> String {
+    // Clamp and snap before slicing: diagnostic offsets may be beyond EOF or
+    // inside a multibyte scalar, even though the supplied buffer is valid UTF-8.
     let offset = nearest_char_boundary(source, offset);
     let start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
     let end = source[offset..]
         .find('\n')
         .map_or(source.len(), |i| offset + i);
     let line = &source[start..end];
+    // Count scalars, not bytes, so clipping never splits a UTF-8 encoding.
     match line.char_indices().nth(MAX_SOURCE_LINE_CHARS) {
         Some((cut, _)) => format!("{}{SOURCE_LINE_ELLIPSIS}", &line[..cut]),
         None => line.to_owned(),
     }
 }
 
-/// One-based physical line for a byte offset, clamped to the source line count.
+/// Map any byte offset to a one-based LF-delimited physical line number.
 ///
-/// Newline count before the clamped offset is the line index. Offsets past EOF
-/// or onto a trailing empty line after a final `\n` stay on the last content
-/// line so user-facing `file:N` cannot exceed the physical line count.
+/// Clamps to EOF and snaps down to a UTF-8 boundary before counting preceding
+/// LF bytes. An offset on LF belongs to the line it terminates; CR alone does
+/// not advance the count. Empty input returns 1. EOF after a final LF maps to
+/// the last physical line, rather than inventing another trailing empty line;
+/// that last line can itself be blank. Other EOF offsets map to the final line.
+///
+/// Counts above `u32::MAX` saturate. Unlike `get_line_at_offset`, a trailing LF
+/// does not produce a separate empty line here. No source is modified or read
+/// from disk; the scan cost is proportional to the clamped offset.
 #[must_use]
 pub fn offset_to_line(source: &str, offset: usize) -> u32 {
     let offset = nearest_char_boundary(source, offset);
@@ -753,7 +1033,12 @@ pub fn offset_to_line(source: &str, offset: usize) -> u32 {
     u32::try_from(line).unwrap_or(u32::MAX)
 }
 
-/// Snap a byte offset down to the nearest UTF-8 char boundary.
+/// Clamp an offset to the source length, then round down to a UTF-8 scalar boundary.
+///
+/// Returns a byte offset safe for slicing this buffer, including its length at
+/// EOF. Empty input returns zero; an already valid in-bounds boundary is
+/// unchanged. Does not find grapheme boundaries or compute display columns.
+/// Any `usize` offset is accepted without panicking.
 #[must_use]
 pub fn nearest_char_boundary(source: &str, offset: usize) -> usize {
     let mut offset = offset.min(source.len());

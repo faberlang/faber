@@ -1,48 +1,60 @@
 //! Lean proof source and route recognizer for AIR unroll equivalence.
 //!
-//! The proof is deliberately structural.  It models the lane sequence that
-//! the landed AEU pass (`radix-semantic` `air_unroll.rs`) admits: one lane
+//! Ownership: the route recognizer that reads a loop head's checked HIR and
+//! settles which admitted unroll route produced its lane sequence, the
+//! shared Lean declarations every unroll-equivalence theorem builds on, and
+//! the per-obligation theorem emitter. Aspect recognition into report
+//! records lives in `report`; running the generated Lean through the
+//! toolchain lives in `lean_checker`.
+//!
+//! The proof is deliberately structural. It models the lane sequence that
+//! the AIR unroll pass (`air_unroll` in `radix-semantic`) admits: one lane
 //! value per iteration in source order, one straight-line binding block per
 //! lane spliced in source order, the first failing lane aborting the whole
-//! form.  It proves only that structural correspondence.  No floating-point
+//! form. It proves only that structural correspondence. No floating-point
 //! type, numeric-body semantics, or execution claim belongs here.
 //!
-//! The AEU pass itself is strictly read-only for this line: the recognizer
-//! consumes its settled route facts (`itera ab` concrete literal ranges and
-//! `itera ex` statically shaped sources) and never re-decides its budget,
-//! mask, or purity policy beyond the shape facts named here.
+//! The unroll pass itself is strictly read-only for this proof source: the
+//! recognizer consumes its settled route facts (`itera ab` concrete literal
+//! ranges and `itera ex` statically shaped sources) and never re-decides its
+//! budget, mask, or purity policy beyond the shape facts named here.
+//!
+//! Boundary and effects: the recognizer takes HIR plus the type table and
+//! returns route facts or `None`; the emitter returns a Lean source string.
+//! No files, no processes, no execution.
 
 use crate::hir::{HirExpression, HirExpressionKind, HirIteraMode, HirLiteral, HirRangeKind, HirUnOp};
 use crate::semantic::passes::air_unroll::UNROLL_BUDGET;
 use crate::semantic::{IndexExpr, Type, TypeTable};
 
-/// Admitted AEU route whose lane sequence this proof line discharges.
+/// Admitted unroll route whose lane sequence this proof source discharges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnrollRoute {
-    /// Route A: `itera ab` over a concrete literal interval.  Lanes are the
-    /// enumerated range values in source order.
+    /// `itera ab` over a concrete literal interval. Lanes are the enumerated
+    /// range values in source order.
     Ab,
-    /// Route E: `itera ex` over a statically shaped source (bounded array or
-    /// tensor).  Lanes are the flat lane indices `0..count-1` in source
-    /// order; Route M coordinate tuples enumerate the same order.
+    /// `itera ex` over a statically shaped source (bounded array or tensor).
+    /// Lanes are the flat lane indices `0..count-1` in source order; the same
+    /// order a coordinate-binding iteration enumerates over the same source.
     Ex,
 }
 
-/// Settled route facts consumed by the Line-1 recognizer and emitter.
+/// Settled route facts for one recognized loop: which admitted route produced
+/// the lane sequence, and the lane values exactly as the pass enumerates them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnrollRouteFacts {
-    /// Which admitted AEU route produced the lane sequence.
+    /// Which admitted unroll route produced the lane sequence.
     pub route: UnrollRoute,
     /// Lane values in source order, exactly as the pass enumerates them.
     pub lanes: Vec<i64>,
 }
 
-/// Recognize an admitted AEU lane sequence from a loop head's checked HIR.
+/// Recognize an admitted unroll lane sequence from a loop head's checked HIR.
 ///
 /// Returns the settled route facts when the loop's source shape matches an
-/// admitted AEU route within the pass's unroll budget, and `None` for every
+/// admitted route within the pass's lane budget, and `None` for every
 /// decline shape (`itera de`, non-literal bounds, unknown shapes, rank
-/// mismatches, over-budget charges).  Declines carry no proof obligation.
+/// mismatches, over-budget charges). Declines carry no proof obligation.
 #[must_use]
 pub fn unroll_route_facts(
     mode: HirIteraMode,
@@ -64,6 +76,9 @@ pub fn unroll_route_facts(
     }
 }
 
+/// The recognizer admits only lane sequences that fit the unroll pass's
+/// shared budget, so a proof obligation can never demand an unbounded
+/// theorem.
 fn within_budget(lane_count: usize) -> bool {
     lane_count <= UNROLL_BUDGET
 }
@@ -97,6 +112,8 @@ fn concrete_interval_values(source: &HirExpression) -> Option<Vec<i64>> {
     Some(values)
 }
 
+/// Whether `current` is still inside the half-open or closed interval ended
+/// by `end`, honoring the direction picked from the bounds.
 fn range_holds(current: i64, end: i64, step: i64, kind: HirRangeKind) -> bool {
     match kind {
         HirRangeKind::Exclusive if step > 0 => current < end,
@@ -106,6 +123,7 @@ fn range_holds(current: i64, end: i64, step: i64, kind: HirRangeKind) -> bool {
     }
 }
 
+/// Read an integer literal, or a negated integer literal, as `i64`.
 fn literal_i64(expr: &HirExpression) -> Option<i64> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => i64::try_from(*value).ok(),
@@ -117,10 +135,12 @@ fn literal_i64(expr: &HirExpression) -> Option<i64> {
     }
 }
 
-/// Static lane count for an `itera ex` source, mirroring the pass's E-route
-/// shapes: a bounded array of proven static length, or a tensor whose static
-/// shape fixes the lane count (rank-1 when no `apud` coordinates are bound,
-/// coordinate arity == rank for Route M).
+/// Static lane count for an `itera ex` source, mirroring the pass's admitted
+/// shapes: a bounded array whose literal length matches its proven capacity,
+/// or a tensor whose static shape fixes the lane count. Coordinate-free
+/// iteration admits only rank-1 sources; with coordinates, the coordinate
+/// arity must equal the rank and the lane count is the product of the dims in
+/// first-bound-outer (row-major) order.
 fn static_lane_count(coordinates: usize, source: &HirExpression, types: &TypeTable) -> Option<usize> {
     let ty = source.ty?;
     let (_, ty) = types.peel_access_marker(ty);
@@ -162,6 +182,8 @@ fn static_lane_count(coordinates: usize, source: &HirExpression, types: &TypeTab
     }
 }
 
+/// Length of an array literal with no spread or inference holes: the one
+/// construction site whose length is visible without a runtime fact.
 fn literal_array_length(source: &HirExpression) -> Option<usize> {
     match &source.kind {
         HirExpressionKind::Array(elements)
@@ -175,10 +197,11 @@ fn literal_array_length(source: &HirExpression) -> Option<usize> {
     }
 }
 
-/// Shared declarations used by every generated Line-1 theorem.
+/// Shared Lean declarations used by every generated unroll-equivalence
+/// theorem.
 ///
 /// The model carries lane values as `Int` (the pass enumerates `i64` lanes),
-/// a per-lane binding block, and an aborting step function.  Evaluation is
+/// a per-lane binding block, and an aborting step function. Evaluation is
 /// structural: it consumes the lane sequence and never computes numerics.
 pub const UNROLL_PROOF_PRELUDE: &str = r"-- Machine-checked structural evidence for the AIR unroll route.
 -- Structural only: lane sequences, splice order, and failure order. No

@@ -52,6 +52,86 @@ fn bounded_lista_ex_lowers_to_len_static_split() {
     );
 }
 
+#[test]
+fn bounded_lista_kernel_loop_lowers_straight_line_with_a_live_mask() {
+    let source = r##"+++
+locale = "en"
++++
+@ kernel
+@ public
+fn ksum(list<f32, size 4> values) → f32 {
+  mut f32 total ← 0.0
+  for from values let item {
+    total ← total + item
+  }
+  return total
+}"##;
+    let unit = analyze_source(&session(), "bounded-kernel-itera.fab", source, AnalyzeRequest::default())
+        .expect("kernel bounded-list reduction source analyzes");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("a masked bounded-list kernel reduction lowers");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("the straight-line masked reduction MIR validates");
+    let dump = dump_program(lowered.validated.program());
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.trim_start().starts_with("switch ")),
+        "device bounded-list reduction must not create a length switch: {dump}"
+    );
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.trim_start().starts_with("branch ")),
+        "kernel bounded-list reduction must remain a one-block body: {dump}"
+    );
+    assert_eq!(
+        dump.matches("tensor_lift select").count(),
+        8,
+        "each of four lanes masks both its input and the accumulator update: {dump}"
+    );
+    assert!(
+        dump.contains("runtime collection length("),
+        "each lane mask compares its index with the runtime length: {dump}"
+    );
+    for lane in 0..4 {
+        assert!(
+            dump.contains(&format!("[const int {lane}]")),
+            "the capacity lane {lane} must be straight-line indexed: {dump}"
+        );
+    }
+}
+
+#[test]
+fn bounded_lista_kernel_product_uses_straight_line_identity_masks() {
+    let source = r##"+++
+locale = "en"
++++
+@ kernel
+@ public
+fn kproduct(list<f32, size 4> values) → f32 {
+  mut f32 total ← 1.0
+  for from values let item {
+    total ← total * item
+  }
+  return total
+}"##;
+    let unit = analyze_source(&session(), "bounded-kernel-product.fab", source, AnalyzeRequest::default())
+        .expect("kernel bounded-list product source analyzes");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("a masked bounded-list product lowers");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("the straight-line product MIR validates");
+    let dump = dump_program(lowered.validated.program());
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.trim_start().starts_with("switch ")),
+        "{dump}"
+    );
+    assert_eq!(dump.matches("tensor_lift select").count(), 8, "{dump}");
+}
+
 /// `itera de` binds the index, so a bounded lista lowers to the same
 /// runtime-length index loop an unbounded lista does, not a static split.
 #[test]
@@ -138,29 +218,37 @@ fn bounded_lista_ex_arm_k_unrolls_only_lanes_below_k() {
     assert!(!dump.contains("[const int 3]"), "no arm may read lane >= capacity: {dump}");
 }
 
+/// Above the N <= 10 split cap the `ex` value loop lowers as the plain
+/// runtime-length loop an unbounded lista uses: the bound is the carrier
+/// `len`, and there is no static split.
 #[test]
-fn bounded_lista_ex_capacity_above_ten_stays_unsupported() {
-    let unit = analyze_source(
-        &session(),
-        "bounded-itera.fab",
-        r"functio big(lista<numerus, magnitudo 11> xs) → vacuum {
+fn bounded_lista_ex_capacity_above_ten_lowers_to_length_loop() {
+    let source = r"functio big(lista<numerus, magnitudo 11> xs) → vacuum {
   itera ex xs sit x {
     nota x
   }
   redde
-}",
-        AnalyzeRequest::default(),
-    )
-    .expect("source analyzes; the decline is MIR's");
-    let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .expect_err("N > 10 exceeds the Route B code-size cap and must fail closed");
-    assert_eq!(errors.len(), 1, "exactly the itera decline fires: {errors:?}");
+}";
+    let unit = analyze_source(&session(), "bounded-itera.fab", source, AnalyzeRequest::default())
+        .expect("source analyzes; the loop is not a decline");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("capacity above ten lowers as the plain runtime-length loop");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("the runtime-length loop MIR must validate");
+    let dump = dump_program(lowered.validated.program());
     assert!(
-        errors[0]
-            .issue
-            .contains("itera_collection_before_iterator_mir_lowering"),
-        "the N <= 10 cap keeps the Unsupported diagnostic family: {:?}",
-        errors[0].issue
+        !dump.contains("itera collection before iterator MIR lowering"),
+        "bounded lista<T, magnitudo 11> itera ex must lower to the length loop: {dump}"
+    );
+    assert!(
+        dump.contains("runtime collection length("),
+        "the loop bound is the runtime carrier len: {dump}"
+    );
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.trim_start().starts_with("switch ")),
+        "above the cap there is no static split on len: {dump}"
     );
 }
 

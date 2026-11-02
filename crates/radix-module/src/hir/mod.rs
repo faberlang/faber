@@ -1,47 +1,43 @@
-//! High-level intermediate representation for semantically resolved Faber.
+//! Module-facing HIR representation, lowering entry points, and artifact adapters.
 //!
-//! HIR is the compiler boundary where parsed syntax becomes a stable semantic
-//! model. Lowering consumes the AST after name resolution, carries `DefId`
-//! references for definitions and bindings, preserves source spans for later
-//! diagnostics, and normalizes constructs that later phases should not need to
-//! rediscover from grammar shape.
+//! Node definitions and traversal belong to `radix_hir`; AST-to-HIR construction belongs to
+//! `radix_semantic::lower`. This facade exposes those contracts without adding a second lowering
+//! pass. With `hir-fhir`, `serialize`, `artifact`, and `package` bridge coherent analyzed modules
+//! to and from the FHIR format; schema and wire-integrity checks belong to `radix_hir_fhir`.
 //!
-//! This layer is still intentionally high-level. It records declarations,
-//! statements, expressions, handler structure, collection forms, and target
-//! type references, but it does not prove type correctness, choose MIR-level
-//! control-flow shape, or decide backend emission details. Typecheck, MIR, and
-//! codegen should be able to trust HIR identity and span invariants without
-//! treating HIR as already fully typed.
+//! Lowering consumes collected/resolved syntax and returns HIR plus `HirPresentation` and errors.
+//! Keep the matching resolver, interner, type table, and later analysis side tables with the tree:
+//! `DefId` identifies definitions, `HirId` identifies nodes, and neither is a portable package key.
+//! Source spans survive normalization; executable top-level code becomes the optional entry of one
+//! source module, not a package root. Missing entry is valid, and optional type fields have
+//! distinct field-level meanings. HIR existence is not proof that typechecking or target admission
+//! succeeded.
 //!
-//! INVARIANTS
-//! ==========
-//! - `DefId` identifies declarations and bindings after resolution.
-//! - `HirId` identifies nodes that later analyses may annotate.
-//! - Spans remain attached to HIR nodes even when syntax is normalized.
-//! - Optional `TypeId` fields mean "not established yet" unless the field-level
-//!   contract says the type was already required by the source form.
-//! - Top-level executable source is represented as `HirModule::entry`, the
-//!   executable block of one source module, separate from item declarations.
-//!   It is not a package or program root.
-//!
-//! PHASE BOUNDARY
-//! ==============
-//! HIR lowering owns syntax-to-semantics normalization. Typecheck owns inferred
-//! types and semantic validity. MIR/codegen own backend-shaped control flow,
-//! storage layout, and target-specific lowering.
+//! The semantic coordinator handles lowering errors before typechecking. Artifact loaders return
+//! structured format/reconstruction errors and do not rerun frontend analysis. These adapters
+//! construct in-memory data; callers own file access and execution. Successful analyzed state flows
+//! through the driver to [`crate::codegen`] or HIR-to-MIR lowering, not directly from an inspection
+//! tree to an emitter.
 
+/// Reconstruct analyzed modules from validated single-unit FHIR artifacts.
 #[cfg(feature = "hir-fhir")]
 pub mod artifact;
 mod lower;
 mod nodes;
+/// Assemble and load package envelopes and device-body metadata.
 #[cfg(feature = "hir-fhir")]
 pub mod package;
+/// Reconcile authored-form witnesses with finalized semantic HIR.
 pub(crate) mod presentation_witness;
+/// Snapshot analyzed modules into the single-unit FHIR wire model.
 #[cfg(feature = "hir-fhir")]
 pub mod serialize;
+/// HIR visitors and walkers re-exported from `radix_hir::visit`.
 pub mod visit;
 
+/// Resolved-AST lowering API owned by `radix_semantic::lower`.
 pub use lower::{LowerError, LowerRequest, lower};
+/// HIR node and fact definitions owned by `radix_hir`.
 pub use nodes::{
     DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirArrayElement, HirAvailability, HirBinOp, HirBlock,
     HirBlockEnd, HirBreakableKind, HirCallArg, HirCape, HirCasuArm, HirConst, HirConversioRoute, HirConversioTarget,
@@ -56,4 +52,5 @@ pub use nodes::{
     LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry, NucleumRole,
 };
 
+/// HIR and presentation produced together by `radix_semantic::lower`.
 pub use radix_semantic::LoweredProgram;

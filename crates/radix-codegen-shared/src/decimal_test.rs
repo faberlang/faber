@@ -1,9 +1,9 @@
 //! Decimal carrier math pins for codegen tiers (decimal-widths D5).
 
 use super::{
-    carrier_in_width, decimal_binop_width, decimal_expr_width, decimal_leaf_scale,
+    ExactDecimal, carrier_in_width, decimal_binop_width, decimal_expr_width, decimal_leaf_scale,
     decimal_literal_payload, decimal_scale_factor, decimal_source_width, decimal_text_to_carrier,
-    round_half_even_quotient,
+    exact_decimal, round_half_even_quotient,
 };
 use radix_hir::{
     DefId, HirBinOp, HirBlock, HirCasuArm, HirExpression, HirExpressionKind, HirId, HirPattern,
@@ -123,6 +123,46 @@ fn alias_of_a_decimal_reports_the_decimal_width() {
         decimal_expr_width(&path(1, referenced), &types),
         Some(NumericWidth::D64)
     );
+}
+
+#[test]
+fn true_division_over_decimals_is_decimal_arithmetic() {
+    // d11-6 ruling 15: `÷` over decimal operands is `/`, so the shared gates
+    // route it through the exact-decimal helpers like any other decimal
+    // binop (a scale-above-8 quotient stored into `d64` otherwise skips the
+    // store rounding and prints at its own scale).
+    let mut types = TypeTable::new();
+    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let int = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+
+    assert_eq!(
+        decimal_binop_width(HirBinOp::TrueDiv, &path(1, d64), &path(2, d64), &types),
+        Some(NumericWidth::D64)
+    );
+    assert_eq!(
+        decimal_binop_width(HirBinOp::Div, &path(1, d64), &path(2, d64), &types),
+        Some(NumericWidth::D64)
+    );
+    // An integer `÷` is float-typed with no decimal operand: never decimal
+    // arithmetic.
+    assert_eq!(
+        decimal_binop_width(HirBinOp::TrueDiv, &path(1, int), &path(2, int), &types),
+        None
+    );
+
+    let true_div = typed(
+        3,
+        d64,
+        HirExpressionKind::Binary(
+            HirBinOp::TrueDiv,
+            Box::new(path(1, d64)),
+            Box::new(path(2, d64)),
+        ),
+    );
+    assert!(matches!(
+        exact_decimal(&true_div, &types),
+        ExactDecimal::Binary(HirBinOp::TrueDiv, _, _)
+    ));
 }
 
 #[test]

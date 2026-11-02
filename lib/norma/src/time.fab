@@ -22,7 +22,6 @@ locale = "en"
 @ private
 fn pad2(int n) → string {
     if n ≺ 10 then return "0§"(n ↦ string)
-
     return n ↦ string
 }
 

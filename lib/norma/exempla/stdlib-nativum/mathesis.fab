@@ -8,8 +8,6 @@ syntax = "norma:mathesis"
 related = ["mathesis", "stdlib-nativum"]
 locale = "en"
 +++
-
-
 # stdlib-nativum/mathesis — native scalar math catalog
 #
 # EXPECTED OUTPUT:

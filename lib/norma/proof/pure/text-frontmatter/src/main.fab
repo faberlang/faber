@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Pure-module proof for text.split_frontmatter: a fenced document splits into
 # its metadata and body wires; a missing or unclosed fence fails on the error
 # channel. Output must match under `faber run` and a `faber build` Rust binary.
@@ -13,7 +12,6 @@ main {
     print parts.length()
     print parts.get(0) coalesce "?"
     print parts.get(1) coalesce "?"
-
     mut string unopened ← ""
     do {
         text.split_frontmatter("no fence here", "+++")
@@ -22,7 +20,6 @@ main {
         unopened ← err
     }
     print unopened
-
     mut string unclosed ← ""
     do {
         text.split_frontmatter("+++\nkey = 1\n", "+++")
@@ -31,7 +28,6 @@ main {
         unclosed ← err
     }
     print unclosed
-
     mut string bare ← ""
     do {
         text.split_frontmatter("+++\n+++\n", "")

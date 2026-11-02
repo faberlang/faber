@@ -1,4 +1,23 @@
-//! Statement emission: locals, assignment, control flow, and print.
+//! Emit effect-position HIR as C statements and structured control flow.
+//!
+//! `items.rs` and the program assembler in `lib.rs` enter with the current return
+//! context, loop depth, error-channel stack, and declaration catalogs installed.
+//! HIR definition IDs, type IDs, and symbols must belong to those same analyzed
+//! inputs. Locals and parameters are tracked by module-unique `DefId`, not textual
+//! scope lookup; naming, type classification, and expression/store emission remain
+//! in `names.rs`, `ty.rs`, and `expr.rs`.
+//!
+//! Methods append C to the caller's string and update local bindings, temporary
+//! names, runtime requirements, and control-flow stacks. Blocks used for effect
+//! evaluate their optional tail once and discard its result; value-producing arms
+//! are handled separately in `expr.rs`. Loops and plain breakable blocks retain
+//! distinct exit targets, and `switch.rs` owns pattern-dispatch selection.
+//!
+//! Unsupported HIR and missing semantic facts return `CodegenError`. Statement
+//! dispatch adds the innermost statement's source byte offset to a rejection.
+//! Output and emitter state are not transactional: after an error, generation must
+//! abandon both. This module performs no I/O or process execution; emitted printing,
+//! traps, arena operations, and error-channel transfers happen in the C program.
 
 use crate::error::unsupported;
 use crate::expr::{Operand, Value, construct_name};
@@ -16,7 +35,14 @@ use radix_lexer::Symbol;
 use radix_types::BitsWidth;
 
 impl Emitter<'_> {
-    /// Emit a block's statements one level deeper than the current line.
+    /// Append an effect-position block at one additional indentation level.
+    ///
+    /// Does not emit braces or create a new name scope. Statements and an optional
+    /// tail expression are emitted in order; the tail's value is discarded.
+    ///
+    /// # Errors
+    /// Propagates statement/tail rejection errors. Output and nested state may be
+    /// partially changed, so an error ends this emission attempt.
     pub(crate) fn block(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
         self.depth += 1;
         let result = self.block_contents(out, block);
@@ -24,23 +50,27 @@ impl Emitter<'_> {
         result
     }
 
-    /// Emit a block at the current indentation without changing its scope.
+    /// Emit statements and an effect-position tail without changing indentation.
+    ///
+    /// The caller owns C braces and any breakable/error-channel context. A block
+    /// returning a value must use the expression emitter instead.
     fn block_contents(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
         for statement in &block.statements {
             self.statement(out, statement)?;
         }
-        // A tail expression of a block written for effect (an `else` that
-        // holds an `elif`, a `fac` body) is one more statement: its value is
-        // unused. A block that yields a value is a conditional's arm, which
-        // [`Emitter::conditional`] reads itself.
+        // Else/elif and plain block tails still execute in effect position.
+        // Value-producing conditional arms are read by `Emitter::conditional`
+        // instead, so their tail is not emitted here a second time.
         if let Some(tail) = &block.expr {
             self.expr_statement(out, tail)?;
         }
         Ok(())
     }
 
-    /// The first `count` statements of `block`, one level deeper (a loop body
-    /// whose last statement is written separately).
+    /// Emit a statement slice one level deeper, without a block tail.
+    ///
+    /// The do-while recognizer uses this after separating its synthetic final test.
+    /// Like other emission helpers, a failure may leave state partially advanced.
     fn statements(
         &mut self,
         out: &mut String,
@@ -54,6 +84,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Append indentation, `text`, and one newline to the output buffer.
+    ///
+    /// Only the start of `text` is indented; embedded newlines are preserved without
+    /// extra indentation. This formats generated source, not runtime output.
     pub(crate) fn line(&self, out: &mut String, text: &str) {
         for _ in 0..self.depth {
             out.push_str("    ");
@@ -62,6 +96,7 @@ impl Emitter<'_> {
         out.push('\n');
     }
 
+    /// Dispatch a statement and attach its byte offset unless a nested error has one.
     fn statement(
         &mut self,
         out: &mut String,
@@ -71,6 +106,10 @@ impl Emitter<'_> {
             .map_err(|error| located(error, statement.span.start))
     }
 
+    /// Select the effect emitter for a normalized HIR statement kind.
+    ///
+    /// `Tacet` intentionally emits nothing; pending thread-return lowering is refused
+    /// instead of being approximated by an ordinary C return.
     fn statement_kind(
         &mut self,
         out: &mut String,
@@ -89,8 +128,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// `break` / `continue` act on the innermost loop in both languages; the
-    /// emitter writes no `switch`, so a C `break` cannot bind elsewhere.
+    /// Emit an already-selected `break;` or `continue;` for the active exit context.
+    ///
+    /// A break from a plain breakable block at the current loop depth uses its
+    /// synthetic exit label. Other jumps require an enclosing loop. Pattern dispatch
+    /// conservatively avoids C switches around source breaks so they keep this target.
     fn loop_jump(&mut self, out: &mut String, text: &str) -> Result<(), CodegenError> {
         // `rumpe` leaves the innermost breakable scope: a plain `fac` block
         // when one is open inside the innermost loop, else the loop. A C
@@ -111,9 +153,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `return` by context: the entry block ends the program with status 0, a
-    /// function with a result returns its value (already wrapped in the
-    /// `return` store by typecheck).
+    /// Emit a return consistent with the current function/entry result context.
+    ///
+    /// A valueless entry return becomes status zero; a void function returns without
+    /// a value. Value returns settle into the recorded result class, rejecting a
+    /// mismatched carrier rather than silently applying C conversions. A missing or
+    /// unexpected return value is rejected even if analysis should have caught it.
     fn redde(
         &mut self,
         out: &mut String,
@@ -144,6 +189,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Declare and register a local from its resolved or initializer-inferred type.
+    ///
+    /// Await-related and unknown runtime-provided bindings are rejected. Initialized
+    /// locals apply copy semantics, settle the storage class, and retain folded
+    /// integer constants only for immutable bindings. Deferred locals rely on prior
+    /// definite-assignment analysis; they are writable C cells without initializers.
     fn local(&mut self, out: &mut String, local: &HirLocal) -> Result<(), CodegenError> {
         // The entry's arguments are the one runtime-provided binding.
         let entry_args = local.init.is_none() && self.entry_args == Some(local.name);
@@ -158,8 +209,8 @@ impl Emitter<'_> {
             return Err(unsupported("local without a resolved type"));
         };
         let class = classify(self.types, ty)?;
-        // A declaration initializer's `copy` lands on the declared type; the
-        // bind deep-duplicates its source (R7).
+        // Copy changes the binding operation, not its cell representation. The
+        // declared type carries that marker even when the initializer does not.
         let copy = crate::ty::is_copy_marker(self.types, ty);
         let Some(init) = &local.init else {
             if entry_args && class == Ty::List(crate::ty::Elem::Text) {
@@ -217,7 +268,11 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `main args xs`: the arguments after the program name, as a text list.
+    /// Bind entry arguments after the program name as an arena-backed text list.
+    ///
+    /// The caller has recognized the entry's runtime-provided binding and text-list
+    /// class. This records `uses_args` so the assembler gives `main` argc/argv, and
+    /// registers the same local metadata as an ordinary declaration.
     fn entry_arguments(&mut self, out: &mut String, local: &HirLocal) -> Result<(), CodegenError> {
         let Some(kind) = self.names.binding_kind(local.def_id) else {
             return Err(unsupported("local the name catalog does not classify"));
@@ -247,6 +302,17 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Append an expression used for effects, not for its resulting value.
+    ///
+    /// Handles calls, assignments, printing, control flow, failure transfer, and
+    /// traps. Nonvoid calls explicitly discard their result; unsupported value-only
+    /// forms are not emitted as arbitrary C expression statements. Loop and dispatch
+    /// implementations are delegated to their owning helpers.
+    ///
+    /// # Errors
+    /// Returns named rejections for unsupported forms or missing/wrong classes, and
+    /// propagates failures from delegated expression, store, and control emitters.
+    /// Unlike `statement`, this entry does not itself attach a source offset.
     pub(crate) fn expr_statement(
         &mut self,
         out: &mut String,
@@ -349,6 +415,12 @@ impl Emitter<'_> {
         }
     }
 
+    /// Settle an error payload and leave through the nearest installed channel.
+    ///
+    /// Requires a current function with a declared error class, even inside a local
+    /// handler. Local channels use their handler label; otherwise the payload goes
+    /// through `faber_e` and the function's `faber_fail` path. The channel ABI stores
+    /// the payload as `const void *`; this is not a general scalar error container.
     fn throw(&mut self, out: &mut String, value: &HirExpression) -> Result<(), CodegenError> {
         let Some(err) = self
             .current
@@ -385,8 +457,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `do { ... } catch name { ... }`: a local channel records one failure,
-    /// and a handler label leaves the body before the catch arm runs.
+    /// Emit a handled body with a local channel and conditional catch arm.
+    ///
+    /// The body runs with its channel installed. It is popped before the catch is
+    /// emitted so failures in the catch propagate outward, not back into itself.
+    /// Handler labels are written only when an emitted transfer referenced them.
+    /// The channel stack is checked with a debug assertion when the body completes.
     fn handled(
         &mut self,
         out: &mut String,
@@ -422,7 +498,10 @@ impl Emitter<'_> {
         catch_result
     }
 
-    /// Bind the caught payload as the catch clause's ordinary local.
+    /// Declare a catch local by casting the channel payload to its analyzed class.
+    ///
+    /// Requires a resolved catch type and a name-catalog binding. Registration uses
+    /// the catch's `DefId`; channel creation and presence testing belong to `handled`.
     fn catch_binding(
         &mut self,
         out: &mut String,
@@ -455,8 +534,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// A block written as a statement. A `fac` block is a breakable scope:
-    /// `rumpe` inside it leaves the block, so it ends in a label when one did.
+    /// Emit a statement block, adding a synthetic exit target when it is breakable.
+    ///
+    /// The target records current loop depth so a nested loop's break is not captured
+    /// by this block. Its trailing label is emitted only if `loop_jump` used it.
     fn plain_block(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
         let scope = block
             .breakable
@@ -479,9 +560,12 @@ impl Emitter<'_> {
         result
     }
 
-    /// `fac { … } dum cond` lowers to a loop whose last statement is
-    /// `if (!cond) rumpe`; C's `do … while` runs `continue` through that test,
-    /// as `perge` does. Any other loop is `for (;;)`.
+    /// Recognize the normalized do-while tail, otherwise emit an infinite loop.
+    ///
+    /// An exact trailing `if (!cond) { break }` becomes C `do ... while (cond)`:
+    /// source `continue` must pass through that test rather than skip it. This is
+    /// structural recognition, not a presentation-side witness. Value tails are
+    /// rejected because this statement path has no loop-result storage.
     fn loop_block(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
         if block.expr.is_some() {
             return Err(unsupported("loop with a value"));
@@ -532,8 +616,11 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `assert cond [panic "msg"]`: a failed assertion aborts with the
-    /// message, or `assertion failed`.
+    /// Emit a truth check with an aborting failure branch.
+    ///
+    /// `None` selects the literal `assertion failed`; a supplied message must emit
+    /// as text. Its generated expression runs only on failure, although its emission
+    /// and helper requests happen unconditionally during compilation.
     fn assertion(
         &mut self,
         out: &mut String,
@@ -560,8 +647,11 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `place ↑` / `place ↓` on an `int` local: one exact step, stored back
-    /// through the same check an assignment makes.
+    /// Emit one increment/decrement step for a registered integer local path.
+    ///
+    /// Bare/sized integers use exact arithmetic and checked storage; modular and
+    /// saturating words use wide arithmetic followed by their own store policy.
+    /// Other places and noninteger classes are refused instead of using C `++`.
     fn inc_dec(
         &mut self,
         out: &mut String,
@@ -635,9 +725,13 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `for from xs const x { … }`: an index walk over the list, read once.
-    /// Typecheck forbids changing the list's shape inside the loop
-    /// (`loop_collection_shape_change`), so the length may be read each turn.
+    /// Emit a single-source list walk, or delegate map iteration before list checks.
+    ///
+    /// The source is held once; an optional coordinate binds the current list index.
+    /// A mutable binder makes the per-iteration C cell writable, not a reference to
+    /// the source element. This emitter relies on list shape stability while it
+    /// rereads length each turn. Upstream `loop_collection_shape_change` rejects
+    /// known mutations on named iteration roots, not all alias-mediated mutations.
     fn itera(
         &mut self,
         out: &mut String,
@@ -683,7 +777,7 @@ impl Emitter<'_> {
             out,
             &format!(
                 "faber_list_{} *const {source} = {};",
-                elem.suffix(),
+                self.elem_suffix(elem)?,
                 list.text
             ),
         );
@@ -700,7 +794,6 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
-        // `apud i`: the position, read before the element.
         if let Some((position, position_name)) = coordinate {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
@@ -738,10 +831,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `for from m const v { … }` / `for from m at [k] const v { … }`: a walk
-    /// over a map's values (`ex` binds the value; the optional coordinate binds
-    /// the key). A key added while the walk is live traps `map changed size
-    /// during iteration`, as the runner does.
+    /// Walk a map's parallel value/key lists after holding the map operand once.
+    ///
+    /// The element binder reads the value; `coordinate == None` simply omits the
+    /// key binding. The original key count is checked at each iteration and after
+    /// the loop so size changes trap, including changes on the last pass. Binders
+    /// copy the current cells; making them mutable does not write through the map.
     #[allow(clippy::too_many_arguments)]
     fn itera_map(
         &mut self,
@@ -770,7 +865,7 @@ impl Emitter<'_> {
         self.need_class(class);
         self.support.need(Helper::List(k, ListOp::New));
         self.support.need(Helper::List(v, ListOp::New));
-        let suffix = Self::map_suffix(k, v);
+        let suffix = self.map_suffix(k, v)?;
         self.line(out, "{");
         self.depth += 1;
         self.line(
@@ -846,11 +941,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `for from xs, ys const x, y { … }`: a lockstep walk. Every source is
-    /// evaluated once, all must have the same length (a run-time abort as the
-    /// runner's, `itera lockstep sources must have equal length`), and the
-    /// binders read the aligned element of each. The optional `apud [i]`
-    /// coordinate binds the shared index. Typecheck forbids a shape change.
+    /// Emit aligned list iteration with one held source per binder, in source order.
+    ///
+    /// Requires a nonempty source list with equal binder count and at most one shared
+    /// index coordinate. Different source lengths abort before entering the loop;
+    /// source classes other than lists are refused. Shape stability inside the body
+    /// remains an upstream obligation, not a runtime snapshot of the elements.
     fn lockstep(
         &mut self,
         out: &mut String,
@@ -886,7 +982,10 @@ impl Emitter<'_> {
             self.temps += 1;
             self.line(
                 out,
-                &format!("faber_list_{} *const {name} = {text};", elem.suffix()),
+                &format!(
+                    "faber_list_{} *const {name} = {text};",
+                    self.elem_suffix(*elem)?
+                ),
             );
             names.push(name);
         }
@@ -959,6 +1058,9 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Emit a truth operand whose text already carries its condition parentheses.
+    ///
+    /// Refuses other carriers rather than relying on C's implicit truth conversion.
     fn condition(&mut self, cond: &HirExpression) -> Result<String, CodegenError> {
         let value = self.expr(cond)?;
         if value.value != Value::Truth {
@@ -967,9 +1069,10 @@ impl Emitter<'_> {
         Ok(value.text)
     }
 
-    /// `custodi { si <cond> { … } … }`: sequential early-exit guard clauses.
-    /// Each is an `if` whose body may `return`, exactly as the runner runs
-    /// them before the ordinary body.
+    /// Emit ordered guard clauses before the enclosing body's ordinary statements.
+    ///
+    /// Each condition must be truth-valued; any early exit is emitted by its clause
+    /// body, not synthesized here. Empty clauses emit nothing.
     fn custodi(&mut self, out: &mut String, custodi: &HirCustodi) -> Result<(), CodegenError> {
         for clause in &custodi.clauses {
             let test = self.condition(&clause.cond)?;
@@ -980,6 +1083,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Emit a statement conditional, flattening tail-only nested else-if blocks.
+    ///
+    /// `None` means no else branch. Only the exact no-statements, conditional-tail
+    /// shape is flattened, so preceding effects in an else block are never dropped.
     fn si(
         &mut self,
         out: &mut String,
@@ -991,7 +1098,8 @@ impl Emitter<'_> {
         self.line(out, &format!("if {test} {{"));
         self.block(out, then_block)?;
         let mut otherwise = else_block;
-        // An `elif` is an `else` block holding one `if`: written flat.
+        // Flattening is safe only for a tail-only conditional: statements in
+        // the else block would have to run before testing the nested condition.
         while let Some(block) = otherwise {
             let chained = match (block.statements.is_empty(), block.expr.as_deref()) {
                 (
@@ -1024,6 +1132,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Emit a pretest loop with its condition expression in the C `while` header.
+    ///
+    /// The generated test executes on every turn, although it is emitted once.
+    /// Installing loop depth lets jumps in the body resolve to this loop.
     fn dum(
         &mut self,
         out: &mut String,
@@ -1039,8 +1151,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `place ← value` into a mutable local. Typecheck wraps the value in the
-    /// store; an exact value that arrives unwrapped is a missing fact.
+    /// Assign a local, field, or indexed list/map place through its storage path.
+    ///
+    /// Fields and indices delegate their evaluation/store ordering to the aggregate
+    /// emitter. A local value is settled and its carrier checked before assignment;
+    /// scalar reference parameters store through the caller's pointer. Mutability
+    /// and definite-assignment legality are upstream semantic obligations.
     fn assign(
         &mut self,
         out: &mut String,
@@ -1082,8 +1198,11 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `place ↤ source [via HINT] [⊥ recovery]` written as a statement:
-    /// convert the source to the place's own type, then store it once.
+    /// Convert to a resolved local target type, then settle and store once.
+    ///
+    /// Conversion parameters and optional recovery are delegated to `conversion`;
+    /// `None` supplies no recovery expression. Only local paths are accepted here,
+    /// with scalar reference parameters written through their caller-owned cell.
     fn conversion_statement(
         &mut self,
         out: &mut String,
@@ -1118,11 +1237,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `print a, b` writes the values space separated and ends the line: one
-    /// `printf` whose format holds only conversion specifiers, spaces and the
-    /// newline. Text is always an `%s` argument, never part of the format, so a
-    /// `%` in Faber text prints as itself. An exact value prints through
-    /// `faber_i128_text` into a block-scoped compound-literal buffer.
+    /// Choose joined-line or per-argument printing using `print_joins`.
+    ///
+    /// Every line is newline-terminated, including an empty argument list. The
+    /// concrete stream, formatting, and sequencing are owned by `print_line`.
     fn print(
         &mut self,
         out: &mut String,
@@ -1132,20 +1250,19 @@ impl Emitter<'_> {
         if self.print_joins(args) {
             return self.print_line(out, kind, args);
         }
-        // The runner prints each argument as its own line when one of them
-        // has no shared rendering (a genus).
+        // Aggregate-aware print grouping is observable: falling back to one
+        // line per argument must not be replaced with unconditional space joining.
         for arg in args {
             self.print_line(out, kind, std::slice::from_ref(arg))?;
         }
         Ok(())
     }
 
-    /// Whether the runner writes these arguments as one space-joined line:
-    /// a single argument, a literal text first with up to two more (its
-    /// format-string form), or every argument having a shared rendering. A
-    /// genus value (and so an enumeration, and an optional one) has none, so
-    /// a statement that carries one prints each argument on its own line. A
-    /// sized integer renders like any integer.
+    /// Apply the current joined-line policy without emitting any expressions.
+    ///
+    /// Zero/one argument joins; a literal string first also joins up to three total
+    /// arguments. Otherwise every analyzed type must satisfy `argument_joins`.
+    /// Missing or unclassifiable types select per-argument printing, not success.
     fn print_joins(&self, args: &[HirExpression]) -> bool {
         if args.len() <= 1 {
             return true;
@@ -1161,10 +1278,11 @@ impl Emitter<'_> {
             .all(|arg| arg.ty.is_some_and(|ty| self.argument_joins(ty)))
     }
 
-    /// Whether one print argument has a shared rendering. A genus (and so an
-    /// enumeration, and an optional one) has none, and neither does `ascii` or
-    /// bounded text: the runner prints each on its own line. A sized integer
-    /// renders like any integer.
+    /// Test type eligibility for grouping, not whether display emission will succeed.
+    ///
+    /// Alias chains are followed. ASCII/bounded text, genus/enum cells, and optional
+    /// genera disable grouping; other classifiable cells enable it, even if their
+    /// display is later rejected (for example maps and function values).
     fn argument_joins(&self, ty: radix_types::TypeId) -> bool {
         match self.types.get(ty) {
             radix_types::Type::Alias(_, inner) => self.argument_joins(*inner),
@@ -1177,7 +1295,14 @@ impl Emitter<'_> {
         }
     }
 
-    /// One `printf` for `args`, space separated, ending the line.
+    /// Emit one space-separated, newline-terminated C print call for `args`.
+    ///
+    /// The format is compiler-controlled: text always uses `%s`, so user percent
+    /// signs never become format directives. Exact integers and floats use scoped
+    /// conversion buffers; aggregate rendering may request arena helpers. Source
+    /// calls are sequenced before the call because C argument order is unspecified.
+    /// `Vide`/`Mone` select stderr and `Nota`/`Scribe` select stdout. Void/function
+    /// results and maps are rejected; other display failures propagate.
     fn print_line(
         &mut self,
         out: &mut String,
@@ -1188,7 +1313,7 @@ impl Emitter<'_> {
         for arg in args {
             operands.push(self.expr(arg)?);
         }
-        let prelude = self.sequence(&mut operands);
+        let prelude = self.sequence(&mut operands)?;
         let tokens = self.names.display_tokens();
         let (yes, no) = (
             self.text_literal(&tokens.true_)?,
@@ -1301,9 +1426,11 @@ fn bits_display_spec(width: BitsWidth) -> &'static str {
     }
 }
 
-/// Name the byte offset of the innermost statement a rejection came from, so
-/// a corpus tally can say where a construct sits. The `construct` fact is
-/// unchanged; only the first (innermost) statement adds the offset.
+/// Attach the innermost failing statement's source byte offset to an error.
+///
+/// A preexisting `offset` argument is preserved unchanged. Otherwise the decimal
+/// offset is added as a structured argument and to the fallback message, leaving
+/// the issue/target/construct identity intact for diagnostic consumers.
 fn located(mut error: CodegenError, offset: u32) -> CodegenError {
     if error.args.iter().any(|arg| arg.name == "offset") {
         return error;

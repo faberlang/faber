@@ -1,9 +1,33 @@
-//! Shared MIR generic binding and type-substitution helpers.
+//! Generic witnesses, semantic type substitution, and shape-size folding shared by MIR consumers.
 //!
-//! Validation and monomorphization both need the same structural witness rules:
-//! call-site values bind `Type::Param` occurrences inside semantic MIR types,
-//! then concrete functions consume the instantiated type graph. Keep that logic
-//! here so target emitters never grow their own generic policies.
+//! Call argument and destination types supply witnesses for type and size parameters. Validation
+//! uses read-only instantiation against its existing `TypeTable`; monomorphization in
+//! `crates/radix-mir-lower/src/lower/monomorphize.rs` and its neighbour `package_instantiate.rs`
+//! can instead intern new types and index terms. This module also folds symbolic body constants
+//! after instance types have been finalized. Declaration lookup, instance discovery, layout
+//! selection, and diagnostic rendering belong to callers, not to this module.
+//!
+//! # Arena and mutation contracts
+//!
+//! Every `TypeId` and `IndexId`, including binding values, must belong to the supplied table;
+//! parameter symbols must come from the matching interner. These helpers do not remap identities
+//! or validate arena membership before access; out-of-range handles can panic. Instantiation and
+//! index walks require acyclic structural graphs. The witness walk guards alias paths, and
+//! parameter detection guards revisited type nodes; neither replaces semantic validation or a
+//! complete assignability check.
+//!
+//! New type bindings and instantiated `MirType` results carry semantic identity only, without a
+//! layout. A successful witness need not bind every declared parameter, and unbound shape
+//! parameters survive substitution. Mutable walks can leave earlier bindings, interned nodes, or
+//! rewritten constants in place after failure; callers must not treat partial results as validated
+//! MIR. Read-only access preserves arena structure, but comparisons and indexed lookup can
+//! populate internal caches.
+//!
+//! Witness failures return `false`; instantiation returns `MirGenericError` at the supplied span.
+//! Read-only metadata misses have a distinguished message so lowering can defer to an interning
+//! pass. Constant folding uses `Option` or Boolean results, with the arithmetic limitation
+//! documented on `fold_shape_size_constant`. No helper emits diagnostics, reads files, or launches
+//! processes. The next structural gate is [`crate::validate`]; execution and emission follow it.
 
 use crate::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirCallee, MirCollectionOp, MirConstant,
@@ -19,32 +43,43 @@ use radix_types::{
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 
-/// Message carried by a [`MirGenericError`] when a substituted type has no
-/// interned semantic identity yet.
+/// Exact message used when read-only substitution cannot find an existing type or index term.
 ///
-/// The read-only existing-type instantiation helpers cannot intern the missing
-/// type themselves, so they report this message. Callers that can intern (the
-/// monomorphizer's finalize pass) recognize it through
-/// [`MirGenericError::is_missing_metadata`] and defer instead of failing.
+/// This is a control signal as well as diagnostic text: [`MirGenericError::is_missing_metadata`]
+/// compares it verbatim. Lowering may defer such a miss to a mutable finalization pass; validation
+/// reports it as an error. Unbound type parameters and invalid index arithmetic use other messages.
 pub const MISSING_SEMANTIC_METADATA: &str =
     "instantiated generic type is missing semantic metadata";
 
+/// Type-parameter witnesses keyed by parameter symbol, within one coherent type/symbol context.
+///
+/// An absent key means no witness has been recorded, not a default type. An empty map is valid
+/// before inference or when no type parameters occur. Witness binding only inserts semantic
+/// `MirType` values and compares repeated occurrences with [`TypeTable::equals`]; it never
+/// overwrites an existing binding. Supplied binding values must use the caller's type table.
 pub type MirGenericBindings = FxHashMap<Symbol, MirType>;
 
-/// Shape-param bindings (`magnitudo N`) parallel to [`MirGenericBindings`].
+/// Size-parameter witnesses parallel to [`MirGenericBindings`], using the same symbol context.
 ///
-/// Shape params are compile-time index facts, not types: the witness binds
-/// them from call-site argument/destination shapes and substitution replaces
-/// `IndexExpr::Param` nodes inside indexed types.
+/// Values are `IndexId`s in the accompanying type table, not element types or evaluated integers;
+/// they can still be symbolic. Missing keys remain unsubstituted, and an empty map requests no
+/// size substitution. Repeated witnesses must satisfy [`TypeTable::index_equals`].
 pub type MirShapeBindings = FxHashMap<Symbol, IndexId>;
 
+/// Substitution failure for a caller to report or, for missing metadata, explicitly defer.
+///
+/// Construction does not emit a diagnostic. The message distinguishes an unresolved type
+/// parameter, a read-only metadata miss, and invalid concrete index arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirGenericError {
+    /// Diagnostic text, also used verbatim by [`Self::is_missing_metadata`].
     pub message: String,
+    /// Source byte range supplied by the caller for the substitution site.
     pub span: Span,
 }
 
 impl MirGenericError {
+    /// Retain a caller-selected source span and message without validating or reporting either.
     pub fn new(span: Span, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -52,9 +87,10 @@ impl MirGenericError {
         }
     }
 
-    /// Whether this error is the deferred-interning signal
-    /// [`MISSING_SEMANTIC_METADATA`]: the substituted type is well formed but
-    /// not yet interned in the caller's table.
+    /// Whether the message exactly matches [`MISSING_SEMANTIC_METADATA`].
+    ///
+    /// This allows a caller that can later intern metadata to distinguish a read-only lookup miss
+    /// from other substitution failures. It is not a separate proof of type well-formedness.
     #[must_use]
     pub fn is_missing_metadata(&self) -> bool {
         self.message == MISSING_SEMANTIC_METADATA
@@ -65,6 +101,17 @@ impl MirGenericError {
 // Structural witness
 // ---------------------------------------------------------------------------
 
+/// Infer type witnesses from an expected signature type and an actual call-site type.
+///
+/// This wraps [`bind_generic_type_witness_with_shapes`] with a fresh shape-binding map whose
+/// contents are discarded. Reuse `generic_bindings` across arguments and destinations to enforce
+/// repeated type parameters; use the shape-aware entry point if size witnesses must persist.
+/// Both types and all existing bindings must refer to `types`.
+///
+/// `true` means the witness walk accepted this pair, not that the types are generally assignable
+/// or every parameter was inferred. In particular, a parameter-free expected type returns `true`
+/// without comparing `actual`. `false` leaves any earlier non-union insertions in place and emits
+/// no diagnostic; callers that require transactional inference must discard that partial state.
 pub fn bind_generic_type_witness(
     types: &TypeTable,
     expected: MirType,
@@ -81,12 +128,20 @@ pub fn bind_generic_type_witness(
     )
 }
 
-/// [`bind_generic_type_witness`] with shape-param binding (4A).
+/// Infer type and size witnesses, preserving both maps for subsequent call-site positions.
 ///
-/// `magnitudo` shape params inside indexed types bind from the call-site
-/// shapes (D1), parallel to the type-param treatment. Validation's lenient
-/// definition-callee path keeps the 4-arg entry; monomorphization uses this
-/// one because it needs the bound shapes for the instance key.
+/// Parameter symbols and all semantic/index handles must share the supplied table's context.
+/// Parameters bind to actual nodes as supplied, even if symbolic; repeated bindings must compare
+/// equal and are never replaced. Matching descends supported structural forms, normalizes nullable
+/// carriers, and backtracks over equal-length unions. Remaining cases use semantic assignability.
+///
+/// A parameter-free expected type is accepted without comparison. Runtime or inference terms in
+/// an actual index can also be accepted without static equality: the caller must separately check
+/// runtime shape obligations. This function neither emits nor validates those checks.
+///
+/// Returns `false` for incompatible witnesses, detected alias cycles, or unavailable literal
+/// witnesses needed to invert shape arithmetic. Union candidates roll back their insertions;
+/// other failed compound matches can leave partial bindings. `true` does not prove completeness.
 pub fn bind_generic_type_witness_with_shapes(
     types: &TypeTable,
     expected: MirType,
@@ -94,6 +149,8 @@ pub fn bind_generic_type_witness_with_shapes(
     generic_bindings: &mut MirGenericBindings,
     shape_bindings: &mut MirShapeBindings,
 ) -> bool {
+    // Nongeneric compatibility belongs to the caller's ordinary type checks; this walk exists
+    // to infer witnesses, not to replace assignability validation at the call boundary.
     if !type_contains_param(types, expected.semantic_id()) {
         return true;
     }
@@ -108,16 +165,12 @@ pub fn bind_generic_type_witness_with_shapes(
     )
 }
 
-/// Structural witness for generic type parameters.
+/// Structural witness walk with path-local alias cycle detection.
 ///
-/// `seen` tracks `Type::Alias` nodes on the current resolution path (PRP-059 /
-/// BO-H-13). Insert before peeling an Alias; remove after the recursive call
-/// returns. Path-local membership detects cyclic Alias chains without rejecting
-/// legitimate DAG sharing of the same `TypeId` in sibling structural positions
-/// (e.g. `map<T, T>` or the same Alias used twice in a compound type).
-///
-/// Alias peeling runs **before** [`TypeTable::nullable_inner`], which also walks
-/// Alias chains but has no seen-set (tracked separately for `radix-types`).
+/// Remove aliases from `seen` on return so sibling positions can share a type, such as the two
+/// arguments of `map<T, T>`. A parameter binds before actual-side alias peeling to preserve the
+/// actual semantic identity. Peeling precedes nullable normalization so this walk controls alias
+/// traversal and rejects a repeated alias on the current resolution path.
 fn try_bind_generic_type_witness(
     types: &TypeTable,
     expected: TypeId,
@@ -166,7 +219,8 @@ fn try_bind_generic_type_witness(
         return ok;
     }
 
-    // Neither side is Alias — nullable_inner will not walk an Alias cycle here.
+    // Normalize both nullable carriers to payloads so Option<T> and a two-arm nullable union
+    // can share witness inference rather than depending on their outer spelling.
     if let Some(expected_inner) = types.nullable_inner(expected)
         && let Some(actual_inner) = types.nullable_inner(actual)
     {
@@ -361,6 +415,8 @@ fn try_bind_generic_type_witness(
                                 radix_types::AppliedArg::Size(expected),
                                 radix_types::AppliedArg::Size(actual),
                             ) => try_bind_index_witness(types, *expected, *actual, shape_bindings),
+                            // A size argument cannot stand in for a type argument, even when
+                            // both are represented by small arena indices.
                             _ => false,
                         },
                     )
@@ -381,15 +437,16 @@ fn try_bind_generic_type_witness(
             shape_bindings,
             seen,
         ),
+        // Remaining constructors do not infer parameters here. Preserve the semantic table's
+        // directional compatibility rules rather than requiring identical arena handles.
         _ => types.is_assignable(actual, expected),
     }
 }
 
-/// Bind a type parameter to a concrete type.
+/// Bind a type parameter without overwriting an earlier witness.
 ///
-/// Insert-only: when `param` is already bound, compares for equality and never
-/// overwrites. Union-member undo-on-backtrack (PRP-060) relies on this invariant —
-/// failed candidates can be rolled back by removing keys inserted during the attempt.
+/// Insert-only mutation lets union backtracking undo a failed candidate by removing new keys;
+/// comparing semantic equality also permits equal types with different arena identities.
 fn bind_type_param(
     types: &TypeTable,
     param: Symbol,
@@ -405,12 +462,10 @@ fn bind_type_param(
     }
 }
 
-/// Structural witness over an indexed type's shape term (D1 parallel).
+/// Detect index terms whose equality may require a separate runtime shape obligation.
 ///
-/// `IndexExpr::Param` nodes on the expected side bind to the actual index
-/// node; tuple shapes bind elementwise; everything else falls back to
-/// [`TypeTable::index_equals`]. Insert-only, mirroring [`bind_type_param`], so
-/// union backtracking can roll back failed candidates.
+/// Inference holes are accepted here alongside runtime origins; this is a permissive witness
+/// rule, not evidence that either kind of term has a concrete extent.
 fn index_contains_runtime(types: &TypeTable, index: IndexId) -> bool {
     match types.get_index(index) {
         IndexExpr::Runtime(_) | IndexExpr::Infer(_) => true,
@@ -423,6 +478,12 @@ fn index_contains_runtime(types: &TypeTable, index: IndexId) -> bool {
     }
 }
 
+/// Match shape structure, solving the supported single-parameter affine/division forms.
+///
+/// Literal inversion needs an already-interned natural witness because binding is read-only;
+/// arithmetic failure or a missing literal refuses that candidate rather than allocating one.
+/// Tuple dimensions are positional. The fallback accepts runtime-origin actual terms, leaving
+/// their equality obligation to the caller. Earlier insertions are not rolled back here.
 fn try_bind_index_witness(
     types: &TypeTable,
     expected: IndexId,
@@ -504,6 +565,7 @@ fn try_bind_index_witness(
     }
 }
 
+/// Find the first literal with this value in arena order, without creating a missing witness.
 fn existing_literal_index(types: &TypeTable, value: u64) -> Option<IndexId> {
     (0..types.index_count()).find_map(|ordinal| {
         let id = u32::try_from(ordinal).ok().map(IndexId)?;
@@ -530,6 +592,9 @@ fn bind_shape_param(
     }
 }
 
+/// Require a one-to-one union-member pairing without assuming a common member order.
+///
+/// Length equality prevents the backtracker from accepting a proper subset of the actual union.
 fn try_bind_union_members(
     types: &TypeTable,
     expected_members: &[TypeId],
@@ -555,12 +620,12 @@ fn try_bind_union_members(
     )
 }
 
-/// Match expected union members against actual members via recursive backtracking.
+/// Match expected union members against unused actual members via recursive backtracking.
 ///
-/// Mutates one shared `generic_bindings` map and rolls back keys inserted by a
-/// failed candidate (PRP-060 / BO-H-5). Does not clone the bindings map per
-/// candidate. Undo is correct because [`bind_type_param`] only inserts, never
-/// overwrites existing bindings.
+/// One shared pair of binding maps avoids cloning every value for every candidate. Insert-only
+/// binding permits rollback by key snapshots in both maps. Failure restores the state at this
+/// union search's entry; success retains the first complete pairing in traversal order. The
+/// permutation search can be factorial in the number of members.
 #[allow(clippy::too_many_arguments)]
 fn try_bind_union_member_at(
     types: &TypeTable,
@@ -630,6 +695,10 @@ fn undo_bindings_to<V>(bindings: &mut FxHashMap<Symbol, V>, keys_before: &FxHash
     bindings.retain(|key, _| keys_before.contains(key));
 }
 
+/// Bind callable parameter/result types only when arity, access flags, and execution posture agree.
+///
+/// Alternate results must be present on both sides or neither. Generic declarations themselves
+/// are not compared: this walk infers occurrences in the callable's value-level signature.
 fn try_bind_function_signature(
     types: &TypeTable,
     expected_sig: &FuncSig,
@@ -684,9 +753,16 @@ fn try_bind_function_signature(
 // Existing-type instantiation
 // ---------------------------------------------------------------------------
 
+/// Substitute type parameters using only semantic types already represented in `types`.
+///
+/// Uses an empty shape-binding map; size parameters pass through unchanged. Like
+/// [`instantiate_existing_generic_type_with_shapes`], this builds a lookup index per call and
+/// returns a semantic-only `MirType`, discarding any input layout. Handles in `ty` and bindings
+/// must belong to `types`, and the traversed structural graph must be acyclic.
+///
 /// # Errors
-/// Returns [`MirGenericError`] when a parameter is unbound or the instantiated
-/// shape is not already interned in `types`.
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter or a missing reconstructed
+/// type/index term. A metadata miss carries [`MISSING_SEMANTIC_METADATA`].
 pub fn instantiate_existing_generic_type(
     types: &TypeTable,
     ty: MirType,
@@ -702,15 +778,19 @@ pub fn instantiate_existing_generic_type(
     )
 }
 
-/// Instantiate a generic type with read-only shape-param substitution.
+/// Substitute type and size parameters without interning semantic or index nodes.
 ///
-/// Unlike [`instantiate_generic_type_with_shapes`], this validation helper
-/// never interns a type or index. It only returns an already-existing semantic
-/// type, which keeps validation a read-only walk over the caller's table.
+/// Builds an [`ExistingTypeIndex`] for this call; validation can reuse one through
+/// [`instantiate_existing_generic_type_with_index`] instead. Each reconstructed compound type
+/// must match a candidate already in `types`; an input layout is not retained in the result.
+/// Unbound size parameters survive, unlike unbound type parameters, which are errors. A binding
+/// replaces an occurrence directly, without recursively substituting inside the binding value.
+/// All handles must belong to `types`, and traversed structural graphs must be acyclic.
 ///
 /// # Errors
-/// Returns [`MirGenericError`] when the substituted type is not already
-/// represented in `types`.
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter, missing reconstructed
+/// type/index metadata, or invalid concrete affine/exact-division arithmetic reached during
+/// substitution. Metadata misses carry [`MISSING_SEMANTIC_METADATA`]. No arena nodes are added.
 pub fn instantiate_existing_generic_type_with_shapes(
     types: &TypeTable,
     ty: MirType,
@@ -729,17 +809,18 @@ pub fn instantiate_existing_generic_type_with_shapes(
     )
 }
 
-/// Read-only instantiation using a caller-held [`ExistingTypeIndex`].
+/// Read-only substitution using a caller-held lookup cache for the same type table.
 ///
-/// `index` must have been built from the current contents of `types` (the
-/// table is read-only here, so a validation-scoped index stays valid for the
-/// whole walk). Result is identical to
-/// [`instantiate_existing_generic_type_with_shapes`], without the per-call
-/// full-table index build.
+/// The result and substitution rules are those of
+/// [`instantiate_existing_generic_type_with_shapes`], without a full-table index build per call.
+/// `index` must reflect this table's current contents; it cannot be shared across unrelated tables
+/// or retained across unrecorded mutations. Arena structure stays unchanged, but lookups can
+/// populate the index's resolution memo and the type table's comparison caches.
 ///
 /// # Errors
-/// Returns [`MirGenericError`] when the substituted type is not already
-/// represented in `types`.
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter, missing reconstructed
+/// type/index metadata, or invalid concrete index arithmetic during substitution. A missing
+/// candidate carries [`MISSING_SEMANTIC_METADATA`].
 pub fn instantiate_existing_generic_type_with_index(
     types: &TypeTable,
     ty: MirType,
@@ -760,16 +841,21 @@ pub fn instantiate_existing_generic_type_with_index(
     Ok(MirType::semantic(instantiated))
 }
 
-/// Instantiate a generic type with shape-param substitution (4A).
+/// Instantiate a type, interning reconstructed types and substituted index terms as needed.
 ///
-/// Substituted shapes (e.g. a transposed `[D,B]` → `[8,2]`) and their concrete
-/// indexed types may be new to the unit, so this walk interns them into
-/// `types` instead of requiring them to pre-exist. Monomorphization uses this
-/// variant; type-param-only consumers keep the read-only
-/// [`instantiate_existing_generic_type`].
+/// Monomorphization uses this path because a concrete result shape can be absent from the original
+/// arena. A fresh [`ExistingTypeIndex`] accelerates candidate reuse for this call. Handles and
+/// bindings must use `types`, and traversed structural graphs must be acyclic. The returned
+/// `MirType` carries no layout; nominal definitions are not expanded or rewritten here.
+///
+/// Bound type/size occurrences are replaced directly, not recursively within binding values.
+/// Unbound size parameters remain symbolic. Index arithmetic is folded when possible, but failed
+/// arithmetic is retained structurally by [`substitute_index_params`], not rejected by this path.
+/// Success therefore does not prove that the result is concrete or arithmetically valid.
 ///
 /// # Errors
-/// Returns [`MirGenericError`] when a type parameter is unbound.
+/// Returns [`MirGenericError`] at `span` when a traversed type parameter is unbound. Nodes interned
+/// before the error remain in the table; substitution is not transactional.
 pub fn instantiate_generic_type_with_shapes(
     types: &mut TypeTable,
     ty: MirType,
@@ -788,13 +874,17 @@ pub fn instantiate_generic_type_with_shapes(
     )
 }
 
-/// Instantiate a generic type with shape substitution using a batch-scoped
-/// index. The index records newly interned types, so it remains equivalent to
-/// rebuilding it from the growing type table while avoiding per-occurrence
-/// full-table scans.
+/// Mutable instantiation with a reusable, table-specific [`ExistingTypeIndex`].
+///
+/// Applies the rules of [`instantiate_generic_type_with_shapes`] while sharing lookup work across
+/// a batch. Build `index` from `types` before the batch and grow the semantic table only through
+/// this indexed instantiation path while reusing it. Interned types are recorded in the index and
+/// cached misses are discarded; unrelated mutation or another table requires a fresh index.
+/// Symbolic sizes and structurally retained arithmetic failures are not rejected here.
 ///
 /// # Errors
-/// Returns [`MirGenericError`] when a type parameter is unbound.
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter. Earlier arena and index
+/// additions remain visible after an error.
 pub fn instantiate_generic_type_with_shapes_with_index(
     types: &mut TypeTable,
     ty: MirType,
@@ -803,9 +893,8 @@ pub fn instantiate_generic_type_with_shapes_with_index(
     span: Span,
     index: &ExistingTypeIndex,
 ) -> Result<MirType, MirGenericError> {
-    let mut walk = types;
     let instantiated = instantiate_type_id(
-        &mut walk,
+        types,
         ty.semantic_id(),
         generic_bindings,
         shape_bindings,
@@ -815,19 +904,31 @@ pub fn instantiate_generic_type_with_shapes_with_index(
     Ok(MirType::semantic(instantiated))
 }
 
-/// Content-addressed index of interned types by structural fingerprint.
+/// Reusable candidate lookup index for instantiation in one semantic type table.
 ///
-/// Fingerprints use child `TypeId` identity (not [`TypeTable::equals`]). Exact
-/// shape hits are O(1); equals-only matches (alias peel, numeric coercion) fall
-/// back to a linear `type_matches_candidate` scan so behavior is preserved.
-/// The candidate memo keeps positive results permanently and drops misses when
-/// the mutable path interns a new type.
+/// Hash buckets use structural fingerprints containing child `TypeId` identities; collisions are
+/// checked with the module's candidate matcher, not trusted as equality. A linear table scan
+/// handles matches whose children are semantically equal but have different IDs. This matcher is
+/// not a general type canonicalizer: outer constructors must match and only its listed forms
+/// are supported.
+///
+/// Interior mutability memoizes both hits and misses through shared references. Indexed mutable
+/// instantiation records new types and drops misses, keeping hits. The index has no arena identity
+/// or version check: callers must keep it paired with its original table and rebuild after any
+/// semantic-table mutation outside that path. It does not index shape terms or own their arena.
 pub struct ExistingTypeIndex {
+    // Preserve all hash collisions and verify candidates against the accompanying table.
     by_fingerprint: RefCell<FxHashMap<u64, Vec<TypeId>>>,
+    // A cached None is valid only until the indexed interning path grows the table.
     candidate_resolutions: RefCell<FxHashMap<Type, Option<TypeId>>>,
 }
 
 impl ExistingTypeIndex {
+    /// Index all currently interned semantic types, initially with an empty candidate memo.
+    ///
+    /// Construction scans `types` in arena order without interning nodes. The resulting IDs are
+    /// meaningful only with that table; no borrow ties the index's lifetime to the table, so the
+    /// caller must enforce the affinity and mutation rules on [`ExistingTypeIndex`].
     #[must_use]
     pub fn build(types: &TypeTable) -> Self {
         let mut by_fingerprint: FxHashMap<u64, Vec<TypeId>> = FxHashMap::default();
@@ -842,6 +943,9 @@ impl ExistingTypeIndex {
         }
     }
 
+    /// Memoize the first accepted bucket candidate, then fall back to arena-order matching.
+    ///
+    /// `None` means no supported match was found, not that semantic equivalence is impossible.
     fn find(&self, types: &TypeTable, candidate: &Type) -> Option<TypeId> {
         if let Some(&resolution) = self.candidate_resolutions.borrow().get(candidate) {
             return resolution;
@@ -868,6 +972,9 @@ impl ExistingTypeIndex {
         resolution
     }
 
+    /// Publish an interned candidate and invalidate misses that growth may have made obsolete.
+    ///
+    /// Earlier hits remain valid because this path only appends semantic nodes.
     fn record_intern(&self, types: &TypeTable, candidate: &Type, id: TypeId) {
         self.candidate_resolutions
             .borrow_mut()
@@ -883,6 +990,7 @@ impl ExistingTypeIndex {
     }
 }
 
+/// Convert a scan ordinal under the arena's existing u32-sized identity assumption.
 fn type_id_at(index: usize) -> TypeId {
     // TypeId is a u32 arena index by design (radix-types::types).
     #[expect(
@@ -892,15 +1000,22 @@ fn type_id_at(index: usize) -> TypeId {
     TypeId(index as u32)
 }
 
+/// Bucket key only: semantic candidate matching must still check every hash hit.
 fn type_fingerprint(ty: &Type) -> u64 {
     let mut hasher = FxHasher::default();
     ty.hash(&mut hasher);
     hasher.finish()
 }
 
+/// Separate traversal policy from arena access so read-only and mutable walks share coverage.
+///
+/// Owned node reads avoid keeping arena borrows across recursive interning. Resolution either
+/// reuses existing metadata or interns it; index substitution has the corresponding policy.
 trait InstantiateWalk {
+    /// Clone a semantic node before recursive traversal can mutate its arena.
     fn get(&self, ty: TypeId) -> Type;
 
+    /// Resolve a reconstructed type, reporting a read-only miss at the caller's span.
     fn resolve(
         &mut self,
         candidate: &Type,
@@ -908,6 +1023,7 @@ trait InstantiateWalk {
         index: &ExistingTypeIndex,
     ) -> Result<TypeId, MirGenericError>;
 
+    /// Substitute shape terms using the walk's read-only lookup or mutable interning policy.
     fn substitute_index(
         &mut self,
         index_id: IndexId,
@@ -940,9 +1056,9 @@ impl InstantiateWalk for &TypeTable {
     }
 }
 
-impl InstantiateWalk for &mut TypeTable {
+impl InstantiateWalk for TypeTable {
     fn get(&self, ty: TypeId) -> Type {
-        (**self).get(ty).clone()
+        TypeTable::get(self, ty).clone()
     }
 
     fn resolve(
@@ -964,6 +1080,7 @@ impl InstantiateWalk for &mut TypeTable {
     }
 }
 
+/// Keep candidate resolution behind the same policy boundary as recursive type traversal.
 fn resolve_type<W: InstantiateWalk>(
     types: &mut W,
     candidate: &Type,
@@ -973,6 +1090,12 @@ fn resolve_type<W: InstantiateWalk>(
     types.resolve(candidate, span, index)
 }
 
+/// Rebuild structural children before resolving their parent under the chosen arena policy.
+///
+/// Type bindings are terminal replacements. Nominal definition IDs, inference/error leaves, and
+/// function generic declarations are preserved rather than expanded or discharged. This walk has
+/// no visited set, so its structural input must be acyclic; it is not a validator for arbitrary
+/// arena graphs. Any mutable interning completed before a later error remains visible.
 fn instantiate_type_id<W: InstantiateWalk>(
     types: &mut W,
     ty: TypeId,
@@ -1375,6 +1498,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
     }
 }
 
+/// Share child substitution for wrappers while preserving each wrapper's outer constructor.
 fn instantiate_unary_type<W: InstantiateWalk>(
     types: &mut W,
     inner: TypeId,
@@ -1388,6 +1512,7 @@ fn instantiate_unary_type<W: InstantiateWalk>(
     resolve_type(types, &build(inner), span, index)
 }
 
+/// Rebuild both the element type and index term before resolving an indexed parent type.
 #[allow(clippy::too_many_arguments)]
 fn instantiate_indexed_type<W: InstantiateWalk>(
     types: &mut W,
@@ -1404,6 +1529,7 @@ fn instantiate_indexed_type<W: InstantiateWalk>(
     resolve_type(types, &build(inner, shape), span, index)
 }
 
+/// Translate an unsuccessful read-only candidate lookup into the deferrable metadata signal.
 fn find_existing_type(
     types: &TypeTable,
     candidate: &Type,
@@ -1416,14 +1542,15 @@ fn find_existing_type(
 }
 
 // ---------------------------------------------------------------------------
-// Shape-param substitution (4A)
+// Shape-param substitution
 // ---------------------------------------------------------------------------
 
-/// Replace bound shape params in one index term without interning.
+/// Replace bound size occurrences without interning, preserving unbound parameters as-is.
 ///
-/// A changed tuple must already exist in the caller's type table. In
-/// validation that is guaranteed by the concrete operand or destination type;
-/// refusing to synthesize a new index keeps this helper read-only.
+/// Any changed compound index or folded literal must already exist in the table; a concrete
+/// operand can supply that metadata, but this walk does not assume its presence. Invalid concrete
+/// arithmetic is an error, unlike the mutable path's structural fallback. Unchanged subterms
+/// return early, so this is not a general arithmetic validation pass.
 fn substitute_existing_index_params(
     types: &TypeTable,
     index_id: IndexId,
@@ -1504,6 +1631,7 @@ fn substitute_existing_index_params(
     }
 }
 
+/// Find an existing index by structure, or report the same metadata miss as type lookup.
 fn find_existing_index(
     types: &TypeTable,
     candidate: &IndexExpr,
@@ -1515,6 +1643,7 @@ fn find_existing_index(
         .ok_or_else(|| MirGenericError::new(span, MISSING_SEMANTIC_METADATA))
 }
 
+/// Compare one candidate constructor, using structural index equality for its children.
 fn index_expr_matches(types: &TypeTable, id: IndexId, candidate: &IndexExpr) -> bool {
     match (types.get_index(id), candidate) {
         (IndexExpr::Literal(a), IndexExpr::Literal(b)) => a == b,
@@ -1552,11 +1681,18 @@ fn index_expr_matches(types: &TypeTable, id: IndexId, candidate: &IndexExpr) -> 
     }
 }
 
-/// Replace bound `IndexExpr::Param` nodes inside one index term.
+/// Substitute bound size parameters in an index term, allocating changed compound terms as needed.
 ///
-/// Interning substituted tuple nodes needs `&mut TypeTable` (index nodes are
-/// not content-addressed), so the mutable instantiation walk calls this while
-/// holding `&mut`. Unbound params pass through unchanged.
+/// `index_id` and binding values must refer to `types`; traversed index graphs must be acyclic.
+/// A bound parameter returns its binding directly, without recursively rewriting that value.
+/// Unbound parameters, runtime origins, inference holes, literals, and unspecified terms survive.
+/// An empty binding map therefore preserves parameter leaves, but arithmetic visits can still
+/// allocate nodes.
+///
+/// Affine and exact-division terms use the semantic arithmetic helpers to fold concrete values.
+/// If those helpers fail, this function interns the substituted expression structurally instead
+/// of returning an error. The result is not a proof of valid natural-number arithmetic. New tuple
+/// nodes are not deduplicated; use [`canonical_index`] when identity is needed for an instance key.
 pub fn substitute_index_params(
     types: &mut TypeTable,
     index_id: IndexId,
@@ -1595,12 +1731,11 @@ pub fn substitute_index_params(
     }
 }
 
-/// Intern-or-find for the mutable instantiation walk.
+/// Reuse a supported candidate or intern it, publishing the result to the batch index.
 ///
-/// Concrete shape-generic types (e.g. a transposed tensor shape) may be new to
-/// the unit; unlike the read-only path's "must already be interned" contract,
-/// the first occurrence interns the candidate so the monomorphized instance
-/// carries a valid type graph.
+/// A substituted shape can be new to the table; the read-only path must report a metadata miss,
+/// while this path establishes its arena identity for subsequent occurrences. This does not
+/// validate retained symbolic terms or arithmetic obligations.
 fn intern_or_find(types: &mut TypeTable, candidate: &Type, index: &ExistingTypeIndex) -> TypeId {
     if let Some(id) = index.find(types, candidate) {
         return id;
@@ -1610,12 +1745,13 @@ fn intern_or_find(types: &mut TypeTable, candidate: &Type, index: &ExistingTypeI
     id
 }
 
-/// Canonical index identity for monomorphization keys.
+/// Return the first structurally equal index in this table's arena order.
 ///
-/// Index arena entries are not content-addressed, so one concrete shape can
-/// carry several `IndexId`s. Keys must not diverge on that, so each shape
-/// binding is collapsed to the first structurally-equal arena entry. Returns
-/// `id` itself when no earlier entry matches.
+/// Shape terms are not content-addressed, so equal shapes can have different `IndexId`s. Instance
+/// keys use this read-only scan to collapse that difference. `id` and its reachable children must
+/// be valid in `types`; equality is structural, not algebraic, and the walk assumes acyclic index
+/// terms. No new nodes are interned. If no candidate matches, the original `id` is returned.
+/// This identity is local to the table, not stable across arena imports or remapping.
 #[must_use]
 pub fn canonical_index(types: &TypeTable, id: IndexId) -> IndexId {
     (0..types.index_count())
@@ -1626,6 +1762,7 @@ pub fn canonical_index(types: &TypeTable, id: IndexId) -> IndexId {
         .unwrap_or(id)
 }
 
+/// Convert an index scan ordinal under the arena's existing u32-sized identity assumption.
 fn index_id_at(index: usize) -> IndexId {
     // IndexId is a u32 arena index by design (radix-types::index).
     #[expect(
@@ -1639,6 +1776,12 @@ fn index_id_at(index: usize) -> IndexId {
 // Shape equality for interned candidates
 // ---------------------------------------------------------------------------
 
+/// Recognize reusable constructors with semantic child equality and structural index equality.
+///
+/// This deliberately remains separate from fingerprint equality: aliases and other semantically
+/// equal children need not have identical IDs. Union/intersection membership is order-insensitive;
+/// tuple and applied arguments are positional. Unsupported outer pairs return `false`. Interval
+/// candidates currently compare only their element types, not their step indices.
 fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bool {
     match (types.get(id), candidate) {
         (Type::Primitive(a), Type::Primitive(b)) => a == b,
@@ -1753,6 +1896,7 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
     }
 }
 
+/// Compare the applied base and ordered arguments without conflating type and size arguments.
 fn applied_type_args_match(
     types: &TypeTable,
     a_base: TypeId,
@@ -1776,6 +1920,9 @@ fn applied_type_args_match(
             })
 }
 
+/// Compare callable value signatures, including access/optional flags and both result channels.
+///
+/// Generic declaration lists are not compared here; this matcher reuses instantiated value types.
 fn function_signature_matches(types: &TypeTable, a: &FuncSig, b: &FuncSig) -> bool {
     a.params.len() == b.params.len()
         && a.params
@@ -1801,12 +1948,24 @@ fn function_signature_matches(types: &TypeTable, a: &FuncSig, b: &FuncSig) -> bo
 // Param occupancy
 // ---------------------------------------------------------------------------
 
+/// Whether the traversed semantic structure contains a type or size parameter occurrence.
+///
+/// `ty` and all children must be valid in `types`. A visited-type set makes shared subgraphs and
+/// type cycles finite; index recursion assumes acyclic terms. Nominal struct/enum/interface IDs
+/// are leaves because this helper has no definition-field side table. Generic declarations alone
+/// do not count as occurrences, nor do inference holes, runtime extents, or error leaves.
+///
+/// Size terms are inspected for indexed collections, bounded carriers, and applied size arguments.
+/// Interval types currently inspect only their element type, not their step. Thus `false` describes
+/// this walk's coverage, not a general proof that every semantic fact is concrete. No nodes are
+/// interned and no diagnostic is emitted.
 #[must_use]
 pub fn type_contains_param(types: &TypeTable, ty: TypeId) -> bool {
     let mut seen = FxHashSet::default();
     type_contains_param_inner(types, ty, &mut seen)
 }
 
+/// Track all visited type nodes: occupancy is an existential query, not path-sensitive matching.
 fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
     if !seen.insert(ty) {
         return false;
@@ -1894,7 +2053,9 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
     }
 }
 
-/// Whether an index term contains a `magnitudo` shape param (4A).
+/// Detect size-parameter occurrences, including inside affine, division, and tuple index terms.
+///
+/// Runtime extents and inference holes are unresolved facts but are not declared size parameters.
 fn index_contains_param(types: &TypeTable, id: IndexId) -> bool {
     match types.get_index(id) {
         IndexExpr::Param(_) => true,
@@ -1909,17 +2070,21 @@ fn index_contains_param(types: &TypeTable, id: IndexId) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Shape-size scalar substitution (Phase-4 producer fact)
+// Shape-size scalar substitution
 // ---------------------------------------------------------------------------
 
-/// Rewrite every `MirConstant` reachable from a function body — operands,
-/// place index projections, closure/callee payloads, aggregate fields,
-/// terminator operands, and switch-case dispatch values — in deterministic
-/// storage order.
+/// Rewrite constants stored directly in a function body, in deterministic vector/field order.
 ///
-/// `rewrite` replaces a constant in place; returning `false` aborts the walk
-/// early. Centralizes operand/constant traversal so monomorphization and
-/// validation share one seam instead of growing per-shape matches.
+/// Visits block statements before their terminator, including place index operands, closure
+/// environments, conversion recovery/default operands, aggregates, option links, and switch-case
+/// constants. `Temp` and `Value` references are not followed to their definitions. Definitions are
+/// visited at their own stored positions. Signature and type metadata is not traversed.
+///
+/// `rewrite` mutates each constant and returns whether traversal should continue. The first `false`
+/// stops the walk and is returned; `true` means every stored constant was accepted, including when
+/// there were none. Earlier edits, including the rejecting callback's edits, are not rolled back.
+/// Callbacks that panic also leave earlier edits in place. This provides traversal, not MIR
+/// validation or execution-order analysis.
 #[must_use]
 pub fn rewrite_function_constants(
     function: &mut MirFunction,
@@ -1938,15 +2103,25 @@ pub fn rewrite_function_constants(
     true
 }
 
-/// Fold one shape-size scalar term to its concrete constant: a bare `Param`
-/// size scalar (`axis: None`) substitutes to the bound integer
-/// (`MirConstant::Int` — size operands such as rope dims are integers),
-/// while tuple shapes fold to the element count (`axis: None`) or one axis
-/// extent as `MirConstant::Float`. `magnitudo` shape params substitute
-/// through `shape_bindings` first. Returns `None` — the fail-closed signal
-/// — when any dim stays symbolic (`Param`, `Infer`, `Unspecified`) or the
-/// axis is out of range. Extent folds mirror the AIR fold semantics
-/// (`AirExpr::ShapeSize` → `AirLiteral::Float`), including the f64 carrier.
+/// Fold a shape-size term after directly substituting its bound size parameters.
+///
+/// `shape` and binding values must belong to `types`, with acyclic index terms. `axis: None`
+/// requests the product of dimensions; an empty rank-zero tuple has product one. `Some(axis)`
+/// requests a zero-based extent, with negative axes counted from the end (`-1` is the last).
+///
+/// A bare parameter in the original `shape` with no axis produces [`MirConstant::Int`]; all other
+/// successful folds produce [`MirConstant::Float`], even when the value is integral. The `f64`
+/// carrier can round integer values above its exact-integer range. Substitution can intern index
+/// nodes even if folding later fails; it does not change the binding map.
+///
+/// Returns `None` for an unresolved dimension (including runtime origins), invalid index
+/// arithmetic, a dimension outside `i64`, or an invalid axis. Every dimension must be concrete,
+/// even when only one axis is requested. Product overflow is not represented by `None`.
+///
+/// # Panics
+/// With overflow checks enabled, multiplying dimensions for `axis: None` can panic if the `i64`
+/// product overflows. Without those checks the product wraps. Callers needing an exact element
+/// count must ensure its intermediate products fit in `i64`.
 #[must_use]
 pub fn fold_shape_size_constant(
     types: &mut TypeTable,
@@ -1964,15 +2139,16 @@ pub fn fold_shape_size_constant(
     if size_param {
         return Some(MirConstant::Int(value));
     }
-    // Semantic: extent and tuple-size folds keep the concrete size as f64
-    // (the same carrier the literal companion path always emitted and the
-    // lista→tensor conversion consumes); precision loss only above 2^53.
+    // Extent and tuple-size consumers expect the floating carrier rather than a size-parameter
+    // integer; changing that carrier here would also change conversion operands downstream.
     #[expect(clippy::cast_precision_loss)]
     Some(MirConstant::Float(value as f64))
 }
 
-/// Resolve a possibly-negative axis against a rank, failing closed when the
-/// axis is out of range or its magnitude does not fit in `usize`.
+/// Convert an axis to a possible extent index without overflowing or truncating its magnitude.
+///
+/// Negative axes are checked against rank here; positive axes still need the caller's bounds-
+/// checked dimension lookup. `i64::MIN` and unrepresentable magnitudes return `None`.
 fn axis_extent_index(axis: i64, rank: usize) -> Option<usize> {
     if axis >= 0 {
         // Guarded: `axis >= 0`; `try_from` rejects values beyond usize
@@ -1986,13 +2162,19 @@ fn axis_extent_index(axis: i64, rank: usize) -> Option<usize> {
     }
 }
 
-/// Substitute every `MirConstant::ShapeSize` term in a function body to its
-/// concrete constant from `shape_bindings` (Phase-4 monomorphization
-/// producer fact): the bound integer for a bare size param, the f64 value
-/// for extent folds. Terms that cannot fold — missing or
-/// unresolved shape bindings, `Infer`/`Unspecified` dims, or out-of-range
-/// axes — are left untouched and `false` is returned so the caller can fail
-/// closed through one stable diagnostic.
+/// Replace stored [`MirConstant::ShapeSize`] terms until the first term that cannot fold.
+///
+/// Uses [`rewrite_function_constants`] and [`fold_shape_size_constant`], including their traversal,
+/// arena, and numeric contracts. A bare size-parameter total becomes an integer; other successful
+/// folds use the floating carrier. Terms after the first failure are not visited. That failed term
+/// remains intact and the function returns `false`, preserving prior rewrites and interned nodes.
+/// Returns `true` when all visited shape-size terms fold, including when there are none.
+///
+/// Callers must reject surviving terms rather than emitting a partial substitution result; use
+/// [`function_contains_shape_size`] as the final survivor check. No diagnostic is emitted here.
+///
+/// # Panics
+/// Inherits the unchecked dimension-product overflow behavior of [`fold_shape_size_constant`].
 #[must_use]
 pub fn substitute_shape_size_constants(
     types: &mut TypeTable,
@@ -2013,18 +2195,29 @@ pub fn substitute_shape_size_constants(
     })
 }
 
-/// Repair `ShapeSize` operands in a `TensorFromFlat` shape aggregate after a
-/// package merge. `ShapeSize` carries an `IndexId`, while package type-table
-/// import remaps the surrounding tensor type; a source-local index can
-/// therefore point at an unrelated symbolic node in the merged table. The
-/// tensor result's shape is the authoritative shape for each axis of the
-/// shape aggregate produced by `lista ↦ tensor`, and it is already finalized
-/// from the instance key at this point.
+/// Repair the recognized `TensorFromFlat` dimension producer using its finalized result shape.
 ///
-/// Terms outside this producer remain untouched and are still handled by
-/// [`substitute_shape_size_constants`]. Returning `false` preserves the
-/// caller's fail-closed survivor net when the result shape itself is not
-/// concrete or an axis cannot be folded.
+/// After a package merge, a body constant can still carry a source-local index while the tensor
+/// result type has already been remapped. This helper ignores that constant's shape and folds its
+/// axis against the result tensor's shape instead. Callers must finalize result types first and
+/// supply binding values from the merged `types` arena. Run this repair before general
+/// [`substitute_shape_size_constants`], which would otherwise trust the stale index.
+///
+/// Recognized calls have a temporary as argument 2 and a tensor return type, optionally through
+/// aliases. Within the same block, that temporary must be constructed with ordered fields of
+/// dimension temporaries. Each dimension must be written by a runtime call whose first argument
+/// is a `ShapeSize` constant. The first matching writer is used; this is a producer-pattern repair,
+/// not reaching-definition analysis. Its caller must supply that unambiguous lowering pattern.
+///
+/// Unrecognized calls are skipped. For recognized calls, missing producer pieces or a failed fold
+/// set the result to `false`, but later candidates are still attempted and successful edits remain.
+/// `true` includes the case of no recognized calls; it does not prove that all body constants were
+/// folded. Terms outside this pattern require the general substitution and survivor check.
+/// Substitution can intern index nodes, and the arithmetic/panic contract of
+/// [`fold_shape_size_constant`] applies here too.
+///
+/// # Panics
+/// A total-size fold can overflow the unchecked `i64` product in [`fold_shape_size_constant`].
 #[must_use]
 pub fn substitute_tensor_from_flat_shape_size_constants(
     types: &mut TypeTable,
@@ -2033,6 +2226,8 @@ pub fn substitute_tensor_from_flat_shape_size_constants(
 ) -> bool {
     let mut all_folded = true;
     for block in &mut function.blocks {
+        // Snapshot recognized consumers before mutating their producers. The finalized result
+        // type supplies the shape even when a constant's source-local index no longer does.
         let shape_targets = block
             .statements
             .iter()
@@ -2118,6 +2313,7 @@ pub fn substitute_tensor_from_flat_shape_size_constants(
     all_folded
 }
 
+/// Resolve only tensor types through aliases; cycles and other outer constructors return `None`.
 fn tensor_shape(types: &TypeTable, ty: MirType) -> Option<IndexId> {
     let mut current = ty.semantic_id();
     let mut seen = FxHashSet::default();
@@ -2133,8 +2329,11 @@ fn tensor_shape(types: &TypeTable, ty: MirType) -> Option<IndexId> {
     }
 }
 
-/// Whether a function body still contains a `MirConstant::ShapeSize` term in
-/// any operand/constant position — the post-monomorphization survivor signal.
+/// Whether any stored body constant remains a [`MirConstant::ShapeSize`] after substitution.
+///
+/// Uses the same coverage as [`rewrite_function_constants`] and stops at the first survivor.
+/// The mutable reference is required by that shared walker, but this query changes no constants
+/// or metadata. `false` also covers a body with no constants; it is not a type-validation result.
 #[must_use]
 pub fn function_contains_shape_size(function: &mut MirFunction) -> bool {
     // The rewriter returns `false` as soon as the visitor does, so a `false`
@@ -2144,6 +2343,7 @@ pub fn function_contains_shape_size(function: &mut MirFunction) -> bool {
     })
 }
 
+/// Visit statement-owned constants, keeping destination projections in the same coverage as inputs.
 fn rewrite_statement_constants(
     statement: &mut MirStatement,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2181,6 +2381,9 @@ fn rewrite_statement_constants(
     }
 }
 
+/// Include edge operands and switch dispatch literals, but do not follow successor blocks here.
+///
+/// The outer function walk already visits each stored block, including unreachable ones.
 fn rewrite_terminator_constants(
     terminator: &mut MirTerminator,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2219,6 +2422,7 @@ fn rewrite_terminator_constants(
     }
 }
 
+/// Walk embedded value operands without treating the value's type or ID as constant payloads.
 fn rewrite_value_constants(
     value: &mut MirValue,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2238,6 +2442,7 @@ fn rewrite_value_constants(
     }
 }
 
+/// Rewrite embedded constants only; temporary/value references do not own their definitions.
 fn rewrite_operand_constants(
     operand: &mut MirOperand,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2249,6 +2454,7 @@ fn rewrite_operand_constants(
     }
 }
 
+/// Include both ordinary and proven index operands: a bounds proof does not make a term concrete.
 fn rewrite_place_constants(
     place: &mut MirPlace,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2263,6 +2469,9 @@ fn rewrite_place_constants(
     true
 }
 
+/// Indirect calls can hide constants in a callable value or closure environment.
+///
+/// Direct function/definition identities and explicit type arguments are not constant payloads.
 fn rewrite_callee_constants(
     callee: &mut MirCallee,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2274,6 +2483,9 @@ fn rewrite_callee_constants(
     }
 }
 
+/// Include conversion recovery and struct defaults, which are stored outside the normal arg list.
+///
+/// Other intrinsic metadata is not traversed as operands by this constant walker.
 fn rewrite_runtime_call_constants(
     call: &mut MirRuntimeCall,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2298,6 +2510,9 @@ fn rewrite_runtime_call_constants(
         }
 }
 
+/// Preserve aggregate storage order, visiting keyed entries' keys before their values.
+///
+/// Spreads are operands too; excluding them would let symbolic constants escape substitution.
 fn rewrite_aggregate_constants(
     aggregate: &mut MirAggregate,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2318,6 +2533,7 @@ fn rewrite_aggregate_constants(
     }
 }
 
+/// Visit all stored option operands, including lazy fallback/link payloads regardless of execution.
 fn rewrite_option_op_constants(
     op: &mut MirOptionOp,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,
@@ -2339,6 +2555,7 @@ fn rewrite_option_op_constants(
     }
 }
 
+/// Optional calls include both callee payload and arguments; field identities contain no constants.
 fn rewrite_option_chain_link_constants(
     link: &mut MirOptionChainLink,
     rewrite: &mut impl FnMut(&mut MirConstant) -> bool,

@@ -1,6 +1,17 @@
-//! Faber HIR re-emission backend, re-exported from foundation leaf
-//! `radix-hir-faber`.
+//! Faber source re-emission and the reader-locale adapter.
+//!
+//! The public emitter, output carrier, and empty presentation constructor come from
+//! `radix-hir-faber`; this module owns only the locale bridge and integration tests.
+//! Re-emission needs HIR, its matching type table and interner, a presentation sidecar,
+//! and an output keyword surface. Semantic HIR alone cannot recover authored trivia
+//! or distinguish every source form normalized by lowering.
+//!
+//! Parent dispatch in `codegen/mod.rs` installs imported spellings and normalizes
+//! presentation witnesses before calling `FaberCodegen::generate`. The leaf returns
+//! source text or `CodegenError`; the bridge forwards locale lookups without analysis,
+//! file I/O, or tool execution. Output writing belongs to the product layer.
 
+/// Source-emission API owned by `radix-hir-faber`; see `FaberCodegen::generate` for inputs.
 pub use radix_hir_faber::{FaberCodegen, FaberOutput, empty_presentation};
 
 #[cfg(test)]
@@ -76,11 +87,16 @@ use crate::lexer::TokenKind;
 use crate::locale;
 use radix_hir_faber::KeywordSurface as LeafKeywordSurface;
 
-/// Bridge package reader-locale surfaces into the leaf keyword trait.
+/// Adapt a borrowed reader-locale surface to the Faber emitter's keyword interface.
 ///
-/// Newtype adapter: the trait and the locale type now live in different
-/// crates, so the blanket impl became an orphan. Wrapping keeps the bridge
-/// local without adding a crate edge.
+/// The public tuple field `.0` is the locale view to forward; its pack must outlive
+/// the bridge. Keyword, contextual keyword, type, and template-sugar queries retain
+/// the locale view's policy. Intrinsic spellings are copied into owned strings;
+/// `None` leaves the emitter's canonical intrinsic spelling unchanged.
+///
+/// A local wrapper permits the trait implementation without making the leaf depend
+/// on the module layer or implementing a foreign trait for a foreign locale type.
+/// Construction performs no validation or I/O.
 pub struct LocaleKeywordBridge<'a>(pub locale::KeywordSurface<'a>);
 
 impl LeafKeywordSurface for LocaleKeywordBridge<'_> {
@@ -96,6 +112,7 @@ impl LeafKeywordSurface for LocaleKeywordBridge<'_> {
         locale::KeywordSurface::preserve_template_application_sugar(&self.0)
     }
 
+    // The leaf trait owns its optional spelling; the locale view only lends it.
     fn intrinsic_surface(&self, canonical: &str) -> Option<String> {
         locale::KeywordSurface::intrinsic_surface(&self.0, canonical).map(str::to_owned)
     }

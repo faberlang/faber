@@ -1,33 +1,30 @@
-//! Host call-site wiring facts for the device-program constructor (NAMEJOIN NJ1).
+//! Host call-site storage identities and call-order evidence for device-program construction.
 //!
-//! WHY: buffer identity in a device program comes from VALUE identity — the
-//! same host value passed as one kernel's output and the next kernel's input —
-//! never from kernel parameter NAMES (operator decision 2026-10-08). The value
-//! identity lives at the host call site: `Call { destination, callee, args }`
-//! in a non-device function. This module is the pure collector of those facts;
-//! it decides nothing about buffers.
+//! Given a MIR program and selected kernel IDs, collect argument and return-destination identities
+//! from ordinary `Call` statements in functions with no shader stage. A slot is a kernel parameter
+//! position or its return-form result; a host identity is a function ID plus a bare local/temp.
+//! Kernel parameter names do not participate. A temp copied into exactly one local is canonicalized
+//! to that local so lowering's call-then-bind pattern can connect producer and consumer slots.
 //!
-//! SLOT KEYS. A slot is `(kernel, key)`. `SlotKey::Param(i)` is the kernel's
-//! `i`-th parameter, bound by call-site ARGUMENT POSITION (the same position
-//! the run-time dispatcher binds host tensors by). `SlotKey::Result` is the
-//! kernel's return-form output, bound by the call's `destination`.
+//! Projected places, constants, block-local value operands, and discarded results have no identity.
+//! Any such occurrence marks its slot unknown for strict equality joins. Statically identified
+//! references other than a recognized direct call's callee mark the selected kernel opaque,
+//! disabling strict joins and ordering queries. Direct calls include function IDs, selected source
+//! definition IDs, and constant-function callees; dynamic targets are not resolved.
 //!
-//! HOST VALUES. A host value is `(host function, local | temp)`. It is read
-//! from an argument that is a bare place (no projections) or a temp operand,
-//! and from a destination that is a bare place.
+//! These are storage-use sets, not reaching definitions or a general alias analysis. Collection
+//! visits even unreachable statements; only the call-order analysis in `loop_carry.rs` ignores
+//! entry-unreachable sites. That analysis supplies reverse-postorder and reachable-after pairs,
+//! accumulated across host functions. Ordered maps/sets make facts deterministic for fixed MIR.
 //!
-//! UNKNOWN. A slot carries an unknown marker (so it can never join by value)
-//! when any call site gives it no identity: a projected place, a constant, an
-//! SSA value operand, or a discarded result. A kernel reached through anything
-//! other than a direct host `Call` (closure, function value, `TryCall`) is
-//! opaque: every one of its slots is unknown.
-//!
-//! DETERMINISM. Everything is keyed by ids in `BTreeMap` / `BTreeSet`, so
-//! iteration order is stable and independent of interner symbols (renaming a
-//! kernel parameter changes nothing collected here).
+//! The constructor in `constructor.rs` decides whether these facts permit buffer unification,
+//! consumption classification, or removal of loop-carried scheduling edges. This collector assumes
+//! coherent MIR IDs and call argument positions; it returns no diagnostics, mutates only its owned
+//! analysis state, and performs no I/O. Unknown facts withhold strict joins rather than guessing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::error::CycleHostCall;
 use super::loop_carry::{CallSite, call_order};
 use crate::visit::{MirVisitor, walk_callee, walk_operand, walk_stmt, walk_value};
 use crate::{
@@ -35,18 +32,25 @@ use crate::{
     MirPlaceBase, MirProgram, MirStatement, MirStatementKind, MirTempId, MirValue, MirValueKind,
 };
 use radix_hir::DefId;
+use radix_lexer::Span;
 
-/// The storage a host value lives in.
+/// Function-local storage key before pairing it with its owning host function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum HostBase {
+    /// A host binding; repeated assignments retain this storage identity.
     Local(MirLocalId),
+    /// A temporary with no unique local home found by [`temp_homes`].
     Temp(MirTempId),
 }
 
-/// One host value: a local or temp of one host function.
+/// One host storage identity, not a particular write generation or runtime tensor allocation.
+///
+/// The function ID prevents identically numbered locals/temps in different functions from joining.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct HostValue {
+    /// Host function owning the local/temp namespace.
     pub(super) function: MirFunctionId,
+    /// Bare storage key, with uniquely homed temps canonicalized to locals.
     pub(super) base: HostBase,
 }
 
@@ -59,14 +63,17 @@ pub(super) enum SlotKey {
     Result,
 }
 
-/// A kernel slot: the unit value identity is collected for.
+/// Selected kernel and binding key whose host storage-use set is collected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Slot {
+    /// Kernel function ID in the analyzed program, not its device-program vector index.
     pub(super) kernel: MirFunctionId,
+    /// Parameter argument position or return destination; not an ABI buffer binding number.
     pub(super) key: SlotKey,
 }
 
 impl Slot {
+    /// Name a parameter slot by zero-based call argument position, without checking its existence.
     #[must_use]
     pub(super) fn param(kernel: MirFunctionId, position: u32) -> Self {
         Self {
@@ -75,6 +82,7 @@ impl Slot {
         }
     }
 
+    /// Name the return-destination slot, even if calls discard or do not produce a result.
     #[must_use]
     pub(super) fn result(kernel: MirFunctionId) -> Self {
         Self {
@@ -83,9 +91,10 @@ impl Slot {
         }
     }
 
-    /// The parameter slot of `kernel` whose parameter local is `local`, when
-    /// the kernel declares one (maps a constructor resource's `source_local`
-    /// to its slot).
+    /// Map a resource's source local to the declaring kernel's first matching parameter position.
+    ///
+    /// Returns `None` for a nonparameter local or a position that does not fit in `u32`. The
+    /// position is in `kernel.params`, not a numeric interpretation of the local ID.
     #[must_use]
     pub(super) fn of_param_local(kernel: &MirFunction, local: MirLocalId) -> Option<Self> {
         let position = kernel
@@ -99,22 +108,41 @@ impl Slot {
 /// Everything the host call sites say about one slot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct SlotSites {
-    /// Every host value seen at a call site of the slot's kernel.
+    /// Every known storage identity seen at a call site; empty when none could be recovered.
+    /// Unknown occurrences do not erase identities already recorded here.
     pub(super) values: BTreeSet<HostValue>,
-    /// Some call site gave the slot no identity.
+    /// At least one occurrence lacked a bare storage identity; once set, later known sites cannot
+    /// restore strict join eligibility. Known values remain recorded alongside this marker.
     pub(super) unknown: bool,
 }
 
-/// Host call-site wiring of the selected kernels.
+/// Owned storage-use sets and aggregate call-order evidence for selected kernels.
+///
+/// Missing rows mean no recognized direct occurrence was recorded. Opaque kernels and unknown
+/// slots remain represented, but [`Self::same_host_values`] refuses them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct HostWiring {
+    /// Parameter/result occurrences, accumulated without path or generation distinctions.
     slots: BTreeMap<Slot, SlotSites>,
-    /// Kernels reached through something other than a direct host `Call`.
+    /// Selected kernels statically referenced other than as a recognized direct host callee.
     opaque: BTreeSet<MirFunctionId>,
-    /// `(a, b)`: some host function calls `a` before `b` within one iteration.
+    /// `(a, b)`: some host CFG ranks a site of `a` before a site of `b` in reverse postorder.
+    /// This can include mutually exclusive branches; [`Self::is_before`] also needs reachability.
     before: BTreeSet<(MirFunctionId, MirFunctionId)>,
     /// `(a, b)`: some host function can run a call of `b` after a call of `a`.
     reaches: BTreeSet<(MirFunctionId, MirFunctionId)>,
+    /// The first host call of each directly-called kernel, in program order
+    /// (the witness fact a dependency-cycle diagnostic points at).
+    first_calls: BTreeMap<MirFunctionId, FirstHostCall>,
+}
+
+/// One recorded host call of a kernel: the host function and the call
+/// statement's span. The entry-function flag is filled in by the caller that
+/// knows the package entry (see [`HostWiring::first_call`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FirstHostCall {
+    pub(super) host: MirFunctionId,
+    pub(super) span: Span,
 }
 
 impl HostWiring {
@@ -125,17 +153,18 @@ impl HostWiring {
         self.slots.get(&slot)
     }
 
-    /// Whether `kernel` was reached other than by a direct host `Call`.
+    /// Whether any statically recognized indirect reference made `kernel` opaque.
     #[cfg(test)]
     #[must_use]
     pub(super) fn is_opaque(&self, kernel: MirFunctionId) -> bool {
         self.opaque.contains(&kernel)
     }
 
-    /// Whether two slots hold the same host value(s): both sets non-empty,
-    /// neither slot unknown (nor its kernel opaque), and the sets EQUAL.
-    /// Partial overlap is not a join — a slot owning extra call sites owns
-    /// its own buffer.
+    /// Whether two slots have equal, nonempty storage-use sets with no unknown/opaque evidence.
+    ///
+    /// Partial overlap is insufficient: extra call sites can require distinct buffers. This method
+    /// does not forbid comparing slots of the same kernel; that exclusion is the constructor's
+    /// responsibility. Equal storage sets do not themselves prove value-generation equivalence.
     #[must_use]
     pub(super) fn same_host_values(&self, a: Slot, b: Slot) -> bool {
         let (Some(a_sites), Some(b_sites)) = (self.known(a), self.known(b)) else {
@@ -144,11 +173,40 @@ impl HostWiring {
         !a_sites.values.is_empty() && a_sites.values == b_sites.values
     }
 
-    /// Whether data `producer` writes reaches `consumer` only through a host
-    /// loop's carry: the host can run a call of `consumer` after a call of
-    /// `producer`, and never calls `producer` ahead of `consumer` within one
-    /// iteration. A kernel reached other than by a direct host `Call` has no
-    /// known call order, so no pair naming it is loop-carried.
+    /// Whether a known result slot shares any recorded storage with any parameter slot.
+    ///
+    /// Used to keep re-fed return buffers classified as consumed even when strict set equality
+    /// cannot join them, such as a producer called more often than its consumer or a self-update
+    /// across host iterations. Non-result, absent, unknown, and opaque result slots return `false`.
+    ///
+    /// Parameter slots are examined through their recorded known values even if they also carry
+    /// an unknown marker or belong to an opaque kernel. Partial overlap suffices and no call-order
+    /// check is made: this witnesses shared storage, not which write a later read observes.
+    #[must_use]
+    pub(super) fn result_value_feeds_a_param(&self, result: Slot) -> bool {
+        if !matches!(result.key, SlotKey::Result) {
+            return false;
+        }
+        let Some(sites) = self.known(result) else {
+            return false;
+        };
+        !sites.values.is_empty()
+            && self.slots.iter().any(|(slot, slot_sites)| {
+                matches!(slot.key, SlotKey::Param(_))
+                    && slot_sites
+                        .values
+                        .iter()
+                        .any(|value| sites.values.contains(value))
+            })
+    }
+
+    /// Whether distinct, nonopaque kernels meet the host-loop carry criterion.
+    ///
+    /// Some host CFG must reach a consumer call after a producer call, while no collected reverse
+    /// postorder places a producer site before a consumer site. This is the criterion used to omit
+    /// within-iteration scheduling edges; it does not inspect buffer identities or model iteration
+    /// counts. Evidence is accumulated across host functions, so any contrary `before` pair blocks
+    /// this classification.
     #[must_use]
     pub(super) fn is_loop_carried(&self, producer: MirFunctionId, consumer: MirFunctionId) -> bool {
         producer != consumer
@@ -158,6 +216,35 @@ impl HostWiring {
             && !self.before.contains(&(producer, consumer))
     }
 
+    /// Whether the collected call-order facts support `first` before `second`.
+    /// The RPO comparison alone can order mutually exclusive branch sites, so
+    /// this also requires a reachable-after witness and two direct kernels.
+    #[must_use]
+    pub(super) fn is_before(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
+        first != second
+            && !self.opaque.contains(&first)
+            && !self.opaque.contains(&second)
+            && self.before.contains(&(first, second))
+            && self.reaches.contains(&(first, second))
+    }
+
+    /// The first host call of `kernel` in program order, with the
+    /// entry-function provenance flag for `entry` (the package's entry
+    /// function, when one exists). `None` when no direct host `Call` reaches
+    /// the kernel.
+    #[must_use]
+    pub(super) fn first_call(
+        &self,
+        kernel: MirFunctionId,
+        entry: Option<MirFunctionId>,
+    ) -> Option<CycleHostCall> {
+        self.first_calls.get(&kernel).map(|call| CycleHostCall {
+            host: call.host,
+            span: call.span,
+            in_entry_function: entry == Some(call.host),
+        })
+    }
+
     fn known(&self, slot: Slot) -> Option<&SlotSites> {
         if self.opaque.contains(&slot.kernel) {
             return None;
@@ -165,6 +252,7 @@ impl HostWiring {
         self.slots.get(&slot).filter(|sites| !sites.unknown)
     }
 
+    /// Accumulate one occurrence; an unknown occurrence permanently blocks strict equality joins.
     fn record(&mut self, slot: Slot, value: Option<HostValue>) {
         let sites = self.slots.entry(slot).or_default();
         match value {
@@ -176,8 +264,15 @@ impl HostWiring {
     }
 }
 
-/// Collect the host call-site wiring of `selected_kernels` from every host
-/// (non-device-stage) function of `program`.
+/// Collect storage-use and ordering facts for `selected_kernels` from non-device-stage functions.
+///
+/// Selected source `DefId`s are resolved using the program's function metadata. Call arguments
+/// must be in signature order; function, block, local, and temporary identities must be coherent
+/// within this program. No interner or type arena is needed. Empty selection yields empty facts.
+///
+/// Temp homes are recomputed for each host function before traversal. Storage-use collection scans
+/// all blocks, while call-order evidence comes only from entry-reachable direct call sites. No
+/// program nodes are changed and unsupported identities become unknown instead of diagnostics.
 #[must_use]
 pub(super) fn collect_host_wiring(
     program: &MirProgram,
@@ -196,6 +291,7 @@ pub(super) fn collect_host_wiring(
         selected: selected_kernels,
         by_source,
         function: None,
+        temp_homes: BTreeMap::new(),
         wiring: HostWiring::default(),
     };
     for function in program
@@ -204,6 +300,7 @@ pub(super) fn collect_host_wiring(
         .filter(|function| function.shader_stage.is_none())
     {
         collector.function = Some(function.id);
+        collector.temp_homes = temp_homes(function);
         collector.visit_function(function);
         let sites = collector.call_sites(function);
         let order = call_order(function, &sites);
@@ -213,27 +310,91 @@ pub(super) fn collect_host_wiring(
     collector.wiring
 }
 
+/// Visitor state across host functions; local canonicalization is replaced for each caller.
 struct Collector<'a> {
+    /// Kernel function IDs whose direct and indirect occurrences matter to construction.
     selected: &'a BTreeSet<MirFunctionId>,
     /// Selected kernels by their source definition.
     by_source: Vec<(DefId, MirFunctionId)>,
+    /// Current host function; `None` before the first function traversal.
     function: Option<MirFunctionId>,
+    /// The local each temp of the function being visited is moved into by a
+    /// plain operand assign (`Temp(k)` is the call destination, the local is
+    /// the `let` binding). A temp moved into more than one local has no
+    /// home. Canonicalizing the temp to its local's identity is what joins a
+    /// call's result slot to the later call sites that read the binding —
+    /// without it the lowering's temp-then-move shape would record the
+    /// producer and the consumer under different identities.
+    temp_homes: BTreeMap<MirTempId, MirLocalId>,
+    /// Accumulated facts across all visited host functions.
     wiring: HostWiring,
+}
+
+/// The local each temp lands in, from the function's plain operand assigns:
+/// `local ← Temp(k)` (the lowering's temp-then-move shape for a call whose
+/// result binds to a `let`). A temp assigned into two different locals is
+/// ambiguous and gets no home; a local reassigned from several temps is the
+/// loop-carry shape and keeps every temp's home.
+///
+/// This is a function-wide syntactic mapping, not copy propagation: paths, move order, and later
+/// writes are not analyzed. Projected sources/destinations and non-operand computations do not
+/// establish homes. Repeated copies to the same local are unambiguous.
+fn temp_homes(function: &MirFunction) -> BTreeMap<MirTempId, MirLocalId> {
+    let mut homes: BTreeMap<MirTempId, MirLocalId> = BTreeMap::new();
+    let mut ambiguous: BTreeSet<MirTempId> = BTreeSet::new();
+    let moved_temp = |value: &MirValue| -> Option<MirTempId> {
+        let MirValueKind::Operand(operand) = &value.kind else {
+            return None;
+        };
+        match operand {
+            MirOperand::Temp(temp) => Some(*temp),
+            MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+                MirPlaceBase::Temp(temp) => Some(temp),
+                MirPlaceBase::Local(_) => None,
+            },
+            _ => None,
+        }
+    };
+    for data in &function.blocks {
+        for statement in &data.statements {
+            let MirStatementKind::Assign { place, value } = &statement.kind else {
+                continue;
+            };
+            let Some(temp) = moved_temp(value) else {
+                continue;
+            };
+            if place.projections.is_empty()
+                && let MirPlaceBase::Local(local) = place.base
+                && homes.insert(temp, local).is_some_and(|home| home != local)
+            {
+                ambiguous.insert(temp);
+            }
+        }
+    }
+    homes.retain(|temp, _| !ambiguous.contains(temp));
+    homes
 }
 
 impl Collector<'_> {
     /// The value identity of `base` inside the host function being visited
-    /// (`None` outside any function).
+    /// (`None` outside any function). A temp with a home carries its local's
+    /// identity: the call result it holds is the binding the later call
+    /// sites read.
     fn host_value(&self, base: &MirPlaceBase) -> Option<HostValue> {
+        let base = match base {
+            MirPlaceBase::Local(local) => HostBase::Local(*local),
+            MirPlaceBase::Temp(temp) => self
+                .temp_homes
+                .get(temp)
+                .map_or(HostBase::Temp(*temp), |local| HostBase::Local(*local)),
+        };
         Some(HostValue {
             function: self.function?,
-            base: match base {
-                MirPlaceBase::Local(local) => HostBase::Local(*local),
-                MirPlaceBase::Temp(temp) => HostBase::Temp(*temp),
-            },
+            base,
         })
     }
 
+    /// Projected elements/fields cannot stand for an entire tensor binding, so withhold identity.
     fn place_identity(&self, place: &MirPlace) -> Option<HostValue> {
         if place.projections.is_empty() {
             self.host_value(&place.base)
@@ -242,6 +403,7 @@ impl Collector<'_> {
         }
     }
 
+    /// Admit only bare addressable storage; constants and block-local values lack a binding key.
     fn operand_identity(&self, operand: &MirOperand) -> Option<HostValue> {
         match operand {
             MirOperand::Place(place) => self.place_identity(place),
@@ -250,6 +412,8 @@ impl Collector<'_> {
         }
     }
 
+    /// Resolve a direct callee to the selected set; closures and dynamic function values return
+    /// `None` rather than being treated as ordinary argument-position calls.
     fn selected_direct(&self, callee: &MirCallee) -> Option<MirFunctionId> {
         let id = match callee {
             MirCallee::Function(id)
@@ -260,6 +424,7 @@ impl Collector<'_> {
         self.selected.contains(&id).then_some(id)
     }
 
+    /// Find the first selected kernel with this source definition; `None` means no selected match.
     fn kernel_of_definition(&self, source: DefId) -> Option<MirFunctionId> {
         self.by_source
             .iter()
@@ -287,6 +452,7 @@ impl Collector<'_> {
         sites
     }
 
+    /// Disable strict joins/order for a selected kernel with an indirect reference; ignore others.
     fn mark_opaque(&mut self, id: MirFunctionId) {
         if self.selected.contains(&id) {
             self.wiring.opaque.insert(id);
@@ -309,7 +475,18 @@ impl MirVisitor for Collector<'_> {
             walk_stmt(self, stmt);
             return;
         };
+        if let Some(host) = self.function {
+            self.wiring
+                .first_calls
+                .entry(kernel)
+                .or_insert(FirstHostCall {
+                    host,
+                    span: stmt.span,
+                });
+        }
         for (position, arg) in args.iter().enumerate() {
+            // Well-formed signatures fit the position key; oversized input collapses to the
+            // maximum key instead of panicking here. This visitor is not an arity validator.
             let slot = Slot::param(kernel, u32::try_from(position).unwrap_or(u32::MAX));
             let identity = self.operand_identity(arg);
             self.wiring.record(slot, identity);
@@ -342,6 +519,8 @@ impl MirVisitor for Collector<'_> {
         walk_callee(self, callee);
     }
 
+    // A closure's function identity can escape before any call; treating that reference as opaque
+    // avoids equating its captures/calling convention with positional host tensor arguments.
     fn visit_value(&mut self, value: &MirValue) {
         if let MirValueKind::Closure(closure) = &value.kind {
             self.mark_opaque(closure.function);
@@ -349,6 +528,7 @@ impl MirVisitor for Collector<'_> {
         walk_value(self, value);
     }
 
+    // A selected function used as data is conservatively opaque, even without a witnessed call.
     fn visit_operand(&mut self, operand: &MirOperand) {
         if let MirOperand::Constant(MirConstant::Function(id)) = operand {
             self.mark_opaque(*id);

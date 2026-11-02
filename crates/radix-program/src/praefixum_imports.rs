@@ -1,26 +1,19 @@
-//! ST2-2.6 / ST2-2.11: the program layer answers import-effect questions.
+//! Resolve imported effects for package-level compile-time evaluation.
 //!
-//! `radix-module` can prove a comptime body pure only inside its own module;
-//! `radix_semantic::passes::praefixum::function_effect` asks an
-//! [`ImportedEffects`] about every place a body reaches into an import.
-//! [`PackageImportEffects`] answers from the analyzed nodes of a package: it
-//! resolves an import namespace to a sibling module through the package's
-//! [`ModuleGraph`] or to a library module through the importing node's
-//! expanded library bindings, the member to a top-level function or constant
-//! of that module, and judges a function by running `function_effect` over
-//! the module's own HIR with a resolver for that module's own imports.
+//! The semantic `function_effect` walk understands one module's HIR. `PackageImportEffects` supplies
+//! its cross-module answers from analyzed package nodes, their import graph and export maps, and an
+//! optional owned table of analyzed library bodies. Definition IDs and symbols are interpreted only
+//! in their home module; recursive walks switch both the module and its import scope.
 //!
-//! Library bodies ride a caller-supplied [`LibraryBodies`] table rather than
-//! the [`crate::library::LibraryInterfaceCache`]: the deferral hook runs the
-//! MIR callback with the cache mutably borrowed, so the resolver owns the
-//! analyzed library modules it may walk.
+//! Unresolved or unsupported references return `ImportedCallee::Unavailable` rather than a purity
+//! guess. Package namespace lookups require an installed export; selective imports have no namespace
+//! lookup here. Known functions are checked transitively; top-level constants are classified as pure
+//! values. Recursion is guarded and memoized by module plus definition identity, with provisional
+//! pure answers kept out of the cache until the outer walk finishes.
 //!
-//! The answer for anything not resolved is [`ImportedCallee::Unavailable`]: an
-//! unknown or unexported member, a bodyless library function, a method whose
-//! receiver no sibling import exports or that has no such method there, a
-//! selective import, a library with no supplied body. A wrong `Pure` would be an unsound
-//! build, so `Pure` is only ever the answer for a proven pure function or a
-//! top-level constant.
+//! This module does not load libraries, execute compile-time code, or emit diagnostics. The deferred
+//! evaluation path in `mir/praefixum_link.rs` consumes these answers. Library bodies are owned here
+//! because evaluation can hold the shared library cache mutably during the same callback.
 
 use crate::LibraryImportBinding;
 use crate::analyze::{AnalyzedProgramNode, ModuleGraph, ModuleId};
@@ -39,29 +32,41 @@ type LibraryKey = (String, Vec<String>);
 ///
 /// Owned by the resolver: the deferral hook runs the MIR callback with the
 /// library cache mutably borrowed for the same call, so the answers cannot
-/// borrow the cache.
+/// borrow the cache. Each value must be a coherent analyzed module under the canonical provider and
+/// module-path key, not an importer's alias. An empty table makes every library lookup unavailable;
+/// constructing this map does not resolve or read library files.
 pub type LibraryBodies = BTreeMap<(String, Vec<String>), AnalyzedModule>;
 
 /// Per-module, per-definition answers plus the cycle guard for one program
 /// walk. The module half is a sibling [`ModuleId`] or a library identity.
 #[derive(Default)]
 struct ImportMemo {
+    // DefIds are module-local, so neither memo nor recursion guard may key on a DefId alone.
     done: HashMap<(Home, DefId), ImportedCallee>,
     in_progress: HashSet<(Home, DefId)>,
     /// Times the guard answered for a function still being judged.
     cycle_hits: u32,
+    /// Active cross-module function judgments; only depth zero can finalize a cyclic pure result.
     depth: u32,
 }
 
 /// The module a function is defined in: a package sibling or a library.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Home {
+    /// Package-local graph identity, used to select that node's arenas and import edges.
     Package(ModuleId),
+    /// Canonical provider/module identity, independent of any importer's alias.
     Library(LibraryKey),
 }
 
 /// Import-effect answers over the analyzed nodes of a package, for the
 /// references of one module (`from`).
+///
+/// `nodes`, graph edges, resolver-installed interfaces, and namespace export maps must come from the
+/// same analysis. References passed through `ImportedEffects` must use `from`'s `DefIds` and interner.
+/// Queries mutate only a private memo; absence yields `Unavailable`, not a diagnostic or a file
+/// lookup. `Pure` is an effect classification, not a guarantee of termination or evaluability on a
+/// particular MIR route. A fresh resolver is required when the analyzed program changes.
 pub struct PackageImportEffects<'a> {
     nodes: &'a BTreeMap<ModuleId, AnalyzedProgramNode>,
     imports: &'a ModuleGraph,
@@ -74,6 +79,11 @@ pub struct PackageImportEffects<'a> {
 }
 
 impl<'a> PackageImportEffects<'a> {
+    /// Start an effect resolver for `from` with no library bodies or memoized answers.
+    ///
+    /// `from` should identify a node in `nodes`, and local edges must address nodes in that same map.
+    /// Missing nodes or edges are tolerated and make the affected lookup unavailable. Construction
+    /// does not validate graph consistency or perform an effect walk.
     #[must_use]
     pub fn new(
         nodes: &'a BTreeMap<ModuleId, AnalyzedProgramNode>,
@@ -92,6 +102,9 @@ impl<'a> PackageImportEffects<'a> {
     /// Supply the analyzed library modules the resolver may walk for library
     /// references. A reference whose library or member is absent stays
     /// `Unavailable`.
+    ///
+    /// Replaces, rather than extends, the owned table and does not clear existing memoized answers.
+    /// Install it before querying the resolver so cached answers cannot describe a previous table.
     #[must_use]
     pub fn with_library_bodies(mut self, libraries: LibraryBodies) -> Self {
         self.libraries = libraries;
@@ -159,7 +172,7 @@ impl<'s> Scope<'s> {
                 }
                 ImportedReferenceKind::Call => {
                     match top_level_function(&target.analysis, &member) {
-                        Some(def_id) => self.function(Home::Package(target_id.clone()), def_id),
+                        Some(def_id) => self.function(&Home::Package(target_id.clone()), def_id),
                         None => ImportedCallee::Unavailable,
                     }
                 }
@@ -206,7 +219,7 @@ impl<'s> Scope<'s> {
         let Some(def_id) = genus_method(&home.analysis, &genus, &method) else {
             return ImportedCallee::Unavailable;
         };
-        self.function(Home::Package(home_id.clone()), def_id)
+        self.function(&Home::Package(home_id.clone()), def_id)
     }
 
     /// The local edge of `module_id` whose installed file interface exports
@@ -279,15 +292,15 @@ impl<'s> Scope<'s> {
                 if !function_has_body(analysis, def_id) {
                     return ImportedCallee::Unavailable;
                 }
-                self.function(Home::Library(key), def_id)
+                self.function(&Home::Library(key), def_id)
             }
             ImportedReferenceKind::Method => ImportedCallee::Unavailable,
         }
     }
 
     /// The effect of one function, memoized with a cycle guard.
-    fn function(&mut self, home: Home, def_id: DefId) -> ImportedCallee {
-        let key = (home.clone(), def_id);
+    fn function(&mut self, home: &Home, def_id: DefId) -> ImportedCallee {
+        let key = ((*home).clone(), def_id);
         if let Some(known) = self.memo.done.get(&key) {
             return known.clone();
         }
@@ -299,7 +312,7 @@ impl<'s> Scope<'s> {
         }
         let nodes: &'s BTreeMap<ModuleId, AnalyzedProgramNode> = self.nodes;
         let libraries: &'s LibraryBodies = self.libraries;
-        let module = match &home {
+        let module = match home {
             Home::Package(module_id) => nodes.get(module_id).map(|node| &node.analysis),
             Home::Library(key) => libraries.get(key),
         };
@@ -314,7 +327,7 @@ impl<'s> Scope<'s> {
                 nodes,
                 imports: self.imports,
                 libraries,
-                from: home.clone(),
+                from: (*home).clone(),
                 memo: &mut *self.memo,
             };
             function_effect(
@@ -405,6 +418,7 @@ fn genus_method(analysis: &AnalyzedModule, genus: &str, method: &str) -> Option<
     })
 }
 
+/// Find a declaration by its defining module's spelling; this alone does not prove it has a body.
 fn top_level_function(analysis: &AnalyzedModule, name: &str) -> Option<DefId> {
     analysis.hir.items.iter().find_map(|item| {
         let HirItemKind::Function(function) = &item.kind else {
@@ -414,6 +428,7 @@ fn top_level_function(analysis: &AnalyzedModule, name: &str) -> Option<DefId> {
     })
 }
 
+/// Library calls need an executable HIR body, not merely a signature in an installed interface.
 fn function_has_body(analysis: &AnalyzedModule, def_id: DefId) -> bool {
     analysis.hir.items.iter().any(|item| {
         item.def_id == def_id
@@ -421,6 +436,7 @@ fn function_has_body(analysis: &AnalyzedModule, def_id: DefId) -> bool {
     })
 }
 
+/// Constants are pure value references here; evaluation and value availability are separate checks.
 fn has_top_level_constant(analysis: &AnalyzedModule, name: &str) -> bool {
     analysis.hir.items.iter().any(|item| {
         matches!(&item.kind, HirItemKind::Constant(konst)
