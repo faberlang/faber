@@ -515,8 +515,8 @@ fn same_value(a: &Value, b: &Value) -> bool {
 fn round_term(value: Value, round_f32: bool) -> Value {
     match value {
         Value::Float(v) if round_f32 => {
-            // cast: reduction results explicitly round through binary32 when requested.
-            Value::Float(f64::from(v as f32))
+            // Reduction results explicitly round through binary32 when requested.
+            Value::Float(f64::from(crate::round_f64_to_f32(v)))
         }
         other => other,
     }
