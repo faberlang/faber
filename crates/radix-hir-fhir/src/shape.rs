@@ -3,7 +3,7 @@
 //! Positional postcard fields can shift when a reachable type changes without a schema-version
 //! bump. This module traces `HirArtifact::Deserialize` with `serde_reflection`, serializes the
 //! completed ordered registry, and takes a 64-bit prefix of its SHA-256 digest. Unit writers store
-//! the result beside [`crate::SCHEMA_VERSION`]; [`crate::decode()`] and the MessagePack header
+//! the result beside [`crate::SCHEMA_VERSION`]; [`crate::decode()`] and the `MessagePack` header
 //! gates compare it before typed payload decoding. Package DTO/envelope shapes are not traced here.
 //!
 //! The description includes reachable container/field names, field order, enum indices, and payload
@@ -100,7 +100,7 @@ pub(crate) fn shape_hash_of<T: DeserializeOwned>() -> Result<u64, ReflectionErro
 /// implementation fallback, not a reserved hash value or a guarantee that tracing succeeded when
 /// the result is compared on load. The `artifact_shape_is_traceable` test separately requires
 /// successful derivation and a nonzero value for the current artifact root. The fingerprint does
-/// not cover the MessagePack DTO definitions or replace the explicit schema-version and integrity
+/// not cover the `MessagePack` DTO definitions or replace the explicit schema-version and integrity
 /// checks.
 #[must_use]
 pub fn wire_shape_hash() -> u64 {
