@@ -364,11 +364,14 @@ impl DenseStorage {
             Self::U32(_) => Some(DenseKind::U32),
             Self::U64(_) => Some(DenseKind::U64),
             Self::Bool(_) => Some(DenseKind::Bool),
-            Self::Record { .. } | Self::Values(_) | Self::VectorValues { .. } => None,
             // A deferred twin answers before any array exists: its kind is
             // part of the deferral (the typed download path checks it).
             Self::FreshZeros { kind, .. } => Some(*kind),
-            Self::FreshRecordZeros { .. } | Self::FreshVectorZeros { .. } => None,
+            Self::Record { .. }
+            | Self::Values(_)
+            | Self::VectorValues { .. }
+            | Self::FreshRecordZeros { .. }
+            | Self::FreshVectorZeros { .. } => None,
         }
     }
 
@@ -592,7 +595,7 @@ impl DenseStorage {
                         .then(|| row.copy_from_slice(&encoded))
                 })
             }
-            (Self::Values(items), v) | (Self::VectorValues { items, .. }, v) => {
+            (Self::Values(items) | Self::VectorValues { items, .. }, v) => {
                 items.get_mut(index).map(|s| *s = v.clone())
             }
             _ => None,
