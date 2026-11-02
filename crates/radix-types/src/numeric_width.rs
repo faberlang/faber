@@ -984,7 +984,7 @@ pub fn lower_ranged_word(
         RangeBoundExpr::Unbounded {
             negative: false, ..
         } => Some(RangeEnd::PosInf),
-        RangeBoundExpr::Name { .. } => None,
+        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
     };
     let (Some(lo), Some(hi)) = (end(&range.lo), end(&range.hi)) else {
         return Some(fail(WidthLowerIssue::RangedBoundNotConstant, types));
@@ -1138,7 +1138,7 @@ pub fn lower_ranged_list(
         RangeBoundExpr::Unbounded {
             negative: false, ..
         } => Some(RangeEnd::PosInf),
-        RangeBoundExpr::Name { .. } => None,
+        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
     };
     let (Some(lo), Some(hi)) = (end(&range.lo), end(&range.hi)) else {
         report(WidthLowerIssue::RangedListBoundNotConstant);
