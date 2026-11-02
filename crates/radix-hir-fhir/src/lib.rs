@@ -13,7 +13,7 @@
 //! have their own arenas. The shape hash describes the schema, not payload content.
 //!
 //! Package envelopes have an independent schema: [`encode_package_msgpack`] and
-//! [`decode_package_msgpack`] implement the live named-field MessagePack format.
+//! [`decode_package_msgpack`] implement the live named-field `MessagePack` format.
 //! [`encode_package`] and [`decode_package`] expose the legacy postcard envelope;
 //! the live decoder does not fall back to it. Package structure and errors live in
 //! [`package`], separately from the unit contract.
@@ -64,7 +64,7 @@ pub use error::HirArtifactError;
 pub use shape::wire_shape_hash;
 // The MessagePack package codecs are the live `.fhirpkg` wire; the postcard
 // package codec below is the legacy path.
-/// Live named-field MessagePack package codec, implemented in `msgpack.rs`.
+/// Live named-field `MessagePack` package codec, implemented in `msgpack.rs`.
 pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
 /// Package metadata and legacy postcard codec, defined in [`package`].
 pub use package::{
