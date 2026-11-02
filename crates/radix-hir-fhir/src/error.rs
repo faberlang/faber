@@ -3,6 +3,7 @@
 //! Codec errors, incompatible headers, dangling identities, and invalid snapshots remain
 //! distinct so callers can classify failures without parsing prose. `Display` supplies
 //! an English explanation; product diagnostic conversion lives in the module driver.
+//! Package codecs have their own error types and can wrap or render these unit failures.
 //! Only a postcard error is retained as an `Error::source`. This module emits no
 //! diagnostics, performs no I/O, and does not recover or return partial artifacts.
 
@@ -20,6 +21,8 @@ use std::fmt;
 /// to inspect its bytes. [`crate::decode()`] returns these errors for wire/integrity
 /// failures; the module driver can return them later while rebuilding live arenas.
 /// Only [`Self::Malformed`] exposes an underlying error through `std::error::Error::source`.
+/// A returned failure records the first violated gate, not an inventory of all defects; header
+/// incompatibility can stop decoding before the rest of the snapshot is inspected.
 #[derive(Debug)]
 pub enum HirArtifactError {
     /// Postcard rejected a wire value for a reason other than unexpected end of input.
@@ -53,24 +56,28 @@ pub enum HirArtifactError {
     /// For sparse identity registries, membership rather than numeric range is the
     /// relevant check; `arena_size` is contextual, not a promise of dense numbering.
     DanglingIndex {
-        /// Human-readable arena name (e.g. "interner", "types").
+        /// Arena or identity namespace, such as `Symbol`, `TypeId`, or `DefId`. Interpret `index`
+        /// using this context rather than assuming every failure refers to a vector position.
         kind: &'static str,
         /// Snapshot-provided numeric index or identity value.
         index: u32,
-        /// Entry count in the relevant arena or identity registry.
+        /// Entry count in the relevant arena or collected identity registry, not the largest
+        /// accepted identity. Builtin and synthesized-companion ID families have separate rules.
         arena_size: usize,
     },
 
     /// A decoded snapshot violates a structural constraint, or a unit has trailing bytes.
-    /// Examples include duplicate keyed rows and invalid internal arena references.
+    /// Examples include duplicate keyed rows, inconsistent eligibility proof/dependency records,
+    /// invalid internal arena references, and unsupported imported field-initializer forms.
     ///
     /// Distinct from [`Self::Malformed`], which is a codec failure, and from
     /// [`Self::DanglingIndex`], which identifies one unresolved numeric reference.
     /// Live-arena reconstruction can return this even after unit decoding succeeded.
     MalformedSnapshot {
-        /// Human-readable arena name (e.g. "types", "interner").
+        /// Snapshot component or invariant family, such as `types`, `interner`, or
+        /// `kernel eligibility`; not necessarily an arena name.
         kind: &'static str,
-        /// Description of the structural problem.
+        /// Explanatory structural detail; match the variant rather than parsing this prose.
         detail: String,
     },
 
