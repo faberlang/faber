@@ -1040,7 +1040,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Type::Primitive(Primitive::Textus) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),
-                Value::Instans(value) => Ok(Value::Str(value.to_rfc3339())),
+                Value::Instans(value) => Ok(Value::Str(value.to_rfc3339().into())),
                 _ => Err(RunnerError::conversion(
                     span,
                     "valor to textus conversion failed",
@@ -1285,7 +1285,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Some(Value::Float(0.0))
             }
             Type::Primitive(Primitive::Textus | Primitive::Ascii) => {
-                Some(Value::Str(String::new()))
+                Some(Value::Str(String::new().into()))
             }
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 Some(Value::Octeti(Vec::new()))

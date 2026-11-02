@@ -122,7 +122,7 @@ pub use shuffle::configure_shuffle_seed;
 /// Execution measurement carriers defined in [`stats`].
 pub use stats::{FunctionStats, IntrinsicStats, RunnerStats};
 /// Runtime carriers and display context defined in [`value`].
-pub use value::{FieldOrder, MapKey, Value};
+pub use value::{FieldOrder, MapKey, Text, Value};
 
 use fast_plan::{FastBlock, FastOp, FastOpKind, FastOperand, PlanSlot};
 use handroll::{FxHashMap, FxHashSet};
@@ -2875,7 +2875,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             error_place,
                             terminator.span,
                         ) {
-                            Ok(true) => Ok(CallOutcome::Err(Value::Str(error.message))),
+                            Ok(true) => Ok(CallOutcome::Err(Value::Str(error.message.into()))),
                             Ok(false) => {
                                 self.fail(RunnerError::internal(
                                     terminator.span,
@@ -3677,7 +3677,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 self.flush_dispatcher()?;
                 if let Some(fault) = self.take_dispatcher_fault(span)? {
                     if fault.owner == owner {
-                        return Ok(CallOutcome::Err(Value::Str(fault.text)));
+                        return Ok(CallOutcome::Err(Value::Str(fault.text.into())));
                     }
                     // An earlier launch of an outer block failed first: it
                     // unwinds to that block at the next delivery point.
@@ -4165,12 +4165,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirConstant::UInt(value) => Value::UInt(*value),
             MirConstant::Float(value) => Value::Float(*value),
             MirConstant::Bool(value) => Value::Bool(*value),
-            MirConstant::String(symbol) => Value::Str(self.interned_textus(*symbol)),
+            MirConstant::String(symbol) => Value::Str(self.interned_textus(*symbol).into()),
             MirConstant::Ascii(symbol) => {
                 let text = self.interned_ascii(*symbol);
                 match text.as_bytes() {
                     [b] => Value::Ascii(*b),
-                    _ => Value::Str(text),
+                    _ => Value::Str(text.into()),
                 }
             }
             MirConstant::Nil => Value::Nil,
@@ -5371,11 +5371,11 @@ fn failure_channel_value(
 ) -> Value {
     match (database_fault, fault, channel) {
         (Some(facts), _, Primitive::Ignotum | Primitive::Valor) => database_fault_value(&facts),
-        (Some(_), _, _) => Value::Str(message),
+        (Some(_), _, _) => Value::Str(message.into()),
         (_, Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
             routes::fault_record_value(&kind, &path)
         }
-        (_, _, _) => Value::Str(message),
+        (_, _, _) => Value::Str(message.into()),
     }
 }
 
@@ -5402,8 +5402,8 @@ fn database_fault_value(facts: &[(String, String)]) -> Value {
             "row" | "primary_code" | "extended_code" => value
                 .parse::<i64>()
                 .map(Value::Int)
-                .unwrap_or_else(|_| Value::Str(value.clone())),
-            _ => Value::Str(value.clone()),
+                .unwrap_or_else(|_| Value::Str(value.clone().into())),
+            _ => Value::Str(value.clone().into()),
         };
         fields.insert(MapKey::Str(key.clone()), item);
     }
@@ -5442,10 +5442,11 @@ fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Inter
             handroll::Magnus::parse_decimal(digits).is_ok_and(|left| left == **right)
         }
         (MirConstant::String(symbol), Value::Str(right)) => {
-            radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol)) == *right
+            radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol)).as_str()
+                == right.as_str()
         }
         (MirConstant::Ascii(symbol), Value::Str(right)) => {
-            decode_ascii_payload(interner.resolve(*symbol)) == *right
+            decode_ascii_payload(interner.resolve(*symbol)).as_str() == right.as_str()
         }
         (MirConstant::Ascii(symbol), Value::Ascii(right)) => {
             decode_ascii_payload(interner.resolve(*symbol)).as_bytes() == [*right]

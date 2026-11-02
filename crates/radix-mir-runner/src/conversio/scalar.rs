@@ -144,7 +144,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         if let Some(width) = decimal_source_width(self.types, source_ty) {
             if let Value::Dec(carrier, scale) = value {
-                return Ok(Value::Str(crate::decimal::format(carrier, scale)));
+                return Ok(Value::Str(crate::decimal::format(carrier, scale).into()));
             }
             let carrier = match value {
                 Value::Int(value) => decimal_carrier_value(value, width, span)?,
@@ -156,7 +156,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     ));
                 }
             };
-            return Ok(Value::Str(format_decimal_carrier(carrier, width)));
+            return Ok(Value::Str(format_decimal_carrier(carrier, width).into()));
         }
         if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Json)) {
             let value = self.prepare_tensor_escape(value, span)?;
@@ -169,25 +169,25 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "json to textus conversion failed",
                 ));
             }
-            return Ok(Value::Str(self.value_to_json_wire(&value, span)?));
+            return Ok(Value::Str(self.value_to_json_wire(&value, span)?.into()));
         }
         Ok(Value::Str(match value {
             Value::Str(text) => text,
-            Value::Ascii(b) => char::from(b).to_string(),
-            Value::Char(ch) => ch.to_string(),
-            Value::Int(v) => v.to_string(),
-            Value::UInt(v) => v.to_string(),
+            Value::Ascii(b) => char::from(b).to_string().into(),
+            Value::Char(ch) => ch.to_string().into(),
+            Value::Int(v) => v.to_string().into(),
+            Value::UInt(v) => v.to_string().into(),
             // Preserve exact decimal digits and the sign without an intermediate float conversion.
-            Value::Magnus(v) => v.to_string(),
+            Value::Magnus(v) => v.to_string().into(),
             Value::Float(v) => match Self::element_display_width(source_ty, self.types, 0) {
                 // Declared narrower float: same repr as `print`/interpolation.
                 Some(width) if width != NumericWidth::F64 => {
-                    crate::value::display_float_at_width(v, Some(width))
+                    crate::value::display_float_at_width(v, Some(width)).into()
                 }
-                _ => v.to_string(),
+                _ => v.to_string().into(),
             },
-            Value::Bool(v) => v.to_string(),
-            Value::Instans(v) => v.to_rfc3339(),
+            Value::Bool(v) => v.to_string().into(),
+            Value::Instans(v) => v.to_rfc3339().into(),
             Value::Sermo(sermo) => {
                 return self.materialize_sermo_textus(sermo, recovery, span);
             }
@@ -233,7 +233,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         match String::from_utf8(bytes) {
-            Ok(text) => Ok(Value::Str(text)),
+            Ok(text) => Ok(Value::Str(text.into())),
             Err(_) => self.recover_or_fail(recovery, span, trap_text::BYTES_TO_TEXT_FAILED),
         }
     }
@@ -1074,9 +1074,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     let tokens = self.display_tokens();
                     (tokens.true_.clone(), tokens.false_.clone())
                 };
-                if text == true_word {
+                if text.as_str() == true_word {
                     Ok(Value::Bool(true))
-                } else if text == false_word {
+                } else if text.as_str() == false_word {
                     Ok(Value::Bool(false))
                 } else {
                     self.recover_or_fail(recovery, span, "text to bivalens conversion failed")
@@ -1128,7 +1128,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Unbounded integer and tensor byte encodings are routed by `convert_to_octeti_from` instead.
     pub(crate) fn convert_to_octeti(&self, value: Value, span: Span) -> Result<Value, RunnerError> {
         Ok(match value {
-            Value::Str(text) => Value::Octeti(text.into_bytes()),
+            Value::Str(text) => Value::Octeti(text.as_bytes().to_vec()),
             Value::Octeti(bytes) => Value::Octeti(bytes),
             Value::Array(items) => {
                 let bytes = items
@@ -1303,7 +1303,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             // Normalize instants to wire strings before Faber-side serializers inspect the
             // carrier; an instant object is not itself a JSON string node.
-            Value::Instans(value) => Value::Str(value.to_rfc3339()),
+            Value::Instans(value) => Value::Str(value.to_rfc3339().into()),
             other => other,
         })
     }
@@ -1549,7 +1549,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             };
             text.push_str(&part);
         }
-        Ok(Value::Str(text))
+        Ok(Value::Str(text.into()))
     }
 
     /// Format a nonnegative integer as zero-padded digits at a literal ASCII capacity.
@@ -1606,7 +1606,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 } else if width == 1 {
                     Ok(Value::Ascii(digits.as_bytes()[0]))
                 } else {
-                    Ok(Value::Str(format!("{digits:0>width$}")))
+                    Ok(Value::Str(format!("{digits:0>width$}").into()))
                 };
             }
             other => {
@@ -1621,7 +1621,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let byte = digits.as_bytes()[0];
                 Ok(Value::Ascii(byte))
             }
-            Some(digits) => Ok(Value::Str(digits)),
+            Some(digits) => Ok(Value::Str(digits.into())),
             None => self.recover_or_fail(recovery, span, "ascii_pack_width_overflow"),
         }
     }
@@ -1763,9 +1763,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         match value {
             Value::Ascii(b) => Ok(Value::Ascii(b)),
             // Numeric conversion spells decimal digits, not a character with that numeric code.
-            Value::Int(n) => Ok(Value::Str(n.to_string())),
-            Value::UInt(n) => Ok(Value::Str(n.to_string())),
-            Value::Magnus(n) => Ok(Value::Str(n.to_string())),
+            Value::Int(n) => Ok(Value::Str(n.to_string().into())),
+            Value::UInt(n) => Ok(Value::Str(n.to_string().into())),
+            Value::Magnus(n) => Ok(Value::Str(n.to_string().into())),
             Value::Str(text) => {
                 if text.is_ascii() {
                     Ok(Value::Str(text))
@@ -1776,7 +1776,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Octeti(bytes) => {
                 if bytes.is_ascii() {
                     String::from_utf8(bytes)
-                        .map(Value::Str)
+                        .map(|text| Value::Str(text.into()))
                         .map_err(|_| RunnerError::internal(span, "ascii bytes failed UTF-8 decode"))
                 } else {
                     self.recover_or_fail(recovery, span, trap_text::BYTES_TO_ASCII_FAILED)

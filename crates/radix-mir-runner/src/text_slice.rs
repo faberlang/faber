@@ -1,19 +1,22 @@
 //! Character-indexed slicing of `textus` values.
 //!
-//! Faber indexes text by Unicode scalar value, not by byte. The runner keeps text
-//! as a Rust `String`, so a slice must turn character positions into byte
-//! offsets. Collecting every character into a vector does that, but it
-//! allocates the whole text on each call, and parsers written in Faber slice in
-//! their inner loops. ASCII text takes the direct byte route; other text walks
-//! the character boundaries once and stops at the end of the slice.
+//! Faber indexes text by Unicode scalar value, not by byte. Immutable text
+//! storage retains ASCII metadata, so ASCII slices use byte offsets without
+//! rescanning the whole source. Unicode slices walk scalar boundaries only up
+//! to the requested end. Neither path materializes all source characters.
+
+use super::value::Text;
 
 /// Returns the characters `start..end` of `text`, clamped to its length.
 ///
 /// An inverted range yields the empty string, matching the earlier
-/// collect-and-slice behaviour.
-pub(crate) fn slice_text_by_characters(text: &str, start: usize, end: usize) -> String {
+/// collect-and-slice behaviour. ASCII detection and scalar length come from
+/// immutable storage metadata, avoiding a full-text scan on each parser step.
+pub(crate) fn slice_text_by_characters(text: &Text, start: usize, end: usize) -> String {
+    let ascii = text.is_ascii();
+    let text = text.as_str();
     let start = start.min(end);
-    if text.is_ascii() {
+    if ascii {
         let end = end.min(text.len());
         let start = start.min(end);
         return text[start..end].to_owned();

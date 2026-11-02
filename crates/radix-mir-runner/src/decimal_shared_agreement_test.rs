@@ -46,7 +46,11 @@ fn run_text_to_decimal(text: &str, width: NumericWidth) -> Result<Value, RunnerE
         recovery: None,
         struct_defaults: vec![],
     };
-    runner.eval_runtime_convert(&conversion, Value::Str(text.to_owned()), Span::default())
+    runner.eval_runtime_convert(
+        &conversion,
+        Value::Str(text.to_owned().into()),
+        Span::default(),
+    )
 }
 
 #[test]
