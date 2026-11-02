@@ -440,6 +440,44 @@ fn inferred_tensor_allocation_failure(
     }
 }
 
+fn inferred_tensor_missing_host_body(
+    required: bool,
+    source: DefId,
+    span: Span,
+) -> Result<KernelEligibilityRejection, Vec<MirError>> {
+    if required {
+        Err(vec![MirError::unsupported(
+            span,
+            "inferred tensor helper has no host MIR body",
+        )])
+    } else {
+        Ok(KernelEligibilityRejection {
+            source: Some(source),
+            function: None,
+            span,
+            reason: KernelEligibilityRejectionReason::MissingHostBody,
+        })
+    }
+}
+
+fn inferred_tensor_missing_return_type(
+    required: bool,
+    source: DefId,
+    function: MirFunctionId,
+    span: Span,
+) -> Result<KernelEligibilityRejection, Vec<MirError>> {
+    if required {
+        Err(vec![MirError::unsupported(span, "inferred tensor helper has no return type")])
+    } else {
+        Ok(KernelEligibilityRejection {
+            source: Some(source),
+            function: Some(function),
+            span,
+            reason: KernelEligibilityRejectionReason::MissingReturnType,
+        })
+    }
+}
+
 impl MirLowerer<'_> {
     /// Lower a separate typed device body; original typed HIR and host MIR
     /// remain authoritative and are never relabeled or retyped.
@@ -503,16 +541,11 @@ impl MirLowerer<'_> {
                 .find(|function| function.source == Some(item.def_id))
                 .map(|function| function.id)
             else {
-                self.kernel_eligibility_rejections
-                    .push(KernelEligibilityRejection {
-                        source: Some(item.def_id),
-                        function: None,
-                        span: item.span,
-                        reason: KernelEligibilityRejectionReason::MissingHostBody,
-                    });
-                if required.contains(&item.def_id) {
-                    self.errors
-                        .push(MirError::unsupported(item.span, "inferred tensor helper has no host MIR body"));
+                let failure =
+                    inferred_tensor_missing_host_body(required.contains(&item.def_id), item.def_id, item.span);
+                match failure {
+                    Ok(rejection) => self.kernel_eligibility_rejections.push(rejection),
+                    Err(errors) => self.errors.extend(errors),
                 }
                 continue;
             };
@@ -552,16 +585,15 @@ impl MirLowerer<'_> {
                 continue;
             }
             let Some(return_ty) = variant.ret_ty else {
-                self.kernel_eligibility_rejections
-                    .push(KernelEligibilityRejection {
-                        source: Some(item.def_id),
-                        function: Some(parent),
-                        span: item.span,
-                        reason: KernelEligibilityRejectionReason::MissingReturnType,
-                    });
-                if required.contains(&item.def_id) {
-                    self.errors
-                        .push(MirError::unsupported(item.span, "inferred tensor helper has no return type"));
+                let failure = inferred_tensor_missing_return_type(
+                    required.contains(&item.def_id),
+                    item.def_id,
+                    parent,
+                    item.span,
+                );
+                match failure {
+                    Ok(rejection) => self.kernel_eligibility_rejections.push(rejection),
+                    Err(errors) => self.errors.extend(errors),
                 }
                 continue;
             };

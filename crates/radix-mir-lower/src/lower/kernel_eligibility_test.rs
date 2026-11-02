@@ -197,12 +197,50 @@ fn optional_tensor_failures_are_attributed_while_required_failures_stay_fatal() 
 
     let allocation = inferred_tensor_allocation_failure(false, source, function, span)
         .expect("optional allocation failure is retained");
+    assert_eq!(allocation.source, Some(source));
+    assert_eq!(allocation.function, Some(function));
+    assert_eq!(allocation.span, span);
     assert_eq!(allocation.reason, KernelEligibilityRejectionReason::FunctionIdExhaustion);
     let fatal = inferred_tensor_allocation_failure(true, source, function, span)
         .expect_err("required allocation failure must be fatal");
     assert_eq!(
         fatal[0].issue,
         "unsupported_mir_lowering_inferred_tensor_helper_function_id_exhaustion"
+    );
+}
+
+#[test]
+fn tensor_invariant_exits_retain_identity_and_remain_fatal_when_required() {
+    let source = DefId(88);
+    let function = MirFunctionId(23);
+    let span = Span::new(14, 19);
+
+    let missing_host = inferred_tensor_missing_host_body(false, source, span)
+        .expect("optional missing-host-body invariant is retained");
+    assert_eq!(missing_host.source, Some(source));
+    assert_eq!(missing_host.function, None);
+    assert_eq!(missing_host.span, span);
+    assert_eq!(missing_host.reason, KernelEligibilityRejectionReason::MissingHostBody);
+    let fatal =
+        inferred_tensor_missing_host_body(true, source, span).expect_err("required missing host body must be fatal");
+    assert_eq!(fatal[0].span, span);
+    assert_eq!(
+        fatal[0].issue,
+        "unsupported_mir_lowering_inferred_tensor_helper_has_no_host_mir_body"
+    );
+
+    let missing_return = inferred_tensor_missing_return_type(false, source, function, span)
+        .expect("optional missing-return-type invariant is retained");
+    assert_eq!(missing_return.source, Some(source));
+    assert_eq!(missing_return.function, Some(function));
+    assert_eq!(missing_return.span, span);
+    assert_eq!(missing_return.reason, KernelEligibilityRejectionReason::MissingReturnType);
+    let fatal = inferred_tensor_missing_return_type(true, source, function, span)
+        .expect_err("required missing return type must be fatal");
+    assert_eq!(fatal[0].span, span);
+    assert_eq!(
+        fatal[0].issue,
+        "unsupported_mir_lowering_inferred_tensor_helper_has_no_return_type"
     );
 }
 
@@ -215,7 +253,11 @@ fn demand_clones_only_device_chain_and_preserves_host_calls() {
             scalar_function(1, ty, Some(2)),
             scalar_function(2, ty, None),
             scalar_function(3, ty, Some(1)),
-            scalar_function(4, ty, None),
+            {
+                let mut function = scalar_function(4, ty, None);
+                function.span = Span::new(40, 44);
+                function
+            },
         ],
     };
     let host_originals = program.functions[1..].to_vec();
@@ -227,11 +269,12 @@ fn demand_clones_only_device_chain_and_preserves_host_calls() {
         &FxHashSet::from_iter([DefId(1), DefId(2), DefId(4)]),
     )
     .expect("guarded helpers materialize");
-    assert!(
-        rejections.iter().any(|row| {
-            row.source == Some(DefId(4)) && row.reason == KernelEligibilityRejectionReason::NotRequested
-        })
-    );
+    assert!(rejections.iter().any(|row| {
+        row.source == Some(DefId(4))
+            && row.function == Some(MirFunctionId(4))
+            && row.span == Span::new(40, 44)
+            && row.reason == KernelEligibilityRejectionReason::NotRequested
+    }));
     assert!(!rejections.iter().any(|row| {
         row.source == Some(DefId(4)) && row.reason == KernelEligibilityRejectionReason::UnsupportedRepresentation
     }));
