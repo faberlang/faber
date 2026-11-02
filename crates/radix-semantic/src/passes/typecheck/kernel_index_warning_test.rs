@@ -112,6 +112,30 @@ functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, 
 }
 
 #[test]
+fn kernel_index_warning_uses_finite_flattened_arithmetic_proofs() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [12]> src) → vacuum {
+    itera ab 0‥4 sit node {
+        itera ab 0‥3 sit component {
+            sit f32 direct ← src[3 * node + component]
+            sit numerus index ← 3 * node + component
+            sit f32 indirect ← src[index]
+            sit f32 one_past ← src[index + 1]
+        }
+    }
+}
+";
+    let analysis = analyze_source(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
 fn kernel_index_warning_keeps_a_different_generic_extent_unproven() {
     let source = r"
 @ nucleum
