@@ -734,13 +734,19 @@ pub fn transformer_shape_signature(
     op: MirCollectionOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
-    let runtime_softmax_dims = (op == MirCollectionOp::TensorSoftmax)
-        .then(|| crate::kernel_plan::transformer_recipe_shape_typed(function, validation, op))
-        .flatten()
-        .filter(|(dims, _)| {
-            dims.iter()
-                .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
-        });
+    let runtime_rowop_dims = matches!(
+        op,
+        MirCollectionOp::TensorSoftmax
+            | MirCollectionOp::TensorLayerNorm
+            | MirCollectionOp::TensorRmsNorm
+            | MirCollectionOp::TensorCausalMaskedSoftmax
+    )
+    .then(|| crate::kernel_plan::transformer_recipe_shape_typed(function, validation, op))
+    .flatten()
+    .filter(|(dims, _)| {
+        dims.iter()
+            .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
+    });
     let (dims, axis) = if op == MirCollectionOp::TensorGather {
         // Gather plan facts support run-time dimensions; the signature uses
         // the typed table shape directly instead of the literal-only recipe
@@ -760,7 +766,7 @@ pub fn transformer_shape_signature(
             ));
         }
         (Vec::new(), 0)
-    } else if let Some((_, axis)) = &runtime_softmax_dims {
+    } else if let Some((_, axis)) = &runtime_rowop_dims {
         (Vec::new(), *axis)
     } else {
         crate::kernel_plan::transformer_recipe_shape(function, validation, op).ok_or_else(|| {
@@ -784,7 +790,7 @@ pub fn transformer_shape_signature(
         let dims = crate::tensor_type::tensor_dims(operand_ty, validation)
             .map_err(PlanMappingError::mapping)?;
         runtime_capable_dim_product(&dims)?
-    } else if runtime_softmax_dims.is_some() {
+    } else if runtime_rowop_dims.is_some() {
         crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
     } else {
         literal_dim_product(&dims)?
@@ -890,7 +896,7 @@ pub fn transformer_shape_signature(
         signature.extra_inputs.push(ids_input);
         signature.output.binding = 2;
     }
-    if let Some((dims, _)) = &runtime_softmax_dims {
+    if let Some((dims, _)) = &runtime_rowop_dims {
         let input_binding = signature.input.binding;
         crate::abi::append_tensor_axis_extent_resources(
             &mut signature,
@@ -931,7 +937,8 @@ fn bind_rms_norm_affine_resources(
         )
     })?;
     let gamma_ty = function_local_ty(function, gamma_local)?;
-    let (gamma_element_ty, gamma_count) = data_flow_element_ty_and_count(gamma_ty, validation)?;
+    let (gamma_element_ty, gamma_count) =
+        data_flow_element_ty_and_count_or_runtime(gamma_ty, validation)?;
     let gamma_binding = if epsilon_local.is_some() { 2 } else { 1 };
     signature.extra_inputs.push(storage_input_with_local(
         gamma_binding,
