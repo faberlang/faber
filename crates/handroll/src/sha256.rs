@@ -1,11 +1,19 @@
-//! SHA-256 (FIPS 180-4) — replaces the `sha2` crate in the default build
-//! (removal-delivery-spec U5c).
+//! SHA-256 byte digests with portable compression and optional aarch64 SHA-2 acceleration.
 //!
-//! Standard iterative SHA-256: one-shot [`sha256`], lowercase-hex
-//! convenience [`sha256_hex`], and the incremental [`Sha256`] hasher
-//! (fed via [`Sha256::update`], finished via [`Sha256::finalize`]). These
-//! are content hashes, not secrets — no side-channel hardening is
-//! attempted, and data-dependent control flow is fine.
+//! This module owns streaming, padding, compression, and lowercase hexadecimal encoding. Callers
+//! supply bytes in their chosen order; artifact schemas and canonical encodings live with those
+//! callers. `Sha256` retains fewer than 64 pending bytes between updates and produces the standard
+//! 32-byte big-endian digest on finalization, including for an empty message. There are no compiler
+//! arenas, diagnostics, file accesses, or process launches here. Hardware selection probes CPU
+//! features. Hexadecimal output allocates a local string and follows allocator failure policy.
+//!
+//! FIPS 180-4 specifies lengths below 2^64 bits (fewer than 2^61 whole bytes). This API does
+//! not reject oversized streams: its byte counter and final bit length wrap modulo 2^64. Standard
+//! digest behavior requires the caller to respect that limit. Compression uses the same block
+//! protocol on both backends; non-aarch64 targets always use the portable implementation.
+//!
+//! These are unkeyed content hashes, not authentication or encryption. No side-channel hardening
+//! is attempted. `crate::fx` instead provides non-cryptographic hashes for in-memory collections.
 
 /// Round constants `K[0..64]` (FIPS 180-4 §4.2.2): the first 32 bits of the
 /// fractional parts of the cube roots of the first 64 primes.
@@ -89,7 +97,14 @@ const H0: [u32; 8] = [
     0x5be0_cd19,
 ];
 
-/// Incremental SHA-256 hasher.
+/// Owned incremental SHA-256 state; `Default` is the same as [`Sha256::new`].
+///
+/// Updates append bytes without preserving call boundaries. Cloning copies the current prefix,
+/// allowing separate suffixes to be hashed independently. Finalization consumes one state so its
+/// padding cannot accidentally be included in a later update. Empty input is valid. Respect the
+/// module's message-length limit for standard SHA-256 behavior.
+///
+/// This example hashes the concatenation of two slices, not two independently framed fields.
 ///
 /// ```
 /// let mut hasher = handroll::Sha256::new();
@@ -102,14 +117,19 @@ const H0: [u32; 8] = [
 /// ```
 #[derive(Debug, Clone)]
 pub struct Sha256 {
+    // Chaining state after all complete message blocks already passed to compression.
     state: [u32; 8],
+    // Only `buffer[..buffered]` is pending input; the rest may contain stale block bytes.
     buffer: [u8; 64],
+    // Always less than 64 at public call boundaries, leaving space for the padding marker.
     buffered: usize,
+    // Message bytes including the buffered tail, excluding padding; intentionally wraps.
     total_bytes: u64,
 }
 
 impl Sha256 {
-    /// A fresh hasher in the FIPS 180-4 initial state.
+    /// Construct a fresh FIPS 180-4 state for an empty message, without allocating or probing CPU
+    /// features. Finalizing immediately gives the standard empty-message digest.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -120,18 +140,22 @@ impl Sha256 {
         }
     }
 
-    /// Feed `data` into the running digest. Accepts anything that borrows as
-    /// `&[u8]` (byte arrays and slices, like the replaced sha2 `Digest`
-    /// trait).
+    /// Append the bytes borrowed from `data` to the running message, without allocating.
+    ///
+    /// Empty input leaves the digest unchanged. Splitting input across updates, including inside
+    /// blocks, is equivalent to hashing its concatenation. Complete blocks are compressed during
+    /// the call; only the final partial block is retained. No length-limit error is returned:
+    /// callers must keep the total message below 2^61 bytes for standard SHA-256 behavior.
     pub fn update(&mut self, data: impl AsRef<[u8]>) {
         self.update_with(data.as_ref(), compress_blocks);
     }
 
-    /// [`Self::update`] over an explicit block-compress backend, so tests can
-    /// drive the portable and hardware paths over identical input.
+    /// Update through an explicit backend, allowing tests to compare identical chunk boundaries.
+    /// The backend must process all supplied whole blocks in order and accept an existing state.
     fn update_with(&mut self, mut data: &[u8], compress_blocks: BlocksFn) {
         self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
-        // Top off the partial block, if any.
+        // An old partial block precedes all new full blocks; compressing new blocks first would
+        // reorder the message. If this update cannot fill it, leave it pending.
         if self.buffered != 0 {
             let take = (64 - self.buffered).min(data.len());
             self.buffer[self.buffered..self.buffered + take].copy_from_slice(&data[..take]);
@@ -142,32 +166,39 @@ impl Sha256 {
                 self.buffered = 0;
             }
         }
-        // Full blocks, handed to the backend in one run.
+        // Give contiguous full blocks to the backend together so hardware state can stay in
+        // registers across blocks. The backend must never receive a partial block.
         let full = data.len() - data.len() % 64;
         if full != 0 {
             compress_blocks(&mut self.state, &data[..full]);
             data = &data[full..];
         }
-        // Partial-block tail.
+        // The next update (or finalization) must see this tail after all compressed blocks.
         if !data.is_empty() {
             self.buffer[..data.len()].copy_from_slice(data);
             self.buffered = data.len();
         }
     }
 
-    /// Finalize the digest, consuming the hasher.
+    /// Consume the state and return 32 digest bytes in standard SHA-256 big-endian word order.
+    ///
+    /// Appends FIPS padding internally, not through `update`, so padding does not contribute to
+    /// the recorded message length. Uses no heap allocation and reports no oversized-stream error;
+    /// see the module's length limit. Clone before finalizing if the same prefix must be reused.
     #[must_use]
     pub fn finalize(self) -> [u8; 32] {
         self.finalize_with(compress_blocks)
     }
 
-    /// [`Self::finalize`] over an explicit block-compress backend.
+    /// Finalize through a backend with the same block/state contract as `update_with`.
     fn finalize_with(mut self, compress_blocks: BlocksFn) -> [u8; 32] {
         let bit_len = self.total_bytes.wrapping_mul(8);
         // FIPS 180-4 §5.1.1 padding: `0x80`, zeroes, then the 64-bit
         // big-endian message length (in bits) in the final block.
         self.buffer[self.buffered] = 0x80;
         self.buffered += 1;
+        // The length occupies the final eight bytes. If the marker passed byte 55, it and the
+        // length cannot share a block, so compress an extra zero-padded block first.
         if self.buffered > 56 {
             self.buffer[self.buffered..].fill(0);
             compress_blocks(&mut self.state, &self.buffer);
@@ -184,7 +215,9 @@ impl Sha256 {
         digest
     }
 
-    /// Finalize as 64 lowercase hex characters, consuming the hasher.
+    /// Consume the state and allocate exactly 64 lowercase hexadecimal digest characters.
+    ///
+    /// Encodes [`Sha256::finalize`]'s bytes with [`hex`], without a prefix or newline.
     #[must_use]
     pub fn finalize_hex(self) -> String {
         hex(&self.finalize())
@@ -197,8 +230,10 @@ impl Default for Sha256 {
     }
 }
 
-/// One-shot SHA-256 over `data` (FIPS 180-4). Accepts anything that borrows
-/// as `&[u8]` (byte arrays, slices, and byte strings).
+/// Hash exactly the bytes borrowed from `data`, returning the 32-byte SHA-256 digest.
+///
+/// Equivalent to creating a [`Sha256`], updating once, and finalizing; empty input is valid.
+/// This does not allocate or frame fields. The module's message-length limit still applies.
 #[must_use]
 pub fn sha256(data: impl AsRef<[u8]>) -> [u8; 32] {
     let mut hasher = Sha256::new();
@@ -206,17 +241,22 @@ pub fn sha256(data: impl AsRef<[u8]>) -> [u8; 32] {
     hasher.finalize()
 }
 
-/// One-shot SHA-256 over `data` as 64 lowercase hex characters.
+/// Hash `data` and allocate its digest as 64 lowercase hex characters without prefix or newline.
+///
+/// Uses [`sha256`] followed by [`hex`]. Empty input gives the ordinary empty-message digest.
 #[must_use]
 pub fn sha256_hex(data: impl AsRef<[u8]>) -> String {
     hex(&sha256(data))
 }
 
-/// Lowercase hex encoding with zero-padded bytes — matches the `{:x}`
-/// formatting the replaced sha2 call sites used.
+/// Encode arbitrary bytes as two lowercase hexadecimal characters each, preserving byte order.
 ///
-/// Public so callers that hold an already-computed digest (rather than the
-/// hashed input) can render it, instead of carrying a private hex helper.
+/// Every byte is zero-padded; no prefix, separators, or newline are added. Empty input produces
+/// an empty string. This only allocates and encodes: it does not hash or validate a digest.
+///
+/// # Panics
+/// Panics if twice the input length overflows `usize` or exceeds the string capacity limit.
+/// Allocation failure follows the allocator's policy.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -254,7 +294,8 @@ fn hardware_blocks() -> Option<BlocksFn> {
     None
 }
 
-/// Portable backend: [`compress`] over each 64-byte block.
+/// Portable backend over whole 64-byte blocks. Debug builds reject a partial tail; callers must
+/// supply a multiple of 64 because release builds would otherwise ignore the tail.
 fn compress_blocks_portable(state: &mut [u32; 8], blocks: &[u8]) {
     debug_assert_eq!(blocks.len() % 64, 0);
     for block in blocks.as_chunks::<64>().0 {
@@ -262,8 +303,8 @@ fn compress_blocks_portable(state: &mut [u32; 8], blocks: &[u8]) {
     }
 }
 
-/// Safe wrapper for the aarch64 SHA-2 backend; only ever selected through
-/// [`hardware_blocks`], which checks the CPU feature first.
+/// Safe wrapper for the aarch64 SHA-2 backend, selected through the CPU feature probe.
+/// Rechecks the feature before the unsafe call; whole-block input is an internal precondition.
 #[cfg(target_arch = "aarch64")]
 fn compress_blocks_sha2(state: &mut [u32; 8], blocks: &[u8]) {
     debug_assert_eq!(blocks.len() % 64, 0);
@@ -280,11 +321,11 @@ fn compress_blocks_sha2(state: &mut [u32; 8], blocks: &[u8]) {
 
 /// aarch64 SHA-2 instruction compression over every 64-byte block of
 /// `blocks` (ARM crypto extension: 4 rounds per `sha256h`/`sha256h2` pair).
-/// This is the only `unsafe` in the crate.
 ///
 /// # Safety
-///
-/// The caller must have confirmed the `sha2` CPU feature at run time.
+/// The executing CPU must support `sha2`, as confirmed by the wrapper's runtime feature check.
+/// The internal block protocol also requires a multiple-of-64 length; all actual loads use full
+/// chunks, so a partial tail would be ignored rather than read out of bounds.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "sha2")]
 unsafe fn compress_sha2(state: &mut [u32; 8], blocks: &[u8]) {
@@ -329,7 +370,8 @@ unsafe fn compress_sha2(state: &mut [u32; 8], blocks: &[u8]) {
     }
 }
 
-/// One FIPS 180-4 compression round over a single 64-byte block.
+/// Compress one complete 64-byte block with all 64 FIPS 180-4 rounds and feed-forward.
+/// The caller supplies exactly 64 bytes; shorter input would panic on schedule reads.
 #[allow(clippy::many_single_char_names)] // FIPS 180-4 working-variable names (a–h)
 fn compress(state: &mut [u32; 8], block: &[u8]) {
     debug_assert_eq!(block.len(), 64);
@@ -373,7 +415,8 @@ fn compress(state: &mut [u32; 8], block: &[u8]) {
         b = a;
         a = temp1.wrapping_add(temp2);
     }
-    // Intermediate hash value update (§6.2.2 step 4).
+    // Feed-forward binds this block's rounds to the incoming chaining state (§6.2.2 step 4);
+    // replacing the state with the working variables alone would not implement SHA-256.
     for (s, &word) in state.iter_mut().zip(&[a, b, c, d, e, f, g, h]) {
         *s = s.wrapping_add(word);
     }

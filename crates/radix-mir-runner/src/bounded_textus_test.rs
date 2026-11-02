@@ -39,19 +39,19 @@ fn eval_store(value: Value, width: u64) -> Result<Value, RunnerError> {
 
 #[test]
 fn store_within_the_bound_keeps_the_text() {
-    let result = eval_store(Value::Str("abcd".to_owned()), 8).expect("fits");
-    assert_eq!(result, Value::Str("abcd".to_owned()));
+    let result = eval_store(Value::Str("abcd".into()), 8).expect("fits");
+    assert_eq!(result, Value::Str("abcd".into()));
 }
 
 #[test]
 fn bound_counts_scalars_not_bytes() {
-    let result = eval_store(Value::Str("héllo".to_owned()), 5).expect("5 scalars fit");
-    assert_eq!(result, Value::Str("héllo".to_owned()));
+    let result = eval_store(Value::Str("héllo".into()), 5).expect("5 scalars fit");
+    assert_eq!(result, Value::Str("héllo".into()));
 }
 
 #[test]
 fn store_over_the_bound_fails_with_the_rust_text() {
-    let err = eval_store(Value::Str("abcdef".to_owned()), 4).expect_err("6 > 4");
+    let err = eval_store(Value::Str("abcdef".into()), 4).expect_err("6 > 4");
     assert_eq!(err.code, RUNNER_CODE_CONVERSION, "got: {err:?}");
     assert_eq!(
         err.issue, "runner_textus_to_bounded_textus_conversion_failed",

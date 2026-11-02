@@ -1,27 +1,41 @@
-//! Expression grammar and precedence construction.
+//! Expression parsing from lexer tokens to untyped `radix_syntax` trees.
 //!
-//! Expressions are the densest recursive-descent surface in the parser. This
-//! module encodes precedence as a call chain from assignment down to primaries,
-//! then folds postfix operations in a loop so calls, indexing, member access,
-//! optional chaining, non-null chaining, and conversions all bind tighter than
-//! infix operators.
+//! Owns precedence, postfix chains, primary expressions, constructor disambiguation,
+//! closure syntax, and the constant JSON island. `lib.rs` owns the shared `Parser`,
+//! token navigation, resource budgets, node allocation, and statement recovery;
+//! `types.rs` owns type and generic-argument grammar, while `stmt.rs` owns blocks,
+//! statement-only forms, and shared collection clauses. Name resolution, AST-to-HIR
+//! lowering, typechecking, and evaluation belong to `radix-semantic`, not this file.
 //!
-//! The parser prefers explicit grammar functions over a data-driven operator
-//! table. That makes the accepted syntax visible at the cost of boilerplate, and
-//! it keeps contextual Faber forms close to their diagnostics. Binary operators
-//! associate left through loops; assignment and ternary forms recurse on the
-//! right where the language expects right associativity.
+//! Entry points require an initialized `Parser` over an EOF-terminated lexer stream,
+//! with its matching interner and reader keyword/type maps. Lookahead skips trivia;
+//! a few contextual suffixes inspect raw newlines to avoid capturing the next statement.
+//! Successful parses consume one expression or helper production and leave the caller's
+//! delimiter or continuation unconsumed unless the helper explicitly owns it. Expressions carry
+//! parser-local node IDs and source-byte spans; interned names and literal payloads
+//! must travel with the same interner. No semantic type arena is required or produced.
 //!
-//! - No expression form may invent declaration syntax; constructors and casts
-//!   are parsed only through tokenized grammar surfaces.
-//! - Speculative parses (compact closures, call type arguments, `↦` targets,
-//!   long-form and qualified typed constructors) roll back through
-//!   `checkpoint`/`restore`, which rewind token position, node-id allocation,
-//!   and recorded errors.
-//! - `vacua` is recognized as a value-level empty collection marker; required
-//!   collection types are supplied by declaration/type contexts upstream.
-//! - Field separators in object-like expression syntax are canonical `=`, not
-//!   colon aliases.
+//! Precedence is encoded by calls from assignment down to primaries, with loops for
+//! left-associative binary folds and postfix chains. Assignment recurses on its right
+//! operand. The conditional tier recognizes `✓`/`✗` but rejects nested conditionals,
+//! using the parser's conditional-ID side table. Construction forms preserve authored
+//! type holes and literal-form markers for later checking rather than inferring types.
+//!
+//! Malformed syntax returns a structured `ParseError`; selected migration cases append
+//! diagnostics and still construct a tree so recovery can continue. An `Ok` expression
+//! alone therefore does not certify an error-free parse. Enclosing statement/program
+//! parsers collect errors and synchronize. Depth and fold budgets fail closed through
+//! the same error channel, and exhaustion stops further descent. Local speculation
+//! restores position, node allocation, recorded errors, and conditional entries, but
+//! does not undo interning or the sticky budget state and fold count. Temporary
+//! expression-context and conversion-postfix settings are restored on error as well
+//! as success. Parsing constructs data only: even input, embed, and build-time forms
+//! here do not read files, perform input, launch tools, or execute the source.
+//!
+//! The crate's `parse` and `parse_with_options` return the optional syntax program,
+//! diagnostics, and interner. Follow `radix-semantic/src/lower/expr.rs` for AST-to-HIR
+//! lowering and `radix-semantic/src/passes/typecheck/` for checks required before MIR
+//! lowering or backend consumption.
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{KeywordOwner, KeywordScope, Span, Symbol, TokenKind, lookup_keyword_spec};
@@ -29,35 +43,52 @@ use radix_lexer::{KeywordOwner, KeywordScope, Span, Symbol, TokenKind, lookup_ke
 use radix_syntax::*;
 use std::collections::HashSet;
 
-/// Internal HIR bridge for the source-only `ᵀ` suffix. Semantic checking
-/// rewrites this marker to the canonical `transpone` intrinsic after applying
-/// the glyph's stricter rank law.
+/// Internal method spelling used to carry the source-only `ᵀ` suffix through syntax.
+///
+/// Parser construction interns this name once; postfix parsing emits a member call
+/// with no arguments. Semantic lowering preserves the marker and records the authored
+/// glyph for presentation; typechecking validates operand shape and rewrites the
+/// method to the transpose intrinsic. This is not a user-facing method declaration.
 pub(super) const GLYPH_TRANSPOSE_METHOD: &str = "__faber_glyph_transpose";
 
+/// Select which syntax node wraps a payload after a combined postfix token.
 #[derive(Clone, Copy)]
 enum PostfixFamily {
+    /// A `?`-prefixed member, index, or call; null handling is checked later.
     Optional,
+    /// A `!`-prefixed member, index, or call that asserts a non-null payload.
     NonNull,
 }
 
+/// Select the grammar after the already-recognized optional or non-null opener.
 #[derive(Clone, Copy)]
 enum PostfixPayload {
+    /// A member name; there is no closing delimiter.
     Member,
+    /// One expression followed by `]`.
     Index,
+    /// An argument list followed by `)`; template labels are not admitted.
     Call,
 }
 
 // EXPRESSION ENTRY POINT
 
 impl Parser {
-    /// Parse an expression from the lowest-precedence level.
+    /// Parse one expression starting at the current token, through the assignment tier.
     ///
-    /// GRAMMAR:
-    ///   expression := assignment
+    /// Returns untyped syntax without requiring EOF or consuming a caller-owned list
+    /// delimiter. Names remain interned and assignment targets are not checked for
+    /// writability. Depth is charged here; the fold counter resets only when no other
+    /// `parse_expression` context is open, so nested arguments and groups share it.
+    /// Postfix conversions are enabled for this context even if an enclosing range
+    /// bound suppressed them. Both context settings are restored on every result.
     ///
-    /// Every nested expression (`(...)`, call arguments, initializers) enters
-    /// here again, so this is where the depth budget is charged. The operator
-    /// budget resets only at a new root, so sub-expressions accumulate into it.
+    /// # Errors
+    ///
+    /// Returns structured syntax or resource-budget errors. Migration diagnostics may
+    /// also be appended to `Parser` while returning `Ok`; the enclosing parser must
+    /// retain those errors. Failure is not transactional: recovery belongs to the
+    /// statement/program caller, not to this entry point.
     pub(super) fn parse_expression(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         if self.expression_contexts == 0 {
@@ -80,8 +111,9 @@ impl Parser {
     ///
     /// The fold charges the operator budget here so every tier that folds in a
     /// loop (`and`/`or`/comparison/bitwise/shift as well as additive and
-    /// multiplicative) is bounded by the same counter — see
-    /// [`MAX_PARSE_OPERATORS`].
+    /// multiplicative) is bounded by the same counter, `crate::MAX_PARSE_OPERATORS`.
+    /// `start` is the whole fold's first span, not the operator's span. Budget
+    /// failure happens before allocating this node; child nodes already exist.
     fn binary_expr(
         &mut self,
         start: Span,
@@ -103,19 +135,21 @@ impl Parser {
         })
     }
 
-    // PRECEDENCE CLIMBING
+    // PRECEDENCE TIERS
+    //
+    // From loose to tight: assignment tails, copy/sink suffixes, conditional, or,
+    // and, equality/type tests, comparison, format, bitwise or/xor/and, shifts,
+    // ranges, additive, multiplicative, coalesce, unary, postfix, primary. Range
+    // bounds suppress postfix conversion so a following `↦` wraps the interval.
 
     /// Parse assignment expression (lowest precedence).
     ///
-    /// GRAMMAR:
-    ///   assignment := ternary ('←' assignment | '↤' assignment inlineDefault?)?
-    ///   inlineDefault := '⊥' unary
-    ///
-    /// WHY: Right-associative via recursion on `RHS`. Allows `a ← b ← c` and
-    /// `a ↤ b ↤ c`. `↤` is conversion-directed assignment (U+21A4) and sits at
-    /// the same precedence level as `←`; the `⊥` default (D17.7) is legal only
-    /// on `↤` (and after `↦ T`) and attaches to the nearest `↤` in a
-    /// right-associated chain.
+    /// The initial conditional and any copy/sink suffix form the target, followed
+    /// by at most one assignment tail. Recursing on the value makes `a ← b ← c`
+    /// and `a ↤ b ↤ c` right-associated. Conversion-directed assignment (`↤`)
+    /// shares the plain-assignment tier and may claim a unary-tight `⊥` default.
+    /// An assignment default attaches to the nearest `↤` in such a chain;
+    /// call and postfix-conversion defaults are claimed at their own tiers.
     ///
     /// A `⊥` left over after a complete assignment follows neither a call
     /// (whose default the postfix tier claims) nor a conversion, so it gets a
@@ -138,11 +172,14 @@ impl Parser {
         self.parse_assignment_tail(expr, start)
     }
 
-    /// Parse the `⇇` (U+21C7) copy-into suffix at the locked low precedence —
-    /// below assignment, above ternary.
+    /// Parse the `⇇` (U+21C7) copy-into suffix, tighter than assignment and
+    /// looser than the conditional tier.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   transfer := ternary ('⇇' ternary)?
+    /// ```
     ///
     /// WHY: `target ⇇ value` copies every value of `value` into the existing
     /// storage of `target`. The target is the complete expression already
@@ -179,11 +216,14 @@ impl Parser {
         })
     }
 
-    /// Parse the `⇜` (U+21DC) sink-into suffix at the locked low precedence —
-    /// below assignment, above ternary.
+    /// Parse the `⇜` (U+21DC) sink-into suffix, tighter than assignment and
+    /// looser than the conditional tier.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   `sink_into` := ternary ('⇜' ternary)?
+    /// ```
     ///
     /// WHY: `sink ⇜ item` delivers one `item` to the sinking contract of
     /// `sink`. The sink is the complete expression already parsed (calls,
@@ -228,8 +268,18 @@ impl Parser {
     /// Shared by the expression grammar (ternary LHS) and typed declaration
     /// initializers (binding LHS) so the `↤` contract — same precedence as
     /// `←`, right-associative, `⊥` default on `↤` only — lives in one place.
-    /// `⇥` never takes a value (D17.1): a `⇥` here is the retired inline
-    /// recovery spelling and gets the migration diagnostic.
+    /// The cursor follows `target`; `start` is the target's first span. Without
+    /// an assignment operator this returns `target` unchanged and consumes nothing.
+    /// Only plain assignment claims a value-side `copy` marker here. `via` and
+    /// `recovery` are `None` unless conversion assignment supplies their clauses.
+    /// The declaration caller has already checked its concrete destination type;
+    /// expression callers leave target validity to semantic analysis.
+    ///
+    /// # Errors
+    ///
+    /// Returns operand, type-hint, or budget errors. A following `⇥` is rejected as
+    /// retired inline recovery syntax; `⊥` with propagation is also rejected.
+    /// On error the consumed tail is not rolled back.
     pub(super) fn parse_assignment_tail(
         &mut self,
         target: Expr,
@@ -294,16 +344,18 @@ impl Parser {
 
     /// Parse the conditional tier.
     ///
-    /// GRAMMAR:
-    ///   ternary := or ['✓' expr '✗' ternary]
+    /// Grammar sketch:
     ///
-    /// WHY: `c ✓ a ✗ b` (D4.5) is the one value conditional, the same glyphs
-    /// in every locale. It is one level only (D4.6): a `✓ ✗` anywhere inside
-    /// another is rejected with `conditional_nested`. The else branch still
-    /// recurses through this tier so a chained `✗ d ✓ …` reaches that named
-    /// diagnostic instead of a leftover-token error. The removed spellings
-    /// `? :` and `sic … secus` (D4.7) get migration diagnostics here; `sic`
-    /// is an ordinary identifier recognised by its text alone.
+    /// ```text
+    ///   ternary := or ['✓' expr '✗' ternary]
+    /// ```
+    ///
+    /// `c ✓ a ✗ b` uses the same glyphs in every locale. A conditional anywhere
+    /// inside another is rejected with `conditional_nested`. The else branch
+    /// still recurses through this tier so a chained `✗ d ✓ …` reaches that
+    /// diagnostic instead of leaving tokens behind. The retired `? :` and
+    /// `sic … secus` spellings get migration diagnostics; `sic` is recognized
+    /// by identifier text rather than by a current keyword identity.
     fn parse_ternary(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let first_inner_id = self.next_node_id;
@@ -324,14 +376,12 @@ impl Parser {
 
     /// Whether the current word is the retired `sic` of `c sic a secus b`.
     ///
-    /// FABER-2-SUNSET: delete with the retired-word diagnostics.
-    ///
-    /// `sic` left the keyword registry (KW-1), so it is recognised by identifier
+    /// `sic` is not in the keyword registry, so it is recognized by identifier
     /// text, in the spelling each reader pack gave it. The shape guard keeps a
     /// variable that happens to be named `sic` legal: the word must sit on the
     /// operand's line and be followed by a token that starts a value.
     fn at_retired_sic_conditional(&self) -> bool {
-        // FABER-2-SUNSET: delete with the retired-word diagnostics.
+        // Retain the former reader spellings for a targeted migration error.
         const RETIRED_SIC_SPELLINGS: [&str; 8] =
             ["sic", "yields", "乃", "如此", "thế", "فإذا", "ऐसा", "เช่นนั้น"];
         let TokenKind::Ident(sym) = self.peek().kind else {
@@ -342,10 +392,13 @@ impl Parser {
             && Self::can_start_expression(&self.peek_at(1).kind)
     }
 
-    /// Finish `cond ✓ then ✗ else` after the `✓` (D4.5, D4.6).
+    /// Finish `cond ✓ then ✗ else` with the cursor immediately after `✓`.
     ///
-    /// Kept out of line so the deeply recursive conditional tier keeps a
-    /// small stack frame.
+    /// `first_inner_id` is the allocation counter from before parsing `cond`.
+    /// Conditional entries at or above it identify nesting in any branch or the
+    /// condition itself; refusal points to that inner conditional's span. The
+    /// node is recorded only after this check. Kept out of line to reduce the
+    /// stack frame of the recursive conditional tier.
     #[inline(never)]
     fn parse_check_ballot_tail(
         &mut self,
@@ -399,6 +452,7 @@ impl Parser {
         Ok(left)
     }
 
+    /// Parse left-associative logical `et`, tighter than `aut` and looser than equality.
     fn parse_and(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_equality()?;
@@ -412,6 +466,12 @@ impl Parser {
         Ok(left)
     }
 
+    /// Fold equality operators while preserving type tests as distinct syntax nodes.
+    ///
+    /// Comparison expressions are the value operands. `est` and `non est` instead
+    /// consume a type through `parse_est_type_rhs`; this phase does not resolve it.
+    /// A bare infix `non` without `est` is an error, as is the reversed `est non`.
+    /// Retired inequality spelling records a diagnostic but still produces `NotEq`.
     fn parse_equality(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_comparison()?;
@@ -448,11 +508,10 @@ impl Parser {
                 op
             };
 
-            // `est`/`non est` is a type test only (DECISIONS D23.1): the
-            // right-hand side is always parsed as a type, so there is no
-            // type-vs-value lookahead here (D23.5). A right-hand side that
-            // names a value is a semantic error naming the equality operator,
-            // not a second meaning for `est`.
+            // `est`/`non est` takes a type, never a value operand. Delegating
+            // directly to type grammar avoids changing classification based
+            // on declarations visible here; name resolution diagnoses a value
+            // name used where this type is required.
             let positive = matches!(op, BinOp::Is);
             if matches!(op, BinOp::Is | BinOp::IsNot) {
                 self.charge_fold(start)?;
@@ -478,6 +537,11 @@ impl Parser {
         Ok(left)
     }
 
+    /// Fold comparisons and membership with format-tier expressions as operands.
+    ///
+    /// ASCII angle comparisons and retired membership words are consumed for
+    /// recovery while recording migration errors. Generic-call lookahead has
+    /// already had its chance in the postfix tier before `<` reaches this loop.
     fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_format()?;
@@ -520,10 +584,9 @@ impl Parser {
     /// position: `PARSE030 comparison_ascii_retired`, args `operator` (as
     /// written) and `glyph` (`≺` / `≻`).
     ///
-    /// FABER-2-SUNSET: delete with the retired-word diagnostics.
-    ///
-    /// The caller still parses the operand as the comparison, so one file
-    /// reports every site. Generic angle brackets never reach this tier.
+    /// The caller still parses the operand as the comparison so recovery can
+    /// continue beyond this site. Completed generic argument lists were consumed
+    /// earlier and never reach this tier.
     fn record_retired_ascii_comparison(&mut self, operator: &str, glyph: &str) {
         let span = self.current_span();
         // A speculative sub-parse that is re-run must not report the same operator twice.
@@ -548,10 +611,8 @@ impl Parser {
     /// (U+2260) in equality position: `PARSE030 neq_glyph_retired`, args
     /// `glyph` (as written) and `replacement` (`≢`, the one negation of `≡`).
     ///
-    /// FABER-2-SUNSET: delete with the retired-word diagnostics.
-    ///
-    /// The caller still parses the operand as `NotEq`, so one file reports
-    /// every site.
+    /// The caller still parses the operand as `NotEq` so recovery can continue
+    /// beyond this site.
     fn record_retired_neq_glyph(&mut self) {
         let span = self.current_span();
         // A speculative sub-parse that is re-run must not report the same glyph twice.
@@ -577,10 +638,10 @@ impl Parser {
     /// operator position: `PARSE001 membership_keyword_retired`, args `keyword`
     /// (as written) and `glyph` (`∈`).
     ///
-    /// The caller still parses the operand as `Member`, so recovery continues
-    /// past the word and nothing downstream runs on a recorded error (the
-    /// `static_decl_retired` pattern). The words stay ordinary identifiers
-    /// everywhere else; only this operator slot claims them.
+    /// The caller still parses the operand as `Member` so recovery can continue
+    /// past the word. The diagnostic remains in the parser's error list even
+    /// though a syntax node is returned. The words stay ordinary identifiers
+    /// elsewhere; only this operator slot claims them.
     fn record_retired_membership_keyword(&mut self) {
         let span = self.current_span();
         let keyword = match self.peek().kind {
@@ -607,13 +668,16 @@ impl Parser {
 
     /// Parse the format tier.
     ///
-    /// GRAMMAR:
-    ///   format := `bitwise_or` ['¶' STRING]
+    /// Grammar sketch:
     ///
-    /// WHY: `¶` (D2.1) is looser than arithmetic and tighter than comparison,
-    /// so `a + b ¶ ".2"` is `(a + b) ¶ ".2"` (D2.5). The spec must be a string
-    /// literal (D2.2): pass 1 checks only that one is present. `¶` does not
-    /// chain; a second `¶` is `format_chained`.
+    /// ```text
+    ///   format := `bitwise_or` ['¶' STRING]
+    /// ```
+    ///
+    /// `¶` is looser than arithmetic and tighter than comparison, so
+    /// `a + b ¶ ".2"` groups as `(a + b) ¶ ".2"`. This phase requires a
+    /// string literal and preserves its symbol and span; it does not validate
+    /// the format contents. A second `¶` is rejected as `format_chained`.
     fn parse_format(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let value = self.parse_bitwise_or()?;
@@ -648,6 +712,7 @@ impl Parser {
         })
     }
 
+    /// Fold bitwise OR leftward over bitwise-XOR operands, tighter than the format tier.
     fn parse_bitwise_or(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_bitwise_xor()?;
@@ -661,6 +726,7 @@ impl Parser {
         Ok(left)
     }
 
+    /// Fold bitwise XOR leftward, between bitwise OR and bitwise AND.
     fn parse_bitwise_xor(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_bitwise_and()?;
@@ -674,6 +740,7 @@ impl Parser {
         Ok(left)
     }
 
+    /// Fold bitwise AND leftward over shift/range operands.
     fn parse_bitwise_and(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_shift()?;
@@ -687,6 +754,7 @@ impl Parser {
         Ok(left)
     }
 
+    /// Fold both shift directions leftward over complete range/conversion operands.
     fn parse_shift(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_range_with_conversio()?;
@@ -711,7 +779,8 @@ impl Parser {
 
     /// Consume the range operator at the cursor, if any: `‥`/`ante` exclusive,
     /// `…`/`usque` inclusive. Shared by full range literals and the `vel`
-    /// fallback interval so both accept the same spellings.
+    /// fallback interval so both accept the same spellings. `None` leaves the
+    /// cursor untouched; this helper never parses or validates either bound.
     fn parse_range_kind(&mut self) -> Option<RangeKind> {
         if self.check(&TokenKind::DotDot) {
             self.advance();
@@ -730,6 +799,12 @@ impl Parser {
         }
     }
 
+    /// Parse a bound or one explicit two-bound interval with an optional `per` step.
+    ///
+    /// Both bounds and the step use the additive tier with postfix conversions
+    /// suppressed. `step: None` records that no step was authored, not a numeric
+    /// step chosen here. Without a range operator, returns the first bound unchanged;
+    /// open-ended intervals are not handled by this production.
     fn parse_range(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let left = self.parse_range_bound()?;
@@ -760,7 +835,10 @@ impl Parser {
         Ok(left)
     }
 
-    /// Range literal or bound expression, then optional postfix `↦` (materialize / range clamp).
+    /// Parse a range/bound expression, then fold any conversion suffixes leftward.
+    ///
+    /// Deferring `↦` until after `parse_range` lets it apply to the whole interval
+    /// rather than only the high bound. Chained conversions keep their order.
     fn parse_range_with_conversio(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_range()?;
         let start = expr.span;
@@ -770,7 +848,11 @@ impl Parser {
         Ok(expr)
     }
 
-    /// EBNF `additive` for range bounds — excludes postfix `↦` so `0‥10 ↦ T` parses as conversio.
+    /// Parse an additive range bound without allowing its own postfix conversion.
+    ///
+    /// This makes `0‥10 ↦ T` convert the interval. The previous conversion flag
+    /// is restored on success or failure; a nested parenthesized expression may
+    /// enable conversion again through its own `parse_expression` context.
     fn parse_range_bound(&mut self) -> Result<Expr, ParseError> {
         let previous = self.conversio_postfix_enabled;
         self.conversio_postfix_enabled = false;
@@ -781,12 +863,15 @@ impl Parser {
 
     /// Parse additive arithmetic and infix extrema at one left-associative tier.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   additive := multiplicative (('+' | '-' | '⤒' | '⤓') multiplicative)*
+    /// ```
     ///
     /// WHY: `⤒` and `⤓` are pure arithmetic extrema, not multiplicative
     /// operators. Keeping them in this loop makes `a ⤒ b ⤓ c` left-nested and
-    /// leaves the operator identity available for D3's semantic lowering.
+    /// preserves distinct operator identities for semantic lowering.
     fn parse_additive_inner(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_multiplicative_inner()?;
@@ -809,10 +894,14 @@ impl Parser {
 
     /// Multiplicative over local nullable defaulting (`vel`).
     ///
-    /// GRAMMAR:
-    ///   multiplicative := coalesce (('*' | '/' | '%' | '÷' | '·' | '×' | '⊗' | '⊙' | '⊘') coalesce)*
+    /// Grammar sketch:
+    ///
+    /// ```text
+    ///   multiplicative := coalesce (product-op coalesce)*
+    ///   product-op := '*' | '/' | '%' | '÷' | '·' | '×' | '⊗' | '⊙' | '⊘'
     ///   coalesce       := unary (`vel` `vel_rhs`)*
     ///   `vel_rhs`        := unary (`range_op` unary (`per` unary)?)?
+    /// ```
     ///
     /// `vel` is local nullable elimination: tighter than `+` and `*`, so
     /// `prefix + item vel ""` and `scale * factor vel 1` both default only the
@@ -844,11 +933,13 @@ impl Parser {
         Ok(left)
     }
 
-    /// The settled tensor-glyph precedence law keeps a postfix transpose inside
-    /// the selected value: `a · bᵀ ∇ [x]` is `(a · bᵀ) ∇ [x]`, not
-    /// `a · (bᵀ ∇ [x])`. The ordinary gradient parser still owns the suffix;
-    /// this narrow reassociation only moves a gradient that was consumed while
-    /// parsing the right multiplicative operand.
+    /// Move a gradient on a multiplicative right operand outside the binary node.
+    ///
+    /// This makes `a · bᵀ ∇ [x]` select `(a · bᵀ)`, not only `bᵀ`. The check
+    /// applies to every operator in the multiplicative loop, without inspecting
+    /// types or requiring a transpose. Other right-operand shapes are unchanged.
+    /// The binary keeps its ID; the replacement gradient receives a fresh ID
+    /// and retains selector order. The suffix parser still owns the brackets.
     fn reassociate_gradient_selection(&mut self, expr: Expr) -> Expr {
         let Expr {
             id,
@@ -933,9 +1024,12 @@ impl Parser {
 
     /// Parse unary prefix operators.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   unary := unary-op unary | postfix
     ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜'
+    /// ```
     ///
     /// EDGE: `finge` is a unary-position variant constructor, not a prefix operator.
     fn parse_unary_inner(&mut self) -> Result<Expr, ParseError> {
@@ -958,7 +1052,7 @@ impl Parser {
             // A prefix chain nests one `unary` level per operator and never
             // re-enters `parse_expression`, so the depth budget is charged at
             // this recursion rather than at the function entry — the same shape
-            // as the right-associative `? :` and `←` recursions.
+            // as conditional-else and right-associative assignment recursion.
             let operand = Box::new(self.nested(
                 ParseErrorKind::ExpressionInvalid,
                 start,
@@ -986,14 +1080,17 @@ impl Parser {
 
     /// Parse the paired rounding delimiters.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   rounding := '⌊' expression '⌋'   floor
     ///             | '⌈' expression '⌉'   ceiling
     ///             | '⌊' expression '⌉'   nearest (ties to the even neighbour)
+    /// ```
     ///
     /// `⌈x⌋` is a named error (`PARSE030 ceiling_floor_delimiters`) that
-    /// points at `⌊x⌉`; the parse continues as nearest so one file reports
-    /// every site.
+    /// points at `⌊x⌉`; a nearest-rounding node is still built so recovery can
+    /// continue beyond this site.
     fn parse_rounding_glyph(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let open = self.peek().kind.clone();
@@ -1032,6 +1129,11 @@ impl Parser {
         })
     }
 
+    /// Coarse token-shape test for required operands and migration lookahead.
+    ///
+    /// An identifier is always a candidate here: contextual keyword ownership is
+    /// not checked, and `true` does not guarantee a successful parse. This is not
+    /// a complete grammar recognizer and must not replace `parse_expression`.
     fn can_start_expression(kind: &TokenKind) -> bool {
         matches!(
             kind,
@@ -1062,10 +1164,19 @@ impl Parser {
         )
     }
 
+    /// Exclude braces from the coarse start test for retired prefix predicates.
+    ///
+    /// A brace may start a following block, so it is not enough evidence that a
+    /// literal was used as a retired prefix rather than as a complete value.
     fn can_start_prefix_operand(kind: &TokenKind) -> bool {
         Self::can_start_expression(kind) && !matches!(kind, TokenKind::LBrace)
     }
 
+    /// Reject a literal followed by a same-line operand in the retired predicate form.
+    ///
+    /// The field-member and line guards keep adjacent declarations/statements from
+    /// being mistaken for the old prefix syntax. This lookahead consumes nothing;
+    /// its error carries a replacement expression rather than constructing one.
     fn reject_retired_literal_prefix_predicate(&self) -> Result<(), ParseError> {
         let Some((predicate, replacement)) = self.literal_prefix_predicate_replacement() else {
             return Ok(());
@@ -1104,14 +1215,14 @@ impl Parser {
 
     /// Whether the token one ahead would start a value (prefix) operand.
     ///
-    /// Token-shaped tokens use the static [`Self::can_start_prefix_operand`]
+    /// Non-identifier tokens use the static `can_start_prefix_operand`
     /// predicate. A tokenless keyword arrives as an `Ident`, so resolve its
     /// Latin identity against the keyword registry: only expression-primary
     /// claims (owners `Constructor`, `BuiltinCall`, `Literal`,
     /// `ExpressionIntroducer`) start value operands; statement, declaration,
-    /// and type keywords are grammar structure, not operands. This keeps the retired `nihil x` detection
-    /// from firing on a value `nihil` followed by a migrated keyword (e.g.
-    /// `nota`) on the next line.
+    /// and type keywords are grammar structure, not operands. This prevents a
+    /// value followed by a statement keyword from looking like a retired prefix
+    /// predicate. The separate same-line guard also protects statement boundaries.
     fn peek_at_one_starts_prefix_operand(&self) -> bool {
         match self.peek_at(1).kind {
             TokenKind::Ident(sym) => {
@@ -1134,11 +1245,14 @@ impl Parser {
         }
     }
 
+    /// Return the canonical diagnostic predicate and replacement, or `None` if unclaimed.
+    ///
+    /// The keyword claim is reader-aware; these static strings describe the
+    /// migration rather than serve as replacement tokens inserted into the source.
     fn literal_prefix_predicate_replacement(&self) -> Option<(&'static str, &'static str)> {
-        // A boolean literal is a value, so the rewrite is the equality operator
-        // (DECISIONS D23.1 — `est` takes a type). The null *literal* (D23.2:
-        // `nulla`) is a value too, but its rewrite names the null *type*
-        // (`nihil`), so the rewrite stays a type test.
+        // Boolean tests compare values with equality because `est` takes a
+        // type. The null-value replacement instead names the null type
+        // (`nihil`), so that diagnostic recommends a type test.
         if self.check_keyword_ident(TokenKind::Verum) {
             Some(("verum", "value ≡ verum"))
         } else if self.check_keyword_ident(TokenKind::Falsum) {
@@ -1150,11 +1264,16 @@ impl Parser {
         }
     }
 
+    /// Recognize a following type/name pair to avoid a false prefix-predicate error.
     fn looks_like_following_field_member(&self) -> bool {
         self.can_start_type_name(&self.peek_at(1).kind)
             && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
     }
 
+    /// Recognize a primitive/width spelling or an initially uppercase nominal candidate.
+    ///
+    /// Reader type maps are applied before the built-in test. Capitalization is
+    /// only a syntax heuristic; this does not query declarations or resolve a type.
     fn can_start_type_name(&self, kind: &TokenKind) -> bool {
         match kind {
             TokenKind::Ident(sym) => {
@@ -1173,25 +1292,35 @@ impl Parser {
         }
     }
 
-    /// Parse postfix operations that bind tighter than every infix operator.
+    /// Parse postfix operations at the tightest tier, with conversions when enabled.
     ///
-    /// GRAMMAR:
-    ///   postfix := primary (call | member | index | gradient | cast | optional-chain | conversion)*
-    ///   call := `(` args `)`
+    /// Grammar sketch:
+    ///
+    /// ```text
+    ///   postfix := primary suffix*
+    ///   suffix := call | member | index | transpose | gradient | cast
+    ///           | optional-chain | non-null-chain | conversion
+    ///   call := [type-args] `(` args `)`
     ///   member := `.` ident
     ///   index := `[` expr `]`
     ///   transpose := `ᵀ`
-    ///   gradient := ∇ [ [ place (, place)* ] ]
+    ///   gradient := '∇' ['[' expression (',' expression)* ']']
     ///   cast := `∷` type
     ///   optional-chain := '?.' ident | '?[' expr `]` | '?(' args `)`
-    ///   conversion := '↦' type [type-params] ['⊥' default]
+    ///   non-null-chain := '!.' ident | '![' expr `]` | '!(' args `)`
+    ///   conversion := '↦' target ['via' ident] ['⊥' default]
+    /// ```
     ///
     /// Keeping every postfix form in one loop preserves left-to-right chaining
-    /// (`a.b(c)[`d`]`) and prevents casts/conversions from accidentally binding at
+    /// (`a.b(c)[d]`) and prevents casts/conversions from accidentally binding at
     /// a different level than calls or optional chaining. The gradient suffix
     /// consumes its optional selector bracket here, before the loop resumes, so
     /// later postfix operations apply to the gradient result — never to the
-    /// selector list.
+    /// selector list. A tentative `<...>` commits as call arguments only when
+    /// `(` follows; otherwise the cursor is restored for comparison parsing.
+    /// Each possible suffix charges the fold budget before dispatch, even a
+    /// failed generic-call probe. A call default is handled after the loop,
+    /// only when the chain's final node is an ordinary `Call`.
     fn parse_postfix_inner(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut expr = self.parse_primary()?;
@@ -1296,10 +1425,13 @@ impl Parser {
         Ok(expr)
     }
 
-    /// Parse the `⊥ default` (D17.7) that follows a complete call chain.
+    /// Parse the `⊥ default` that follows a chain whose final node is a call.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   callDefault := call '⊥' unary
+    /// ```
     ///
     /// WHY: the default binds at the postfix tier, like the conversion
     /// default, so `f() ⊥ 0 + 1` is `(f() ⊥ 0) + 1`. Only a call operand is
@@ -1319,12 +1451,22 @@ impl Parser {
         ))
     }
 
+    /// Allocate a postfix wrapper spanning `start` through the last consumed token.
+    ///
+    /// The caller has already consumed and validated its suffix, including any
+    /// closing delimiter; this helper neither parses nor charges a fold.
     fn postfix_expr(&mut self, start: Span, kind: ExprKind) -> Expr {
         let span = start.merge(self.previous_span());
         let id = self.next_id();
         Expr { id, kind, span }
     }
 
+    /// Finish a call with the cursor on `(` and already-parsed type arguments.
+    ///
+    /// An empty `type_args` means no explicit list was supplied. Only a direct
+    /// string or forma literal callee permits argument labels; parentheses or
+    /// other expression wrappers do not qualify. Consumes both parentheses and
+    /// propagates argument or missing-close errors without rolling back.
     fn parse_call_postfix(
         &mut self,
         start: Span,
@@ -1348,6 +1490,7 @@ impl Parser {
         ))
     }
 
+    /// Consume `.` and one contextual member identifier, preserving the receiver chain.
     fn parse_member_postfix(&mut self, start: Span, object: Expr) -> Result<Expr, ParseError> {
         self.advance();
         let member = self.parse_member_ident()?;
@@ -1360,6 +1503,10 @@ impl Parser {
         ))
     }
 
+    /// Consume `[` and one full index expression, requiring the matching `]`.
+    ///
+    /// A comma after that expression is rejected with the coordinate-index hint;
+    /// rank and index-type validity are not known until semantic analysis.
     fn parse_index_postfix(&mut self, start: Span, object: Expr) -> Result<Expr, ParseError> {
         self.advance();
         let index = Box::new(self.parse_expression()?);
@@ -1383,16 +1530,18 @@ impl Parser {
         ))
     }
 
-    /// Parse the source-only `ᵀ` suffix as a zero-argument call marker. The
-    /// semantic pass rewrites the marker to the existing `transpone` intrinsic
-    /// only after applying the rank-2 glyph law.
+    /// Consume `ᵀ` and wrap `object` in a zero-argument call of the marker method.
+    ///
+    /// The marker member span is the glyph; member and call spans cover the
+    /// complete receiver chain. Typechecking, not parsing, enforces the glyph's
+    /// operand/rank restrictions before selecting the transpose intrinsic.
     fn parse_transpose_postfix(&mut self, start: Span, object: Expr) -> Expr {
         let glyph_span = self.current_span();
         self.advance();
         // The private marker and canonical intrinsic spellings are already in
         // the source interner (interned once at parser construction) so
         // semantic checking can rewrite the HIR method name without inventing
-        // a second registry or plan entry.
+        // a second string table.
         let method = Ident {
             name: self.transpose_marker_glyph_method,
             span: glyph_span,
@@ -1422,9 +1571,10 @@ impl Parser {
     /// The gradient glyph is a structural postfix operator, never a prefix unary
     /// form. The optional selector bracket is consumed here, before the ordinary
     /// postfix loop resumes, so later postfix operations apply to the gradient
-    /// result. The grammar is whitespace-insensitive: `loss(x) ∇[x]` parses and
-    /// lowers to the same selectors as `loss(x) ∇ [x]`; both formatters re-emit
-    /// the canonical spaced form. A non-empty selector list is required once `[` follows `∇`.
+    /// result. Trivia is ignored, so `loss(x) ∇[x]` and `loss(x) ∇ [x]` have
+    /// the same syntax shape. An empty selector vector means no bracket was
+    /// authored; explicit `∇ []` is an error. Selector expressions are kept in
+    /// source order, and semantic analysis determines whether they are places.
     fn parse_gradient_postfix(&mut self, start: Span, call: Expr) -> Result<Expr, ParseError> {
         self.advance();
         let selectors = if self.check(&TokenKind::LBracket) {
@@ -1453,6 +1603,13 @@ impl Parser {
         ))
     }
 
+    /// Parse the payload after a recognized optional or non-null postfix opener.
+    ///
+    /// The cursor is on a combined token such as `?[` or `!.`; `family` and
+    /// `payload` must match it because this helper advances without rechecking.
+    /// Member names use contextual member grammar; index and call payloads own
+    /// their closing delimiter. Both call families disallow template labels.
+    /// The syntax family is preserved for later nullability/argument checking.
     fn parse_postfix_payload(
         &mut self,
         start: Span,
@@ -1509,6 +1666,10 @@ impl Parser {
         }
     }
 
+    /// Consume the type-ascription suffix and wrap the operand with a full type.
+    ///
+    /// The cursor is on `∷`. This records `Verte` without proving that the operand
+    /// has the stated type; checking and constructor interpretation happen later.
     fn parse_verte_postfix(&mut self, start: Span, expr: Expr) -> Result<Expr, ParseError> {
         self.advance();
         let ty = self.parse_type()?;
@@ -1521,10 +1682,13 @@ impl Parser {
         ))
     }
 
-    /// Parse `↦ type [<params>] [⊥ default]` bound to an already-parsed operand.
+    /// Parse `↦ target [via hint] [⊥ default]` bound to an already-parsed operand.
     ///
-    /// The `⊥` default (D17.7) binds looser than `↦ T`: the target type and its
-    /// parameters finish first, then the default fills the `recovery` slot.
+    /// The target finishes before the optional hint and unary-tight default.
+    /// Absent clauses leave `via`/`recovery` as `None`. An explicit type target
+    /// is checked for retired hint-as-type-argument syntax. `⇥` and `vel` are
+    /// refused here as conversion recovery spellings; operand/target type
+    /// compatibility and the meaning of a valid hint remain semantic checks.
     fn parse_conversio_postfix(
         &mut self,
         operand: Expr,
@@ -1557,10 +1721,10 @@ impl Parser {
         })
     }
 
-    /// Reject the retired hint spellings on an explicit `↦` target (D11.9).
+    /// Reject retired hint spellings on an explicit `↦` target.
     ///
-    /// A convert hint is a `via` clause, never a type argument. Two pre-D11.9
-    /// spellings are retired and get a specific diagnostic pointing at the
+    /// A conversion hint belongs in a `via` clause, not a type argument. Two
+    /// retired spellings get a specific diagnostic pointing at the
     /// clause: the hint as a further type argument of the scalar head
     /// (`ascii<N, Hex>`, `littera<Code>`) and the hint as a bracketed tail
     /// after the target (`lista<b8, magnitudo 16><Le>`). The wrapped numeric spelling
@@ -1598,7 +1762,10 @@ impl Parser {
         Ok(())
     }
 
-    /// Span of a hint spelled as a type argument of a scalar `↦` target head.
+    /// Find the first retired hint argument of a supported scalar target head.
+    ///
+    /// `None` means no recognized hint at the checked slots, including a target
+    /// other than a named `ascii` or `littera`. This is not general type validation.
     fn retired_type_argument_hint(&self, ty: &TypeExpr) -> Option<Span> {
         let TypeExprKind::Named(head, args) = &ty.kind else {
             return None;
@@ -1626,17 +1793,22 @@ impl Parser {
         })
     }
 
-    /// Parse the optional `via HINT` clause after a `↦` target (D11.9).
+    /// Parse the optional `via HINT` clause after a conversion target or value.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   `via_clause` := 'via' IDENTIFIER
+    /// ```
     ///
     /// WHY: `via` is contextual (never reserved): real programs bind it as an
     /// ordinary name. It is claimed only on the same line as the conversion
     /// target, so a following statement that starts with the identifier `via`
     /// stays a new statement. The clause binds tighter than the `⊥` default:
     /// `x ↦ u32 via Hex ⊥ 0` is `(x ↦ u32 via Hex) ⊥ 0`. Whether the hint is
-    /// known, and whether the target takes one, is semantic (lowering).
+    /// known, and whether the target takes one, is semantic (lowering). `None`
+    /// leaves the cursor unchanged; an authored `via` must have an identifier
+    /// hint on that same line or it returns `conversio_via_missing_hint`.
     fn parse_via_clause(&mut self) -> Result<Option<Ident>, ParseError> {
         if !self.check_keyword_ident(TokenKind::Via) || self.raw_newline_before_next_word() {
             return Ok(None);
@@ -1656,7 +1828,10 @@ impl Parser {
         )
     }
 
-    /// Parse an optional `⊥ default` (D17.7) into the `recovery` slot.
+    /// Parse an optional `⊥ default` into the `recovery` slot.
+    ///
+    /// Absence returns `None` without consumption. A present default is unary-tight;
+    /// parentheses can widen it to a full expression.
     ///
     /// One expression either propagates or defaults, never both: a `⇥` after
     /// the default is rejected with `default_with_propagation`.
@@ -1671,7 +1846,15 @@ impl Parser {
         Ok(Some(Box::new(default)))
     }
 
-    /// Parse the target of `↦`: declared type or `intervallum` clamp operand.
+    /// Classify a `↦` target as explicit type syntax or an interval-valued operand.
+    ///
+    /// Numeric starts are tried as ranges and rewound if they succeed without
+    /// producing an interval; a syntax error from that attempt is propagated.
+    /// Reader-mapped built-ins, uppercase names, qualified terminal uppercase
+    /// names, and type-position keywords select type grammar. Other identifier
+    /// heads select range grammar, even if the result is just a named operand.
+    /// `ConversioTarget::Intervallum` therefore does not guarantee an interval
+    /// literal or a resolved interval type; semantic checking establishes that.
     fn parse_conversio_target(&mut self) -> Result<ConversioTarget, ParseError> {
         // Speculative Integer/Float range parse must restore state if no
         // range operator follows, so the token isn't silently consumed.
@@ -1717,6 +1900,10 @@ impl Parser {
         Ok(ConversioTarget::Explicit(self.parse_type()?))
     }
 
+    /// Test numeric token shapes eligible for speculative inline-range targets.
+    ///
+    /// A leading minus or identifier is not admitted by this particular probe;
+    /// identifier targets take the separate type-versus-range classification path.
     fn conversio_target_starts_inline_range(&self) -> bool {
         matches!(
             self.peek().kind,
@@ -1727,6 +1914,10 @@ impl Parser {
         )
     }
 
+    /// Recognize canonical built-in and width-sugar names that select a type target.
+    ///
+    /// Callers map reader surfaces first. This fixed syntactic set is not a name
+    /// resolver: user-defined types are handled by capitalization/path heuristics.
     fn is_conversio_type_keyword(name: &str) -> bool {
         if radix_types::numeric_width::is_numeric_width_type_sugar(name)
             || radix_types::numeric_width::vector_sugar_width_marker(name).is_some()
@@ -1770,6 +1961,9 @@ impl Parser {
         )
     }
 
+    /// Use the first Unicode scalar's uppercase property as a nominal-type heuristic.
+    ///
+    /// Empty names return `false`; no declaration lookup is performed.
     fn is_capitalized_type_name(name: &str) -> bool {
         name.chars().next().is_some_and(char::is_uppercase)
     }
@@ -1800,6 +1994,10 @@ impl Parser {
 
     // PRIMARY EXPRESSIONS
 
+    /// Recognize a reader-mapped numeric/vector width head immediately followed by `[`.
+    ///
+    /// This only selects type parsing; the bracket contents, expression-context
+    /// restriction, and required empty construction braces are checked by its caller.
     fn extent_constructor_head(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
@@ -1836,8 +2034,13 @@ impl Parser {
         matches!(latin, "tensor" | "vector" | "matrix" | "lista")
     }
 
-    /// Speculatively parse a long-form type word as a value-position type
-    /// expression; `None` (position restored) when it is not a complete type.
+    /// Try a long-form constructor type after the caller has recognized its head.
+    ///
+    /// A complete tensor/vector/matrix type commits without checking the following
+    /// token; the caller then requires empty braces. Other parsed types commit
+    /// only before `[` or `{}`. Any attempt that appended diagnostics is rejected.
+    /// `None` restores token position, node allocation, and recorded diagnostics;
+    /// resource-budget state and interning survive the discarded attempt.
     fn try_parse_long_form_constructor_type(&mut self) -> Option<TypeExpr> {
         let checkpoint = self.checkpoint();
         let error_count = self.errors.len();
@@ -1862,6 +2065,7 @@ impl Parser {
         }
     }
 
+    /// Identify tensor, vector, or matrix syntax eligible for typed-zero construction.
     fn is_extent_type(ty: &TypeExpr) -> bool {
         matches!(
             ty.kind,
@@ -1874,7 +2078,15 @@ impl Parser {
         matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(key))
     }
 
-    /// Parse the `reducta via Op` expression.
+    /// Parse `reducta via Op ex source` and its optional reduction clauses.
+    ///
+    /// The cursor is on the already-claimed head. `apud` clauses, group key,
+    /// `filum` name, binder/body, and identity are retained for semantic checking;
+    /// this does not evaluate the reduction or validate source shape. Absent
+    /// clauses use empty vectors or `None`. With no body the mutability field is
+    /// immutable and does not describe the source's actual access posture.
+    /// A barred loop-source context must not consume the loop's binder as a body.
+    /// Missing introducers and unknown operators return named parse errors.
     fn parse_reducta_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
@@ -1942,6 +2154,9 @@ impl Parser {
         } else {
             None
         };
+        // Source parsing already claims tight `vel` as coalescing. With no
+        // intervening body/group/apud clauses, reinterpret that outermost node
+        // as the reduction's identity instead of defaulting its input source.
         if identity.is_none()
             && body.is_none()
             && group.is_none()
@@ -1972,9 +2187,14 @@ impl Parser {
         })
     }
 
-    /// Parse the ordered prefix form. Its body is mandatory, unlike the
-    /// scalar reduction's optional identity form. A following `vel` remains
-    /// for the outer expression parser to wrap around the complete scan.
+    /// Parse the ordered prefix scan, retaining a required `filum` binder/body.
+    ///
+    /// The cursor is on the claimed head. `via Op`, `ex source`, `apud`, and
+    /// `filum NAME sit NAME block` are required in that order, with optional
+    /// total, group, and order clauses in their fixed slots. Omitted total/order
+    /// default to inclusive/ascending; an absent group is `None`. Unknown slot
+    /// keywords return localized choice diagnostics. Unlike reduction, no
+    /// identity clause attaches here: a following `vel` wraps the complete scan.
     fn parse_scan_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
@@ -2064,6 +2284,7 @@ impl Parser {
         })
     }
 
+    /// Report the scan operator slot using only the reduction operators scans admit.
     fn scan_operator_error(&self) -> ParseError {
         self.scan_expected_keyword_error(&[
             "summa",
@@ -2076,14 +2297,20 @@ impl Parser {
         ])
     }
 
+    /// Report the two reader spellings accepted after the scan-total introducer.
     fn scan_total_error(&self) -> ParseError {
         self.scan_expected_keyword_error(&["scan_inclusive", "scan_exclusive"])
     }
 
+    /// Report the ascending/descending choices for an explicit scan-order clause.
     fn scan_order_error(&self) -> ParseError {
         self.scan_expected_keyword_error(&["ascendens", "descendens"])
     }
 
+    /// Build a current-span `Expected` error listing reader-specific keyword choices.
+    ///
+    /// `keys` contains canonical registry keys, not authored spellings. Alternatives
+    /// are joined with the reader's logical-OR word for the shared diagnostic row.
     fn scan_expected_keyword_error(&self, keys: &[&str]) -> ParseError {
         let keyword = keys
             .iter()
@@ -2097,9 +2324,13 @@ impl Parser {
 
     /// Parse the `ordinata via Direction (ex | de) source [body]` expression.
     ///
-    /// The direction word is claimed by Latin key after `via`; the source word
-    /// is `ex` (values) or `de` (keys); the optional body is the reduce body
-    /// form `(fixum | varia) IDENTIFIER block` and returns the sort key.
+    /// The caller has claimed the head but not consumed it. Direction is claimed
+    /// by canonical keyword key after `via`; the source mode is `ex` (values)
+    /// or `de` (keys). An optional binder/block is retained as the sort-key body
+    /// unless the enclosing loop bars it at this expression depth. Without a
+    /// body, `binding` and `body` are `None` and mutability is the immutable
+    /// placeholder. Missing/unknown introducers return named errors listing the
+    /// reader's choices; source suitability and key typing are checked later.
     fn parse_sort_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
@@ -2172,6 +2403,7 @@ impl Parser {
             .with_arg(list, words)
     }
 
+    /// Build a named reduction error with the reader's admitted operator spellings.
     fn reducta_operator_error(&self, issue: &'static str) -> ParseError {
         let operators = [
             "summa",
@@ -2198,7 +2430,7 @@ impl Parser {
             .with_arg("operators", operators)
     }
 
-    /// Whether the cursor is an inline body head: `(sit | varia) NAME {`.
+    /// Whether a binder-mutability word, identifier, and `{` start at the cursor.
     ///
     /// Reduce and sort expressions attach such a head only outside a barred
     /// loop body; that guard stays with the caller.
@@ -2253,20 +2485,26 @@ impl Parser {
         )
     }
 
-    /// Parse primary expressions, the atoms that postfix and infix forms compose.
+    /// Parse atoms and contextual expression forms before postfix chaining.
     ///
-    /// GRAMMAR:
-    ///   primary := literal | ident | array | json | paren | closure | collection-dsl
-    ///   literal := integer | float | string | bool | nil
-    ///   array := `[` (expr | `sparge` expr) (',' (expr | `sparge` expr))* `]`
-    ///   json := '{' member (',' member)* '}'
-    ///   paren := `(` expr `)`
-    ///   closure := `clausura` params ['→' type] ('{' block '}' | ':' expr)
+    /// Collection heads and compact closures are tested before ordinary names;
+    /// long-form type speculation then separates typed-zero/collection constructors
+    /// from comparisons. Within the name arm, keyword claims require the active
+    /// reader identity and sometimes an adjacent opener, so ordinary calls/names
+    /// are not all reserved by their spelling.
     ///
-    /// This is the only expression entry point that accepts literals, object and
-    /// array literals, builtin expression forms, `vacua`, and constructor-looking
-    /// object initialization. Anything that starts with a non-primary token must
-    /// be introduced by an earlier precedence layer.
+    /// Constructor dispatch is structural, never type-directed. `name = value`
+    /// at the start of bare braces selects inferred fields; other bare braces,
+    /// including `{}`, select constant JSON grammar. `_` constructors preserve an
+    /// explicit type hole; bare fields additionally record the omitted-type form.
+    /// `Verte` carries typed construction for later interpretation. Typed-zero
+    /// heads are restricted by expression-context depth and require empty braces;
+    /// those checks do not prove semantic store/type validity.
+    ///
+    /// Parentheses remain `Paren` nodes instead of being discarded, and keyword
+    /// literals retain their authored identifier alongside the literal value.
+    /// Recognized forms propagate their syntax errors; an unmatched token returns
+    /// `expected_expression` rather than synthesizing a recovery expression.
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         if self.is_keyword_key("scan")
             && matches!(
@@ -2387,8 +2625,7 @@ impl Parser {
         // fallback arm's `expected expression` error. The explicit `regex`
         // form is the self-typed literal; `_ /pattern/` builds the
         // inferred-constructor hole — the same `Verte` node as `_ [ … ]` —
-        // which needs an expected type from the checker (rulings 44def1ae /
-        // d381ae56, need).
+        // which requires an expected type from semantic checking.
         if matches!(
             self.peek().kind,
             TokenKind::Ident(_) | TokenKind::Underscore(_)
@@ -2538,11 +2775,10 @@ impl Parser {
                         span: start.merge(self.previous_span()),
                     });
                 }
-                // `nihil` was the null value spelling until D23.2 split the
-                // value (`nulla`) from the type (`nihil`). In value position
-                // it is a named error, not an unknown identifier. A call,
-                // member access or constructor keeps the word usable as an
-                // ordinary name.
+                // The null value is `nulla`, distinct from the type `nihil`.
+                // An unbound bare `nihil` in value position gets a named error,
+                // not an unknown-identifier error. A call, member access or
+                // constructor keeps the word usable as an ordinary name.
                 if self.is_retired_null_value_spelling() {
                     return Err(self.retired_null_value_error());
                 }
@@ -2618,9 +2854,9 @@ impl Parser {
                 self.finish_inferred_field_constructor(hole_span, false)?
             }
 
-            // Bare `{ field = value, … }`: the type slot is left out, which
-            // implies the hole (operator ruling 2026-10-10, need).
-            // Same `Verte` node as `_ { … }`; the cell supplies the type.
+            // Bare `name = value` fields imply an omitted type slot. Keep
+            // that authorship distinct from an explicit `_ { … }` hole so
+            // checking can apply the bare record default when needed.
             TokenKind::LBrace
                 if matches!(self.peek_at(1).kind, TokenKind::Ident(_))
                     && matches!(self.peek_at(2).kind, TokenKind::Eq) =>
@@ -2698,9 +2934,9 @@ impl Parser {
                 ExprKind::Array(ArrayExpr { elements })
             }
 
-            // Bare `{ }` is JSON grammar, not a Faber anonymous record.
-            // Genus construction (`Type { ... }`) keeps Faber `=` grammar via
-            // the `Ident` dispatch above.
+            // Braces not claimed as a bare `name = value` constructor enter
+            // JSON grammar, including `{}`. Typed field construction is
+            // already handled above and never enters this constant island.
             TokenKind::LBrace => {
                 self.advance();
                 self.parse_json_literal()?
@@ -2722,11 +2958,10 @@ impl Parser {
         Ok(Expr { id, kind, span })
     }
 
-    /// Locale claim for the ratio constructor head: resolve the surface
-    /// spelling to its latin identity through the type rows (map-in-both,
-    /// mirroring the retired-call guards), so the en pack's `record<g: …>`
-    /// constructs like `ratio<g: …>`; an unmapped spelling (`record` under
-    /// `la`) stays an ordinary identifier.
+    /// Claim a ratio constructor head through the reader's type spelling map.
+    ///
+    /// The English `record` surface maps to canonical `ratio`; unmapped names
+    /// remain unchanged, so `record` under Latin is an ordinary identifier.
     fn is_ratio_constructor_surface(&self, sym: Symbol) -> bool {
         let name = self.interner.resolve(sym);
         let latin = self
@@ -2736,13 +2971,12 @@ impl Parser {
         latin == "ratio"
     }
 
-    /// Two-token lookahead for the expression-position `ratio` constructor
-    /// claim (mirrors the contextual reduction-head check): commit only when the tokens after
-    /// `<` open a labeled element (`IDENT/Tag` then `:`), the same
-    /// `is_label` shape `parse_ratio_type_argument` requires, or the whole
-    /// field-list hole (`*` then `>`) followed by the construction braces.
-    /// Anything else (`ratio < 5`, `a * b`) is an ordinary identifier
-    /// followed by operators.
+    /// Test a `ratio` constructor after its name, with `<` at the cursor.
+    ///
+    /// Commit only when tokens after `<` open a labeled element (identifier/tag
+    /// then `:`), as required by `parse_ratio_type_argument`, or the whole-field
+    /// hole (`*` then `>`) followed by construction braces. Anything else, such
+    /// as `ratio < 5`, stays an ordinary name followed by operators.
     fn ratio_constructor_head(&self) -> bool {
         (matches!(self.peek_at(1).kind, TokenKind::Ident(_) | TokenKind::Tag)
             && matches!(self.peek_at(2).kind, TokenKind::Colon))
@@ -2756,7 +2990,7 @@ impl Parser {
     ///
     /// The head is claimed only in this angle-bracket slot, so ordinary
     /// bindings named `ratio` (or a pack surface like `record`) remain
-    /// ordinary identifiers. The head canonicalizes to its latin identity so
+    /// ordinary identifiers. The head canonicalizes to its Latin identity so
     /// the constructed type matches the annotation path under any reader pack.
     fn parse_ratio_constructor(&mut self, name: Ident) -> Result<ExprKind, ParseError> {
         let name = self.canonical_type_ident(name);
@@ -2809,6 +3043,16 @@ impl Parser {
         }))
     }
 
+    /// Try an applied/qualified field constructor or a quoted-key typed constructor.
+    ///
+    /// `first` has already been consumed; the checkpoint begins after it so
+    /// fallback can return the original name to ordinary postfix parsing. Dotted
+    /// paths and generic arguments commit only when a recognized brace payload
+    /// follows. `Ok(None)` restores the checkpoint; `Ok(Some(kind))` leaves outer
+    /// expression ID/span allocation to the caller. Once braces are claimed,
+    /// malformed fields, JSON, or a construction-source suffix return real errors.
+    /// A simple unqualified `Type { field = value }` is deliberately left to the
+    /// caller; a quoted-key form canonicalizes that simple head through type maps.
     fn try_parse_qualified_typed_constructor(
         &mut self,
         first: &Ident,
@@ -2914,6 +3158,7 @@ impl Parser {
         })))
     }
 
+    /// Build the retired-null error using the active reader's replacement value word.
     #[inline(never)]
     fn retired_null_value_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::ExpressionInvalid, self.peek().span)
@@ -2921,9 +3166,11 @@ impl Parser {
             .with_arg("replacement", self.null_value_surface())
     }
 
-    /// The current word is the bare Latin `nihil` in value position and no
-    /// value binding or parameter named `nihil` has been declared (a binding
-    /// may shadow the retired spelling; operator ruling 2026-10-01).
+    /// Recognize bare Latin `nihil` as a retired null value, unless a value
+    /// binding or parameter with that name has already been seen.
+    ///
+    /// The binding flag is file-wide, not lexical scope resolution. A following
+    /// call, member, brace, or angle opener also keeps the word usable as a name.
     fn is_retired_null_value_spelling(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
@@ -2936,6 +3183,7 @@ impl Parser {
             )
     }
 
+    /// Parse an ordinary primary name, allowing `solum` with its canonical identity.
     fn parse_primary_ident(&mut self) -> Result<Ident, ParseError> {
         if self.check_keyword_ident(TokenKind::Solum) {
             let span = self.peek().span;
@@ -2946,6 +3194,12 @@ impl Parser {
         self.parse_ident()
     }
 
+    /// Parse `finge` with a nonempty variant path, optional fields, and optional ascription.
+    ///
+    /// The keyword has not yet been consumed. Omitted or empty field braces both
+    /// produce an empty field vector; omitted `∷` leaves `cast: None`. Fields use
+    /// `=`, and the cast goes through full type grammar, including qualified paths.
+    /// Variant existence, field completeness, and duplicate fields are not checked here.
     fn parse_variant_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Finge)?;
@@ -2999,7 +3253,12 @@ impl Parser {
         })
     }
 
-    /// Parse iuncta tuple construction: `iuncta<A, B> [a, b]`.
+    /// Parse tuple construction `iuncta<A, B> [a, b]`, starting on its keyword.
+    ///
+    /// Type arguments must be nonempty and use the type parser's label checks.
+    /// The value list may be empty; source order is preserved in both vectors.
+    /// Their arity/type agreement is not established here. This helper owns both
+    /// closing delimiters and propagates malformed-list errors.
     fn parse_iuncta_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Iuncta)?;
@@ -3029,6 +3288,12 @@ impl Parser {
         })
     }
 
+    /// Parse a keyword-introduced closure with typed parameters and a required body.
+    ///
+    /// The cursor is on `clausura`. Parameters are comma-separated; an immediate
+    /// arrow, colon, or brace allows an empty list. An expression body follows `:`;
+    /// a block body owns its braces through `parse_block`. Missing body/type/name
+    /// syntax is returned as a parse error, not speculative fallback.
     fn parse_clausura_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Clausura)?;
@@ -3082,7 +3347,10 @@ impl Parser {
     /// type-first expression starts. Failed speculation rolls back parser
     /// position and node allocation unless `∴` was consumed, in which case
     /// the user clearly wrote a closure and should receive its real error.
-    /// Wrong-joint `ergo` (PARSE027) is also kept so it is not silently rolled back.
+    /// Wrong-context `ergo`/`∴` and duplicate-modifier errors are committed even
+    /// before a body marker. `Ok(None)` means no candidate or a rolled-back
+    /// failure, not a malformed closure already committed by one of these tests.
+    /// Rollback does not refund resource budgets or undo interning.
     fn try_parse_compact_clausura_expr(&mut self) -> Result<Option<Expr>, ParseError> {
         if !self.can_start_compact_clausura() {
             return Ok(None);
@@ -3111,10 +3379,11 @@ impl Parser {
         }
     }
 
-    /// Whether an identifier resolves to a tokenless keyword that is grammar
-    /// structure rather than expression/param material. Type-position words
-    /// (`modulus`, `iuncta`) remain material; every other migrated keyword is
-    /// structural and must not trigger expression speculation.
+    /// Identify contextual keywords with no type-name or constructor owner.
+    ///
+    /// Such words are structural for compact-closure lookahead. Ordinary names,
+    /// unclaimed spellings, and type/constructor-owned words remain candidates;
+    /// this is a speculation filter, not a full parameter-validity check.
     fn ident_is_structure_keyword(&self, sym: Symbol) -> bool {
         let Some(latin) = self.keyword_claim_key(sym) else {
             // Undeclared under a pack-authoritative surface: an ordinary
@@ -3135,6 +3404,11 @@ impl Parser {
         )
     }
 
+    /// Filter ambiguous compact-closure starts before attempting a speculative parse.
+    ///
+    /// Parentheses always qualify. Other candidates need plausible type/name or
+    /// parameter-mode/name slots. This cheap test intentionally admits false
+    /// positives; `try_parse_compact_clausura_expr` decides whether to commit.
     fn can_start_compact_clausura(&self) -> bool {
         // A tokenless keyword in a param slot is grammar structure (e.g. a
         // control-flow word following a value), not closure-param material.
@@ -3150,9 +3424,9 @@ impl Parser {
             TokenKind::LParen => true,
             TokenKind::Underscore(_) => second_slot(&self.peek_at(1).kind),
             TokenKind::Ident(sym) => {
-                // Param-mode keywords (`de`/`in`) are claimed by their
-                // ParameterMode owner in the registry; a mode marker in the
-                // first closure slot means the parameter name follows.
+                // Parameter-mode words are claimed by their registry owner;
+                // a mode marker in the first slot allows a following name
+                // to remain a compact-closure candidate.
                 let is_param_mode = self.check_keyword_in_owner(KeywordOwner::ParameterMode);
                 if is_param_mode {
                     match self.peek_at(1).kind {
@@ -3168,6 +3442,11 @@ impl Parser {
         }
     }
 
+    /// Parse typed parameter(s), optional result types, `∴`, and a compact closure body.
+    ///
+    /// Parentheses permit multiple or zero parameters; otherwise exactly one is
+    /// parsed. The caller owns speculation and rollback. `ergo` in place of `∴`
+    /// returns a wrong-context error that the speculative caller must preserve.
     fn parse_compact_clausura_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let params = if self.eat(&TokenKind::LParen) {
@@ -3202,6 +3481,10 @@ impl Parser {
         })
     }
 
+    /// Read zero or more comma-separated closure parameters, leaving `end` unconsumed.
+    ///
+    /// EOF also stops the loop; the caller must still require its closing token.
+    /// Missing/trailing separators and invalid type/name pairs are errors.
     fn parse_clausura_param_list_until(
         &mut self,
         end: &TokenKind,
@@ -3216,6 +3499,10 @@ impl Parser {
         Ok(params)
     }
 
+    /// Parse a type-first closure parameter and preserve its complete source span.
+    ///
+    /// No inferred parameter type or name is synthesized; any hole must be part
+    /// of the type grammar. Duplicate parameter names are not checked here.
     fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
         let param_start = self.current_span();
         let ty = self.parse_type()?;
@@ -3224,15 +3511,19 @@ impl Parser {
         Ok(ClausuraParam { ty, name, span })
     }
 
-    /// Parse expression-form blockless `ad`: `ad `route` (opener)?`
+    /// Parse blockless expression-form `ad` with an ASCII route and optional opener.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   adExpr := `ad` asciiLiteral adOpener?
     ///   adOpener := `(` expression `)`
+    /// ```
     ///
     /// WHY: `parse_primary` claims `ad` by spelling without consuming it,
-    /// so this function must consume the keyword itself (matches
-    /// `parse_clausura_expr`). This function must not consume a `{` block.
+    /// so this function consumes the keyword itself. A missing opener is `None`.
+    /// A following `{` is rejected, not consumed as part of this expression;
+    /// block-bearing `ad` belongs to statement parsing. No route is opened here.
     fn parse_ad_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Ad)?;
@@ -3269,6 +3560,11 @@ impl Parser {
         })
     }
 
+    /// Parse normal-result `→` and alternate-exit `⇥` annotations, in that order.
+    ///
+    /// Each `None` means that arrow/type pair was absent, not an inferred type
+    /// already computed. A present arrow requires a type and propagates its errors.
+    /// This helper neither requires nor consumes the following closure-body marker.
     fn parse_optional_clausura_signature(
         &mut self,
     ) -> Result<(Option<TypeExpr>, Option<TypeExpr>), ParseError> {
@@ -3285,6 +3581,11 @@ impl Parser {
         Ok((ret, err))
     }
 
+    /// Parse a compact closure's expression or `fac` body after the required `∴`.
+    ///
+    /// A plain brace body is deliberately refused with a `fac { ... }` hint.
+    /// Shared `fac` parsing disables its trailing `dum` loop in this expression
+    /// context, while still accepting the block and optional handler.
     fn parse_compact_clausura_body(&mut self) -> Result<ClausuraBody, ParseError> {
         if self.check_keyword_ident(TokenKind::Fac) {
             return Ok(ClausuraBody::Fac(self.parse_fac_construct(false)?));
@@ -3301,14 +3602,23 @@ impl Parser {
 
     /// Parse a function-call argument list after `(` has been consumed.
     ///
-    /// GRAMMAR:
-    ///   args := [[`sparge`] expr (',' [`sparge`] expr)*]
-    ///   `template_argument` := (IDENTIFIER ':')? expression
+    /// The cursor is the first argument or `)`. An empty vector means no
+    /// arguments were read; EOF also ends the loop, so the caller must require
+    /// `)`. This helper leaves that delimiter unconsumed and preserves order.
+    /// `allows_template_labels` must be true only for a direct string or forma
+    /// literal callee; optional/non-null calls pass false.
     ///
-    /// Arguments can use `sparge` to unpack arrays or objects. Labeled actuals
-    /// are admitted only when the caller has identified a direct string or
-    /// forma literal callee. The closing `)` is left to the caller so this
-    /// helper can be shared by normal and optional call postfix parsing.
+    /// A label precedes an optional axis/access marker, then optional `sparge`,
+    /// then the full value expression. Axis and access markers are mutually
+    /// exclusive in the produced `Argument`; absent labels/modes are `None`.
+    /// Marker applicability and spread value types are checked semantically.
+    ///
+    /// # Errors
+    ///
+    /// Rejects labels on non-template calls, duplicate labels, labeled spreads,
+    /// `name = value` in place of a label, malformed separators, and value errors.
+    /// Unlabeled spreads remain syntactically valid. A failure may leave the
+    /// attempted argument prefix consumed; callers own recovery and the closing delimiter.
     pub(super) fn parse_argument_list(
         &mut self,
         allows_template_labels: bool,
@@ -3332,6 +3642,8 @@ impl Parser {
                 None
             };
 
+            // Claim axis before access modes so one argument never records
+            // both markers; the remaining expression still uses normal grammar.
             let axis = self.parse_axis_marker();
             let marker = if axis {
                 None
@@ -3387,12 +3699,12 @@ impl Parser {
         Ok(args)
     }
 
-    /// Parse an optional call-site access marker (`ref`/`mut`/`own`/`copy`;
-    /// Latin `de`/`in`/`own`/`copy`) before an argument expression.
+    /// Parse an optional contextual call-site access request into a `TypeMode`.
     ///
-    /// The word is a marker only when an expression start follows (an
-    /// identifier, literal or `[`) and the pair is not the head of a compact closure
-    /// (`in x ∴ body`); otherwise it stays an ordinary identifier argument.
+    /// Claims `De`, `Varia`, `Own`, or `Copy` keyword identities; `Varia` maps to
+    /// `TypeMode::In`. The operand lookahead must succeed and must not see a
+    /// compact-closure signature/body marker after the candidate parameter name.
+    /// `None` consumes nothing; `Some(mode)` consumes only the marker word.
     fn parse_argument_marker(&mut self) -> Option<TypeMode> {
         let mode = if self.check_keyword_ident(TokenKind::De) {
             TypeMode::De
@@ -3401,8 +3713,8 @@ impl Parser {
         } else if self.check_keyword_ident(TokenKind::Own) {
             TypeMode::Own
         } else if self.check_keyword_ident(TokenKind::Copy) {
-            // Operator ruling 2026-10-08: call-site `copy` is a plain echo of the
-            // parameter marker, not the parked assignment-site copy.
+            // Preserve the authored access request for semantic checking,
+            // rather than treating the marker word as the argument value.
             TypeMode::Copy
         } else {
             return None;
@@ -3421,7 +3733,10 @@ impl Parser {
     /// argument (`copy` and `own` stay contextual: a binding named `copy` with
     /// no operand after it is still an identifier). `allowed` restricts the
     /// markers claimed here; `None` claims `copy` and `own` (declaration
-    /// initializers), `Some(mode)` claims only that mode (assignment).
+    /// initializers), `Some(mode)` claims only that mode (assignment). The return
+    /// value is the claimed mode, or `None` with no consumption when absent,
+    /// disallowed, or not followed by a recognized operand. This helper cannot
+    /// diagnose invalid marker usage; semantic checking sees the retained mode.
     pub(super) fn parse_value_marker(&mut self, allowed: Option<TypeMode>) -> Option<TypeMode> {
         let mode = if self.check_keyword_ident(TokenKind::Copy) {
             TypeMode::Copy
@@ -3440,10 +3755,10 @@ impl Parser {
     /// Parse the `axis` marker word before a call argument or a parameter
     /// type (`t.mean(axis 1)`, `axis int a`).
     ///
-    /// `axis` is a marker only when an operand follows and the pair is not a
-    /// compact closure head; otherwise it stays an ordinary identifier. In a
-    /// parameter list the operand is a type, so only the word's own position
-    /// is checked there.
+    /// Uses the same operand lookahead in parameter and argument lists, including
+    /// the compact-closure exclusion. `true` consumes exactly the marker word;
+    /// `false` consumes nothing, leaving an ordinary name available to the caller.
+    /// This records syntax only; it does not validate the axis or parameter type.
     pub(super) fn parse_axis_marker(&mut self) -> bool {
         if !self.check_keyword_ident(TokenKind::Axis) || !self.marker_word_precedes_operand() {
             return false;
@@ -3452,8 +3767,8 @@ impl Parser {
         true
     }
 
-    /// Whether the marker word at the cursor is followed by an operand start
-    /// and is not the head of a compact closure (`in x ∴ body`).
+    /// Whether the marker word is followed by a recognized operand start rather
+    /// than a candidate compact-closure head ending in `∴` or `→`.
     ///
     /// A negative integer literal counts as an operand when the sign is glued
     /// to the digits and separated from the word by whitespace (`axis -1`);
@@ -3488,16 +3803,24 @@ impl Parser {
         )
     }
 
+    /// Recognize a label/name token followed by `:`, without claiming its keyword owner.
     fn argument_label_start(&self) -> bool {
         matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag)
             && self.peek_at(1).kind == TokenKind::Colon
     }
 
+    /// Recognize `name =` in an argument slot for the label-versus-binding diagnostic.
     fn argument_bind_start(&self) -> bool {
         matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag)
             && self.peek_at(1).kind == TokenKind::Eq
     }
 
+    /// Read a possibly empty element list after `[`, leaving `]` to the caller.
+    ///
+    /// Spread elements hold expressions; a leading `_` is a structural inference
+    /// hole with its own span rather than an identifier expression. Ordinary
+    /// entries recurse through full expression grammar and keep source order.
+    /// Separators are checked here, but EOF requires the caller's missing-close error.
     fn parse_array_elements(&mut self) -> Result<Vec<ArrayElement>, ParseError> {
         let mut elements = Vec::new();
 
@@ -3521,16 +3844,25 @@ impl Parser {
     }
 
     /// Parse the optional copy-with-changes source after a construction
-    /// literal's closing `}` (DECISIONS D15.1–D15.2).
+    /// literal's closing `}`.
     ///
-    /// GRAMMAR:
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   construction-source := `ex` postfix-expr
+    /// ```
     ///
     /// The source becomes the literal's last field (`ObjectKey::Spread`):
     /// every field the braces do not name is copied from it. The suffix must
     /// start on the closing brace's line, because a line-leading `ex` is the
     /// extraction statement (`ex p fixum x`). Exactly one source is legal, so
     /// a second same-line `ex` is `construction_source_repeated`.
+    ///
+    /// No suffix leaves `fields` unchanged. A successful suffix appends exactly
+    /// one spread field with `value: None`; the source lives in the key payload.
+    /// Postfix conversions are suppressed while parsing this source so a following
+    /// `↦` belongs to the complete construction. The flag is restored before
+    /// propagating any error, and no field is appended on failure.
     fn parse_construction_source(
         &mut self,
         fields: &mut Vec<ObjectField>,
@@ -3560,14 +3892,21 @@ impl Parser {
         Ok(())
     }
 
+    /// Read construction fields after `{`, leaving the closing brace to the caller.
+    ///
+    /// Identifier keys may omit `= value`; `value: None` records shorthand for
+    /// later name resolution. Quoted and computed keys require `=` and a value.
+    /// Computed keys retain expressions, not evaluated property names. Duplicate
+    /// keys are retained in source order for later checking, not rejected here.
+    /// A trailing construction source is handled separately after the closing brace.
     fn parse_object_fields(&mut self) -> Result<Vec<ObjectField>, ParseError> {
         let mut fields = Vec::new();
 
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let start = self.current_span();
 
-            // `sparge` left construction literals (DECISIONS D15.4); copying
-            // a value with changes is `Genus { … } ex source` (D15.1).
+            // Construction copies use a trailing `ex source`, not a spread
+            // field among overrides; keep the retired form's specific error.
             if self.check_keyword_ident(TokenKind::Sparge) {
                 return Err(ParseError::structured(ParseErrorKind::Unexpected, start)
                     .with_arg("issue", "construction_spread_removed"));
@@ -3618,13 +3957,16 @@ impl Parser {
 
     // JSON literal parser (bare `{` in expression position)
     //
-    // Bare `{ }` is compile-time JSON, not a Faber anonymous record. This is a
-    // dedicated parser — `parse_object_fields` stays the genus `=` specialist
-    // for `Type { ... }`.
+    // The primary dispatch has already separated `name = value` fields from
+    // quoted JSON members. This constant-only island does not call expression
+    // grammar for values, so variables and Faber operators cannot leak into it.
 
     /// Parse a JSON object literal whose opening `{` has already been consumed.
     ///
     /// Caller has advanced past `{`; this method consumes the closing `}`.
+    /// Returns a literal `ExprKind`, not an outer `Expr` or a runtime object
+    /// construction. The caller supplies the outer ID/span. Nested values cannot
+    /// reference bindings; malformed members and missing braces are errors.
     fn parse_json_literal(&mut self) -> Result<ExprKind, ParseError> {
         let members = self.parse_json_object_members()?;
         Ok(ExprKind::Literal(Literal::JsonValor(JsonValue::Object(
@@ -3632,7 +3974,11 @@ impl Parser {
         ))))
     }
 
-    /// Parse `"key": value` members until `}` after the opening `{` was consumed.
+    /// Parse `"key": value` members and consume `}` after the opening `{`.
+    ///
+    /// Empty objects return an empty vector. Members retain source order and key
+    /// spans; duplicate keys are not rejected here. The shared separator helper
+    /// rejects missing/trailing commas, and EOF still requires a closing brace.
     fn parse_json_object_members(&mut self) -> Result<Vec<JsonMember>, ParseError> {
         let mut members = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
@@ -3667,12 +4013,12 @@ impl Parser {
     }
 
     /// Parse one JSON value: object, array, string, number, `true`, `false`,
-    /// `null`. The wire tokens `true`/`false`/`null` arrive as `Ident` because
-    /// only `verum`/`falsum`/`nihil` are Faber keywords.
+    /// `null`. These three wire spellings are matched literally as identifiers,
+    /// independently of the Faber reader's boolean and null keyword spellings.
     ///
-    /// Nested objects and arrays re-enter here through
-    /// [`Parser::parse_json_object_value`] and [`Parser::parse_json_array_value`],
-    /// so the depth budget is charged at this entry point.
+    /// Nested object members and array elements re-enter here, so the shared
+    /// grammar-depth budget covers the island even though no nested Faber
+    /// expression is parsed. Non-constant values return a structured error.
     fn parse_json_value(&mut self) -> Result<JsonValue, ParseError> {
         let start = self.current_span();
         self.nested(ParseErrorKind::ExpressionInvalid, start, |parser| {
@@ -3680,7 +4026,12 @@ impl Parser {
         })
     }
 
-    /// JSON value body beneath the depth budget; see [`Parser::parse_json_value`].
+    /// JSON value body beneath the depth guard in `parse_json_value`.
+    ///
+    /// Integer magnitudes must fit `i64`; arbitrary-size integers are rejected.
+    /// Both floating token shapes become `Fractus`, without retaining authored
+    /// numeric text. Registry keyword spellings and other names have distinct
+    /// diagnostics.
     fn parse_json_value_body(&mut self) -> Result<JsonValue, ParseError> {
         match &self.peek().kind {
             TokenKind::LBrace => {
@@ -3742,8 +4093,11 @@ impl Parser {
         Ok(JsonValue::Object(members))
     }
 
-    /// Parse a nested JSON array value `[ ... ]`. Arrays appear only as values
-    /// inside objects (never at expression root, which stays Faber `lista<T>`).
+    /// Consume a nested JSON array starting on `[`, including its closing `]`.
+    ///
+    /// Empty arrays return an empty vector; nested values preserve source order.
+    /// This is called only within the JSON island. A root expression beginning
+    /// with `[` uses the Faber array parser, not this constant-value production.
     fn parse_json_array_value(&mut self) -> Result<JsonValue, ParseError> {
         self.advance();
         let mut elements = Vec::new();
@@ -3757,9 +4111,13 @@ impl Parser {
         Ok(JsonValue::Array(elements))
     }
 
-    /// Parse a negative JSON number. `-7` arrives as `Minus` + `Integer(7)`;
-    /// assemble the signed value. The lexer validated the digit run and the
-    /// u64 range of the magnitude; the signed wire range is checked here.
+    /// Parse a negative JSON number with the cursor on `Minus`.
+    ///
+    /// The next token must be integer or floating-point syntax; trivia between
+    /// sign and magnitude is skipped as usual. Integer magnitude is converted
+    /// to `i64` before negation, so the current implementation rejects `2^63`
+    /// even though its negation is `i64::MIN`. Larger integer tokens are refused
+    /// rather than wrapped; floating values are negated without a range check.
     fn parse_json_negative_number(&mut self) -> Result<JsonValue, ParseError> {
         self.advance();
         match &self.peek().kind {
@@ -3787,6 +4145,7 @@ impl Parser {
         }
     }
 
+    /// Build an `Unexpected` diagnostic at the current token with a stable JSON issue key.
     fn json_unexpected_error(&self, issue: &'static str) -> ParseError {
         ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
             .with_arg("issue", issue)
@@ -3795,9 +4154,9 @@ impl Parser {
     /// Finish `_ { field = value, … }` (or the bare `{ … }` form) once the
     /// opening brace is consumed: fields, closing brace, and the `Verte` node
     /// with an `Infer` target. `bare` is `true` for the bare literal, whose
-    /// type slot was left out; that records [`TypeFormLevel::BARE_LITERAL`] so
+    /// type slot was left out; that records `TypeFormLevel::BARE_LITERAL` so
     /// the checker can default it to a record, while the explicit `_ { … }`
-    /// hole keeps [`TypeFormLevel::LONG`] and no default.
+    /// hole keeps `TypeFormLevel::LONG` and no bare-literal default.
     fn finish_inferred_field_constructor(
         &mut self,
         hole_span: Span,
@@ -3839,14 +4198,20 @@ impl Parser {
             && matches!(self.peek_at(2).kind, TokenKind::Colon)
     }
 
+    /// Apply field-list lookahead at the current brace, without consuming it.
     fn looks_like_typed_constructor_fields(&self) -> bool {
         self.looks_like_typed_constructor_fields_at(0)
     }
 
-    /// Field-list lookahead for a `{` at offset `brace` from the cursor.
+    /// Test field-list starts after an assumed `{` at non-trivia offset `brace`.
+    ///
+    /// The caller must establish the brace. This only inspects the following
+    /// tokens: empty braces, a retired spread, or an identifier/string plus `=`.
+    /// It is intentionally narrower than `parse_object_fields`, which can parse
+    /// shorthand and computed keys after constructor dispatch has committed.
     fn looks_like_typed_constructor_fields_at(&self, brace: usize) -> bool {
-        // A leading `sparge` routes here so the removed construction spread
-        // (D15.4) gets its named diagnostic instead of a generic parse error.
+        // A leading `sparge` routes here so retired construction spread gets
+        // its named diagnostic instead of a generic parse error.
         matches!(self.peek_at(brace + 1).kind, TokenKind::RBrace)
             || self.keyword_ident_at(brace + 1) == Some(TokenKind::Sparge)
             || matches!(
@@ -3855,6 +4220,7 @@ impl Parser {
             ) && matches!(self.peek_at(brace + 2).kind, TokenKind::Eq)
     }
 
+    /// Require and consume `=` for a construction field; `:` is not an alias.
     fn expect_field_value_separator(&mut self) -> Result<(), ParseError> {
         if self.eat(&TokenKind::Eq) {
             return Ok(());
@@ -3865,10 +4231,11 @@ impl Parser {
 
     /// Parse `< typeArgument (, typeArgument)* >` after the opening `<` has been consumed.
     ///
-    /// A call-site list is unambiguously a `typeArguments` position, so every
-    /// argument keeps the explicit `Type` shape — including NATURAL
-    /// (`linear_from_raw<size 2, size 2, size 2>(…)`) — instead of the kinded split used by
-    /// generic-head applications.
+    /// Uses `parse_explicit_type_argument`: bare names and bare natural literals
+    /// retain `Type` shape, while explicit size lifts, shape tuples, and size
+    /// arithmetic retain `Size` shape. The list is nonempty and this helper
+    /// consumes `>`; missing/trailing separators or malformed arguments are errors.
+    /// The speculative caller, not this helper, decides whether `(` follows.
     fn finish_type_args_list(&mut self) -> Result<Vec<GenericArgExpr>, ParseError> {
         let mut args = Vec::new();
         loop {
@@ -3885,8 +4252,10 @@ impl Parser {
     /// Parse a generic-head argument list `< arg (, arg)* >` for an applied
     /// constructor head (`Gen<3> { … }`).
     ///
-    /// Mirrors the generic-head production in type position: natural literals
-    /// and shape tuples are size expressions, other arguments are types.
+    /// Mirrors generic-head parsing in type position: natural literals, shape
+    /// tuples, explicit size lifts, and size arithmetic keep `Size` shape; other
+    /// arguments keep `Type` shape. The list must be nonempty and consumes both
+    /// angle delimiters. A constructor caller may discard errors speculatively.
     fn parse_constructor_type_args(&mut self) -> Result<Vec<GenericArgExpr>, ParseError> {
         self.expect_issue(&TokenKind::LtAscii, "constructor_type_arguments_start")?;
         let mut args = Vec::new();
@@ -3902,8 +4271,9 @@ impl Parser {
 
     /// Parse required call-site type arguments after speculative `<` lookahead.
     ///
-    /// The postfix loop has already confirmed `<` is present; this helper consumes
-    /// it and requires a well-formed `< type (, type)* >` list before `(`.
+    /// Consumes `<`, a nonempty argument list, and `>`. The postfix loop must
+    /// separately check for `(` before committing; this helper does not require
+    /// or consume the call opener. Errors are eligible for that caller's rollback.
     fn parse_call_type_args(&mut self) -> Result<Vec<GenericArgExpr>, ParseError> {
         if !self.eat(&TokenKind::LtAscii) {
             return Err(self.expected_expression_error("call_type_args_start"));
@@ -3911,12 +4281,18 @@ impl Parser {
         self.finish_type_args_list()
     }
 
+    /// Build an `Expected` diagnostic at the current token without consuming input.
     fn expected_expression_error(&self, issue: &'static str) -> ParseError {
         ParseError::structured(ParseErrorKind::Expected, self.current_span())
             .with_arg("issue", issue)
     }
 
-    /// Parse the `scriptum("template", args...)` formatting builtin.
+    /// Parse the claimed `scriptum("template", args...)` builtin without formatting it.
+    ///
+    /// The template must be a string token; subsequent positional expressions
+    /// require commas and no trailing comma is accepted. Empty `args` means only
+    /// the template was authored. The original keyword symbol is retained for
+    /// presentation; template placeholder/argument agreement is checked later.
     fn parse_scriptum_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let TokenKind::Ident(symbol) = self.peek().kind else {
@@ -3967,7 +4343,11 @@ impl Parser {
         })
     }
 
-    /// Parse `lege` and `lineam` input builtins.
+    /// Parse bare `lege`/`lineam` input syntax without performing input.
+    ///
+    /// Records the original keyword symbol and whether the line form was used.
+    /// No parentheses are consumed here; any following call syntax belongs to
+    /// the ordinary postfix loop. An unclaimed head returns an expected-word error.
     fn parse_lege_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let TokenKind::Ident(symbol) = self.peek().kind else {
@@ -3999,12 +4379,16 @@ impl Parser {
         })
     }
 
-    /// Parse `praefixum { … }`, the build-time initializer body of a static
-    /// (DECISIONS D8.4). The retired Zig-era `praefixum(expr)` form gets the
-    /// migration diagnostic `praefixum_expression_form_retired`.
+    /// Parse `praefixum { … }` as a block-bearing build-time initializer node.
     ///
-    /// GRAMMAR:
+    /// A parenthesized operand is rejected with `praefixum_expression_form_retired`.
+    /// The block is retained for later analysis, not executed during parsing.
+    ///
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   praefixum-expr := `praefixum` block
+    /// ```
     fn parse_praefixum_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Praefixum)?;
@@ -4022,12 +4406,17 @@ impl Parser {
         })
     }
 
-    /// Parse `insere "path"`, the build-time file embed (DECISIONS D8.10).
-    /// The caller has matched the keyword followed by the string literal
-    /// `path`.
+    /// Consume the already-matched keyword and string in `insere "path"`.
     ///
-    /// GRAMMAR:
+    /// The caller supplies the second token's interned `path`; this infallible
+    /// helper trusts that lookahead and records its source span. It does not
+    /// access the filesystem or validate embed placement; later analysis does.
+    ///
+    /// Grammar sketch:
+    ///
+    /// ```text
     ///   insere-expr := `insere` STRING
+    /// ```
     fn parse_insere_expr(&mut self, path: Symbol) -> Expr {
         let start = self.current_span();
         self.advance();
@@ -4042,12 +4431,15 @@ impl Parser {
 
     /// Parse `capta { ... }`, the capture-boundary expression.
     ///
-    /// GRAMMAR:
-    ///   trap-expr := `capta` block
+    /// Grammar sketch:
     ///
-    /// The trailing expression statement of the block is the success value;
-    /// `parse_block` owns the brace boundary. No `cape` clause, `dum` tail, or
-    /// early-success form attaches here — those belong to `fac` and open row 1.
+    /// ```text
+    ///   trap-expr := `capta` block
+    /// ```
+    ///
+    /// `parse_block` owns both braces. The body is preserved for later semantic
+    /// capture/exit analysis; this helper attaches no `cape` clause or `dum` tail.
+    /// Those continuations are parsed with `fac`, not as part of this node.
     fn parse_trap_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Trap)?;

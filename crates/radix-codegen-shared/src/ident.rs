@@ -1,5 +1,20 @@
-//! Shared identifier sanitation and output-resource naming for text emitters.
+//! Lexical identifier cleanup and bounded name selection for text emission.
+//!
+//! These pure helpers accept already-resolved strings and return owned sanitized
+//! text or a static candidate. They do not resolve HIR, consult symbol tables,
+//! reserve names, or diagnose collisions. Sanitization is lossy; callers still
+//! own uniqueness, target keywords, and validation of fallback names.
+//!
+//! Structured frame builders in `frame` use the candidate policy below. It checks
+//! exact string equality with three supplied names, not identifiers embedded in
+//! expressions or other declarations in scope. No I/O or shared mutation occurs.
 
+/// Map text to ASCII identifier characters, replacing invalid scalars with `_`.
+///
+/// Keeps ASCII letters, digits, and underscores, prefixing `_` before an initial
+/// digit. Each invalid Unicode scalar becomes one underscore. Empty input returns
+/// `fallback` verbatim, without sanitizing it. Target keywords and collisions are
+/// not handled, so the result alone is not a target-valid unique identifier.
 #[must_use]
 pub fn sanitize_ident(raw: &str, fallback: &str) -> String {
     let mut out = String::new();
@@ -17,20 +32,15 @@ pub fn sanitize_ident(raw: &str, fallback: &str) -> String {
     }
 }
 
-/// Map a filesystem, frontmatter, or import-path segment to a valid Rust
-/// module identifier.
+/// Normalize a module-path segment using the shared Rust emission spelling.
 ///
-/// This is the **single module-naming policy** for Rust emission: the package
-/// assembler's `pub mod` names (radix-program) and the Rust backend's
-/// `use crate::<segment>::…` path lines (radix-hir-rust) both derive through
-/// this function, so a use line can neither inject foreign Rust text nor
-/// dangle away from the module tree the assembler actually generated (S-B2).
+/// Keeps ASCII alphanumeric characters and `_`, replacing other Unicode scalars
+/// with `_`, then trims leading and trailing underscores. Empty/all-underscore
+/// results become `m`; an initial digit gains `m_`. The package assembler and
+/// import renderer must use the same policy to agree on module names.
 ///
-/// Policy:
-/// - keep ASCII alphanumeric and `_`
-/// - every other character (including `-`) becomes `_`
-/// - empty / all-separator → `m`
-/// - leading digit → prefix `m_`
+/// Does not escape Rust keywords or distinguish segments that normalize alike.
+/// Callers must supply any additional validity and collision policy.
 #[must_use]
 pub fn sanitize_rust_module_ident(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len().max(1));
@@ -64,9 +74,9 @@ pub fn output_resource_name(param_name: &str) -> &'static str {
     }
 }
 
-/// Candidate local names for structured value-join emission, in preference
-/// order (register row S06-1: defined once here, consumed by both the Metal
-/// and the WGSL structured-CFG emitter).
+/// Static local-name candidates for structured value joins, in preference order.
+///
+/// Selection uses [`unclaimed_name`]; these strings are not globally reserved.
 pub const VALUE_JOIN_CANDIDATES: &[&str] =
     &["faber_joined", "faber_joined_value", "faber_joined_scalar"];
 
@@ -74,8 +84,9 @@ pub const VALUE_JOIN_CANDIDATES: &[&str] =
 /// claimed by a kernel binding.
 pub const VALUE_JOIN_FALLBACK: &str = "faber_joined_result";
 
-/// Candidate local names for scalar-loop emission, in preference order
-/// (register row S06-1: same claim law as [`VALUE_JOIN_CANDIDATES`]).
+/// Static scalar-loop local candidates, in preference order.
+///
+/// Uses the same exact-string claim rule as [`VALUE_JOIN_CANDIDATES`].
 pub const SCALAR_LOOP_CANDIDATES: &[&str] =
     &["faber_loop", "faber_loop_value", "faber_loop_scalar"];
 
@@ -83,13 +94,12 @@ pub const SCALAR_LOOP_CANDIDATES: &[&str] =
 /// claimed by a kernel binding.
 pub const SCALAR_LOOP_FALLBACK: &str = "faber_loop_result";
 
-/// The first candidate name not claimed by a kernel binding, so an emitted
-/// local never shadows the kernel parameter, output buffer, or index.
+/// Select the first candidate unequal to all three supplied claim strings.
 ///
-/// This is the single candidate-claim law for structured-CFG emission
-/// (register row S06-1): the Metal `unclaimed_name` and WGSL `unused_ident`
-/// copies were byte-identical under two names and are now one function, so
-/// the claim rule cannot drift between the device backends.
+/// If the slice is empty or all candidates are claimed, return `fallback`
+/// without checking it. The caller must keep that fallback free. `index_expr`
+/// is compared as a whole string; names embedded in an expression are not
+/// detected. The function does not reserve its result for subsequent calls.
 #[must_use]
 pub fn unclaimed_name(
     candidates: &[&'static str],

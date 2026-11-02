@@ -1,24 +1,22 @@
-//! Item-level typechecking for declarations that establish function bodies and
-//! global values.
+//! Item-body checking after signature collection, before HIR type finalization.
 //!
-//! This file is the point where HIR items become checked bodies rather than
-//! collected signatures. Earlier typecheck setup has already registered
-//! callable, constant, struct, interface, and enum metadata; the routines here
-//! use those tables to validate the bodies and to write inferred declaration
-//! types back into both the HIR and the checker-side signature maps.
+//! `collect` has populated callable, global, and nominal metadata before `check_program`
+//! dispatches declarations here. HIR definition IDs, parameter types, and symbols must
+//! refer to the same resolver, type table, and interner as the checker. Expression and
+//! store validation live in `expr` and `store`; this module installs their declaration
+//! context rather than reimplementing those checks.
 //!
-//! INVARIANTS
-//! ==========
-//! - Function parameters and CLI argument bindings are scoped only to the
-//!   function body.
-//! - `current_return` tracks the normal return channel, while `current_error`
-//!   tracks the alternate-exit channel used by `iace`/catchable control flow.
-//! - Async-consuming forms are scoped to async functions/entries; closures do
-//!   not implicitly inherit await permission.
-//! - Bodyful named functions without `→` are effect-only. They finalize to
-//!   `vacuum` and reject `redde` instead of inferring a value return.
-//! - Struct field defaults are checked against their declared field types; they
-//!   do not create fresh field types.
+//! Checking annotates bodies and initializers, records global types in `consts`, and
+//! fills omitted function return types in HIR and the callable table. Function-local
+//! scopes and active return, error, async, device, generic, and shape-source contexts
+//! are restored on normal return. Collected diagnostics and analysis facts persist.
+//! An omitted named-function return annotation disables inferred `redde` results and
+//! finalizes to `vacuum`; field defaults keep the declared field type even on error.
+//!
+//! Errors accumulate in the checker rather than aborting item traversal; annotated
+//! recovery HIR is not proof of success. No files are read or written and no processes
+//! are launched. `check_program` later calls `finalize`; return-path and purity analyses
+//! supply checks beyond the body typing performed here.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -31,14 +29,24 @@ const ISSUE_CONSTANT_ANNOTATION_MISMATCH: &str = "constant_annotation_mismatch";
 const ISSUE_FIELD_DEFAULT_TYPE_MISMATCH: &str = "field_default_type_mismatch";
 
 impl TypeChecker<'_> {
-    /// Check a function body under its declared signature context.
+    /// Check a named function's defaults, bindings, and optional body.
     ///
-    /// This temporarily installs the function's normal and alternate-exit
-    /// result types so nested `redde` and `iace` expressions validate against
-    /// the signature rather than against an enclosing body. When the normal
-    /// return type is omitted, the function is effect-only: it accepts
-    /// statement-only bodies, rejects `redde`, and finalizes the normal return
-    /// channel to `vacuum`.
+    /// `def_id` must identify `func` in the collected callable table; `annotations`
+    /// belong to that declaration. `genus_type_params` names an enclosing struct's
+    /// parameters for a method, or is empty for a free function. Defaults are
+    /// checked before their own parameter is bound, so only earlier parameters
+    /// are visible through this function scope. CLI arguments join that scope.
+    ///
+    /// Installs the declared normal and alternate-exit channels, generic bounds,
+    /// shape sources, and async/device posture while checking the body. An absent
+    /// body is skipped, but defaults and signature restrictions are still checked.
+    /// An omitted return annotation disables return inference and is filled with
+    /// `vacuum`; the callable table receives its async/generator boundary form.
+    /// Explicit return annotations are retained, not inferred from a block tail.
+    ///
+    /// Restores the enclosing scope and active contexts on normal return, while
+    /// retaining body annotations and analysis facts. Errors append diagnostics;
+    /// this method does not certify return-path completeness or stop on failure.
     pub fn check_function(
         &mut self,
         def_id: DefId,
@@ -81,8 +89,8 @@ impl TypeChecker<'_> {
         );
         let previous_generic_bounds = self.enter_generic_bounds(&func.type_params);
         self.push_scope();
-        // Size-type Z3: signature positions may not name value parameters in
-        // figuras; collect the spellings once for the did-you-mean.
+        // Signature extents cannot depend on runtime value parameters. Keep
+        // their spellings available for a diagnostic suggesting size parameters.
         let value_param_names: Vec<radix_lexer::Symbol> =
             func.params.iter().map(|param| param.name).collect();
         for (idx, param) in func.params.iter_mut().enumerate() {
@@ -99,16 +107,16 @@ impl TypeChecker<'_> {
                 );
             }
             let scalar_text = self.interval_bound_param_is_scalar_text(&func_name, idx, param.ty);
-            // `mut` writes the caller's value; `own`/`copy` write the callee's own
-            // value (OWN-A). Unmarked and `ref` stay read-only.
+            // Caller-mutating parameters and exclusive value carriers permit
+            // writes; ordinary and shared-reference parameters remain read-only.
             let mutable =
                 matches!(param.mode, HirParamMode::In) || self.types.is_exclusive_value(param.ty);
             if !mutable {
                 self.read_only_param_roots.insert(param.def_id);
             }
-            // A `copy` parameter duplicates at entry (D-6); refuse a declared
-            // payload that holds a member with identity. A generic payload is
-            // decided at each call site instead.
+            // A `copy` parameter duplicates at entry, so identity-bearing members
+            // cannot be hidden in its payload. Generic payloads are decided at
+            // call sites, where their actual types are available.
             self.refuse_copy_slot_of_nonduplicable(param.ty, param.span);
             self.warn_union_annotation_guardrails(param.ty, param.span);
             self.check_hashable_keys(param.ty, param.span);
@@ -142,8 +150,8 @@ impl TypeChecker<'_> {
         self.current_generator_function = func.is_generator;
         if let Some(ret) = func.ret_ty {
             self.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
-            // Z3: `→ tf32[h, w]` over value parameters is the same remote
-            // binding as a parameter figura.
+            // Return extents cannot remotely bind runtime value parameters any
+            // more than parameter extents can.
             self.reject_signature_value_name_extents(
                 ret,
                 &value_param_names,
@@ -201,19 +209,25 @@ impl TypeChecker<'_> {
         self.current_function_def = previous_function_def;
     }
 
-    /// Check a constant initializer and record the resulting global type.
+    /// Check a global value initializer and record its declaration type.
     ///
-    /// Constants may either state their type or synthesize it from the
-    /// initializer. The HIR and `consts` table are kept in lockstep because path
-    /// lookup during the rest of typechecking reads from the table, while later
-    /// phases read the annotated HIR.
+    /// `def_id` identifies this HIR declaration in the collected module; `HirConst`
+    /// also carries top-level variable forms. An annotation supplies the store
+    /// expectation and remains the declared type even after a mismatch diagnostic.
+    /// Without one, the expression synthesizes the type. Both `const_item.ty` and
+    /// `consts[def_id]` receive the result for later path lookup and finalization.
+    ///
+    /// A present `statica` marks an annotated initializer's store site as
+    /// compile-time; this routine does not evaluate it. Conversion-directed
+    /// initialization temporarily exposes the target binding in a local scope.
+    /// All expression and store errors accumulate without withholding the type.
     pub fn check_const(&mut self, def_id: DefId, const_item: &mut radix_hir::HirConst) {
         if let Some(ty) = const_item.ty {
             self.reject_tensor_edge_policy_value_type(ty, const_item.value.span);
         }
         let ty = if let Some(annotated) = const_item.ty {
-            // `const T X = e` states a compile-time fact (an `=` position);
-            // a top-level `sit T x ← e` is an ordinary store (SEM062).
+            // A typed static initializer states a compile-time fact; a typed
+            // top-level variable initializer uses the ordinary store boundary.
             let site = StoreSite::new(HirStoreKind::Declaration).named(const_item.name);
             let site = if const_item.statica.is_some() {
                 site.compile_time()
@@ -252,10 +266,17 @@ impl TypeChecker<'_> {
         self.consts.insert(def_id, ty);
     }
 
-    /// Check a static's `praefixum { … }` body (D8.4) as the body of a
-    /// synchronous function returning the declared type: `redde` yields the
-    /// static's value and must type-check as `T`. There is no error channel
-    /// and no await context; the purity pass names the forbidden effects.
+    /// Type a `praefixum` initializer in a synchronous return context.
+    ///
+    /// For a block, `expected == Some(T)` makes `redde` check against `T`; `None`
+    /// enables inference from return statements and defaults to `vacuum` if none
+    /// contribute. A block tail is checked but does not determine this result.
+    /// The result is written to `inner.ty`, including after diagnostics.
+    ///
+    /// The block has a fresh scope with no alternate-exit sink, generator mode,
+    /// await permission, or main frame; the previous contexts are restored on
+    /// normal return. Purity is checked elsewhere. A non-block recovery input
+    /// delegates to ordinary expression checking without using `expected`.
     pub fn check_praefixum(
         &mut self,
         inner: &mut radix_hir::HirExpression,
@@ -296,12 +317,17 @@ impl TypeChecker<'_> {
         ty
     }
 
-    /// Dispatch item checking after the type metadata collection pass.
+    /// Dispatch body-bearing items using metadata already gathered by `collect`.
     ///
-    /// Only items with executable or value-bearing bodies need work here.
-    /// Metadata-only declarations were already harvested into lookup tables, and
-    /// their structural contracts are enforced where expressions or patterns use
-    /// them.
+    /// Functions and global values use their declaration checkers. Structs check
+    /// JSON contracts, declared field types and defaults, then methods under the
+    /// struct's member-access ownership and type parameters. Field defaults use
+    /// compile-time store sites and never replace their declared field types.
+    /// The enclosing member owner is restored after the struct.
+    ///
+    /// Other item kinds are unchanged here; this is not a structural validator
+    /// for every declaration. Diagnostics accumulate and mutations are retained
+    /// for the program-level traversal to finalize.
     pub fn check_item(&mut self, item: &mut HirItem) {
         match &mut item.kind {
             HirItemKind::Function(func) => {
@@ -309,8 +335,8 @@ impl TypeChecker<'_> {
             }
             HirItemKind::Constant(const_item) => self.check_const(item.def_id, const_item),
             HirItemKind::Struct(struct_item) => {
-                // Field defaults and methods are the type's own code: its
-                // `@ privata` members are reachable here (D5.3).
+                // Field defaults and methods execute within the type's access
+                // boundary, so its private members are visible while checking them.
                 let outer_owner = self.current_member_owner.replace(item.def_id);
                 self.check_json_struct_contract(item.def_id, struct_item);
                 for field in &mut struct_item.fields {

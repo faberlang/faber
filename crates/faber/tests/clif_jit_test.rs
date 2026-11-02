@@ -125,7 +125,7 @@ fn clif_jit_runs_an_importing_lone_file_like_the_runner() {
         "auxilium",
         "@ public\nfn saluta(string nomen) → string {\n    return \"Salve, §!\"(nomen)\n}\n\nmain {}\n",
     );
-    let runner = outcome(faber().arg("run").arg(&source));
+    let runner = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(runner.stdout, "Salve, Marcus!\n");
     assert_eq!(jit.stdout, runner.stdout, "stdout");

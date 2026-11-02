@@ -1,9 +1,16 @@
-//! Checker-side position-keyed `iuncta` element labels.
+//! Annotation-label extraction for position-keyed `iuncta` member access.
 //!
-//! Tuple labels are an identity-erased alias layer: they never enter
-//! [`Type::Tuple`](crate::Type::Tuple). This table maps a binding `DefId` to the
-//! optional label at each element position so member access (`.gx`) can lower
-//! to the same constant-index node as `i[0]`.
+//! Labels never enter `crate::Type::Tuple` identity. These helpers read syntax annotations
+//! and optionally record a position-aligned label vector in the resolver's binding table;
+//! `lower::expr` and `lower::stmt` use that vector to lower named access to a constant index.
+//! Expression lowering separately retains authored labels in the HIR presentation sidecar,
+//! because the resulting index alone cannot distinguish labeled access from numeric access.
+//! This file does not own either table or validate tuple arity, element types, or uniqueness.
+//!
+//! Annotation symbols and queried labels must share their interner, and recorded `DefId`s
+//! must belong to that resolver run. Recognition uses the canonical `iuncta` spelling, not
+//! alias resolution. Nonmatching annotations return `None` or leave the table unchanged;
+//! no diagnostics, file access, or processes are produced here.
 
 use crate::Resolver;
 use radix_hir::DefId;
@@ -12,8 +19,16 @@ use radix_syntax::{GenericArgExpr, TypeExpr, TypeExprKind};
 
 /// Extract per-position labels from an `iuncta<…>` type annotation.
 ///
-/// Returns `None` when `ty` is not an `iuncta` named type. Unlabeled slots are
-/// `None` in the returned vector; absence of a label is the unlabeled form.
+/// Returns `None` unless the annotation is directly a named type spelled `iuncta` in
+/// `interner`. Returns `Some` even when every slot is unlabeled or there are no arguments.
+/// The vector preserves generic-argument order: type arguments contribute their optional
+/// `iuncta_label`, while size/name/range arguments contribute `None` without validation.
+/// Symbols must come from `interner`; labels are not normalized or deduplicated here.
+/// Only the annotation's direct `Named` form is inspected; a qualified name or alias spelling
+/// is not resolved even if it would denote a tuple. The separate type-mode field is ignored.
+///
+/// # Panics
+/// Panics if the directly named annotation's name symbol is out of range for `interner`.
 #[must_use]
 pub fn from_type_expr(ty: &TypeExpr, interner: &Interner) -> Option<Vec<Option<Symbol>>> {
     let TypeExprKind::Named(name, params) = &ty.kind else {
@@ -35,7 +50,15 @@ pub fn from_type_expr(ty: &TypeExpr, interner: &Interner) -> Option<Vec<Option<S
     )
 }
 
-/// Record labels from `ty` onto `def_id` when `ty` is an `iuncta` annotation.
+/// Replace `def_id`'s resolver label row when `ty` directly names `iuncta`.
+///
+/// A matching annotation records even an empty or all-unlabeled vector. A nonmatching one
+/// is a no-op: it does not remove a previous row. The caller must supply the binding's
+/// definition identity and annotation symbols from the same resolver/interner context.
+/// Inner `None` slots mean unlabeled positions, not absent analysis for the whole binding.
+///
+/// # Panics
+/// Panics under the same invalid-name-symbol condition as `from_type_expr`.
 pub fn record_from_type_expr(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -47,7 +70,11 @@ pub fn record_from_type_expr(
     }
 }
 
-/// Position of `label` in a binding's `iuncta` annotation, if declared.
+/// Return the first zero-based position equal to `label`, or `None` if absent.
+///
+/// Duplicate labels are not rejected here; the first match wins. Symbols are compared by
+/// identity, so `label` and the optional slots must belong to the same interner. An empty
+/// slice or a slice of only `None` entries has no match, even if the caller's type is a tuple.
 #[must_use]
 pub fn position_of(labels: &[Option<Symbol>], label: Symbol) -> Option<usize> {
     labels.iter().position(|slot| *slot == Some(label))

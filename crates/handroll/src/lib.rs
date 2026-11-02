@@ -1,19 +1,33 @@
-//! Hand-rolled primitives replacing small external crates in the default build
-//! (removal-delivery-spec U5).
+//! Standard-library-only primitives shared by compiler and runtime code.
 //!
-//! std-only, zero dependencies — enforced by `manifest_is_std_only` (`src/lib_test.rs`).
-//! Consumers: `entropy`/`uuid_v4` (U5b, replaces rand/getrandom in the runner),
-//! `sha256` (U5c, replaces sha2), error `impl`s live at their call sites (U5d).
-//! `magnus` is the arbitrary-precision integer behind the opt-in `inf` width (inf-delivery-spec U1).
+//! This crate owns byte hashing, deterministic sampling, platform entropy access, UUID formatting,
+//! and owned arbitrary-precision integers. It does not own HIR/MIR, semantic typechecking, artifact
+//! schemas, or runtime trap policy. Callers supply ordinary bytes, seeds, or integer values; no
+//! compiler arenas or side tables accompany them. Normalization and state invariants belong to the
+//! individual modules, which are also re-exported here for common uses.
+//!
+//! `fx` is for fast in-memory lookup, whereas `sha256` produces content digests; neither chooses a
+//! caller's canonical encoding. `magnus` returns arithmetic/conversion errors for callers to map to
+//! diagnostics or traps, and its optional ceilings are not general allocation limits. `entropy`
+//! alone performs external I/O or reads clock/process information, with platform-specific fallback
+//! behavior. The crate does not emit diagnostics, write files, or launch processes. Production code
+//! has no external dependencies; `manifest_is_std_only` in `lib_test.rs` checks the manifest.
 
+/// Sampling, platform entropy, and UUID generation; see the module's security caveats.
 pub mod entropy;
+/// Convenience export of the UUID formatter owned by [`entropy`].
 pub use entropy::uuid_v4;
+/// Incremental and one-shot content hashing, plus hexadecimal encoding.
 pub mod sha256;
+/// Convenience exports of the digest and encoding APIs owned by the `sha256` module.
 pub use sha256::{Sha256, hex, sha256, sha256_hex};
+/// Exact signed integer arithmetic and explicit narrowing, text, and byte conversions.
 pub mod magnus;
+/// Convenience exports of the integer, error, and radix types owned by [`magnus`].
 pub use magnus::{Magnus, MagnusError, Radix};
-/// FxHash (port of `rustc-hash` 2.1.3, bit-exact — see `fx` docs).
+/// Non-cryptographic hashing and standard collection aliases; see [`fx`] for portability limits.
 pub mod fx;
+/// Convenience exports of the hash state, builder, and collection aliases owned by [`fx`].
 pub use fx::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 
 #[cfg(test)]

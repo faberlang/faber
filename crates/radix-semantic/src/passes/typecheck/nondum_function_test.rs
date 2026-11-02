@@ -269,6 +269,7 @@ fn text_callable() -> InterfaceCallable {
         is_async: false,
         is_generator: false,
         tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
         device: None,
     }
 }
@@ -608,6 +609,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
             is_async: false,
             is_generator: false,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: None,
         },
         visibility: radix_syntax::MemberVisibility::Publica,

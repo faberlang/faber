@@ -1,26 +1,23 @@
-//! The C leaf-header route table: which `ad` routes dispatch to a
-//! `faber_route_<prefix>_<name>` wrapper, and which header declares them.
+//! Textual route-to-wrapper naming and explicit C header admission.
 //!
-//! The route text is the whole identity here, so this module does not depend
-//! on `radix-target`: the leaf gate (`CODEGEN001 leaf_unsupported_on_target`)
-//! is the target-level admission, and it runs before the emitter. This table
-//! is the second admission, and it is the only one that admits a route on `c`:
-//! the leaf unit-set appends a prefix when it ships `runtime/c/<prefix>.h`
-//! with its `faber_route_*` wrappers. While the table is empty every route
-//! keeps the emitter's refusal, so the arm is wired and stays fail-closed.
+//! `expr` supplies resolved route text after the driver's shared leaf gate. Naming a wrapper is
+//! not admission: the prefix must also be declared here before `expr` requests its header from
+//! `helpers`. The table is currently empty, so every route through this path is refused.
+//! Builtin routes are excluded from wrapper naming and handled elsewhere or rejected by the caller.
+//! These pure helpers do no target lookup, filesystem probing, diagnostics, or runtime dispatch.
 
-/// Leaf prefixes whose header (and route wrappers) the C runtime ships.
+/// Prefixes explicitly admitted to the C wrapper path, currently none.
 ///
-/// The leaf unit-set adds `"solum"`, `"consolum"`, … here as it lands each
-/// `runtime/c/<prefix>.h`; until then no route is declared.
+/// Each entry must have a matching `runtime/c/<prefix>.h` and `faber_route_*` declarations.
+/// This is a prefix-level contract, not a per-route signature registry or a filesystem scan.
 pub(crate) const DECLARED_PREFIXES: &[&str] = &[];
 
-/// The C symbol a route dispatches to, or `None` when the route is not a leaf
-/// route.
+/// Derive a candidate wrapper symbol, independently of prefix admission.
 ///
-/// `<prefix>:<name>` becomes `faber_route_<prefix>_<name>`. The builtins
-/// (`runtime:*`, `processus:exi`) are the runtime's own and never a leaf
-/// wrapper, and a route outside the `<prefix>:<name>` shape has no wrapper.
+/// `<prefix>:<name>` becomes `faber_route_<prefix>_<name>` when both parts are nonempty ASCII
+/// alphanumeric/underscore strings. Digits may begin either part because the wrapper adds a
+/// letter prefix. Additional colons, punctuation, and non-ASCII characters return `None`, as do
+/// `runtime:*` and exactly `processus:exi`. `Some` does not prove a wrapper or header exists.
 pub(crate) fn route_symbol(route: &str) -> Option<String> {
     if route.starts_with("runtime:") || route == "processus:exi" {
         return None;
@@ -32,20 +29,24 @@ pub(crate) fn route_symbol(route: &str) -> Option<String> {
     Some(format!("faber_route_{prefix}_{name}"))
 }
 
-/// The header that declares a leaf prefix's routes (`runtime/c/<prefix>.h`).
+/// Format `<prefix>.h` for inclusion from the C runtime include directory.
+///
+/// Does not sanitize or validate `prefix`; callers must first obtain an admitted prefix. No file
+/// is opened and even an empty or undeclared input is formatted verbatim.
 pub(crate) fn route_header(prefix: &str) -> String {
     format!("{prefix}.h")
 }
 
-/// Whether the leaf unit-set has landed `runtime/c/<prefix>.h`.
+/// Test exact, case-sensitive membership in `DECLARED_PREFIXES`.
+/// Unknown and empty prefixes return `false`; header existence is not checked.
 pub(crate) fn declared(prefix: &str) -> bool {
     DECLARED_PREFIXES.contains(&prefix)
 }
 
-/// The `'static` spelling of a declared prefix, the one a [`Helper`] row can
-/// carry.
+/// Recover the table-owned static spelling of an exactly matching admitted prefix.
 ///
-/// [`Helper`]: crate::helpers::Helper
+/// Returns `None` for undeclared inputs. `Helper::LeafHeader` stores this spelling without
+/// borrowing the source route string; this lookup does not independently validate a route name.
 pub(crate) fn declared_prefix(prefix: &str) -> Option<&'static str> {
     DECLARED_PREFIXES
         .iter()
@@ -53,7 +54,8 @@ pub(crate) fn declared_prefix(prefix: &str) -> Option<&'static str> {
         .find(|declared| *declared == prefix)
 }
 
-/// Whether `text` can be one underscore-joined piece of a C identifier.
+/// Check a nonempty ASCII alphanumeric/underscore component of a prefixed C identifier.
+/// Leading digits are allowed here; this is not a validator for standalone C identifiers.
 fn is_ident_part(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

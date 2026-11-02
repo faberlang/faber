@@ -3,7 +3,19 @@
 //! These checks run on the serialized wire form at the decode boundary and
 //! fail closed on the first violation. They never reconstruct missing facts
 //! or proceed to host construction. Plan-internal consistency of a
-//! reconstructed distributed plan belongs to the fail-before-launch gate.
+//! reconstructed distributed plan belongs to the fail-before-launch gate
+//! invoked during distributed-section admission, not here.
+//!
+//! The entry points are [`validate_wire_program`] for the device program
+//! and [`validate_wire_distributed_section`] /
+//! [`validate_wire_session_section`] for the optional sections, each
+//! cross-checked against the carried single-device program. Failures are
+//! the structured `FmirImageError::WireProgramInvalid`,
+//! `DistributedSectionInvalid`, and `SessionSectionInvalid` variants whose
+//! detail names the broken rule; this module performs no I/O and mutates
+//! nothing.
+
+use std::collections::HashSet;
 
 use super::SHA256_IDENTITY_PREFIX;
 use super::device::FmirSessionSection;
@@ -19,8 +31,12 @@ use super::wire::{
 // Device program
 // ---------------------------------------------------------------------------
 
-/// Admit the carried F1–F7 facts, declared step count, broadcast facts, and
-/// reduced-resource projections.
+/// Admit the carried semantic facts of the complete device program: value
+/// identities and generations, the root/dependency graph, companion
+/// relations, the initialization and observation axes, the declared step
+/// count, broadcast facts, the batch laws, reduced-resource projections,
+/// and buffer shapes. Each check runs in order and the first violation
+/// fails the whole admission.
 pub(crate) fn validate_wire_program(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -40,11 +56,11 @@ pub(crate) fn validate_wire_program(
     Ok(())
 }
 
-/// A carried batched tiled-matmul plan (U1 head-axis) must satisfy the
-/// batch law internally: positive M/K/N/tile, positive batch counts, and
-/// the argument batch count dividing the receiver's (the prefix share).
-/// The fact is carried, never inferred — the same admission discipline as
-/// the S6-C2 broadcast fact.
+/// A carried batched tiled-matmul plan must satisfy the batch law
+/// internally: positive M/K/N/tile, positive batch counts, and the argument
+/// batch count dividing the receiver's (the prefix share). The fact is
+/// carried, never inferred, so admission checks it rather than trusting
+/// the producer's arithmetic.
 fn validate_wire_matmul_batch_facts(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -69,12 +85,11 @@ fn validate_wire_matmul_batch_facts(
     Ok(())
 }
 
-/// A carried batched row-softmax plan (U2 head-axis) must satisfy the
-/// batch law internally: positive batch/width and — when the additive
-/// mask count is carried — a positive count dividing `batch · width`
-/// (the mask dims are a trailing block of the score dims, so the
-/// broadcast read `flat % count` covers exactly the mask buffer). The
-/// fact is carried, never inferred.
+/// A carried batched row-softmax plan must satisfy the batch law
+/// internally: positive batch/width and — when the additive mask count is
+/// carried — a positive count dividing `batch · width` (the mask dims are a
+/// trailing block of the score dims, so the broadcast read `flat % count`
+/// covers exactly the mask buffer). The fact is carried, never inferred.
 fn validate_wire_row_softmax_batch_facts(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -98,10 +113,10 @@ fn validate_wire_row_softmax_batch_facts(
     Ok(())
 }
 
-/// A carried batched transpose plan (U3 head-axis) must satisfy the batch
-/// law internally: positive M/N/batch and a dispatch extent tiling exactly
-/// `batch·M·N` output elements (the batch folds into the same 1D
-/// contract). The fact is carried, never inferred.
+/// A carried batched transpose plan must satisfy the batch law internally:
+/// positive M/N/batch and a dispatch extent tiling exactly `batch·M·N`
+/// output elements (the batch folds into the same 1D contract). The fact
+/// is carried, never inferred.
 fn validate_wire_transpose_batch_facts(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -279,11 +294,11 @@ fn validate_carried_reduced_projection(
     Ok(())
 }
 
-/// Admit every carried parameter shape vector fail-closed: the dims are the
-/// producer-stamped declaration-order fact (the wire-shape widening), and
-/// their product must equal the carried `element_count` — the vector and
-/// the count are two views of one declaration, so a disagreement is a
-/// producer defect, never a consumer inference.
+/// Admit every carried parameter shape vector fail-closed: the dims are
+/// the producer-stamped declaration-order fact, and their product must
+/// equal the carried `element_count` — the vector and the count are two
+/// views of one declaration, so a disagreement is a producer defect,
+/// never a consumer inference.
 fn validate_wire_buffer_shapes(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -328,9 +343,9 @@ fn validate_wire_step_count(wire: &WireDeviceProgram) -> Result<(), crate::error
     Ok(())
 }
 
-/// Rule F1: unique semantic-value identities; never two origins for one id,
-/// never two ids for one origin; every buffer reference names a declared
-/// value; one buffer holds one value.
+/// Unique semantic-value identities: never two origins for one id, never
+/// two ids for one origin; every buffer reference names a declared value;
+/// one buffer holds one value.
 fn validate_wire_semantic_values(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -373,17 +388,19 @@ fn validate_wire_semantic_values(
     Ok(())
 }
 
-/// Rule F2: every slot carries an explicit generation (0 is the reserved
-/// unset sentinel); a (value, generation) has exactly one producer; every
-/// generation a slot consumes is produced elsewhere or covered by an
-/// initialization fact (complete inputs).
+/// Each write slot carries one nonzero producer generation. A read
+/// consumes its carried generation, with generation 0 reserved for the
+/// separately initialized initial value; a read-write slot produces a
+/// nonzero generation and consumes the previous one. Nonzero reads require
+/// their producer dependency, and only generation 0 may be supplied by an
+/// initialization fact.
 fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
     for kernel in &wire.kernels {
         for resource in &kernel.resources {
-            if resource.generation == 0 {
+            if resource.generation == 0 && resource.access != WireResourceAccess::Read {
                 return Err(wire_invalid(format!(
-                    "a slot on buffer {} carries generation 0 (the reserved unset sentinel)",
-                    resource.buffer.id
+                    "a write or read-write slot on buffer {} carries generation 0 (reserved for an initialized initial read)",
+                    resource.buffer.id,
                 )));
             }
         }
@@ -403,7 +420,7 @@ fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::erro
             let Some(consumed) = consumed else {
                 continue;
             };
-            let produced_elsewhere = wire
+            let producer_kernel = wire
                 .kernels
                 .iter()
                 .enumerate()
@@ -418,19 +435,57 @@ fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::erro
                                     WireResourceAccess::Write | WireResourceAccess::ReadWrite
                                 )
                             {
-                                Some(())
+                                Some(other_kernel)
                             } else {
                                 None
                             }
                         },
                     )
                 })
-                .next()
-                .is_some();
-            if produced_elsewhere {
+                .next();
+            if let Some(producer_kernel) = producer_kernel {
+                let producer_launch = wire
+                    .launches
+                    .iter()
+                    .find(|launch| launch.kernel_index as usize == producer_kernel)
+                    .map(|launch| launch.id)
+                    .ok_or_else(|| {
+                        wire_invalid(format!(
+                            "buffer {} reads semantic value {value} generation {consumed} from a producer kernel with no launch (F2)",
+                            resource.buffer.id
+                        ))
+                    })?;
+                let consumer_launch = wire
+                    .launches
+                    .iter()
+                    .find(|launch| launch.kernel_index as usize == kernel_index)
+                    .map(|launch| launch.id)
+                    .ok_or_else(|| {
+                        wire_invalid(format!(
+                            "buffer {} reads semantic value {value} generation {consumed} from a consumer kernel with no launch (F2)",
+                            resource.buffer.id
+                        ))
+                    })?;
+                if producer_launch == consumer_launch {
+                    return Err(wire_invalid(format!(
+                        "buffer {} reads semantic value {value} generation {consumed} from a write in the same launch {}; the read must consume the prior generation (F2)",
+                        resource.buffer.id, producer_launch
+                    )));
+                }
+                if !wire.dependencies.iter().any(|edge| {
+                    edge.producer == producer_launch
+                        && edge.consumer == consumer_launch
+                        && edge.buffer == resource.buffer.id
+                        && edge.version == resource.version.version
+                }) {
+                    return Err(wire_invalid(format!(
+                        "buffer {} reads semantic value {value} generation {consumed} from launch {producer_launch}, but launch {consumer_launch} has no producer dependency edge (F3)",
+                        resource.buffer.id
+                    )));
+                }
                 continue;
             }
-            let init_defined = consumed <= 1
+            let init_defined = consumed == 0
                 && wire_buffer_init_policy(wire, resource.buffer.id).is_some_and(|policy| {
                     matches!(
                         policy,
@@ -448,6 +503,10 @@ fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::erro
     Ok(())
 }
 
+/// Each (semantic value, generation) pair has at most one producer: two
+/// distinct write/read-write slots may not claim the same pair. A second
+/// producer would make a read's data flow ambiguous, so a later write must
+/// mint a new generation.
 fn validate_wire_producer_uniqueness(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -493,8 +552,8 @@ fn validate_wire_producer_uniqueness(
     Ok(())
 }
 
-/// Rule F3: legal, unique, non-empty roots; well-formed, duplicate-free,
-/// acyclic dependencies; every generation producer reachable from a root.
+/// Legal, unique, non-empty roots; well-formed, duplicate-free, acyclic
+/// dependencies; every generation producer reachable from a root.
 fn validate_wire_graph(
     wire: &WireDeviceProgram,
     launches: &[u32],
@@ -579,8 +638,9 @@ fn validate_wire_graph(
         })
         .map(|launch| launch.id)
         .collect();
+    let reachable = wire_reachable_from_roots(wire);
     for producer in &producers {
-        if !wire_reachable_from_root(wire, *producer) {
+        if !reachable.contains(producer) {
             return Err(wire_invalid(format!(
                 "launch {producer} produces a value but is not reachable from any root (missing dependency)"
             )));
@@ -589,24 +649,24 @@ fn validate_wire_graph(
     Ok(())
 }
 
-fn wire_reachable_from_root(wire: &WireDeviceProgram, launch: u32) -> bool {
-    let mut seen = wire.roots.clone();
-    let mut frontier = wire.roots.clone();
+/// The launches reachable from some declared root by following the carried
+/// dependency edges (worklist traversal over the edge list). Computed once
+/// for every producer: a per-producer traversal rescans the whole edge list
+/// per frontier node, which is quadratic in the edge count on large programs.
+fn wire_reachable_from_roots(wire: &WireDeviceProgram) -> HashSet<u32> {
+    let mut seen: HashSet<u32> = wire.roots.iter().copied().collect();
+    let mut frontier: Vec<u32> = wire.roots.clone();
     while let Some(current) = frontier.pop() {
-        if current == launch {
-            return true;
-        }
         for edge in &wire.dependencies {
-            if edge.producer == current && !seen.contains(&edge.consumer) {
-                seen.push(edge.consumer);
+            if edge.producer == current && seen.insert(edge.consumer) {
                 frontier.push(edge.consumer);
             }
         }
     }
-    false
+    seen
 }
 
-/// Depth-first back-edge detection (F3).
+/// Depth-first back-edge detection over the carried dependency edges.
 fn reject_wire_dependency_cycles(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -623,6 +683,8 @@ fn reject_wire_dependency_cycles(
     Ok(())
 }
 
+/// One depth-first step of the back-edge search: a launch already on the
+/// current stack closes a cycle.
 fn wire_cycle_through(
     wire: &WireDeviceProgram,
     launch: u32,
@@ -646,7 +708,7 @@ fn wire_cycle_through(
     false
 }
 
-/// Rule F4: relation rows are unique per primal and internally well-formed;
+/// Relation rows are unique per primal and internally well-formed;
 /// duplicate or contradictory rows fail admission.
 fn validate_wire_relations(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
     for relation in &wire.relations {
@@ -694,16 +756,18 @@ fn validate_wire_relations(wire: &WireDeviceProgram) -> Result<(), crate::error:
     Ok(())
 }
 
-/// Rule F5/F6: initialization facts agree per buffer (independent axis);
-/// every observation names a real launch; results are declared observation
+/// Initialization facts agree per buffer (an independent axis); every
+/// observation names a real launch; results are declared observation
 /// points — every result row carries an explicit observation fact whose
 /// boundary is the producing launch (a result whose observation contradicts
-/// its producer is "without an explicit observation fact" and fails closed).
+/// its producer is "without an explicit observation fact" and fails
+/// closed).
 fn validate_wire_axes(
     wire: &WireDeviceProgram,
     launches: &[u32],
 ) -> Result<(), crate::error::FmirImageError> {
-    // F5: the init axis is a single fact, never derived from role/lifetime.
+    // The init axis is a single fact per buffer, never derived from role
+    // or lifetime.
     for resource in wire
         .kernels
         .iter()
@@ -724,8 +788,9 @@ fn validate_wire_axes(
                 result.buffer.id, result.observation.at_launch
             )));
         }
-        // F6: a result whose observation contradicts its producer is a
-        // writable intermediate exposed without an explicit observation fact.
+        // A result whose observation contradicts its producer is a
+        // writable intermediate exposed without an explicit observation
+        // fact.
         if result.observation.at_launch != result.produced_by {
             return Err(wire_invalid(format!(
                 "result on buffer {} names producing launch {}, but its observation fact names launch {}; a result is a declared observation point at its producing launch",
@@ -793,6 +858,7 @@ fn wire_buffer_init_policy(
         .map(|resource| resource.initialization)
 }
 
+/// Wrap a broken-rule detail as the structured wire-program diagnostic.
 fn wire_invalid(detail: String) -> crate::error::FmirImageError {
     crate::error::FmirImageError::WireProgramInvalid { detail }
 }
@@ -801,10 +867,10 @@ fn wire_invalid(detail: String) -> crate::error::FmirImageError {
 // Distributed section
 // ---------------------------------------------------------------------------
 
-/// Admit the optional distributed section against the carried single-device
-/// program: every placement names a declared F1 value and a referenced
-/// buffer, every byte contract is positive, and the logical-plan hash uses
-/// the canonical `sha256:<64-hex>` spelling.
+/// Admit the optional distributed section against the carried
+/// single-device program: every placement names a declared semantic value
+/// and a referenced buffer, every byte contract is positive, and the
+/// logical-plan hash uses the canonical `sha256:<64-hex>` spelling.
 pub(crate) fn validate_wire_distributed_section(
     section: &FmirDistributedExecutionSection,
     wire: &WireDeviceProgram,
@@ -854,6 +920,8 @@ pub(crate) fn validate_wire_distributed_section(
     Ok(())
 }
 
+/// Wrap a broken-rule detail as the structured distributed-section
+/// diagnostic.
 fn distributed_invalid(detail: String) -> crate::error::FmirImageError {
     crate::error::FmirImageError::DistributedSectionInvalid { detail }
 }
@@ -899,6 +967,12 @@ pub(crate) fn validate_wire_session_section(
     )
 }
 
+/// Admit the session's workload schedule against the carried single-device
+/// program: invocation modes are present and unique, input slots are unique
+/// and resolve to declared buffers, each input's update cadence is
+/// consistent with its buffer's lifetime and initialization policy, and a
+/// scalar-decode mode forces per-invocation observation (its full-vocab
+/// logits are sampled host-side on every invocation).
 fn validate_session_schedule(
     inputs: &[WireSessionInput],
     invocation_modes: &[WireInvocationMode],
@@ -977,6 +1051,7 @@ fn validate_session_schedule(
     Ok(())
 }
 
+/// Wrap a broken-rule detail as the structured session-section diagnostic.
 fn session_invalid(detail: String) -> crate::error::FmirImageError {
     crate::error::FmirImageError::SessionSectionInvalid { detail }
 }

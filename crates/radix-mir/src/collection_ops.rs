@@ -1,17 +1,24 @@
-//! Shared collection-op statement classification and whole-function scans.
+//! Ordered collection-intrinsic discovery for kernel planning and ABI selection.
 //!
-//! The nested block/statement scan for `MirIntrinsic::Collection` runtime
-//! calls is shared by the ABI contract resolver, the plan-mapping pass, the
-//! static-shape fold, and the kernel decomposition. The statement-level
-//! predicate is the single destructure; the whole-function scans build the
-//! deduplicated op set (optionally dead-filtered against a read context).
+//! Reads MIR statements and returns distinct `MirCollectionOp` values in first-use
+//! block/statement vector order. Only collection runtime-call statements participate;
+//! ordinary calls and terminators do not. This is syntactic discovery, not validation
+//! or execution, and it performs no mutation, diagnostics, or external I/O.
+//!
+//! The dead-result filter delegates to `crate::read_analysis`. When scanning a
+//! decomposed slice, callers must provide the original function as read context so a
+//! later slice's reads keep earlier results live. Slot IDs must retain the same
+//! meaning in both functions. ABI contract resolution in `abi/contract.rs` and
+//! planning in `crate::device_program_plans` consume the resulting operation set.
 
 use crate::{
     MirCollectionOp, MirFunction, MirIntrinsic, MirRuntimeCall, MirStatement, MirStatementKind,
 };
 
-/// The collection op a statement carries, when it is a collection runtime
-/// call.
+/// Extract the operation only from a collection runtime-call statement.
+///
+/// `None` means another statement/intrinsic kind; arguments and destinations are
+/// deliberately not checked, so `Some` does not prove a valid intrinsic signature.
 pub(crate) fn statement_collection_op(statement: &MirStatement) -> Option<MirCollectionOp> {
     let MirStatementKind::RuntimeCall {
         call:
@@ -27,21 +34,17 @@ pub(crate) fn statement_collection_op(statement: &MirStatement) -> Option<MirCol
     Some(*op)
 }
 
-/// The distinct collection ops in a kernel body's statement scan, in scan
-/// order (the same scan `abi::collection_op_contract` runs; the plan pass
-/// needs the FULL op set — never the first match only (N3.2) — to decide
-/// recipe presence and to reject unplannable ops with a typed diagnostic).
+/// Collect distinct live-result operations, preserving first encounter order.
 ///
-/// A collection op whose result is never read is DEAD (S3-A5: the companion
-/// recomputes the forward's mean without using it) — it is not part of the
-/// kernel's semantics and must not drive the plan (a dead reduction must not
-/// force a reduction contract on an elementwise kernel).
+/// Reads are resolved in `read_context`, which must share `function`'s slot IDs.
+/// Use the original function for a decomposition slice: a result may be consumed
+/// by a later slice that is absent from `function` itself. Reads are conservative
+/// whole-function base-local reads, not CFG liveness or dead-store analysis.
 ///
-/// The dead filter resolves reads against `read_context` — the function the
-/// op set is scanned from when that is the live context, or the SOURCE
-/// function when the scan runs over a decomposition subchain (the subchain's
-/// produced local is read by a LATER subchain, invisible inside the subchain
-/// slice itself).
+/// Unread local destinations are omitted, except parameter destinations, which
+/// are observable writes. Temp destinations and calls without a destination are
+/// retained. An empty vector means no operations survive this filter, not that
+/// the function is effect-free or device-safe.
 pub(crate) fn collection_ops_with_read_context(
     function: &MirFunction,
     read_context: &MirFunction,
@@ -55,6 +58,8 @@ pub(crate) fn collection_ops_with_read_context(
             let MirStatementKind::RuntimeCall { destination, .. } = &statement.kind else {
                 continue;
             };
+            // Do not let an unused reduction choose the contract for an otherwise
+            // elementwise body. The shared predicate retains observable writes.
             if destination
                 .as_ref()
                 .is_some_and(|dest| !crate::read_analysis::place_is_read(read_context, dest))
@@ -69,8 +74,10 @@ pub(crate) fn collection_ops_with_read_context(
     ops
 }
 
-/// The distinct collection ops in a kernel body's statement scan (plain
-/// scan; the dead filter resolves reads against the function itself).
+/// Discover distinct operations using the function itself as the read context.
+///
+/// Appropriate for an intact body; a decomposition slice needs
+/// `collection_ops_with_read_context` to avoid dropping cross-slice results.
 pub(crate) fn collection_ops_for_function(function: &MirFunction) -> Vec<MirCollectionOp> {
     collection_ops_with_read_context(function, function)
 }

@@ -1,3 +1,23 @@
+//! Host-facing launch descriptions and graphics state derived from MIR ABI reflection.
+//!
+//! `reflection.rs` constructs launch plans from signature/resource facts; this file owns the data
+//! model, its WebGPU-shaped descriptor projection, graphics builders, and stage-location checks.
+//! Resource type/layout resolution lives in `resource.rs`, signature synthesis in `signature.rs`,
+//! and collection-family dispatch classification remains in `collection_op_workgroup_count`.
+//!
+//! Plans produced by `MirKernelReflection::launch_plan` sort groups by ABI group number and entries
+//! by ABI binding number. Compact vector positions are not those ABI numbers: resource indexes
+//! point back into the originating reflection. Count fields mirror their named vectors, except
+//! distinct-mode counts and the adapter's fixed three dispatch dimensions. Public fields permit
+//! manual construction, so callers must preserve these relationships; the adapter does not repair
+//! stale counts, validate byte ranges, or check device limits. Semantic type IDs still require the
+//! originating validation context, even though presentation names are owned strings.
+//!
+//! All operations are in-memory. Fallible checks return `MirAbiError` rather than emitting a
+//! diagnostic; conversions simply copy/clone the supplied facts. No buffers, GPU objects, files, or
+//! processes are created. Product hosts and emitters consume these descriptions separately; a
+//! WebGPU-shaped descriptor is not proof of an available or supported device execution route.
+
 use crate::{MirFunction, MirLocalId, MirScalarLayout, MirType};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -13,121 +33,238 @@ use super::{
     MirVertexInputReflection, MirWorkgroupSize, ceil_div_dimension, collection_op_workgroup_count,
 };
 
+/// An owned entry-point launch description assembled by [`MirKernelReflection::launch_plan`].
+///
+/// Groups are ordered by ABI group number, vertex inputs retain reflection order, and count fields
+/// mirror their vectors. Workgroup size, dispatch coverage, and native workgroup count are distinct
+/// facts copied from reflection, not recomputed by [`Self::webgpu_adapter`]. No device handles are
+/// owned here. Manually built plans must keep counts, indexes, and byte ranges coherent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelLaunchPlan {
+    /// Logical entry name copied from reflection; this is not a source-definition identity.
     pub entry_name: String,
+    /// Entry stage; copied into resource visibility by the launch-plan producer.
     pub shader_stage: MirKernelShaderStage,
+    /// Layout summaries in the same compact group order as `bind_groups`.
     pub pipeline_layout: MirKernelLaunchPipelineLayout,
+    /// Number of entries in `bind_groups`.
     pub bind_group_count: usize,
+    /// Groups sorted by ABI group number by the reflection producer; empty means no resources.
     pub bind_groups: Vec<MirKernelLaunchBindGroup>,
+    /// Number of entries in `vertex_inputs`.
     pub vertex_input_count: usize,
+    /// Vertex input descriptions in reflection order; normally empty for compute entries.
     pub vertex_inputs: Vec<MirVertexInputReflection>,
+    /// Combined dependency list from declared builtin inputs and called builtins; empty if none.
     pub required_builtins: Vec<MirKernelBuiltin>,
+    /// Reflected builtin parameters, not resource bindings; empty when none are declared.
     pub builtin_inputs: Vec<MirKernelBuiltinInputReflection>,
+    /// Builtin operations used by the body, copied from reflection; empty when none are recorded.
     pub called_builtins: Vec<MirKernelBuiltin>,
+    /// Effective threads per workgroup along each axis, as recorded by reflection.
     pub workgroup: MirWorkgroupSize,
+    /// Family-dependent coverage: thread/element extents, or a matmul tile grid.
     pub dispatch_size: MirKernelDispatchSize,
+    /// Native workgroup grid already derived by reflection, not a product of the count fields.
     pub workgroup_count: MirKernelWorkgroupCount,
 }
 
+/// Ordered bind-group layout summaries for a launch plan.
+///
+/// Compact indexes refer to the plan's `bind_groups` vector; sparse ABI group numbers are
+/// preserved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelLaunchPipelineLayout {
+    /// Number of entries in `bind_group_layouts`.
     pub bind_group_layout_count: usize,
+    /// One summary for each compact launch bind-group slot, in plan order.
     pub bind_group_layouts: Vec<MirKernelLaunchPipelineBindGroupLayout>,
 }
 
+/// One compact pipeline-layout slot paired with its original ABI group and entry count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirKernelLaunchPipelineBindGroupLayout {
+    /// Zero-based position of this group in the launch plan, not its ABI group number.
     pub bind_group_index: usize,
+    /// ABI group number; it may be sparse and differs from a compact vector index.
     pub group: u32,
+    /// Number of layout entries in the corresponding launch bind group.
     pub layout_entry_count: usize,
 }
 
+/// One ABI group with binding records and redundant, descriptor-friendly summaries.
+///
+/// `MirKernelReflection::launch_plan` orders bindings by ABI binding number and assigns dense local
+/// binding/layout-entry indexes. Per-binding vectors follow that order; dynamic/fixed subsets
+/// retain it. `source_locals` and `source_names` omit missing values independently and are not
+/// parallel per-binding vectors. Each count mirrors its named vector unless explicitly described
+/// otherwise. The standard producer uses zero fixed offsets and no dynamic bindings; public
+/// construction can represent other modes, but consumers do not validate or reconcile inconsistent
+/// summaries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct MirKernelLaunchBindGroup {
+    /// Zero-based position of this group in the launch plan, not its ABI group number.
     pub bind_group_index: usize,
+    /// ABI group number; it may be sparse and differs from a compact vector index.
     pub group: u32,
+    /// Indexes into the originating reflection resource vector, in this group's binding order.
     pub resource_indexes: Vec<usize>,
+    /// Number of entries in `resource_indexes`.
     pub resource_index_count: usize,
+    /// Resource kind for each binding, in binding order.
     pub resource_kinds: Vec<MirKernelResourceKind>,
+    /// Number of entries in `resource_kinds`.
     pub resource_kind_count: usize,
+    /// Input/output role for each binding, in binding order.
     pub resource_roles: Vec<MirKernelResourceRole>,
+    /// Number of entries in `resource_roles`.
     pub resource_role_count: usize,
+    /// Device-visible access for each binding; source write-only resources become read-write.
     pub shader_accesses: Vec<MirKernelShaderAccess>,
+    /// Number of entries in `shader_accesses`.
     pub shader_access_count: usize,
+    /// Storage/read-only-storage descriptor kind for each binding.
     pub buffer_binding_types: Vec<MirKernelBufferBindingKind>,
+    /// Number of entries in `buffer_binding_types`.
     pub buffer_binding_type_count: usize,
+    /// Fixed byte offsets into backing buffers, in binding order; standard plans use zero.
     pub buffer_byte_offsets: Vec<u64>,
+    /// Number of entries in `buffer_byte_offsets`.
     pub buffer_byte_offset_count: usize,
+    /// Backing-buffer byte lengths from reflection, in binding order.
     pub buffer_byte_lens: Vec<u64>,
+    /// Number of entries in `buffer_byte_lens`.
     pub buffer_byte_len_count: usize,
+    /// Byte lengths of the bound buffer ranges, in binding order.
     pub binding_byte_lens: Vec<u64>,
+    /// Number of entries in `binding_byte_lens`.
     pub binding_byte_len_count: usize,
+    /// Minimum buffer byte sizes declared by layout entries, in binding order.
     pub min_binding_sizes: Vec<u64>,
+    /// Number of entries in `min_binding_sizes`.
     pub min_binding_size_count: usize,
+    /// Per-binding flags requesting dynamic offsets; standard plans contain only `false`.
     pub has_dynamic_offsets: Vec<bool>,
+    /// Number of entries in `has_dynamic_offsets`.
     pub dynamic_offset_flag_count: usize,
+    /// Per-binding fixed/dynamic classification corresponding to `has_dynamic_offsets`.
     pub offset_modes: Vec<MirKernelOffsetMode>,
+    /// Number of entries in `offset_modes`.
     pub offset_mode_entry_count: usize,
+    /// `true` when at least one binding has a dynamic offset.
     pub requires_dynamic_offsets: bool,
+    /// `true` when at least one binding uses a fixed offset.
     pub has_non_dynamic_offsets: bool,
+    /// `true` only when both fixed and dynamic bindings occur.
     pub has_mixed_offset_modes: bool,
+    /// Number of distinct offset modes present: zero, one, or two, not a binding count.
     pub offset_mode_count: usize,
+    /// `true` for a nonempty group with fixed bindings only.
     pub has_only_non_dynamic_offsets: bool,
+    /// `true` for a nonempty group with dynamic bindings only.
     pub has_only_dynamic_offsets: bool,
+    /// Number of fixed-offset bindings, not a number of bytes.
     pub non_dynamic_offset_count: usize,
+    /// Reflection resource indexes of fixed-offset bindings, retaining binding order.
     pub non_dynamic_offset_resource_indexes: Vec<usize>,
+    /// Number of entries in `non_dynamic_offset_resource_indexes`.
     pub non_dynamic_offset_resource_index_count: usize,
+    /// ABI binding numbers of fixed-offset bindings, not compact binding positions.
     pub non_dynamic_offset_binding_indexes: Vec<u32>,
+    /// Number of entries in `non_dynamic_offset_binding_indexes`.
     pub non_dynamic_offset_binding_index_count: usize,
+    /// Compact layout-entry indexes of fixed-offset bindings within this group.
     pub non_dynamic_offset_layout_entry_indexes: Vec<usize>,
+    /// Number of entries in `non_dynamic_offset_layout_entry_indexes`.
     pub non_dynamic_offset_layout_entry_index_count: usize,
+    /// Number of dynamic-offset bindings; dynamic values themselves are not stored here.
     pub dynamic_offset_count: usize,
+    /// Reflection resource indexes of dynamic-offset bindings, retaining binding order.
     pub dynamic_offset_resource_indexes: Vec<usize>,
+    /// Number of entries in `dynamic_offset_resource_indexes`.
     pub dynamic_offset_resource_index_count: usize,
+    /// ABI binding numbers of dynamic-offset bindings, not compact binding positions.
     pub dynamic_offset_binding_indexes: Vec<u32>,
+    /// Number of entries in `dynamic_offset_binding_indexes`.
     pub dynamic_offset_binding_index_count: usize,
+    /// Compact layout-entry indexes of dynamic-offset bindings within this group.
     pub dynamic_offset_layout_entry_indexes: Vec<usize>,
+    /// Number of entries in `dynamic_offset_layout_entry_indexes`.
     pub dynamic_offset_layout_entry_index_count: usize,
+    /// ABI binding numbers in binding order, despite the name; not compact vector positions.
     pub binding_indexes: Vec<u32>,
+    /// Number of entries in `binding_indexes`.
     pub binding_index_count: usize,
+    /// Compact layout-entry indexes within this group, in entry order.
     pub layout_entry_indexes: Vec<usize>,
+    /// Number of entries in `layout_entry_indexes`.
     pub layout_entry_index_count: usize,
+    /// Available parameter locals in binding order, omitting `None`; not parallel to all bindings.
     pub source_locals: Vec<MirLocalId>,
+    /// Number of entries in `source_locals`.
     pub source_local_count: usize,
+    /// Available source names in binding order, omitting `None` independently of `source_locals`.
     pub source_names: Vec<String>,
+    /// Number of entries in `source_names`.
     pub source_name_count: usize,
+    /// Number of entries in `bindings`.
     pub binding_count: usize,
+    /// Number of entries in `layout_entries`.
     pub layout_entry_count: usize,
+    /// Layout-facing entries corresponding to `bindings` in the same order.
     pub layout_entries: Vec<MirKernelLaunchBindGroupLayoutEntry>,
+    /// Resource bindings sorted by ABI binding number by the reflection producer.
     pub bindings: Vec<MirKernelLaunchBinding>,
 }
 
+/// Layout-facing projection of one launch binding, with indexes retained for host correlation.
+///
+/// Byte offsets and lengths are descriptions, not checked buffer ranges. Optional source metadata
+/// can be absent for synthesized resources; it does not control layout-entry identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelLaunchBindGroupLayoutEntry {
+    /// Zero-based entry position within this group's layout vector.
     pub layout_entry_index: usize,
+    /// Zero-based position within this group's binding vector, not the ABI binding number.
     pub binding_index: usize,
+    /// Zero-based index into the originating `MirKernelReflection::resources` vector.
     pub resource_index: usize,
+    /// ABI binding number within the group; it may differ from the compact binding index.
     pub binding: u32,
+    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
     pub buffer_byte_len: u64,
+    /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
+    /// Length in bytes of the bound range; standard plans use the full reflected byte length.
     pub binding_byte_len: u64,
+    /// Single shader stage permitted to access this entry.
     pub shader_visibility: MirKernelShaderStage,
+    /// Storage or read-only-storage descriptor kind derived from shader access.
     pub buffer_binding_type: MirKernelBufferBindingKind,
+    /// Minimum bound byte length advertised in the layout; standard plans use the full length.
     pub min_binding_size: u64,
+    /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
+    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
     pub source_local: Option<MirLocalId>,
+    /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
 }
 
+/// How a host supplies the byte offset of a buffer binding.
+///
+/// This classifies a descriptor; it does not supply a dynamic offset value or enforce alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirKernelOffsetMode {
+    /// Use the descriptor's fixed buffer byte offset; no dynamic value is requested.
     Fixed,
+    /// Request a host-supplied dynamic offset in addition to the descriptor's fixed offset.
     Dynamic,
 }
 
 impl MirKernelOffsetMode {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -137,14 +274,21 @@ impl MirKernelOffsetMode {
     }
 }
 
+/// Shader stage used for reflected entry identity and per-entry resource visibility.
+///
+/// Each value denotes one stage, not a bitmask combining several stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirKernelShaderStage {
+    /// Compute entry executed through a workgroup dispatch.
     Compute,
+    /// Vertex entry producing positions and optional varyings for a draw.
     Vertex,
+    /// Fragment entry consuming varyings and producing render-target outputs.
     Fragment,
 }
 
 impl MirKernelShaderStage {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -155,14 +299,19 @@ impl MirKernelShaderStage {
     }
 }
 
+/// Supported reflected vertex attribute formats, each made of 32-bit floating-point components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirVertexInputFormat {
+    /// Two 32-bit floating-point components (8 bytes).
     Float32x2,
+    /// Three 32-bit floating-point components (12 bytes).
     Float32x3,
+    /// Four 32-bit floating-point components (16 bytes).
     Float32x4,
 }
 
 impl MirVertexInputFormat {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -176,12 +325,16 @@ impl MirVertexInputFormat {
 /// Color attachment texture format for a graphics pipeline target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirColorTargetFormat {
+    /// Four normalized unsigned 8-bit channels in red/green/blue/alpha order.
     Rgba8Unorm,
+    /// Four normalized unsigned 8-bit channels in blue/green/red/alpha order.
     Bgra8Unorm,
+    /// BGRA 8-bit storage with sRGB color encoding and linear alpha.
     Bgra8UnormSrgb,
 }
 
 impl MirColorTargetFormat {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -195,12 +348,16 @@ impl MirColorTargetFormat {
 /// Primitive topology for draw calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirPrimitiveTopology {
+    /// Each group of three vertices describes an independent triangle.
     TriangleList,
+    /// Each pair of vertices describes an independent line.
     LineList,
+    /// Each vertex describes an independent point.
     PointList,
 }
 
 impl MirPrimitiveTopology {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -211,20 +368,31 @@ impl MirPrimitiveTopology {
     }
 }
 
-/// Depth comparison function for depth testing.
+/// Comparison predicate shared by depth and stencil tests.
+///
+/// This is a requested host pipeline setting; no comparison is evaluated by this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDepthCompareFunction {
+    /// The comparison always fails.
     Never,
+    /// Pass when the incoming value is less than the stored value.
     Less,
+    /// Pass when incoming and stored values are equal.
     Equal,
+    /// Pass when the incoming value is less than or equal to the stored value.
     LessEqual,
+    /// Pass when the incoming value is greater than the stored value.
     Greater,
+    /// Pass when incoming and stored values differ.
     NotEqual,
+    /// Pass when the incoming value is greater than or equal to the stored value.
     GreaterEqual,
+    /// The comparison always passes.
     Always,
 }
 
 impl MirDepthCompareFunction {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -243,17 +411,26 @@ impl MirDepthCompareFunction {
 /// Stencil operation applied when the stencil test fails or passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirStencilOp {
+    /// Leave the stored stencil value unchanged.
     Keep,
+    /// Replace the stored value with zero.
     Zero,
+    /// Replace the stored value with the host-supplied stencil reference.
     Replace,
+    /// Increment the stored value, saturating at the format's maximum.
     IncrementClamp,
+    /// Decrement the stored value, saturating at zero.
     DecrementClamp,
+    /// Increment the stored value, wrapping at the format's maximum.
     IncrementWrap,
+    /// Decrement the stored value, wrapping below zero to the format's maximum.
     DecrementWrap,
+    /// Invert all bits of the stored stencil value.
     Invert,
 }
 
 impl MirStencilOp {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -269,12 +446,19 @@ impl MirStencilOp {
     }
 }
 
-/// Per-face stencil state (front or back).
+/// Stencil comparison and updates for one primitive face (front or back).
+///
+/// The host supplies the reference value and attachment; read/write masks live on
+/// [`MirDepthStencilState`]. This record alone does not enable a stencil attachment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirStencilFaceState {
+    /// Comparison used by this stencil face; reference and masks are supplied by the host.
     pub compare: MirDepthCompareFunction,
+    /// Stencil update when the stencil test fails.
     pub fail_op: MirStencilOp,
+    /// Stencil update when stencil passes but the depth test fails.
     pub depth_fail_op: MirStencilOp,
+    /// Stencil update when both stencil and depth tests pass.
     pub pass_op: MirStencilOp,
 }
 
@@ -288,45 +472,63 @@ impl MirStencilFaceState {
     };
 }
 
-/// Depth/stencil state for a graphics pipeline.
+/// Requested depth/stencil pipeline state, independent of attachment allocation.
+///
+/// Hosts must provide a compatible attachment and apply the masks and per-face operations.
+/// [`MirGraphicsPipelineReflection::with_depth_stencil`] initializes this with stencil disabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDepthStencilState {
+    /// Whether passing fragments may update the depth attachment.
     pub depth_write_enabled: bool,
+    /// Comparison between incoming and stored depth values.
     pub depth_compare: MirDepthCompareFunction,
+    /// Bit mask applied to values participating in the stencil comparison.
     pub stencil_read_mask: u32,
+    /// Bit mask selecting stencil bits that operations may modify.
     pub stencil_write_mask: u32,
+    /// Stencil comparison and update operations for front-facing primitives.
     pub stencil_front: MirStencilFaceState,
+    /// Stencil comparison and update operations for back-facing primitives.
     pub stencil_back: MirStencilFaceState,
 }
 
-/// Reflection describing what a host needs to build a render pipeline and
-/// issue a draw call from a vertex + fragment stage pair. This is the
-/// Stage 4 draw-prerequisite seam consumed by Goal 05 (host rendering).
+/// Owned draw/pipeline facts for a compatible vertex and fragment reflection pair.
 ///
-/// Resource bindings (uniforms, storage buffers, textures, samplers) are
-/// carried in the per-stage resource vectors. The count fields remain as
-/// convenience accessors derived from the vector lengths.
-///
-/// Produced by [`MirKernelReflection::graphics_pipeline_reflection`].
+/// Produced by [`MirKernelReflection::graphics_pipeline_reflection`], which checks stage kinds,
+/// nonempty vertex inputs/color targets, and varying agreement. It copies per-stage resources,
+/// defaults to triangle-list topology and no depth/stencil state, and does not allocate a pipeline.
+/// Counts must remain consistent with the copied vectors when public fields are changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirGraphicsPipelineReflection {
+    /// Color attachment formats in target order; the constructor requires a nonempty list.
     pub color_target_formats: Vec<MirColorTargetFormat>,
+    /// How vertices form primitives; initially triangle lists, with no count validation here.
     pub primitive_topology: MirPrimitiveTopology,
+    /// Requested vertex count per draw, copied from the constructor without nonzero validation.
     pub vertex_count: u32,
+    /// Number of reflected vertex inputs in the originating vertex stage; records remain on that
+    /// stage.
     pub vertex_input_count: usize,
+    /// Number of vertex-stage varying records checked against the fragment stage.
     pub varying_count: usize,
+    /// Cloned vertex-stage resource reflections, retaining their original order.
     pub vertex_resources: Vec<MirKernelResourceReflection>,
+    /// Number of entries in `vertex_resources`.
     pub vertex_resource_count: usize,
+    /// Cloned fragment-stage resource reflections, retaining their original order.
     pub fragment_resources: Vec<MirKernelResourceReflection>,
+    /// Number of entries in `fragment_resources`.
     pub fragment_resource_count: usize,
+    /// Optional depth/stencil configuration; `None` means no state requested, not pending analysis.
     pub depth_stencil: Option<MirDepthStencilState>,
 }
 
 impl MirGraphicsPipelineReflection {
-    /// Set depth/stencil state with stencil disabled (Always compare, Keep
-    /// ops, full read/write masks). The host uses this to configure the depth
-    /// attachment in the render pipeline descriptor. Use `.with_stencil()` to
-    /// enable stencil testing separately.
+    /// Replace depth/stencil state using the supplied depth comparison and write flag.
+    ///
+    /// Resets both stencil faces to always-pass/keep and both masks to `u32::MAX`, discarding any
+    /// previous stencil configuration. Chain [`Self::with_stencil`] afterward to customize it. Only
+    /// the returned description changes; the host must configure the actual attachment.
     #[must_use = "builder: chain with `.with_stencil()` or use the returned `MirGraphicsPipelineReflection`"]
     pub fn with_depth_stencil(
         mut self,
@@ -344,13 +546,15 @@ impl MirGraphicsPipelineReflection {
         self
     }
 
-    /// Enable stencil testing on an existing depth/stencil state. Sets
-    /// per-face compare functions and operations, plus read/write masks.
+    /// Replace stencil masks and per-face operations while preserving the existing depth fields.
+    ///
+    /// Does not validate attachment capabilities or create host state. The builder consumes the
+    /// description; an error does not return that description to the caller.
     ///
     /// # Errors
     ///
-    /// Returns `mir_stencil_without_depth_stencil` when
-    /// `.with_depth_stencil()` has not been called first.
+    /// Returns [`MirAbiError`] with issue `mir_stencil_without_depth_stencil` if `depth_stencil` is
+    /// `None`. Establish it first, for example with [`Self::with_depth_stencil`].
     pub fn with_stencil(
         mut self,
         read_mask: u32,
@@ -372,9 +576,10 @@ impl MirGraphicsPipelineReflection {
         Ok(self)
     }
 
-    /// Override the primitive topology. Defaults to `TriangleList`. The host
-    /// selects this when assembling the primitive-state member of the render
-    /// pipeline descriptor.
+    /// Replace the draw topology in the returned description, leaving all other fields unchanged.
+    ///
+    /// The reflection constructor defaults to triangle lists. This builder does not check whether
+    /// `vertex_count` forms complete primitives; the host consumes the requested topology.
     #[must_use = "builder: chain with other pipeline builder methods or use the returned `MirGraphicsPipelineReflection`"]
     pub fn with_topology(mut self, topology: MirPrimitiveTopology) -> Self {
         self.primitive_topology = topology;
@@ -382,145 +587,272 @@ impl MirGraphicsPipelineReflection {
     }
 }
 
+/// One resource binding in a launch plan, retaining its originating reflection identity.
+///
+/// `binding_index` is compact within a group, `resource_index` addresses reflection resources, and
+/// `binding` is the ABI number. Type IDs require the originating validation arena. Construction via
+/// `MirKernelReflection::launch_plan` uses the reflected byte length for allocation/binding/minimum
+/// sizes, sets offset zero, and disables dynamic offsets; no host buffer is allocated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelLaunchBinding {
+    /// Zero-based position within this group's binding vector, not the ABI binding number.
     pub binding_index: usize,
+    /// Zero-based index into the originating `MirKernelReflection::resources` vector.
     pub resource_index: usize,
+    /// ABI binding number within the group; it may differ from the compact binding index.
     pub binding: u32,
+    /// Resource representation kind; inspect this before interpreting element layout placeholders.
     pub kind: MirKernelResourceKind,
+    /// ABI input/output role, distinct from read/write access.
     pub role: MirKernelResourceRole,
+    /// Source-level resource access posture, preserving write-only where declared.
     pub access: MirKernelResourceAccess,
+    /// Device-visible access; source write-only resources use read-write storage access.
     pub shader_access: MirKernelShaderAccess,
+    /// Single shader stage permitted to access this entry.
     pub shader_visibility: MirKernelShaderStage,
+    /// Storage or read-only-storage descriptor kind derived from shader access.
     pub buffer_binding_type: MirKernelBufferBindingKind,
+    /// Semantic element type handle in the originating validation arena, not a byte layout.
     pub element_ty: MirType,
+    /// Reflected scalar layout; some non-scalar resource kinds use a raw-byte placeholder.
     pub element_layout: MirScalarLayout,
+    /// ABI byte width per reflected element, including packed vector/record widths.
     pub element_byte_width: u16,
+    /// Number of reflected elements in the resource; not a byte length or thread count.
     pub element_count: u64,
+    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
     pub buffer_byte_len: u64,
+    /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
+    /// Length in bytes of the bound range; standard plans use the full reflected byte length.
     pub binding_byte_len: u64,
+    /// Minimum bound byte length advertised in the layout; standard plans use the full length.
     pub min_binding_size: u64,
+    /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
+    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
     pub source_local: Option<MirLocalId>,
+    /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
 }
 
+/// WebGPU-shaped, handle-free descriptors projected from a launch plan.
+///
+/// Vectors follow plan group and vertex-input order. Index lists identify matching descriptors;
+/// counts copied from the plan are not revalidated. Dispatch always has three dimensions, including
+/// unit or zero dimensions. This data is suitable for serialization/adaptation, not itself a WebGPU
+/// pipeline, resource allocation, or device-support guarantee.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuLaunchAdapter {
+    /// Compact bind-group layout references projected from the plan's pipeline layout.
     pub pipeline_layout_descriptor: MirWebGpuPipelineLayoutDescriptor,
+    /// Number of entries in `bind_group_layout_descriptors`.
     pub bind_group_layout_descriptor_count: usize,
+    /// Compact group indexes corresponding to `bind_group_layout_descriptors`.
     pub bind_group_layout_descriptor_indexes: Vec<usize>,
+    /// Number of entries in `bind_group_layout_descriptor_indexes`.
     pub bind_group_layout_descriptor_index_count: usize,
+    /// Handle-free layout descriptions in plan group order.
     pub bind_group_layout_descriptors: Vec<MirWebGpuBindGroupLayoutDescriptor>,
+    /// Number of entries in `bind_group_descriptors`.
     pub bind_group_descriptor_count: usize,
+    /// Compact group indexes corresponding to `bind_group_descriptors`.
     pub bind_group_descriptor_indexes: Vec<usize>,
+    /// Number of entries in `bind_group_descriptor_indexes`.
     pub bind_group_descriptor_index_count: usize,
+    /// Handle-free resource binding descriptions in plan group order.
     pub bind_group_descriptors: Vec<MirWebGpuBindGroupDescriptor>,
+    /// Number of entries in `vertex_buffer_layout_descriptors`.
     pub vertex_buffer_layout_descriptor_count: usize,
+    /// Dense buffer indexes assigned in vertex-input order, starting at zero.
     pub vertex_buffer_layout_descriptor_indexes: Vec<usize>,
+    /// Number of entries in `vertex_buffer_layout_descriptor_indexes`.
     pub vertex_buffer_layout_descriptor_index_count: usize,
+    /// One buffer layout per reflected vertex input, each with one attribute.
     pub vertex_buffer_layout_descriptors: Vec<MirWebGpuVertexBufferLayoutDescriptor>,
+    /// Always three in adapter output, including unit and zero grid dimensions.
     pub dispatch_workgroup_dimension_count: usize,
+    /// Native workgroup grid copied directly from the plan's `workgroup_count`.
     pub dispatch_workgroups: MirWebGpuDispatchWorkgroups,
 }
 
+/// Compact bind-group layout references for a pipeline, preserving plan order and stored count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuPipelineLayoutDescriptor {
+    /// Stored pipeline layout count copied from the plan; must match
+    /// `bind_group_layout_indexes.len()`.
     pub bind_group_layout_count: usize,
+    /// Compact group indexes in pipeline-layout order, not ABI group numbers.
     pub bind_group_layout_indexes: Vec<usize>,
+    /// Number of entries in `bind_group_layout_indexes`.
     pub bind_group_layout_index_count: usize,
 }
 
+/// One group's layout entries in launch-plan order, without any native layout handle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuBindGroupLayoutDescriptor {
+    /// Zero-based position of this group in the launch plan, not its ABI group number.
     pub bind_group_index: usize,
+    /// ABI group number; it may be sparse and differs from a compact vector index.
     pub group: u32,
+    /// Compact layout-entry indexes within this group, in entry order.
     pub layout_entry_indexes: Vec<usize>,
+    /// Number of entries in `layout_entry_indexes`.
     pub layout_entry_index_count: usize,
+    /// Stored source-group layout-entry count; must match `entries.len()`.
     pub entry_count: usize,
+    /// Entries projected in their source vector order, with no range or device validation.
     pub entries: Vec<MirWebGpuBindGroupLayoutEntryDescriptor>,
 }
 
+/// One WebGPU-shaped buffer layout entry plus source/resource correlation metadata.
+///
+/// The adapter copies these facts without checking offsets, alignment, sizes, or device limits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuBindGroupLayoutEntryDescriptor {
+    /// ABI binding number within the group; it may differ from the compact binding index.
     pub binding: u32,
+    /// Zero-based position within this group's binding vector, not the ABI binding number.
     pub binding_index: usize,
+    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
     pub buffer_byte_len: u64,
+    /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
+    /// Length in bytes of the bound range; standard plans use the full reflected byte length.
     pub binding_byte_len: u64,
+    /// Single shader stage that may access this layout entry.
     pub visibility: MirKernelShaderStage,
+    /// Storage or read-only-storage kind copied from the launch binding/layout entry.
     pub buffer_type: MirKernelBufferBindingKind,
+    /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
+    /// Minimum bound byte length advertised in the layout; standard plans use the full length.
     pub min_binding_size: u64,
+    /// Zero-based index into the originating `MirKernelReflection::resources` vector.
     pub resource_index: usize,
+    /// Zero-based entry position within this group's layout vector.
     pub layout_entry_index: usize,
+    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
     pub source_local: Option<MirLocalId>,
+    /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
 }
 
+/// One group's binding entries in plan order; resource handles must be supplied by the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuBindGroupDescriptor {
+    /// Zero-based position of this group in the launch plan, not its ABI group number.
     pub bind_group_index: usize,
+    /// ABI group number; it may be sparse and differs from a compact vector index.
     pub group: u32,
+    /// Compact binding-vector indexes corresponding to `entries`, not ABI binding numbers.
     pub entry_indexes: Vec<usize>,
+    /// Number of entries in `entry_indexes`.
     pub entry_index_count: usize,
+    /// Stored source-group binding count; must match `entries.len()`.
     pub entry_count: usize,
+    /// Entries projected in their source vector order, with no range or device validation.
     pub entries: Vec<MirWebGpuBindGroupEntryDescriptor>,
 }
 
+/// One WebGPU-shaped buffer binding carrying reflected element and source metadata.
+///
+/// Unlike a native descriptor, this contains no buffer handle and does not validate byte ranges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuBindGroupEntryDescriptor {
+    /// ABI binding number within the group; it may differ from the compact binding index.
     pub binding: u32,
+    /// Resource representation kind; inspect this before interpreting element layout placeholders.
     pub kind: MirKernelResourceKind,
+    /// ABI input/output role, distinct from read/write access.
     pub role: MirKernelResourceRole,
+    /// Source-level resource access posture, preserving write-only where declared.
     pub access: MirKernelResourceAccess,
+    /// Device-visible access; source write-only resources use read-write storage access.
     pub shader_access: MirKernelShaderAccess,
+    /// Single shader stage permitted to access this entry.
     pub shader_visibility: MirKernelShaderStage,
+    /// Semantic element type handle in the originating validation arena, not a byte layout.
     pub element_ty: MirType,
+    /// Reflected scalar layout; some non-scalar resource kinds use a raw-byte placeholder.
     pub element_layout: MirScalarLayout,
+    /// ABI byte width per reflected element, including packed vector/record widths.
     pub element_byte_width: u16,
+    /// Number of reflected elements in the resource; not a byte length or thread count.
     pub element_count: u64,
+    /// Zero-based index into the originating `MirKernelReflection::resources` vector.
     pub resource_index: usize,
+    /// Zero-based position within this group's binding vector, not the ABI binding number.
     pub binding_index: usize,
+    /// Storage or read-only-storage kind copied from the launch binding/layout entry.
     pub buffer_type: MirKernelBufferBindingKind,
+    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
     pub buffer_byte_len: u64,
+    /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
+    /// Length in bytes of the bound range; standard plans use the full reflected byte length.
     pub binding_byte_len: u64,
+    /// Minimum bound byte length advertised in the layout; standard plans use the full length.
     pub min_binding_size: u64,
+    /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
+    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
     pub source_local: Option<MirLocalId>,
+    /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
 }
 
+/// Vertex-buffer layout for one reflected input, with compact attribute indexes.
+///
+/// The adapter currently emits one buffer layout and one attribute (index zero) per input; it does
+/// not combine attributes into an interleaved buffer or validate stride/offset compatibility.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuVertexBufferLayoutDescriptor {
+    /// Dense vertex buffer slot assigned from reflected vertex-input order.
     pub buffer_index: usize,
+    /// Byte distance between successive vertex or instance records, copied from reflection.
     pub array_stride: u64,
+    /// Whether records advance per vertex or per instance.
     pub step_mode: MirWebGpuVertexStepMode,
+    /// Compact attribute positions; the current adapter produces only index zero.
     pub attribute_indexes: Vec<usize>,
+    /// Number of entries in `attribute_indexes`.
     pub attribute_index_count: usize,
+    /// Number of entries in `attributes`.
     pub attribute_count: usize,
+    /// Vertex attributes in this buffer; the current adapter emits exactly one per layout.
     pub attributes: Vec<MirWebGpuVertexAttributeDescriptor>,
+    /// Owned vertex-input name if available; `None` when reflection supplied no name.
     pub source_name: Option<String>,
 }
 
+/// One vertex attribute within its buffer layout, retaining shader location and byte offset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuVertexAttributeDescriptor {
+    /// Zero-based attribute position within its vertex buffer layout.
     pub attribute_index: usize,
+    /// Shader input location, independent of buffer and attribute-vector indexes.
     pub shader_location: u32,
+    /// Component format of this attribute as reflected by the vertex entry.
     pub format: MirVertexInputFormat,
+    /// Byte offset of this attribute within each record, copied without stride validation.
     pub offset: u64,
+    /// Owned vertex-input name if available; `None` when reflection supplied no name.
     pub source_name: Option<String>,
 }
 
+/// Rate at which a host advances through a vertex buffer while drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirWebGpuVertexStepMode {
+    /// Advance to the next record for each vertex.
     Vertex,
+    /// Advance to the next record for each draw instance.
     Instance,
 }
 
 impl MirWebGpuVertexStepMode {
+    /// Return the canonical lowercase descriptor spelling without allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -530,13 +862,23 @@ impl MirWebGpuVertexStepMode {
     }
 }
 
+/// Native workgroup counts, not thread counts, copied from the launch plan.
+///
+/// All three dimensions are present; zero means zero workgroups on that axis, not an omitted axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirWebGpuDispatchWorkgroups {
+    /// Workgroup count along the x axis; zero requests no groups on this axis.
     pub x: u64,
+    /// Workgroup count along the y axis; one is the usual unused-axis value.
     pub y: u64,
+    /// Workgroup count along the z axis; one is the usual unused-axis value.
     pub z: u64,
 }
 
+/// Require unique vertex-input shader locations.
+///
+/// Empty input succeeds. The first duplicate returns `mir_vertex_input_duplicate_location` with the
+/// decimal location in the error detail; input order and contents are unchanged.
 pub(crate) fn validate_vertex_input_locations(
     inputs: &[MirVertexInputReflection],
 ) -> Result<(), MirAbiError> {
@@ -553,6 +895,9 @@ pub(crate) fn validate_vertex_input_locations(
     Ok(())
 }
 
+/// Require unique varying locations within one stage; empty input succeeds.
+///
+/// The first duplicate returns `mir_varying_duplicate_location` and its decimal location in detail.
 pub(crate) fn validate_varying_locations(
     varyings: &[MirVaryingReflection],
 ) -> Result<(), MirAbiError> {
@@ -569,6 +914,9 @@ pub(crate) fn validate_varying_locations(
     Ok(())
 }
 
+/// Require unique fragment-output locations; empty input succeeds.
+///
+/// The first duplicate returns `mir_fragment_output_duplicate_location` with its decimal location.
 pub(crate) fn validate_fragment_output_locations(
     outputs: &[MirFragmentOutputReflection],
 ) -> Result<(), MirAbiError> {
@@ -585,13 +933,18 @@ pub(crate) fn validate_fragment_output_locations(
     Ok(())
 }
 
-/// Cross-stage consistency: every fragment varying must match a vertex output
-/// varying by location, format, and interpolation. Called when a vertex and a
-/// fragment entry are emitted together.
+/// Require both stages to expose the same varying locations, formats, and interpolation modes.
+///
+/// The caller must provide vertex/fragment reflections with unique varying locations; this function
+/// checks neither stage tags nor duplicates. Two empty lists are consistent. No type resolution or
+/// resource comparison is performed, and neither reflection is mutated.
 ///
 /// # Errors
 ///
-/// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+/// Returns [`MirAbiError`] with the decimal location in `detail`: issue
+/// `mir_varying_fragment_without_vertex` for an unmatched fragment input,
+/// `mir_varying_stage_mismatch` for a format/interpolation disagreement, or
+/// `mir_varying_vertex_without_fragment` for an unused vertex output. The first mismatch wins.
 pub fn validate_varying_consistency(
     vertex: &MirKernelReflection,
     fragment: &MirKernelReflection,
@@ -618,7 +971,7 @@ pub fn validate_varying_consistency(
             ));
         }
     }
-    // Reverse: every vertex varying must have a matching fragment input.
+    // Reject unused outputs too, so a successful check describes one matched stage interface.
     for vertex_varying in &vertex.varyings {
         if !fragment
             .varyings
@@ -635,6 +988,10 @@ pub fn validate_varying_consistency(
     Ok(())
 }
 
+/// Summarize group layouts in slice order, assigning dense indexes by enumeration.
+///
+/// Uses actual layout-entry vector lengths, not the groups' stored counts. Group numbers are
+/// preserved without sorting; the reflection producer supplies the ordering.
 pub(crate) fn pipeline_layout_for_launch_bind_groups(
     bind_groups: &[MirKernelLaunchBindGroup],
 ) -> MirKernelLaunchPipelineLayout {
@@ -656,6 +1013,13 @@ pub(crate) fn pipeline_layout_for_launch_bind_groups(
 }
 
 impl MirKernelLaunchPlan {
+    /// Project this plan into handle-free WebGPU-shaped descriptor records.
+    ///
+    /// Preserves group order, stored counts, ABI numbers, byte facts, and the existing workgroup
+    /// grid; vertex layouts are enumerated from actual inputs. Index-list counts come from their
+    /// vectors. The caller must keep the public plan internally consistent, since this conversion
+    /// neither validates nor repairs mismatched counts/indexes or unsupported device features.
+    /// Strings and vectors are cloned/allocated; no GPU objects, files, or processes are created.
     pub fn webgpu_adapter(&self) -> MirWebGpuLaunchAdapter {
         let bind_group_indexes = self
             .bind_groups
@@ -711,6 +1075,7 @@ impl MirKernelLaunchPlan {
     }
 }
 
+/// Preserve compact layout references and the source's stored count without revalidation.
 fn webgpu_pipeline_layout_descriptor(
     layout: &MirKernelLaunchPipelineLayout,
 ) -> MirWebGpuPipelineLayoutDescriptor {
@@ -728,6 +1093,7 @@ fn webgpu_pipeline_layout_descriptor(
     }
 }
 
+/// Project layout entries in group order; retain the stored entry count and correlation indexes.
 fn webgpu_bind_group_layout_descriptor(
     group: &MirKernelLaunchBindGroup,
 ) -> MirWebGpuBindGroupLayoutDescriptor {
@@ -752,6 +1118,7 @@ fn webgpu_bind_group_layout_descriptor(
     }
 }
 
+/// Copy layout-facing facts without resolving a type, checking a byte range, or creating a handle.
 fn webgpu_bind_group_layout_entry_descriptor(
     entry: &MirKernelLaunchBindGroupLayoutEntry,
 ) -> MirWebGpuBindGroupLayoutEntryDescriptor {
@@ -772,6 +1139,7 @@ fn webgpu_bind_group_layout_entry_descriptor(
     }
 }
 
+/// Project bound resources in group order while retaining the stored binding count.
 fn webgpu_bind_group_descriptor(group: &MirKernelLaunchBindGroup) -> MirWebGpuBindGroupDescriptor {
     let entry_indexes = group
         .bindings
@@ -794,6 +1162,7 @@ fn webgpu_bind_group_descriptor(group: &MirKernelLaunchBindGroup) -> MirWebGpuBi
     }
 }
 
+/// Preserve binding/resource identity and element metadata for a host to attach a buffer later.
 fn webgpu_bind_group_entry_descriptor(
     binding: &MirKernelLaunchBinding,
 ) -> MirWebGpuBindGroupEntryDescriptor {
@@ -821,6 +1190,10 @@ fn webgpu_bind_group_entry_descriptor(
     }
 }
 
+/// Give one reflected input its own buffer layout and single attribute at compact index zero.
+///
+/// Keeping shader location separate from buffer position preserves sparse locations. No attempt is
+/// made to infer interleaving, adjust stride, or check whether the attribute fits a record.
 fn webgpu_vertex_buffer_layout_descriptor(
     buffer_index: usize,
     input: &MirVertexInputReflection,
@@ -853,6 +1226,9 @@ fn webgpu_vertex_buffer_layout_descriptor(
     }
 }
 
+/// Project a binding into a layout entry with the caller's compact entry index.
+///
+/// All remaining identities and byte facts are copied unchanged; this does not validate them.
 pub(crate) fn layout_entry_for_launch_binding(
     layout_entry_index: usize,
     binding: &MirKernelLaunchBinding,
@@ -874,20 +1250,17 @@ pub(crate) fn layout_entry_for_launch_binding(
     }
 }
 
-/// Canonical native-grid geometry for a kernel launch.
+/// Derive native workgroup counts from the function's collection family and effective workgroup.
 ///
-/// The storage meaning of `dispatch_size` is family-specific, but every lane
-/// derives its native workgroup grid here:
+/// Delegates to [`collection_op_workgroup_count`]: a body containing dense, quantized, or grouped
+/// matmul treats `dispatch_size` as a tile/workgroup grid and returns it unchanged. All other
+/// bodies use componentwise `ceil(dispatch_size / effective)`, including reductions whose dispatch
+/// stores element coverage. An elementwise launch with effective size one therefore keeps its
+/// thread count as its workgroup count.
 ///
-/// | family | `dispatch_size` stores | derived grid |
-/// | --- | --- | --- |
-/// | reduction (`Sum`/`Mean`) | tensor length | `ceil(length / effective.x)` |
-/// | matmul | tile/workgroup count | the dispatch grid verbatim |
-/// | elementwise | `N` threads | `ceil(N / 1)` = `N` |
-///
-/// This entry point deliberately delegates the family-aware decision to
-/// [`collection_op_workgroup_count`]. Keep that function as the semantic owner
-/// rather than re-implementing collection-family detection in this module.
+/// Callers must supply dispatch units consistent with the function family. Zero effective
+/// dimensions are defensively treated as one by the delegate, not rejected; zero dispatch
+/// dimensions yield zero counts. No device-limit validation or launch occurs here.
 #[must_use]
 pub fn launch_geometry(
     function: &MirFunction,
@@ -897,6 +1270,9 @@ pub fn launch_geometry(
     collection_op_workgroup_count(function, dispatch_size, effective)
 }
 
+/// Encode an element/thread coverage count on x, with unused y/z dimensions equal to one.
+///
+/// Zero elements remain zero; this is coverage, not a conversion to workgroup count.
 pub(crate) fn dispatch_size_for_1d_elements(element_count: u64) -> MirKernelDispatchSize {
     MirKernelDispatchSize {
         x: element_count,
@@ -905,6 +1281,10 @@ pub(crate) fn dispatch_size_for_1d_elements(element_count: u64) -> MirKernelDisp
     }
 }
 
+/// Compute componentwise ceiling division for ordinary thread-coverage dispatch.
+///
+/// Returns `mir_kernel_workgroup_nonzero` if any workgroup dimension is zero; zero dispatch
+/// dimensions otherwise yield zero groups. This helper does not apply matmul tile-grid semantics.
 pub(crate) fn workgroup_count_for_dispatch(
     dispatch_size: MirKernelDispatchSize,
     workgroup: MirWorkgroupSize,

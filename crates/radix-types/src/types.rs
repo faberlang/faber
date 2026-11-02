@@ -5,6 +5,35 @@
 //! shared store passed through collection, resolution, lowering, typecheck, and
 //! later analyses so every `TypeId` in a semantic result points into one table.
 //!
+//! OWNERSHIP AND BOUNDARY
+//! ======================
+//! The table is data only: it interns, compares and classifies types, but
+//! never reports diagnostics, reads files or runs tools — pass policy and
+//! diagnostic emission live in `radix-semantic`. A table starts empty except
+//! for seeded primitives, grows only by allocation (`intern` for types,
+//! `intern_index` for index expressions), and is read by MIR lowering
+//! and backends through immutable probes (`find_*`, `first_*`). Facts that
+//! typecheck discovers and later phases consume by name (`variant_parent`,
+//! `resolved_generic_calls`, the contract markers) travel on the table. The
+//! serialized form for MIR images is [`TypeTableSnapshot`], rebuilt by
+//! [`TypeTable::from_snapshot`]. Index terms ([`IndexExpr`], [`IndexId`]) live
+//! in `crate::index`; width markers, type-sugar lowering and the widening
+//! lattices live in `crate::numeric_width`; time precision in
+//! `crate::instans_precision`.
+//!
+//! INVARIANTS AND FAILURES
+//! =======================
+//! `TypeId` and `IndexId` are meaningful only inside the table that allocated
+//! them. Both arenas are append-only — nothing is removed or rewritten — which
+//! is what keeps the `equals` / `is_assignable` / `find_equal` memos sound for
+//! the table's lifetime. Cyclic alias chains fail closed (equality returns
+//! `false`, nullable peeling returns `None`) instead of recursing forever;
+//! resolution is expected to have rejected such cycles earlier, so a cycle
+//! here indicates a corrupt table. Panics are limited to indexing failures —
+//! an out-of-bounds arena id, or a primitive missing from a table not built
+//! by [`TypeTable::new`] — and `from_snapshot` rejects corrupt snapshots
+//! before rebuild.
+//!
 //! TYPE TABLE ROLE
 //! ===============
 //! `TypeId` is an arena index into one [`TypeTable`]. Within a table, `intern`
@@ -46,7 +75,10 @@ use std::hash::{Hash, Hasher};
 /// Arena index into a [`TypeTable`].
 ///
 /// A `TypeId` is meaningful only with the table that created it. Do not compare
-/// IDs from different tables.
+/// IDs from different tables. The inner `u32` is the position in that table's
+/// arena; primitives are seeded first in a fixed order, so a primitive's id is
+/// the same in every table built by [`TypeTable::new`] — every other id is
+/// table-local.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeId(pub u32);
 
@@ -102,7 +134,7 @@ pub struct TypeTable {
     /// setting a bit, so a module that never writes a `bN` marker has none.
     authored_bits: u8,
     /// Inferred holes left without a type slot by a bare `{ field = value }`
-    /// literal (operator ruling 2026-10-14).
+    /// literal.
     ///
     /// The parser marks the literal's `TypeFormLevel` so the checker can tell
     /// it from an explicit `_ { … }` hole: the bare literal defaults to a
@@ -124,7 +156,7 @@ pub struct TypeTable {
     pub resolved_generic_calls: Vec<ResolvedGenericCall>,
 
     /// The implendum marked `@ radix contract "ordering"` (norma's
-    /// `Orderable`, DECISIONS D1.4) when this unit declares or imports it.
+    /// `Orderable`) when this unit declares or imports it.
     ///
     /// Populated during typecheck so MIR lowering and backends recognize
     /// ordering bounds without re-reading annotations.
@@ -135,12 +167,12 @@ pub struct TypeTable {
     pub ordering_contract_bindings: handroll::FxHashSet<DefId>,
 
     /// The implendum marked `@ radix contract "closing"` (norma's
-    /// `Closable`, DECISIONS D8.3) when this unit declares or imports it.
-    /// `sermo` conforms without an `implet` clause.
+    /// `Closable`) when this unit declares or imports it. `sermo` conforms
+    /// without an `implet` clause.
     pub closing_contract: Option<DefId>,
 
-    /// The implendum marked `@ radix contract "sinking"` (norma's `Sink`, need
-    /// 0c4d3dc1) when this unit declares or imports it.
+    /// The implendum marked `@ radix contract "sinking"` (norma's `Sink`) when
+    /// this unit declares or imports it.
     pub sinking_contract: Option<DefId>,
 
     /// Selective import bindings that name the sinking contract. The compiler
@@ -162,6 +194,8 @@ pub struct TypeTableSnapshot {
 }
 
 impl TypeTableSnapshot {
+    /// Number of types in the snapshot arena: the count a table rebuilt from
+    /// this snapshot has before any new interning.
     #[must_use]
     pub fn type_count(&self) -> usize {
         self.types.len()
@@ -225,6 +259,11 @@ const REQUIRED_PRIMITIVES: [Primitive; 16] = [
 ];
 
 impl TypeTable {
+    /// Create a table with every primitive seeded and nothing else.
+    ///
+    /// Seeding runs in a fixed order, so the same primitive gets the same id
+    /// in every table built this way; compound ids are table-local from there
+    /// on.
     #[must_use]
     pub fn new() -> Self {
         let mut table = Self {
@@ -262,13 +301,13 @@ impl TypeTable {
     ///
     /// Structurally equal types canonicalize to a single `TypeId` so that
     /// representation identity implies semantic equality. Lookup is O(1) via
-    /// the content-addressed [`Self::intern_map`] (hash-cons). Identity uses
+    /// the content-addressed `Self::intern_map` (hash-cons). Identity uses
     /// derived `PartialEq` (strict structural, not [`equals`](Self::equals))
     /// because alias peeling and numeric coercion must not collapse distinct
     /// representations into one entry.
     ///
-    /// Union members are sorted by `TypeId` ordinal before insertion so
-    /// order-insensitive unions share one arena entry.
+    /// Union and intersection members are sorted by `TypeId` ordinal before
+    /// insertion so member-order-insensitive shapes share one arena entry.
     #[allow(clippy::cast_possible_truncation)]
     pub fn intern(&mut self, ty: Type) -> TypeId {
         if let Type::Bits(width) = &ty {
@@ -277,6 +316,7 @@ impl TypeTable {
         self.intern_unmarked(ty)
     }
 
+    // One `authored_bits` flag per raw-bits width: b8 -> 1, b16 -> 2, b32 -> 4, b64 -> 8.
     fn bits_mask(width: BitsWidth) -> u8 {
         match width {
             BitsWidth::B8 => 1,
@@ -301,6 +341,12 @@ impl TypeTable {
         .find(|width| self.authored_bits & Self::bits_mask(*width) != 0)
     }
 
+    /// Intern without recording an authored raw-bits width.
+    ///
+    /// [`Self::intern`] marks `authored_bits` so device gates can tell a
+    /// source-written `bN` marker from compiler-seeded bits; the seeded byte
+    /// element of the `octeti` list goes through here. Also records the first
+    /// interned modular-word width for the O(1) backend probe.
     #[allow(clippy::cast_possible_truncation)]
     fn intern_unmarked(&mut self, ty: Type) -> TypeId {
         let ty = Self::canonicalize_for_intern(ty);
@@ -328,8 +374,9 @@ impl TypeTable {
 
     /// First interned [`Type::PolicyFloat`] cell, if any.
     ///
-    /// Linear scan used by backend gates that have no cell lowering yet
-    /// (N7E-1: each fails closed by its own named issue).
+    /// Linear scan used by backend gates: a target without a policy-float
+    /// lowering fails closed on the presence of a cell, each with its own
+    /// named issue.
     #[must_use]
     pub fn first_policy_float(&self) -> Option<(FloatPolicy, NumericWidth)> {
         self.types.iter().find_map(|ty| match ty {
@@ -385,7 +432,7 @@ impl TypeTable {
         if let Some(&cached) = self.find_equal_memo.borrow().get(candidate) {
             return Some(cached);
         }
-        // D10.4 `octeti ≡ lista<octetus>` is type identity, but the two keep
+        // `octeti ≡ lista<octetus>` is type identity, but the two keep
         // distinct carriers: the scan never answers a `lista` probe with the
         // byte buffer row, or the reverse.
         let found = self.types.iter().enumerate().find_map(|(index, existing)| {
@@ -404,6 +451,13 @@ impl TypeTable {
         found
     }
 
+    /// The interned type at `id`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `id` is out of bounds for this table. Ids come from this
+    /// table's own allocation or from a validated snapshot, so a panic here
+    /// means a foreign table's id or a corrupt one.
     #[must_use]
     pub fn get(&self, id: TypeId) -> &Type {
         &self.types[id.0 as usize]
@@ -411,8 +465,7 @@ impl TypeTable {
 
     /// Mark `var` as an inferred hole that a bare `{ field = value }` literal
     /// left without a type slot. The checker reads the mark to default the
-    /// hole to a record shaped by the literal's fields (operator ruling
-    /// 2026-10-14).
+    /// hole to a record shaped by the literal's fields.
     pub fn mark_default_record_hole(&mut self, var: InferVar) {
         self.default_record_holes.insert(var.0);
     }
@@ -425,6 +478,7 @@ impl TypeTable {
         matches!(self.get(ty), Type::Infer(var) if self.default_record_holes.contains(&var.0))
     }
 
+    /// Number of interned types, including the seeded primitives.
     #[must_use]
     pub fn type_count(&self) -> usize {
         self.types.len()
@@ -530,6 +584,16 @@ impl TypeTable {
         })
     }
 
+    /// The seeded id of `prim`.
+    ///
+    /// Every [`Primitive`] variant is interned by [`Self::new`] and required
+    /// by [`Self::from_snapshot`], so on any well-formed table the lookup is
+    /// total and the id is stable across tables built the same way.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the primitive was never seeded, which cannot happen on a
+    /// table built through [`Self::new`] or [`Self::from_snapshot`].
     #[must_use]
     pub fn primitive(&self, prim: Primitive) -> TypeId {
         self.primitives[&prim]
@@ -686,6 +750,11 @@ impl TypeTable {
         }
     }
 
+    /// The interned [`Type::Struct`] entry for `def_id`, if this table holds one.
+    ///
+    /// Nominal entries are interned when a `genus` declaration is resolved,
+    /// so `None` means the declaration was never lowered into this table.
+    /// Linear scan over the arena.
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
     pub fn find_struct(&self, def_id: DefId) -> Option<TypeId> {
@@ -711,14 +780,24 @@ impl TypeTable {
         self.intern(Type::Option(inner))
     }
 
+    /// Intern a structural record from named fields.
+    ///
+    /// Field order is not part of the identity: records hash in sorted key
+    /// order and compare by name lookup, so declarations differing only in
+    /// field order share one entry.
     pub fn record(&mut self, fields: impl IntoIterator<Item = (LexSymbol, TypeId)>) -> TypeId {
         self.intern(Type::Record(fields.into_iter().collect()))
     }
 
+    /// Intern an ordered positional aggregate (`iuncta`); element order is
+    /// significant, unlike record fields.
     pub fn tuple(&mut self, elements: Vec<TypeId>) -> TypeId {
         self.intern(Type::Tuple(elements))
     }
 
+    /// Find an existing interned tuple with exactly these elements, in order.
+    ///
+    /// Read-only companion of [`Self::tuple`] for callers holding `&self`.
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
     pub fn find_tuple(&self, elements: &[TypeId]) -> Option<TypeId> {
@@ -775,6 +854,11 @@ impl TypeTable {
         }
     }
 
+    /// Intern an access-discipline wrapper ([`Type::Ref`]) around `inner`.
+    ///
+    /// This is how a `ref`/`mut`/`own`/`copy` fact is stored; see
+    /// [`SemanticMutability`] for the disciplines. Prefer
+    /// [`Self::access_marker`] when starting from the marker spelling.
     pub fn reference(&mut self, mutability: SemanticMutability, inner: TypeId) -> TypeId {
         self.intern(Type::Ref(mutability, inner))
     }
@@ -842,7 +926,7 @@ impl TypeTable {
 
     /// Whether `ty` is an exclusive value that transfers on own-bind.
     ///
-    /// `copy` elaborates to `own` (D-6), so a copy binding is a transferable
+    /// `copy` elaborates to `own`, so a copy binding is a transferable
     /// source. Unmarked / `ref` / `mut` are not.
     #[must_use]
     pub fn is_exclusive_value(&self, ty: TypeId) -> bool {
@@ -853,7 +937,7 @@ impl TypeTable {
     }
 
     /// Whether `ty` is a container or buffer carrier whose unmarked bind
-    /// aliases its source place (R1, `faber/docs/semantics-rulings.md`).
+    /// aliases its source place.
     ///
     /// This is the one classification both the semantic borrow pass and the
     /// Rust alias-bind emitter consume, so they cannot disagree on which
@@ -864,10 +948,9 @@ impl TypeTable {
     ///
     /// Register-class `vector`/`matrix` values carry lanes of their own, so
     /// they are containers here, but an unmarked bind of one COPIES rather
-    /// than aliases (operator ruling 7b25889f R1 — `b ← a` copies, `ref` is
-    /// refused as for scalars). Consumers asking the bind question use
-    /// [`Self::binds_by_sharing`], not this predicate. An optional container
-    /// aliases through the option
+    /// than aliases (`b ← a` copies; `ref` is refused as for scalars).
+    /// Consumers asking the bind question use [`Self::binds_by_sharing`],
+    /// not this predicate. An optional container aliases through the option
     /// ([`Self::is_aliasing_container_through_option`]).
     #[must_use]
     pub fn is_aliasing_container(&self, ty: TypeId) -> bool {
@@ -892,9 +975,9 @@ impl TypeTable {
         }
     }
 
-    /// [`Self::is_aliasing_container`] peeled through `T ∪ nihil` (al2,
-    /// advisor ruling 2026-09-30 Q2): an unmarked bind of an optional
-    /// container aliases the container place through the option.
+    /// [`Self::is_aliasing_container`] peeled through `T ∪ nihil`: an
+    /// unmarked bind of an optional container aliases the container place
+    /// through the option.
     #[must_use]
     pub fn is_aliasing_container_through_option(&self, ty: TypeId) -> bool {
         self.is_aliasing_container(ty)
@@ -905,8 +988,8 @@ impl TypeTable {
 
     /// Whether `ty` is a register-class `vector`/`matrix` value: lanes held
     /// directly, with no storage handle, so every store copies the whole value
-    /// (operator ruling 7b25889f R1 — silent values, `b ← a` copies). Aliases
-    /// peel; an option of one is not one (the option carries the cell).
+    /// (`b ← a` copies, like a scalar). Aliases peel; an option of one is not
+    /// one (the option carries the cell).
     #[must_use]
     pub fn is_register_class_value(&self, ty: TypeId) -> bool {
         match self.get(ty) {
@@ -923,9 +1006,9 @@ impl TypeTable {
     /// pass, the shared-payload check and the Rust alias-bind emitter — so
     /// they cannot disagree about which types alias on `b ← a`. It is
     /// [`Self::is_aliasing_container`] without the register-class silent
-    /// values: `b ← a` on a `vector`/`matrix` copies (operator ruling
-    /// 7b25889f R1), exactly as it does for a scalar, and only a `ref`-marked
-    /// bind would name the same storage — which R1 refuses outright.
+    /// values: `b ← a` on a `vector`/`matrix` copies, exactly as it does for
+    /// a scalar, and only a `ref`-marked bind would name the same storage —
+    /// which the marker rules refuse outright.
     #[must_use]
     pub fn binds_by_sharing(&self, ty: TypeId) -> bool {
         match self.get(ty) {
@@ -937,7 +1020,7 @@ impl TypeTable {
 
     /// [`Self::binds_by_sharing`] peeled through `T ∪ nihil`: an unmarked bind
     /// of an optional container aliases the container place through the
-    /// option, and an optional register-class value still copies (R1).
+    /// option, and an optional register-class value still copies.
     #[must_use]
     pub fn binds_by_sharing_through_option(&self, ty: TypeId) -> bool {
         self.binds_by_sharing(ty)
@@ -947,9 +1030,8 @@ impl TypeTable {
     }
 
     /// Silent values reject `ref`/`mut`/`own`/`copy` markers: the widthless
-    /// scalars, and the register-class `vector`/`matrix` (operator ruling
-    /// 7b25889f R1 — silent values, `b ← a` copies, `ref` refused as for
-    /// scalars).
+    /// scalars, and the register-class `vector`/`matrix` (a `vector` binds by
+    /// copy like a scalar, and `ref` is refused as for scalars).
     ///
     /// Referential types (collections, buffers, `textus`/`octeti`, tensors,
     /// genus instances) keep the marker. Aliases peel. Inference holes do not
@@ -989,8 +1071,8 @@ impl TypeTable {
     /// Allocate a `lista<T, magnitudo N>` bounded array. Distinct from unbounded [`Type::Array`].
     ///
     /// A bounded list of raw bits (`b8`) is the bounded byte buffer and
-    /// lowers to [`Type::BoundedOcteti`]; every other
-    /// element type interns a [`Type::BoundedArray`].
+    /// lowers to [`Type::BoundedOcteti`]; every other element type interns a
+    /// [`Type::BoundedArray`].
     pub fn bounded_array(&mut self, element: TypeId, capacity: IndexId) -> TypeId {
         if matches!(self.get(element), Type::Bits(BitsWidth::B8)) {
             return self.bounded_octeti(capacity);
@@ -1001,7 +1083,7 @@ impl TypeTable {
     /// Allocate a `lista<T, magnitudo lo…hi>` length range. The range is
     /// inclusive and `max` is `None` for no upper end. A range that is
     /// `0…∞` *is* [`Type::Array`] and `0…N` *is* the bounded list, so the
-    /// sugar forms keep one identity (rule 2 of the ranged-policy design).
+    /// sugar forms keep one identity.
     pub fn ranged_array(&mut self, element: TypeId, min: u64, max: Option<u64>) -> TypeId {
         match (min, max) {
             (0, None) => self.array(element),
@@ -1083,13 +1165,18 @@ impl TypeTable {
         self.intern(Type::AsyncCursor(item, alternate))
     }
 
-    /// Allocate a fresh [`IndexVar`] for surface `_` / inference holes in types.
+    /// Allocate a fresh `IndexVar` for surface `_` / inference holes in types.
     pub fn fresh_index_infer_var(&mut self) -> super::index::IndexVar {
         let var = super::index::IndexVar(self.next_index_var);
         self.next_index_var += 1;
         var
     }
 
+    /// Append an index expression and return its arena id.
+    ///
+    /// Index expressions are not hash-consed: structurally equal expressions
+    /// get distinct ids, and [`Self::index_equals`] is the structural
+    /// comparison. There is intentionally no lookup path.
     #[allow(clippy::cast_possible_truncation)]
     pub fn intern_index(&mut self, expr: IndexExpr) -> IndexId {
         let id = IndexId(self.indices.len() as u32);
@@ -1097,11 +1184,17 @@ impl TypeTable {
         id
     }
 
+    /// The index expression at `id`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `id` is out of bounds for this table's index arena.
     #[must_use]
     pub fn get_index(&self, id: IndexId) -> &IndexExpr {
         &self.indices[id.0 as usize]
     }
 
+    /// Number of interned index expressions.
     #[must_use]
     pub fn index_count(&self) -> usize {
         self.indices.len()
@@ -1150,6 +1243,12 @@ impl TypeTable {
         self.intern(Type::Atomic(element))
     }
 
+    /// Whether two index expressions describe the same compile-time term.
+    ///
+    /// Structural, not id-based: index expressions are not hash-consed, so
+    /// equal terms usually hold different ids. Recurses through affine bases,
+    /// exact divisions and tuple dimensions; different surface forms are
+    /// never equal (for example a literal is not an affine offset of it).
     #[must_use]
     pub fn index_equals(&self, a: IndexId, b: IndexId) -> bool {
         if a == b {
@@ -1211,6 +1310,7 @@ impl TypeTable {
         self.intern(Type::Intervallum(bound, step))
     }
 
+    /// Intern (once) and return the shared `Literal(1)` step index.
     fn interval_step_one(&mut self) -> IndexId {
         if let Some(id) = self.interval_step_one {
             return id;
@@ -1311,8 +1411,7 @@ impl TypeTable {
     }
 
     /// Allocate `lista<b8>`, the type the retired `octeti` word, the
-    /// `|de ad be ef|` literal and `insere` of a file produce (need,
-    /// ruling B9).
+    /// `|de ad be ef|` literal and `insere` of a file produce.
     pub fn octeti_list(&mut self) -> TypeId {
         // Seeded without marking the width: the byte list is the host-carried
         // `octeti` word, not an authored `b8` (device gates key on the latter).
@@ -1339,6 +1438,8 @@ impl TypeTable {
         })
     }
 
+    /// Intern a callable's contract type from `sig`; a structurally identical
+    /// signature already present shares its entry.
     pub fn function(&mut self, sig: FuncSig) -> TypeId {
         self.intern(Type::Func(sig))
     }
@@ -1363,6 +1464,8 @@ impl TypeTable {
         result
     }
 
+    /// Compare two checked application arguments: types by [`Self::equals`],
+    /// sizes by [`Self::index_equals`]; a type argument never equals a size.
     fn applied_args_equal(&self, a: AppliedArg, b: AppliedArg) -> bool {
         match (a, b) {
             (AppliedArg::Type(a), AppliedArg::Type(b)) => self.equals(a, b),
@@ -1406,9 +1509,9 @@ impl TypeTable {
         }
         match (a, b) {
             (Type::Primitive(pa), Type::Primitive(pb)) => pa == pb,
-            // D10.4: `octeti` is exactly `lista<octetus>` (`octetus ≡
-            // numerus<u8>`) for type identity — one type with a byte-buffer
-            // runtime representation, not two mutually assignable ones (L2-10).
+            // `octeti` is exactly `lista<octetus>` (`octetus ≡ numerus<u8>`)
+            // for type identity — one type with a byte-buffer runtime
+            // representation, not two mutually assignable ones.
             (Type::Primitive(Primitive::Octeti), Type::Array(inner))
             | (Type::Array(inner), Type::Primitive(Primitive::Octeti)) => matches!(
                 self.get(*inner),
@@ -1622,6 +1725,12 @@ impl TypeTable {
         }
     }
 
+    /// Unordered multiset equality of union/intersection member lists.
+    ///
+    /// Each member must consume a distinct `equals`-equal partner. Tries a
+    /// keyed grouping first ([`Self::union_member_sort_key`] runs put
+    /// equal-semantic members next to each other) and falls back to the full
+    /// semantic matcher below when the keyed path cannot establish equality.
     fn union_members_equal(&self, a_types: &[TypeId], b_types: &[TypeId]) -> bool {
         if a_types.len() != b_types.len() {
             return self.union_members_equal_semantic(a_types, b_types);
@@ -1729,6 +1838,9 @@ impl TypeTable {
         true
     }
 
+    /// Compare two declared type-parameter constraints: `OneOf` sets as
+    /// unordered member lists, `Implet` witnesses contract-by-contract in
+    /// declared order with argument-wise type equality.
     fn type_param_constraint_equal(
         &self,
         a: &TypeParamConstraint,
@@ -1755,6 +1867,8 @@ impl TypeTable {
         }
     }
 
+    /// Compare two generic-parameter defaults: the kinds must match and the
+    /// values be equal; a declared default equals only a declared default.
     fn generic_param_defaults_equal(
         &self,
         a: Option<&SemanticGenericParamDefault>,
@@ -1855,17 +1969,18 @@ impl TypeTable {
                 is_instans_assignable(self, from, to)
             }
 
-            // ASCII machine text widens to Unicode `textus`. After D17, `'x'`
-            // is `ascii<1>` (`BoundedAscii { 1 }`) and uses the same payload
-            // widening. Multi-char `ascii<N>` reaches textus through the
-            // explicit D7 bounded-string conversio, not implicit widening.
+            // ASCII machine text widens to Unicode `textus`. A character
+            // literal `'x'` is `ascii<1>` (`BoundedAscii { capacity: 1 }`)
+            // and uses the same payload widening. Multi-char `ascii<N>`
+            // reaches textus through the explicit bounded-string conversio,
+            // not implicit widening.
             (from_ty, Type::Primitive(Primitive::Textus))
                 if self.ascii_payload_widens_to_textus_ty(from_ty) =>
             {
                 true
             }
 
-            // D10.5 widening chain `ascii<1> → littera → textus`: a one-letter
+            // Widening chain `ascii<1> → littera → textus`: a one-letter
             // ASCII string is a scalar, and a scalar is a one-letter string, so
             // `s[i] ≡ '\n'` and `textus t ← c` keep working. Bare / multi-char
             // `ascii` never widens to `littera` (it is not one scalar).
@@ -1896,11 +2011,11 @@ impl TypeTable {
             (Type::Primitive(Primitive::Octeti), Type::Primitive(Primitive::Valor)) => true,
 
             // Structural assignability: type-argument positions are invariant
-            // everywhere (ruling 21 row 25, ruling 51 A7). A container of one
-            // element type never stands in for a container of another, because
-            // the shared storage would be written through the wrong policy.
-            // Fresh literals are not affected: their elements are stores into
-            // the expected element type and are typed before they get here.
+            // everywhere. A container of one element type never stands in for
+            // a container of another, because the shared storage would be
+            // written through the wrong policy. Fresh literals are not
+            // affected: their elements are stores into the expected element
+            // type and are typed before they get here.
 
             // Applied: generic application is invariant (type args are structural).
             (Type::Applied(_, _), Type::Applied(_, _)) => self.equals(from, to),
@@ -1954,8 +2069,9 @@ impl TypeTable {
 
             // Bounded buffers: element invariant, capacity invariant except
             // for ascii's directional widening rule. Bare primitives are not
-            // assignable to or from bounded forms (D4/D5); the one-byte char
-            // carrier is the sole implicit bridge into bare ascii (D17).
+            // assignable to or from bounded forms; the one-byte char carrier
+            // (`'x'` as `ascii<1>`) is the sole implicit bridge into bare
+            // ascii.
             (
                 Type::BoundedArray {
                     element: from_elem,
@@ -2018,6 +2134,9 @@ impl TypeTable {
         }
     }
 
+    /// `ascii<N>` widens into `ascii<M>` only when both capacities are
+    /// literal and the target's is at least as large; non-literal capacities
+    /// never widen implicitly.
     fn is_bounded_ascii_capacity_assignable(&self, from: IndexId, to: IndexId) -> bool {
         match (self.get_index(from), self.get_index(to)) {
             (IndexExpr::Literal(from), IndexExpr::Literal(to)) => from <= to,
@@ -2025,19 +2144,23 @@ impl TypeTable {
         }
     }
 
+    /// Whether an `ascii<N>` capacity is the literal `1` (a one-scalar string).
     fn bounded_ascii_capacity_is_one(&self, capacity: IndexId) -> bool {
         matches!(self.get_index(capacity), IndexExpr::Literal(1))
     }
 
-    /// Bare `ascii` and D17 `'x'` (`ascii<1>`) widen to `textus`.
+    /// Whether an ASCII payload widens implicitly to `textus`.
     ///
-    /// Multi-char `ascii<N>` does not widen implicitly; the D7 bounded-string
+    /// Bare `ascii` and the one-scalar string `'x'` (`ascii<1>`) qualify.
+    /// Multi-char `ascii<N>` does not widen implicitly; the bounded-string
     /// conversio owns bounded→unbounded conversion explicitly.
     #[must_use]
     pub fn ascii_payload_widens_to_textus(&self, from: TypeId) -> bool {
         self.ascii_payload_widens_to_textus_ty(self.get(from))
     }
 
+    /// Value-level core of [`Self::ascii_payload_widens_to_textus`]: aliases
+    /// peel, and only bare `ascii` or `ascii<1>` qualify.
     fn ascii_payload_widens_to_textus_ty(&self, from_ty: &Type) -> bool {
         match from_ty {
             Type::Alias(_, inner) => self.ascii_payload_widens_to_textus(*inner),
@@ -2063,7 +2186,9 @@ impl Default for TypeTable {
 /// rather than manufacturing a `TypeId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AppliedArg {
+    /// A type argument (`lista<numerus>`).
     Type(TypeId),
+    /// A compile-time size or shape argument (`tensor<T, [2, 3]>`).
     Size(IndexId),
 }
 
@@ -2075,6 +2200,7 @@ pub enum AppliedArg {
 /// resolver's symbol table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Type {
+    /// A built-in scalar or special primitive; see the `Primitive` inventory.
     Primitive(Primitive),
 
     /// Compiler-owned type-only selector for `limes<Policy>()`.
@@ -2089,7 +2215,7 @@ pub enum Type {
         capacity: IndexId,
     },
 
-    /// `lista<T, magnitudo lo‥hi>` / `lista<T, magnitudo lo…hi>` length range (need, 5/5):
+    /// `lista<T, magnitudo lo‥hi>` / `lista<T, magnitudo lo…hi>` length range:
     /// the list's length stays inside `[min, max]` after every store. `max` is
     /// `None` for an unbounded top end (`lista<T, magnitudo 1…∞>`). `lista<T>` is the
     /// range `0…∞` and `lista<T, magnitudo N>` is `0…N`, so those two are interned as
@@ -2190,7 +2316,7 @@ pub enum Type {
     ModularWord(NumericWidth),
 
     /// Fixed-width saturating integer (`saturatus<W>`, en `saturating<W>`):
-    /// arithmetic clamps at both ends of `W` (D11.1). Signed or unsigned.
+    /// arithmetic clamps at both ends of `W`. Signed or unsigned.
     SaturatingWord(NumericWidth),
 
     /// Ranged integer cell (`trapping|wrapping|saturating<W, lo‥hi>`): the
@@ -2211,8 +2337,8 @@ pub enum Type {
     },
 
     /// Policy-carrying float cell (`trapping<W>` or `saturating<W>` with `W`
-    /// a float width, D5 of the N7e delivery). One variant for both policies:
-    /// the policy is data. The width is always a float width. Constructible
+    /// a float width). One variant for both policies: the policy is data. The
+    /// width is always a float width. Constructible
     /// only through the type table; the front end does not resolve it yet.
     PolicyFloat(FloatPolicy, NumericWidth),
 
@@ -2222,24 +2348,43 @@ pub enum Type {
     /// Optional value type written as `T ∪ nihil` in Faber type positions.
     Option(TypeId),
 
+    /// An access-discipline wrapper: a `ref`/`mut`/`own`/`copy` fact around
+    /// the inner type. Built by [`TypeTable::reference`] and
+    /// [`TypeTable::access_marker`]; read back with
+    /// [`TypeTable::peel_access_marker`].
     Ref(SemanticMutability, TypeId),
 
+    /// A nominal `genus` declaration, by definition identity. Fields and
+    /// methods stay with the declaration; this type carries identity only.
     Struct(DefId),
 
+    /// A nominal `discretio` (enumerated) declaration, by definition
+    /// identity. Variant constructors resolve to their parent through
+    /// [`TypeTable::variant_parent`].
     Enum(DefId),
 
+    /// An `implendum` contract declaration, by definition identity.
     Interface(DefId),
 
-    /// Resolved type alias retaining the alias declaration identity.
+    /// Resolved `typus` alias: the declaration identity plus the resolved
+    /// target. Equality peels aliases, so the alias is `equals`-equal to its
+    /// target while keeping a distinct arena entry.
     Alias(DefId, TypeId),
 
+    /// A callable's contract: parameters, return, optional alternate channel,
+    /// and async/generator posture.
     Func(FuncSig),
 
-    /// Generic type parameter that has not been substituted.
+    /// A declared generic parameter that has not been substituted, named by
+    /// its declaration symbol.
     Param(LexSymbol),
 
+    /// A generic applied to checked arguments: the base type plus one
+    /// [`AppliedArg`] row per declared parameter, in declaration order.
     Applied(TypeId, Vec<AppliedArg>),
 
+    /// A monomorphic inference hole (a `_` in type position), identified by
+    /// its inference variable rather than any guessed shape.
     Infer(InferVar),
 
     /// Union-shaped inference hole written as a standalone `∪` in type
@@ -2248,7 +2393,7 @@ pub enum Type {
     /// variable instead of binding one inhabitant.
     InferUnion(InferVar),
 
-    /// Family-preserving marker hole: `numerus<_>`, `fractus<_>`, `modulus<_>`,
+    /// Family-preserving marker hole: `modulus<_>`, `saturatus<_>`,
     /// `instans<_>`. The family is identity; only the marker is inferred.
     /// Distinct from [`Type::Infer`] so an unsolved hole cannot reach a
     /// width-position match.
@@ -2257,19 +2402,27 @@ pub enum Type {
         var: InferVar,
     },
 
+    // An explicit union of member types (`T ∪ U`). Members are unordered for
+    // equality; interning sorts them by id ordinal so one member set shares
+    // one arena entry. Plain comment rather than `///`: with a doc comment on
+    // every variant, rustfmt switches this enum's layout and collapses the
+    // multi-line struct variants above into one line each — a code reflow
+    // this file avoids on purpose.
     Union(Vec<TypeId>),
 
     /// Nominal intersection: `Readable ∩ Seekable`. Members are canonicalized
-    /// BO-S-4-identically to [`Type::Union`] (sorted by `TypeId` ordinal,
+    /// identically to [`Type::Union`] (sorted by `TypeId` ordinal,
     /// deduplicated, single-member degenerate collapsed at lowering). Operands
     /// are nominal-only (interfaces/structs); primitive meets are rejected at
     /// lowering, not modeled here.
     Intersection(Vec<TypeId>),
 
-    /// Ordered positional aggregate.
+    /// Ordered positional aggregate (`iuncta`); element order is significant,
+    /// unlike record fields.
     Tuple(Vec<TypeId>),
 
-    /// Recovery sentinel used after an earlier type error.
+    /// Recovery sentinel substituted after an earlier type error so one
+    /// mistake does not cascade; equal only to itself and assignable nowhere.
     Error,
 }
 
@@ -2381,12 +2534,18 @@ impl Hash for Type {
 /// `limes` type argument and are never runtime values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BuiltinTensorEdgePolicy {
+    /// Clamp out-of-range coordinates onto the nearest in-range edge.
     Clamp,
+    /// Mirror coordinates across the edge without duplicating endpoints
+    /// (period `2 * (extent - 1)`).
     Reflect,
+    /// Fold coordinates back into the shape, modulo the extent.
     Wrap,
 }
 
 impl BuiltinTensorEdgePolicy {
+    /// Every builtin policy, in declaration order; pack-completeness and
+    /// locale walks visit this closed set.
     pub const ALL: [Self; 3] = [Self::Clamp, Self::Reflect, Self::Wrap];
 
     /// Canonical Latin source type spelling.
@@ -2486,17 +2645,22 @@ pub enum Primitive {
     /// ASCII-only machine text.
     Ascii,
 
+    /// Unicode text.
     Textus,
 
+    /// Integer; the bare spelling defaults to the machine width (`i64`).
     Numerus,
 
+    /// Floating-point; the bare spelling defaults to the machine width (`f64`).
     Fractus,
 
+    /// Boolean.
     Bivalens,
 
     /// Null value; nullable slots are modeled with option/union types.
     Nihil,
 
+    /// The void type: an effect-only result carrying no value.
     Vacuum,
 
     /// Never-returning control-flow type.
@@ -2510,9 +2674,10 @@ pub enum Primitive {
     /// has no `PrimitiveTypeSpec` row and no locale row.
     Octeti,
 
+    /// Compiled regular expression.
     Regex,
 
-    /// One successful regex match (RD-3): internal only, with no source-level
+    /// One successful regex match: internal only, with no source-level
     /// type spelling. It arises from a `regex` operation and is never named in
     /// a type position, so it has no `PrimitiveTypeSpec` row and no locale row.
     Match,
@@ -2526,9 +2691,9 @@ pub enum Primitive {
     /// Absolute point-in-time (bare spelling = Unix seconds).
     Instans,
 
-    /// One Unicode scalar value (D10.2): Rust `char`, Go `rune`. Four bytes,
-    /// never allocates. Element of `textus` / `ascii` iteration and of
-    /// `ascii[i]`; `ascii<1> → littera → textus` widen implicitly (D10.5).
+    /// One Unicode scalar value: Rust `char`, Go `rune`. Four bytes, never
+    /// allocates. Element of `textus` / `ascii` iteration and of `ascii[i]`;
+    /// `ascii<1> → littera → textus` widen implicitly.
     Littera,
 }
 
@@ -2653,27 +2818,38 @@ pub fn lookup_primitive_type_spec(text: &str) -> Option<&'static PrimitiveTypeSp
 }
 
 /// Source-level collection families with fixed generic arity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CollectionKind {
+    /// `lista`: growable list.
     Lista,
+    /// `tabula`: hash map.
     Tabula,
     /// The ledger: an insertion-ordered map. The spelling `tabulae` sits one
     /// letter from `tabula` on purpose ("two shades of the same thing"; Roman
     /// account books were called tabulae). It is not a typo; do not "fix" it.
     Tabulae,
+    /// `copia`: set.
     Copia,
+    /// `promissum`: async result handle.
     Promissum,
+    /// `cursor`: synchronous element stream.
     Cursor,
+    /// `queue`: FIFO.
     Queue,
+    /// `stack`: LIFO.
     Stack,
 }
 
 impl CollectionKind {
+    /// Resolve a collection spelling to its family through the static Latin
+    /// surface.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         lookup_collection_type_spec(name).map(|spec| spec.kind)
     }
 
+    /// Fixed generic arity: one element type, or key and value for the two
+    /// map families.
     #[must_use]
     pub fn arity(self) -> usize {
         match self {
@@ -2714,6 +2890,11 @@ impl CollectionKind {
         }
     }
 
+    /// Lower an applied collection family to its interned semantic type.
+    ///
+    /// `params` must supply exactly the family's arity many element types (a
+    /// debug assertion checks it); capacity, range and shape arguments are
+    /// lowered by their own paths, not here.
     pub fn lower(self, types: &mut TypeTable, params: &[TypeId]) -> TypeId {
         debug_assert_eq!(params.len(), self.arity());
         match self {
@@ -2755,7 +2936,7 @@ pub static COLLECTION_TYPE_SPECS: &[CollectionTypeSpec] = &[
         canonical: true,
     },
     // `tabulae` (ledger) is one letter from `tabula` (map) by design: "two
-    // shades of the same thing" (operator ruling 2026-10-10, need).
+    // shades of the same thing" (see `CollectionKind::Tabulae`).
     CollectionTypeSpec {
         text: "tabulae",
         kind: CollectionKind::Tabulae,
@@ -2809,13 +2990,19 @@ pub fn lookup_collection_type_spec(text: &str) -> Option<&'static CollectionType
 /// `Type::Vector(elem, width)`, …) that a flat type-argument list cannot
 /// express. Pack completeness and `type_surface` need a closed kind set, so
 /// the family gets its own explicit kind rather than free-form keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TensorFamilyKind {
+    /// `tensor`: dense shaped container.
     Tensor,
+    /// `vector`: register-class lane vector with one width dimension.
     Vector,
+    /// `matrix`: register-class matrix with exactly two shape dimensions.
     Matrix,
+    /// `sparsa`: sparse shaped container.
     Sparsa,
+    /// `atomic`: storage-sensitive cell.
     Atomic,
+    /// `intervallum`: numeric interval with a compile-time step.
     Intervallum,
 }
 
@@ -2880,6 +3067,9 @@ pub fn lookup_tensor_family_type_spec(text: &str) -> Option<&'static TensorFamil
         .find(|spec| spec.text == text)
 }
 
+/// Whether `ty` is a numeric carrier shape: bare or sized `numerus`/`fractus`
+/// plus the modular, saturating, ranged and policy-float cells — the shapes
+/// the widening lattice applies to.
 fn is_numeric_carrier(ty: &Type) -> bool {
     matches!(
         ty,
@@ -2918,6 +3108,8 @@ pub fn is_atomic_element_type(types: &TypeTable, ty: TypeId) -> bool {
     )
 }
 
+/// Whether `ty` is a time carrier: bare `instans` or `instans<N>`, the shapes
+/// the precision widening lattice applies to.
 fn is_instans_carrier(ty: &Type) -> bool {
     matches!(
         ty,
@@ -3021,9 +3213,16 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
     }
 }
 
+/// Access discipline stored in a [`Type::Ref`] wrapper.
+///
+/// `Immutable`/`Mutable` are the two borrow disciplines; `Own`/`Copy` are
+/// acquisition events. The four spell `de`/`ref`, `in`/`mut`, `own`/`penes`,
+/// `copy`/`exemplum`; see [`AccessMarker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SemanticMutability {
+    /// Shared, immutable access (`de` / `ref`).
     Immutable,
+    /// Exclusive, mutable access (`in` / `mut`).
     Mutable,
     /// Exclusive value (`own` / `penes`).
     Own,
@@ -3086,10 +3285,16 @@ pub struct FuncSig {
     /// Sort, constraint, and default travel with each name so no consumer has
     /// to reconstruct the kind from where the name occurs in the signature.
     pub type_params: Vec<GenericParamDescriptor>,
+    /// Ordered value parameters.
     pub params: Vec<ParamType>,
+    /// Success-channel return type.
     pub ret: TypeId,
+    /// Alternate-channel type of a failable callable (`T ⇥ E`); `None` when
+    /// the callable cannot fail.
     pub err: Option<TypeId>,
+    /// Whether completion is asynchronous (the `fiet`/`fient` postures).
     pub is_async: bool,
+    /// Whether the callable produces a stream (the `fiunt`/`fient` postures).
     pub is_generator: bool,
 }
 
@@ -3118,31 +3323,40 @@ pub enum SemanticGenericParamDefault {
 /// One ordered generic parameter of a callable contract.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GenericParamDescriptor {
+    /// Declared parameter name.
     pub name: LexSymbol,
+    /// Declared sort (type or compile-time size).
     pub sort: GenericParamSort,
     /// Source-declared admission rule for concrete type arguments.
     pub constraint: TypeParamConstraint,
+    /// Declaration-time `=` default; `None` when the parameter has none.
     pub default: Option<SemanticGenericParamDefault>,
 }
 
+/// Admission rule a concrete type argument must satisfy for one generic
+/// parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TypeParamConstraint {
+    /// Unconstrained: any type argument is admitted.
     Any,
+    /// Closed choice: the argument must be one of these types.
     OneOf(Vec<TypeId>),
-    /// `T implet C<…> ∩ D<…>` (DECISIONS D1.1): every witness must nominally
-    /// declare each contract with these arguments (D1.3). Arguments may
-    /// mention the callable's own type parameters.
+    /// `T implet C<…> ∩ D<…>`: every witness must nominally declare each
+    /// contract with these arguments. Arguments may mention the callable's
+    /// own type parameters.
     Implet(Vec<ContractRef>),
 }
 
 /// One contract named by an `implet` clause, with its type arguments.
 ///
 /// A genus header (`genus Persona implet Orderable<Persona>`) and a type
-/// parameter bound (`T implet Orderable<T>`) share this shape (D1.1/D1.2).
-/// `args` is empty for a non-generic contract.
+/// parameter bound (`T implet Orderable<T>`) share this shape.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ContractRef {
+    /// The contract (`implendum`) declaration the witness must implement.
     pub contract: DefId,
+    /// Type arguments of the named contract, in declaration order; empty for
+    /// a non-generic contract.
     pub args: Vec<TypeId>,
 }
 
@@ -3170,8 +3384,11 @@ pub enum GenericWitness {
 /// One parameter's resolved binding, in declaration order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ResolvedGenericBinding {
+    /// The declared parameter name this row binds.
     pub name: LexSymbol,
+    /// How the binding was decided.
     pub source: GenericBindingSource,
+    /// The resolved value.
     pub witness: GenericWitness,
 }
 
@@ -3182,19 +3399,23 @@ pub struct ResolvedGenericBinding {
 /// checking order; the span identifies the call site within the source module.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedGenericCall {
+    /// Source span of the call site.
     pub call_span: radix_lexer::Span,
     /// Resolved declaration identity when the call was a direct named call.
     /// Older artifact readers may omit this field; the span remains useful for
     /// diagnostics and for callers that do not need instance planning.
     #[serde(default)]
     pub callee: Option<DefId>,
+    /// One row per declared generic parameter, in declaration order.
     pub bindings: Vec<ResolvedGenericBinding>,
 }
 
 /// Type and passing policy for one function parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ParamType {
+    /// Declared parameter type.
     pub ty: TypeId,
+    /// Passing/ownership mode.
     pub mode: SemanticParamMode,
     /// Whether callers may omit this argument (a `sponte` marker or a default).
     pub optional: bool,
@@ -3203,15 +3424,27 @@ pub struct ParamType {
     pub sponte: bool,
 }
 
-/// Parameter ownership/borrowing mode as seen by semantic analysis.
+/// How one parameter is passed, as seen by semantic analysis.
+///
+/// An unmarked parameter is `Owned`; the explicit markers lower as
+/// `de` → `Ref`, `in` → `MutRef`, `ex` → `Move`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SemanticParamMode {
+    /// Value parameter: the callee owns its binding.
     Owned,
+    /// Shared borrow (`de`).
     Ref,
+    /// Mutable borrow (`in`).
     MutRef,
+    /// Ownership transfer into the callee (`ex`).
     Move,
 }
 
+/// Identity of one inference metavariable.
+///
+/// Allocated by whichever pass opens the hole (type inference, union holes,
+/// marker holes; a source span offset is a common source of the number). The
+/// table never interprets the value — it is compared for identity only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct InferVar(pub u32);
 
@@ -3221,8 +3454,11 @@ pub struct InferVar(pub u32);
 /// belongs to so `modulus<_>` cannot become `saturatus<u8>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MarkerFamily {
+    /// The wrapping-word family (`modulus<W>`).
     Modulus,
+    /// The saturating family (`saturatus<W>`).
     Saturatus,
+    /// The time-precision family (`instans<N>`).
     Instans,
 }
 
