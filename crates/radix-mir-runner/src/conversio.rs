@@ -694,16 +694,19 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
     let Value::Float(v) = value else { return None };
     let pattern = match (float, width) {
         (NumericWidth::F16, BitsWidth::B16) => {
+            // cast: the half encoder's f32 intermediate is part of its specified rounding path.
             let wide = (*v as f32).to_bits();
             if v.is_nan() {
                 // Keep the sign and the top payload bits; never collapse to infinity.
                 let payload = ((wide >> 13) & 0x03ff).max(0x0200);
                 u64::from(u16::try_from(((wide >> 16) & 0x8000) | 0x7c00 | payload).ok()?)
             } else {
+                // cast: the half encoder's f32 intermediate is part of its specified rounding path.
                 u64::from(super::f32_to_f16_rn(*v as f32))
             }
         }
         (NumericWidth::BF16, BitsWidth::B16) => {
+            // cast: bfloat16 encoding rounds through binary32 by definition.
             let wide = (*v as f32).to_bits();
             if v.is_nan() {
                 u64::from(u16::try_from((wide >> 16) | 0x0040).ok()?)
@@ -712,7 +715,10 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
                 u64::from((rounded >> 16) as u16)
             }
         }
-        (NumericWidth::F32, BitsWidth::B32) => u64::from((*v as f32).to_bits()),
+        (NumericWidth::F32, BitsWidth::B32) => {
+            // cast: f32 bit encoding requires the IEEE binary32 rounded pattern.
+            u64::from((*v as f32).to_bits())
+        }
         (NumericWidth::F64, BitsWidth::B64) => v.to_bits(),
         _ => return None,
     };

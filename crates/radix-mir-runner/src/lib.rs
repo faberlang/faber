@@ -926,7 +926,14 @@ impl WidthFacts {
         let mut modular = Vec::with_capacity(count);
         let mut bits = Vec::with_capacity(count);
         for index in 0..count {
-            let ty = TypeId(index as u32);
+            let Ok(type_index) = u32::try_from(index) else {
+                // IDs cannot address arena entries beyond the u32 index space.
+                effective.push(None);
+                modular.push(None);
+                bits.push(None);
+                continue;
+            };
+            let ty = TypeId(type_index);
             effective.push(value::effective_width(types, ty));
             modular.push(modular_word_aliased(types, ty));
             bits.push(match types.get(ty) {
@@ -2273,6 +2280,7 @@ pub(crate) fn f16_round_f64(v: f64) -> f64 {
 
 /// Round the runner's f64 carrier to bfloat16 using round-to-nearest-even.
 pub(crate) fn bf16_round_f64(v: f64) -> f64 {
+    // cast: bfloat16 rounding is defined through an intermediate binary32 value.
     let bits = (v as f32).to_bits();
     let rounded = if v.is_nan() {
         (bits >> 16) | 0x0040
@@ -3738,6 +3746,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         Value::Float(v)
                             if callee_slots.is_some_and(|slots| slots.local_is_f32(local)) =>
                         {
+                            // cast: assignment to a bare f32 parameter must round to binary32.
                             Value::Float(f64::from(v as f32))
                         }
                         other => other.copied_register_class(),
@@ -4580,7 +4589,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 MirPlaceBase::Temp(id) => frame.slots.temp_is_f32(*id),
             };
         let value = match value {
-            Value::Float(v) if narrows_to_f32 => Value::Float(f64::from(v as f32)),
+            Value::Float(v) if narrows_to_f32 => {
+                // cast: storing in an f32 cell must round to binary32.
+                Value::Float(f64::from(v as f32))
+            }
             other => other,
         };
         // A register-class store owns its storage: a

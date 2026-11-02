@@ -237,6 +237,7 @@ fn narrow_int<T: TryFrom<i64> + TryFrom<u64>>(value: &Value) -> Option<T> {
 fn reads_back_exactly(kind: DenseKind, value: &Value) -> bool {
     match (kind, value) {
         (DenseKind::F32, Value::Float(v)) => {
+            // cast: this round trip measures the required binary32 storage rounding.
             let rounded = f64::from(*v as f32);
             v.to_bits() == rounded.to_bits() || (v.is_nan() && rounded.is_nan())
         }
