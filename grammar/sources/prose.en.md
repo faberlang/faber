@@ -1181,9 +1181,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera ex...sit`/`itera ex...varia` = for-of (values)
-- `itera de...sit`/`itera de...varia` = for-in (keys)
-- `itera ab range sit/varia i` = range iteration (e.g. `itera ab 0 ‥ 10 per 2 sit i { nota i }`; `per` belongs to the range expression)
+- `itera` has explicit source clauses: every clause starts with `ex` or `ab`; comma-separated clauses mean nested loops, while `et` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `itera ab r1, ab r2 sit i, j { … }` is nested range iteration, while `itera ex a et ex b sit x, y { … }` walks both sources together. `itera de …` remains unary key iteration. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the
