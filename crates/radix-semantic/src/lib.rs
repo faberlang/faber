@@ -871,10 +871,10 @@ pub fn analyze_with_cli(
     // The spike proves original typed bodies; it never retypes host functions
     // under kernel posture. The proof view below serves existing contextual
     // checkers only, while emitted HIR retains every authored role.
-    let mut kernel_eligibility = if !diagnostics.iter().any(SemanticError::is_error) {
-        passes::kernel_eligibility::infer(&hir, &resolver, &types, interner, &tensor_edge_policies)
-    } else {
+    let mut kernel_eligibility = if diagnostics.iter().any(SemanticError::is_error) {
         passes::kernel_eligibility::KernelEligibilityReport::default()
+    } else {
+        passes::kernel_eligibility::infer(&hir, &resolver, &types, interner, &tensor_edge_policies)
     };
     let eligible_helpers = if config.infer_kernel_helpers {
         kernel_eligibility.eligible_helpers()

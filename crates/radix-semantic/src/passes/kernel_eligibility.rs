@@ -164,7 +164,7 @@ pub fn infer(
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(function) => {
-                callables.push((item.def_id, function.as_ref(), item.span))
+                callables.push((item.def_id, function.as_ref(), item.span));
             }
             HirItemKind::Struct(strukt) => {
                 methods.extend(strukt.methods.iter().map(|method| method.def_id));
@@ -360,7 +360,7 @@ pub fn infer(
     report
 }
 
-/// Exact local scalar-f32 proof domain for the portable ScalarF32V1
+/// Exact local scalar-f32 proof domain for the portable `ScalarF32V1`
 /// contract. A general positive eligibility row can also prove tensor code;
 /// this narrower projection reuses the body scan and closes its dependencies.
 #[must_use]
@@ -472,10 +472,10 @@ fn callable_ids(hir: &HirModule) -> Vec<DefId> {
         match &item.kind {
             HirItemKind::Function(_) => ids.push(item.def_id),
             HirItemKind::Struct(strukt) => {
-                ids.extend(strukt.methods.iter().map(|method| method.def_id))
+                ids.extend(strukt.methods.iter().map(|method| method.def_id));
             }
             HirItemKind::Interface(interface) => {
-                ids.extend(interface.methods.iter().map(|method| method.def_id))
+                ids.extend(interface.methods.iter().map(|method| method.def_id));
             }
             _ => {}
         }
@@ -534,8 +534,8 @@ fn vacuum(types: &TypeTable, ty: TypeId) -> bool {
 
 fn fixed_tensor(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Alias(_, inner) => fixed_tensor(types, *inner),
-        Type::Ref(
+        Type::Alias(_, inner)
+        | Type::Ref(
             crate::SemanticMutability::Immutable | crate::SemanticMutability::Mutable,
             inner,
         ) => fixed_tensor(types, *inner),
@@ -792,8 +792,11 @@ impl HirVisitor for ScalarScan<'_> {
             self.unsupported(expr.span);
         }
         match &expr.kind {
-            HirExpressionKind::Path(id) if self.locals.contains(id) => {}
-            HirExpressionKind::Literal(_) => {}
+            HirExpressionKind::Literal(_) | HirExpressionKind::Path(_)
+                if !matches!(
+                    &expr.kind,
+                    HirExpressionKind::Path(id) if !self.locals.contains(id)
+                ) => {}
             HirExpressionKind::Binary(
                 HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div,
                 _,

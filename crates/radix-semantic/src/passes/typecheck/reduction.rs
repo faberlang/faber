@@ -557,17 +557,17 @@ pub(super) fn check_reduction_expr(
     // not a literal tuple falls back to the coordinate count, which the
     // arity law has already matched against it.
     let rank = match super::expr::tensor_shape_rank(checker.types, shape) {
-        Some(n) => match usize::try_from(n) {
-            Ok(rank) => rank,
-            Err(_) => {
+        Some(n) => {
+            let Ok(rank) = usize::try_from(n) else {
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
                     ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
                     span,
                 );
                 return checker.error_type;
-            }
-        },
+            };
+            rank
+        }
         None => coordinates.len().max(1),
     };
     match apud_arity(
