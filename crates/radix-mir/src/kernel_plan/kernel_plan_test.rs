@@ -3728,12 +3728,21 @@ fn simdgroup_admission_refuses_non_class_shapes() {
     );
 }
 
-/// PGC-R5: RMSNorm and causal-softmax row-reduction admissions share 32-lane
-/// workgroups; LayerNorm deliberately stays on the generic flat launch so its
-/// backend-specific per-element/per-row mapping remains independent of block width.
+/// Normalization and causal-softmax row-reduction admissions share 32-lane
+/// workgroups. LayerNorm's backend emitter may use its own block-independent mapping, but
+/// launch geometry still honors an admitted row-reduction signature.
 #[test]
 fn row_reduction_admission_covers_pinned_family_and_refuses_others() {
-    use crate::{causal_softmax_row_reduction_admission, rmsnorm_row_reduction_admission};
+    use crate::{
+        causal_softmax_row_reduction_admission, layernorm_row_reduction_admission,
+        rmsnorm_row_reduction_admission,
+    };
+
+    let layer = layernorm_row_reduction_admission(3, 512).expect("layer norm admits");
+    assert_eq!(layer.rows, 3);
+    assert_eq!(layer.width, 512);
+    assert_eq!(layer.workgroup_x, ROW_REDUCTION_WORKGROUP_X);
+    assert!(layernorm_row_reduction_admission(3, 37).is_none());
 
     let prefill = rmsnorm_row_reduction_admission(36, 960).expect("prefill_rmsnorm admits");
     assert_eq!(prefill.rows, 36);

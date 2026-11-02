@@ -303,13 +303,9 @@ fn row_normalization_geometry(
     }
     let rows = count / width;
     if !admission(rows, width).is_some_and(|facts| facts.workgroup_x == row_workgroup.x) {
-        return Err(GeometryError::new(
-            GEOMETRY_SHAPE_NOT_COVERED,
-            vec![(
-                "reason",
-                format!("{name} row reduction shape is not admitted"),
-            )],
-        ));
+        // A stale or externally supplied row workgroup does not force a body the actual shape
+        // cannot use; retain the generic flat launch whenever admission fails.
+        return generic_1d(unit, count);
     }
     if let RowOpDims::Literal {
         rows: planned_rows,
