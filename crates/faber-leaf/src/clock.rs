@@ -3,8 +3,10 @@
 //! Positional `Arg` values become integer clock readings in nanoseconds or a unit sleep reply.
 //! Clock reads accept no arguments; sleep reads a nonnegative millisecond count at position zero
 //! and ignores trailing arguments. Invalid arguments return `LeafError` without taking the effect.
-//! Wall time clamps dates before the Unix epoch to zero; elapsed readings saturate at `i64::MAX`.
-//! Monotonic time starts at the first monotonic read in the process, not at each execution.
+//! Wall time clamps pre-epoch dates to zero; nanosecond readings saturate at `i64::MAX`.
+//! Wall time may move backwards with host adjustments; it is not an elapsed-time clock. Monotonic
+//! time starts at the first monotonic read in the process, not at each execution, and persists
+//! through execution-state resets.
 //! Process CPU time uses the Unix process clock, with zero for an unavailable clock or other hosts.
 //!
 //! Sleep blocks the calling thread. Runtime bridges needing cancellation use `sleep_interruptible`
@@ -39,14 +41,13 @@ pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
-/// PERF: whether `route` is a pure, zero-side-effect clock read the runtime
-/// can answer inline on the calling thread, without a handler thread. Exactly
-/// the three read routes: they only observe a clock (non-blocking), leave no
-/// observable effect behind, and have no cancellation behavior to honor — so
-/// answering them synchronously under a held conversation lock is
-/// behavior-identical. `tempus:dormiet` is deliberately excluded: it sleeps
-/// and reports cancellation, so it keeps the asynchronous handler path. Pure
-/// name lookup; reads no clock.
+/// Classify the three clock reads eligible for inline runtime dispatch, excluding sleeping.
+///
+/// This is only a route-name test: unknown names return false and no clock is read. Read routes
+/// do not sleep, invoke callbacks, or honor cancellation, so a bridge can answer them without a
+/// handler thread or reentering its conversation lock. "Pure" describes that scheduling contract,
+/// not referential transparency: readings change, and the first monotonic call initializes shared
+/// state. `tempus:dormiet` must retain a blocking, cancellation-aware dispatch path.
 #[must_use]
 pub fn is_pure_read(route: &str) -> bool {
     matches!(
@@ -58,7 +59,10 @@ pub fn is_pure_read(route: &str) -> bool {
 /// Read a host clock or block for a one-shot sleep, according to `route`.
 ///
 /// Returns `None` for an unknown name without inspecting `args`. Clock routes return `Reply::Int`
-/// nanoseconds; `tempus:dormiet` returns `Reply::Unit` and does not support cancellation here.
+/// nanoseconds; wall time has Unix-epoch origin, monotonic time has a lazy process-local origin,
+/// and active time measures CPU usage across the process. Equal readings are valid. CPU zero may
+/// mean no measured usage, an unsupported host, or a failed clock read. `tempus:dormiet` returns
+/// `Reply::Unit` and does not support cancellation here.
 ///
 /// # Errors
 ///
@@ -204,6 +208,8 @@ fn sleep(args: &[Arg], is_cancelled: &dyn Fn() -> bool) -> Result<Reply, LeafErr
     if ms == 0 {
         return Ok(Reply::Unit);
     }
+    // All supported durations are nonnegative; a monotonic deadline ignores wall-clock changes.
+    // Deadline addition remains unchecked, so an unrepresentable host Instant can panic.
     let deadline = Instant::now() + Duration::from_millis(ms.unsigned_abs());
     while Instant::now() < deadline {
         if is_cancelled() {
