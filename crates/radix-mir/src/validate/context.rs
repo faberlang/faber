@@ -278,6 +278,13 @@ pub struct MirValidationContext<'a> {
     pub nullable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     /// Runtime-managed struct definitions whose payload is not ordinary aggregate storage.
     pub opaque_structs: FxHashSet<DefId>,
+    /// Canonical conversation handle definitions used to validate sermo intrinsic receivers.
+    /// Missing entries mean a receiver cannot be proven to belong to that handle family.
+    pub sermo_def: Option<DefId>,
+    /// Canonical outbound-view definition used by sermo send/flush/finish operations.
+    pub meus_def: Option<DefId>,
+    /// Canonical inbound-view definition used by sermo receive/cursor/finish operations.
+    pub tuus_def: Option<DefId>,
     /// JSON field-key text for annotated structs, including resolved name overrides.
     /// No entry means no JSON schema was recorded; an empty schema has no instance fields.
     pub json_struct_field_keys: FxHashMap<DefId, FxHashMap<Symbol, String>>,
@@ -337,6 +344,9 @@ impl<'a> MirValidationContext<'a> {
             optional_struct_fields: FxHashMap::default(),
             nullable_struct_fields: FxHashMap::default(),
             opaque_structs: FxHashSet::default(),
+            sermo_def: None,
+            meus_def: None,
+            tuus_def: None,
             json_struct_field_keys: FxHashMap::default(),
             variant_parents: FxHashMap::default(),
             enum_variants: FxHashMap::default(),
@@ -408,6 +418,9 @@ impl<'a> MirValidationContext<'a> {
             .nullable_struct_fields
             .clone_from(&self.nullable_struct_fields);
         context.opaque_structs.clone_from(&self.opaque_structs);
+        context.sermo_def = self.sermo_def;
+        context.meus_def = self.meus_def;
+        context.tuus_def = self.tuus_def;
         context
             .json_struct_field_keys
             .clone_from(&self.json_struct_field_keys);
@@ -457,6 +470,9 @@ impl<'a> MirValidationContext<'a> {
             optional_struct_fields,
             nullable_struct_fields,
             opaque_structs,
+            sermo_def,
+            meus_def,
+            tuus_def,
             json_struct_field_keys,
             variant_parents,
             enum_variants,
@@ -488,6 +504,9 @@ impl<'a> MirValidationContext<'a> {
             optional_struct_fields,
             nullable_struct_fields,
             opaque_structs,
+            sermo_def,
+            meus_def,
+            tuus_def,
             json_struct_field_keys,
             variant_parents,
             enum_variants,
