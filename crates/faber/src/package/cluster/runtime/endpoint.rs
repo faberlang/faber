@@ -91,6 +91,6 @@ impl Endpoint {
 
 impl Endpoint {
     pub(super) fn abort(&mut self) {
-        route!(self, abort())
+        route!(self, abort());
     }
 }
