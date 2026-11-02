@@ -1,6 +1,6 @@
 //! HIR-to-MIR lowering for one semantically analyzed module.
 //!
-//! [`lower_analyzed_unit`] reads a coherent `AnalyzedModuleApplicationView`: typed HIR, resolver,
+//! `lower_analyzed_unit` reads a coherent `AnalyzedModuleApplicationView`: typed HIR, resolver,
 //! type/symbol arenas, shape obligations, imports, and device/CLI/display facts from one analysis.
 //! Coherence and in-bounds arena IDs are caller obligations, not checked by comparing analysis
 //! stamps here. Required expression and callable types must already exist; this is not a
@@ -8,17 +8,17 @@
 //!
 //! This file coordinates context collection, callable/entry construction, monomorphization, shape
 //! finalization, optional device composition, and validation. Child modules own expression
-//! dispatch, statement/control, place, aggregate, and runtime-call lowering. [`FunctionBuilder`]
+//! dispatch, statement/control, place, aggregate, and runtime-call lowering. `FunctionBuilder`
 //! tracks each body's storage and control-flow frontier; unfinished blocks become `Unreachable`
 //! on extraction.
 //!
-//! Success returns [`LoweredMirUnit`]: a [`ValidatedMir`] program/context plus templates and side
+//! Success returns `LoweredMirUnit`: a `ValidatedMir` program/context plus templates and side
 //! tables that package linking must preserve. Function IDs are program-local; block/local/temp IDs
 //! are function-local; semantic IDs and symbols require their matching arenas. Value IDs cannot
 //! carry results across blocks: joins use storage. Validation establishes MIR well-formedness, not
 //! backend support or runtime-effect correctness. Generic templates are not validated instances.
 //!
-//! Unsupported input, missing facts, construction errors, and invalid MIR return [`MirError`]
+//! Unsupported input, missing facts, construction errors, and invalid MIR return `MirError`
 //! values, never an error-bearing successful program. Bad arena references can panic rather than
 //! diagnose. Optional inferred-device failures are retained separately as non-fatal rejections.
 //! This module constructs data and diagnostics only: it does not read files, launch tools, render
