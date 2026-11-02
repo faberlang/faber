@@ -1494,7 +1494,7 @@ impl TypeChecker<'_> {
         let family = numeric_literal_family(expr)?;
         let expected = self.resolve_inferred_type(expected?);
         self.numeric_shape(expected)
-            .filter(|shape| literal_joins_shape(expr, family, shape))
+            .filter(|shape| literal_joins_shape(expr, family, *shape))
             .map(|_| self.numeric_expected_type(expected))
     }
 
@@ -1510,7 +1510,7 @@ impl TypeChecker<'_> {
         let family = numeric_literal_family(expr)?;
         let peer = self.resolve_inferred_type(peer);
         self.numeric_shape(peer)
-            .filter(|shape| literal_joins_shape(expr, family, shape))
+            .filter(|shape| literal_joins_shape(expr, family, *shape))
             .map(|_| self.numeric_expected_type(peer))
     }
 
@@ -3199,7 +3199,7 @@ fn lista_operator_spelling(op: HirBinOp) -> &'static str {
 ///
 /// Written fractional digits may join a decimal by exact value; an already
 /// binary floating literal cannot use that exception. This does not check range.
-fn literal_joins_shape(expr: &HirExpression, family: Primitive, shape: &NumericShape) -> bool {
+fn literal_joins_shape(expr: &HirExpression, family: Primitive, shape: NumericShape) -> bool {
     shape.prim == family || (shape.width.is_decimal() && is_decimal_text_literal(expr))
 }
 
