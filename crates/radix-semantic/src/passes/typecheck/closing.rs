@@ -138,8 +138,8 @@ impl TypeChecker<'_> {
     ///
     /// Returns `None` without checking arguments when the receiver or method name
     /// does not match. A recognized call accepts no explicit type arguments and
-    /// requires a target supporting resource identity; rejection checks argument
-    /// expressions for further diagnostics and returns `Some(error_type)`.
+    /// requires resource identity support when a backend is selected. Rejection
+    /// checks argument expressions for further diagnostics and returns `Some(error_type)`.
     /// Otherwise checks one owned `textus` argument and a `numerus` result with
     /// alternate exit `textus`. Argument or error-sink diagnostics do not replace
     /// that result type. Authenticating the kind and retained lease is outside
@@ -160,7 +160,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(super::call::ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS, span);
             return Some(self.error_type);
         }
-        if !self.target.supports_resource_identity() {
+        if self.check_backend && !self.target.supports_resource_identity() {
             self.typecheck_call_arg_exprs(args);
             self.invalid_operand_types("sermo_resource_target_unsupported", span);
             return Some(self.error_type);
