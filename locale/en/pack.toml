@@ -2161,8 +2161,12 @@ message = "a '{fac} {machina}' region cannot allocate a tensor yet ({construct})
 help = "allocate the tensor before the region and use it inside"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' in a '{fac} {machina}' region reads a value computed on the device; device-side loop control is not built"
-help = "keep conditions, bounds and scalar arguments to values known before the region, and read device results after it"
+message = "'{construct}' in a '{fac} {machina}' region reads a value computed on the device; host synchronization inside the region is not built"
+help = "use values known before the region, and read device results after it"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "device-dependent loop control in a '{fac} {machina}' region is not built for this target"
+help = "use a loop condition known before the region, or select a target that supports device-side loop control"
 
 [diagnostics.SEM008.issues.nucleum_saturating_float_not_built]
 message = "a kernel cannot use a saturating float yet ({site}); device lowering of saturating floats is not built"

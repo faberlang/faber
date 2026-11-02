@@ -1678,8 +1678,12 @@ message = "'{fac} {machina}' 區域暫不能配置 tensor ({construct})"
 help = "在區域之前配置 tensor，再於區域內使用"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' 區域中的 '{construct}' 讀取了裝置上計算的值；裝置端迴圈控制尚未實作"
-help = "條件、邊界和純量引數只用區域之前已知的值，並在區域之後讀取裝置結果"
+message = "'{construct}' 在 '{fac} {machina}' 區域中讀取裝置上計算的值；區域內的主機同步尚未實作"
+help = "使用區域前已知的值，並在區域之後讀取裝置結果"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "此目標尚未實作 '{fac} {machina}' 區域中的裝置相依迴圈控制"
+help = "使用區域前已知的迴圈條件，或選擇支援裝置端迴圈控制的目標"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "核心中間範圍 {extent} 超出可攜式整數範圍"

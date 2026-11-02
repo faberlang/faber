@@ -1638,8 +1638,12 @@ message = "vùng '{fac} {machina}' chưa thể cấp phát tensor ({construct})"
 help = "cấp phát tensor trước vùng rồi dùng bên trong"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' trong vùng '{fac} {machina}' đọc giá trị tính trên thiết bị; điều khiển vòng lặp trên thiết bị chưa được xây dựng"
-help = "giữ điều kiện, cận và đối số vô hướng ở các giá trị biết trước vùng, và đọc kết quả thiết bị sau vùng"
+message = "'{construct}' trong vùng '{fac} {machina}' đọc giá trị được tính trên thiết bị; đồng bộ máy chủ bên trong vùng chưa được xây dựng"
+help = "dùng các giá trị đã biết trước vùng và đọc kết quả thiết bị sau vùng"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "điều khiển vòng lặp phụ thuộc thiết bị trong vùng '{fac} {machina}' chưa được xây dựng cho mục tiêu này"
+help = "dùng điều kiện vòng lặp đã biết trước vùng hoặc chọn mục tiêu hỗ trợ điều khiển vòng lặp trên thiết bị"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "phạm vi trung gian của kernel {extent} vượt quá phạm vi số nguyên di động"

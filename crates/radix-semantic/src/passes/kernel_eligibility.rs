@@ -208,6 +208,7 @@ pub fn infer(
         types,
         interner,
         tensor_edge_policies,
+        target: radix_target::Target::HirFaber,
     };
     let mut edges = FxHashMap::default();
     for (id, function, span) in callables {
