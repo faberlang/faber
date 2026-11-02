@@ -54,6 +54,8 @@ mod eligibility;
 mod eligibility_test;
 mod exact_int;
 mod fast_plan;
+#[cfg(test)]
+mod fast_plan_test;
 mod filum_grid;
 #[cfg(test)]
 #[path = "filum_grid_test.rs"]
@@ -3026,7 +3028,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         {
             let computed: Option<Value> = match &op.kind {
                 FastOpKind::Move { operand } => {
-                    Some(self.read_fast_operand(frame_index, *operand, op.span)?)
+                    let value = self.read_fast_operand(frame_index, *operand, op.span)?;
+                    let MirStatementKind::Assign {
+                        value: mir_value, ..
+                    } = &statement.kind
+                    else {
+                        return Err(RunnerError::internal(
+                            op.span,
+                            "fast move is not an assignment",
+                        ));
+                    };
+                    let ty = mir_value.ty.semantic_id();
+                    let value = self.normalize_decimal_value(value, ty, op.span)?;
+                    Some(self.apply_declared_float_width(value, ty))
                 }
                 FastOpKind::Binop {
                     op: binop,
@@ -3094,13 +3108,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             format!("tensor receiver type mismatch: {receiver:?}"),
                         ));
                     };
-                    // Materialize the coordinates with the intrinsic's cell
-                    // validation; the stack buffer avoids the index-list
-                    // allocation the construct statement paid.
+                    // Validate each coordinate with the generic tensor_get
+                    // index-cell rule before the optional-miss bounds check.
                     let mut cells = Vec::with_capacity(coords.len());
                     for coord in coords.iter() {
                         cells.push(self.read_fast_operand(frame_index, *coord, op.span)?);
                     }
+                    self.validate_tensor_index_cells(&cells, op.span)?;
                     Some(self.tensor_get_at_cells(&cell, &cells, *checked, op.span)?)
                 }
                 FastOpKind::IdentityConvert { operand } => {
