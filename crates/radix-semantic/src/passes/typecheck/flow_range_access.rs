@@ -1,31 +1,31 @@
-//! The first consumer of interval facts: a list or text `at` / `slice` whose
-//! arguments are proven in range needs no handler (need, slice 5).
+//! Decide whether list/text intrinsic accesses need an enclosing error sink.
 //!
-//! The runtime contract is the one the runner enforces (`window_inside` in the
-//! runtime contract crate, `at` read in the runner):
+//! `intrinsics` calls this query after checking a failable method's arguments, before the
+//! expression checker applies any call invalidation. Inputs are the registry row, checked HIR
+//! receiver/arguments, and current interval facts. Only `Lista`/`Textus` `apud` and `sectio`
+//! rows with a named length source qualify. The predicates are `0 ≤ i < length` for an element
+//! and `0 ≤ start ≤ end ≤ length` for a half-open window, including the empty end window.
 //!
-//! - `at(i)` succeeds exactly when `0 ≤ i < live length`.
-//! - `slice(start, end)` succeeds exactly when `0 ≤ start ≤ end ≤ live length`;
-//!   the empty window at the end (`start = end = length`) is inside.
+//! Returns a Boolean, not a stored proof or a diagnostic. Missing facts, wrong arity, unknown
+//! sources, and unsupported methods return `false`, leaving ordinary failable-call checking
+//! in charge. Even a proven call still enters that checking when a local error sink is present,
+//! so an authored default or handler remains legal. These queries neither mutate HIR/facts nor
+//! remove runtime checks; index-projection proof recording lives in `flow_range_index`.
 //!
-//! A call is discharged only when the whole predicate is proven from the facts
-//! the checker holds at the call. Anything unproven, and anything provably
-//! outside the contract, keeps the handler requirement and its diagnostic.
-//!
-//! `start ≤ end` has no relational fact between two bindings, so it is proven
-//! from the argument shapes only: literal intervals that do not overlap, two
-//! reads of one binding shifted by literals (`i`, `i + 1`), or a start bounded
-//! by the exact value the end names (`len`, an immutable binding).
+//! Window ordering uses literal endpoints, offsets of the same binding, or an upper bound
+//! matching the end's exact key. There is no general relation graph between two bindings.
+//! IDs, symbols, and mutation versions must come from this checker run. No I/O is performed.
 
 use radix_hir::{HirBinOp, HirCallArg, HirConversioTarget, HirExpression, HirExpressionKind};
 use radix_intrinsics::{IntrinsicReceiver, MethodIntrinsic};
 
 use super::flow_range::{BoundKey, IntRange};
 use super::flow_range_produce::{hi_const, lo_const};
-use super::*;
+use super::{DefId, ErrorSink, TypeChecker};
 
-/// The expression a store node wraps, when the node only moves the value into
-/// its slot (the interval is the operand's).
+/// Peel widening and typed implicit-conversion wrappers introduced at store boundaries.
+/// This is structural peeling: explicit conversions and other expression forms remain intact;
+/// numeric conversion policies are not inspected here.
 fn through_store(expr: &HirExpression) -> &HirExpression {
     match &expr.kind {
         HirExpressionKind::Widen { operand, .. } => through_store(operand),
@@ -39,7 +39,10 @@ fn through_store(expr: &HirExpression) -> &HirExpression {
     }
 }
 
-/// `expr` as `binding + offset` for a literal offset, or `None`.
+/// Recognize a path plus nested literal additions/subtractions after store-wrapper peeling.
+/// `None` means an unsupported shape, not an unknown binding value. The resulting offset is
+/// used only to compare two reads of the same binding; it is not an interval on its own.
+/// Offsets use ordinary `i128` addition/subtraction, so they must remain representable.
 fn binding_offset(expr: &HirExpression) -> Option<(DefId, i128)> {
     let expr = through_store(expr);
     let literal = super::integer_range::const_int_value;
@@ -59,9 +62,12 @@ fn binding_offset(expr: &HirExpression) -> Option<(DefId, i128)> {
 }
 
 impl TypeChecker<'_> {
-    /// Whether this failable list/text `at` or `slice` call is proven to stay
-    /// inside its receiver, so it needs no handler. Call it after the
-    /// arguments are checked and before the call's own kill.
+    /// Whether a checked failable list/text element or window call satisfies all bounds.
+    ///
+    /// Supply its resolved intrinsic row and checked operands at the current evaluation point,
+    /// after argument effects and before any call invalidation. `false` means no discharge,
+    /// including provably out-of-range input; this query does not issue an out-of-range error.
+    /// `true` relaxes the handler requirement only, and does not override an authored local sink.
     pub(super) fn list_text_access_proven(
         &self,
         entry: &MethodIntrinsic,
@@ -97,12 +103,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether a `⊥` default or `fac`/`cape` body is open around the call.
+    /// Whether the current error context is a local default or handler, rather than a
+    /// function error channel or no sink. Used to preserve local handling on a proven call.
     pub(super) fn has_local_error_sink(&self) -> bool {
         matches!(self.current_error, Some(ErrorSink::Local(_)))
     }
 
-    /// Whether `start ≤ end` is proven.
+    /// Test the limited ordering relations representable here for already-checked arguments.
+    /// A strict upper bound also suffices for the final non-strict comparison.
     fn window_ordered(
         &self,
         start: &HirExpression,
@@ -110,28 +118,31 @@ impl TypeChecker<'_> {
         start_range: &IntRange,
         end_range: &IntRange,
     ) -> bool {
-        // Literal intervals that do not overlap.
+        // Disjoint absolute intervals prove order without needing binding identity. Ignoring
+        // strictness here is conservative: a strict ceiling/floor still implies this inequality.
         if let (Some(start_hi), Some(end_lo)) = (hi_const(start_range), lo_const(end_range))
             && start_hi <= end_lo
         {
             return true;
         }
-        // One binding read twice, the end shifted no lower than the start.
+        // Interval joins may have lost a shared symbolic value; matching path-plus-offset
+        // shapes can still establish order without introducing a general relational domain.
         if let (Some((a, from)), Some((b, to))) = (binding_offset(start), binding_offset(end))
             && a == b
             && from <= to
         {
             return true;
         }
-        // The start is bounded by the exact value the end names.
+        // Equality of keys includes the source's mutation version, so an old list length
+        // cannot justify a window ending at a freshly read, potentially changed length.
         match (&start_range.hi, self.exact_bound(end)) {
             (Some(hi), Some(exact)) => hi.key == exact,
             _ => false,
         }
     }
 
-    /// The bound an expression's value equals exactly: a list/text live
-    /// length, an immutable binding, or a literal.
+    /// Identify a literal, immutable path, or named pure-length read after wrapper peeling.
+    /// Returns `None` for other shapes; it does not search general interval facts for equality.
     fn exact_bound(&self, expr: &HirExpression) -> Option<BoundKey> {
         let expr = through_store(expr);
         if let Some(value) = super::integer_range::const_int_value(expr) {

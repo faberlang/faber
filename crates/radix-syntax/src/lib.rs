@@ -1,27 +1,26 @@
-//! Parsed Faber syntax tree surface (foundation crate).
+//! Untyped, source-shaped syntax shared by parsing, semantic analysis, and tooling.
 //!
-//! Package `radix` re-exports this crate as `radix::syntax`.
+//! `radix-parser` constructs [`Program`] values from lexer tokens. This crate owns
+//! the AST in `ast.rs`, source-location access, retained trivia, annotation field
+//! views, and read-only traversal. It does not parse tokens, resolve names, infer
+//! semantic types, or establish target legality. Semantic collection, resolution,
+//! and AST-to-HIR lowering live in `radix-semantic`; HIR nodes live in `radix-hir`.
 //!
-//! This module is the contract between token-level parsing and every later
-//! compiler phase. The parser builds these nodes as a faithful, untyped record
-//! of the source grammar; semantic analysis, lowering, diagnostics, and tooling
-//! consume the same data without needing to know parser internals.
+//! Keep each tree with its lexer interner and original source context: symbols
+//! are local to that interner, and spans are half-open byte ranges, not character
+//! positions. Statement and expression [`NodeId`]s identify nodes within one
+//! parsed program/session for side tables; they are not persistent identities or
+//! HIR definition IDs. Side tables belong to their producing phases, not here.
 //!
-//! The boundary is deliberately syntactic. A node may carry parse-time shape,
-//! source spans, annotations, and stable [`NodeId`]s, but it does not assert
-//! name resolution, inferred types, backend legality, or target meaning. Those
-//! facts belong to later phase tables keyed by the syntax tree.
+//! Trees can be constructed directly or retained after parser recovery. Merely
+//! owning or visiting a tree proves neither syntactic nor semantic validity.
+//! Annotation views inspect selected field shapes, and [`Visitor`] deliberately
+//! covers only part of the AST. Consumers must handle malformed views and depth
+//! reports rather than interpreting incomplete inspection as successful analysis.
 //!
-//! INVARIANTS
-//! ==========
-//! - Statements and expressions have `NodeId`s suitable for phase-local side
-//!   tables.
-//! - Spans always describe source locations for diagnostics, not ownership or
-//!   semantic extent.
-//! - Annotation syntax is preserved here even when its meaning is interpreted by
-//!   lowering, package tooling, or backend codegen.
-//! - Visitor helpers are traversal utilities, not a completeness guarantee for
-//!   semantic analysis.
+//! These data definitions and helpers do no file or process I/O and emit no
+//! diagnostics themselves. Callers own diagnostic policy; symbol-based helpers
+//! require the matching interner and may panic on out-of-range symbols.
 
 mod annotation_promotion;
 mod ast;
@@ -30,6 +29,8 @@ mod span;
 mod trivia;
 mod visit;
 
+/// Structured annotation views and promoted statement-form extraction from
+/// `annotation_promotion.rs`.
 pub use annotation_promotion::{
     AnnotationView, InvalidAnnotationView, NondumView, RadixLaneView, RadixTypusView, VerteView,
     annotation_has_protecta, braced_nondum_view, braced_radix_lane_view,
@@ -37,13 +38,18 @@ pub use annotation_promotion::{
     braced_verte_view, nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
     verte_rust_methodus,
 };
+/// Source-shaped nodes, syntax identities, and annotation payloads defined in `ast.rs`.
 pub use ast::*;
+/// Permissive and strict braced-field views defined in `braced_annotation.rs`.
 pub use braced_annotation::{
     BracedAnnotationError, BracedOperandusView, BracedOptioView, BracedView, braced_cli_nomen,
     braced_cli_nomen_strict, braced_family_is, braced_imperium_nomen, braced_imperium_nomen_strict,
     braced_operandus_view, braced_operandus_view_strict, braced_optio_view,
     braced_optio_view_strict,
 };
+/// Common source-range access, implemented in `span.rs`.
 pub use span::Spanned;
+/// Ordered comment and newline payloads defined in `trivia.rs`.
 pub use trivia::{CommentLine, Newline, Trivia};
-pub use visit::{DepthExceeded, MAX_VISIT_DEPTH, Visitor, walk_expr, walk_stmt};
+/// Read-only visitor callbacks, selected walkers, and depth reports from `visit.rs`.
+pub use visit::{DepthExceeded, MAX_VISIT_DEPTH, Visitor, walk_expr, walk_stmt, walk_type_expr};

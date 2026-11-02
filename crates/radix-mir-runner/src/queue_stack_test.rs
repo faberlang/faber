@@ -206,13 +206,13 @@ fn bounded_push_through_struct_field_checks_projected_capacity() {
 
 #[test]
 fn stack_walk_is_lifo_and_empty_pop_is_nihil() {
-    let items = Rc::new(RefCell::new(vec![Value::Str("bottom".to_owned())]));
+    let items = Rc::new(RefCell::new(vec![Value::Str("bottom".into())]));
     let push = call(MirCollectionOp::Append, 2);
     evaluate_collection_call(
         &push,
         vec![
             (MirValueId(0), Value::Array(items.clone())),
-            (MirValueId(1), Value::Str("top".to_owned())),
+            (MirValueId(1), Value::Str("top".into())),
         ],
     )
     .expect("stack push");
@@ -221,7 +221,7 @@ fn stack_walk_is_lifo_and_empty_pop_is_nihil() {
     assert_eq!(
         evaluate_collection_call(&pop, vec![(MirValueId(0), Value::Array(items.clone()))])
             .expect("stack pop"),
-        Value::Str("top".to_owned())
+        Value::Str("top".into())
     );
     assert_eq!(
         evaluate_collection_call(

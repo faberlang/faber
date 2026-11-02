@@ -1,23 +1,20 @@
-//! Target qualification: the work that needs the build target.
+//! Target-dependent qualification of a coherent, successfully analyzed module.
 //!
-//! Analysis produces a typechecked, target-neutral unit. Qualification then
-//! settles what only a build target can: it refuses a target-native import
-//! bound to another target (SEM017), folds literal-only float expressions to
-//! one literal (F9 ruling 31), and evaluates `praefixum` initializers on the
-//! MIR runner so every backend receives literals (D8.5).
+//! Source analysis and loaded-artifact compilation share this boundary before output generation
+//! in `driver`. FHIR is target-neutral and bypasses every step. Other targets first check native
+//! import bindings; Faber re-emission then returns without changing authored constants.
+//! Executable/emitted target routes fold literal-only float expressions unless preservation is
+//! requested, then delegate build-time initializer evaluation to `praefixum`.
 //!
-//! One function serves every route. Direct compilation calls it at the end of
-//! analysis; a unit loaded from a FHIR artifact, which is written without a
-//! build target and carries the authored constant expressions and unevaluated
-//! `praefixum` bodies, calls it after load. Each step is a no-op on a unit
-//! that already went through it, so a route that qualifies twice changes
-//! nothing the second time.
+//! Qualification mutates HIR and evaluation-owned side tables in place. It does not establish
+//! backend availability or guarantee successful emission. Refused imports return diagnostics
+//! before mutation; evaluation can fail after partial replacements, so an error-bearing module
+//! must not reach code generation. Evaluation may execute MIR and temporarily change the process
+//! panic hook; this file itself performs no filesystem or external-process work.
 //!
-//! Source-preserving forms are never qualified: Faber re-emission keeps the
-//! authored text, and the FHIR artifact is the neutral form itself. The
-//! exception is the target-native import check, which Faber re-emission still
-//! owes (a program bound to Python is not a Faber program for any other
-//! build).
+//! Package analysis can evaluate neutral providers before analyzing their importers, and can
+//! defer import-reaching bodies to linked package evaluation. Loaded units may lack source
+//! text; the caller still supplies a name and spans for diagnostics.
 
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticConvert};
@@ -26,7 +23,8 @@ use crate::semantic::passes::{float_literal_fold, import_target};
 
 /// Whether `target` keeps the authored form of constant expressions and
 /// `praefixum` bodies (Faber re-emission) or is the neutral artifact itself
-/// (FHIR). Neither folds floats nor evaluates anything.
+/// (FHIR). Neither folds floats nor evaluates anything during target qualification.
+/// This is a policy classification, not a backend-availability or evaluation-success check.
 #[must_use]
 pub fn keeps_authored_form(target: Target) -> bool {
     matches!(target, Target::HirFaber | Target::HirFhir)
@@ -43,7 +41,10 @@ pub fn keeps_authored_form(target: Target) -> bool {
 ///
 /// # Errors
 ///
-/// The unit's diagnostics extended with the sites that failed to evaluate.
+/// Takes the unit's existing diagnostics and returns them followed by evaluation/refolding
+/// failures. On error `unit.diagnostics` is empty, but successful replacements may remain.
+/// With no `runner` feature this succeeds without evaluating bodies; import deferral follows
+/// `config.defer_imported_praefixum`. `name` and peeled `body` label any new diagnostics.
 pub fn evaluate_praefixum_for_importers(
     unit: &mut AnalyzedModule,
     config: &Config,
@@ -61,7 +62,10 @@ pub fn evaluate_praefixum_for_importers(
 ///
 /// `name` and `body` give the diagnostics their file and source context; a
 /// loaded unit has no source text, so it passes an empty `body` and its
-/// diagnostics carry spans only.
+/// diagnostics carry spans only. The caller must keep the unit's HIR, type arena, interner,
+/// and semantic facts from the same analysis. Existing diagnostics stay on `unit`; this
+/// function returns only new qualification failures. A successful call can leave deferred
+/// bodies unevaluated, and builds without `runner` do not evaluate at all.
 ///
 /// With `config.defer_imported_praefixum` a unit whose `praefixum` sites reach
 /// an import is left unevaluated for the package layer, which links the
@@ -79,6 +83,51 @@ pub fn qualify_for_target(
     body: &str,
 ) -> Result<(), Vec<Diagnostic>> {
     let target = config.target;
+    let incompatible = unit
+        .resolver
+        .incompatible_device_body_modes(config.device_mode);
+    if !incompatible.is_empty() {
+        return Err(incompatible
+            .into_iter()
+            .map(|(namespace, member, found)| {
+                let callee = format!("{}.{}", unit.interner.resolve(namespace), unit.interner.resolve(member));
+                Diagnostic::error(format!(
+                    "compiled device body {callee} uses {} mode; this build uses {}",
+                    found.as_str(),
+                    config.device_mode.as_str(),
+                ))
+                .with_code("SEM008")
+                .with_file(name.to_owned())
+                .with_arg("issue", "nucleum_fragment_effect")
+                .with_arg("reason", "incompatible_body_mode")
+                .with_arg("callee", callee)
+                .with_arg("expected_mode", config.device_mode.as_str())
+                .with_arg("found_mode", found.as_str())
+            })
+            .collect());
+    }
+    // Loaded typed HIR is proof input, not permission to reuse a producer's
+    // compilation policy. Requalify required device scopes under this build.
+    let helpers = if config.device_mode == crate::driver::DeviceMode::Eligible {
+        unit.kernel_eligibility.eligible_helpers()
+    } else {
+        handroll::FxHashSet::default()
+    };
+    let legality = crate::semantic::passes::kernel_legality::check_with_eligible_helpers(
+        &unit.hir,
+        &unit.resolver,
+        &unit.types,
+        &unit.interner,
+        &unit.tensor_edge_policies,
+        &helpers,
+    );
+    if !legality.errors.is_empty() {
+        return Err(legality
+            .errors
+            .iter()
+            .map(|error| Diagnostic::from_semantic_error(name, body, error))
+            .collect());
+    }
     if target == Target::HirFhir {
         return Ok(());
     }
@@ -92,6 +141,8 @@ pub fn qualify_for_target(
     if keeps_authored_form(target) {
         return Ok(());
     }
+    // Float folding precedes execution so the scratch evaluation view sees the same folded
+    // expressions as the eventual backend, unless the caller explicitly preserves them.
     if !config.keep_authored_constants {
         float_literal_fold::fold(&mut unit.hir, &unit.types, &unit.interner);
     }

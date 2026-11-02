@@ -85,7 +85,11 @@ fn textus_to_littera_needs_exactly_one_scalar() {
         ok(Row::ToLittera, Value::Str("ü".into()), false),
         Value::Char('ü')
     ));
-    assert!(fails(Row::ToLittera, Value::Str(String::new()), false));
+    assert!(fails(
+        Row::ToLittera,
+        Value::Str(String::new().into()),
+        false
+    ));
     assert!(fails(Row::ToLittera, Value::Str("ab".into()), false));
 }
 

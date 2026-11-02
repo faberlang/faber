@@ -1,4 +1,34 @@
-//! Subchain emission signatures.
+//! Plan-shaped and emission-shaped kernel signatures for decomposition
+//! subchains.
+//!
+//! Two signature families live here. The PLAN-shaped signatures
+//! ([`contract_shape_signature`], [`transformer_shape_signature`])
+//! reconstruct just the contract facts the plan pass needs for a subchain
+//! slice the whole-function ABI synthesis cannot sign (a transpose whose
+//! return is not semantically its param, a matmul whose operands are
+//! locals produced by an earlier subchain). The EMISSION signatures
+//! ([`subchain_signature_for_emission`] and its transformer, elementwise,
+//! and explicit-output siblings) extend a plan-shaped signature with the
+//! subchain's data-flow surface: inputs read from earlier subchains and
+//! additional consumed outputs, so the emitters can bind every buffer.
+//!
+//! Boundary: input is the subchain's synthetic MIR function, the recipe
+//! contract or op, the validation context, the consumed-output locals,
+//! and — for the source-aware forms — the original function the subchain
+//! was decomposed from. Output is a [`MirKernelSignature`] or a typed
+//! [`PlanMappingError`].
+//!
+//! Invariant across the seam: a local must bind at the same element count
+//! and carry the same source-local identity in every subchain that touches
+//! it, or the cross-kernel unification downstream sees two shapes for one
+//! buffer. Run-time-shaped tensors bind at the launch-time marker count
+//! (`crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT`) instead of a literal
+//! product.
+//!
+//! Failure policy: fail closed with a typed [`PlanMappingError`] when a
+//! tensor type, layout, or local cannot be resolved, or when the subchain's
+//! shape contradicts the contract. Nothing here emits text, reads files, or
+//! mutates the input functions.
 
 use super::{
     PlanMappingError, is_contract_recipe_op, is_recipe_op, kernel_matmul_shapes,
@@ -11,15 +41,11 @@ use crate::abi::{
 };
 use crate::{
     MirCollectionOp, MirConstant, MirFunction, MirIntrinsic, MirKernelDispatchSize, MirLayoutKind,
-    MirLocalId, MirOperand, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType,
-    MirValidationContext, MirValueKind, MirWorkgroupSize,
+    MirLocalId, MirOperand, MirPlaceBase, MirRuntimeCall, MirScalarLayout, MirStatementKind,
+    MirType, MirValidationContext, MirValueKind, MirWorkgroupSize,
 };
 use radix_lexer::Interner;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
-
-// ---------------------------------------------------------------------------
-// SUBCHAIN SIGNATURES
-// ---------------------------------------------------------------------------
 
 /// First collection runtime call that satisfies `visit`, in statement-scan
 /// order. Shared by the recipe-operand, destination, and shape scans so each
@@ -44,6 +70,10 @@ fn find_collection_call<'a, T>(
     None
 }
 
+/// The first collection runtime call whose op satisfies `pred`, in
+/// statement-scan order, together with its destination place. The matmul,
+/// recipe-operand, and gather scans below share it so each site names the
+/// op it wants instead of re-walking the body.
 pub(super) fn first_collection_call(
     function: &MirFunction,
     pred: impl Fn(MirCollectionOp) -> bool,
@@ -66,25 +96,23 @@ fn tensor_element_ty(
     Ok(MirType::semantic(*element))
 }
 
+/// Whether a scalar layout is supported by the subchain data-flow boundary.
+/// The shared ABI may describe f64 scalars for native targets, but this
+/// subchain path has not proved their end-to-end transport and must refuse
+/// them until that path is implemented.
+fn is_subchain_data_flow_scalar_layout(scalar: MirScalarLayout) -> bool {
+    scalar != MirScalarLayout::F64 && crate::tensor_type::is_kernel_element_layout(scalar)
+}
+
 /// The buffer element type and element count for a data-flow input bound by
-/// [`subchain_signature_for_emission`] — a subchain param beyond the recipe
-/// operands (a local read from an earlier subchain).
+/// [`subchain_signature_for_emission`] beyond the recipe operands.
 ///
 /// Tensors bind at their device-view element type and literal dim product
-/// ([`tensor_element_ty`] / [`crate::tensor_type::tensor_literal_dims`]); a scalar data-flow
-/// param (S5-W-A1: the companion's scalar upstream seed) binds as a
-/// 1-element input at the scalar's own type — mirroring how the ABI scalar
-/// kernel path treats `F32`/`I32`/`U32`
-/// ([`crate::tensor_type::is_kernel_element_layout`]).
-///
-/// **Fail-closed f64 scalars (S5A-U2):** an f64-class scalar data-flow value
-/// is outside the kernel scalar surface and stays fail-closed with the ABI's
-/// typed `kernel scalar layout f64` diagnostic — there is no graph-wide
-/// f64→f32 narrowing, because graph shape proves nothing about an individual
-/// f64 scalar's value (the Stage 5 CTO correction, S5A-U2). The MLP's
-/// scalar-return lane is f32 end-to-end (the fixture returns f32 and its
-/// upstream seed is f32), so it never enters this arm. Non-scalar,
-/// non-tensor layouts stay fail-closed with a typed diagnostic.
+/// (`tensor_element_ty` / `crate::tensor_type::tensor_literal_dims`). Kernel
+/// scalars bind as one element at their own type. The shared ABI's f64 scalar
+/// legality does not establish this subchain path's transport support, so f64
+/// remains fail-closed here with the typed `kernel scalar layout f64`
+/// diagnostic. Other non-scalar, non-tensor layouts also stay fail-closed.
 pub(crate) fn data_flow_element_ty_and_count(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -94,25 +122,33 @@ pub(crate) fn data_flow_element_ty_and_count(
         .layout_for_type(ty)
         .map_err(|error| PlanMappingError::mapping(error.message))?;
     match layout.kind {
-        MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar) => {
-            Ok((ty, 1))
-        }
+        MirLayoutKind::Scalar(scalar) if is_subchain_data_flow_scalar_layout(scalar) => Ok((ty, 1)),
         MirLayoutKind::Scalar(scalar) => Err(PlanMappingError::mapping(format!(
             "kernel scalar layout {}",
             scalar.spelling()
         ))),
         MirLayoutKind::DeviceView(_) => {
             let element_ty = tensor_element_ty(ty, validation)?;
-            let count = crate::tensor_type::tensor_literal_dims(ty, validation)
-                .map_err(PlanMappingError::mapping)?
-                .into_iter()
-                .fold(1u64, u64::saturating_mul);
+            let dims = crate::tensor_type::tensor_literal_dims(ty, validation)
+                .map_err(PlanMappingError::mapping)?;
+            let count = literal_dim_product(&dims)?;
             Ok((element_ty, count))
         }
         _ => Err(PlanMappingError::mapping(
             "data-flow input requires a tensor or kernel-scalar type",
         )),
     }
+}
+
+/// Product of literal extents for a resource count. The shared checker rejects zero, overflow,
+/// and the reserved run-time marker so literal resources can never masquerade as run-time shaped.
+fn literal_dim_product(dims: &[u64]) -> Result<u64, PlanMappingError> {
+    let typed_dims = dims
+        .iter()
+        .copied()
+        .map(crate::tensor_type::Dim::Literal)
+        .collect::<Vec<_>>();
+    crate::tensor_type::dims_product_checked(&typed_dims).map_err(PlanMappingError::mapping)
 }
 
 /// Resolve a data-flow buffer's kernel element type and extent, preserving a
@@ -127,9 +163,7 @@ pub(crate) fn data_flow_element_ty_and_count_or_runtime(
         .layout_for_type(ty)
         .map_err(|error| PlanMappingError::mapping(error.message))?;
     match layout.kind {
-        MirLayoutKind::Scalar(scalar) if crate::tensor_type::is_kernel_element_layout(scalar) => {
-            Ok((ty, 1))
-        }
+        MirLayoutKind::Scalar(scalar) if is_subchain_data_flow_scalar_layout(scalar) => Ok((ty, 1)),
         MirLayoutKind::Scalar(scalar) => Err(PlanMappingError::mapping(format!(
             "kernel scalar layout {}",
             scalar.spelling()
@@ -173,6 +207,9 @@ fn recipe_operand_ty(
         })
 }
 
+/// A read-only storage-buffer input resource at `binding`, with no
+/// source-local identity: the caller patches `source_local` when the buffer
+/// belongs to a subchain local.
 fn storage_input(binding: u32, element_ty: MirType, count: u64) -> MirKernelResource {
     MirKernelResource {
         group: 0,
@@ -188,6 +225,8 @@ fn storage_input(binding: u32, element_ty: MirType, count: u64) -> MirKernelReso
     }
 }
 
+/// A write-only storage-buffer output resource at `binding`, likewise
+/// without a source-local identity until the caller patches one.
 fn storage_output(binding: u32, element_ty: MirType, count: u64) -> MirKernelResource {
     MirKernelResource {
         group: 0,
@@ -204,7 +243,7 @@ fn storage_output(binding: u32, element_ty: MirType, count: u64) -> MirKernelRes
 }
 
 /// Build the contract-shaped storage-buffer signature a recipe subchain
-/// carries (S5-U1 decomposition driver seam).
+/// carries (the decomposition driver seam).
 ///
 /// The full ABI synthesis (`MirKernelSignature::storage_buffer_kernel`)
 /// cannot build a signature for an arbitrary subchain slice — a rectangular
@@ -215,8 +254,8 @@ fn storage_output(binding: u32, element_ty: MirType, count: u64) -> MirKernelRes
 /// device-view element counts and the output buffer sized from the resolved
 /// dispatch contract (reduction partials / matmul M·N / transpose M·N),
 /// with the corrected workgroup/dispatch [`CollectionOpContract`] applies.
-/// [`CollectionKernelPlan::from_contract`]'s signature-matching checks then
-/// pass for the subchain exactly as they do for a whole-function kernel.
+/// [`from_contract`](crate::kernel_plan::CollectionKernelPlan::from_contract)
+/// checks the subchain signature exactly as it does a whole-function kernel.
 ///
 /// Extra data-flow inputs (locals read from earlier subchains) are NOT part
 /// of this signature: they are a device-program buffer concern, not a plan
@@ -295,8 +334,8 @@ pub fn contract_shape_signature(
             })?;
             let (left_ty, right_ty) = matmul_operand_tys(function)?;
             let element_ty = tensor_element_ty(left_ty, validation)?;
-            // U1 head-axis: the signature describes the buffers the launch
-            // binds — the operands' FULL tensor extents (`batch·M·K` left,
+            // The signature describes the buffers the launch binds — the
+            // operands' FULL tensor extents (`batch·M·K` left,
             // `right_batch·K·N` right, `batch·M·N` output), never the bare
             // rank-2 dims. `from_contract` re-derives the batch counts
             // from exactly these extents.
@@ -331,7 +370,7 @@ pub fn contract_shape_signature(
         CollectionOpContract::MatMul {
             dispatch: MatMulDispatch::Runtime,
         } => {
-            // Run-time extents (design note item 4): operand and output
+            // Run-time extents: operand and output
             // buffers are runtime-shaped; M, K and N travel as
             // `TensorAxisExtent` resources appended after the output. The
             // grid comes from the call-site shapes at launch, so
@@ -384,8 +423,9 @@ pub fn contract_shape_signature(
         CollectionOpContract::Transpose { m, n } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorTranspose)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            signature.input = storage_input(0, element_ty, m.saturating_mul(n));
-            signature.output = storage_output(1, element_ty, m.saturating_mul(n));
+            let count = literal_dim_product(&[m, n])?;
+            signature.input = storage_input(0, element_ty, count);
+            signature.output = storage_output(1, element_ty, count);
             signature.output.source_local =
                 recipe_destination_local_for(function, MirCollectionOp::TensorTranspose);
             signature.workgroup = MirWorkgroupSize {
@@ -394,19 +434,19 @@ pub fn contract_shape_signature(
                 z: 1,
             };
             signature.dispatch_size = MirKernelDispatchSize {
-                x: m.saturating_mul(n),
+                x: count,
                 y: 1,
                 z: 1,
             };
         }
-        // U3 head-axis: the signature describes the buffers the launch
-        // binds — the batched operand's FULL `batch·M·N` extent, never the
+        // The signature describes the buffers the launch binds — the
+        // batched operand's FULL `batch·M·N` extent, never the
         // bare per-batch dims. `from_contract` re-derives the batch count
         // from exactly this extent.
         CollectionOpContract::BatchedTranspose { batch, m, n } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorTranspose)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let count = batch.saturating_mul(m).saturating_mul(n);
+            let count = literal_dim_product(&[batch, m, n])?;
             signature.input = storage_input(0, element_ty, count);
             signature.output = storage_output(1, element_ty, count);
             signature.output.source_local =
@@ -432,11 +472,13 @@ pub fn contract_shape_signature(
         } => {
             let left_ty = recipe_operand_ty(function, MirCollectionOp::TensorQuantizedMatMul)?;
             let element_ty = tensor_element_ty(left_ty, validation)?;
-            signature.input = storage_input(0, element_ty, m.saturating_mul(k));
-            signature
-                .extra_inputs
-                .push(storage_input(1, element_ty, k.saturating_mul(n)));
-            signature.output = storage_output(2, element_ty, m.saturating_mul(n));
+            signature.input = storage_input(0, element_ty, literal_dim_product(&[m, k])?);
+            signature.extra_inputs.push(storage_input(
+                1,
+                element_ty,
+                literal_dim_product(&[k, n])?,
+            ));
+            signature.output = storage_output(2, element_ty, literal_dim_product(&[m, n])?);
             signature.output.source_local =
                 recipe_destination_local_for(function, MirCollectionOp::TensorQuantizedMatMul);
             signature.workgroup = MirWorkgroupSize {
@@ -461,13 +503,13 @@ pub fn contract_shape_signature(
         } => {
             let left_ty = recipe_operand_ty(function, MirCollectionOp::TensorGroupedMatMul)?;
             let element_ty = tensor_element_ty(left_ty, validation)?;
-            signature.input = storage_input(0, element_ty, m.saturating_mul(k));
+            signature.input = storage_input(0, element_ty, literal_dim_product(&[m, k])?);
             signature.extra_inputs.push(storage_input(
                 1,
                 element_ty,
-                groups.saturating_mul(k).saturating_mul(n),
+                literal_dim_product(&[groups, k, n])?,
             ));
-            signature.output = storage_output(2, element_ty, m.saturating_mul(n));
+            signature.output = storage_output(2, element_ty, literal_dim_product(&[m, n])?);
             signature.output.source_local =
                 recipe_destination_local_for(function, MirCollectionOp::TensorGroupedMatMul);
             signature.workgroup = MirWorkgroupSize {
@@ -481,22 +523,18 @@ pub fn contract_shape_signature(
                 z: 1,
             };
         }
-        // PGC-R5 (verdict 91fe3d59): the row-reduction family. Resources
-        // are the SAME facts the transformer seam builds (input at the
-        // flattened dims, RMSNorm's gamma as the typed extra input with the
-        // output at binding 2, output at the flattened dims); only the
-        // launch geometry is the row-reduction contract (one workgroup per
-        // row). A mixed subchain (additional consumed outputs) keeps the
-        // generic 1D dispatch — a rows grid would under-cover the extra
-        // output writes (the R6 P1 union-dispatch law).
+        // The row-reduction family. The recipe keeps its typed input/output resources; only
+        // the launch geometry changes to one workgroup per row. A mixed subchain (additional
+        // consumed outputs) keeps the generic 1D dispatch — a rows grid would under-cover the
+        // extra output writes (the union-dispatch law).
         CollectionOpContract::RowReduction { rows, width } => {
             let op = find_collection_call(function, |op, _, _| {
-                (op == MirCollectionOp::TensorRmsNorm).then_some(op)
+                matches!(op, MirCollectionOp::TensorRmsNorm).then_some(op)
             })
             .unwrap_or(MirCollectionOp::TensorCausalMaskedSoftmax);
             let operand_ty = recipe_operand_ty(function, op)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let extent = rows.saturating_mul(width);
+            let extent = literal_dim_product(&[rows, width])?;
             signature.input = storage_input(0, element_ty, extent);
             signature.output = storage_output(1, element_ty, extent);
             signature.output.source_local = recipe_destination_local_for(function, op);
@@ -595,7 +633,7 @@ pub fn contract_shape_signature(
         } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorSsmConv1d)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let extent = length.saturating_mul(channels);
+            let extent = literal_dim_product(&[length, channels])?;
             signature.input = storage_input(0, element_ty, extent);
             signature.output = storage_output(1, element_ty, extent);
             signature.output.source_local =
@@ -616,7 +654,7 @@ pub fn contract_shape_signature(
         } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorSsmScan)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;
-            let extent = length.saturating_mul(state_dim);
+            let extent = literal_dim_product(&[length, state_dim])?;
             signature.input = storage_input(0, element_ty, extent);
             signature.output = storage_output(1, element_ty, extent);
             signature.output.source_local =
@@ -637,8 +675,7 @@ pub fn contract_shape_signature(
 }
 
 /// Build the transformer-shaped storage-buffer signature a transformer
-/// recipe subchain carries (S6-P1 seam, the sibling of
-/// [`contract_shape_signature`]).
+/// recipe subchain carries (the sibling of [`contract_shape_signature`]).
 ///
 /// The transformer recipes have no `CollectionOpContract` variant, so the
 /// plan pass cannot resolve one; the seam reconstructs exactly the facts the
@@ -647,9 +684,9 @@ pub fn contract_shape_signature(
 /// index peer as an extra read input, and the output buffer at the flattened
 /// output dims (input dims for the same-shape softmax/LN recipes; input dims
 /// minus the reduced axis for `TensorSumAxis`), under the generic 1D contract
-/// the ABI applies to these kernels. [`CollectionKernelPlan::from_transformer_op`]'s
-/// element-count cross-checks then pass for the subchain exactly as they do
-/// for a whole-function kernel.
+/// the ABI applies to these kernels. The element-count cross-checks in
+/// [`from_transformer_op`](crate::kernel_plan::CollectionKernelPlan::from_transformer_op)
+/// then pass exactly as they do for a whole-function kernel.
 ///
 /// # Errors
 /// Returns [`PlanMappingError`] when the transformer recipe's typed shape
@@ -660,6 +697,19 @@ pub fn transformer_shape_signature(
     op: MirCollectionOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
+    let runtime_rowop_dims = matches!(
+        op,
+        MirCollectionOp::TensorSoftmax
+            | MirCollectionOp::TensorLayerNorm
+            | MirCollectionOp::TensorRmsNorm
+            | MirCollectionOp::TensorCausalMaskedSoftmax
+    )
+    .then(|| crate::kernel_plan::transformer_recipe_shape_typed(function, validation, op))
+    .flatten()
+    .filter(|(dims, _)| {
+        dims.iter()
+            .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
+    });
     let (dims, axis) = if op == MirCollectionOp::TensorGather {
         // Gather plan facts support run-time dimensions; the signature uses
         // the typed table shape directly instead of the literal-only recipe
@@ -679,6 +729,8 @@ pub fn transformer_shape_signature(
             ));
         }
         (Vec::new(), 0)
+    } else if let Some((_, axis)) = &runtime_rowop_dims {
+        (Vec::new(), *axis)
     } else {
         crate::kernel_plan::transformer_recipe_shape(function, validation, op).ok_or_else(|| {
             PlanMappingError::mapping(format!(
@@ -700,17 +752,22 @@ pub fn transformer_shape_signature(
     let input_count = if op == MirCollectionOp::TensorGather {
         let dims = crate::tensor_type::tensor_dims(operand_ty, validation)
             .map_err(PlanMappingError::mapping)?;
-        runtime_capable_dim_product(&dims)
+        runtime_capable_dim_product(&dims)?
+    } else if runtime_rowop_dims.is_some() {
+        crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
     } else {
-        dims.iter().copied().fold(1u64, u64::saturating_mul)
+        literal_dim_product(&dims)?
     };
     let output_count = if op == MirCollectionOp::TensorSumAxis {
-        dims.iter()
+        let reduced_dims = dims
+            .iter()
             .enumerate()
             .filter(|(index, _)| *index as u64 != axis)
-            .fold(1u64, |acc, (_, &dim)| acc.saturating_mul(dim))
+            .map(|(_, &dim)| dim)
+            .collect::<Vec<_>>();
+        literal_dim_product(&reduced_dims)?
     } else if op == MirCollectionOp::TensorGather {
-        // GI3-1: the row-gather result shape `[T, D]` is typed on the
+        // The row-gather result shape `[T, D]` is typed on the
         // statement; a run-time axis carries the launch-shaped marker.
         gather_return_count(function, validation)?
     } else {
@@ -728,7 +785,7 @@ pub fn transformer_shape_signature(
         called_builtins: Vec::new(),
         // The generic 1D contract the ABI applies to kernels without a
         // collection-op contract (the transformer recipes have none); the
-        // emitter units (S6-P2/P3) own the row-wise thread mapping under it.
+        // emitter units own the row-wise thread mapping under it.
         workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
         dispatch_size: MirKernelDispatchSize {
             x: output_count,
@@ -763,7 +820,7 @@ pub fn transformer_shape_signature(
         ));
         signature.output.binding = 2;
     }
-    // Council-8 CB-3: the axis-reduction producer stamps its
+    // The axis-reduction producer stamps its
     // producer-defined reduced-resource projection on the reduced OUTPUT
     // resource — the mapping a keep-dims consumer uses to address the
     // reduced buffer. The fact is carried (plan → resource → wire version),
@@ -772,12 +829,12 @@ pub fn transformer_shape_signature(
         signature.output.reduced_projection =
             crate::kernel_plan::axis_reduction_projection(&dims, axis);
     }
-    // GI3-1: the row-gather recipe binds its id vector as the signature's
+    // The row-gather recipe binds its id vector as the signature's
     // first extra input (binding 1, the kernel-index element type), sized
     // from the typed return dims; a run-time row axis uses the launch-shaped
     // marker. The output moves to binding 2. Gather values remain run-time
-    // tokens, never inferred from source text (A3), and the emitted body
-    // bounds-checks each token against the table row count (SEC-G1).
+    // tokens, never inferred from source text, and the emitted body
+    // bounds-checks each token against the table row count.
     if op == MirCollectionOp::TensorGather {
         let ids_local = gather_ids_local(function).ok_or_else(|| {
             PlanMappingError::mapping(
@@ -802,9 +859,24 @@ pub fn transformer_shape_signature(
         signature.extra_inputs.push(ids_input);
         signature.output.binding = 2;
     }
+    if let Some((dims, _)) = &runtime_rowop_dims {
+        let input_binding = signature.input.binding;
+        crate::abi::append_tensor_axis_extent_resources(
+            &mut signature,
+            dims,
+            input_binding,
+            validation,
+        )
+        .map_err(|error| PlanMappingError::mapping(error.message))?;
+    }
     Ok(signature)
 }
 
+/// Bind `RMSNorm`'s affine peers as kernel resources: the optional epsilon
+/// parameter at binding 1 (a literal epsilon is specialized into the recipe
+/// plan and binds nothing), then the mandatory gamma vector, shifting the
+/// output past them. The input order x, (epsilon,) gamma, out is the stable
+/// order both the plan lookup and the emitters rely on.
 fn bind_rms_norm_affine_resources(
     signature: &mut MirKernelSignature,
     function: &MirFunction,
@@ -828,7 +900,8 @@ fn bind_rms_norm_affine_resources(
         )
     })?;
     let gamma_ty = function_local_ty(function, gamma_local)?;
-    let (gamma_element_ty, gamma_count) = data_flow_element_ty_and_count(gamma_ty, validation)?;
+    let (gamma_element_ty, gamma_count) =
+        data_flow_element_ty_and_count_or_runtime(gamma_ty, validation)?;
     let gamma_binding = if epsilon_local.is_some() { 2 } else { 1 };
     signature.extra_inputs.push(storage_input_with_local(
         gamma_binding,
@@ -841,21 +914,19 @@ fn bind_rms_norm_affine_resources(
 }
 
 /// The product of typed dimensions for a device resource. Any launch-bound
-/// axis makes its flattened count run-time shaped.
-fn runtime_capable_dim_product(dims: &[crate::tensor_type::Dim]) -> u64 {
-    if dims
-        .iter()
-        .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
-    {
-        return crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+/// axis makes its flattened count run-time shaped, but known literal failures
+/// are still refused before that marker can be returned.
+fn runtime_capable_dim_product(dims: &[crate::tensor_type::Dim]) -> Result<u64, PlanMappingError> {
+    match crate::tensor_type::dims_product_checked(dims) {
+        Ok(count) => Ok(count),
+        Err(crate::tensor_type::NON_LITERAL_DIM_MESSAGE) => {
+            Ok(crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT)
+        }
+        Err(message) => Err(PlanMappingError::mapping(message)),
     }
-    dims.iter().fold(1u64, |product, dim| match dim {
-        crate::tensor_type::Dim::Literal(count) => product.saturating_mul(*count),
-        crate::tensor_type::Dim::Runtime => product,
-    })
 }
 
-/// The row-gather return element count (GI3-1): the product of the gather
+/// The row-gather return element count: the product of the gather
 /// statement's typed `[T, D]` dims, or the run-time marker when an axis is
 /// bound at launch.
 fn gather_return_count(
@@ -863,7 +934,7 @@ fn gather_return_count(
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, PlanMappingError> {
     let dims = gather_statement_return_dims(function, validation)?;
-    Ok(runtime_capable_dim_product(&dims))
+    runtime_capable_dim_product(&dims)
 }
 
 /// The typed dims of the gather statement's return type.
@@ -880,7 +951,7 @@ fn gather_statement_return_dims(
     crate::tensor_type::tensor_dims(call.return_ty, validation).map_err(PlanMappingError::mapping)
 }
 
-/// The row-gather id-vector length (GI3-1): the return dims' first element
+/// The row-gather id-vector length: the return dims' first element
 /// (`[T, D]`), including its run-time-shaped marker when T is dynamic.
 fn gather_id_count(
     function: &MirFunction,
@@ -896,11 +967,11 @@ fn gather_id_count(
     }
 }
 
-/// The id vector's device element type (GI3-1, K7c): the ids are a rank-1
+/// The id vector's device element type: the ids are a rank-1
 /// `tensor<u32, [n]>`, whose element is already the kernel `numerus<u32>`
 /// index layout (the ABI's index surface). The ids' values are runtime
-/// tokens; the emitted body bounds-checks each against the table row count
-/// (SEC-G1). Any other ids operand (a `lista`, another element type) stays
+/// tokens; the emitted body bounds-checks each against the table row count.
+/// Any other ids operand (a `lista`, another element type) stays
 /// fail-closed with a typed diagnostic.
 fn gather_ids_element_ty(
     ids_ty: MirType,
@@ -974,8 +1045,8 @@ pub(super) fn rope_table_local(function: &MirFunction, op: MirCollectionOp) -> O
         .and_then(crate::read_analysis::operand_local)
 }
 
-/// The emission signature for a decomposition subchain kernel (S5-U1b
-/// emitter seam): the contract-shaped recipe resources plus the subchain's
+/// The emission signature for a decomposition subchain kernel (the emitter
+/// seam): the contract-shaped recipe resources plus the subchain's
 /// data-flow inputs as read inputs, with the recipe operands' source locals
 /// patched so the emitters' input-buffer wiring resolves.
 ///
@@ -990,18 +1061,18 @@ pub(super) fn rope_table_local(function: &MirFunction, op: MirCollectionOp) -> O
 ///
 /// Data-flow inputs bind after the recipe operands: tensor-typed params at
 /// their device-view element type and literal dim product, and scalar-typed
-/// params (S5-W-A1: the companion's scalar upstream seed, e.g. the MLP
+/// params (e.g. a companion subchain's scalar upstream seed, the MLP
 /// backward's f32 seed flowing into a Fill/Div) as 1-element inputs at the
 /// scalar's own type — mirroring the ABI kernel scalar surface
 /// (`F32`/`I32`/`U32`). An f64-class scalar stays fail-closed exactly as
 /// the ABI rejects it; other non-scalar, non-tensor layouts stay fail-closed
 /// with a typed diagnostic.
 ///
-/// D-2b-1: `outputs` is the subchain's consumed-output set (D-2a), the
-/// locals the synthetic exposes as kernel outputs. The first element is the
+/// `outputs` is the subchain's consumed-output set, the locals the
+/// synthetic exposes as kernel outputs. The first element is the
 /// primary (the contract-shaped [`MirKernelSignature::output`]); each
 /// ADDITIONAL output (`outputs[1..]`, the consumed elementwise destinations
-/// a later subchain reads) binds as an [`MirKernelSignature::extra_output`]
+/// a later subchain reads) binds as a [`MirKernelSignature::extra_outputs`] entry
 /// after the primary, sized from its local's type exactly like the input
 /// data-flow resolution (device-view element type + literal dim product).
 /// `outputs.len() == 1` keeps the existing single-output shape.
@@ -1020,9 +1091,9 @@ pub fn subchain_signature_for_emission(
     subchain_signature_for_emission_with_source(function, contract, validation, outputs, None)
 }
 
-/// The source-aware form of [`subchain_signature_for_emission`] (widened
-/// d8518267 seam repair): `source` is the ORIGINAL function the subchain was
-/// decomposed from. The data-flow count resolution uses it to bind a
+/// The source-aware form of [`subchain_signature_for_emission`]: `source`
+/// is the ORIGINAL function the subchain was decomposed from. The data-flow
+/// count resolution uses it to bind a
 /// `TensorSumAxis`-produced input at the REDUCED count — the same count the
 /// producing subchain's seam output carries — so the emitters' and the faber
 /// constructor's cross-kernel unification see one shape per local
@@ -1043,29 +1114,27 @@ pub fn subchain_signature_for_emission_with_source(
 ) -> Result<MirKernelSignature, PlanMappingError> {
     let mut signature = contract_shape_signature(function, contract, validation)?;
     let operands = recipe_operand_locals(function)?;
-    let mut bound: Vec<MirLocalId> = Vec::new();
     for (binding, local) in operands.iter().copied().enumerate() {
         if binding == 0 {
             signature.input.source_local = Some(local);
         } else if let Some(extra) = signature.extra_inputs.get_mut(binding - 1) {
             extra.source_local = Some(local);
         }
-        bound.push(local);
     }
     finish_subchain_emission_signature(
         function,
         validation,
         outputs,
         &mut signature,
-        &bound,
+        &operands,
         source,
     )?;
     Ok(signature)
 }
 
 /// The emission signature for the decomposition subchain that stores into the
-/// source function's explicit output parameter ([`crate::kernel_decomposition::KernelSubchain::output_param`]
-/// `Some`).
+/// source function's explicit output parameter
+/// ([`crate::kernel_decomposition::KernelSubchain::output_param`] `Some`).
 ///
 /// That subchain is the indexed-view kernel the source is: its synthetic
 /// declares the slice's inputs, the output parameter `y` and the source's
@@ -1119,7 +1188,7 @@ pub fn explicit_output_subchain_signature(
 
 /// Whether a subchain's data-flow surface carries a run-time-shaped buffer:
 /// any non-vacuum param type or any outputs local type whose tensor shape has
-/// a run-time extent ([`crate::tensor_type::Dim::Runtime`]). Callers use this
+/// a run-time extent (`crate::tensor_type::Dim::Runtime`). Callers use this
 /// to pick the runtime-aware [`elementwise_subchain_signature_for_emission`]
 /// over the literal-only ABI synthesis, whose buffer element counts cannot
 /// carry a run-time extent. A param/local type that is not a tensor (e.g. a
@@ -1148,7 +1217,7 @@ pub fn subchain_has_runtime_shaped_buffer(
 /// (the first at binding 0, the rest as extra inputs at the following
 /// bindings), then the outputs bind — the primary as the signature output,
 /// each additional consumed output as an extra output — all sized by
-/// [`data_flow_element_ty_and_count_or_runtime`] so a run-time-shaped tensor
+/// `data_flow_element_ty_and_count_or_runtime` so a run-time-shaped tensor
 /// binds at the [`crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT`] marker instead
 /// of failing the literal-dimension law. A run-time-shaped surface appends one
 /// count-one `u32` [`MirKernelResourceKind::RuntimeExtent`] channel after the
@@ -1220,40 +1289,25 @@ pub fn elementwise_subchain_signature_for_emission(
         }
         next_binding = next_binding.saturating_add(1);
     }
-    // The launch geometry of a run-time-shaped surface is a per-call fact, and
-    // the generic one-dimensional rule rounds that call's element count up to
-    // whole `GENERIC_1D_WORKGROUP_X` workgroups: a non-aligned tail such as
-    // `[3, 7]` (21 elements) dispatches 128 invocations. The emitted body must
-    // therefore guard on the per-call count, not on the placeholder one-lane
-    // dispatch and not on nothing. Append the count channel — the same
-    // `RuntimeExtent` binding a scalar-shaped kernel carries, which the host
-    // populates with the written tensor's whole element count before dispatch
-    // — so every invocation past the last element returns before its first
-    // indexed load or store. The channel is count-typed (`numerus<u32>`) and
-    // only appended when that width resolves; a table without it leaves the
-    // surface unbounded, which the Metal emitter refuses at emission.
+    // Run-time launch geometry rounds the per-call count up to whole
+    // workgroups, so the body must guard indexed loads and stores with the
+    // host-bound count, not the one-lane placeholder dispatch. The count type
+    // must already exist in the frozen table; without it the Metal emitter
+    // refuses the unbounded surface.
     if runtime_shaped
         && let Some(extent_ty) = validation
             .types
             .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
     {
-        signature.extra_inputs.push(MirKernelResource {
-            group: 0,
-            binding: next_binding,
-            kind: MirKernelResourceKind::RuntimeExtent,
-            role: MirKernelResourceRole::Input,
-            access: MirKernelResourceAccess::Read,
-            element_ty: MirType::semantic(extent_ty),
-            element_count: 1,
-            source_local: None,
-            source_name: None,
-            reduced_projection: None,
-        });
+        signature.extra_inputs.push(runtime_extent_count_resource(
+            next_binding,
+            MirType::semantic(extent_ty),
+        ));
     }
     Ok(signature)
 }
 
-/// Append the runtime-extent count channel (U2/L7) to a run-time-shaped
+/// Append the runtime-extent count channel to a run-time-shaped
 /// elementwise emission signature.
 ///
 /// [`elementwise_subchain_signature_for_emission`] sizes a run-time-shaped
@@ -1317,7 +1371,7 @@ fn runtime_extent_count_resource(binding: u32, element_ty: MirType) -> MirKernel
 }
 
 /// The emission signature for a decomposition subchain kernel carrying a
-/// S6-P1 transformer recipe (S6-P1 seam): the transformer-shaped recipe
+/// transformer recipe (the transformer seam): the transformer-shaped recipe
 /// resources plus the subchain's data-flow inputs, with the recipe
 /// operand's source local patched so the emitters' input-buffer wiring
 /// resolves. Mirrors [`subchain_signature_for_emission`] for the
@@ -1343,9 +1397,9 @@ pub fn transformer_subchain_signature_for_emission(
     transformer_subchain_signature_for_emission_with_source(function, op, validation, outputs, None)
 }
 
-/// The source-aware form of [`transformer_subchain_signature_for_emission`]
-/// (widened d8518267 seam repair): `source` is the ORIGINAL function the
-/// subchain was decomposed from. The data-flow count resolution uses it to
+/// The source-aware form of [`transformer_subchain_signature_for_emission`]:
+/// `source` is the ORIGINAL function the subchain was decomposed from. The
+/// data-flow count resolution uses it to
 /// bind a `TensorSumAxis`-produced input at the REDUCED count — the same
 /// count this seam sizes the producing subchain's primary output at — so
 /// the emitters' and the faber constructor's cross-kernel unification see
@@ -1370,7 +1424,7 @@ pub fn transformer_subchain_signature_for_emission_with_source(
         signature.input.source_local = Some(operand);
         bound.push(operand);
     }
-    // GI3-1: the row-gather recipe binds its id vector as the
+    // The row-gather recipe binds its id vector as the
     // transformer-shaped signature's first extra input (binding 1) — the
     // same binding [`transformer_shape_signature`] synthesized, so the
     // data-flow pass never re-binds the ids as a separate input.
@@ -1402,7 +1456,7 @@ pub fn transformer_subchain_signature_for_emission_with_source(
         &bound,
         source,
     )?;
-    // Rule 11: a run-time row-gather reads its table's and its ids vector's
+    // A run-time row-gather reads its table's and its ids vector's
     // launch-bound extents from `TensorAxisExtent` resources. The
     // whole-function ABI appends those slots; a subchain emission signature
     // must carry the same ones, or the emitted body reads an extent buffer
@@ -1443,9 +1497,9 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     // elements of each tail output unwritten). The recipe arm writes its
     // reduced output at the flat index and the tuple tail guards each write
     // by its own extent, so the union dispatch never overruns the smaller
-    // recipe buffer (R6 P1, mirroring the elementwise multi-output union).
+    // recipe buffer (mirroring the elementwise multi-output union).
     apply_transformer_union_dispatch(&mut signature);
-    // PGC-R5 (verdict 91fe3d59): the row-reduction family hands its two
+    // The row-reduction family hands its two
     // ops to the contract geometry — one workgroup per row — whenever the
     // admission predicate resolves and the subchain has no additional
     // consumed outputs (a mixed subchain keeps the union 1D dispatch; the
@@ -1484,7 +1538,7 @@ pub fn transformer_subchain_signature_for_emission_with_source(
 
 /// Set a transformer subchain signature's dispatch to the union of its
 /// output extents: the recipe output plus every additional consumed output
-/// (the R6 P1 per-output-guard contract the elementwise multi-output ABI
+/// (the per-output-guard contract the elementwise multi-output ABI
 /// already applies). Same-shape recipes (softmax / layer-norm) keep their
 /// full-shape dispatch; the keep-dims `SumAxis` tail lifts it to the full
 /// elementwise tail extent.
@@ -1497,10 +1551,10 @@ fn apply_transformer_union_dispatch(signature: &mut MirKernelSignature) {
 
 /// The shared tail of the subchain emission signatures: the data-flow
 /// inputs beyond the bound recipe operands, the primary output binding, and
-/// the additional consumed outputs (D-2b-1).
+/// the additional consumed outputs.
 ///
-/// `source` is the ORIGINAL function the subchain was decomposed from (the
-/// widened d8518267 seam repair): the data-flow count resolution consults it
+/// `source` is the ORIGINAL function the subchain was decomposed from: the
+/// data-flow count resolution consults it
 /// so a `TensorSumAxis`-produced input binds at the REDUCED count — the same
 /// count the producing subchain's seam output carries — instead of the
 /// keep-dims local type's element product (the AIR `LayerNorm` VJP types
@@ -1549,21 +1603,23 @@ fn finish_subchain_emission_signature(
             continue;
         }
         let (element_ty, count) = data_flow_element_ty_and_count_or_runtime(param.ty, validation)?;
-        // S6-P1 seam repair (widened d8518267): a data-flow input that is a
-        // `TensorSumAxis` result of an EARLIER subchain binds at the REDUCED
+        // A data-flow input that is a `TensorSumAxis` result of an EARLIER
+        // subchain binds at the REDUCED
         // count the producer's seam output carries — the keep-dims local
         // type would over-size the buffer to the operand shape and the faber
         // (function, local) unification would see two shapes for one local
         // (VersionShapeConflict). The producing SumAxis statement lives in an
         // earlier subchain, so it is scanned from the SOURCE function.
-        // Council-8 CB-3: the producer-defined reduced-resource projection
+        // The producer-defined reduced-resource projection
         // rides the consumer input too — the keep-dims read is driven by
         // the carried fact, never by count-equality inference.
         let projection = source
             .and_then(|source| sum_axis_destination_projection(source, param.local, validation));
-        let count = source
-            .and_then(|source| sum_axis_destination_count(source, param.local, validation))
-            .unwrap_or(count);
+        let count = if let Some(source) = source {
+            sum_axis_destination_count(source, param.local, validation)?.unwrap_or(count)
+        } else {
+            count
+        };
         let mut input = storage_input_with_local(next_binding, element_ty, count, param.local);
         input.reduced_projection = projection;
         signature.extra_inputs.push(input);
@@ -1571,7 +1627,7 @@ fn finish_subchain_emission_signature(
     }
     // The primary output (the recipe output) binds after the inputs; each
     // ADDITIONAL consumed output binds its own storage-buffer output after
-    // it (D-2b-1).
+    // it.
     signature.output.binding = next_binding;
     next_binding = next_binding.saturating_add(1);
     for &output in outputs.iter().skip(1) {
@@ -1591,7 +1647,7 @@ fn finish_subchain_emission_signature(
 /// The reduced element count of a `TensorSumAxis` destination local in the
 /// source function — the flattening of the operand dims minus the reduced
 /// axis, exactly the count [`transformer_shape_signature`] sizes the
-/// reduction output at (SumAxis-specific: the CCI collection-op variants
+/// reduction output at (SumAxis-specific: the inference-recipe variants
 /// `TensorRmsNorm` / `TensorRope` / `TensorGather` have no `SumAxis` reduction
 /// semantics and are never matched). `None` when the local is not a
 /// `TensorSumAxis` destination — a data-flow input with no reduction
@@ -1600,18 +1656,21 @@ fn sum_axis_destination_count(
     source: &MirFunction,
     local: MirLocalId,
     validation: &MirValidationContext<'_>,
-) -> Option<u64> {
-    let (dims, axis) = sum_axis_destination_shape(source, local, validation)?;
-    Some(
-        dims.iter()
-            .enumerate()
-            .filter(|(index, _)| *index as u64 != axis)
-            .fold(1u64, |acc, (_, &dim)| acc.saturating_mul(dim)),
-    )
+) -> Result<Option<u64>, PlanMappingError> {
+    let Some((dims, axis)) = sum_axis_destination_shape(source, local, validation) else {
+        return Ok(None);
+    };
+    let reduced_dims = dims
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index as u64 != axis)
+        .map(|(_, &dim)| dim)
+        .collect::<Vec<_>>();
+    Ok(Some(literal_dim_product(&reduced_dims)?))
 }
 
 /// The producer-defined reduced-resource projection of a `TensorSumAxis`
-/// destination local in the source function (council-8 CB-3): `axis_extent`
+/// destination local in the source function: `axis_extent`
 /// (`dims[axis]`) + `inner_stride` (the dim product after the axis). This is
 /// the fact a keep-dims consumer carries on its input resource so the
 /// reduced read is never reconstructed from element count — which is
@@ -1629,7 +1688,7 @@ fn sum_axis_destination_projection(
 
 /// The operand dims + reduction axis of a `TensorSumAxis` destination local
 /// in the source function — the shared scan behind the reduced count and the
-/// reduced-resource projection (council-8 CB-3). `None` when the local is
+/// reduced-resource projection. `None` when the local is
 /// not a `TensorSumAxis` destination with resolvable shape facts.
 fn sum_axis_destination_shape(
     source: &MirFunction,
@@ -1660,15 +1719,16 @@ fn sum_axis_destination_shape(
 }
 
 /// The local a recipe statement produces (its destination place's base
-/// local), if the destination is a plain local (A2-2b) — matched to the
-/// RECIPE op specifically (D-2b verification, hand-5's hypothesis): a
+/// local), if the destination is a plain local — matched to the
+/// RECIPE op specifically: a
 /// subchain slice can fold elementwise collection statements BEFORE the
 /// recipe, and the primary output `source_local` must bind the RECIPE result,
 /// never an elementwise destination — a misbound `[2]`-count reduction
 /// output would carry a `[2,8]`-shaped source local and conflate with the
 /// elementwise buffer. The recipe ops carry no `CollectionOpContract`
 /// variant (transformer) or a contract the caller knows the op of
-/// (reduction/matmul/transpose), so the op is threaded in; the new CCI
+/// (reduction/matmul/transpose), so the op is threaded in; the
+/// inference-recipe
 /// collection-op variants (`TensorRmsNorm` / `TensorRope` / `TensorGather`)
 /// are never matched here unless they are the declared recipe op.
 ///
@@ -1809,7 +1869,7 @@ fn recipe_operand_locals(function: &MirFunction) -> Result<Vec<MirLocalId>, Plan
         // Projection layout is the const immediately before the kind, while
         // scores carry a scale const there. Fused CausalAttention reuses the
         // context kind with three tensor operands plus a scale const before
-        // the kind so WIRE v8 stays unchanged.
+        // the kind so the established wire shape stays unchanged.
         if matches!(kind, 0 | 1 | 2 | 3 | 6 | 7)
             || (kind == 5
                 && matches!(
@@ -1851,7 +1911,7 @@ fn storage_input_with_local(
 
 /// A write output resource carrying a source local (the subchain's
 /// ADDITIONAL consumed outputs the emission signature binds after the
-/// primary output — D-2b-1).
+/// primary output).
 fn storage_output_with_local(
     binding: u32,
     element_ty: MirType,

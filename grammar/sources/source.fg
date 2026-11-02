@@ -714,6 +714,7 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Control | `fac` | do block / post-test loop |
 # | Control | `itera` | for |
 # | Control | `machina` | device region modifier after `fac` (en `device`); contextual |
+# | Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
 # | Control | `perge` | continue |
 # | Control | `redde` | return |
 # | Control | `rumpe` | break |
@@ -1292,17 +1293,17 @@ type_argument   := labeled_type_argument | range_argument | sized_range_argument
 labeled_type_argument := IDENTIFIER ':' type_annotation
 # A range argument is the second argument of a store policy: the range refines
 # the explicit width inside which a store applies the policy
-# (`saturatus<u32, 0‥8>`, `exactus<i32, -2‥3>`, `modulus<u32, 0‥8>`). It is its
+# (`saturatus<u32, 0 ‥ 8>`, `exactus<i32, -2 ‥ 3>`, `modulus<u32, 0 ‥ 8>`). It is its
 # own slot, told apart from a type or a size by the range glyph after its first
-# bound. Both ends are always written: `0…` alone is a parse error
+# bound. Both ends are always written: `0 …` alone is a parse error
 # (`range_bound_required`). The half-open `‥` holds the low end up to, not
 # including, the high end; the inclusive `…` holds both. `∞` and `-∞` mean no
-# bound on that side. The policy word is mandatory: `u8<0‥8>` is
+# bound on that side. The policy word is mandatory: `u8<0 ‥ 8>` is
 # `ranged_policy_word_required`. The same slot is the second argument of `lista`
-# (`lista<T, magnitudo 1…∞>`): a list size range, trapping only, with no policy
-# word; there the range follows the `magnitudo` marker (`sized_range_argument`),
+# (`lista<T, magnitudo 1 … ∞>`): a list size range, trapping only, with no
+# policy word; there the range follows the `magnitudo` marker (`sized_range_argument`),
 # because a bare range bounds a value and a list's bound is a count. A bare
-# `lista<T, 4>` or `lista<T, 4‥8>` is `list_count_needs_size`, and a bare
+# `lista<T, 4>` or `lista<T, 4 ‥ 8>` is `list_count_needs_size`, and a bare
 # `queue<T, 4>`, `stack<T, 4>`, `textus<4>` or `ascii<4>` is `capacity_needs_size`:
 # a capacity is written after `magnitudo`.
 range_argument  := range_bound range_glyph range_bound
@@ -1337,10 +1338,11 @@ else_arm    := (block_stmt | ergo_joint statement) cape_clause?
 
 dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # A top-level `_` in the itera binder parses as the legacy unused loop-variable
-# identifier, not a destructuring wildcard. `ex` and `ab` admit the
-# comma-separated source series (`ex` lockstep zip, `ab` Cartesian product);
-# `de` stays single-source. Patterns bind only the single-source form.
-itera_stmt  := 'itera' ('ex' expression (',' expression)* | 'de' expression | 'ab' expression (',' expression)*) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+# identifier, not a destructuring wildcard. Each source clause opens with `ex`
+# or `ab`; comma-separated clauses are nested loops, while `et` joins clauses
+# into one lockstep walk. `de` remains a single-source key iteration.
+itera_stmt  := 'itera' (itera_clause ((',' | 'et') itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_clause := ('ex' | 'ab') expression
 itera_binding := array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
 # `apud` (C7, D3.1-D3.4): one name binds a `lista` position, a `tabula` key,
 # or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
@@ -1716,4 +1718,4 @@ proba_modifier := 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'ta
 praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? block_stmt
 
 fac_stmt := 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-fac_modifier := 'omnia' | 'machina'
+fac_modifier := 'omnia' | 'machina' | 'idonea'

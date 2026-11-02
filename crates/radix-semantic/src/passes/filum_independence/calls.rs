@@ -1,20 +1,22 @@
 //! Calls inside a `filum` body (or a reduction term), seen through.
 //!
-//! gpu-reset rule 12.7 inlines a kernel called from a kernel, so the proof
-//! analyses such a callee as if its body stood at the call site. The callee's
-//! tensor parameters take the storage of the call's arguments, its coordinate
-//! parameters take the arguments' coordinates, and its body meets the rules of
-//! the enclosing body unchanged. A call whose callee is itself a foreign value
-//! (a selectively imported target binding, or a method of one) is a host
-//! effect and declines as `foreign_call_effect`; a call to anything else keeps
-//! the `unproved_call_effect` decline.
+//! Device lowering inlines a kernel called from a kernel — one body, one
+//! lane — so the proof analyses such a callee as if its body stood at the
+//! call site. The callee's tensor parameters take the storage of the call's
+//! arguments, its coordinate parameters take the arguments' coordinates, and
+//! its body meets the rules of the enclosing body unchanged. A call whose
+//! callee is itself a foreign value (a selectively imported target binding,
+//! or a method of one) is a host effect and declines as
+//! `foreign_call_effect`; a call to anything else keeps the
+//! `unproved_call_effect` decline.
 //!
 //! The inlinable callees are the module's `@ nucleum` functions and instance
-//! methods (`fragment`s and entry kernels, public or private), synchronous and
-//! infallible. Their host-freedom is the kernel legality pass's verdict, which
-//! runs after this pass and is not consulted: this pass needs no more than its
-//! own rules, because every unproved effect in a callee body declines exactly
-//! as it would in the caller.
+//! methods (`fragment`s and entry kernels, public or private), synchronous,
+//! with `⇥ text` the only error channel they may declare. Their host-freedom
+//! is the kernel legality pass's verdict, which runs after this pass and is
+//! not consulted: this pass needs no more than its own rules, because every
+//! unproved effect in a callee body declines exactly as it would in the
+//! caller.
 //!
 //! A method call resolves statically: the receiver's type names one class
 //! (genus have no inheritance), and the class and method name name one method.
@@ -49,9 +51,9 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol};
 
-/// Deepest chain of helper calls analysed as inlined. Rule 12.7 inlines
-/// unconditionally for now; a chain past this bound is declined by name
-/// (`inline_depth_exceeded`) rather than analysed without limit.
+/// Deepest chain of helper calls analysed as inlined. The device lowering
+/// inlines unconditionally for now; a chain past this bound is declined by
+/// name (`inline_depth_exceeded`) rather than analysed without limit.
 pub(super) const MAX_INLINE_DEPTH: usize = 8;
 
 /// The issue a reduction term reports: the filum issue is about loops.
@@ -68,11 +70,14 @@ pub(super) struct Receiver {
 
 /// One inlinable callee and the facts its analysis reuses at every call.
 pub(super) struct Helper<'a> {
+    /// The callee's signature and body; a body is required for a helper to
+    /// exist at all.
     function: &'a HirFunction,
     /// Set for an instance method.
     receiver: Option<Receiver>,
+    /// The callee's own alias equations, built in per-parameter root mode.
     aliases: Aliases,
-    /// Defs one call owns: body locals and by-value scalar parameters.
+    /// Defs one call owns: body locals and non-aggregate parameters.
     owned: FxHashSet<DefId>,
     /// Whether a call can leave the caller's alias facts as they were: the
     /// body rebinds no parameter, stores into no field of parameter storage,
@@ -82,6 +87,8 @@ pub(super) struct Helper<'a> {
 
 /// The inlinable callees of one module, keyed by definition.
 pub(super) struct Module<'a> {
+    /// Every inlinable callee by its definition; instance methods are
+    /// reached through `methods` as well.
     helpers: FxHashMap<DefId, Helper<'a>>,
     /// Instance methods by (class, name): the static resolution of a method
     /// call, whether or not the method is a kernel.
@@ -89,6 +96,9 @@ pub(super) struct Module<'a> {
 }
 
 impl<'a> Module<'a> {
+    /// Index every inlinable callee of the module: each function item and
+    /// each struct method gets its alias equations and owned-def set built
+    /// once, then inertness is settled over the helper call graph.
     pub(super) fn build(hir: &'a HirModule, types: &TypeTable, interner: &Interner) -> Self {
         let mut helpers = FxHashMap::default();
         let mut methods = FxHashMap::default();
@@ -128,6 +138,8 @@ impl<'a> Module<'a> {
             }
         }
         let calls = mark_inert(&mut helpers, types, interner);
+        // Inertness is a whole-graph property: a helper that calls a
+        // non-inert helper must itself become non-inert, transitively.
         settle_inert(&mut helpers, &calls);
         Self { helpers, methods }
     }
@@ -173,6 +185,11 @@ enum Resolved<'m, 'a> {
     Opaque,
 }
 
+/// Register one callable as a helper if it qualifies: an inlinable kernel
+/// with a body. Its own locals and non-aggregate parameters join the
+/// owned-def set (a call owns them for the loop it runs in), and its alias
+/// equations are built in per-parameter root mode so a call site can map
+/// each parameter root to an argument's storage.
 fn add_helper<'a>(
     helpers: &mut FxHashMap<DefId, Helper<'a>>,
     def: DefId,
@@ -182,6 +199,8 @@ fn add_helper<'a>(
     interner: &Interner,
 ) {
     let Some(body) = &function.body else {
+        // A declaration without a body (an extern, an imported shape) has
+        // nothing to look through.
         return;
     };
     if !is_inlinable_kernel(function) {
@@ -189,6 +208,9 @@ fn add_helper<'a>(
     }
     let mut owned = Owned::default();
     owned.visit_block(body);
+    // Parameters of non-aggregate type join the owned set: their value is
+    // the callee's own for the call. Aggregate parameters (tensors,
+    // containers, genus) may alias caller storage and stay out.
     owned.defs.extend(
         function
             .params
@@ -276,12 +298,19 @@ fn settle_inert(helpers: &mut FxHashMap<DefId, Helper<'_>>, calls: &FxHashMap<De
 
 /// What a helper body can do to alias facts outside it.
 struct Reach<'a> {
+    /// The helper's own alias equations.
     aliases: &'a Aliases,
+    /// The helper's parameters (and `ego` for a method): the definitions a
+    /// store through which reaches the caller.
     params: FxHashSet<DefId>,
+    /// The module's helper definitions, to tell helper calls from others.
     helpers: &'a FxHashSet<DefId>,
     types: &'a TypeTable,
     interner: &'a Interner,
+    /// Set once the body does anything the caller's facts would have to
+    /// survive rather than recompute.
     disturbs: bool,
+    /// Helper definitions the body calls (candidates for the inert graph).
     calls: Vec<DefId>,
 }
 
@@ -319,10 +348,16 @@ impl HirVisitor for Reach<'_> {
         match &expr.kind {
             HirExpressionKind::Assign(target, _)
             | HirExpressionKind::ConversioAssign { target, .. } => self.store(target),
+            // A helper-to-helper call is inert iff the callee turns out
+            // inert (settled later); any other callee is opaque here.
             HirExpressionKind::Call(callee, ..) => match &callee.kind {
                 HirExpressionKind::Path(def) if self.helpers.contains(def) => self.calls.push(*def),
                 _ => self.disturbs = true,
             },
+            // Each of these can change alias facts the caller observes:
+            // opening a conversation (`ad`), writing existing storage
+            // (`⇇`), awaiting (`reddet`/`tacebit`), capturing a closure, or
+            // a routed conversion. One is enough to forfeit inertness.
             HirExpressionKind::Ad { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Reddet(_)
@@ -341,10 +376,11 @@ impl HirVisitor for Reach<'_> {
     }
 }
 
-/// Whether a callable is a kernel that rule 12.7 inlines: `@ nucleum`
+/// Whether a callable is a kernel the device lowering inlines: `@ nucleum`
 /// (fragment or entry, public or private) and synchronous. A kernel may
-/// declare `⇥ text` (KTHROW, ruling 2026-10-08): its failure follows the
-/// lane body's own recovery rules, and kernel legality admits no handler.
+/// declare `⇥ text`: its failure follows the lane body's own recovery rules,
+/// and kernel legality admits no handler, so the error channel stays within
+/// what a lane can do.
 pub(crate) fn is_inlinable_kernel(function: &HirFunction) -> bool {
     function.nucleum_role().is_some()
         && !function.is_async
@@ -379,7 +415,10 @@ fn is_dispatched_at_run_time(types: &TypeTable, ty: TypeId) -> bool {
 
 /// A helper being analysed as inlined at one call site.
 pub(super) struct Frame<'a> {
+    /// The inlined callee, for the recursion check.
     callee: DefId,
+    /// The callee's own alias equations: the terms a body access starts
+    /// from before `roots` maps it back into the caller's.
     aliases: &'a Aliases,
     /// Callee tensor parameter -> storage of the argument, already in the
     /// terms of the body that owns the loop.
@@ -391,6 +430,7 @@ pub(super) struct Frame<'a> {
 }
 
 impl<'a> BodyProof<'a> {
+    /// A proof cursor for one body, reporting declines under `issue`.
     pub(super) fn new(
         aliases: &'a Aliases,
         module: &'a Module<'a>,
@@ -405,6 +445,7 @@ impl<'a> BodyProof<'a> {
             interner,
             loops: Vec::new(),
             stack: Vec::new(),
+            range_stack: Vec::new(),
             frames: Vec::new(),
             accesses: Vec::new(),
             errors: Vec::new(),
@@ -436,6 +477,8 @@ impl<'a> BodyProof<'a> {
         for storage in facts.storage {
             let Some(argument) = frame.roots.get(&storage.root) else {
                 // A helper-local root: iteration-local, owned by the loop.
+                // No mapping exists because the callee minted it inside the
+                // body — its storage cannot reach the caller's.
                 resolved.merge(Facts {
                     storage: vec![storage],
                     unknown: false,
@@ -527,6 +570,11 @@ impl<'a> BodyProof<'a> {
         )
     }
 
+    /// Analyse the call to helper `def` as if its body stood at `expr`:
+    /// bind each parameter to its argument's facts, refuse the shapes the
+    /// mapping cannot judge (arity mismatch, spread or named arguments,
+    /// recursion, the depth bound, overlapping receiver roots), then walk
+    /// the callee body under the caller's rules with reads recorded.
     fn inline(
         &mut self,
         expr: &HirExpression,
@@ -536,11 +584,14 @@ impl<'a> BodyProof<'a> {
         args: &[HirCallArg],
     ) {
         let function = helper.function;
+        // Spread or named arguments defeat the positional parameter map.
         if args.len() != function.params.len()
             || args.iter().any(|arg| arg.spread || arg.name.is_some())
         {
             return self.decline_call(expr, "unproved_call_effect");
         }
+        // The same callee already on the frame stack would inline its own
+        // (still unfinished) body: that is recursion, not a bigger body.
         if self.frames.iter().any(|frame| frame.callee == def) {
             return self.decline_call(expr, "recursive_call");
         }
@@ -548,6 +599,9 @@ impl<'a> BodyProof<'a> {
             return self.decline_call(expr, "inline_depth_exceeded");
         }
         let frame = self.bind_arguments(def, helper, receiver, args);
+        // A method call must also keep its receiver's roots disjoint from
+        // its arguments': the body walk cannot see through the receiver's
+        // fields the way it can see two spelled arguments.
         if receiver.is_some() && self.roots_overlap(helper, &frame) {
             return self.decline_call(expr, "overlapping_call_arguments");
         }
@@ -558,8 +612,13 @@ impl<'a> BodyProof<'a> {
         }
         self.visit_arguments(args);
         let owner = *self.stack.last().expect("inside a filum loop");
+        // The callee's owned defs (its locals, its non-aggregate
+        // parameters) belong to the loop the call runs in, so its stores to
+        // them stay free.
         self.loops[owner].owned.extend(helper.owned.iter().copied());
         self.frames.push(frame);
+        // Arguments were visited under their own read-suppression; inside
+        // the body every read counts again.
         let before = std::mem::replace(&mut self.suppress_reads, false);
         if let Some(body) = &function.body {
             self.visit_block(body);
@@ -568,11 +627,18 @@ impl<'a> BodyProof<'a> {
         self.frames.pop();
     }
 
+    /// Record the decline for `reason`, then keep walking `expr`'s
+    /// subexpressions: an unproved callee still has arguments whose own
+    /// accesses need judging.
     fn decline_call(&mut self, expr: &HirExpression, reason: &str) {
         self.decline(expr.span, reason);
         walk_expr(self, expr);
     }
 
+    /// Build the frame for one call: each tensor parameter root maps to its
+    /// argument's storage facts, each parameter to its argument's coordinate,
+    /// and for a method the receiver's `ego` and tensor fields map to the
+    /// receiver expression and its projected fields.
     fn bind_arguments(
         &self,
         callee: DefId,
@@ -587,12 +653,16 @@ impl<'a> BodyProof<'a> {
             if param_root(param, self.types, ParamRoots::PerParam, &mut shared).is_some() {
                 roots.insert(param.def_id, self.facts_of(&arg.expr));
             }
-            let coord = coordinate(&arg.expr).and_then(|coord| self.map_coords(vec![coord])?.pop());
+            let coord = coordinate(self.current(), &arg.expr)
+                .and_then(|coord| self.map_coords(vec![coord])?.pop());
             coords.insert(param.def_id, coord);
         }
         if let (Some(model), Some(receiver)) = (&helper.receiver, receiver) {
             roots.insert(model.ego, self.facts_of(receiver));
             for (name, field) in &model.fields {
+                // Synthesize `receiver.<field>` to read the storage the
+                // receiver holds in that field; the synthesized node keeps
+                // the receiver's id and span so declines point somewhere.
                 let held = HirExpression {
                     id: receiver.id,
                     kind: HirExpressionKind::Field(Box::new(receiver.clone()), *name),
@@ -655,20 +725,17 @@ impl<'a> BodyProof<'a> {
     }
 }
 
-/// `scale * parameter + offset` with the parameter replaced by its argument.
+/// Each coordinate with its frame parameters replaced by the argument's
+/// coordinate: `c · p + rest` becomes `c · (argument) + rest`, folding
+/// constants into the offset. A parameter whose argument is not a provable
+/// address declines.
 fn substitute(frame: &Frame<'_>, coord: Coordinate) -> Option<Coordinate> {
-    let Some(parameter) = coord.variable else {
-        return Some(coord);
-    };
-    let argument = frame.coords.get(&parameter)?.as_ref()?;
-    Some(Coordinate {
-        variable: argument.variable,
-        scale: coord.scale.checked_mul(argument.scale)?,
-        offset: coord
-            .scale
-            .checked_mul(argument.offset)?
-            .checked_add(coord.offset)?,
-    })
+    let mut result = Coordinate::constant(coord.offset);
+    for (variable, coefficient) in coord.terms {
+        let argument = frame.coords.get(&variable)?.as_ref()?;
+        result = result.plus(&argument.clone().scaled(coefficient)?)?;
+    }
+    Some(result)
 }
 
 // ---------------------------------------------------------------------------
@@ -697,10 +764,13 @@ pub(super) fn reduction_term_errors(
 }
 
 struct ReductionTerms<'a> {
+    /// Alias equations of the function whose body is scanned.
     aliases: &'a Aliases,
+    /// The module's inlinable callees.
     module: &'a Module<'a>,
     types: &'a TypeTable,
     interner: &'a Interner,
+    /// Refusals found, one per write outside the reduction's own defs.
     errors: Vec<SemanticError>,
 }
 
@@ -749,6 +819,9 @@ impl HirVisitor for ReductionTerms<'_> {
 }
 
 impl ReductionTerms<'_> {
+    /// Prove one reduction term body: run the same inlined-call analysis over
+    /// it with the reduction's own binders and locals as the owned set, then
+    /// refuse every write whose storage the reduction does not own.
     fn term(&mut self, body: &HirBlock, owned: FxHashSet<DefId>) {
         let mut proof = BodyProof::new(
             self.aliases,
@@ -757,6 +830,8 @@ impl ReductionTerms<'_> {
             self.interner,
             REDUCTION_EFFECT_ISSUE,
         );
+        // The term body's own checks (typecheck's) already judge the
+        // arguments; the inlined analysis only needs the callee bodies.
         proof.skip_arguments = true;
         proof.loops.push(LoopCtx {
             coords: Vec::new(),
@@ -828,6 +903,8 @@ impl HirVisitor for TermCalls<'_> {
 /// to a named function can reach only its arguments (and what they reach);
 /// any other effect is opaque and poisons the whole function.
 pub(super) struct EffectScan<'a> {
+    /// The module's helper table, for inertness of named callees; `None`
+    /// treats every call as opaque.
     module: Option<&'a Module<'a>>,
     types: &'a TypeTable,
     interner: &'a Interner,
@@ -840,6 +917,10 @@ pub(super) struct EffectScan<'a> {
 }
 
 impl<'a> EffectScan<'a> {
+    /// A scan over one function body. `module` is `None` when the caller has
+    /// no helper table (the caller then treats every named call as opaque);
+    /// `locals` are the analysed function's params and locals, so a call
+    /// through one of them is known to be a closure value.
     pub(super) fn new(
         module: Option<&'a Module<'a>>,
         types: &'a TypeTable,
@@ -856,6 +937,9 @@ impl<'a> EffectScan<'a> {
         }
     }
 
+    /// Whether an argument carries a function value: a closure literal, or
+    /// an expression of function type. Such an argument can hand the callee
+    /// a callback, so the call is not confined to its arguments' storage.
     fn carries_function(&self, arg: &HirCallArg) -> bool {
         matches!(arg.expr.kind, HirExpressionKind::Clausura(..))
             || arg.expr.ty.is_some_and(|ty| {

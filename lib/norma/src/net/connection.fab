@@ -6,7 +6,9 @@ locale = "en"
 # net/connection.fab — TCP socket (connected byte stream)
 
 import from "norma:fault" fault
+
 import from "norma:net/endpoint" endpoint
+
 import from "norma:value" value
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
@@ -80,8 +82,5 @@ fn socket_local(Socket socket) → endpoint.Endpoint {
 }
 
 fn endpoint_from(value raw) → endpoint.Endpoint {
-    return endpoint.Endpoint {
-        host = value.get(raw, "host") ↦ string ⊥ "",
-        port = value.get(raw, "port") ↦ int ⊥ 0
-    }
+    return endpoint.Endpoint { host = value.get(raw, "host") ↦ string ⊥ "", port = value.get(raw, "port") ↦ int ⊥ 0 }
 }

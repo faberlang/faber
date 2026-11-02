@@ -290,10 +290,7 @@ fn scalar_mut_param_field_projection_writes_back_through_runner_frames() {
     let mut host = BufferHost::default();
     let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
     runner.push_frame(MirFunctionId(0), MirBlockId(0));
-    let fields = FxHashMap::from_iter([
-        (count, Value::Int(3)),
-        (label, Value::Str("kept".to_owned())),
-    ]);
+    let fields = FxHashMap::from_iter([(count, Value::Int(3)), (label, Value::Str("kept".into()))]);
     runner.frames.last_mut().expect("caller frame").seed_local(
         MirLocalId(0),
         Value::Record(Rc::new(RefCell::new(fields)), Rc::from([count, label])),
@@ -323,7 +320,7 @@ fn scalar_mut_param_field_projection_writes_back_through_runner_frames() {
     assert_eq!(fields.borrow().get(&count), Some(&Value::Int(7)));
     assert_eq!(
         fields.borrow().get(&label),
-        Some(&Value::Str("kept".to_owned()))
+        Some(&Value::Str("kept".into()))
     );
     assert_eq!(order.as_ref(), &[count, label]);
 }
@@ -524,7 +521,7 @@ fn repeated_numbered_hole_reads_one_argument() {
         )
         .expect("format call should execute");
     drop(runner);
-    assert_eq!(rendered, Value::Str("her, her, her, and me".to_owned()));
+    assert_eq!(rendered, Value::Str("her, her, her, and me".into()));
 }
 
 #[test]
@@ -557,7 +554,7 @@ fn template_text_decodes_escapes_like_plain_strings() {
         )
         .expect("format call should execute");
     drop(runner);
-    assert_eq!(rendered, Value::Str("a\tb\nc\\dA x".to_owned()));
+    assert_eq!(rendered, Value::Str("a\tb\nc\\dA x".into()));
 }
 
 #[test]
@@ -4799,7 +4796,7 @@ fn runner_type_check_dispatches_on_runtime_variant_tag() {
 
     // Slot 0: a textus; slot 1: a numerus.
     runner.frames.last_mut().unwrap().values.extend([
-        (MirValueId(0), Value::Str("faber".to_owned())),
+        (MirValueId(0), Value::Str("faber".into())),
         (MirValueId(1), Value::Int(42)),
     ]);
 
@@ -6283,7 +6280,7 @@ fn tensor_shape_guard_before_try_call_uses_the_call_error_block() {
     assert_eq!(
         runner.return_value,
         Some(Value::Str(
-            "tensor runtime shape mismatch: 2 != 3".to_owned()
+            "tensor runtime shape mismatch: 2 != 3".to_owned().into()
         ))
     );
     assert_eq!(runner.return_error, None);
@@ -7649,7 +7646,7 @@ fn pd25_map_tensor_unary_preserves_values_and_errors
             tensor(
                 vec![
                     Value::Float(1.0),
-                    Value::Str("bad".to_owned()),
+                    Value::Str("bad".into()),
                     Value::Float(2.0),
                 ],
                 vec![3],
@@ -7858,22 +7855,22 @@ fn fault_text_channel_receives_text() {
     let fault = Some(("NotFound".into(), "/x".into()));
     let message = "NotFound /x".to_owned();
     assert_eq!(
-        failure_channel_value(&Primitive::Textus, fault.clone(), message.clone()),
+        failure_channel_value(&Primitive::Textus, fault.clone(), None, message.clone()),
         Value::Str("NotFound /x".into()),
         "a textus channel receives the failure text, not the fault map"
     );
     assert_eq!(
-        failure_channel_value(&Primitive::Ignotum, fault.clone(), message.clone()),
+        failure_channel_value(&Primitive::Ignotum, fault.clone(), None, message.clone()),
         routes::fault_record_value("NotFound", "/x"),
         "an ignotum channel receives the fault record map"
     );
     assert_eq!(
-        failure_channel_value(&Primitive::Valor, fault, message),
+        failure_channel_value(&Primitive::Valor, fault, None, message),
         routes::fault_record_value("NotFound", "/x"),
         "a valor channel receives the fault record map"
     );
     assert_eq!(
-        failure_channel_value(&Primitive::Textus, None, "NotFound /x".into()),
+        failure_channel_value(&Primitive::Textus, None, None, "NotFound /x".into()),
         Value::Str("NotFound /x".into()),
         "without fault facts, a textus channel still receives the text"
     );

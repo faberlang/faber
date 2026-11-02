@@ -1,37 +1,34 @@
-//! Module-level constants: compile-time evaluation and the top-level-binding
-//! error (DECISIONS D5.7, D5.8, D5.9, D8.4, st1).
+//! Compile-time validation and scalar folding of module constants.
 //!
-//! A module-level constant (`const T NAME = expr`, la `fixum`) is immutable
-//! and has no runtime initialization: its initializer must be evaluable at
-//! compile time. (The `static`/`generis` declaration is retired: PARSE010
-//! `static_decl_retired`; the lowering marker keeps the `statica` name.)
-//! This pass evaluates every constant after typecheck and rewrites each
-//! foldable scalar subexpression to the literal it evaluates to, so every
-//! backend receives the constant through the ordinary top-level-constant
-//! path and initialization order can never differ between targets.
+//! The `statica` marker on a HIR constant identifies declarations checked here;
+//! unmarked top-level bindings are rejected separately. The semantic coordinator
+//! invokes folding after successful typecheck, with the matching type arena,
+//! interner, and optionally the resolver's installed import interfaces. Local
+//! constant admission lives in `local_constants`; general expression typing and
+//! runtime initialization do not live here.
 //!
-//! The evaluable surface is small and closed:
-//! - literals;
-//! - arithmetic, comparison, bit, and logical operators on `numerus`,
-//!   `fractus`, and `bivalens` scalars, plus `textus` concatenation;
-//! - references to other constants, evaluated in dependency order (a cycle is
-//!   SEM007 `constant_cycle`);
-//! - `module.NAME` references to exported constants of an imported file whose
-//!   interface carries the folded value (ST2-1); an imported function call or
-//!   an exported constant without a folded value stays SEM060;
-//! - collection literals (`lista`, tuples, map construction) whose elements
-//!   are constants. These stay structural; only their scalar leaves fold.
+//! Folding first evaluates a snapshot of all marked initializers in dependency
+//! order, caching values and faults by module-local `DefId`. If any reportable
+//! fault exists, HIR and the interner are left unchanged. Otherwise a second
+//! traversal replaces evaluable scalar expressions, preserving their outer HIR
+//! IDs, types, and spans and allocating IDs for new negated-literal children.
+//! Changed initializers are saved in `HirStatic::authored` for source re-emission;
+//! collection structure stays intact while eligible elements fold. No separate
+//! folded-value side table leaves this pass. `export_value` builds the smaller
+//! scalar-or-flat-list payload admitted by file interfaces.
 //!
-//! Anything else is SEM060 `constant_initializer_not_constant`. Integer
-//! arithmetic is checked (overflow and division by zero are compile errors),
-//! matching the runner's exact integer semantics (d11-6 ruling 17a: every
-//! intermediate lies in [-2^63, 2^64 - 1], the declared type bounds only the
-//! constant itself); `/` floors and `%` takes the divisor's sign.
-//! Decimal widths and modular words are not folded, so arithmetic on them
-//! is not constant.
+//! The evaluator is a closed whitelist, not an interpreter. It accepts literals,
+//! supported scalar operators, constant references, and selected collection
+//! constructors. Integer intermediates are bounded to [-2^63, 2^64 - 1], with
+//! narrower checks at declared stores; division floors and remainder follows the
+//! divisor's sign. Numeric types without a folding class remain opaque rather
+//! than gaining arithmetic support. Unsupported forms, cycles, overflow, and
+//! integer division by zero yield structured diagnostics; dependency failures
+//! suppress cascades. An empty diagnostic list can still include deferred or
+//! opaque values, not just scalar literals.
 //!
 //! Folding replaces `HirConst::value`; the authored initializer is kept on
-//! [`HirStatic::authored`] so Faber re-emission prints the source, not the
+//! `HirStatic::authored` so Faber re-emission prints the source, not the
 //! folded value.
 //!
 //! A `praefixum { … }` initializer (D8.4) is not evaluated here: the driver
@@ -59,7 +56,12 @@ const ISSUE_CYCLE: &str = "constant_cycle";
 const ISSUE_OVERFLOW: &str = "constant_arithmetic_overflow";
 const ISSUE_DIVISION_BY_ZERO: &str = "constant_division_by_zero";
 
-/// Reject every legacy top-level `fixum`/`varia` binding (D5.7 migration).
+/// Diagnose top-level constant items that lack the compile-time `statica` marker.
+///
+/// Supply the interner that owns the HIR names. Returns one
+/// `TopLevelBindingForbidden` error (`top_level_binding`, with a `name` argument)
+/// per unmarked binding, in item order. An empty vector means none were found;
+/// this does not validate marked initializers. Neither input is changed.
 #[must_use]
 pub fn reject_top_level_bindings(hir: &HirModule, interner: &Interner) -> Vec<SemanticError> {
     hir.items
@@ -75,17 +77,40 @@ pub fn reject_top_level_bindings(hir: &HirModule, interner: &Interner) -> Vec<Se
         .collect()
 }
 
-/// Evaluate every static, report non-constant initializers and cycles, and
-/// rewrite foldable initializers to literals.
+/// Validate and fold marked module constants without imported-value lookup.
 ///
-/// Module-local constants only: a `module.NAME` reference to an imported
-/// constant needs the resolver, see [`fold_with_imports`].
+/// Requires typed HIR and its matching type arena and interner. Constant paths
+/// must use the module's definition identities. Returns diagnostics for invalid
+/// initializers, cycles, or arithmetic faults; an empty vector means no
+/// reportable faults, including when there are no marked constants. Deferred
+/// `Praefixum` initializers and dependents are left for the driver, not diagnosed.
+///
+/// No rewriting occurs if validation produces a diagnostic. Otherwise scalar
+/// subexpressions may be replaced and text interned, with collection structure
+/// retained and changed initializers copied to `HirStatic::authored`. Existing
+/// literal forms and the integer minimum that cannot be materialized stay as-is.
+/// Repeated calls can replace the authored snapshot after a further rewrite.
+/// Use `fold_with_imports` when namespace constant values must be available.
+///
+/// # Panics
+///
+/// HIR ID allocation uses unchecked `u32` increments and may panic on exhaustion
+/// in overflow-checked builds. Callers must leave room for newly created nodes.
 pub fn fold(hir: &mut HirModule, types: &TypeTable, interner: &mut Interner) -> Vec<SemanticError> {
     fold_inner(hir, types, interner, None)
 }
 
-/// [`fold`], additionally resolving `module.NAME` references to imported
-/// constants through the file interfaces installed in `resolver`.
+/// Fold module constants with imported scalar values from installed interfaces.
+///
+/// Has the same input, mutation, diagnostic, deferred-value, and ID-headroom
+/// contracts as `fold`. The resolver must belong to this HIR and expose canonical
+/// namespace/member names in the same interner. Only values already carried by
+/// an interface are available: this does not load files or evaluate foreign code.
+/// Imported lists are accepted as opaque, not materialized into local literals.
+///
+/// # Panics
+///
+/// Like `fold`, may panic on HIR ID exhaustion in overflow-checked builds.
 pub fn fold_with_imports(
     hir: &mut HirModule,
     types: &TypeTable,
@@ -95,9 +120,19 @@ pub fn fold_with_imports(
     fold_inner(hir, types, interner, Some(resolver))
 }
 
-/// The value an exported constant's interface carries: the scalar or text its
-/// (already folded) initializer evaluates to, conformed to the declared type.
-/// `None` for anything that does not fold to a scalar or text.
+/// Extract the interface payload of a typed, normally already-folded initializer.
+///
+/// Uses `value`'s expression types from `types` and string symbols from
+/// `interner`; `declared`, when present, adds the constant store's integer range
+/// check. `None` for `declared` skips that extra check, not expression typing.
+/// Inputs are not mutated and no local or imported dependency environment is
+/// installed, so unresolved constant references cannot be followed here.
+///
+/// Returns a scalar or text payload, or a list whose elements each evaluate to a
+/// scalar or text. An empty literal list exports as an empty list. Returns `None`
+/// for evaluation/range failures, deferred values, other opaque literals,
+/// non-list collections, spreads, holes, or nested/non-scalar list elements.
+/// Failure is intentionally silent: no diagnostics are returned by this probe.
 #[must_use]
 pub fn export_value(
     value: &HirExpression,
@@ -121,6 +156,8 @@ pub fn export_value(
     }
 }
 
+/// Convert the scalar evaluator domain to the interface domain; opaque has no
+/// payload here, since list extraction needs the original expression tree.
 fn scalar_value(value: Value) -> Option<InterfaceConstValue> {
     match value {
         Value::Int(v) => Some(InterfaceConstValue::Int(v)),
@@ -156,12 +193,16 @@ fn export_list(
     Some(InterfaceConstValue::List(items))
 }
 
+/// Validate a frozen dependency graph before making any observable rewrite.
+/// `imports == None` disables namespace lookup but not local dependencies.
 fn fold_inner(
     hir: &mut HirModule,
     types: &TypeTable,
     interner: &mut Interner,
     imports: Option<&Resolver>,
 ) -> Vec<SemanticError> {
+    // Snapshotting lets dependency evaluation remain independent of source order
+    // and prevents a rewritten initializer from changing another evaluation.
     let mut inits = FxHashMap::default();
     let mut order = Vec::new();
     for item in &hir.items {
@@ -205,6 +246,8 @@ fn fold_inner(
         return errors;
     }
 
+    // Reuse every cached result, including quiet failures. Empty `inits` is safe
+    // here because all module constants have already reached a cached state.
     let state = std::mem::take(&mut evaluator.state);
     let mut rewriter = Rewriter {
         evaluator: Evaluator {
@@ -236,35 +279,45 @@ fn fold_inner(
 /// The referenced static carries the diagnostic; this one stays quiet.
 const ISSUE_DEPENDENCY: &str = "constant_dependency";
 
-/// Marker issue: a `praefixum { … }` initializer (D8.5). The driver evaluates
-/// it on the MIR runner after analysis, then folds again; statics that
-/// depend on it stay quiet until then.
+/// Quiet marker for a `Praefixum` initializer. The driver evaluates it through
+/// MIR after analysis and refolds; dependents stay quiet until that happens.
 const ISSUE_DEFERRED: &str = "constant_deferred";
 
+/// Evaluation domain: materializable scalars plus validated non-scalar structure.
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
+    /// Exact integer carrier, range-checked by `fit` after each expression.
     Int(i128),
+    /// Floating result computed in `f64`, even for narrower floating types.
     Float(f64),
+    /// Boolean literal or comparison result.
     Bool(bool),
+    /// Owned text, interned only when rewriting constructs a new literal.
     Text(String),
     /// A constant with no scalar fold: a collection literal of constants,
     /// `nihil`, a JSON/regex/ascii/octeti literal, or a decimal-width value.
     Opaque,
 }
 
+/// Internal failure transported until the owning constant supplies its name.
 #[derive(Debug, Clone, Copy)]
 struct Fault {
+    /// Diagnostic issue, or a quiet dependency/deferred marker.
     issue: &'static str,
+    /// Offending expression; a cycle may initially use the empty span at zero.
     span: Span,
 }
 
 impl Fault {
+    /// Attach an issue to its expression without emitting a diagnostic yet.
     fn at(issue: &'static str, span: Span) -> Self {
         Self { issue, span }
     }
 }
 
+/// DFS state distinguishes a back edge from reuse of an evaluated dependency.
 enum State {
+    /// The constant is on the active dependency stack, so revisiting is a cycle.
     InProgress,
     /// Evaluated; a failure keeps the static's own fault so it is reported
     /// even when a dependent evaluated it first.
@@ -274,21 +327,32 @@ enum State {
 /// The scalar class a node's type folds as, if any.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Class {
+    /// Inclusive store bounds, not the per-expression intermediate bounds.
     Int(i128, i128),
+    /// Binary floating-point operations use the evaluator's `f64` carrier.
     Float,
+    /// Boolean scalar class.
     Bool,
+    /// Text scalar class.
     Text,
 }
 
+/// Snapshot-based, memoized evaluator; never mutates the HIR or interner.
 struct Evaluator<'a> {
+    /// Arena owning all expression and declared types.
     types: &'a TypeTable,
     /// Resolver whose installed file interfaces supply imported constants.
     imports: Option<&'a Resolver>,
+    /// Constant name, cloned initializer, and optional declared store type.
     inits: FxHashMap<DefId, (Symbol, HirExpression, Option<TypeId>)>,
+    /// Absence means not visited; a cached fault remains attached to its owner.
     state: FxHashMap<DefId, State>,
 }
 
 impl Evaluator<'_> {
+    /// Evaluate one known constant, caching its own success or fault.
+    /// The definition must occur in `inits` unless a completed state is cached;
+    /// an unknown definition would panic at the initializer-map index.
     fn eval_static(&mut self, def_id: DefId, interner: &Interner) -> Result<Value, Fault> {
         let init = match self.state.get(&def_id) {
             Some(State::Done(Ok(value))) => return Ok(value.clone()),
@@ -305,8 +369,9 @@ impl Evaluator<'_> {
         result
     }
 
-    /// The static's own store: the exact value must fit the declared type.
-    /// Intermediates are only bound by the 64-bit range (ruling 17a).
+    /// Range-check an integer store against its declared scalar class.
+    /// `None` or an unclassified type adds no check; other value kinds pass
+    /// through. Expression intermediates use `fit`'s wider bounds instead.
     fn fit_slot(&self, value: Value, declared: Option<TypeId>, span: Span) -> Result<Value, Fault> {
         match (&value, self.class(declared)) {
             (Value::Int(v), Some(Class::Int(lo, hi))) if *v < lo || *v > hi => {
@@ -316,6 +381,9 @@ impl Evaluator<'_> {
         }
     }
 
+    /// Peel aliases to identify supported scalar carriers and integer bounds.
+    /// Missing types, unbounded integer widths, and unsupported kinds yield
+    /// `None`. Alias chains are assumed to be well formed by earlier analysis.
     fn class(&self, ty: Option<TypeId>) -> Option<Class> {
         let mut ty = ty?;
         loop {
@@ -340,6 +408,9 @@ impl Evaluator<'_> {
         }
     }
 
+    /// Evaluate only whitelisted forms, then conform to the expression type.
+    /// Collection children must be evaluable even though their parent is opaque;
+    /// both binary operands are evaluated, including for boolean operators.
     fn eval(&mut self, expr: &HirExpression, interner: &Interner) -> Result<Value, Fault> {
         let value = match &expr.kind {
             HirExpressionKind::Literal(literal) => self.eval_literal(expr, literal, interner),
@@ -368,8 +439,8 @@ impl Evaluator<'_> {
                 let value = self.eval(source, interner)?;
                 self.fit_slot(value, Some(*target), expr.span)?
             }
-            // inf-wn: the widening is lossless; the `inf` node has no constant
-            // class, so `fit` leaves the exact operand value opaque.
+            // Widening evaluates the operand, but an unclassified result type
+            // becomes opaque in `fit`; it does not enable arithmetic on `inf`.
             HirExpressionKind::Widen { operand, .. } => self.eval(operand, interner)?,
             HirExpressionKind::Unary(op, operand) => {
                 let operand = self.eval(operand, interner)?;
@@ -421,8 +492,9 @@ impl Evaluator<'_> {
         self.fit(value, expr)
     }
 
-    /// The folded value of `module.member` when `module` is an imported file
-    /// namespace whose interface carries one for that constant.
+    /// Read `module.member` only for a direct imported module path with a carried
+    /// interface value. No resolver, wrong receiver kind, or absent payload gives
+    /// `None`; imported lists are represented as opaque rather than copied.
     fn imported_value(&self, object: &HirExpression, member: Symbol) -> Option<Value> {
         let resolver = self.imports?;
         let HirExpressionKind::Path(module) = &object.kind else {
@@ -443,6 +515,8 @@ impl Evaluator<'_> {
         )
     }
 
+    /// Classify numeric literals using their analyzed type; unsupported numeric
+    /// and non-scalar literal kinds are accepted as opaque values.
     fn eval_literal(
         &self,
         expr: &HirExpression,
@@ -452,7 +526,7 @@ impl Evaluator<'_> {
         let class = self.class(expr.ty);
         match literal {
             HirLiteral::Int(v) => match class {
-                Some(Class::Float) => Value::Float(*v as f64),
+                Some(Class::Float) => Value::Float(radix_types::Magnus::from_u64(*v).to_f64()),
                 Some(Class::Int(..)) => Value::Int(i128::from(*v)),
                 _ => Value::Opaque,
             },
@@ -466,21 +540,23 @@ impl Evaluator<'_> {
         }
     }
 
-    /// Conform a computed value to the node's own type: widen integers
-    /// to floats where the node is `fractus`, and range-check integers.
+    /// Apply intermediate integer bounds, integer-to-float widening, and finite
+    /// float checks according to the expression's class. Unclassified numeric
+    /// values become opaque; this is not general type compatibility checking.
     fn fit(&self, value: Value, expr: &HirExpression) -> Result<Value, Fault> {
         match (value, self.class(expr.ty)) {
             (Value::Int(v), Some(Class::Int(..))) => {
-                // d11-6 ruling 17a: an intermediate is exact and lies in the
-                // single 64-bit range whatever its node type says; the
-                // static's declared type is checked by `fit_slot`.
+                // Wider intermediates allow cancellation before the declared
+                // store is checked by `fit_slot`, without unbounded arithmetic.
                 if v < i128::from(i64::MIN) || v > i128::from(u64::MAX) {
                     Err(Fault::at(ISSUE_OVERFLOW, expr.span))
                 } else {
                     Ok(Value::Int(v))
                 }
             }
-            (Value::Int(v), Some(Class::Float)) => Ok(Value::Float(v as f64)),
+            (Value::Int(v), Some(Class::Float)) => {
+                Ok(Value::Float(radix_types::Magnus::from_i128(v).to_f64()))
+            }
             (Value::Float(v), Some(Class::Float)) if !v.is_finite() => {
                 Err(Fault::at(ISSUE_OVERFLOW, expr.span))
             }
@@ -492,24 +568,31 @@ impl Evaluator<'_> {
     }
 }
 
+/// Fold the supported unary operator/domain pairs; `None` is unsupported.
 fn unary(op: HirUnOp, value: Value) -> Option<Value> {
     match (op, value) {
         (HirUnOp::Neg, Value::Int(v)) => Some(Value::Int(-v)),
         (HirUnOp::Neg, Value::Float(v)) => Some(Value::Float(-v)),
         (HirUnOp::Not, Value::Bool(b)) => Some(Value::Bool(!b)),
-        // `¬x` is `-x - 1` (ruling 9), which is `!x` on two's complement.
+        // The signed exact carrier makes bitwise complement equal to `-x - 1`.
         (HirUnOp::BitNot, Value::Int(v)) => Some(Value::Int(!v)),
         _ => None,
     }
 }
 
+/// Dispatch binary operations by scalar domain, widening mixed numeric pairs.
+/// Opaque operands and unsupported pairs are non-constant faults, not identities.
 fn binary(op: HirBinOp, lhs: Value, rhs: Value, span: Span) -> Result<Value, Fault> {
     let not_constant = Fault::at(ISSUE_NOT_CONSTANT, span);
     match (lhs, rhs) {
         (Value::Int(a), Value::Int(b)) => int_binary(op, a, b, span),
         (Value::Float(a), Value::Float(b)) => float_binary(op, a, b).ok_or(not_constant),
-        (Value::Int(a), Value::Float(b)) => float_binary(op, a as f64, b).ok_or(not_constant),
-        (Value::Float(a), Value::Int(b)) => float_binary(op, a, b as f64).ok_or(not_constant),
+        (Value::Int(a), Value::Float(b)) => {
+            float_binary(op, radix_types::Magnus::from_i128(a).to_f64(), b).ok_or(not_constant)
+        }
+        (Value::Float(a), Value::Int(b)) => {
+            float_binary(op, a, radix_types::Magnus::from_i128(b).to_f64()).ok_or(not_constant)
+        }
         (Value::Bool(a), Value::Bool(b)) => match op {
             HirBinOp::And => Ok(Value::Bool(a && b)),
             HirBinOp::Or => Ok(Value::Bool(a || b)),
@@ -527,6 +610,8 @@ fn binary(op: HirBinOp, lhs: Value, rhs: Value, span: Span) -> Result<Value, Fau
     }
 }
 
+/// Adjust truncating integer division toward negative infinity.
+/// `None` propagates zero-divisor or carrier-overflow failure to the caller.
 fn floor_div(a: i128, b: i128) -> Option<i128> {
     let quotient = a.checked_div(b)?;
     Some(if a % b != 0 && ((a < 0) != (b < 0)) {
@@ -536,9 +621,11 @@ fn floor_div(a: i128, b: i128) -> Option<i128> {
     })
 }
 
+/// Compute exact integer operations in `i128`; `fit` checks the narrower domain.
+/// Distinguishes zero division from overflow, but negative shifts use overflow.
 fn int_binary(op: HirBinOp, a: i128, b: i128, span: Span) -> Result<Value, Fault> {
     let overflow = Fault::at(ISSUE_OVERFLOW, span);
-    // Floor division (ruling 14): `%` takes the divisor's sign.
+    // Derive remainder from the floor quotient so it has the divisor's sign.
     let divide = |remainder: bool| {
         if b == 0 {
             return Err(Fault::at(ISSUE_DIVISION_BY_ZERO, span));
@@ -550,12 +637,11 @@ fn int_binary(op: HirBinOp, a: i128, b: i128, span: Span) -> Result<Value, Fault
             quotient
         }))
     };
-    // Shifts are pure math (ruling 10): `a * 2^n` and `floor(a / 2^n)`, with
-    // no count masking; a negative count is an error.
+    // Mathematical shifts do not mask counts: large right shifts saturate to
+    // the sign, while a nonzero left shift must fit the intermediate domain.
     let shift_left = || {
-        // The count is validated before the operand, as the runner does
-        // (exact_int.rs): `0 ⇐ (0 - 1)` is an error, not 0, reported as
-        // `constant_arithmetic_overflow` (there is no separate negative-shift issue).
+        // Validate the count before the zero fast path: a zero operand must
+        // not hide a negative count. There is no separate negative-shift issue.
         if b < 0 {
             return Err(overflow);
         }
@@ -599,6 +685,8 @@ fn int_binary(op: HirBinOp, a: i128, b: i128, span: Span) -> Result<Value, Fault
     }
 }
 
+/// Fold floating arithmetic and ordered comparisons; equality and remainder
+/// are not implemented in this domain. `fit` rejects non-finite numeric results.
 fn float_binary(op: HirBinOp, a: f64, b: f64) -> Option<Value> {
     Some(match op {
         HirBinOp::Add => Value::Float(a + b),
@@ -615,13 +703,18 @@ fn float_binary(op: HirBinOp, a: f64, b: f64) -> Option<Value> {
 
 // REWRITE
 
+/// Materialize cached scalar results without changing collection shape.
 struct Rewriter<'a> {
+    /// Completed evaluation states keep local path lookup independent of HIR edits.
     evaluator: Evaluator<'a>,
+    /// Next module-local HIR ID; initialized above the largest visited node ID.
     next_id: u32,
 }
 
 impl Rewriter<'_> {
-    /// Rewrite `expr` in place; returns whether anything changed.
+    /// Rewrite a scalar root or descend through an accepted collection.
+    /// Returns false on evaluation failure or an already-materialized form;
+    /// `Opaque` alone is not evidence that a replacement can be constructed.
     fn rewrite(&mut self, expr: &mut HirExpression, interner: &mut Interner) -> bool {
         let Ok(value) = self.evaluator.eval(expr, interner) else {
             return false;
@@ -664,12 +757,16 @@ impl Rewriter<'_> {
         changed
     }
 
+    /// Reserve an ID for a new literal child; the caller must ensure headroom.
     fn fresh_id(&mut self) -> HirId {
         let id = HirId(self.next_id);
         self.next_id += 1;
         id
     }
 
+    /// Keep the original outer identity/type/span, with fresh children for unary
+    /// negatives (including negative zero). Integer evaluation must already have
+    /// enforced the representable magnitude; conversion otherwise saturates.
     fn materialize(
         &mut self,
         value: Value,
@@ -725,7 +822,14 @@ fn is_literal_form(expr: &HirExpression) -> bool {
     }
 }
 
-/// The largest non-companion definition id bound anywhere in the module.
+/// Return the largest non-companion definition ID observed by the HIR visitor.
+///
+/// Visits definitions bound in the module, including nested bindings, not every
+/// referenced definition or the resolver's whole namespace. Companion IDs are
+/// excluded because they occupy a separate identity range. Returns zero if no
+/// eligible definition is visited (also a possible observed ID). The result is a
+/// high-water mark, not a reserved ID; callers allocating above it must check
+/// capacity and preserve the definition namespace.
 pub fn max_def_id(hir: &HirModule) -> u32 {
     struct MaxDef(u32);
     impl HirVisitor for MaxDef {
@@ -740,6 +844,12 @@ pub fn max_def_id(hir: &HirModule) -> u32 {
     max.0
 }
 
+/// Return the largest item, expression, or statement HIR ID visited in a module.
+///
+/// Traverses the ordinary HIR tree, not presentation or authored-initializer
+/// sidecars. Returns zero if none is visited; zero is also a valid observed ID.
+/// This read-only scan does not allocate or reserve an ID. A caller using the
+/// result for fresh nodes must leave headroom and keep the same module ID scope.
 pub fn max_hir_id(hir: &HirModule) -> u32 {
     struct MaxId(u32);
     impl HirVisitor for MaxId {

@@ -68,6 +68,9 @@ fn intervallum_zero_length_accepts() {
     accepts(&compile(source));
 }
 
+// The file's `compile` helper targets `HirRust`, so the accept probes compile
+// out of builds without the rust leaf (the public cut), like their siblings.
+#[cfg(feature = "hir-rust")]
 #[test]
 fn intervallum_value_step_in_a_binding_accepts() {
     // A stored range carries its step in the type (operator ruling: the step
@@ -166,8 +169,8 @@ fn textus_intra_range_rejects() {
 
 #[test]
 fn membership_scalar_rhs_is_not_a_range() {
-    // The keyword form `1 intra 2` retired with MG-1c; its glyph form takes
-    // the collection rule, so a scalar right operand is not a range.
+    // A scalar right operand uses collection admission rather than the
+    // range-bound validation selected for an interval right operand.
     let source = r#"incipit { si 1 ∈ 2 { nota "bad" } }"#;
     rejects_with_issue(&compile(source), "membership_requires_collection");
 }
@@ -509,6 +512,9 @@ fn intervallum_step_arity_still_rejects_three_args() {
     rejects_with_issue(&compile(source), "intervallum_arity");
 }
 
+// The file's `compile` helper targets `HirRust`, so the accept probes compile
+// out of builds without the rust leaf (the public cut), like their siblings.
+#[cfg(feature = "hir-rust")]
 #[test]
 fn intervallum_step_binding_initializer_accepts() {
     // The stored step is part of the value's type, so a literal step that

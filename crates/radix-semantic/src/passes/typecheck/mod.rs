@@ -1,61 +1,35 @@
-//! HIR type inference and checking for Radix semantic analysis.
+//! HIR typechecking: declaration contracts, body traversal, and checker-local inference state.
 //!
-//! This module owns the compiler phase that turns resolved HIR into typed HIR.
-//! It runs after collection, name resolution, and AST-to-HIR lowering have
-//! already assigned stable `DefId`s and lowered source type syntax into the
-//! shared semantic [`TypeTable`]. Typecheck may synthesize additional table
-//! entries while inferring expressions, but every `TypeId` it reads or writes is
-//! table-local to the single `TypeTable` passed through semantic analysis.
+//! Semantic analysis in `crate::analyze_with_cli` calls this phase after collection, resolution,
+//! and AST-to-HIR lowering. Input HIR already contains resolved definitions and declared types;
+//! expression types may still be absent. The resolver, type arena, interner, and optional
+//! presentation and lane metadata must belong to the same analysis. `TypeId` and `Symbol` values
+//! are arena-local, and `DefId`/`HirId` values identify definitions/nodes in that analysis, not
+//! persistent source locations.
 //!
-//! COMPILER PHASE: Semantic typecheck
-//! INPUT: HIR with resolved `DefIds` but no type information
-//! OUTPUT: HIR with finalized expression/declaration `TypeId`s, or collected
-//! diagnostics that explain why a type could not be trusted
+//! This file owns pass setup, imported declaration registration, shared checker state, and the
+//! module-level traversal order. `collect` gathers local contracts before `item`, `stmt`, and
+//! `expr` check bodies. Expressions synthesize types or receive expected types from their context;
+//! `infer` owns substitutions and compatibility, `index_infer` owns shape constraints, and
+//! `finalize` resolves the collected facts back into HIR. Operator, call, and access rules live in
+//! their corresponding child modules rather than in this coordinator.
 //!
-//! DESIGN PHILOSOPHY
-//! =================
-//! Typecheck is intentionally local and bidirectional. Expressions normally
-//! synthesize a type from their children; surrounding constructs may also pass an
-//! expected type downward so empty collections, call arguments, blocks, and
-//! branch bodies can be checked against declared context. This is not HM-style
-//! whole-program inference: function parameters and other boundary contracts
-//! remain explicit so diagnostics point at the source contract that failed.
+//! Checking mutates HIR and the shared type arena, including rewriting eligible source forms to
+//! ordinary operators, stores, or other normalized expressions. `InferVar` substitutions belong
+//! only to one checker; inspecting a raw inference entry without resolving it is not a final type
+//! decision. Finalization reports missing annotations for unresolved holes instead of treating
+//! them as unchecked values. The presentation sidecar receives canonicalized authored type
+//! witnesses and rewrite identities; shape obligations and tensor edge policies are copied to
+//! caller-owned tables even when diagnostics were produced.
 //!
-//! INFERENCE MODEL
-//! ===============
-//! Fresh [`InferVar`] entries stand for unknown expression types during a single
-//! `TypeChecker` run. They live in the shared type table as ordinary `TypeId`s,
-//! but the authoritative substitution map is held by `TypeChecker`; callers must
-//! use `resolve_inferred_type` before making policy decisions. Finalization walks the HIR
-//! after checking and replaces resolved inference variables with concrete
-//! `TypeId`s. Unresolved inference or error states produce diagnostics instead
-//! of changing the language's nullability, escape, or coercion rules.
-//!
-//! NULLABILITY AND ESCAPES
-//! =======================
-//! `nihil` participates in optional and coalescing rules; it is not the same as
-//! an unknown type. `ignotum` remains the explicit escape hatch for interop or
-//! intentionally unchecked values. The checker follows [`TypeTable::is_assignable`]
-//! for widening, optional acceptance, union membership, and the one-way
-//! `ignotum` policy, then uses targeted operator/call/access checks for syntax
-//! whose rules are stricter than general assignment.
-//!
-//! UNIFICATION
-//! ===========
-//! `unify(a, b)` is the central compatibility operation. It resolves existing
-//! substitutions, binds inference variables with an occurs check, structurally
-//! unifies collection/function/reference shapes, allows numeric widening and
-//! assignment-compatible flows, and records a type mismatch when no rule applies.
-//! It returns `Type::Error` through the table after hard failures so later checks
-//! can continue and report additional source errors without trusting bad types.
-//!
-//! ERROR RECOVERY
-//! ==============
-//! Typecheck collects errors and keeps traversing. The checker uses a dedicated
-//! table-local error type, remembers lowered error expressions so they are only
-//! reported once, and finalizes unresolved inference variables as missing
-//! annotations. This preserves the HIR shape for downstream diagnostics while
-//! preventing codegen from treating speculative types as proven.
+//! Failures normally append structured diagnostics and recover with the table-local `Type::Error`
+//! sentinel so traversal can continue. The entry point returns `Err` for any nonempty diagnostic
+//! list, including warning-only lists; the semantic coordinator decides admission by severity.
+//! Mutations are not rolled back on that path, and recovered HIR is not a certificate for codegen.
+//! This phase performs no file I/O or process execution. Build-time embeds are only typed here;
+//! `passes::insere_fold` reads their supplied contents and folds them after a diagnostic-free
+//! typecheck result. Later semantic analyses establish flow, ownership, and legality facts before
+//! the driver assembles analyzed HIR for source emission or HIR-to-MIR lowering.
 
 use crate::locale::LocalePack;
 use crate::{
@@ -79,11 +53,14 @@ use radix_target::Target;
 use radix_types::RuntimeExtentId;
 use std::cell::RefCell;
 
+/// Path, member, index, assignment-target, and nullability access checks.
 pub mod access;
+/// Aggregate literals, closure contracts, and nominal construction checks.
 pub mod aggregate;
 #[cfg(test)]
 #[path = "axis_reduction_multi_test.rs"]
 mod axis_reduction_multi_test;
+/// Function, constructor, and method invocation checking.
 pub mod call;
 #[cfg(test)]
 #[path = "call_default_test.rs"]
@@ -95,6 +72,7 @@ mod at_read_test;
 #[cfg(test)]
 #[path = "cfa_join_test.rs"]
 mod cfa_join_test;
+/// Declaration contracts gathered before body traversal and cross-reference checks.
 pub mod collect;
 #[cfg(test)]
 #[path = "const_share_into_var_test.rs"]
@@ -103,7 +81,9 @@ mod contract_bound;
 #[cfg(test)]
 #[path = "contract_bound_test.rs"]
 mod contract_bound_test;
+/// Control-expression result types, error handlers, and branch refinements.
 pub mod control;
+/// Explicit conversion, cast, and reference-shape admission.
 pub mod convert;
 #[cfg(test)]
 #[path = "copy_marked_operand_test.rs"]
@@ -112,6 +92,7 @@ mod empty_dense;
 #[cfg(test)]
 #[path = "enum_access_honesty_test.rs"]
 mod enum_access_honesty_test;
+/// Expression dispatch and propagation of expected types into child expressions.
 pub mod expr;
 #[cfg(test)]
 #[path = "failable_intrinsic_typed_error_test.rs"]
@@ -192,22 +173,41 @@ mod closing;
 #[cfg(test)]
 #[path = "construction_source_test.rs"]
 mod construction_source_test;
+mod duplicability;
+#[cfg(test)]
+#[path = "duplicability_test.rs"]
+mod duplicability_test;
+/// Resolution of inferred HIR types and authored type witnesses after checking.
 pub mod finalize;
+/// Operand and format-specifier validation for the format operator.
 pub mod format;
+/// Call-site generic instantiation and witness binding.
 pub mod generic;
+/// Recursive eligibility checks for map keys and set elements.
 pub mod hashable;
+/// Integration of shape constraints with checker-local index inference.
 pub mod index_infer;
 mod inf;
+/// Type compatibility, inference substitutions, and occurs checks.
 pub mod infer;
 mod insere;
+/// Integer constant evaluation and range-based arithmetic typing.
 pub mod integer_range;
+/// Range construction, step contracts, and membership operand checks.
 pub mod intervallum;
+/// Receiver-intrinsic checking against the shared intrinsic registry.
 pub mod intrinsics;
+/// Declaration bodies and their return, error, device, and generic contexts.
 pub mod item;
+/// Element types and access posture for collection iteration.
 pub mod itera_element;
+/// Validation of the compiler-owned JSON struct contract.
 pub mod json_genus;
+/// Character/text conversion checks and the code-point conversion hint.
 pub mod littera_conversio;
+/// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
+/// Lexical binding lookup, diagnostic construction, and semantic type predicates.
 pub mod lookup;
 mod loop_shape;
 mod member_privacy;
@@ -216,10 +216,13 @@ mod sort_expr;
 #[cfg(test)]
 #[path = "sort_expr_test.rs"]
 mod sort_expr_test;
+/// Pre-intern rewrite-local names while semantic analysis still owns the mutable interner.
 pub(crate) use numeric_twin::intern_place_temporaries;
+/// Canonical numeric-twin names for presentation consumers; see each function's contract.
 pub use numeric_twin::{
     binary_twin_name, in_place_binary_twin_name, in_place_unary_twin_name, unary_twin_name,
 };
+/// Unary/binary operator typing and assignment compatibility.
 pub mod ops;
 mod ordering;
 mod sinking;
@@ -234,6 +237,7 @@ mod discerne_closed_set_test;
 #[cfg(test)]
 #[path = "empty_dense_test.rs"]
 mod empty_dense_test;
+/// Validation of tensor broadcast-back axis calls before ordinary call checking.
 pub mod expanded_axis;
 #[cfg(test)]
 #[path = "expanded_axis_test.rs"]
@@ -247,29 +251,40 @@ mod keyed_literal_test;
 #[cfg(test)]
 #[path = "ordering_test.rs"]
 mod ordering_test;
+/// Built-in conversions for ordered enum declarations.
 pub mod ordo_conversio;
+/// Pattern payload typing and introduction of pattern-local bindings.
 pub mod pattern;
+/// Binder and source checks for Cartesian range-product iteration.
 pub mod range;
 #[cfg(test)]
 #[path = "record_anon_test.rs"]
 mod record_anon_test;
+/// Reduction admission, term purity, and axis-reduction normalization.
 pub mod reduction;
 #[cfg(test)]
 #[path = "reduction_test.rs"]
 mod reduction_test;
+/// Regression coverage for declared contract conformance and nominal relations.
 #[cfg(test)]
 pub mod relations_test;
+/// Single-scalar text evidence used by ordering and interval bounds.
 pub mod scalar_text;
+/// Result typing and finite-domain constraints for ordered prefix scans.
 pub mod scan;
 #[cfg(test)]
 #[path = "scan_test.rs"]
 mod scan_test;
+/// Conversation types inferred from visible route declarations.
 pub mod sermo_route;
 #[cfg(test)]
 #[path = "sinking_test.rs"]
 mod sinking_test;
+/// Block scopes, local stores, returns, and other statement checks.
 pub mod stmt;
+/// Tensor shape relations and index constraints used by operator/intrinsic checks.
 pub mod tensor_index;
+/// Context-directed tensor construction and reshape admission.
 pub mod tensor_type_directed;
 #[cfg(test)]
 #[path = "trap_test.rs"]
@@ -287,11 +302,12 @@ mod union_overlap_access_test;
 /// Type information for a value currently visible in lexical scope.
 #[derive(Clone, Copy)]
 pub(crate) struct BindingInfo {
-    /// Table-local type of the binding after declaration or pattern checking.
+    /// Current table-local type, possibly narrowed from the declaration by flow checking.
     ty: TypeId,
-    /// Proven single-scalar `textus`/`ascii` (literal, unit `sectio`, predicate param, or interval bound param).
+    /// Evidence that a text binding holds one Unicode scalar; false means no such proof.
+    /// Literals, unit slices, predicates, and interval-bound parameters can establish it.
     scalar_text: bool,
-    /// Whether the binding may be mutated ( `varia` local or `in` parameter ).
+    /// Whether writes through this binding are permitted (`varia` local or `in` parameter).
     mutable: bool,
 }
 
@@ -304,19 +320,22 @@ pub(crate) struct StructInfo {
     /// by lookup/call checking rather than encoded in the signature table.
     methods: FxHashMap<Symbol, FuncSig>,
 
-    /// Visibility of methods that are not public (D5.3); absent is public.
+    /// Visibility overrides for non-public methods; an absent entry means public access.
     method_visibility: FxHashMap<Symbol, radix_syntax::MemberVisibility>,
 }
 
 /// Interface method contract plus availability metadata.
 #[derive(Clone)]
 pub(crate) struct InterfaceMethodInfo {
+    /// Parameter, result, alternate-exit, and generic contract for the method.
     sig: FuncSig,
     /// Declared `axis` markers in parameter order; the echo rule reads this
     /// for a contract method call (its signature's `SemanticParamMode` cannot
     /// carry the marker).
     axis: Vec<bool>,
+    /// Authored availability annotations; empty for imported interface methods here.
     availability: Vec<HirAvailability>,
+    /// Declaration location for contract diagnostics; default span for imported methods.
     span: radix_lexer::Span,
 }
 
@@ -335,12 +354,11 @@ struct StructFieldInfo {
     /// Declaration span used when reporting missing required fields.
     span: radix_lexer::Span,
 
-    /// Authored field modifier (D16.1); `None` for unmarked and builtin
-    /// fields. Gates writes outside construction literals.
+    /// Authored field modifier; `None` for unmarked and built-in fields.
+    /// Gates writes outside construction literals.
     modifier: Option<radix_syntax::FieldModifier>,
 
-    /// Member visibility (D5.2, D5.3); gates access outside construction
-    /// literals.
+    /// Member visibility used to gate access outside construction literals.
     visibility: radix_syntax::MemberVisibility,
 }
 
@@ -353,13 +371,11 @@ pub(crate) enum ErrorSink {
     /// Local handler type introduced by `fac/cape` or handled blocks.
     Local(TypeId),
 
-    /// Capture-boundary union hole introduced by `capta { ... }` (UT).
+    /// Union hole collecting escaping error types inside `capta { ... }`.
     ///
-    /// Every alternate exit inside the trap body accumulates into this
-    /// `Type::InferUnion` hole through the ordinary U-02 arms — no new
-    /// inference. The hole also absorbs the body's success type, so the
-    /// finalize solve produces `Success ∪ Errata` through the existing
-    /// normalization.
+    /// The hole supplies only the error parameter of the tagged `trapped` result;
+    /// the body's success type is kept separately. An infallible body gives the
+    /// error parameter `numquam` and an empty-channel warning, not an inference error.
     Trap(InferVar),
 }
 
@@ -371,21 +387,28 @@ pub(crate) enum ErrorSink {
 /// deliberately separate from the shared type table: `Type::Infer` values are
 /// stored in the table, but their substitutions are only meaningful through this
 /// checker instance.
+///
+/// Construct a fresh checker for each module. Register imported and local contracts before
+/// checking bodies; `new` alone does not populate them. Optional `current_*` fields denote the
+/// innermost active checking context, with `None` meaning no such context unless stated otherwise.
+/// Scope/frame helpers restore nested contexts, while declaration and inference tables last for
+/// the run. Finalization consumes the gathered constraints before these private tables disappear.
 pub(crate) struct TypeChecker<'a> {
-    /// Resolver snapshot from previous semantic passes. Kept with the checker so
-    /// future lookup logic can consult resolved symbols without widening method
-    /// signatures.
+    /// Resolver from collection/resolution, including imported contracts and built-in identities.
+    /// Must describe the same HIR, type arena, and symbol namespace as this checker.
     pub resolver: &'a Resolver,
 
-    /// Lexer-local symbol table used when typechecking name-sensitive stdlib
-    /// method contracts. Symbols are not stable across lexer runs.
+    /// Symbol table for name-sensitive lookup, locale handling, and diagnostic arguments.
+    /// `None` is supported by tests but disables spelling-dependent probes such as numeric twins;
+    /// production analysis supplies the module's interner. Symbols are not stable across runs.
     pub interner: Option<&'a Interner>,
 
     /// Shared semantic type arena. All `TypeId`s read or written here are local
     /// to this table and must not be compared against IDs from another run.
     pub types: &'a mut TypeTable,
 
-    /// Hard typechecking diagnostics collected while traversal continues.
+    /// Structured diagnostics accumulated in traversal order, including warnings.
+    /// A nonempty list makes the wrapper return `Err`; admission still depends on severity.
     pub errors: Vec<SemanticError>,
 
     /// Lexical binding stack keyed by resolver `DefId`, innermost scope last.
@@ -395,19 +418,22 @@ pub(crate) struct TypeChecker<'a> {
     /// Updated on insert; restored or removed on pop.
     pub binding_shadow: FxHashMap<DefId, BindingInfo>,
 
-    /// Source spelling for HIR-local bindings (params/locals). Their `DefIds`
-    /// start at `1_000_000` and are not in the resolver symbol table, so a
-    /// Path that shadows an imported namespace must recover the name here.
+    /// Source spelling for HIR-local bindings (parameters/locals) that need not appear in the
+    /// resolver symbol table. Name recovery lets a local path shadow an imported namespace.
     pub binding_names: FxHashMap<DefId, Symbol>,
 
-    /// Immutable (`const`/`fixum`) local bindings. `const` is deep: nothing
-    /// reachable through such a name may be modified, so a
-    /// mutating receiver rooted in one is rejected.
+    /// Locals initialized directly from a module binding. `check_path` gives
+    /// namespaces an `ignotum` type to keep qualified member lookup moving, so
+    /// their identity must be kept separately to refuse calls through aliases.
+    pub namespace_aliases: FxHashSet<DefId>,
+
+    /// Immutable (`const`/`fixum`) local bindings. `const` is deep: nothing reachable through
+    /// such a name may be modified, so a mutating receiver rooted in one is rejected.
     pub const_locals: FxHashSet<DefId>,
 
     /// Read-only parameters (unmarked or `de`) seen while checking bodies.
     /// Like a `const` local, such a parameter is a read-only value: a plain
-    /// `mut T y ← p` of a shareable value is SEM065. `DefIds`
+    /// `mut T y ← p` of a shareable value is SEM065. `DefId`s
     /// are unique, so the set needs no per-body scope.
     pub read_only_param_roots: FxHashSet<DefId>,
 
@@ -415,18 +441,15 @@ pub(crate) struct TypeChecker<'a> {
     /// checked regardless of declaration order.
     pub functions: FxHashMap<DefId, FuncSig>,
 
-    /// Nucleus roles keyed by function/method `DefId`. Call legality now lives
-    /// on the MIR instantiation/composition seam; typecheck no longer rejects
-    /// fragment calls.
+    /// Nucleus roles keyed by function/method `DefId`. Call legality belongs to MIR
+    /// instantiation/composition rather than rejection of fragment calls during typecheck.
     pub nucleum_roles: FxHashMap<DefId, NucleumRole>,
 
-    /// Kernels (functions and methods, public or private) that rule 12.7
-    /// inlines into their callers: `@ nucleum`, synchronous, infallible. A
-    /// reduction body may call them; the filum pass proves the callee body
-    /// writes nothing.
+    /// Synchronous, infallible `@ nucleum` functions/methods eligible as reduction callees.
+    /// This set admits the call signature; the later independence pass checks body effects.
     pub inlinable_kernels: FxHashSet<DefId>,
     /// Per declared function or method, which parameters are `axis`
-    /// markers: the call must echo `axis` on exactly those.
+    /// markers: the call must echo `axis` on exactly those positions.
     pub axis_params: FxHashMap<DefId, Vec<bool>>,
 
     /// Method nucleum roles keyed by (struct-or-interface def, method name).
@@ -461,27 +484,31 @@ pub(crate) struct TypeChecker<'a> {
     /// with their spans, so contract resolution reports deterministically.
     pub struct_implements: Vec<(DefId, radix_lexer::Span, Vec<radix_types::ContractRef>)>,
 
-    /// Kind-checked `implet` contracts keyed by struct def. There is no class
-    /// inheritance (DECISIONS D8.1), so this is exactly the genus's own
-    /// declaration, and interface-to-interface heritage is not in the grammar.
+    /// Kind-checked `implet` contract identities keyed by struct definition.
+    /// Conformance comes from the struct's own declaration, not inferred structural similarity.
     pub implemented_interfaces: FxHashMap<DefId, FxHashSet<DefId>>,
 
     /// Well-formed `implet` contracts with their type arguments, keyed by
-    /// struct def (D1.2). Bound satisfaction compares against these (D1.3).
+    /// struct definition. Bound satisfaction compares instantiated arguments against these.
     pub implemented_contracts: FxHashMap<DefId, Vec<radix_types::ContractRef>>,
 
+    /// The callee's declared (pre-instantiation) parameter types for the call
+    /// whose arguments are being checked. A generic `copy` parameter decides
+    /// duplicability at the call's concrete argument, not at its declaration.
+    pub current_call_declared_params: Vec<TypeId>,
+
     /// `implet` bounds of the generic parameters on the body currently being
-    /// checked (D1.1): bound members are callable on a `T` receiver, and a
+    /// checked: bound members are callable on a `T` receiver, and a
     /// bounded `T` satisfies the same bound at a nested call.
     pub current_generic_bounds: FxHashMap<Symbol, Vec<radix_types::ContractRef>>,
-    /// Next id for expressions the checker synthesizes (D1.4 glyph
-    /// rewrites); seeded above the module's largest id in `check_program`.
+    /// Next synthesized HIR identity, seeded above the module maximum by `check_program`.
+    /// The constructor's provisional value is not a scan of the input module.
     next_hir_id: u32,
-    /// Next definition id for locals the checker synthesizes (ss1b place
-    /// temporaries); seeded above the module's largest id in `check_program`.
+    /// Next synthesized local definition, seeded above the HIR maximum and no lower than
+    /// `HIR_SYNTHETIC_DEF_ID_BASE` by `check_program`.
     next_synthetic_def: u32,
 
-    /// Store position (d11-6 ruling 21) of the expression about to be checked;
+    /// Store position of the expression about to be checked;
     /// consumed by the next `check_expr_with_expected` so only that node, not
     /// its operands, is treated as landing in the slot.
     pending_store: Option<store::StoreSite>,
@@ -491,19 +518,19 @@ pub(crate) struct TypeChecker<'a> {
     /// Ring operators of a store into a `wrapping<W>` slot, keyed by the id of
     /// their first operand and mapped to the slot's word type. Where both
     /// operands are that word, the operator is typed in the word and reduces
-    /// per operation, which cannot be observed because the store reduces the
-    /// same value (numeric-model §8). Every other `wrapping` expression is
-    /// exact.
+    /// per operation, which cannot be observed because the store reduces the same value.
+    /// Every other `wrapping` expression is exact.
     word_ring: FxHashMap<HirId, TypeId>,
     /// The synthesized type of the expression `check_expr_with_expected` last
     /// finished, before the expected-type unify replaced it with the error
-    /// type on a mismatch. The K5 lifting diagnostic reads it.
+    /// type on a mismatch. Tensor lifting diagnostics need that original operand type.
     last_synthesized_type: Option<TypeId>,
 
     /// For a local whose type was inferred (`_`): the span of the expression
-    /// the type came from, named by an implicit store's trap (ruling 19(i)).
+    /// the type came from, named by an implicit store's trap.
     inferred_slot_sources: FxHashMap<DefId, radix_lexer::Span>,
-    /// Analyzed source text, for quoting an inferring expression in a trap.
+    /// Analyzed source text for quoting an inferring expression in a trap.
+    /// `None` means source text is unavailable, not that the source module is empty.
     pub(crate) source_text: Option<std::sync::Arc<str>>,
     /// `@ radix lane "air"` functions; the AIR subset admits no store node.
     pub(crate) air_lane_defs: FxHashSet<DefId>,
@@ -516,7 +543,8 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) current_function_def: Option<DefId>,
     /// HIR identity of the call currently checking its argument contracts.
     pub(crate) current_shape_call: Option<HirId>,
-    /// Receiver the numeric-twin probe already checked. Checking is not
+    /// Receiver already checked by a method-rewrite probe, or `None` when no result is pending.
+    /// Shared by numeric twins and axis-related probes. Checking is not
     /// idempotent (an intrinsic call rewrites its method symbol to the
     /// canonical spelling), so the next check of that expression adopts this
     /// type instead of checking the receiver a second time.
@@ -540,7 +568,7 @@ pub(crate) struct TypeChecker<'a> {
     tensor_edge_generic_calls: Vec<tensor_edge_policy_generic::GenericPolicyCall>,
     /// Nesting depth of assignment-target checks. An index read inside a
     /// target is evaluated at the store, not where the checker meets it, so it
-    /// records no proof (need, slice 4).
+    /// records no proof that would incorrectly treat it as an earlier read.
     index_proof_suppressed: u32,
     /// Generic edge-policy obligations imported with namespace functions.
     /// These remain separate from local HIR summaries and carry only
@@ -550,10 +578,10 @@ pub(crate) struct TypeChecker<'a> {
     /// Generic type parameters observed in runtime type positions. Builtin
     /// edge-policy markers may bind only parameters with no such use.
     tensor_edge_policy_runtime_params: FxHashSet<(DefId, Symbol)>,
-    /// Locals declared `fixum T x = e` (D5.10): their initializer is an `=`
+    /// Locals declared `fixum T x = e`: their initializer is an `=`
     /// position, a compile-time store.
     compile_time_locals: FxHashSet<DefId>,
-    /// Static `const size N = 3` values keyed by binding `DefId` (Z1): figura
+    /// Static `const size N = 3` values keyed by binding `DefId`: figura
     /// references to a declared size lower as `Runtime(ScalarBinding(def))`,
     /// so the fold keys on the binding; an affine extent over a static size
     /// that folds provably negative fails its lift obligation at the store.
@@ -587,7 +615,7 @@ pub(crate) struct TypeChecker<'a> {
     /// Type-alias declaration parameter names keyed by alias def-id, in
     /// declaration order. Populated from HIR items so applied alias types
     /// (`Type::Applied(Alias, args)`) can be expanded at the unification
-    /// boundary by substituting each arg for its param name (tela-d0).
+    /// boundary by substituting each argument for its parameter name.
     pub alias_type_params: FxHashMap<DefId, Vec<Symbol>>,
 
     /// Import bindings that behave like module/provider receivers.
@@ -610,6 +638,8 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Backend target selected for target-aware availability gates.
     pub target: Target,
+    /// Whether backend-specific refusals apply, independently of rewrite policy.
+    pub check_backend: bool,
 
     /// Enum variant payload types keyed by variant definition.
     pub variant_fields: FxHashMap<DefId, Vec<TypeId>>,
@@ -620,8 +650,7 @@ pub(crate) struct TypeChecker<'a> {
     /// Parent enum for each variant constructor.
     pub variant_parent: FxHashMap<DefId, DefId>,
 
-    /// Local `ordo` members in declaration order, keyed by the enum def
-    /// (D9.4 built-in conversion rows).
+    /// Local `ordo` members in declaration order, keyed by enum definition for conversion lookup.
     pub ordo_members: FxHashMap<DefId, Vec<ordo_conversio::OrdoMemberFact>>,
 
     /// Generic type parameters keyed by their declaring struct/enum def, in
@@ -641,24 +670,23 @@ pub(crate) struct TypeChecker<'a> {
 
     /// `DefIds` of the active function's `magnitudo` (size) generic params.
     /// A size name in value position lowers as a `Path` on its `HirTypeParam`
-    /// def, which has no resolver symbol; this set types it (size-type Z1).
+    /// definition, which has no resolver symbol; this set supplies its value type.
     pub current_size_param_defs: FxHashSet<DefId>,
     /// The same `size` parameters by source name, for synthesized extent values.
     pub current_size_param_by_name: FxHashMap<Symbol, DefId>,
 
-    /// Declared return type while checking a function body.
+    /// Expected normal result in the active body; `None` when no declared expectation is set.
+    /// Inferred-return contexts additionally use `allow_inferred_return` and `inferred_return`.
     pub current_return: Option<TypeId>,
 
     /// Active alternate-exit target while checking `iace` or failable calls.
+    /// `None` means no declared or locally handled error channel in the current frame.
     pub current_error: Option<ErrorSink>,
 
-    /// Whether the innermost frame being checked is the `main {}` (`incipit`)
-    /// body itself (D17.8). `main` declares no `⇥` and is the one frame that
-    /// may leave a failable `↦` unhandled: the failure panics (runner, Rust
-    /// and TS all abort). A failable call in `main` is still an error until
-    /// the targets lower it as a panic (fi6c). Every function, closure, and
-    /// `praefixum` body clears it, since errors do not unwind through frames
-    /// that do not declare `⇥`.
+    /// Whether the active frame is the module entry block itself.
+    /// Entry permits an otherwise unhandled failable call or await; helpers and closures clear
+    /// this flag because the entry exemption does not supply them with an error channel.
+    /// Runtime failure handling belongs to the downstream lowering/execution route.
     pub in_main_frame: bool,
 
     /// Count of failable calls (a signature with a `⇥` channel) checked so far.
@@ -675,7 +703,7 @@ pub(crate) struct TypeChecker<'a> {
     pub current_device_function: bool,
 
     /// Whether the active body is an `@ nucleum` device-entry kernel (not a
-    /// fragment). The `summa … filum` placement law (SFR-3) admits the
+    /// fragment). The `summa … filum` placement check admits the
     /// distributed form only inside kernels.
     pub current_nucleum_entry: bool,
 
@@ -704,10 +732,9 @@ pub(crate) struct TypeChecker<'a> {
     pub next_infer: u32,
 
     /// Whether any alternate-exit payload flowed toward the innermost active
-    /// `capta` trap sink (UT). Restored with `current_error` by `check_trap`;
-    /// drives the T ≡ E collapse guard, which needs to distinguish "one
-    /// member because success and error collapsed" from "one member because
-    /// the body never failed" (the WARN017 degenerate solve).
+    /// `capta` trap sink. Restored with `current_error` by `check_trap`;
+    /// distinguishes "the T slot received error types" from "nothing inside
+    /// the boundary can fail" (`trap_error_channel_empty`).
     pub trap_error_flow: bool,
 
     /// Reverse map from inference variable token to its table-local `TypeId`.
@@ -717,10 +744,11 @@ pub(crate) struct TypeChecker<'a> {
     /// Interior-mutable so `resolve_inferred_type` can path-compress under `&self`.
     pub substitutions: RefCell<FxHashMap<InferVar, TypeId>>,
 
-    /// Memo for `canonicalize_type` (input `TypeId` → canonical `TypeId`). BO-S-5.
+    /// Finalization memo from input `TypeId` to canonical `TypeId`.
+    /// Reuse assumes the relevant substitutions are settled before canonicalization.
     pub canonical_cache: FxHashMap<TypeId, TypeId>,
 
-    /// Memo for `occurs_in` results keyed by `(InferVar, resolved TypeId)`. BO-S-6.
+    /// Memo for `occurs_in` results keyed by `(InferVar, resolved TypeId)`.
     /// Cleared when substitutions change (each successful bind).
     pub occurs_cache: FxHashMap<(InferVar, TypeId), bool>,
 
@@ -734,10 +762,11 @@ pub(crate) struct TypeChecker<'a> {
     /// until finalize so later flows keep accumulating.
     pub union_members: RefCell<FxHashMap<InferVar, Vec<TypeId>>>,
 
-    /// Union holes synthesized for a `trap { … }` result whose body has been
-    /// fully checked: their accumulated member set is complete, so an `is`
-    /// test over a binding of that hole can narrow before finalize solves it.
-    pub(super) closed_trap_holes: FxHashSet<InferVar>,
+    /// Union holes synthesized as a `capta` boundary's `T` slot (the trapped
+    /// error channel). The slot solves to exactly the escaping error types, so
+    /// WARN017's single-member cross-shape warning never applies to it; the
+    /// empty channel carries `trap_error_channel_empty` instead.
+    pub(super) trap_error_holes: FxHashSet<InferVar>,
 
     /// Index shape inference state (parallel to type inference above).
     pub index_infer: IndexInferState,
@@ -750,7 +779,7 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Loop coordinate binders (`apud [i, j]`) of a tensor iteration, mapped
     /// to the extent of the axis each one walks. A binder is in range of any
-    /// tensor whose same axis has that extent (K11 unproven-index warning).
+    /// tensor whose same axis has that extent; used to suppress unproven-index warnings.
     pub(crate) coordinate_binder_extents: FxHashMap<DefId, IndexId>,
 
     /// Lowering-produced error expressions already reported during checking.
@@ -767,9 +796,9 @@ pub(crate) struct TypeChecker<'a> {
     /// keeps the surface-only (Latin-identity) behavior.
     pub locale_pack: Option<&'a LocalePack>,
 
-    /// Live assert-remainder override frames, one per block being checked
-    /// (U1R). `adfirma r est M` registers a narrowed binding here for the
-    /// rest of its block; block exit restores every override in reverse.
+    /// Assertion-refinement undo frames, one per checked block, applied in reverse on exit.
+    /// Each pair retains a binding's previous state; `None` means no previous binding existed.
+    /// `adfirma r est M` can therefore narrow the rest of its block without escaping it.
     pub(crate) assert_refinements: Vec<Vec<(DefId, Option<BindingInfo>)>>,
 
     /// Declared binding state remembered when a cross-statement fact first
@@ -777,8 +806,8 @@ pub(crate) struct TypeChecker<'a> {
     /// of treating the narrowed type as the binding's new declaration.
     pub(crate) flow_bases: FxHashMap<DefId, BindingInfo>,
 
-    /// Field-path narrowing facts in force for the current branch body (need
-    /// c58fff9c): (base binding, root-to-leaf path) -> narrowed type. Inserted
+    /// Field-path narrowing facts in force for the current branch body:
+    /// (base binding, root-to-leaf path) -> narrowed type. Inserted
     /// by `check_block_with_refinement`, removed at block exit; joins and the
     /// implicit fallthrough never carry them.
     pub(crate) field_facts: FxHashMap<(DefId, Vec<Symbol>), TypeId>,
@@ -789,15 +818,15 @@ pub(crate) struct TypeChecker<'a> {
     range_flow: flow_range::RangeFlow,
 
     /// Conversation types of the `@ ad` routes this module can see, keyed
-    /// by route (D6.11). Routes absent here type as bare `sermo`.
+    /// by route. Routes absent here type as bare `sermo`.
     pub ad_routes: FxHashMap<Symbol, sermo_route::AdRouteTypes>,
 
     /// The `genus` whose members are being checked (its methods and field
-    /// defaults); its `@ privata` members are reachable here (D5.3).
+    /// defaults); its `@ privata` members are reachable here. `None` means no owner context.
     pub current_member_owner: Option<DefId>,
 
     /// Imported `genus` declarations from another package; their `@ interna`
-    /// members are unreachable here (D5.3).
+    /// members are unreachable here.
     pub cross_package_structs: FxHashSet<DefId>,
 
     /// Set by lvalue checking for the field access it is about to check, so
@@ -805,15 +834,15 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) place_write: bool,
 }
 
-/// Typecheck resolved HIR and attach table-local types to declarations and expressions.
+/// Test convenience entry point using the Rust target policy and no interner.
 ///
-/// Test helper around [`typecheck_with_interner`]. Production analysis uses
-/// [`typecheck_with_config`].
+/// Uses `typecheck_with_interner` with `None`; spelling-dependent checks cannot all run in
+/// this mode. HIR and the type table are mutated even if checking reports diagnostics.
+/// Production analysis uses `typecheck_with_config` with the coherent analysis side tables.
 ///
 /// # Errors
 ///
-/// Returns type mismatch, arity, and other typecheck diagnostics as a list of
-/// [`SemanticError`]s.
+/// Returns every collected diagnostic, including warnings, as a nonempty `Err` list.
 #[cfg(test)]
 pub(crate) fn typecheck(
     hir: &mut HirModule,
@@ -822,11 +851,16 @@ pub(crate) fn typecheck(
 ) -> Result<(), Vec<SemanticError>> {
     typecheck_with_interner(hir, resolver, types, None)
 }
-/// Typecheck HIR with an optional [`Interner`] for symbol-level diagnostics.
+/// Test entry point using the Rust target policy, optionally enabling name-sensitive checks.
+///
+/// `hir`, `resolver`, `types`, and any supplied interner must come from the same analysis.
+/// `None` disables spelling-dependent behavior; it is not equivalent to production checking.
+/// This wrapper supplies no companion, presentation, or lane metadata, and discards the shape
+/// and tensor-policy outputs. It leaves HIR/type mutations in place on either result path.
 ///
 /// # Errors
 ///
-/// Returns type mismatch and related diagnostics as a list of [`SemanticError`]s.
+/// Returns a nonempty list for any collected diagnostics, including warning-only results.
 #[cfg(test)]
 pub(crate) fn typecheck_with_interner(
     hir: &mut HirModule,
@@ -851,11 +885,27 @@ pub(crate) fn typecheck_with_interner(
     )
 }
 
-/// Typecheck HIR with a caller-supplied [`PassConfig`].
+/// Collect declaration contracts, check bodies, and finalize HIR under the selected pass policy.
+///
+/// The caller supplies resolved/lowered HIR and its matching resolver, type table, and symbols.
+/// Production analysis first calls `intern_place_temporaries` while the interner is mutable;
+/// this function borrows it read-only. `config` supplies target gates, reader locale, and
+/// optional source text. A missing interner disables name-sensitive probes and limits messages.
+///
+/// Optional companions add callable signatures without body stubs. Optional presentation supplies
+/// compile-time-local and authored enum facts, then receives finalized type witnesses and appended
+/// rewrite provenance. Without it, those inputs and presentation updates are skipped. Missing lane
+/// metadata supplies no AIR-lane definitions. The shape-obligation and tensor-policy output tables
+/// are replaced, not merged, with this run's facts on both success and diagnostic paths.
+///
+/// `Ok(())` means no typecheck diagnostics were collected, not that later semantic passes or a
+/// backend will accept the module. HIR/type mutations and side-table updates are never rolled back.
 ///
 /// # Errors
 ///
-/// Returns type mismatch and related diagnostics as a list of [`SemanticError`]s.
+/// Returns all collected `SemanticError` values when the list is nonempty: mismatches, invalid
+/// operands/calls/stores, unresolved annotations, availability refusals, and warnings. A caller
+/// must inspect severity rather than treating every `Err` as a hard source failure.
 pub(crate) fn typecheck_with_config(
     hir: &mut HirModule,
     resolver: &Resolver,
@@ -869,6 +919,7 @@ pub(crate) fn typecheck_with_config(
     tensor_edge_policies: &mut crate::TensorEdgePolicyTable,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
+    checker.check_backend = !config.defer_backend_checks;
     checker.locale_pack = config.locale_pack.as_ref();
     checker.source_text.clone_from(&config.source_text);
     if let Some(lanes) = lanes {
@@ -878,6 +929,8 @@ pub(crate) fn typecheck_with_config(
             .map(|(def_id, _)| def_id)
             .collect();
     }
+    // Imported contracts must be visible while local collection resolves conformance and
+    // signatures; all declaration collection precedes body checking to allow forward calls.
     checker.collect_imported_file_structs();
     checker.collect_imported_enum_variants();
     checker.collect_imported_file_interfaces();
@@ -885,6 +938,8 @@ pub(crate) fn typecheck_with_config(
         checker.register_companion_signatures(companions);
     }
     checker.collect_items(hir);
+    // Lowering retains authored distinctions outside HIR. Read the ones needed by checking
+    // before any rewrite, then publish normalized witnesses only after inference has settled.
     if let Some(presentation) = presentation.as_deref() {
         checker
             .compile_time_locals
@@ -892,6 +947,7 @@ pub(crate) fn typecheck_with_config(
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
+    // Generic policy forwarding can depend on bodies declared later in the module.
     checker.discharge_tensor_edge_policy_obligations(hir);
     if let Some(presentation) = presentation {
         checker.finalize_authored_forms(presentation);
@@ -906,6 +962,8 @@ pub(crate) fn typecheck_with_config(
             .append(&mut checker.inferred_constructor_ids);
         presentation.axis_sugar.append(&mut checker.axis_sugar);
     }
+    // Preserve partial facts alongside partial HIR for diagnostics; the result below, not the
+    // mere presence of output tables, determines whether this run was diagnostic-free.
     shape_obligations.clone_from(&checker.shape_obligations);
     tensor_edge_policies.clone_from(&checker.tensor_edge_policies);
 
@@ -917,6 +975,13 @@ pub(crate) fn typecheck_with_config(
 }
 
 impl<'a> TypeChecker<'a> {
+    /// Create empty per-module checking state over a coherent resolver, type arena, and interner.
+    ///
+    /// Interns the error sentinel and bootstraps index inference from existing table entries;
+    /// it does not register declarations or inspect HIR. `target` selects availability policy,
+    /// not a backend invocation. `None` for the interner supports reduced test contexts only.
+    /// Use the collection methods before `check_program`, which seeds synthetic ID allocation
+    /// from the actual HIR rather than relying on this constructor's provisional counters.
     pub fn new(
         resolver: &'a Resolver,
         types: &'a mut TypeTable,
@@ -934,6 +999,7 @@ impl<'a> TypeChecker<'a> {
             scopes: Vec::new(),
             binding_shadow: FxHashMap::default(),
             binding_names: FxHashMap::default(),
+            namespace_aliases: FxHashSet::default(),
             const_locals: FxHashSet::default(),
             read_only_param_roots: FxHashSet::default(),
             functions: FxHashMap::default(),
@@ -951,6 +1017,7 @@ impl<'a> TypeChecker<'a> {
             struct_implements: Vec::new(),
             implemented_interfaces: FxHashMap::default(),
             implemented_contracts: FxHashMap::default(),
+            current_call_declared_params: Vec::new(),
             current_generic_bounds: FxHashMap::default(),
             next_hir_id: u32::MAX / 2,
             next_synthetic_def: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
@@ -992,6 +1059,7 @@ impl<'a> TypeChecker<'a> {
             unavailable_functions: FxHashMap::default(),
             unavailable_methods: FxHashMap::default(),
             target,
+            check_backend: true,
             variant_fields: FxHashMap::default(),
             variant_field_names: FxHashMap::default(),
             variant_parent: FxHashMap::default(),
@@ -1022,7 +1090,7 @@ impl<'a> TypeChecker<'a> {
             canonical_cache: FxHashMap::default(),
             occurs_cache: FxHashMap::default(),
             union_members: RefCell::new(FxHashMap::default()),
-            closed_trap_holes: FxHashSet::default(),
+            trap_error_holes: FxHashSet::default(),
             index_infer,
             shape_witnesses: FxHashMap::default(),
             static_collection_lengths: FxHashMap::default(),
@@ -1046,7 +1114,9 @@ impl<'a> TypeChecker<'a> {
     ///
     /// Companion bodies are generated later by the MIR reverse-AD transform,
     /// but the function signature must be available during typecheck so call
-    /// sites can validate argument counts and types.
+    /// sites can validate argument counts and types. Definition and type identities must already
+    /// be in this analysis's namespaces. Existing rows with the same definition are replaced;
+    /// an empty table is a no-op. This method neither generates bodies nor reports diagnostics.
     pub fn register_companion_signatures(
         &mut self,
         companions: &crate::passes::companion_signature::CompanionSignatures,
@@ -1056,6 +1126,14 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// Register resolver-provided imported struct contracts before local collection/checking.
+    ///
+    /// Copies fields, signatures, method identities, visibility, axis and availability metadata,
+    /// generic parameter names, JSON/package markers, and declared conformance into checker
+    /// tables. Imported IDs/symbols/types must already be remapped to the consumer's arenas by
+    /// resolution. Existing keyed contracts are replaced; marker sets are extended.
+    /// Field declaration spans use the default span because these imports carry no local site.
+    /// No imports means no work; this method does not read files or validate imported bodies.
     pub fn collect_imported_file_structs(&mut self) {
         self.json_structs
             .extend(self.resolver.imported_json_structs());
@@ -1067,7 +1145,7 @@ impl<'a> TypeChecker<'a> {
                 .filter(|field| field.modifier != Some(radix_syntax::FieldModifier::Const))
                 .count();
             // Imported generic structs substitute construction size args into
-            // field types exactly like local ones (S0-G1); without this entry
+            // field types exactly like local ones; without this entry
             // `check_struct_fields` leaves `tensor<f32, [D]>` rigid and every
             // same-shape initializer fires SEM010.
             if !type_params.is_empty() {
@@ -1099,7 +1177,7 @@ impl<'a> TypeChecker<'a> {
                     .insert((def_id, method.name), method.def_id);
                 // Imported methods keep their declared `axis` markers so a
                 // call through this class echoes `axis` exactly like a local
-                // method (polish A-202).
+                // method; signature parameter modes alone do not preserve the marker.
                 self.axis_params.insert(method.def_id, method.axis.clone());
                 if !method.unavailable.is_empty() {
                     self.unavailable_methods
@@ -1133,10 +1211,14 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    /// Register imported enum variants (file-interface enum exports) into the
-    /// typechecker's variant tables so `module.VARIANT` value references
-    /// typecheck as `Type::Enum(consumer enum def)` (codex-gap S1 U2 VALUE
-    /// members).
+    /// Register imported enum constructors with consumer-local enum and variant identities.
+    ///
+    /// Resolver metadata must use this checker's type and symbol arenas. Shared `commune` fields
+    /// precede each variant's own payload fields in parallel type/name vectors, matching local
+    /// constructor order. Empty vectors denote payload-free variants. Generic parameter names
+    /// support later witness substitution. Parent mappings are written both to checker state
+    /// and to `TypeTable::variant_parent`, so value lookup and type operations agree.
+    /// Existing entries for these identities are replaced; imported bodies are not checked.
     pub fn collect_imported_enum_variants(&mut self) {
         for (enum_def, _, variants) in self.resolver.imported_file_enums() {
             // Same registration as a local enum (`collect.rs`): variant
@@ -1158,6 +1240,12 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// Register resolver-provided imported interface methods, generic names, and built-in roles.
+    ///
+    /// Metadata must already use the consumer's definition/type/symbol namespaces. Method rows
+    /// retain signatures and axis markers, but use empty availability annotations and a default
+    /// declaration span here. Entries replace existing interface rows; an empty import set is a
+    /// no-op. This is metadata registration, not validation of an imported implementation.
     pub fn collect_imported_file_interfaces(&mut self) {
         for (def_id, methods) in self.resolver.imported_file_interfaces() {
             let methods = methods
@@ -1182,7 +1270,22 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// Check all local items, the optional entry block, and finally every HIR type annotation.
+    ///
+    /// Requires imported/local declaration tables to be populated first and all HIR identities
+    /// to belong to this module. Seeds synthetic node/definition counters above HIR maxima;
+    /// those counters and subsequent allocations must fit in `u32`. Items are checked in source
+    /// order, while previously collected signatures allow forward calls. No entry block is a
+    /// valid library-module shape. An entry inherits its authored async posture but is not an
+    /// async-returning function body.
+    ///
+    /// Appends diagnostics and mutates HIR/types in place, continuing through recoverable errors.
+    /// Finalization still runs after diagnostics to resolve available constraints and report
+    /// unresolved holes. This method does not discharge deferred tensor-policy obligations or
+    /// export presentation/output tables; the configured wrapper owns those later steps.
     pub fn check_program(&mut self, hir: &mut HirModule) {
+        // Rewrites allocate identities during traversal, so reserve space beyond the whole
+        // module before entering its first body rather than growing from a traversal prefix.
         self.next_hir_id = crate::passes::statica::max_hir_id(hir) + 1;
         self.next_synthetic_def = (crate::passes::statica::max_def_id(hir) + 1)
             .max(radix_types::HIR_SYNTHETIC_DEF_ID_BASE);
@@ -1205,10 +1308,15 @@ impl<'a> TypeChecker<'a> {
             self.current_await_return_context = prev_await_return_context;
         }
 
+        // All body constraints must exist before canonicalization memoizes their solutions.
         self.finalize_hir(hir);
     }
 }
 
+/// Translate source parameter access posture into a callable signature's semantic mode.
+///
+/// `axis` behaves as owned here; its required call-site marker is retained separately in
+/// `axis_params` (or `InterfaceMethodInfo::axis`) rather than encoded in `SemanticParamMode`.
 fn param_mode_from_hir(mode: HirParamMode) -> SemanticParamMode {
     match mode {
         HirParamMode::Owned | HirParamMode::Axis => SemanticParamMode::Owned,
@@ -1218,6 +1326,7 @@ fn param_mode_from_hir(mode: HirParamMode) -> SemanticParamMode {
     }
 }
 
+/// Compatibility re-export of the crate-level semantic test helpers.
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;

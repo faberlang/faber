@@ -1,34 +1,53 @@
-//! Statement lowering into MIR block bodies and terminators.
+//! HIR statement traversal, lexical resource scopes, and context-sensitive return lowering.
 //!
-//! Statements are where expression lowering meets CFG construction. This file
-//! owns the HIR visitor hooks that keep the current MIR block well-formed:
-//! ordinary statements append work to the open block, `redde` seals it with a
-//! return terminator, and loop-control statements delegate to the active loop
-//! context. Once a terminator is emitted, later HIR in the same block is treated
-//! as a lowering error instead of being appended after a sealed block.
+//! This module specializes the block, statement, and expression hooks of `HirVisitor` for
+//! `FunctionBuilder`; it is not a complete program-lowering traversal. Callable/entry setup lives
+//! in `lower.rs`. These hooks consume analyzed blocks with matching definition/type bindings,
+//! append MIR through the builder's open frontier, and update resource, breakable, and return
+//! contexts. Expression values belong to `expr.rs` and the builder's expression helpers;
+//! loop/handler CFG construction belongs to `control.rs`.
 //!
-//! INVARIANTS
-//! ==========
-//! - Every emitted MIR statement belongs to an open block.
-//! - Statement-level unsupported forms become diagnostics, not partial MIR.
-//! - Assignment expressions are routed through place-aware lowering so the LHS
-//!   remains addressable instead of becoming a value-only operand.
+//! Ordinary block traversal stops when the frontier closes, skipping unreachable statements and
+//! the tail expression. Directly visiting a statement on a closed frontier instead records an
+//! error. `redde` may yield a captured term, fold a reduction, or return from the function, in that
+//! priority order. Only ordinary valued function returns request the function-return shape check;
+//! captured and folded returns instead leave through their installed iteration continuation.
+//! Fall-through scopes emit resource releases; handled and terminated edges defer cleanup to their
+//! handler or exit machinery. Assignment expressions used as statements retain place-aware lowering.
+//! Lexical resource scopes are not binding-map snapshots: this visitor does not remove local
+//! definition bindings when a block ends; resolved HIR IDs distinguish the locals.
+//!
+//! Unsupported forms record errors, and delegated failures may leave partial construction. This
+//! visitor returns no success token and does not undo builder changes. `lower.rs` supplies body entry
+//! and final terminators and validates the complete program. Runtime release and delivery calls are
+//! represented in MIR, not executed here; no files or processes are accessed.
 
 #[allow(clippy::wildcard_imports)]
-// parent module provides shared imports for lowering
+// Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
 use super::*;
 use radix_hir::visit::HirVisitor;
 
 impl HirVisitor for FunctionBuilder<'_> {
-    /// Lower a HIR block in source order until a MIR terminator seals the
-    /// current block.
+    /// Lower a block for effects in source order while the MIR frontier remains open.
+    ///
+    /// Breakable blocks delegate before opening an ordinary lexical resource scope. Otherwise the
+    /// tail is visited only after all reachable statements and its value is discarded. No implicit
+    /// return is synthesized for that tail; function fall-through termination belongs to `lower.rs`.
+    /// An open exit releases the scope; a closed handled/trapped exit preserves it for handler
+    /// construction. Other closed exits pop the bookkeeping scope without emitting another release.
+    /// Child errors remain on the builder; this hook produces no block result and validates no MIR.
     fn visit_block(&mut self, block: &HirBlock) {
         if block.breakable.is_some() {
             self.lower_breakable_block(block, block.span);
             return;
         }
 
+        let resource_depth = self.resource_scopes.len();
+        self.begin_resource_scope();
+
         for stmt in &block.statements {
+            // A sealed frontier already represents the exit: visiting later HIR would try to append
+            // after a terminator rather than create an additional executable path.
             if !self.current_is_open() {
                 break;
             }
@@ -40,13 +59,29 @@ impl HirVisitor for FunctionBuilder<'_> {
         {
             self.visit_expr(expr);
         }
+        if self.current_is_open() {
+            self.release_inner_resource_scopes(resource_depth, block.span);
+        } else if !self.handlers.is_empty() || !self.traps.is_empty() {
+            // Preserve this block's scopes for edge-specific handler/trap cleanup.
+        } else {
+            // A return or nonlocal loop edge has already selected cleanup; discard only scopes
+            // introduced by this block, never an enclosing lexical scope.
+            self.drop_inner_resource_scopes(resource_depth);
+        }
     }
 
-    /// Lower one HIR statement into the current MIR block.
+    /// Lower a statement using the active return, loop-control, resource, and delivery contexts.
     ///
-    /// The visitor only accepts statement forms whose MIR contracts are already
-    /// represented. Provider blocks still fail closed because they require later
-    /// effect lowering policy.
+    /// A closed frontier records an unsupported-lowering error and is left unchanged. Captured
+    /// value returns store to a term local and jump to its continuation; reduction value returns
+    /// fold before continuing; ordinary returns perform shape/device-exit work and seal the block.
+    /// A valueless return is rejected in a captured term, and thread returns remain unsupported.
+    /// Other failures come from delegated lowering and may leave partial MIR. Non-no-op statements
+    /// reaching the common epilogue request the device delivery check, which itself needs an open
+    /// frontier in an active delivery region.
+    ///
+    /// Guard clauses are visited independently in source order, so a later clause still runs after
+    /// an earlier clause whose body falls through.
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         if !self.current_is_open() {
             self.errors
@@ -56,25 +91,30 @@ impl HirVisitor for FunctionBuilder<'_> {
 
         match &stmt.kind {
             HirStatementKind::Local(local) => {
+                // Register after initialization so resource bookkeeping can use the installed
+                // binding and its resolved storage type, rather than the optional source annotation.
                 self.lower_local(local, stmt.span);
+                self.record_resource_local(local.def_id);
             }
             HirStatementKind::Expr(expr) => self.visit_expr(expr),
             HirStatementKind::Redde(Some(expr)) => {
-                // Inside a `reducta via summa … filum` captured term body (SFR-5),
-                // `redde` yields the term value: store it into the capture
-                // local and exit the body — the statements belong to the
-                // filum kernel-plan entry, never the inline kernel flow.
+                // Inline scan and reduction terms reuse `redde` to yield a term value. Capture
+                // redirection takes precedence over an enclosing reduction fold so the term cannot
+                // accidentally update the outer accumulator or return from the containing function.
                 if let Some(capture) = self.filum_capture {
                     let Some(value) = self.lower_expr_value(expr) else {
                         return;
                     };
                     self.assign(MirPlace::local(capture.term_result), value, capture.ty, stmt.span);
+                    // The enclosing collective installs this continuation alongside the capture.
+                    // Never substitute a function return if that construction context is missing.
                     match self
                         .breakables
                         .last()
                         .and_then(|context| context.perge_target)
                     {
                         Some(exit_target) => {
+                            self.emit_eligibility_exits_to(self.breakables.len(), stmt.span);
                             self.terminate_current(MirTerminatorKind::Goto(exit_target), stmt.span);
                         }
                         None => self
@@ -89,10 +129,13 @@ impl HirVisitor for FunctionBuilder<'_> {
                     };
                     self.fold_reduction_value(value, stmt.span);
                     if let Some(target) = self.breakables.last().and_then(|c| c.perge_target) {
+                        self.emit_eligibility_exits_to(self.breakables.len(), stmt.span);
                         self.terminate_open_current(MirTerminatorKind::Goto(target), stmt.span);
                     }
                     return;
                 }
+                // The declared return boundary uses this expression's HIR identity to find shape
+                // obligations. Term-yield paths above are not calls to that boundary.
                 if let Some(value) = self.lower_return_expr(expr) {
                     self.emit_function_return_shape_check(expr.id.0, value.clone(), stmt.span);
                     self.emit_device_exits_to(0, stmt.span);
@@ -119,6 +162,8 @@ impl HirVisitor for FunctionBuilder<'_> {
             HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => self.lower_inc_dec_stmt(stmt.span, inc_dec),
             HirStatementKind::Custodi(custodi) => {
+                // Each clause is a separate guarded statement, not an else-if arm. A terminating
+                // clause can close the frontier, so later clauses must observe it before lowering.
                 for clause in &custodi.clauses {
                     if !self.current_is_open() {
                         break;
@@ -127,16 +172,20 @@ impl HirVisitor for FunctionBuilder<'_> {
                 }
             }
         }
+        // Captured/folded returns exit early above; ordinary sealed exits make this check a no-op.
+        // `tacet` creates no work and must not introduce a delivery point on its own.
         if !matches!(stmt.kind, HirStatementKind::Tacet) {
             self.deliver_after_statement(stmt.span);
         }
     }
 
-    /// Lower a value-position expression used as a statement.
+    /// Lower an expression for effects, discarding the resulting operand.
     ///
-    /// Assignments are special because their left-hand side must remain a
-    /// `MirPlace`; every other expression can be lowered for its value and then
-    /// discarded if the caller does not need the operand.
+    /// Assignment and conversion-assignment use destination-aware paths so target projections and
+    /// writebacks are preserved. All other forms delegate to value lowering. The caller must supply
+    /// an open frontier and typed HIR; failures remain in builder state, not a visitor return value.
+    /// This hook adds no delivery check of its own: the enclosing `visit_stmt` supplies that boundary
+    /// so a nested expression is not itself treated as another statement.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match expr.kind {
             HirExpressionKind::Assign(_, _) => {

@@ -1,12 +1,12 @@
 +++
 locale = "en"
 +++
-
 # Pure-module proof for norma:toml + norma:value present-key reads (E20).
 # Missing-key reads wait for the runner fix (F17) and are not asserted here.
 # Output must match under `faber run` and a `faber build` Rust binary.
 
 import from "norma:toml" toml
+
 import from "norma:value" value
 
 main {
@@ -18,8 +18,8 @@ main {
     print value.is_bool(value.get(doc, "b"))
     print value.is_list(value.get(doc, "arr"))
     print value.is_instant(value.get(doc, "title"))
-    print value.find(doc, "server.port") ↦ int ⊥ -1
-    print value.get_index(value.get(doc, "arr"), 1) ↦ int ⊥ -1
+    print value.find(doc, "server.port") ↦ int ⊥ (-1)
+    print value.get_index(value.get(doc, "arr"), 1) ↦ int ⊥ (-1)
     print value.require_string(value.get(doc, "server"), "name")
     print toml.try_parse("= bad") is none
     print toml.stringify(doc)

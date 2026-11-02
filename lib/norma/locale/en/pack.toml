@@ -1431,3 +1431,641 @@ owner = "Receive"
 kind = "method"
 canonical = "next_n"
 surface = "next_n"
+
+# Owned SQLite resource API (DB2).
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "DbFault"
+surface = "DbFault"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "DbFault"
+surface = "DbFault"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Connection"
+surface = "Connection"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Connection"
+surface = "Connection"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Transaction"
+surface = "Transaction"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Transaction"
+surface = "Transaction"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "PreparedWrite"
+surface = "PreparedWrite"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "PreparedWrite"
+surface = "PreparedWrite"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "InsertResult"
+surface = "InsertResult"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "InsertResult"
+surface = "InsertResult"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "function"
+canonical = "open"
+surface = "open"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "function"
+canonical = "open"
+surface = "open"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "begin"
+surface = "begin"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "begin"
+surface = "begin"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "commit"
+surface = "commit"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "commit"
+surface = "commit"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "rollback"
+surface = "rollback"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "rollback"
+surface = "rollback"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute_returning_id"
+surface = "execute_returning_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute_returning_id"
+surface = "execute_returning_id"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "kind"
+surface = "kind"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "kind"
+surface = "kind"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "operation"
+surface = "operation"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "operation"
+surface = "operation"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "source"
+surface = "source"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "source"
+surface = "source"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "row"
+surface = "row"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "row"
+surface = "row"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "column"
+surface = "column"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "column"
+surface = "column"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "expected"
+surface = "expected"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "expected"
+surface = "expected"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "observed"
+surface = "observed"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "observed"
+surface = "observed"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "primary_code"
+surface = "primary_code"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "primary_code"
+surface = "primary_code"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "extended_code"
+surface = "extended_code"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "extended_code"
+surface = "extended_code"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "message"
+surface = "message"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "message"
+surface = "message"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "rows_changed"
+surface = "rows_changed"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "rows_changed"
+surface = "rows_changed"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "returned_id"
+surface = "returned_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "returned_id"
+surface = "returned_id"
+
+# Private/internal resource layout remains present in file interfaces.
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "transaction"
+surface = "transaction"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "transaction"
+surface = "transaction"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "owner_id"
+surface = "owner_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "owner_id"
+surface = "owner_id"

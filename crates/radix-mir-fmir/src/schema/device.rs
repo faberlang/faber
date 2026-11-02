@@ -1,3 +1,25 @@
+//! Device image carriers: program semantics, execution requests, and artifact packets.
+//!
+//! `FmirDeviceSection` is the optional device sibling in both FMIR formats. The typed
+//! program carries backend-neutral semantics; selection, payloads, entrypoint maps,
+//! reflection, and declared host values are separate facts. Canonical program identity
+//! excludes those artifact/run-data fields; content and packet digests identify each
+//! artifact independently. MIR function IDs in reflection belong to the matching
+//! program, not a global or name-derived namespace.
+//!
+//! These public structs can be constructed unchecked. Serde rejects unknown struct
+//! keys where `deny_unknown_fields` is present, but deserialization alone is not
+//! admission. `admit` checks versions, wire semantics, compatibility, digests, and
+//! selection before codecs return device-bearing images. The static executor/layout
+//! session fields below are distinct from the standalone runtime/semantic v2 carriers;
+//! a version predicate checks only a number, not payload validity.
+//!
+//! Constructors copy/project data without I/O or diagnostics. Hash helpers compute
+//! identities but do not install them or authenticate a producer; encoding checks
+//! return `DevicePayloadEncodingError`. Canonical hashing lives in `hash`, wire nodes
+//! in `wire`/`executor_plan`, and package reconstruction in `radix-program::mir::image`.
+//! Host allocation, materialization, capability checks, and launch happen elsewhere.
+
 use serde::{Deserialize, Serialize};
 
 use super::distributed::FmirDistributedExecutionSection;
@@ -7,120 +29,98 @@ use super::wire::{
     WireSessionInput, WireSessionObservationCadence,
 };
 
-/// Legacy static executor-plan sections carry only the v1 selection records.
-/// They remain a separate carrier: their constants are never reinterpreted as
-/// runtime cursor facts.
+/// Version of previously serialized static executor selections.
+///
+/// Legacy static admission uses this value. The ordinary device-section gate instead
+/// requires [`EXECUTOR_PLAN_SECTION_VERSION`], even for its static `plans` shape.
 pub const LEGACY_EXECUTOR_PLAN_SECTION_VERSION: u32 = 1;
 
-/// Version of the executor-plan carrier that carries KV-B runtime bindings.
-/// WIRE v8 remains unchanged; this sibling section ratchets independently and
-/// fails closed on skew.
+/// Current executor-section version checked by ordinary device admission.
+///
+/// Also used by the separate runtime-binding v2 carrier. Sharing this value does
+/// not make the static and runtime field shapes interchangeable; each needs its own
+/// admission path, independently of the nested device-program version.
 pub const EXECUTOR_PLAN_SECTION_VERSION: u32 = 2;
 
-/// Version of the legacy cadence/session carrier. It remains named here so a
-/// reader can distinguish an old static layout from the v2 semantic record
-/// without filling missing fields with guessed facts.
+/// Version naming the older layout-only session record.
+///
+/// It is not the version accepted by ordinary device-section session admission, which
+/// compares against [`WIRE_SESSION_SECTION_VERSION`]. No semantic facts are synthesized
+/// from a legacy layout.
 pub const LEGACY_SESSION_SECTION_VERSION: u32 = 1;
 
-// ---------------------------------------------------------------------------
-// Device payload (N1.7 / architecture record §7)
-// ---------------------------------------------------------------------------
-
-/// The optional `device` section on an FMIR image (N1.7). Absent for pure
-/// CPU/FMIR packages. Carries the canonical backend-neutral device program,
-/// the backend selection request, and the declared backend artifacts (each a
-/// versioned `DeviceArtifact` packet with content/packet identity digests and
-/// its typed target features).
+/// Device program plus backend requests, artifact packets, and optional execution facts.
 ///
-/// The section is shared verbatim between the text (`fmir-text`, TOML) and
-/// binary (`fmir`, postcard) images so Metal and CUDA routes derive identical
-/// semantic bytes (A10). `deny_unknown_fields` is part of the contract: an
-/// unknown key fails closed at parse time.
+/// The same carrier is embedded in text and binary images. Public construction does
+/// not validate it: codec decoding applies shared device admission, including each
+/// present sibling's independent version gate. Unknown struct keys fail Serde parsing.
+/// This data is not a host allocation or a guarantee that any backend can execute it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirDeviceSection {
-    /// Canonical backend-neutral device-program wire (N3.3): the typed
-    /// COMPLETE device program, identical in both image formats (A10).
+    /// Canonical backend-neutral wire program and its independently checked version.
     pub device_program: FmirDeviceProgramSection,
-    /// Optional separately versioned executor-plan section. It is absent for
-    /// legacy/generated-only programs and old WIRE v8 payloads remain valid.
+    /// Optional static selection records; `None` carries no executor extension.
+    /// Their absence does not cause runtime bindings or selections to be synthesized.
     #[serde(default)]
     pub executor_plan: Option<FmirExecutorPlanSection>,
-    /// Backend selection request (from `--device` / manifest / `auto`).
+    /// Backend request; `Auto` defers choice, while explicit requests are admitted by presence.
     pub selection: FmirDeviceSelection,
-    /// Declared backend artifacts (Metal MSL, CUDA PTX) — each a versioned
-    /// `DeviceArtifact` packet with its `content_sha256`/`packet_sha256`
-    /// identity digests, its typed target identity + required features, and
-    /// the entrypoint symbol map. Blobs are **excluded** from the
-    /// same-package identity; each artifact carries its own identity
-    /// digests.
+    /// Declared backend payloads and their packet metadata, outside canonical program bytes.
+    /// Each artifact has its own content/packet identity; an empty list is allowed with `Auto`.
     pub artifacts: FmirDeviceArtifactsSection,
-    /// Declared host input values for the program's input buffers (run data,
-    /// NOT program semantics — excluded from the canonical program bytes).
+    /// Named host f32 vectors, excluded from canonical program bytes and artifact digests.
+    /// Empty means no host values were carried, not zero-filled inputs. Shared admission does
+    /// not verify these against the program.
     pub declared_inputs: Vec<FmirDeviceInput>,
-    /// The optional distributed execution section (MD2-W1). `None` for
-    /// single-device packages (MD-A15) — single-device images keep
-    /// the independent single-device path (the A10 identity and the nested
-    /// `WIRE_DEVICE_PROGRAM_VERSION` bytes are untouched). `Some` for
-    /// distributed images: the section carries its OWN version ratchet
-    /// ([`crate::schema::WIRE_DISTRIBUTED_SECTION_VERSION`]) and is admitted
-    /// fail-closed at load; the single-device run route rejects it
-    /// ("distributed execution requires MD3") until MD3. Old consumers
-    /// reject the new field via `deny_unknown_fields` (fail-closed, A7).
+    /// Optional distributed placement and delivered logical plan; `None` carries none.
+    /// When present, its own version, validation, equivalence, and hash checks run during
+    /// admission. Presence alone does not establish a supported distributed execution route.
     pub distributed: Option<FmirDistributedExecutionSection>,
-    /// The optional cadence/session section (GI4-2). `None` for packages
-    /// without an inference-session surface — single-device packages do not
-    /// require the section (the MD-A15 precedent; the single-device
-    /// path, the A10 identity, and the nested
-    /// `WIRE_DEVICE_PROGRAM_VERSION` bytes are untouched). `Some` for
-    /// session-carrying images: the section carries its OWN version ratchet
-    /// ([`crate::schema::WIRE_SESSION_SECTION_VERSION`]) and is admitted
-    /// fail-closed at load (the MD2-W1 sibling-field precedent — no
-    /// `WIRE_DEVICE_PROGRAM_VERSION` bump). The MD2 `distributed` sibling
-    /// section files are never co-edited.
+    /// Optional layout-and-cadence session facts; `None` carries no session declaration.
+    /// When present, the independent version and layout/schedule checks run at admission.
+    /// This field is not the standalone [`FmirSessionSectionV2`] semantic carrier.
     pub session: Option<FmirSessionSection>,
 }
 
-/// The typed device-program section (S3-A4 / N3.3): the opaque payload string
-/// of v4 is replaced by the typed complete program with `deny_unknown_fields`
-/// admission. CUDA symbols and host input values are absent here — they are
-/// not program semantics; they ride the per-artifact metadata and the
-/// declared-inputs section, so the canonical program bytes are semantics-only
-/// (A10 identity becomes honest).
+/// Versioned backend-neutral program, separate from artifacts and host input values.
+///
+/// The `program` is the canonical program-byte substrate. Its nested version is
+/// checked independently of outer image and artifact ABI versions; no lockstep
+/// relationship is enforced by this carrier's constructors or deserializer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirDeviceProgramSection {
-    /// Wire/codec version — the faber-owned codec ratchet, bumped in
-    /// lockstep with [`crate::schema::PACKAGE_MIR_ARTIFACT_VERSION`]. Fail-closed admission:
-    /// checked before any field-level interpretation, so an old payload
-    /// fails with a structured version diagnostic (never a silent default).
+    /// Nested device-program version; admission requires
+    /// [`crate::schema::WIRE_DEVICE_PROGRAM_VERSION`] before semantic validation.
     pub v: u32,
-    /// The complete device program: kernels, launches, lifetime, results.
+    /// Typed kernels, launches, resources, lifetimes, results, and dependency/semantic facts.
     pub program: WireDeviceProgram,
 }
 
-/// The separately versioned executor-plan section carried beside WIRE v8.
-/// It contains library entry, logical signature, binds, uniforms,
-/// offsets/strides, workspace, backend requirements, and provenance.
+/// Static executor selections carried in [`FmirDeviceSection::executor_plan`].
+///
+/// Ordinary section admission requires the current section version, one ordered
+/// selection per device kernel, and minimum field-shape consistency. No runtime cursor
+/// facts are inferred from these static records. Unknown struct keys fail parsing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirExecutorPlanSection {
-    /// Executor-plan section version, admitted before field interpretation.
+    /// Section version, checked before static selection validation.
+    /// Ordinary device admission requires [`EXECUTOR_PLAN_SECTION_VERSION`].
     pub v: u32,
-    /// One selection for each kernel/schedule entry, in program order.
+    /// One static selection per kernel, in device-program order; indices must match positions.
+    /// Empty is admitted only when the carried device program also has no kernels.
     pub plans: Vec<WireExecutorPlan>,
 }
 
 impl FmirExecutorPlanSection {
-    /// Project the target-neutral MIR executor section onto the admitted
-    /// static wire mirror.
+    /// Project MIR static selections in their existing order and stamp the current section version.
     ///
-    /// Shared device-section admission requires [`EXECUTOR_PLAN_SECTION_VERSION`].
-    /// This producer stamps that version so a produced image does not fail its
-    /// own decode boundary. The payload remains the static selection records;
-    /// those constants are never treated as runtime cursor facts.
-    /// [`LEGACY_EXECUTOR_PLAN_SECTION_VERSION`] names previously serialized
-    /// static carriers only.
+    /// No count/order/field validation is performed; the caller must keep the extension
+    /// coherent with the matching device program and supply `u32`-representable kernel indices.
+    /// The wire projection substitutes `u32::MAX` for an unrepresentable index. Empty selections
+    /// remain empty. The result still uses static records, not runtime binding facts.
     #[must_use]
     pub fn from_executor_plan(plan: &radix_mir::ExecutorPlanExtension) -> Self {
         Self {
@@ -133,30 +133,37 @@ impl FmirExecutorPlanSection {
         }
     }
 
-    /// Return whether this carrier has the section version admitted on the
-    /// device-section path. A legacy v1 static image is a different carrier
-    /// and is not treated as a runtime-binding payload.
+    /// Test only whether `v` equals the ordinary device-admission version.
+    ///
+    /// `true` does not validate selection count, order, fields, or agreement with a program.
+    /// A legacy version returns `false` even though separate legacy admission exists.
     #[must_use]
     pub const fn has_supported_version(&self) -> bool {
         self.v == EXECUTOR_PLAN_SECTION_VERSION
     }
 }
 
-/// The v2 executor-plan section carrier. Its payload is deliberately a
-/// different field and type from [`FmirExecutorPlanSection::plans`], so a
-/// legacy v1 static plan cannot be default-filled or reinterpreted as a
-/// runtime-binding payload.
+/// Standalone runtime-binding executor carrier, distinct from static `plans`.
+///
+/// This is not the type of [`FmirDeviceSection::executor_plan`]. Its `runtime_bindings`
+/// shape requires the separate executor-plan v2 admission helpers in `crate::schema`;
+/// construction or a matching `v` alone is not admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirExecutorPlanSectionV2 {
-    /// The executor-plan section's own v2 ratchet.
+    /// Section version only; a current value is necessary but not sufficient for v2 admission.
+    /// A projected static-only payload is stamped with the legacy version instead.
     pub v: u32,
-    /// KV-B's tagged runtime-binding payload.
+    /// Selections, allocation/view facts, and tagged launch-binding sources for v2 admission.
+    /// These are not automatically substituted for the ordinary device field's static `plans`.
     pub runtime_bindings: WireExecutorPlanV2,
 }
 
 impl FmirExecutorPlanSectionV2 {
-    /// Wrap a delivered v2 runtime-binding payload without changing it.
+    /// Wrap the supplied runtime payload unchanged and stamp the current section version.
+    ///
+    /// Does not check the payload ABI version, runtime tags, geometry, or whether it contains
+    /// runtime bindings at all. The caller must run the separate v2 admission checks.
     #[must_use]
     pub fn from_runtime_bindings(runtime_bindings: WireExecutorPlanV2) -> Self {
         Self {
@@ -165,12 +172,13 @@ impl FmirExecutorPlanSectionV2 {
         }
     }
 
-    /// Project the B2 producer payload onto the v2 section carrier.
+    /// Project MIR executor facts, choosing the section version from tagged launch sources.
     ///
-    /// Version 2 is stamped only when a launch binding carries a tagged
-    /// runtime source. A purely static plan stays on
-    /// [`LEGACY_EXECUTOR_PLAN_SECTION_VERSION`] and must not claim the v2
-    /// ratchet.
+    /// Any `runtime_source.is_runtime()` makes the section current-version; otherwise it
+    /// uses [`LEGACY_EXECUTOR_PLAN_SECTION_VERSION`], including for no launch bindings.
+    /// Selection and launch indices must fit `u32`; the wire projection substitutes `u32::MAX`
+    /// for an unrepresentable index. It does not run v2 admission, so a current version is
+    /// not proof that a source, allocation, or view is valid.
     #[must_use]
     pub fn from_executor_plan(
         plan: &radix_mir::device_program_plans::ExecutorPlanExtensionV2,
@@ -190,92 +198,94 @@ impl FmirExecutorPlanSectionV2 {
         }
     }
 
-    /// Return whether this carrier has the exact v2 section version. A
-    /// mismatch is rejected rather than decoded through the v1 static shape.
+    /// Test only the section's equality with [`EXECUTOR_PLAN_SECTION_VERSION`].
+    ///
+    /// Does not inspect payload ABI or runtime sources. `false` selects no compatibility
+    /// conversion, and `true` is not a substitute for executor-plan v2 admission.
     #[must_use]
     pub const fn has_supported_version(&self) -> bool {
         self.v == EXECUTOR_PLAN_SECTION_VERSION
     }
 }
 
-/// One declared host input for an input buffer (run data, not program
-/// semantics — absent from the canonical program bytes).
+/// One named host input vector, stored as run data rather than program semantics.
+///
+/// Shared section admission does not check name resolution, shape, uniqueness, or
+/// value count here. The consuming execution route must match values to its input
+/// buffers before upload; no buffer is allocated by constructing this record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirDeviceInput {
-    /// Buffer name this input targets (the program's input-buffer identity).
+    /// Input-buffer name to resolve in the matching program; this carrier does not check it.
     pub name: String,
-    /// Flat f32 values (row-major).
+    /// Flat row-major f32 input values. An empty vector supplies no elements, not a fill policy;
+    /// the execution consumer must check the required element count and supported shape.
     pub values: Vec<f32>,
 }
 
-/// One logical-entrypoint → emitted-symbol identity for a backend artifact
-/// (the **entrypoint symbol map** — the DDCP2-U2 migration of
-/// `FmirDeviceSymbol.entry/.symbol`; per-artifact metadata, NOT a program
-/// semantic). The map is resolved at preparation, never on the hot path.
-/// Metal artifacts carry no mapping: the logical entry IS the launch name.
+/// Per-artifact mapping from logical kernel entrypoint to emitted launch symbol.
+///
+/// It contributes to packet identity, not canonical program identity. Admission checks
+/// unique logical `entry` strings but not symbol existence or program coverage.
+/// Producers may leave the map empty when logical and emitted launch names coincide
+/// (the Metal producer does so); resolution belongs to preparation/launch policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirDeviceSymbol {
-    /// Logical entrypoint identity (a kernel-unit fact of the program).
+    /// Logical kernel-entry identity; admission requires uniqueness within its artifact.
     pub entry: String,
-    /// Emitted `.entry` symbol the host launches by.
+    /// Emitted entry symbol to launch; shared admission does not verify it against payload text.
     pub symbol: String,
 }
 
-/// The version ratchet of the typed reflection carrier (DDCP3-U0 (a) /
-/// CTO9-6 a). The reflection carrier rides its OWN nested version, admitted
-/// fail-closed **before field interpretation** (the `admit_device_section`
-/// pattern / the MD2-W1 sibling-field precedent) — independently of the
-/// artifact ABI version and the outer packet shape. v1 carried the reflected
-/// kernel's function identity as text; v2 carries the typed `MirFunctionId`
-/// (G-06) — the shape change bumps this ratchet so an old image is refused
-/// honestly instead of decoding v1 text into the numeric field.
+/// Accepted nested reflection version, independent of artifact ABI and image versions.
+///
+/// Version 2 represents MIR function identity numerically rather than as text. Device
+/// admission checks this value before digest verification: a valid hash cannot make
+/// an unsupported reflection layout interpretable.
 pub const ARTIFACT_REFLECTION_VERSION: u32 = 2;
 
-/// The versioned typed reflection carrier of a device artifact (DDCP3-U0 (a)
-/// / CTO9-6 a): the FMIR mirror of the radix-mir `MirGpuReflection` surface
-/// (`crates/radix-mir/src/abi/types.rs`) — the frozen §`ArtifactPacket`
-/// `backend reflection/requirements` field. Backend reflection facts are
-/// canonical structured facts about bindings/layout the backend requires;
-/// the carrier is folded into `packet_sha256` in **canonical order**. This
-/// shape is the typed carrier + hash fold + round-trip only — concrete
-/// Metal/CUDA reflection content is DDCP4's (DDCP3 non-goal).
+/// Versioned kernel/resource reflection projected from MIR GPU reflection.
+///
+/// These structured identity fields contribute to packet hashing in canonical order.
+/// The projection is not a complete layout snapshot: resource types, access, and
+/// other MIR reflection facts are not carried here. Admission checks the version and
+/// packet integrity, not full consistency with program or emitted shader contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirArtifactReflection {
-    /// The reflection carrier's OWN version ratchet (A7): admitted
-    /// fail-closed before any field-level interpretation.
+    /// Nested version; a present carrier must equal [`ARTIFACT_REFLECTION_VERSION`].
     pub v: u32,
-    /// Reflected kernel rows (canonical order at hash time).
+    /// Reflected kernel rows; empty declares no rows. Hashing sorts by function and entry name
+    /// without mutating this vector; section admission does not require complete kernel coverage.
     pub kernels: Vec<FmirReflectedKernel>,
 }
 
-/// One reflected kernel row of the typed reflection carrier (the FMIR mirror
-/// of `MirKernelReflection`'s identity-bearing fields). Typed facts, never
-/// reconstructed from emitted text.
+/// Kernel identity and resource rows included in an artifact's reflection digest.
+///
+/// Numeric function identity is preserved from MIR rather than recovered from text.
+/// Hashing orders these rows by function ID and entry name; it does not validate
+/// membership in the corresponding MIR program or deduplicate rows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirReflectedKernel {
-    /// The kernel's stable function identity (typed `MirFunctionId`, never
-    /// name-derived).
+    /// Numeric `.0` of the matching program's `MirFunctionId`, not an arena index or global ID.
+    /// This carrier does not verify membership or reconstruct identity from `entry_name`.
     pub function: u32,
-    /// The emitted entry name.
+    /// Emitted entry name retained for identity and diagnostics, separate from MIR function ID.
     pub entry_name: String,
-    /// Declared resource bindings (canonical order at hash time).
+    /// Declared resource identity pairs; empty declares none. Hashing sorts by binding and name
+    /// without requiring unique bindings or full resource coverage.
     pub resources: Vec<FmirReflectedResource>,
 }
 
 impl FmirArtifactReflection {
-    /// Fold the leaf-produced typed reflection (`MirGpuReflection`) into the
-    /// carrier (DDCP4-U4 content): one row per reflected kernel, mapping the
-    /// identity-bearing fields — kernel function identity, emitted entry
-    /// name, and declared resource name/binding.
+    /// Project MIR kernel/resource identity fields and stamp the current reflection version.
     ///
-    /// The kernel's stable identity is the typed MIR function id
-    /// ([`ARTIFACT_REFLECTION_VERSION`] v2): `function` is `kernel.function.0`,
-    /// never derived from the emitted entry text. `entry_name` remains the
-    /// emitted entry text, carried for emission/diagnostics.
+    /// Preserves kernel/resource order, copies numeric function IDs and emitted names,
+    /// and uses `binding:<index>` only when a resource has no source name. Other reflection
+    /// facts are omitted. No sorting, consistency check, or digest installation occurs;
+    /// the caller must keep IDs associated with the matching MIR program.
     #[must_use]
     pub fn from_mir_reflection(reflection: &radix_mir::abi::MirGpuReflection) -> Self {
         Self {
@@ -290,6 +300,8 @@ impl FmirArtifactReflection {
 }
 
 impl FmirReflectedKernel {
+    /// Copy the wire-visible identity subset without trying to infer names from shader text.
+    /// The binding-index fallback keeps unnamed resources identifiable in packet metadata.
     fn from_mir_kernel(kernel: &radix_mir::abi::MirKernelReflection) -> Self {
         Self {
             function: kernel.function.0,
@@ -309,40 +321,46 @@ impl FmirReflectedKernel {
     }
 }
 
-/// One declared resource binding of a reflected kernel row.
+/// Resource name and binding index included in one kernel's reflection identity.
+///
+/// This is only the carried identity pair, not a resource layout or access contract.
+/// Hashing orders rows by binding and name; uniqueness is not checked here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirReflectedResource {
-    /// The resource's declared name.
+    /// Source resource name when present, otherwise `binding:<index>` from MIR projection.
+    /// An explicitly empty source name is preserved, not replaced by the fallback.
     pub name: String,
-    /// The declared binding index.
+    /// Backend binding index copied from reflection; group/type/access facts are not stored here.
     pub binding: u32,
 }
 
-/// Backend selection request recorded in the image (N1.1). Migrated to
-/// backend-id enum semantics (DDCP2-U2): an unknown selection id is
-/// `Unknown(String)` — representable on the image and rejected honestly at
-/// selection resolution, never silently remapped to a compiled-in backend.
+/// Backend request to resolve when preparing/running an admitted image.
+///
+/// Serde uses lowercase variant names. `Unknown` is an explicit string-carrying
+/// variant, not an automatic fallback for arbitrary unknown Serde variant names.
+/// Section admission allows `Auto`, requires artifact presence for explicit known
+/// requests, and rejects an explicit unknown request without remapping it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FmirDeviceSelection {
-    /// Automatic backend resolution at run time.
+    /// Defer backend choice; admission does not require any artifact for this request.
     Auto,
-    /// Apple Metal.
+    /// Request Metal; admission requires an artifact with the `metal` backend spelling.
     Metal,
-    /// NVIDIA CUDA.
+    /// Request CUDA; admission requires an artifact with the `cuda` backend spelling.
     Cuda,
-    /// AMD (the OQ1 backend-id default — AMD-A3): the explicit selection of
-    /// the AMDGPU leaf; admission requires an `amd` artifact for the
-    /// selection (never a silent fallback).
+    /// Request AMD GPU execution; admission requires an artifact with the `amd` spelling.
     Amd,
-    /// Any other declared backend-selection id. Representable; rejected
-    /// honestly at selection resolution (no compiled-in leaf matches).
+    /// Carry an explicit unrecognized selection ID; section admission rejects it as unknown.
     Unknown(String),
 }
 
 impl FmirDeviceSelection {
-    /// Stable diagnostic spelling.
+    /// Return an owned diagnostic/selection ID (`auto`, `metal`, `cuda`, or `amd`).
+    ///
+    /// For `Unknown`, returns the carried string unchanged, including an empty string.
+    /// This does not serialize, normalize, validate, or resolve the request.
     #[must_use]
     pub fn spelling(&self) -> String {
         match self {
@@ -355,92 +373,80 @@ impl FmirDeviceSelection {
     }
 }
 
-/// Declared backend artifacts list (N1.7 / §3.4).
+/// Declared artifact packets, each with independent content and metadata identity.
+///
+/// An empty/default section declares no artifacts; `Auto` selection permits this at
+/// admission, while a known explicit selection requires a matching packet. Neither
+/// packet order nor multiplicity chooses the artifact that execution will use.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirDeviceArtifactsSection {
+    /// Packets in producer order. Empty is valid as an artifact list; explicit backend selection
+    /// may still reject it. Admission does not require one packet per backend or unique packets.
     pub artifact: Vec<FmirDeviceArtifact>,
 }
 
-/// One declared device artifact: the frozen **`DeviceArtifact` packet**
-/// (DDCP2-U2). A versioned, encoded, identity-bound artifact fact — typed
-/// backend id (unknown-representable), explicit format id, materialization
-/// stage, typed target + features, ABI/schema version, canonical raw bytes,
-/// explicit payload encoding, the entrypoint symbol map, and the
-/// `content_sha256`/`packet_sha256` identity fields.
+/// Device compiler input or finalized payload bound to declared metadata by digests.
+///
+/// A producer must supply a coherent encoding, supported ABI/reflection versions,
+/// admitted known-backend metadata, unique features/entrypoints, correct content and
+/// packet digests, and stage-appropriate parent provenance before section admission.
+/// Helpers compute values but do not establish these obligations automatically.
+/// Unknown-backend packets retain general integrity checks and are preserved rather
+/// than remapped; an explicit unknown selection still fails admission.
+///
+/// This identifies an artifact, not backend-neutral program semantics. Integrity is
+/// not producer authentication, host compatibility, or proof that emitted code agrees
+/// with the MIR program. Public fields and Serde construction do not create a proof token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirDeviceArtifact {
-    /// Typed backend identity — compiled-in leaves plus the representable
-    /// unknown case ([`FmirDeviceBackend::Unknown`]). Unknown-backend
-    /// ARTIFACTS are **preserved-until-selection** (DDCP3-U0 (f) /
-    /// CTO9-6 f, superseding the earlier reject-at-admission stance): they
-    /// are admitted at load with encodings/digests/canonicalization still
-    /// validated as far as their declared fields allow, and rejected at
-    /// selection use ([`FmirImageError::NonAdmittedSelectedBackend`]) —
-    /// never silently dropped, remapped, or fallback-laned.
+    /// Backend identity; explicit `Unknown` packets are retained with general integrity checks,
+    /// not silently remapped to a known variant. This does not establish host availability.
     pub backend: FmirDeviceBackend,
-    /// Explicit format id — declared, never inferred from blob content.
+    /// Declared payload format checked against known-backend compatibility rows.
     pub format: DeviceArtifactFormat,
-    /// Materialization stage (`compiler-input` | `finalized-binary`).
+    /// Materialization posture that controls the parent-provenance requirement.
     pub stage: MaterializationStage,
-    /// Typed target identity + required features (the typed replacement for
-    /// the string `runtime_requirements` allowlist).
+    /// Target ID and duplicate-free required features, checked with the applicable table.
     pub target: DeviceTargetId,
-    /// ABI/schema version of the artifact (an input to `packet_sha256`).
+    /// Artifact ABI version; must match [`crate::schema::ARTIFACT_ABI_VERSION`] at admission.
     pub abi_version: u32,
-    /// Canonical raw bytes of the artifact payload — the hashing substrate
-    /// (`content_sha256` covers decoded bytes only, never the transport
-    /// spelling).
+    /// Decoded payload bytes, including an allowed empty payload; content identity hashes exactly
+    /// these bytes, never their transport spelling. Admission does not validate shader syntax.
     pub bytes: Vec<u8>,
-    /// Explicit payload-encoding declaration (`text` = canonical UTF-8;
-    /// `binary` = the declared `binary:<encoding-tag>:<decoded-byte-length>:
-    /// <canonical-unpadded-base64>` spelling). No binary is smuggled through
-    /// UTF-8 or base64 without this declaration.
+    /// Text/binary declaration to cross-check against `bytes`. Length, tag, and base64 fields
+    /// are transport facts and do not contribute to the packet digest.
     pub encoding: DevicePayloadEncoding,
-    /// Entrypoint symbol map: logical entrypoint identity → emitted symbol
-    /// (per-artifact metadata, NOT a program semantic; resolved at
-    /// preparation, never on the hot path). Empty for Metal (the logical
-    /// entry IS the launch name).
+    /// Logical-entry to emitted-symbol map, sorted internally for packet hashing.
+    /// Empty declares no mapping (as used by Metal); repeated logical entries fail admission,
+    /// but symbol existence and program coverage are not checked here.
     pub entrypoints: Vec<FmirDeviceSymbol>,
-    /// Content digest of the canonical decoded raw payload bytes (canonical
-    /// `sha256:<64-hex>`). Computed and re-verified by the hashing/identity
-    /// unit (DDCP2-U3); the field is part of the frozen packet shape.
+    /// Stored `sha256:<64 lowercase hex>` digest of `bytes`. Producers must assign it before
+    /// computing packet identity; admission recomputes it and requires exact equality.
     pub content_sha256: String,
-    /// Packet digest over the versioned artifact metadata + `content_sha256`
-    /// (never semantic identity; canonical `sha256:<64-hex>`). Computed and
-    /// re-verified by admission ([`FmirDeviceArtifact::compute_packet_sha256`]).
+    /// Stored digest of canonical metadata plus the stored content digest and any parent.
+    /// Admission compares it with [`FmirDeviceArtifact::compute_packet_sha256`]; it is not
+    /// a signature or the backend-neutral program identity.
     pub packet_sha256: String,
-    /// The hash-bound parent provenance of a `FinalizedBinary` artifact: the
-    /// `compiler_input_packet_sha256` of the `CompilerInput` artifact this
-    /// packet was finalized from. Preserved, never silently replaced —
-    /// admission re-verifies the packet identity and the stage/provenance
-    /// rule (`None` for `CompilerInput` artifacts, `Some` canonical spelling
-    /// for `FinalizedBinary` artifacts).
+    /// Hash-bound parent: `None` is required for compiler input; finalized artifacts require
+    /// `Some` matching the packet digest of a compiler-input sibling with the same backend
+    /// spelling and target ID. Differing sibling identities are ambiguous and rejected.
     pub compiler_input_packet_sha256: Option<String>,
-    /// Backend reflection/requirements (frozen §`ArtifactPacket` — the
-    /// `backend reflection/requirements` field; DDCP3-U0 (a) / CTO9-6 a):
-    /// the versioned typed reflection carrier (FMIR mirror of the radix-mir
-    /// `MirGpuReflection` surface), folded into `packet_sha256` (canonical
-    /// order). `None` for artifacts without declared reflection — the
-    /// **add-only `#[serde(default)]` parse-compat field** (the
-    /// same-compatibility-boundary contract with the mid-flight faber
-    /// consumer: an old image without the field still parses; a carried
-    /// `None` folds nothing into the packet identity, so reflection-less
-    /// packets keep the DDCP2 identity). Concrete Metal/CUDA reflection
-    /// CONTENT lands with DDCP4 leaf conformance — this shape is the typed
-    /// carrier + hash fold only. Added LAST (after
-    /// `compiler_input_packet_sha256`) so the binary (postcard) field order
-    /// appends rather than repositions existing fields.
+    /// Optional versioned kernel/resource identity rows included in canonical packet hashing.
+    /// `None` folds no reflection fields. `serde(default)` permits a missing field where
+    /// the deserializer supports omission. Compatibility with arbitrary older postcard layouts
+    /// is not verified; the attribute alone does not establish it. `Some` has its own version gate.
     #[serde(default)]
     pub reflection: Option<FmirArtifactReflection>,
 }
 
 impl FmirDeviceArtifact {
-    /// The declared binary transport spelling
-    /// (`binary:<encoding-tag>:<decoded-byte-length>:<canonical-unpadded-base64>`)
-    /// for a binary-encoded artifact; empty for text-encoded payloads
-    /// (contract §Payload encoding).
+    /// Build `binary:<tag>:<actual-byte-length>:<actual-unpadded-base64>` from payload bytes.
+    ///
+    /// Returns an empty string for text encoding. For binary encoding, uses the stored
+    /// tag but recomputes length/base64 from `bytes`, ignoring the declared redundant
+    /// values; this helper therefore does not validate the declaration or repair it.
     #[must_use]
     pub fn binary_payload_spelling(&self) -> String {
         match &self.encoding {
@@ -453,24 +459,25 @@ impl FmirDeviceArtifact {
         }
     }
 
-    /// The canonical `content_sha256` over the artifact's canonical decoded
-    /// raw payload bytes only — never the transport spelling (DDCP2-U3 /
-    /// contract §`IdentityDomains` rule 1/3).
+    /// Return canonical `sha256:<64 lowercase hex>` over exactly `bytes`.
+    ///
+    /// Empty bytes hash normally. Encoding metadata is excluded; this method neither
+    /// validates the payload nor assigns `content_sha256` or updates packet identity.
     #[must_use]
     pub fn compute_content_sha256(&self) -> String {
         crate::schema::sha256_digest(&self.bytes)
     }
 
-    /// The canonical `packet_sha256` over the versioned artifact metadata +
-    /// `content_sha256` (DDCP2-U3 / contract §`IdentityDomains` rule 1/4;
-    /// DDCP3-U0 (a)/(b) revision): ABI/schema version, backend, format,
-    /// materialization stage, target id + required features (**canonical
-    /// order**), the entrypoint symbol map (**canonical order**), the typed
-    /// `reflection` (canonical order, when present), the content digest, and
-    /// the parent `compiler_input_packet_sha256` provenance when present.
-    /// Equivalent sets (differing caller order, no duplicates) produce an
-    /// identical packet identity; a stored packet hashed over a non-canonical
-    /// order fails admission re-verification. Never semantic identity.
+    /// Return canonical metadata identity using the currently stored content digest.
+    ///
+    /// Hashes ABI, backend/format/stage, target, sorted features and entrypoints, sorted
+    /// reflection when present, stored `content_sha256`, and optional parent digest.
+    /// Equivalent vector orderings hash identically; sorting does not remove duplicates.
+    /// Encoding metadata and raw payload bytes are not direct inputs.
+    ///
+    /// This does not recompute content identity or modify `packet_sha256`. Producers must
+    /// first assign the correct content digest; admission checks both digests separately.
+    /// Unsupported versions or invalid metadata can still be hashed by this method.
     #[must_use]
     pub fn compute_packet_sha256(&self) -> String {
         crate::schema::packet_sha256_canonical(
@@ -487,14 +494,12 @@ impl FmirDeviceArtifact {
         )
     }
 
-    /// Canonicalize the artifact's hash-relevant vectors **in place**
-    /// (DDCP3-U0 (b); the shared helper producers call at construction):
-    /// sort `required_features`, `entrypoints`, and the `reflection` rows
-    /// (kernels + resources) so the stored packet carries canonical order
-    /// and its `packet_sha256` is computed over the canonicalized inputs.
-    /// Admission re-verifies over the canonical order regardless, so a
-    /// producer that skips this helper still produces a valid packet —
-    /// equivalent sets always hash to an identical packet identity.
+    /// Sort hash-relevant vectors in place without changing identities or payload bytes.
+    ///
+    /// Orders features lexically, entrypoints by logical entry then symbol, reflection
+    /// kernels by function then entry name, and resources by binding then name. Does not
+    /// deduplicate, validate, or recompute stored digests. Hashing already sorts internally,
+    /// so this gives a canonical stored order rather than a prerequisite for hashing.
     pub fn canonicalize_artifact(&mut self) {
         self.target.required_features.sort();
         self.entrypoints.sort_by(|left, right| {
@@ -514,20 +519,18 @@ impl FmirDeviceArtifact {
         }
     }
 
-    /// Validate the explicit payload-encoding declaration against the
-    /// canonical raw bytes (contract §Payload encoding): text payloads are
-    /// canonical UTF-8 (valid UTF-8, no BOM, no alternative-encoding
-    /// disguise); binary payloads carry the declared
-    /// `binary:<encoding-tag>:<decoded-byte-length>:<canonical-unpadded-base64>`
-    /// spelling with a decoded byte length equal to the artifact bytes and a
-    /// canonical unpadded base64 that re-encodes the artifact bytes. No
-    /// binary is smuggled through UTF-8 or base64 without this schema-level
-    /// declaration.
+    /// Cross-check the explicit encoding against raw payload bytes without changing either.
+    ///
+    /// Text checks only UTF-8 validity and absence of a leading BOM, not syntax or textual
+    /// normalization. Binary requires a nonempty tag, exact byte length, and the standard
+    /// unpadded base64 of `bytes`; it does not restrict tag vocabulary or decode a string.
+    /// Empty bytes are allowed if the matching declaration is valid.
     ///
     /// # Errors
     ///
-    /// Returns the first [`DevicePayloadEncodingError`] the declaration
-    /// violates.
+    /// Returns the first [`DevicePayloadEncodingError`]: invalid UTF-8 or BOM for text;
+    /// empty tag, mismatched length, or noncanonical base64 for binary. It does not check
+    /// artifact digests, declared format, stage, or versions.
     pub fn validate_encoding(&self) -> Result<(), DevicePayloadEncodingError> {
         match &self.encoding {
             DevicePayloadEncoding::Text => {
@@ -557,10 +560,12 @@ impl FmirDeviceArtifact {
     }
 }
 
-/// Validate a binary payload declaration against its canonical decoded bytes
-/// (contract §Payload encoding): non-empty encoding tag, a decoded length
-/// equal to the carried bytes, and a declared base64 that is the canonical
-/// unpadded base64 of those bytes.
+/// Check redundant binary transport facts against bytes, in diagnostic-priority order.
+///
+/// A nonempty tag is required before length and canonical base64 checks. Comparing
+/// against a fresh encoding rejects padding, alternate alphabets, or content mismatch
+/// without accepting an independently decoded but noncanonical spelling. Empty bytes
+/// are valid with zero length, empty base64, and a nonempty tag.
 fn validate_binary_encoding(
     bytes: &[u8],
     encoding_tag: &str,
@@ -587,38 +592,32 @@ fn validate_binary_encoding(
     Ok(())
 }
 
-/// Backend a declared artifact targets (N1.3). `auto` is a selection, not a
-/// backend. Migrated to backend-id enum semantics (DDCP2-U2): the
-/// compiled-in leaves are the unit variants; any other backend id is
-/// `Unknown(id)` — representable on the artifact packet and rejected
-/// honestly by admission, never silently dropped, never remapped to a
-/// different backend, never given a fallback lane (contract §Unknown future
-/// backends).
+/// Backend identity attached to an artifact; `auto` is a request, not a backend.
+///
+/// Known variants receive compatibility-table checks, which do not prove the leaf is
+/// compiled into a consumer or hardware is installed. `Unknown` explicitly carries an
+/// unfamiliar ID and preserves its spelling; it is not Serde's catch-all for arbitrary
+/// variant names. Unknown packets skip leaf policy but retain general integrity checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FmirDeviceBackend {
-    /// Apple Metal (MSL source).
+    /// Apple Metal backend; payload format/stage still needs table admission.
     Metal,
-    /// NVIDIA CUDA (PTX text).
+    /// NVIDIA CUDA backend; neither this variant nor PTX presence proves host support.
     Cuda,
-    /// AMD GPU via the AMDGPU/HIP variant of the LLVM emitter family
-    /// (AMDGPU LLVM IR compiler input; `ROCm` clang → HSACO ELF — the third
-    /// conformance leaf, goal `amd-gpu-target`). The backend-id spelling is
-    /// the OQ1 default **`amd`** (goal open question Q1 — one decision,
-    /// recorded; the seed's `amdgpu` id is aligned to it). The variant is
-    /// ADDITIVE: the `Unknown` representable-backend path is unchanged, and
-    /// any genuinely-unknown spelling (`Unknown("rocm")`, a future WebGPU
-    /// id, …) round-trips exactly as before — an `amd` id now DECODES to
-    /// this explicit variant (the same wire value as the seed, admitted as
-    /// the compiled-in leaf) instead of `Unknown`.
+    /// AMD GPU backend with the `amd` spelling; compatibility rows define admitted targets.
     Amd,
-    /// Any other backend id (e.g. a future WebGPU leaf). Representable;
-    /// rejected honestly at admission with a stable structured diagnostic.
+    /// Carry a backend ID outside the known variants, preserving the supplied string.
+    /// General integrity checks still apply, but leaf-specific target/combination checks
+    /// are skipped; this is not permission to execute an unknown backend.
     Unknown(String),
 }
 
 impl FmirDeviceBackend {
-    /// Stable diagnostic spelling.
+    /// Return an owned backend ID (`metal`, `cuda`, or `amd`) for metadata and diagnostics.
+    ///
+    /// `Unknown` returns its carried string unchanged, even if empty or equal to a known
+    /// spelling. This method does not change the enum variant or perform admission.
     #[must_use]
     pub fn spelling(&self) -> String {
         match self {
@@ -630,28 +629,33 @@ impl FmirDeviceBackend {
     }
 }
 
-/// The explicit artifact format id (DDCP2-U2 / contract §`ArtifactPacket`) —
-/// a declared fact, never inferred from blob content. Unknown formats are
-/// representable and rejected honestly, like unknown backends.
+/// Declared payload format, never inferred from bytes or encoding tag.
+///
+/// Known-backend admission permits only the format/stage combinations in its table.
+/// An unfamiliar format can be carried explicitly as `Unknown`; acceptance depends on
+/// the backend policy (unknown-backend packets skip that table check).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeviceArtifactFormat {
-    /// Metal Shading Language source.
+    /// Metal Shading Language source format ID.
     Msl,
-    /// NVIDIA PTX text.
+    /// NVIDIA PTX format ID.
     Ptx,
-    /// WGSL source.
+    /// WGSL source format ID; representation alone does not imply an admitted backend route.
     Wgsl,
-    /// LLVM IR text.
+    /// LLVM IR format ID.
     LlvmIr,
-    /// A linked ELF code object.
+    /// ELF object format ID; a declaration is not ELF validation.
     Elf,
-    /// Any other declared format id.
+    /// Carry an unfamiliar format spelling explicitly, without normalizing or inferring it.
     Unknown(String),
 }
 
 impl DeviceArtifactFormat {
-    /// Stable diagnostic spelling.
+    /// Return the declared format ID for packet hashing and compatibility comparisons.
+    ///
+    /// Known IDs are lowercase/kebab-case; `Unknown` preserves its string, even if empty
+    /// or equal to a known spelling. This is not format inference or validation.
     #[must_use]
     pub fn spelling(&self) -> String {
         match self {
@@ -665,20 +669,23 @@ impl DeviceArtifactFormat {
     }
 }
 
-/// The materialization stage of a device artifact (DDCP2-U2 / contract
-/// §`ArtifactPacket`): `compiler-input` is the materializer's pre-lowering
-/// text input; `finalized-binary` is the linked executable artifact.
+/// Whether payload bytes are compiler input or a finalized host-loadable artifact.
+///
+/// Admission requires compiler inputs to have no parent provenance and finalized
+/// artifacts to name a matching compiler-input sibling. The enum alone neither runs a
+/// materializer nor establishes that a payload is a valid binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MaterializationStage {
-    /// The materializer's compiler input (pre-lowering text).
+    /// Input to a backend materializer; parent provenance must be absent at admission.
     CompilerInput,
-    /// The linked final artifact the host loads.
+    /// Materialized payload; admission requires hash-bound compiler-input sibling provenance.
     FinalizedBinary,
 }
 
 impl MaterializationStage {
-    /// Stable diagnostic spelling.
+    /// Return the fixed `compiler-input` or `finalized-binary` packet-identity spelling.
+    /// This does not inspect payload bytes or enforce the parent-provenance rule.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -688,56 +695,64 @@ impl MaterializationStage {
     }
 }
 
-/// The typed target identity of a device artifact (DDCP2-U2): the declared
-/// target id plus the required feature ids — the typed replacement for the
-/// string `runtime_requirements` allowlist. Unknown target/feature facts are
-/// representable and rejected honestly, never guessed.
+/// Declared target spelling and set-like required feature strings for an artifact.
+///
+/// Known backend variants are checked against a compatibility table; unknown backend
+/// variants still require duplicate-free features but skip leaf-specific allowlists.
+/// The carrier is not a hardware query and does not normalize strings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceTargetId {
-    /// The declared target id (e.g. `macos-arm64`, `sm_120`).
+    /// Exact target ID (for example `macos-arm64` or `sm_120`), not a discovered host target.
     pub id: String,
-    /// Required feature ids (typed).
+    /// Set-like feature strings; empty adds no feature requirements. Hashing sorts them,
+    /// but admission rejects duplicates rather than silently deduplicating.
     pub required_features: Vec<String>,
 }
 
-/// The explicit payload-encoding declaration (DDCP2-U2 / contract §Payload
-/// encoding). Text payloads are canonical UTF-8 (valid UTF-8, no BOM, no
-/// alternative-encoding disguise). Binary payloads use the declared transport
-/// spelling
-/// `binary:<encoding-tag>:<decoded-byte-length>:<canonical-unpadded-base64>`
-/// — no binary is smuggled through UTF-8 or base64 without this schema-level
-/// declaration.
+/// Explicit interpretation of the artifact's raw byte vector.
+///
+/// Text requires UTF-8 without a leading BOM. Binary retains both the raw bytes and a
+/// redundant length/base64 declaration that `FmirDeviceArtifact::validate_encoding`
+/// cross-checks. The encoding tag is transport metadata, not format inference;
+/// encoding fields are not inputs to the packet digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DevicePayloadEncoding {
-    /// Text payload: the artifact bytes are the canonical UTF-8 payload.
+    /// Raw bytes must be UTF-8 without a leading BOM; no language syntax check is implied.
     Text,
-    /// Binary payload with the declared transport spelling.
+    /// Raw bytes accompanied by redundant transport facts, validated against those same bytes.
     Binary {
-        /// The encoding tag (e.g. `llvm-ir`, `elf`).
+        /// Nonempty transport label; encoding validation does not restrict its vocabulary.
         encoding_tag: String,
-        /// The decoded byte length (must equal the artifact bytes' length).
+        /// Declared raw-byte count; validation requires equality with the payload vector length.
         decoded_byte_length: u64,
-        /// The canonical unpadded base64 of the decoded bytes.
+        /// Standard-alphabet base64 without `=` padding; must encode exactly the raw payload bytes.
+        /// Empty is correct only for empty payload bytes.
         canonical_unpadded_base64: String,
     },
 }
 
-/// A payload-encoding declaration inconsistent with the artifact's canonical
-/// raw bytes (contract §Payload encoding). Stable structured diagnostics;
-/// admission rejects with [`crate::error::FmirImageError::ArtifactEncodingMismatch`].
+/// A failed cross-check between payload bytes and an explicit encoding declaration.
+///
+/// `Display` gives explanatory text; callers should match variants for structured
+/// facts. Section admission wraps these in
+/// [`crate::error::FmirImageError::ArtifactEncodingMismatch`] with the backend spelling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DevicePayloadEncodingError {
-    /// A text-encoded payload's bytes are not valid UTF-8.
+    /// The raw text bytes are invalid UTF-8.
+    /// `detail` is the UTF-8 decoder's explanation, not a stable machine-readable code.
     Utf8CanonicalityMismatch { detail: String },
-    /// A text-encoded payload begins with a UTF-8 BOM.
+    /// The text payload begins with a UTF-8 BOM.
+    /// `detail` explains the rejected prefix; valid UTF-8 alone does not permit it.
     Utf8Bom { detail: String },
-    /// A binary-encoded payload carries an empty encoding tag.
+    /// A binary declaration has an empty tag; tag vocabulary is otherwise unrestricted.
     EncodingTagEmpty,
-    /// The declared decoded byte length disagrees with the artifact bytes.
+    /// The declared decoded length differs from the raw vector length.
+    /// `declared` is the carried byte count; `actual` is the byte count of `bytes`.
     DecodedByteLengthMismatch { declared: u64, actual: usize },
-    /// The declared base64 is not the canonical unpadded base64 of the bytes.
+    /// Declared base64 differs from the canonical unpadded encoding of raw bytes.
+    /// `detail` contains declared/computed spelling context; no partial decode is returned.
     Base64CanonicalityMismatch { detail: String },
 }
 
@@ -761,15 +776,18 @@ impl std::fmt::Display for DevicePayloadEncodingError {
     }
 }
 
-/// Canonical unpadded base64 (standard alphabet, no padding) of `bytes` —
-/// the base64 of the binary transport spelling
-/// (`binary:<encoding-tag>:<decoded-byte-length>:<canonical-unpadded-base64>`).
-/// Hand-rolled (no base64 crate dependency; radix-mir-fmir keeps its
-/// dependency surface).
+/// Encode bytes with the standard base64 alphabet and no `=` padding.
+///
+/// Returns an owned ASCII string; empty input returns an empty string. The result is
+/// the spelling used for binary payload declarations, not the content-hash substrate.
+/// The implementation processes bounded three-byte groups without an external codec
+/// and performs no I/O.
 #[must_use]
 pub fn canonical_unpadded_base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    // Zero-extension supplies the final partial sextets; emitting only the
+    // characters justified by the chunk length keeps the spelling unpadded.
     for chunk in bytes.chunks(3) {
         let b0 = u32::from(chunk[0]);
         let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
@@ -787,71 +805,64 @@ pub fn canonical_unpadded_base64(bytes: &[u8]) -> String {
     out
 }
 
-/// The version ratchet of the optional cadence/session section (GI4-2; CTO
-/// S12). The section carries its OWN nested version, admitted fail-closed
-/// **before field interpretation** (the `admit_device_section` pattern, FC4)
-/// — independently of the nested device-program wire version and the outer
-/// image version. Version 2 carries the A4S semantic record; the old v1
-/// layout is retained only as a legacy carrier and is never default-filled
-/// into the v2 record.
+/// Current session-section version checked independently of other FMIR versions.
+///
+/// The semantic carrier [`FmirSessionSectionV2`] stamps this value. Ordinary device
+/// admission also compares the layout-only [`FmirSessionSection::v`] with it; that
+/// gate does not replace the layout with the standalone semantic record.
 pub const WIRE_SESSION_SECTION_VERSION: u32 = 2;
 
-/// The optional cadence/session section of an FMIR device image (GI4-2).
+/// Layout-and-cadence session carrier embedded in [`FmirDeviceSection::session`].
 ///
-/// Carries the GI4-1-frozen inference-session facts on the accepted wire
-/// version as a versioned session surface with its own ratchet + admission:
-/// the per-invocation input cadence (`WireInputUpdateCadence` per declared
-/// session/host-input slot — which inputs update per token vs stay
-/// resident), the workload modes ([`WireInvocationMode`] — `prefill` /
-/// `scalar_decode`), the observation cadence
-/// ([`WireSessionObservationCadence`]), and the typed [`WireKvCacheLayout`]
-/// carriage (GI4-1 §3). Absent (`None`) for packages without an
-/// inference-session surface — single-device packages do not require the
-/// section (the MD-A15 precedent). The MD2 `distributed` sibling section is
-/// never co-edited (single schema owner; lane queue §2/§5).
+/// Ordinary admission checks this shape's version, nonzero f32 KV layout, mode/slot
+/// uniqueness and resolution, and lifetime/observation cadence consistency with the
+/// device program. It does not upgrade `kv_layout` to the separate v2 semantic record.
+/// No session is allocated or scheduled by constructing this data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirSessionSection {
-    /// The section's OWN version ratchet (A7): admitted fail-closed before
-    /// any field-level interpretation, independently of the nested
-    /// device-program wire version and the outer image version.
+    /// Independent section version, compared to [`WIRE_SESSION_SECTION_VERSION`] by ordinary
+    /// admission even though this field shape carries only a KV layout.
     pub v: u32,
-    /// Declared session/host-input slots with their per-invocation input
-    /// cadence.
+    /// Session-input slots and update cadences; empty declares no input cadence rows.
+    /// Declared slots must be unique and resolve in the carried device program.
     pub inputs: Vec<WireSessionInput>,
-    /// The workload modes this session executes (`prefill` / `scalar_decode`
-    /// — the regime labels for engine receipts, S6 regime schema).
+    /// Workload modes (`prefill`/`scalar_decode`); admission requires at least one and no repeats.
+    /// This is a declaration, not an ordered sequence of invocations.
     pub invocation_modes: Vec<WireInvocationMode>,
-    /// The declared observation cadence of the session's observation.
+    /// Readback cadence; scalar decode requires per-invocation observation at admission.
     pub observation_cadence: WireSessionObservationCadence,
-    /// The legacy v1 typed KV-cache layout carriage. A v2 semantic record is
-    /// carried by [`FmirSessionSectionV2`] instead of being synthesized from
-    /// this smaller layout.
+    /// Layout-only KV cache facts; admitted dimensions must be nonzero and dtype f32.
+    /// Not a source of default values for [`FmirSessionSectionV2::semantic`].
     pub kv_layout: WireKvCacheLayout,
 }
 
-/// The v2 session-section carrier for the static A4S semantic record.
+/// Standalone session carrier with a complete static KV-cache semantic record.
 ///
-/// This is intentionally a separate shape from [`FmirSessionSection`]. The
-/// v1 layout cannot be deserialized into this carrier by defaulting absent
-/// semantic facts, and no v1 field is treated as a v2 runtime fact.
+/// Its shape is distinct from the layout-only [`FmirSessionSection`] used by the
+/// ordinary device field. Missing semantics are not filled from a smaller layout.
+/// This carrier and its constructor perform no semantic admission or session setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FmirSessionSectionV2 {
-    /// The session section's own v2 ratchet.
+    /// Independent session version; the constructor stamps [`WIRE_SESSION_SECTION_VERSION`].
     pub v: u32,
-    /// Declared session/host-input slots with their per-invocation cadence.
+    /// Delivered session-input cadence rows; the constructor preserves even empty/repeated rows.
     pub inputs: Vec<WireSessionInput>,
-    /// The workload modes this session executes.
+    /// Delivered workload modes, preserved without nonempty/uniqueness checks.
     pub invocation_modes: Vec<WireInvocationMode>,
-    /// The declared observation cadence of the session's observation.
+    /// Delivered observation cadence; construction performs no schedule check.
     pub observation_cadence: WireSessionObservationCadence,
-    /// The complete static KV-cache semantic record from A4S.
+    /// Static KV-cache semantic record, carried as supplied without inference or validation.
     pub semantic: WireKvCacheSemanticV2,
 }
 
 impl FmirSessionSectionV2 {
-    /// Wrap the v2 static semantic record without filling or deriving fields.
+    /// Wrap all supplied session facts unchanged and stamp the current session version.
+    ///
+    /// Does not fill missing facts, validate the semantic record, or compare cadence with
+    /// a device program. Empty input/mode vectors are preserved; callers must separately
+    /// establish any admission requirements before use.
     #[must_use]
     pub fn from_semantic(
         inputs: Vec<WireSessionInput>,
@@ -868,8 +879,10 @@ impl FmirSessionSectionV2 {
         }
     }
 
-    /// Return whether this carrier has the exact v2 section version. A
-    /// mismatch is rejected rather than decoded through the legacy layout.
+    /// Test only equality with [`WIRE_SESSION_SECTION_VERSION`].
+    ///
+    /// `true` does not validate static semantics or schedule facts; `false` does not invoke
+    /// a legacy-layout conversion.
     #[must_use]
     pub const fn has_supported_version(&self) -> bool {
         self.v == WIRE_SESSION_SECTION_VERSION

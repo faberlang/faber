@@ -1,20 +1,22 @@
-//! Aggregate literals, closures, tuples, and struct construction typing.
+//! Context-sensitive typing for struct construction, closures, tuples, and array literals.
 //!
-//! This file covers expression shapes whose type often depends on surrounding
-//! context: object/struct fields, closures, tuples, arrays, and spread forms.
-//! The checker uses expected types when they are available, but still records
-//! a synthesized result so later HIR consumers see one canonical type per
-//! expression node.
+//! `expr` dispatches lowered HIR here; `convert` also supplies object-field entries for nominal
+//! construction. Inputs must use the checker's type table, definition metadata, and interner:
+//! collection has populated struct fields and generic parameters, and lowering has resolved names.
+//! An expected type is optional context, not evidence that an expression already satisfies it.
 //!
-//! INFERENCE CONTRACT
-//! ==================
-//! Empty arrays use contextual element information when available and otherwise
-//! keep a fresh inference variable; non-empty arrays derive a common element
-//! type from their items. Spread elements are checked as collections first, then
-//! contribute their element type to the aggregate. Struct literals are closed
-//! over the collected struct definition: unknown fields, missing required
-//! fields, computed keys, and spreads are diagnostics, not codegen-time policy
-//! choices.
+//! These routines check children in place, may insert store conversions through `store`, bind
+//! inference variables, and intern synthesized types. Returned `TypeId`s belong to the checker's
+//! table and may still contain inference variables. The enclosing expression dispatcher records
+//! the aggregate node's type and checks its expected context; `finalize` later resolves holes.
+//! Struct copy sources and required-field accounting live here, but declaration collection,
+//! general assignment compatibility, and target layout do not.
+//!
+//! Invalid source appends diagnostics and usually preserves a nominal or synthesized recovery
+//! type; some refusals return `error_type` or stop before visiting children. A returned type is
+//! therefore not proof of successful analysis. Effects are limited to HIR and checker state: no
+//! files are read or written and no tools are launched. Subsequent semantic analyses consume the
+//! typed HIR before source emission or HIR-to-MIR lowering.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -22,38 +24,52 @@ use super::store::StoreSite;
 use super::*;
 use radix_hir::HirStoreKind;
 
-/// The shape an expected list slot hands an array literal: the element type,
-/// the bounded-list capacity, and the length-range type when the slot is one.
+/// Context extracted from one list slot: element type, optional capacity index,
+/// and optional ranged-list type. The last two entries are mutually exclusive;
+/// both are `None` for a dynamic list. All handles belong to the checker's tables.
 type ExpectedListShape = (TypeId, Option<radix_types::IndexId>, Option<TypeId>);
 
 /// A statically known list length outside its `list<T, size lo‥hi>` range.
 pub(super) const ISSUE_RANGED_LIST_LENGTH_OUT_OF_RANGE: &str = "ranged_list_length_out_of_range";
 
+/// Diagnostic issue for a spread operand that is not a dynamic, bounded, or ranged list.
 const ISSUE_ARRAY_SPREAD_REQUIRES_LISTA: &str = "array_spread_requires_lista";
+/// Diagnostic issue for a shape-inference element used in an ordinary array literal.
 pub(super) const ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT: &str =
     "tensor_shape_hole_requires_shape_argument";
+/// Diagnostic issue for a closure parameter incompatible with its contextual parameter.
 const ISSUE_CLOSURE_PARAMETER_TYPE_MISMATCH: &str = "closure_parameter_type_mismatch";
+/// Diagnostic issue for a closure body incompatible with its return contract.
 const ISSUE_CLOSURE_RETURN_TYPE_MISMATCH: &str = "closure_return_type_mismatch";
+/// Diagnostic issue for an incompatible nominal copy-with-changes source.
 const ISSUE_CONSTRUCTION_SOURCE_TYPE_MISMATCH: &str = "construction_source_type_mismatch";
+/// Diagnostic issue for an initializer incompatible with its declared struct field.
 const ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH: &str = "field_initializer_type_mismatch";
+/// Diagnostic issue for a computed key where struct construction requires a field name.
 const ISSUE_STRUCT_COMPUTED_KEY_FORBIDDEN: &str = "struct_computed_key_forbidden";
+/// Diagnostic issue for a struct definition absent from the collected field metadata.
 const ISSUE_UNKNOWN_STRUCT: &str = "unknown_struct";
 
 impl TypeChecker<'_> {
-    /// Validates object-field syntax against a known struct definition.
+    /// Checks object-field entries against a collected struct and its applied arguments.
     ///
-    /// This path is used by conversion/`verte` forms where fields are still in
-    /// object-field representation. Each supplied field is checked so bad field
-    /// names do not hide type errors in neighboring initializers. Generic class
-    /// construction passes the applied construction arguments so field types
-    /// have their parameters substituted before initializer checking (U-D1):
-    /// `AppliedArg::Type` binds typus slots, `AppliedArg::Size` binds
-    /// magnitudo slots (S0-G1 — size witnesses must reach vector/matrix widths).
+    /// `def_id` must identify the struct underlying `target`. `args` is its ordered argument
+    /// list: type witnesses substitute type parameters, and size witnesses substitute shape
+    /// parameters before checking field stores. An empty list supplies no explicit witnesses.
+    /// Callers in `convert` provide the bare or applied target and the construction span.
     ///
-    /// A copy-with-changes source (`Genus { … } ex source`, D15.1) arrives as
-    /// the `Spread` entry. It must be the same genus as `target` (D15.2) and it
-    /// supplies every field the braces omit, so required-field accounting is
-    /// skipped when it is present.
+    /// Named values are checked in place with each field's optional-slot policy. A `Spread`
+    /// key represents the lowered copy-with-changes source, not arbitrary object spreading;
+    /// its presence suppresses missing-required-field checks even if the source is invalid.
+    /// Computed key expressions are checked but refused. Unknown named fields are diagnosed
+    /// without visiting their values; computed-key value slots are not visited either.
+    ///
+    /// # Diagnostics
+    ///
+    /// Appends errors for an unknown struct, invalid field keys, missing values or required
+    /// fields, incompatible field stores, and incompatible copy sources. An unknown struct
+    /// returns immediately without checking children. Other errors allow later entries to be
+    /// checked; the caller retains responsibility for the enclosing expression's result type.
     pub fn check_struct_fields(
         &mut self,
         def_id: DefId,
@@ -129,8 +145,8 @@ impl TypeChecker<'_> {
                     self.check_expr(expr);
                     self.invalid_operand_types(ISSUE_STRUCT_COMPUTED_KEY_FORBIDDEN, expr.span);
                 }
-                // Only the `ex source` suffix produces this key; `sparge` left
-                // construction literals (D15.4).
+                // Lowering encodes the copy-with-changes suffix as a spread key;
+                // it supplies omitted fields rather than an additional named field.
                 HirObjectKey::Spread(expr) => {
                     has_source = true;
                     self.check_construction_source(def_id, expr, target);
@@ -147,13 +163,14 @@ impl TypeChecker<'_> {
             }
         }
     }
-    /// Check a copy-with-changes source against the constructed genus.
+    /// Checks a copy source against the constructed nominal type, binding applied arguments.
     ///
-    /// The source is typed with the target as context, then must name the
-    /// same genus (`Genus` or an application of it); any other type — another
-    /// genus, a scalar, a nullable carrier — is
-    /// `construction_source_type_mismatch`. For the same genus the ordinary
-    /// assignment check then binds or compares the type arguments.
+    /// `def_id` must be the struct underlying `target`. The source is checked in place with
+    /// `target` as context; one reference layer is then peeled before inspecting the struct
+    /// identity or the base of an applied type. Only that same definition reaches assignment
+    /// unification, which compares or binds its arguments. Other structs, scalars, and nullable
+    /// carriers emit `construction_source_type_mismatch` rather than supplying missing fields
+    /// through structural compatibility.
     fn check_construction_source(
         &mut self,
         def_id: DefId,
@@ -190,15 +207,30 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Checks a closure expression and returns its function type.
+    /// Checks closure parameters and body, returning an interned function type.
     ///
-    /// Closures are both synthesized and expected-context driven. If an
-    /// expected function type exists, parameter and expression-body return
-    /// positions use it as context; otherwise the closure body and explicit
-    /// annotations determine the signature. Statement-bodied closures only
-    /// enable `redde` when the closure spells its own `→` return channel, and
-    /// only enable escaping `iace` when the closure spells its own `⇥` channel.
-    /// Contextual expected types do not create implicit statement exit channels.
+    /// Parameter definitions, annotation types, and body must belong to this checker. `ret`
+    /// and `err` are authored exit-channel annotations; `None` means no such annotation.
+    /// `expected` supplies context only when it resolves to a function signature. Matching
+    /// parameter positions are assignment-checked against that signature; this routine does
+    /// not independently check its parameter count. An explicit return annotation takes
+    /// precedence over the contextual return type.
+    ///
+    /// Block, handled, and loop bodies use statement exits: only an authored return channel
+    /// enables `redde`, and only an authored error channel enables escaping `iace`. Expected
+    /// function types do not create those channels. Other bodies are checked as return-slot
+    /// stores when a return type is available, or synthesize their result otherwise.
+    ///
+    /// The body gets a fresh lexical scope and cannot use mutable-source range facts or the
+    /// enclosing main/await context. The outer range snapshot and exit/await state are restored
+    /// afterward; body typing and inference bindings persist. The returned signature retains
+    /// parameter modes and optional/default flags and is neither async nor a generator.
+    ///
+    /// # Diagnostics
+    ///
+    /// Appends parameter, return, and body errors but still constructs a function type for
+    /// recovery. That type can contain unresolved inference variables or error types; the
+    /// enclosing dispatcher checks the complete signature against `expected`.
     #[allow(clippy::ptr_arg)]
     pub fn check_closure(
         &mut self,
@@ -210,10 +242,10 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         let expected_sig = expected.and_then(|ty| self.signature_from_type(ty));
 
-        // The body runs when the closure is called, not where it is written:
-        // every fact about a mutable source may be stale by then, so the body
-        // starts without them. Facts on `let` bindings, loop binders and tensor
-        // extents hold whenever it runs. The outer flow resumes untouched.
+        // The body runs when the closure is called, so mutable-source facts and list-length
+        // facts may already be stale. Keep only facts that the range invalidation policy treats
+        // as stable (such as immutable scalar bindings and tensor extents), then restore the
+        // outer snapshot after checking the deferred body.
         let ranges_outside = self.range_flow.snapshot();
         self.kill_mutable_source_ranges();
 
@@ -243,6 +275,8 @@ impl TypeChecker<'_> {
         let explicit_err = err.as_ref().map(|ty| **ty);
         let expected_ret = explicit_ret.or_else(|| expected_sig.as_ref().map(|sig| sig.ret));
 
+        // A closure must not inherit the enclosing function's exit or suspension permissions:
+        // even a statement body with an expected signature needs its own authored channels.
         let prev_return = self.current_return;
         let prev_error = self.current_error;
         let prev_main_frame = std::mem::take(&mut self.in_main_frame);
@@ -332,16 +366,20 @@ impl TypeChecker<'_> {
         self.types.function(sig)
     }
 
-    /// Builds a typed `Type::Tuple` from a positional aggregate expression.
+    /// Checks positional tuple items and interns the tuple of their resulting types.
     ///
-    /// When an expected `Type::Tuple` is available the element types are used as
-    /// per-element expected types so `iuncta<A, B> [a, b]` construction can
-    /// validate each element against the declared type argument.
+    /// A resolved tuple in `expected` takes precedence over `explicit_type_args`; otherwise
+    /// `Some` supplies authored per-position types, including an empty list for zero positions.
+    /// With neither source of element types, all items synthesize independently. Provided
+    /// element types are checked as tuple-position stores, so children may be rewritten with
+    /// implicit conversions. Item order is preserved, and no list-style common-type join occurs.
     ///
-    /// When no contextual expected type exists but the source carried explicit
-    /// type arguments (`iuncta<A, B>`), those are used instead so the
-    /// construction site is self-contained.  Synthesis (neither) derives
-    /// element types from the expressions themselves.
+    /// # Diagnostics
+    ///
+    /// A contextual or explicit element count different from `items.len()` emits
+    /// `iuncta_construction_arity_mismatch`. Checking still visits every item, using no expected
+    /// type for excess positions, and returns a tuple with the actual item count. Empty items
+    /// use the default span for an arity diagnostic. Item errors remain in checker diagnostics.
     pub fn check_tuple(
         &mut self,
         items: &mut [HirExpression],
@@ -356,7 +394,8 @@ impl TypeChecker<'_> {
             }
         });
 
-        // Use explicit type args when no contextual expected tuple is available.
+        // Context wins over authored arguments here; the enclosing expression check still
+        // compares the synthesized tuple as a whole with its expected slot.
         let element_types: Option<Vec<TypeId>> =
             expected_elements.or_else(|| explicit_type_args.cloned());
 
@@ -383,14 +422,21 @@ impl TypeChecker<'_> {
 
         self.types.intern(Type::Tuple(types))
     }
-    /// Checks a lowered struct literal against its collected field table.
+    /// Checks the named-field `Struct` HIR form and returns its nominal construction type.
     ///
-    /// Unknown fields and missing required fields are reported here. The result
-    /// type remains the declared struct when the definition exists so codegen
-    /// and later diagnostics can still operate on the intended shape. Generic
-    /// class construction substitutes the type params with fresh inference
-    /// witnesses (no contextual expected type reaches this legacy HIR shape)
-    /// and returns the applied struct type (U-D1).
+    /// `def_id` selects collected field metadata; field symbols and initializer types must use
+    /// the checker's interner and type table. Unlike object-entry construction in `convert`,
+    /// this form has no expected target or applied arguments. Generic parameters receive fresh
+    /// type witnesses, substituted into fields and returned in an applied struct type; this
+    /// path does not supply size witnesses. Non-generic structs return their bare nominal type.
+    ///
+    /// # Diagnostics
+    ///
+    /// An absent definition emits `unknown_struct` and returns `error_type` without visiting
+    /// initializers. Unknown fields are diagnosed and their values skipped; known values are
+    /// checked in place as field stores. Missing required fields use their declaration spans.
+    /// Field errors do not change the nominal result to `error_type`, allowing later checks
+    /// to retain the intended construction shape while diagnostics prevent successful analysis.
     #[allow(clippy::ptr_arg)]
     pub fn check_struct_literal(
         &mut self,
@@ -468,20 +514,30 @@ impl TypeChecker<'_> {
         }
         self.types.intern(Type::Struct(def_id))
     }
-    /// Chooses a common array element type, flattening one side when spread
-    /// analysis has already proven it is an array.
+    /// Joins two table-local types using the array-specific common-type rules.
     ///
-    /// This keeps `[x, ...ys]` joins about element compatibility rather than
-    /// accidentally forming a union between an element and a whole list.
+    /// Union inference holes accumulate members through `unify_join` before list handling.
+    /// Dynamic lists joined with dynamic, bounded, or ranged lists join their elements and
+    /// return a dynamic list. Two bounded lists retain a shared capacity only when their
+    /// indices compare equal; differing capacities produce a dynamic list.
+    ///
+    /// A dynamic list paired with a non-dynamic-list type outside those cases contributes
+    /// its element to `common_type`. This is a type-shape rule, not a test that either input
+    /// came from a spread: callers also use it for ordinary array and tensor-index items.
+    /// Remaining pairs use the general common-type rules unchanged.
+    ///
+    /// # Diagnostics
+    ///
+    /// Incompatible joins append diagnostics at `span`. Recovery may return `error_type` or
+    /// a list whose element is `error_type`; successful joins may still hold inference holes.
+    /// This method binds inference state and interns types, but does not mutate HIR.
     pub fn array_common_type(&mut self, a: TypeId, b: TypeId, span: radix_lexer::Span) -> TypeId {
         let a_resolved = self.resolve_inferred_type(a);
         let b_resolved = self.resolve_inferred_type(b);
 
-        // U-04: union-hole element joins are accumulations. Under a `∪`-hole
-        // expected element type (`lista<∪>`), every element already flowed
-        // into the hole var through `check_expr_with_expected`, so joining two
-        // such elements is the open hole itself — never the spread-flatten or
-        // `common_type` paths, which would reject heterogeneous members.
+        // A union hole accumulates heterogeneous members instead of choosing one common
+        // element type. Preserve that open join before list-shape normalization could strip
+        // a carrier or force the members through ordinary compatibility checks.
         if self.infer_union_var_of(a_resolved).is_some()
             || self.infer_union_var_of(b_resolved).is_some()
         {
@@ -547,10 +603,12 @@ impl TypeChecker<'_> {
 
         self.common_type(a, b, span)
     }
-    /// The list shape an expected slot type supplies to an array literal:
-    /// the slot itself, or the single list member of an optional / union slot
-    /// (`list<T> ∪ none` hands the literal `list<T>`; several list members
-    /// supply none, like the single-numeric-member rule of a store).
+    /// Extracts one unambiguous list shape from an expected slot, without binding inference.
+    ///
+    /// Resolves inference and aliases and peels at most one access marker, then accepts dynamic,
+    /// bounded, or ranged lists directly or through optional/union carriers. A union contributes
+    /// a shape only when exactly one member recursively supplies one; no list member or several
+    /// candidates returns `None`.
     fn expected_list_shape(&self, expected: TypeId) -> Option<ExpectedListShape> {
         let payload = self
             .types
@@ -559,8 +617,8 @@ impl TypeChecker<'_> {
         match self.types.get(payload) {
             Type::Array(inner) => Some((*inner, None, None)),
             Type::BoundedArray { element, capacity } => Some((*element, Some(*capacity), None)),
-            // A length range: the literal is checked against
-            // the range where the list is built.
+            // Keep the ranged type itself so a known literal length can be checked at
+            // construction, rather than being lost with the extracted element type.
             Type::RangedArray { element, .. } => Some((*element, None, Some(payload))),
             Type::Option(inner) => self.expected_list_shape(*inner),
             Type::Union(members) => {
@@ -572,10 +630,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// A literal of `length` elements against the length range of `ranged`: the
-    /// range type itself when the length fits, else the named refusal. A
-    /// statically known length outside the range is a compile-time diagnostic
-    /// (the store ruling: a known value has its check at compile time).
+    /// Checks a known element count against a ranged list's inclusive length bounds.
+    ///
+    /// `ranged` must be a valid type-table handle. The type is returned unchanged if it is
+    /// not a `RangedArray`, or if `length` meets its minimum and optional maximum (`None`
+    /// means unbounded above). Otherwise appends `ranged_list_length_out_of_range` and
+    /// returns `error_type`. Does not check element types, bind inference, or mutate HIR;
+    /// callers must already have checked the elements whose count they supply.
     pub(super) fn check_ranged_literal_length(
         &mut self,
         ranged: TypeId,
@@ -593,13 +654,33 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
-    /// Checks an array literal and returns its list type.
+    /// Checks array elements in place and returns a dynamic, bounded, or ranged list type.
     ///
-    /// Expected list context supplies the element type for each non-spread item.
-    /// Dynamic `lista<T>` context preserves a dynamic carrier; bounded context
-    /// checks a literal's exact length against its capacity. Without a concrete
-    /// context, an array literal carries its exact bound and infers a common
-    /// element type from its checked items.
+    /// `expected` is an optional slot type in the checker's table. An unambiguous list shape
+    /// supplies an element store contract, including through an optional or union carrier.
+    /// Without one, items synthesize a common type; an empty literal retains a fresh element
+    /// inference variable for later context or finalization.
+    ///
+    /// Non-spread literals acquire an exact length index when context is absent or an open
+    /// inference variable. Bounded context keeps its capacity when the literal fits, is empty,
+    /// or the capacity is an unresolved hole; an oversized literal keeps its exact witness for
+    /// the enclosing assignment check to refuse. Dynamic context produces a dynamic list.
+    /// Ranged context checks a known literal length and returns that ranged type.
+    ///
+    /// A spread contributes its list element type. With an expected element type, array literals
+    /// used as spread operands receive dynamic-list context; existing lists are checked
+    /// independently, avoiding invariant list assignment when only their copied elements must
+    /// fit. Any spread makes the literal's total length unknown here, even if its operand has
+    /// a static bound. Bounded context retains its capacity without checking that total here;
+    /// ranged context yields a dynamic list for the enclosing check, rather than claiming a
+    /// verified static length.
+    ///
+    /// # Diagnostics
+    ///
+    /// Shape-hole elements emit `tensor_shape_hole_requires_shape_argument` and return
+    /// `error_type` before any children are visited. Non-list spreads, incompatible elements,
+    /// and out-of-range known lengths also append diagnostics. Other errors generally allow
+    /// later elements to be checked; a returned list type is not a success certificate.
     pub fn check_array(
         &mut self,
         elements: &mut [HirArrayElement],
@@ -636,10 +717,8 @@ impl TypeChecker<'_> {
         });
         let result_capacity = match expected_capacity {
             Some(capacity) if self.is_unresolved_index_hole(capacity) => Some(capacity),
-            // WHY: an untyped `[]` takes the cell's type (ruling 2026-10-10:
-            // the double hole), exactly as `empty` does: an empty list in a
-            // bounded cell keeps that cell's capacity instead of becoming an
-            // exact zero-length witness that no capacity-N cell accepts.
+            // An empty literal in a bounded slot keeps the declared capacity; an exact
+            // zero witness would lose the slot's construction contract.
             Some(capacity) if elements.is_empty() => Some(capacity),
             Some(capacity) => {
                 // A bounded list's number is its maximum length, not a
@@ -741,6 +820,9 @@ impl TypeChecker<'_> {
                     ty
                 }
                 Some(existing) => {
+                    // Keep constant-range evidence only while every ordinary element has
+                    // it. A mixed constant/non-constant join needs the range-aware path so
+                    // constants can fit a peer type without prematurely fixing their width.
                     let joined = match (elements_const, element_range) {
                         (Some(_), None) | (None, Some(_)) => self.common_type_with_consts(
                             (existing, elements_const),
