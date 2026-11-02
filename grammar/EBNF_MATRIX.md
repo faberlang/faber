@@ -43,12 +43,12 @@ pages of the documentation site.
 | target | capable | analyzable | % |
 |---|---|---|---|
 | llvm-text | 488 | 572 | 85% |
-| wasm-text | 411 | 572 | 72% |
-| wasm | 410 | 572 | 72% |
+| wasm-text | 415 | 572 | 73% |
+| wasm | 414 | 572 | 72% |
 | metal-text | 5 | 572 | 1% |
 | wgsl-text | 5 | 572 | 1% |
-| sexp-struct | 507 | 572 | 89% |
-| sexp | 503 | 572 | 88% |
+| sexp-struct | 508 | 572 | 89% |
+| sexp | 504 | 572 | 88% |
 | runner | 499 | 572 | 87% |
 
 ## Keywords — application lane
