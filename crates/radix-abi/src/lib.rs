@@ -594,7 +594,7 @@ pub const TYPE_TAG_TEXTUS: u64 = 2;
 pub const TYPE_TAG_BIVALENS: u64 = 3;
 /// Member tag for a default-width `fractus` value (the f64 carrier).
 pub const TYPE_TAG_FRACTUS: u64 = 4;
-/// High-bit marker ORed with a nominal struct's compiled-program `DefId` in the low 32 bits.
+/// High-bit marker ORed with a nominal `struct`'s compiled-program `DefId` in the low 32 bits.
 ///
 /// This is a tag-construction mask, not a complete nominal identity or a pointer ownership bit.
 pub const TYPE_TAG_NOMINAL_FLAG: u64 = 1 << 63;
@@ -609,7 +609,7 @@ pub const TYPE_TAG_IGNOTUM: u64 = 6;
 /// width index is not a bit width or a [`FaberRtValueKindV1`] code; callers must use the compiler's
 /// mapping.
 pub const TYPE_TAG_SIZED_BASE: u64 = 0x100;
-/// Marker ORed with an enum type's compiled-program `DefId` in the low 32 bits.
+/// Marker ORed with an `enum` type's compiled-program `DefId` in the low 32 bits.
 ///
 /// This identifies the enum type, not a variant ordinal. A struct-like variant uses its own nominal
 /// definition identity and [`TYPE_TAG_NOMINAL_FLAG`] instead.
