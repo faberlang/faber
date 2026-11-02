@@ -11,7 +11,10 @@
 //! Embedded fallback can materialize support files in the runtime cache and returns `None` if that
 //! fails or lacks `lib/norma`. No diagnostics or processes are launched here. Package compilation
 //! receives these choices through `default_library_resolver`; standalone module commands can
-//! install the same fallback into the shared setting.
+//! install the same fallback into the shared setting. Provider identity, manifest availability,
+//! and root selection are independent reports: a `src` fallback can exist without a recognized
+//! manifest, and a recognized manifest can still be invalid when the resolver reads it. Compiler
+//! setting access is best-effort: a poisoned setting lock reads as absent and ignores writes.
 
 #[cfg(test)]
 #[path = "library_test.rs"]
@@ -107,6 +110,10 @@ impl LibraryAvailability {
 
 /// Build a resolver from the ambient library home: the configured home (`--library-home` / `[paths]
 /// library_home`), or the embedded `lib/` (holds `norma/`).
+///
+/// Captures the current optional path; later changes to the shared setting do not update this
+/// resolver. Dependency declarations and package locks are attached by package orchestration,
+/// not by this constructor. This does not snapshot or validate provider checkout contents.
 pub(crate) fn default_library_resolver() -> LibraryResolver {
     LibraryResolver::with_optional_home(default_library_home())
 }
@@ -128,7 +135,9 @@ pub(crate) fn default_library_home() -> Option<PathBuf> {
 /// failures are ignored; this is discovery, not full manifest validation. Failure to make the flag
 /// absolute preserves its supplied path. No directory-existence check is performed. Callers must
 /// coordinate this shared setting with concurrent compilations; it is not scoped to a resolver or
-/// automatically restored after use.
+/// automatically restored after use. Absolute paths are not canonicalized: symlinks and `..`
+/// retain their supplied spelling. A manifest string is used as-is, without trimming or rejecting
+/// an empty value; an empty string therefore selects the manifest directory.
 pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
     // A relative flag is relative to the working directory, and the library resolver needs an
     // absolute home: later steps resolve provider paths against other directories (a package root),
@@ -146,7 +155,9 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
 ///
 /// May write the runtime cache. Materialization failure is ignored and leaves the setting unset; an
 /// existing setting is kept even when its path is invalid. Once installed, the fallback is reported
-/// by [`resolved_library_home`] as [`LibraryHomeSource::Configured`].
+/// by [`resolved_library_home`] as [`LibraryHomeSource::Configured`]. The unset check and install
+/// are separate operations, not an atomic compare-and-set; the caller's policy coordination must
+/// also cover this fallback step.
 pub fn configure_embedded_library_home_if_unset() {
     if radix::program::configured_library_home_setting().is_none()
         && let Some(home) = embedded_library_home()
@@ -208,7 +219,8 @@ fn probe_start_dir(probe: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Best-effort extraction of only `[paths].library_home`, not a full package validation. Relative
-/// values remain anchored to the manifest directory; no canonicalization is required.
+/// values remain anchored to the manifest directory; no canonicalization is required. The string
+/// is not trimmed, expanded as a shell path, or required to name an existing directory.
 fn manifest_paths_library_home(manifest: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(manifest).ok()?;
     let value: toml::Value = toml::from_str(&text).ok()?;
@@ -225,7 +237,8 @@ fn manifest_paths_library_home(manifest: &Path) -> Option<PathBuf> {
 ///
 /// A configured path wins unchanged, even if missing. Otherwise this may materialize the embedded
 /// runtime cache. `None` means fallback materialization failed or did not yield `lib/norma`. Does
-/// not install the fallback into the shared setting or emit a diagnostic.
+/// not install the fallback into the shared setting or emit a diagnostic. This checks only the
+/// fallback's directory shape: embedded cache reuse does not revalidate each source file.
 pub fn resolved_library_home() -> Option<ResolvedLibraryHome> {
     if let Some(path) = radix::program::configured_library_home_setting() {
         return Some(ResolvedLibraryHome {
@@ -286,7 +299,8 @@ pub fn library_availability(provider_repo: &Path) -> LibraryAvailability {
 /// Presence only — this does not parse `cista.toml`. `None` means the checkout has neither a Faber
 /// manifest file nor a `src` directory (or metadata cannot be read). This can return a source
 /// fallback even when [`library_availability`] reports `NotFound`: availability requires a
-/// manifest, whereas this rule only needs a source directory.
+/// manifest, whereas this rule only needs a source directory. The returned enum describes the
+/// selection rule, not a loaded or validated manifest and not the final source-root path.
 pub fn library_root_rule(provider_repo: &Path) -> Option<LibraryRootRule> {
     if provider_repo.join("faber.toml").is_file() {
         return Some(LibraryRootRule::FaberToml);

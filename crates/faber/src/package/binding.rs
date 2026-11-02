@@ -4,7 +4,11 @@
 //! the package with bodyless functions admitted, and matches opaque route keys
 //! against exported callable and type declarations. Callable definition IDs,
 //! spans, types, and interned names stay associated with their analyzed source
-//! module; the Rust probe renderer must use that same module's analysis.
+//! module; the Rust probe renderer must use that same module's analysis. Routes use
+//! `provider:dir/module.Name`-style text with `/` between module segments and
+//! `.` before the exported name; the actual provider comes from `[library]`,
+//! falling back to the package name. Only exported top-level functions supply
+//! callable contracts, not methods or synthesized backward companions.
 //!
 //! Verification requires a library build, an explicitly declared target, a
 //! contained binding file, and an existing source root. Bodyless exported
@@ -18,7 +22,9 @@
 //! maps and deliberately does not perform verification. Schema decoding lives
 //! in `binding_manifest`; temporary files and Cargo execution live in
 //! `binding_probe`; `library_link` consumes shape verification before emitting
-//! Rust path-dependency crates for an application build.
+//! Rust path-dependency crates for an application build. Package analysis uses
+//! product locale/library seams and can materialize embedded support in the
+//! runtime cache even when no Cargo probe is requested.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -66,13 +72,16 @@ struct BindingContract {
 /// In particular, this result can also come from shape-only verification.
 #[derive(Debug, Eq, PartialEq)]
 pub struct BindingVerification {
-    /// Number of exported callable contracts, including those with Faber bodies.
+    /// Number of exported top-level function contracts across the analyzed package, including
+    /// those with Faber bodies; zero is valid when there are no such exports.
     pub declarations: usize,
     /// Number of function binding rows; zero is valid for a self-contained library.
     pub bindings: usize,
-    /// Number of type binding rows, excluding annotation binding rows.
+    /// Number of type binding rows, excluding annotation binding rows. Zero does not mean that
+    /// the library declares no exported types; these rows need not cover every declaration.
     pub types: usize,
     /// Resolved package-level shim file, or `None` when `[shim]` is absent.
+    /// The path retains the caller's package-root spelling rather than a canonicalized path.
     /// Per-stem `[shims]` entries are not resolved by this verifier.
     pub shim: Option<PathBuf>,
 }
@@ -93,8 +102,12 @@ enum BindingProbeMode {
 /// requested build target. Reads and analyzes package source, validates binding
 /// routes and the optional package shim, and returns manifest/source counts.
 /// WGSL spellings remain opaque. Non-WGSL function bindings are proved with a
-/// Rust Cargo check or a process-local cached success. Probing may write
-/// temporary/cache files and resolve dependencies; no bound function is executed.
+/// Rust Cargo check or a process-local cached success. The non-WGSL probe requires the literal
+/// target key `rust` and the `hir-rust` feature, except that empty function maps skip it entirely.
+/// Probing may write temporary/cache files, resolve dependencies, and run dependency build
+/// scripts; no bound function is executed. Cache reuse assumes referenced sources and toolchain
+/// state remain stable during the process, rather than rehashing them on every request. Type and
+/// annotation routes both match exported structs/enums; annotation-marker metadata is not checked.
 ///
 /// # Errors
 ///
@@ -117,7 +130,9 @@ pub fn verify_library_bindings(
 /// Only target-table validation, binding-path
 /// containment, and schema parsing run: no source analysis, shim validation,
 /// symbol existence check, or Cargo invocation occurs. Empty spellings can be
-/// loaded here even though verification would reject them.
+/// loaded here even though verification would reject them. Unlike verification, this loader does
+/// not require `build.kind = "lib"` or membership of `target` in the declared build targets. Shim
+/// metadata and optional function contract notes are discarded when constructing the returned maps.
 ///
 /// # Errors
 ///
@@ -173,7 +188,9 @@ pub fn load_target_bindings(
 /// `verify_library_bindings`. The returned counts do not prove that Rust symbols
 /// exist or that their types match: only wrapper representability is checked.
 /// This is the preflight used before emitting linked library crates, whose
-/// eventual Cargo build performs the Rust typecheck.
+/// eventual Cargo build performs the Rust typecheck. Requires `hir-rust` to expose this API;
+/// nonempty non-WGSL function maps still require the literal `rust` key. Type and annotation
+/// spellings receive only route-membership and nonempty-string checks, not target syntax checks.
 ///
 /// # Errors
 ///
@@ -265,6 +282,8 @@ fn verify_library_bindings_with_probe_mode(
         });
     let (package, declarations) = collect_binding_contracts(provider, package_root)?;
     let declared_types = collect_declared_types(provider, &package);
+    // Finish all route and spelling checks before shim/probe work. Otherwise a probe could hide
+    // independent manifest mistakes behind the first external-tool diagnostic.
     validate_bindings(
         &binding_path,
         &binding_manifest,
@@ -326,6 +345,8 @@ fn collect_declared_types(provider: &str, package: &AnalyzedProgram) -> BTreeSet
 /// Analyze once with bodyless declarations allowed, then extract exported
 /// callable contracts using each unit's own interner and definition IDs.
 /// Duplicate route keys and interface-extraction failures accumulate across units.
+/// The returned analyzed package must outlive probe rendering: the portable signature snapshot
+/// is diagnostic context, not a substitute for its coherent type/resolver side tables.
 fn collect_binding_contracts(
     provider: &str,
     package_root: &Path,
@@ -512,7 +533,9 @@ fn validate_shim(
 
 /// Render exact callable wrappers from the owning analyzed units. Empty function
 /// maps need no Rust proof; otherwise only the literal `rust` key is supported.
-/// Rendering errors accumulate, and shape-only mode stops before Cargo execution.
+/// Rendering errors accumulate, and shape-only mode stops before Cargo execution. Contract files
+/// and definition IDs originate in `collect_binding_contracts` on this same package; missing
+/// route/unit lookups are skipped here rather than reported as a second analysis failure.
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "hir-rust")]
 fn prove_rust_bindings(
