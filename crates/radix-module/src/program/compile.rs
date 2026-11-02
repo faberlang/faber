@@ -563,8 +563,10 @@ fn config_for_target(
     // `no_root` or silently reading English. A base root of `None` models
     // exactly that binary, so it wins over dev-root discovery here.
     if let Some(base) = locale_base {
-        config.locale_root = base.locale_root.clone();
-        config.locale_pack_loader = base.locale_pack_loader.clone();
+        config.locale_root.clone_from(&base.locale_root);
+        config
+            .locale_pack_loader
+            .clone_from(&base.locale_pack_loader);
     }
     let config = match module_name {
         Some(name) => config.with_module_name(Some(name.to_owned())),
