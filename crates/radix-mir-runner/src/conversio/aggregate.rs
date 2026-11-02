@@ -98,7 +98,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Bounded lists keep the ordinary array carrier. The capacity id belongs to the runner's
     /// type table and must name a literal; a literal not representable as usize is treated as
-    /// usize::MAX. Element conversion uses the same inner path as unbounded arrays, without
+    /// `usize::MAX`. Element conversion uses the same inner path as unbounded arrays, without
     /// the byte-buffer and conversation entry rows of `convert_to_array`.
     ///
     /// # Errors

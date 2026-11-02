@@ -674,7 +674,8 @@ impl<'a> DeviceSafeClassifier<'a> {
 
     /// Check storage/locus before the dense rank-one device-view representation. Host-owned entry
     /// relaxation returns before rank, density, or element checks. Device handles require zero
-    /// offset and contiguous row-major rank one; record elements use the struct resolver.
+    /// offset, contiguous row-major rank one; `f64` remains excluded from view storage, and record
+    /// elements use the struct resolver.
     fn check_device_view(&mut self, view: crate::MirDeviceViewLayout) {
         // Sparse storage must not pass through either host-entry relaxation or generic handle
         // checks.
@@ -701,7 +702,6 @@ impl<'a> DeviceSafeClassifier<'a> {
                 element,
                 MirScalarLayout::Bf16
                     | MirScalarLayout::F32
-                    | MirScalarLayout::F64
                     | MirScalarLayout::I32
                     | MirScalarLayout::U32
                     | MirScalarLayout::I64

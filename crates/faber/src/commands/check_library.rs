@@ -1,14 +1,22 @@
-//! `faber check-library <name>` — named-library interface-graph check.
+//! Named-library resolution and interface-graph checking for `faber check-library`.
 //!
-//! v1 resolves `<name>` from the library home only and mirrors the import
-//! resolver's root rule (`faber.toml` else `<home>/<name>/src`). It does not
-//! parse `cista.toml`, does not discover store/lock roots, and does not
-//! re-derive `LibraryProvider` from a manifest.
+//! A validated provider segment resolves under the ambient library home, including the embedded
+//! Norma fallback supplied by `library::resolved_library_home`. Resolution may materialize that
+//! fallback, reads manifests, and builds a `PackageSpec`; it does not infer provider identity from
+//! manifest contents. `faber.toml` wins over `<home>/<name>/src`, even if malformed.
+//! This route neither parses `cista.toml` nor searches lock/store roots.
 //!
-//! Failures are classed: usage for an invalid name or non-library package,
-//! config for a missing home, no-input for an unknown provider or source
-//! root, and the diagnostic's own class otherwise. The command prints the
-//! resolved checkout header only after resolution succeeds.
+//! Manifest-backed inputs must declare library build kind. The spec's entry is widened to its
+//! source root so package analysis seeds all `.fab` files there and follows their imports; `.proba`
+//! tests are excluded. Target and locale policy come from package configuration. Analyzed HIR and
+//! its companion tables stay inside `radix::program::analyze`; only diagnostics leave analysis.
+//! No artifact is emitted, target tool launched, or user entry executed.
+//!
+//! The command prints checkout provenance to stdout only after resolution, diagnostics to stderr,
+//! and `ok` when none are errors. Resolution failures select usage/config/no-input or the wrapped
+//! diagnostic's exit class; analysis errors use `DATA_ERROR`. `commands/mod.rs` installs ambient
+//! library policy before entry. This command does not pre-install embedded fallback as configured
+//! state, so direct resolution can still report its embedded provenance accurately.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,8 +32,12 @@ use faber_cli::library::{
     specifier_identity,
 };
 
-/// Successful name→checkout resolution. Identity is not stored: callers that
-/// need it must use [`specifier_identity`] on `name`.
+/// Successful name-to-checkout resolution, not a certificate of successful semantic analysis.
+///
+/// `resolve_dev_library_from` constructs coherent paths and a source-root-wide entry. Callers that
+/// construct or mutate this record themselves must preserve that relationship; analysis consumes
+/// `spec`, whereas provenance rendering uses the other fields. Identity is not stored: use
+/// `specifier_identity` on `name`, independently of the chosen root rule.
 #[derive(Debug)]
 pub(crate) struct DevLibraryCheckout {
     /// The provider name as given; also the import-specifier segment that
@@ -45,40 +57,41 @@ pub(crate) struct DevLibraryCheckout {
     pub spec: PackageSpec,
 }
 
-/// Failure of `faber check-library` before or during analysis. Each variant
-/// knows its sysexits class; `exit_status` and `into_message` turn one into
-/// the process outcome:
+/// Failure before interface analysis, carrying display context and a sysexits class.
 ///
-/// * `InvalidName` — the name is not a valid provider segment (nonempty,
-///   `[A-Za-z0-9_-]`).
-/// * `MissingLibraryHome` — no library home is configured: neither
-///   `--library-home` nor a manifest `[paths] library_home`; this command
-///   deliberately does not install the embedded home.
-/// * `UnknownProvider` — `<home>/<name>` is not a directory.
-/// * `MissingSourceRoot` — the provider checkout has neither `faber.toml`
-///   nor `src/`.
-/// * `NotALibrary` — the checkout's manifest declares a non-`lib` build
-///   kind; application packages belong to `faber check`.
-/// * `Diagnostic` — a structured diagnostic from a manifest read or
-///   package discovery failure.
+/// These variants do not contain partial analyzed HIR. `exit_status` classifies without exiting;
+/// `into_message` consumes display context without printing. The command performs both effects.
 #[derive(Debug)]
 pub(crate) enum CheckLibraryError {
+    /// Provider validation failed before filesystem access; maps to `USAGE`.
     InvalidName {
+        /// Rejected segment, preserved for the message rather than joined onto a path.
         name: String,
     },
+    /// Neither a configured home nor a usable embedded fallback resolved; maps to `CONFIG`.
     MissingLibraryHome,
+    /// The selected provider path is not a directory, including metadata failure; `NO_INPUT`.
     UnknownProvider {
+        /// Validated provider segment sought under `home`.
         name: String,
+        /// Selected provider-parent directory, not the missing provider path.
         home: PathBuf,
     },
+    /// Neither a manifest file nor a `src` directory selected a root; maps to `NO_INPUT`.
     MissingSourceRoot {
+        /// Validated provider segment used for display.
         name: String,
+        /// Existing checkout directory whose root could not be selected.
         provider_repo: PathBuf,
     },
+    /// A parsed manifest's build kind is not `lib`; maps to `USAGE`.
     NotALibrary {
+        /// Provider being checked, not necessarily the package manifest's name.
         name: String,
+        /// Manifest build-kind spelling retained for the refusal message.
         kind: String,
     },
+    /// Manifest/discovery failure whose structured arguments determine its exit class.
     Diagnostic(Box<Diagnostic>),
 }
 
@@ -141,18 +154,33 @@ fn validate_provider_name(name: &str) -> Result<(), CheckLibraryError> {
     }
 }
 
-/// Resolve `<name>` from the library home using the resolver root rule.
-/// Fails with [`CheckLibraryError::MissingLibraryHome`] when no home is
-/// configured.
+/// Resolve `<name>` under the ambient home without installing fallback into shared state.
+///
+/// Rejects an invalid provider segment before consulting the home. Home selection may materialize
+/// embedded support files; root resolution then reads filesystem metadata and any Faber manifest.
+///
+/// # Errors
+///
+/// Returns `InvalidName` for an invalid segment or `MissingLibraryHome` when neither a configured
+/// home nor embedded fallback is available. Remaining failures are those of
+/// `resolve_dev_library_from`. Nothing is printed and no process exits here.
 pub(crate) fn resolve_dev_library(name: &str) -> Result<DevLibraryCheckout, CheckLibraryError> {
     validate_provider_name(name)?;
     let home = resolved_library_home().ok_or(CheckLibraryError::MissingLibraryHome)?;
     resolve_dev_library_from(name, home)
 }
 
-/// Resolve `<name>` from a caller-supplied home instead of the ambient one.
-/// Same root rule and errors as [`resolve_dev_library`]; used by tests and
-/// other holders of an already-resolved home.
+/// Resolve a validated provider under a caller-supplied home, retaining its provenance.
+///
+/// Paths are joined without canonicalization. The supplied home need not exist: metadata checks
+/// below determine whether its provider checkout and source root are available. A present Faber
+/// manifest owns the root decision; a malformed one does not fall back to `src`.
+///
+/// # Errors
+///
+/// Returns `InvalidName`, `UnknownProvider`, or `MissingSourceRoot` for invalid or absent input;
+/// `NotALibrary` for a non-library manifest; or `Diagnostic` for manifest/package discovery errors.
+/// It does not consult the ambient home, print messages, or install shared resolver settings.
 pub(crate) fn resolve_dev_library_from(
     name: &str,
     home: ResolvedLibraryHome,
@@ -187,7 +215,9 @@ pub(crate) fn resolve_dev_library_from(
 /// package is refused — and its spec's entry widens to the whole source root
 /// so analysis covers the full interface graph. A `src/` fallback root has
 /// no manifest: the spec marks it manifest-less with `src/` as both source
-/// root and entry.
+/// root and entry. `name` is display context only; package discovery and manifest validation stay
+/// with `faber_cli::package`. Reading/discovery failures become `Diagnostic`; a non-library build
+/// kind becomes `NotALibrary`. A selected manifest is never retried as a source-only checkout.
 fn spec_for_root_rule(
     name: &str,
     provider_repo: &Path,
@@ -226,7 +256,9 @@ fn spec_for_root_rule(
 
 /// The `key=value` header `faber check-library` prints before analysis:
 /// resolved home and provenance, name, specifier identity, source root, and
-/// root rule, one per line.
+/// root rule, one per line. This only constructs text: it does not probe the checkout or print.
+/// Values use display path spellings without escaping, and provider identity is derived from
+/// `name`, never from `spec` or the checkout's manifest.
 pub(crate) fn render_checkout(checkout: &DevLibraryCheckout) -> String {
     format!(
         "library_home={}\nlibrary_home_source={}\nname={}\nidentity={}\nroot={}\nroot_rule={}\n",
@@ -257,9 +289,14 @@ fn check_target(
 }
 
 /// Analyze the library interface graph and return its diagnostics, warnings
-/// included. `.proba` test sources are not part of the graph. Setup failures
-/// (target, locale, resolver) come back as a one-element vector so callers
-/// can treat the result uniformly.
+/// included. `.proba` test sources are not part of the graph, and an empty diagnostic vector
+/// means no reported problems, not that code was emitted or MIR lowered. The checkout must retain
+/// its resolution-time path/spec coherence; this function does not repeat provider validation.
+///
+/// Reads source files, manifests, locale data, and import interfaces via package analysis. Target
+/// and locale setup failures return a one-element vector; resolver and analysis failures retain
+/// their diagnostic vectors. No diagnostics are printed here, and warnings remain non-fatal for
+/// the command's later decision.
 pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic> {
     // Locale resolution probes the manifest for a faber.toml root; a src/
     // fallback root has no manifest, so the source root stands in as the
@@ -302,7 +339,9 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
 /// header, analyze the interface graph, and print its diagnostics. Exits 0
 /// after `ok: <name>` when no diagnostic is an error, and with the classed
 /// resolution status or `DATA_ERROR` otherwise; nothing is analyzed when
-/// resolution fails.
+/// resolution fails. `args.library` has already been applied by dispatch: this handler resolves
+/// the ambient home rather than reapplying the flag. Successful completion returns normally;
+/// failures terminate the process. Output uses ordinary print macros, not a returned I/O result.
 pub(super) fn cmd_check_library(args: CheckLibraryArgs) {
     let checkout = match resolve_dev_library(&args.name) {
         Ok(checkout) => checkout,

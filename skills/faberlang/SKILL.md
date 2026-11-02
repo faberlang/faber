@@ -253,6 +253,15 @@ expectation, never something to silence.
 - Width limits apply only at the store: arithmetic runs unbounded, and a
   `wrapping`, `saturating` or `trapping` policy is applied once where the value
   lands in a sized cell. Never clamp or trap per operation.
+- The `size` type is the exact naturals, including zero. Runtime `int` to
+  `size` conversion is always an explicit lift at its checked store
+  (`const size N ← n`, or `size n` in a tensor extent); a negative value is a
+  recoverable error, and a bare identifier is never an implicit lift. An `int`
+  parameter does not become a size by inference: the explicit marker belongs
+  where the run-time value is supplied. Reading a size value as read-only `int`
+  is safe widening. Keep the lift and force distinct in compiler changes;
+  `corpus/tensor/size-law.fab` is the behavioral exemplar and
+  `grammar/EBNF.md` is the surface reference.
 - The MIR runner is an interpreter, not a device executor: `faber run` and
   `faber test` refuse functions with compute-stage `@ kernel` metadata with
   `runner_kernel_refused`.

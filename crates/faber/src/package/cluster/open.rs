@@ -1,4 +1,15 @@
-//! Explicit endpoint admission, distinct from local hardware selection.
+//! Assemble a logical CPU device from explicitly configured worker partitions.
+//!
+//! Input is a validated `ClusterConfig`; output is an `OpenedDevice` owning a cluster
+//! runtime plus a human-readable admission receipt. The local CPU discovery snapshot
+//! supplies the coordinator control-handle identity and capabilities, not worker hardware
+//! measurements. Per-worker memory/thread policy comes only from the declarations.
+//!
+//! Partitions are sorted by their dense global IDs before runtime admission. Each binding
+//! retains worker identity/incarnation and a coordinator owner. Invalid counts, budgets,
+//! missing local CPU identity, and endpoint initialization failures return host errors;
+//! admission can create private stores, sockets, and child processes. The resulting runtime
+//! is consumed by the package MIR device-session route, not by target source emission.
 
 use super::{client::ClusterConfig, runtime::ClusterRuntime};
 use radix_device_core::cluster_plan::{WorkerId, WorkerIdentity, WorkerIncarnation};
@@ -10,6 +21,16 @@ use radix_device_core::runtime::DeviceRuntime;
 use radix_device_core::{DeviceClass, HostError, HostResult};
 use std::num::NonZeroU32;
 
+/// Build worker-endpoint partitions, admit them, and return their owned runtime and receipt.
+///
+/// The caller must use a topology satisfying `ClusterConfig::read`'s invariants, including
+/// nonempty workers and dense global partition IDs. The first sorted partition is the primary
+/// opened device; the rest are its spanned partitions. Declared byte budgets become both the
+/// logical memory budget and safe physical limit, without probing remote free memory.
+///
+/// # Errors
+/// Returns host errors for overflow, missing healthy coordinator CPU identity, refused virtual
+/// partition policy, or runtime/worker admission failure. Partial runtime setup is dropped.
 pub(super) fn open(config: ClusterConfig) -> HostResult<(OpenedDevice, String)> {
     let (count, threads) = config.shape().map_err(HostError::invalid_args)?;
     let worker_count = config.workers.len();

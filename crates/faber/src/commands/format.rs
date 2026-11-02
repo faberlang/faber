@@ -8,18 +8,21 @@
 //! here.
 //!
 //! Inputs are complete UTF-8 documents and optional filesystem context. Successful helpers return
-//! complete documents ready for comparison/write/stdout, not just emitted bodies. Formatting keeps
-//! the raw frontmatter prefix; conversion updates its locale to match the output surface. Width
-//! wrapping is accepted only if another re-emission produces the same canonical body. This equality
-//! check is the implemented guard, not a general proof of semantic equivalence for arbitrary text.
+//! complete documents ready for comparison/write/stdout, not just emitted bodies. The compiler
+//! driver keeps HIR, presentation, and semantic arenas coherent internally; this layer never
+//! recombines them. Formatting keeps the raw frontmatter prefix; conversion updates its locale to
+//! match the output surface. Changed width wrapping is accepted only if another re-emission
+//! produces the same canonical body. This equality check is the implemented guard, not a general
+//! proof of semantic equivalence for arbitrary text.
 //!
 //! Default/check mode reports drift and writes nothing; stdout/stdin modes emit one document.
 //! Write mode applies only successfully rewritten, changed files via direct writes, not atomic
 //! replacement or a batch transaction. Diagnostics go to stderr; per-file failures are counted
-//! while
-//! later files continue. Refusal status wins over drift or write-failure status. Each file also
-//! reconfigures ambient library-home policy so earlier inputs cannot choose its import environment.
-//! Without `hir-faber`, single-document helpers print unavailability and return its status.
+//! while later files continue. Refusal status wins over drift or write-failure status. Each file
+//! also reconfigures ambient library-home policy so earlier inputs cannot choose its import
+//! environment. Without `hir-faber`, single-document helpers print unavailability and return its
+//! status. Path discovery and reporting are also reused by `field_modifier_codemod`, whose
+//! insertion-only service does not use the HIR emitter.
 
 use faber_cli::exit_status;
 use radix::module::codegen::Target;
@@ -31,7 +34,9 @@ use std::path::{Path, PathBuf};
 
 /// Normalized formatter inputs; callers should preserve clap's exclusive mode constraints.
 ///
-/// With no mode flag, the command reports files that would change and exits 1 on drift.
+/// With no mode flag, the command reports files that would change and exits 1 on drift. Direct
+/// callers that bypass clap get stdin first, then stdout; otherwise `check` or an unset `write`
+/// selects report-only mode. The record itself does not enforce exclusivity.
 #[derive(Debug, Clone)]
 pub struct FormatCommand {
     /// Select compact or expanded compiler diagnostics; does not change the source reader locale.
@@ -46,16 +51,20 @@ pub struct FormatCommand {
     pub write: bool,
     /// Read one document from stdin, print it, and ignore path discovery and package width.
     pub stdin: bool,
-    /// `--width N`; wins over the package manifest `[format] width`. `None`
-    /// from both sources means no wrapping.
+    /// Positive display-column limit, including indentation; wins over manifest `[format] width`.
+    /// `None` uses the manifest, or disables wrapping if that is absent too. Protected tokens/spans
+    /// can exceed the limit; it is not a maximum byte or character count.
     pub width: Option<NonZeroU32>,
     /// `--normalize-kernel-heads`: re-emit every kernel with the keyword
     /// declaration head instead of its authored `@ kernel fn` form.
     pub normalize_kernel_heads: bool,
 }
 
-/// Effective wrap width for one file: `--width` > manifest `[format] width` >
-/// none. The path supplies manifest context; the stdin route deliberately bypasses this helper.
+/// Effective wrap width for one file: `--width` > manifest `[format] width` > none.
+///
+/// The path supplies manifest context; the stdin route deliberately bypasses this helper. A found
+/// manifest is read and its width validated even when the CLI width takes precedence, so an invalid
+/// package setting cannot be hidden by passing a flag.
 ///
 /// # Errors
 ///
@@ -80,15 +89,13 @@ pub(super) fn effective_width(
 /// Reads source/package/locale context, prints diagnostics, and may update ambient library-home
 /// selection per file. Stdout never rewrites files; write mode skips byte-identical results and
 /// writes changed ones directly. No files exits with `NO_INPUT`; multiple stdout files with
-/// `USAGE`.
-/// Per-file failures do not stop later files. A classed refusal takes final status precedence,
+/// `USAGE`. Per-file failures do not stop later files. A classed refusal takes final precedence,
 /// followed by drift (report mode, exit 1) or write failure (`CANT_CREATE`). Stdin/stdout success
 /// prints only the document, without a summary. Invalid input is reported rather than returned as
 /// a `Result`; this command can terminate the process through the exit-status helpers.
 pub fn cmd_format(command: &FormatCommand) {
-    // --stdin: read exactly one source document from stdin and print the
-    // formatted result to stdout (implies stdout; no path arguments — enforced
-    // at the CLI parse boundary). The diagnostic source name is `<stdin>`.
+    // Stdin bypasses filesystem discovery and manifest width. The CLI rules out paths and other
+    // modes here, so the output is one document rather than a concatenated report.
     if command.stdin {
         let mut source = String::new();
         if let Err(err) = std::io::stdin().read_to_string(&mut source) {
@@ -185,7 +192,8 @@ pub fn cmd_format(command: &FormatCommand) {
             continue;
         }
 
-        // One predicate for report and write: the file's bytes would change.
+        // Compare complete documents: dropping frontmatter or normalizing the baseline would hide
+        // real byte changes from both report-only and write mode.
         if formatted == source_for_compare(path, &source) {
             continue;
         }
@@ -272,6 +280,7 @@ impl RewriteVerb {
 /// changed.
 #[derive(Debug)]
 pub(super) struct RewriteTally {
+    /// Formatting/conversion/codemod vocabulary; does not affect status classification.
     verb: RewriteVerb,
     /// Files whose bytes would change (report) or were written (`--write`).
     pub(super) changed: usize,
@@ -486,7 +495,8 @@ pub(super) fn convert_single_doc(
 /// With `width`, `radix_hir_faber::wrap_faber_source` wraps legal token breaks, allowing protected
 /// spans to overflow. Changed wrapping must pass the canonical re-emission equality guard before
 /// output is returned. `None` width leaves the emitted body unwrapped. `normalize_kernel_heads`
-/// explicitly opts out of retaining authored annotation-style kernel heads.
+/// explicitly opts out of retaining authored annotation-style kernel heads. Neither this helper nor
+/// the wrap guard writes the supplied path; the caller decides whether to persist a replacement.
 ///
 /// # Errors
 ///
@@ -556,6 +566,8 @@ pub(super) fn format_single_doc(
         return Err(exit_status::DATA_ERROR);
     };
 
+    // Wrapping runs after the driver's preservation checks and can change token adjacency.
+    // Re-emit changed text against the unwrapped canonical body before allowing it to escape.
     let body = match width {
         None => output.code,
         Some(width) => {
@@ -597,7 +609,9 @@ pub(super) fn format_single_doc(
 ///
 /// Reconstruction failure, absent output, or a different canonical body returns false. Secondary
 /// diagnostics are not printed here; the caller reports one wrapping refusal. This checks emitted
-/// equality, not an independent equivalence relation over all source programs.
+/// equality, not an independent equivalence relation over all source programs. `session` and
+/// `emit_pack` must be the same source/target reader pair that produced `canonical`; using another
+/// pair would test a different transformation.
 #[cfg(feature = "hir-faber")]
 fn wrap_preserves_program(
     path: &Path,
@@ -619,7 +633,9 @@ fn wrap_preserves_program(
 /// Resolve an existing relative input against the CLI's working directory
 /// before package/import discovery. Discovery needs an absolute path to locate
 /// the package root; passing `src/main.fab` directly loses that context and
-/// silently treats relative imports as unresolved.
+/// silently treats relative imports as unresolved. Absolute and non-file labels pass through;
+/// failure to obtain the working directory also keeps the original path. This is lexical joining,
+/// not symlink canonicalization.
 #[cfg(feature = "hir-faber")]
 fn format_context_path(path: &Path) -> PathBuf {
     if path.is_absolute() || !path.is_file() {
@@ -633,10 +649,11 @@ fn format_context_path(path: &Path) -> PathBuf {
 /// Resolve the reader of one complete document and construct its Faber-target session.
 ///
 /// `source_override` is an explicit source locale, not an output-locale choice. Without it, a
-/// string
-/// frontmatter locale wins; existing paths then use package/default policy, while in-memory paths
-/// use embedded packs and default `en`. Success always installs a resolved, explicit reader pack
+/// string frontmatter locale wins; existing paths then use package/default policy, while in-memory
+/// paths use embedded packs and default `en`. Success installs a resolved, explicit reader pack
 /// and an embedded loader for imports. Reads package/pack context but does not analyze `source`.
+/// Peeling still runs before applying an override: a source override can bypass a non-string
+/// locale value, but cannot repair malformed frontmatter delimiters or invalid TOML.
 ///
 /// # Errors
 ///
@@ -715,6 +732,7 @@ fn source_locale_id(session: &Session) -> &str {
 /// No-frontmatter input returns only the normalized body; this function never writes despite its
 /// name. Callers must supply a body emitted from this document, not frontmatter-inclusive output.
 /// Empty/newline-only bodies normalize to empty; nonempty bodies end with exactly one `\n`.
+/// This normalizes LF bytes only: trailing spaces and CR bytes remain part of the body.
 ///
 /// # Errors
 ///
@@ -732,13 +750,16 @@ pub(super) fn formatted_source_for_write(
         return Ok(body);
     }
 
+    // The splitter supplies byte coordinates in this exact raw document. Taking the prefix from
+    // raw, rather than serializing parsed TOML, preserves delimiter spelling and line endings.
     let body_start = split.body_byte_offset as usize;
     Ok(format!("{}{}", &raw[..body_start], body))
 }
 
-/// Write converted output with a frontmatter locale that matches its target
-/// body surface. Ordinary `format` deliberately preserves the source prefix;
-/// conversion is the one path that changes the code locale.
+/// Reconstruct converted text with a locale matching its target body surface, without writing it.
+///
+/// Ordinary `format` preserves the source prefix. Conversion instead sets a frontmatter locale
+/// matching its target body surface and creates a frontmatter block when none exists.
 ///
 /// `target_locale` must already be a validated reader ID suitable for a quoted TOML value; this
 /// helper interpolates it without escaping. No file is written.
@@ -760,7 +781,9 @@ pub(super) fn converted_source_for_write(
 ///
 /// Preserves other lines, indentation of replaced keys, and their CRLF endings. This is not a TOML
 /// serializer: callers supply a validated locale ID, and key recognition is line-based rather than
-/// table-aware. Returns splitting errors or an unterminated opening-delimiter message.
+/// table-aware: a matching key inside a table is also replaced, and a missing key is appended at
+/// the end of the frontmatter regardless of the active table. Returns splitting errors or an
+/// unterminated opening-delimiter message.
 fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, String> {
     let split = split_frontmatter(source).map_err(|error| error.to_string())?;
     let Some(frontmatter) = split.frontmatter_text else {
@@ -890,9 +913,8 @@ fn resolve_format_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, PathError> {
 
 /// Recurse best-effort, skipping build/VCS/dependency directories encountered beneath a root.
 ///
-/// Unreadable entries are ignored. `is_dir` follows directory symlinks; there is no
-/// visited-directory
-/// set or canonical containment check here. Explicit roots are not subject to the skip-name filter.
+/// Unreadable entries are ignored. `is_dir` follows directory symlinks, with no visited-directory
+/// set or canonical containment check. Explicit roots are not subject to the skip-name filter.
 fn collect_fab_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;

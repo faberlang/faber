@@ -313,6 +313,7 @@ fn widen_f32_pattern(bits: u32) -> f64 {
 /// keeps a quiet bit, as the hardware narrow does, and never reads as infinity.
 fn narrow_f32_pattern(value: f64) -> u32 {
     if !value.is_nan() {
+        // cast: binary32 round-to-nearest is required to recover the stored f32 pattern.
         return (value as f32).to_bits();
     }
     let bits = value.to_bits();

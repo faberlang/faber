@@ -237,6 +237,7 @@ fn narrow_int<T: TryFrom<i64> + TryFrom<u64>>(value: &Value) -> Option<T> {
 fn reads_back_exactly(kind: DenseKind, value: &Value) -> bool {
     match (kind, value) {
         (DenseKind::F32, Value::Float(v)) => {
+            // cast: this round trip measures the required binary32 storage rounding.
             let rounded = f64::from(*v as f32);
             v.to_bits() == rounded.to_bits() || (v.is_nan() && rounded.is_nan())
         }
@@ -364,11 +365,14 @@ impl DenseStorage {
             Self::U32(_) => Some(DenseKind::U32),
             Self::U64(_) => Some(DenseKind::U64),
             Self::Bool(_) => Some(DenseKind::Bool),
-            Self::Record { .. } | Self::Values(_) | Self::VectorValues { .. } => None,
             // A deferred twin answers before any array exists: its kind is
             // part of the deferral (the typed download path checks it).
             Self::FreshZeros { kind, .. } => Some(*kind),
-            Self::FreshRecordZeros { .. } | Self::FreshVectorZeros { .. } => None,
+            Self::Record { .. }
+            | Self::Values(_)
+            | Self::VectorValues { .. }
+            | Self::FreshRecordZeros { .. }
+            | Self::FreshVectorZeros { .. } => None,
         }
     }
 
@@ -592,7 +596,7 @@ impl DenseStorage {
                         .then(|| row.copy_from_slice(&encoded))
                 })
             }
-            (Self::Values(items), v) | (Self::VectorValues { items, .. }, v) => {
+            (Self::Values(items) | Self::VectorValues { items, .. }, v) => {
                 items.get_mut(index).map(|s| *s = v.clone())
             }
             _ => None,

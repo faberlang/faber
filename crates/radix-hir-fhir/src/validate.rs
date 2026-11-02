@@ -1,28 +1,34 @@
-//! Referential and structural checks on decoded analyzed-HIR artifacts.
+//! Referential and structural checks before decoded analyzed-HIR snapshots are reconstructed.
 //!
-//! The unit codecs in `decode.rs` and `msgpack.rs` pass a borrowed [`HirArtifact`] and its
-//! type/interner lengths here before the driver reconstructs live arenas. This module owns
-//! reference checks across HIR, type/index snapshots, resolver exports, semantic side tables,
-//! carried providers, and presentation records. Byte decoding, schema/shape gates, package
-//! linkage, and reconstruction into analyzed compiler state belong to the codecs and driver.
+//! The unit codecs in `decode.rs` and `msgpack.rs` supply a borrowed [`HirArtifact`] plus
+//! its type/interner lengths after checking the wire header and decoding the payload. This
+//! module checks HIR, type/index snapshots, resolver exports, semantic side tables, carried
+//! providers, and presentation together. Byte decoding, schema/shape compatibility, package
+//! linkage, and reconstruction into live analyzed state belong to the codecs and driver.
 //!
-//! Dense `Symbol`, `TypeId`, and `IndexId` references use snapshot bounds. Sparse `DefId` and
-//! `HirId` references use collected membership sets, with separate rules for builtin and
-//! synthesized companion definitions. Presentation anchors have their own namespace. All
-//! supplied snapshots and side tables must describe the same artifact; nested providers are
-//! checked with their own type, index, symbol, and HIR-ID namespaces.
+//! On entry, every table must accompany the HIR and arenas that gave its IDs meaning; the
+//! caller-supplied lengths must be the artifact's actual lengths. Dense `Symbol`, `TypeId`,
+//! and `IndexId` references use bounds. Sparse `DefId` and `HirId` references use collected
+//! membership sets, with separate rules for builtin and synthesized companion definitions.
+//! Presentation anchors have their own namespace. Provider HIR, types, extents, and symbols
+//! are checked in fresh provider-local contexts, not in the consumer's arenas.
 //!
-//! Validation builds local registries without mutating the artifact, reading files, launching
-//! processes, or emitting diagnostics. The first detected violation returns [`HirArtifactError`];
-//! codecs propagate or wrap it rather than returning that artifact as valid. Success returns
-//! only `()`, not a durable proof token. It establishes the checks implemented below, not
-//! semantic reanalysis: absent optional types and HIR recovery expressions are not rejected
-//! merely for being absent or recovered. General graph acyclicity and recursion limits are
-//! not enforced here.
+//! Registries precede reference checks so declarations need not precede uses. Duplicate
+//! interner strings and cycles along alias/reference/applied-base chains are refused before
+//! authored type forms are matched to their semantic witnesses. Selected keyed side tables
+//! also enforce uniqueness and cross-row requirements so reconstruction cannot discard facts.
 //!
-//! After codec acceptance, `radix-module`'s `hir/artifact.rs` rebuilds analyzed state for HIR
-//! consumers or subsequent HIR-to-MIR lowering. Changes to a wire field need a corresponding
-//! review of its registry collection and validation paths here.
+//! Validation allocates local registries without mutating the artifact, reading files,
+//! launching processes, or emitting diagnostics. The first detected violation returns
+//! [`HirArtifactError`]; codecs propagate or wrap it rather than returning that artifact.
+//! Success returns only `()`, not a durable proof token or a repeat of semantic analysis.
+//! It does not establish complete field coverage, definition uniqueness, target eligibility,
+//! or general graph acyclicity. Optional expression types may remain absent and HIR recovery
+//! expressions are accepted. Recursive walks have no depth/resource limit.
+//!
+//! After codec acceptance, `radix-module/src/hir/artifact.rs` rebuilds analyzed state for HIR
+//! consumers or subsequent HIR-to-MIR lowering, each of which still applies its own admission
+//! checks. A wire-field change needs review of both registry collection and validation here.
 
 use crate::artifact::HirArtifact;
 use crate::error::HirArtifactError;
@@ -35,7 +41,9 @@ use handroll::{FxHashMap, FxHashSet};
 /// Record the first semantic witness for an owner/slot pair.
 ///
 /// Collection is an inventory, not a uniqueness check: repeated insertions keep
-/// the existing type. Duplicate authored records are rejected separately.
+/// the existing type. Duplicate authored records are rejected separately. In
+/// particular, several type-test patterns in one expression can map to one slot;
+/// the inventory retains the first witness rather than representing each pattern.
 fn register_type_site(
     sites: &mut FxHashMap<radix_hir::HirTypeSite, radix_types::TypeId>,
     owner: radix_hir::HirOwnerRef,
@@ -1397,8 +1405,8 @@ fn validate_type_form(
                     if level.0 > 4
                         || !policy_ok
                         || !inf_word_ok
-                        || (!form.args.is_empty()
-                            && !(range_arg
+                        || !(form.args.is_empty()
+                            || (range_arg
                                 && matches!(level.0, 2..=4)
                                 && *prim == radix_types::Primitive::Numerus))
                     {
@@ -1937,9 +1945,11 @@ fn validate_authored_type_records(
 /// Collect the artifact's accepted definition identities, including carried providers.
 ///
 /// HIR declarations, selected binding sites, library entries, and imported
-/// nominal exports supply membership. This set does not prove uniqueness or
-/// definition kind. Ordinary references pass if present here or if `is_builtin`
-/// accepts them; backward companions use a separate family check.
+/// nominal exports supply membership. Provider definitions are added for nominal
+/// references in consumer signatures; provider node IDs are never added to the
+/// consumer's HIR registry. This set does not prove uniqueness or definition kind.
+/// Ordinary references pass if present here or if `is_builtin` accepts them;
+/// backward companions use a separate family check.
 fn collect_def_registry(artifact: &HirArtifact) -> FxHashSet<radix_types::DefId> {
     let mut registry =
         collect_def_registry_for_parts(&artifact.hir, &artifact.libraries, &artifact.resolver);
@@ -1977,6 +1987,8 @@ fn collect_carried_provider_defs(
 /// Library identities and imported nominal/method exports stand in for declarations
 /// absent from local HIR. Type-arena references and conversion-row function uses do
 /// not create membership. A set records existence, not duplicate-definition errors.
+/// Entry-annotation contract IDs and pattern variant IDs are also accepted as
+/// membership sources; the registry is not strictly a declaration-only inventory.
 fn collect_def_registry_for_parts(
     hir: &radix_hir::HirModule,
     libraries: &radix_hir::LibraryRegistry,
@@ -3153,7 +3165,9 @@ fn validate_interner(rows: &[String]) -> Result<(), HirArtifactError> {
 /// Dense arenas use lengths; sparse identities use membership. `arena_size` in
 /// missing-definition/node errors is the set's cardinality, not an upper ID bound.
 struct IntegrityChecks<'a> {
+    /// Matching type slots, used when a check must inspect a signature's scalar carrier.
     types: &'a [radix_types::Type],
+    /// Accepted local/imported identities, plus carried definitions in the root context.
     def_registry: &'a FxHashSet<radix_types::DefId>,
     /// Node membership for this HIR tree alone, with allocation gaps preserved.
     hir_registry: &'a FxHashSet<radix_hir::HirId>,
@@ -3197,7 +3211,8 @@ impl IntegrityChecks<'_> {
     /// A backward companion identity is synthesized in the companion `DefId`
     /// family and names a function the reverse-AD transform generates later,
     /// so it is declared nowhere in the artifact: it must be in that family,
-    /// not in the definition registry.
+    /// not in the definition registry. This checks the companion tag only, not
+    /// allocation, uniqueness, or exclusion of the invalid-definition sentinel.
     fn check_companion_def(&self, def_id: radix_types::DefId) -> Result<(), HirArtifactError> {
         if def_id.is_companion() {
             return Ok(());
@@ -3285,10 +3300,12 @@ fn validate_tensor_shift_context(
     checks.check_hir(context.shift_expression)
 }
 
-/// Every `ordo` order row must name a comparison site and member variants that
-/// exist in the artifact's arenas, and each site may carry at most one row set
-/// (the live table is keyed by the left-operand id, so a duplicate would
-/// silently overwrite).
+/// Validate sparse site/member references and unique left-operand keys for `ordo` rows.
+///
+/// Rebuilding the live table keys it by the left operand, so duplicate keys would
+/// overwrite an earlier comparison. Member IDs pass ordinary definition membership;
+/// their variant kind, ordering values, and correspondence to the comparison are
+/// not checked. Empty member rows are permitted.
 fn validate_ordo_order_rows(
     table: &crate::artifact::TensorEdgePolicyTableWire,
     checks: &IntegrityChecks<'_>,
@@ -3359,8 +3376,10 @@ fn validate_tensor_edge_policy_ids(
 ///
 /// Uniqueness is per row family, so one call/function may occur in distinct
 /// families. Calls accept only call relations, stores only store relations, and
-/// function rows neither. Success preserves references and classification, not
-/// proof that the recorded runtime shape relations actually hold.
+/// function rows neither. The families are not required to contain matching key
+/// sets, and duplicate `proven_indexes` entries are accepted. A site's membership
+/// does not prove it has the node kind suggested by the row's name. Success
+/// preserves references and classification, not proof that runtime shape relations hold.
 fn validate_shape_obligation_table(
     table: &crate::artifact::ShapeObligationTableWire,
     checks: &IntegrityChecks<'_>,
@@ -3500,9 +3519,10 @@ fn validate_kernel_value_range(
 ///
 /// `type_count` and `interner_len` must equal this artifact's snapshot lengths;
 /// callers derive them from `artifact.types.type_count()` and `artifact.interner.len()`.
-/// Index bounds come directly from the artifact. No live type table or interner
-/// is needed, and no artifact data is changed. Empty tables and missing optional
-/// HIR fields are allowed unless a checked reference requires their contents.
+/// Index bounds come directly from the artifact. These supplied counts are used
+/// as bounds without checking their equality to the snapshots. No live type table
+/// or interner is needed, and no artifact data is changed. Empty tables and missing
+/// optional HIR fields are allowed unless a checked reference requires their contents.
 ///
 /// Registries are collected before references are checked, so forward references
 /// and gaps in allocated IDs are allowed. Interner uniqueness and transparent
@@ -3520,8 +3540,11 @@ fn validate_kernel_value_range(
 /// checked table keys, or unsupported imported field initializers. Errors are
 /// values for the codec to propagate or wrap; no diagnostics are emitted here.
 ///
-/// There is no explicit panic path, but recursive tree and type-form walks have
-/// no depth limit; this is not a resource-exhaustion guard for arbitrary input.
+/// # Panics
+///
+/// There is no deliberate panic path when the companion snapshots are coherent.
+/// Recursive tree, type-form, and eligibility-graph walks have no depth limit;
+/// this is not a resource-exhaustion guard for arbitrary input.
 pub(crate) fn validate_referential_integrity(
     artifact: &HirArtifact,
     type_count: usize,
@@ -3529,8 +3552,9 @@ pub(crate) fn validate_referential_integrity(
 ) -> Result<(), HirArtifactError> {
     use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
-    // A `Typus` default names a concrete type arena slot; `Magnitudo` defaults
-    // are literals and carry no reference.
+    /// Check the type witness of a generic default when present.
+    ///
+    /// `None` is no default; a `Magnitudo` default is a literal with no arena edge.
     fn validate_type_param_default(
         default: Option<&radix_types::SemanticGenericParamDefault>,
         checks: &IntegrityChecks<'_>,
@@ -3541,9 +3565,10 @@ pub(crate) fn validate_referential_integrity(
         Ok(())
     }
 
-    // Shared by every HIR owner carrying type params (functions, aliases,
-    // structs, enums, interfaces); each owner's constraint arms are the same
-    // fail-closed walk over defs, symbols, types, and typed defaults.
+    /// Check a HIR generic parameter's identity, name, constraint, and optional default.
+    ///
+    /// Definition membership was collected from the owner; this does not prove
+    /// default compatibility or satisfaction of the declared constraint.
     fn validate_type_param(
         tp: &radix_hir::HirTypeParam,
         checks: &IntegrityChecks<'_>,
@@ -3569,9 +3594,10 @@ pub(crate) fn validate_referential_integrity(
         validate_type_param_default(tp.default.as_ref(), checks)
     }
 
-    // Shared by item type params and by `Type::Func` / resolver function
-    // signatures; every constraint arm is the same fail-closed walk over
-    // witness types and contract bounds.
+    /// Check constraint references in type-arena and exported function signatures.
+    ///
+    /// `Any` and empty constraint lists add no references. Contract membership and
+    /// type bounds do not establish that a bound is satisfied or names an interface.
     fn validate_generic_param_constraint(
         constraint: &radix_types::TypeParamConstraint,
         checks: &IntegrityChecks<'_>,
@@ -3667,6 +3693,10 @@ pub(crate) fn validate_referential_integrity(
     }
 
     /// Dispatch declaration payload checks without resolving imports or evaluating constants.
+    ///
+    /// Constants are checked through their current `value` only. The registries
+    /// also include `statica.authored`, but this validation walk does not inspect
+    /// that retained pre-folding subtree's symbol/type/reference payloads.
     fn validate_item_kind(
         kind: &HirItemKind,
         checks: &IntegrityChecks<'_>,
@@ -3872,7 +3902,9 @@ pub(crate) fn validate_referential_integrity(
     ///
     /// Optional fields are checked when present, not required to be populated.
     /// Recovery expressions are accepted here; rejection before emission belongs
-    /// to semantic/consumer gates, not this representation-integrity walk.
+    /// to semantic/consumer gates, not this representation-integrity walk. Literal
+    /// checks cover string, ASCII, octet, and regex symbols, but do not currently
+    /// inspect the exact-decimal `FloatText::text` symbol.
     fn validate_expr(
         expr: &radix_hir::HirExpression,
         checks: &IntegrityChecks<'_>,
@@ -4362,9 +4394,13 @@ pub(crate) fn validate_referential_integrity(
         Ok(())
     }
 
-    /// Recurse through binding/variant patterns and check their IDs and literal symbols.
+    /// Recurse through binding/variant patterns and check selected IDs and literal symbols.
     ///
-    /// This walk checks a type-test binding when present, but not its tested type.
+    /// A type-test's optional binding is checked, but its tested type and candidate
+    /// variant are not. Literal checks use the same string/regex subset as the
+    /// expression walker and do not inspect `FloatText::text`. Pattern constructor
+    /// membership is not independent evidence of a declaration, because collection
+    /// accepts variant-pattern IDs into the registry.
     fn validate_pattern(
         pat: &radix_hir::HirPattern,
         checks: &IntegrityChecks<'_>,
@@ -4448,6 +4484,8 @@ pub(crate) fn validate_referential_integrity(
     /// records must name awaited declarations, and repeated checked witness keys
     /// are refused so reconstruction cannot silently overwrite them. Missing
     /// authored type records are allowed; present ones must agree with HIR.
+    /// Other presentation families are only partially covered: this function is
+    /// not an exhaustive validation of every witness vector in `HirPresentation`.
     fn validate_presentation(
         artifact: &HirArtifact,
         presentation: &radix_hir::HirPresentation,
@@ -4681,10 +4719,15 @@ pub(crate) fn validate_referential_integrity(
 
     // ── Resolver snapshot walk helper ───────────────────────────────────
 
-    /// Field initializers cross the interface as definition-free expressions
-    /// (literals, operators, aggregates, `scriptum`, `verte`). Their `HirId`s
-    /// belong to the exporting unit, so only the arena references they carry
-    /// are checked, and any other form is refused.
+    /// Field initializers cross the interface as a restricted expression tree.
+    ///
+    /// Symbols and types have already been mapped to the importer's arenas, but
+    /// `HirId`s still belong to the exporter and are deliberately not checked.
+    /// Literals, `Vacua`, unary/binary expressions, arrays, tuples, `Scriptum`, and
+    /// `Verte` recurse through this same allowlist. Inferred array elements and all
+    /// other expression forms return `MalformedSnapshot`, even if their references
+    /// would be in bounds. This prevents foreign definition uses from being treated
+    /// as valid local HIR; it does not evaluate an initializer or typecheck operators.
     fn validate_field_init(
         expr: &radix_hir::HirExpression,
         checks: &IntegrityChecks<'_>,
@@ -4772,11 +4815,24 @@ pub(crate) fn validate_referential_integrity(
         }
     }
 
-    /// Check exported signatures and nominal payloads against the importing context.
+    /// Check exported signatures, nominal payloads, and imported proof/body contracts.
     ///
-    /// A missing library identity is legal; a present one needs nonempty provider
-    /// and module paths. Field initializers use the restricted definition-free
-    /// walker because their node IDs still belong to the exporting module.
+    /// All checked symbols, types, and nominal definitions use the importing
+    /// context. A missing library identity is legal; a present one needs a nonempty
+    /// provider string and module-path vector, not necessarily nonempty segments.
+    /// Field initializers use the restricted walker because their node IDs still
+    /// belong to the exporter.
+    ///
+    /// Eligibility and device member keys must each be unique within their own
+    /// contract list and name a function export. `ScalarF32V1` requires a source
+    /// body channel and a nongeneric, synchronous, nongenerator, nonfailable f32
+    /// signature with owned, required, non-`sponte` f32 parameters. Zero parameters
+    /// are allowed. This is a signature/tag check, not validation of a source body.
+    /// Device contracts accept source or missing bodies; canonical bodies need
+    /// nonempty template bytes; template validity and device-mode compatibility
+    /// are not verified here.
+    /// Ordinary export-name uniqueness and export-kind consistency beyond these
+    /// checks are not established by this walk.
     fn validate_file_interface_snapshot(
         iface: &crate::artifact::FileInterfaceSnapshot,
         checks: &IntegrityChecks<'_>,
@@ -4785,6 +4841,8 @@ pub(crate) fn validate_referential_integrity(
 
         let mut device_members = std::collections::BTreeSet::new();
         let mut eligibility_members = std::collections::BTreeSet::new();
+        // An ordinary eligibility proof is independent of an authored device role.
+        // Check its source/signature surface rather than requiring a device-contract row.
         for (member, contract) in &iface.eligibility_contracts {
             checks.check_symbol(*member)?;
             let signature = iface.exports.iter().find_map(|(name, export)| {
@@ -4796,6 +4854,8 @@ pub(crate) fn validate_referential_integrity(
                     _ => None,
                 }
             });
+            // Inspect the stored carrier directly: aliases and other wrappers do
+            // not establish the concrete scalar signature this proof tag requires.
             let scalar = |ty: radix_types::TypeId| {
                 matches!(
                     checks.types.get(ty.0 as usize),
@@ -4949,6 +5009,10 @@ pub(crate) fn validate_referential_integrity(
     /// `Failed` markers carry no unit to inspect and are skipped without turning
     /// that recorded provider failure into an error from this integrity walk.
     /// Providers have no presentation sidecar or consumer-only top-level tables.
+    /// Their definition registry is built from that provider's HIR and resolver
+    /// with an empty library registry; unlike the root registry, it is not extended
+    /// with definitions from nested providers. Nested units are then checked in
+    /// turn, and a failure in any unit aborts the enclosing artifact's validation.
     fn validate_nested_providers(
         units: &std::collections::BTreeMap<String, crate::artifact::ProviderCarriageEntryWire>,
     ) -> Result<(), HirArtifactError> {
@@ -4999,7 +5063,10 @@ pub(crate) fn validate_referential_integrity(
     /// Check the serialized resolver subset, not resolution or namespace lookup.
     ///
     /// Imported nominal exports supply registry identities; conversion rows merely
-    /// reference existing functions. Unserialized resolver state is rebuilt elsewhere.
+    /// reference existing functions. `fn_def_id == None` adds no function-reference
+    /// check; both source and destination types are still checked. Qualified-name
+    /// strings are not re-resolved, and list order/duplicate keys are not checked.
+    /// Unserialized resolver state is rebuilt by the module driver.
     fn validate_resolver(
         resolver: &crate::artifact::ResolverSnapshot,
         checks: &IntegrityChecks<'_>,
@@ -5147,7 +5214,7 @@ pub(crate) fn validate_referential_integrity(
     validate_interner(&artifact.interner)?;
     validate_type_chains(&artifact.types)?;
 
-    // 1. HirModule items and entry.
+    // The HIR walk checks references, not whether analysis completed successfully.
     validate_items(&artifact.hir.items, &checks)?;
     if let Some(ref entry) = artifact.hir.entry {
         validate_block(entry, &checks)?;
@@ -5159,12 +5226,13 @@ pub(crate) fn validate_referential_integrity(
         checks.check_symbol(sym)?;
     }
 
-    // 2. gpu_builtins: DefId keys.
+    // Builtin-role tags are carried facts; membership does not recompute their roles.
     for (def_id, _) in &artifact.gpu_builtins {
         checks.check_def(*def_id)?;
     }
 
-    // 3. function_facts: DefId keys and internal index-bearing fields.
+    // Facts must keep their callable/capture/type references through reconstruction.
+    // Entry facts have no callable key; neither branch recomputes effects or captures.
     for (def_id, fact) in &artifact.function_facts.entries {
         checks.check_def(*def_id)?;
         for edge in &fact.call_edges {
@@ -5197,7 +5265,8 @@ pub(crate) fn validate_referential_integrity(
 
     validate_kernel_eligibility(artifact, &checks)?;
 
-    // 4. resolved_uses: DefId keys (Local) and enclosing DefIds.
+    // Only local identities have numeric membership here; qualified names remain
+    // wire strings rather than triggering cross-module resolution during validation.
     for use_wire in &artifact.resolved_uses {
         if let crate::artifact::ResolvedUseKeyWire::Local(def_id) = use_wire.key {
             checks.check_def(def_id)?;
@@ -5231,8 +5300,8 @@ pub(crate) fn validate_referential_integrity(
         checks.check_def(*pair)?;
     }
 
-    // 6. cli_program: the option and operand binding symbols key the CLI
-    // argument record, so they must name interner entries.
+    // CLI binding symbols become keys in the argument record. Validate all scopes,
+    // including global and per-command groups, against this exact interner.
     if let Some(program) = &artifact.cli_program {
         let groups = std::iter::once((&program.global_options, &program.global_operands))
             .chain(std::iter::once((&program.options, &program.operands)))
@@ -5256,15 +5325,15 @@ pub(crate) fn validate_referential_integrity(
     // that can establish their own membership in the registry.
     validate_resolver(&artifact.resolver, &checks)?;
 
-    // 8. Type arena walk: validate TypeId/DefId/Symbol/IndexId
-    //    cross-references inside the type-table snapshot.
+    // Visit even unused arena slots: reconstruction retains the full snapshot, not
+    // just the subset reachable from an expression's optional type.
     for ty in artifact.types.types() {
         validate_type(ty, &checks)?;
     }
     validate_indices(&artifact.types, &checks)?;
 
-    // 8a. Runtime shape obligations (schema v31): each site and every
-    //     relation/binding index must resolve before lowering consumes it.
+    // Persisted runtime guards keep their original sites and extent witnesses;
+    // membership/boundary checks do not replace evaluating the guards at runtime.
     validate_shape_obligation_table(&artifact.shape_obligations, &checks)?;
     {
         let roles = &artifact.contract_roles;
@@ -5350,9 +5419,10 @@ pub(crate) fn validate_referential_integrity(
         }
     }
 
-    // 8c. Tensor edge-policy metadata (schema v33) retains every checked
-    //     dispatch site, shifted-view provenance edge, generic obligation,
-    //     and concrete provider callback in the same HIR/type arenas.
+    // Root policy tables rebuild keyed maps and sets, so duplicate identities
+    // would silently discard facts. Dispatch calls require limes contexts, and
+    // shifted markers require provenance; the reverse directions are not required.
+    // Carried providers use the narrower reference-only helper above instead.
     let edge_policies = &artifact.tensor_edge_policies;
     let mut policy_calls = FxHashSet::default();
     for row in &edge_policies.calls {
@@ -5517,8 +5587,8 @@ pub(crate) fn validate_referential_integrity(
         }
     }
 
-    // 11. Resolved generic bindings (schema v10): each binding name and
-    //     kind-tagged witness must resolve against the interner and arenas.
+    // Generic witnesses retain their kind; a size ID must not be interpreted as a
+    // type ID merely because the two dense arenas happen to have similar lengths.
     validate_generic_calls(&artifact.resolved_generic_calls, &checks)?;
 
     // Backward companions are generated later, so their reserved identity
@@ -5665,8 +5735,27 @@ fn validate_presentation_structural_ends(
 #[path = "validate_test.rs"]
 mod tests;
 
-/// Facts are mandatory for each local callable. Missing targets remain explicit
-/// nonproof edges; a portable artifact cannot turn absence into eligibility.
+/// Check completeness and internal consistency of the root unit's eligibility report.
+///
+/// Each function item, struct method, and required interface method needs exactly
+/// one keyed row. Extra rows are accepted if their IDs pass ordinary membership;
+/// no entry-body row is required. This check does not run for carried providers,
+/// whose persisted subset has no eligibility report.
+///
+/// `Proven` rows have no reasons. `Conditional` rows have a nonempty list containing
+/// only `Generic` reasons; every other nonproven row also needs a reason. Both
+/// proven and conditional rows may depend only on proven rows, and neither may
+/// belong to a recursive dependency component or have a self-edge. Other statuses
+/// can retain recursive or unresolved dependencies as explicit nonproof facts.
+///
+/// A dependency with no report row needs a matching `UnresolvedDependency` reason;
+/// that target is intentionally not required to be a registered definition. Such
+/// reasons must name actual dependency edges. `Dependency` reasons use ordinary
+/// definition membership, and legality reasons need a nonempty diagnostic code.
+/// The report's body analysis, dependency completeness, and diagnostic contents
+/// are not verified here. Any inconsistency detected below returns
+/// `HirArtifactError::MalformedSnapshot`; definition membership failures propagate
+/// `HirArtifactError::DanglingIndex`. The artifact is never changed.
 fn validate_kernel_eligibility(
     artifact: &HirArtifact,
     checks: &IntegrityChecks<'_>,
@@ -5676,6 +5765,8 @@ fn validate_kernel_eligibility(
         kind: "kernel eligibility",
         detail,
     };
+    // Build the complete row map before checking dependencies: serialized order
+    // is not a call-graph ordering, and forward edges must remain valid.
     let mut rows = FxHashMap::default();
     for (id, row) in &artifact.kernel_eligibility.functions {
         checks.check_def(*id)?;
@@ -5683,15 +5774,17 @@ fn validate_kernel_eligibility(
             return Err(malformed(format!("duplicate callable DefId({})", id.0)));
         }
     }
+    // Required interface signatures are callable identities even without a body.
+    // The report must retain their nonproof state rather than treating absence as success.
     let mut required = Vec::new();
     for item in &artifact.hir.items {
         match &item.kind {
             radix_hir::HirItemKind::Function(_) => required.push(item.def_id),
             radix_hir::HirItemKind::Struct(strukt) => {
-                required.extend(strukt.methods.iter().map(|method| method.def_id))
+                required.extend(strukt.methods.iter().map(|method| method.def_id));
             }
             radix_hir::HirItemKind::Interface(interface) => {
-                required.extend(interface.methods.iter().map(|method| method.def_id))
+                required.extend(interface.methods.iter().map(|method| method.def_id));
             }
             _ => {}
         }
@@ -5726,6 +5819,8 @@ fn validate_kernel_eligibility(
                 id.0
             )));
         }
+        // Conditional means only generic work remains; it cannot hide a missing
+        // callee proof. Rejected/unproven rows may keep unresolved targets explicitly.
         for dependency in &row.dependencies {
             if !rows.contains_key(dependency) && !row.reasons.iter().any(|reason| matches!(reason, R::UnresolvedDependency(target) if target == dependency)) {
                 return Err(malformed(format!("call edge DefId({}) has no proof or unresolved reason", dependency.0)));
@@ -5761,6 +5856,9 @@ fn validate_kernel_eligibility(
             }
         }
     }
+    // Status/reason checks alone could accept a cycle of mutually proven rows.
+    // SCCs expose mutual recursion; singleton components still need a self-edge
+    // check. Missing-row successors are graph leaves, not newly established proofs.
     let nodes = rows.keys().copied().collect();
     let edges: FxHashMap<_, _> = rows
         .iter()

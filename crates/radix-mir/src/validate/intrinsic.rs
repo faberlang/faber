@@ -776,8 +776,8 @@ impl Validator<'_, '_> {
                 }
                 if op.returns_tensor() {
                     let return_type = self.type_kind(call.return_ty);
-                    if !matches!(return_type, Type::Tensor(..))
-                        && !(*op == MirLiftOp::Select
+                    if !(matches!(return_type, Type::Tensor(..))
+                        || *op == MirLiftOp::Select
                             && matches!(
                                 return_type,
                                 Type::Primitive(Primitive::Fractus | Primitive::Numerus)
@@ -1090,11 +1090,11 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         let expected_args = match op {
-            MirSermoOp::ReleaseStorage => 1,
-            MirSermoOp::ResourceId => 2,
-            MirSermoOp::ResourceIdFailed | MirSermoOp::ResourceIdError => 1,
-            MirSermoOp::Send => 2,
-            MirSermoOp::ViewMeus
+            MirSermoOp::ResourceId | MirSermoOp::Send => 2,
+            MirSermoOp::ReleaseStorage
+            | MirSermoOp::ResourceIdFailed
+            | MirSermoOp::ResourceIdError
+            | MirSermoOp::ViewMeus
             | MirSermoOp::ViewTuus
             | MirSermoOp::Flush
             | MirSermoOp::Finish
@@ -3549,7 +3549,7 @@ impl Validator<'_, '_> {
     /// result and available argument checks still run. Find requires an optional match, bulk
     /// operations arrays of match/text, offsets `numerus`, and capture lookups optional text.
     /// This checks the optional representation, not whether a match or capture exists.
-    /// MatchGroup accepts `is_numeric_type`, not only integral types; other second arguments
+    /// `MatchGroup` accepts `is_numeric_type`, not only integral types; other second arguments
     /// must be text. No regex is compiled and no index or capture name is resolved.
     fn validate_regex_match_call(
         &mut self,

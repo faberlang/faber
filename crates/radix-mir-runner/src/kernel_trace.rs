@@ -99,6 +99,7 @@ impl ReductionExtent {
         // Each count fits u64, but their combined addition count may not.
         let terms = u128::from(self.partial_len.saturating_sub(1))
             + u128::from(self.partials.saturating_sub(1));
+        // cast: the allowance intentionally approximates this combined count in the formula's f64 arithmetic.
         terms as f64 * self.unit_roundoff * self.sum_abs
     }
 }

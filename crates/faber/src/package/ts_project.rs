@@ -1,19 +1,21 @@
 //! In-memory TypeScript ES-module file plans for the Node project builder.
 //!
-//! Local emission consumes an `AnalyzedProgram`, keeping each node's HIR, interner, type arena,
-//! and semantic side tables together through shared codegen dispatch. The entry uses application
-//! mode and siblings library mode. Paths preserve the local source tree relative to its common
-//! directory; dependency-first DFS determines emission order, with cycles cut by a visited set.
-//! Provider emission separately uses the package resolver and a configured analysis cache,
-//! producing root-level dash-joined file names and skipping native-lowered Norma modules.
+//! Local emission consumes an `AnalyzedProgram`, passing each node's coherent HIR, interner,
+//! type arena, and semantic side tables to shared codegen dispatch. The entry uses application
+//! mode and siblings library mode. Lexical paths relative to a common source directory retain
+//! the local import layout. DFS postorder puts dependencies first for acyclic imports; a visited
+//! set cuts cycles without validating them. Every local node participates, not just reachable ones.
 //!
-//! The result contains text and paths, not written or typechecked JavaScript. Missing entry or
-//! emission failure returns diagnostics without a partial file plan. Existing package diagnostics
-//! are not copied into these results: callers must admit the analyzed package before emission.
-//! Provider lookup may read library sources; neither route writes the project or launches tools.
-//! `ts_build` combines the
-//! plans and owns disk output and host-tool execution; `ts_package` owns the separate folded
-//! single-stream emission route.
+//! Provider emission separately consults the graph's expanded imports and library resolver,
+//! with a product analysis cache initialized from the caller's config. It emits flat dash-joined
+//! paths and skips three single-segment Norma imports. Both plans trust source identities and
+//! path/name conventions; they do not reject destination collisions or validate containment.
+//!
+//! Results contain text and paths, not files or host-checked JavaScript. Missing entry or an
+//! emission failure returns diagnostics without a partial plan. Existing package diagnostics are
+//! not copied: callers must admit the analyzed package before emission. Provider resolution may
+//! read sources, but neither route writes output or launches tools. `ts_build` combines the plans
+//! and owns disk output and execution; `ts_package` owns folded single-stream emission instead.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -22,7 +24,10 @@ use radix::module::Output;
 use radix::module::codegen::Target;
 use radix::program::analyze::{AnalyzedProgram, ModuleId};
 
-/// The TypeScript backend's target identity.
+/// Target identity requested by both TypeScript package emission routes.
+///
+/// Naming the target does not enable its backend; shared dispatch checks feature availability
+/// and rejects unsupported analyzed input before returning source.
 pub(crate) const TS_TARGET: Target = Target::HirTypeScript;
 
 /// One generated file of the Node project: a path relative to `src/` and its
@@ -37,12 +42,14 @@ pub(crate) struct TsProjectFile {
 
 /// Local-module file plan with an entry path identifying one member of `files`.
 ///
-/// Provider files are appended separately by the builder. The plan does not check output-name
-/// collisions against provider files or compiler-generated declarations.
+/// Provider files are appended separately by the builder, after the local files. The plan does
+/// not check output-name collisions against provider files or compiler-generated declarations,
+/// and dropping it has no filesystem effects.
 pub(crate) struct TsProjectFiles {
     /// Entry unit's `.ts` path relative to `src/`, emitted in application mode.
     pub entry: PathBuf,
-    /// Every local unit, entry included, in DFS postorder (not a topological order for cycles).
+    /// Local units, entry included, in DFS postorder (not a topological order for cycles).
+    /// The builder subsequently appends provider files without changing `entry`.
     pub files: Vec<TsProjectFile>,
 }
 
@@ -55,6 +62,8 @@ pub(crate) struct TsProjectFiles {
 /// local nodes are included after entry-reachable nodes, in stable map traversal order.
 /// Source paths must share a usable lexical directory prefix. Paths are not canonicalized or
 /// checked for safe output destinations; the strip-prefix fallback retains the original path.
+/// Shared dispatch borrows the analysis without mutating its arenas. Its keyword surface comes
+/// from the Latin pack for intrinsic emission, independently of each source's reader locale.
 ///
 /// # Errors
 /// Returns one diagnostic when the package has no entry, dispatch fails, or dispatch returns
@@ -188,7 +197,9 @@ fn common_unit_root(package: &AnalyzedProgram) -> PathBuf {
 /// in first-encounter order. Only imports already listed in each node's expanded imports are
 /// visited here; this function does not recursively discover additional imports itself.
 /// Returns an empty vector when all imports are skipped or no provider modules are present.
-/// Does not write files, detect dash-name collisions, or run `tsc`.
+/// The config must be appropriate for analyzing those imports; it is not recovered from the
+/// entry's analysis here. Does not write files, detect dash-name collisions, or run `tsc`.
+/// Provider paths are rooted at `src/`, unlike the directory-preserving local-module paths.
 ///
 /// # Errors
 /// Returns the first library analysis/resolution or emission diagnostic, with no partial list.
@@ -205,6 +216,8 @@ pub(crate) fn generate_ts_library_files(
         for import in &unit.expanded_library_imports {
             let package_name = import.module.package.as_str();
             let segments = &import.module.module_path;
+            // This exclusion is keyed by provider and full path, not by the leaf name alone.
+            // A similarly named module from another provider still needs its library file.
             if package_name == "norma"
                 && segments.len() == 1
                 && matches!(segments[0].as_str(), "math" | "time" | "json")
@@ -218,6 +231,8 @@ pub(crate) fn generate_ts_library_files(
             }
             let stem = format!("{package_name}-{}", segments.join("-"));
             let module_name = segments.last().cloned().unwrap_or_else(|| stem.clone());
+            // Keep resolver identity until analysis is borrowed; the flattened filename is
+            // only a destination and must never be used to resolve a library definition.
             let code = radix::program::library::with_library_cached_analysis_mut(
                 import,
                 &package.library_resolver,

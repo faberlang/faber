@@ -5471,12 +5471,11 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(MirPlace::local(binding.local)))
     }
 
-    /// Build a shape operand from a value binding, literal axes, symbolic axes, or inferred 1-D
-    /// length.
+    /// Build a shape operand from a value binding, literal axes, symbolic axes, or inferred 1-D length.
     ///
     /// `flat` supplies length only for the inferred case, never a replacement for symbolic axes.
     /// `expression_value` makes one HIR expression available as a runtime witness. The flag permits
-    /// witnessed size parameters to become reads only for byte-source conversions. ShapeSize terms
+    /// witnessed size parameters to become reads only for byte-source conversions. `ShapeSize` terms
     /// and runtime reads use `fractus` scalars, then convert to integer-list elements; direct
     /// literal and scalar-binding axes already use integer operands. Missing shape types/sources
     /// diagnose; unsupported target classification or unrepresentable dimensions can return `None`

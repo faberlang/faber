@@ -1216,7 +1216,7 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
             children.extend([left.as_ref(), right.as_ref()]);
         }
         K::Unary(_, child) | K::Field(child, _) | K::Marked { expr: child, .. } => {
-            children.push(child)
+            children.push(child);
         }
         K::Call(callee, _, args, _) | K::MethodCall(callee, _, _, args, _) => {
             children.push(callee);
