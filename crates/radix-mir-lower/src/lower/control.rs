@@ -4918,7 +4918,8 @@ impl FunctionBuilder<'_> {
         capacity: i64,
         text: bool,
     ) -> Option<()> {
-        let Some((accumulator, identity)) = bounded_kernel_reduction_identity(iter, binding_ty, self.types) else {
+        let Some((accumulator, identity, reduction)) = bounded_kernel_reduction_identity(iter, binding_ty, self.types)
+        else {
             self.errors.push(MirError::unsupported(
                 iter.span,
                 "device bounded-list iteration requires a supported pure reduction body",
@@ -4982,13 +4983,6 @@ impl FunctionBuilder<'_> {
 
             // Input selection makes eager evaluation safe; selecting the result as well keeps the
             // accumulator unchanged for dead lanes, including signed-zero edge cases.
-            let reduction = match &iter.body.statements[0].kind {
-                radix_hir::HirStatementKind::Expr(expression) => match &expression.kind {
-                    HirExpressionKind::Assign(_, value) => value.as_ref(),
-                    _ => unreachable!("the reduction recognizer admitted only an assignment"),
-                },
-                _ => unreachable!("the reduction recognizer admitted only an expression statement"),
-            };
             let reduced = self.lower_expr_value(reduction)?;
             let Some(accumulator_binding) = self.bindings.get(&accumulator).copied() else {
                 self.errors.push(MirError::validation(
@@ -5897,11 +5891,11 @@ impl FunctionBuilder<'_> {
 /// Recognize the deliberately small pure-reduction subset that can safely run through every
 /// bounded-list lane. The accumulator is read exactly once and the other operand is the iteration
 /// binding; calls, control flow, and unrelated effects are rejected by omission.
-fn bounded_kernel_reduction_identity(
-    iter: &ArrayIteraLowering<'_>,
+fn bounded_kernel_reduction_identity<'a>(
+    iter: &ArrayIteraLowering<'a>,
     binding_ty: MirType,
     types: &TypeTable,
-) -> Option<(DefId, MirConstant)> {
+) -> Option<(DefId, MirConstant, &'a HirExpression)> {
     let [statement] = iter.body.statements.as_slice() else {
         return None;
     };
@@ -5948,6 +5942,7 @@ fn bounded_kernel_reduction_identity(
             }
             _ => return None,
         },
+        value.as_ref(),
     ))
 }
 
