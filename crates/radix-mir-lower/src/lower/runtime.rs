@@ -4811,6 +4811,9 @@ impl FunctionBuilder<'_> {
     /// The lane-region identity and exact HIR type guards preserve the admission proof: arbitrary
     /// integer locals are not retyped, and the checked coordinate range fits the signed carrier.
     fn adapt_lane_coordinate_operand(&mut self, operand: MirOperand, source: &HirExpression) -> MirOperand {
+        let Some(source_ty) = source.ty else {
+            return operand;
+        };
         let is_coordinate = if let MirOperand::Place(place) = &operand
             && place.projections.is_empty()
             && let MirPlaceBase::Local(local) = place.base
@@ -4818,7 +4821,6 @@ impl FunctionBuilder<'_> {
                 .lane_region
                 .and_then(|region| region.coordinate_locals)
                 .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
-            && let Some(source_ty) = source.ty
         {
             matches!(
                 self.types.get(source_ty),
@@ -4828,9 +4830,6 @@ impl FunctionBuilder<'_> {
             false
         };
         if is_coordinate {
-            let source_ty = source
-                .ty
-                .expect("the coordinate guard requires its semantic type");
             self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(source_ty), source.span)
         } else {
             operand
@@ -6967,3 +6966,7 @@ mod alias_chain_defaults_test;
 #[cfg(test)]
 #[path = "omitted_optional_test.rs"]
 mod omitted_optional_test;
+
+#[cfg(test)]
+#[path = "lane_coordinate_test.rs"]
+mod lane_coordinate_test;
