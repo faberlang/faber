@@ -1,11 +1,15 @@
-//! FIPS 180-4 SHA-256, streaming.
+//! Allocation-free incremental SHA-256 compression and finalization.
 //!
-//! No caller yet: `lib.rs` declares the module and nothing uses it, so the
-//! `#[allow(dead_code)]` markers below stay until the fs leaf's
-//! `solum:digere` reads a file through this engine in fixed blocks. The
-//! engine keeps at most one 64-byte block buffered and allocates nothing per
-//! update, so a file of any size is hashed without loading it whole. Content
-//! hash, not a secret: no side-channel hardening is attempted.
+//! Arbitrary byte slices enter `Sha256::update`; consuming `finalize` returns 32 digest bytes in
+//! network byte order, and `hex` optionally allocates their lowercase textual representation.
+//! Only the prefix identified by `buffered` is pending input; complete blocks have already been
+//! folded into the chaining words. Length accounting wraps modulo 2^64 bits; messages outside the
+//! SHA-256 length domain are not rejected. State and scratch bytes are not explicitly zeroized.
+//!
+//! There is currently no production caller: `lib.rs` declares this private module, while
+//! `sha256_test.rs` exercises vectors and chunk boundaries. File reading and route dispatch belong
+//! to `fs.rs`, not this engine. Hashing does no I/O and returns no errors; a content digest alone
+//! provides no authentication. Side-channel resistance for secret processing is not verified.
 
 #[cfg(test)]
 #[path = "sha256_test.rs"]
@@ -96,18 +100,27 @@ const INITIAL_STATE: [u32; 8] = [
     0x5be0_cd19,
 ];
 
-/// Incremental SHA-256 hasher.
+/// Incremental hash state with fewer than `BLOCK_BYTES` pending bytes after every update.
+///
+/// Construct with `new`, feed any number of slices, then consume with `finalize`. No message
+/// bytes outside the pending block are needed for later updates, and no update allocates. At
+/// operation boundaries, `buffered` equals the total message length modulo 64. Unused buffer bytes
+/// can still contain old message data; they are not part of the pending prefix.
 #[allow(dead_code)]
 pub(crate) struct Sha256 {
+    /// Chaining words after all complete blocks, before final padding.
     state: [u32; 8],
+    /// Only the prefix of length `buffered` belongs to the pending message.
     buffer: [u8; BLOCK_BYTES],
+    /// Pending prefix length; always less than one block between public operations.
     buffered: usize,
+    /// Message byte count modulo 2^64, excluding final padding.
     total_bytes: u64,
 }
 
 #[allow(dead_code)]
 impl Sha256 {
-    /// A fresh hasher in the FIPS 180-4 initial state.
+    /// Create the FIPS 180-4 initial state with no pending bytes; finalizing it hashes empty input.
     pub(crate) fn new() -> Self {
         Self {
             state: INITIAL_STATE,
@@ -117,13 +130,18 @@ impl Sha256 {
         }
     }
 
-    /// Feed `data` into the running digest. Any chunking is accepted; a
-    /// partial block is buffered until it fills.
+    /// Extend the digest with `data` without allocation or I/O.
+    ///
+    /// Any chunking, including empty slices, gives the same digest as their concatenation.
+    /// Complete blocks are compressed immediately and at most 63 bytes remain buffered. Length
+    /// overflow wraps rather than returning an error.
     pub(crate) fn update(&mut self, data: &[u8]) {
         self.total_bytes = self
             .total_bytes
             .wrapping_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
         let mut rest = data;
+        // A previous short update must be completed before borrowing full blocks directly from
+        // this slice; otherwise changing the caller's chunk boundaries would change the message.
         if self.buffered != 0 {
             let take = (BLOCK_BYTES - self.buffered).min(rest.len());
             self.buffer[self.buffered..self.buffered + take].copy_from_slice(&rest[..take]);
@@ -134,6 +152,8 @@ impl Sha256 {
                 self.buffered = 0;
             }
         }
+        // Full blocks need no copy into the persistent buffer; only the incomplete suffix must
+        // outlive this call. An empty suffix must not erase a still-incomplete earlier prefix.
         let (blocks, tail) = rest.as_chunks::<BLOCK_BYTES>();
         for block in blocks {
             compress(&mut self.state, block);
@@ -144,14 +164,18 @@ impl Sha256 {
         }
     }
 
-    /// Finalize the digest, consuming the hasher. Standard padding: `0x80`,
-    /// zeroes, then the big-endian bit length in the final 8 bytes.
+    /// Consume the state and return the 32-byte digest in big-endian word order.
+    ///
+    /// Appends `0x80`, zero padding, and the original bit length modulo 2^64. This allocates
+    /// nothing and cannot be followed by another update because ownership has been consumed.
     pub(crate) fn finalize(mut self) -> [u8; 32] {
         // The length field is the message length in bits, mod 2^64 (§5.1.2).
         let bit_len = self.total_bytes.wrapping_mul(8);
         // `buffered` is always below BLOCK_BYTES: `update` flushes a full block.
         self.buffer[self.buffered] = 0x80;
         self.buffered += 1;
+        // The final eight bytes belong to the length, so padding that reaches them needs its
+        // own block rather than displacing any message or length bytes.
         if self.buffered > 56 {
             self.buffer[self.buffered..].fill(0);
             compress(&mut self.state, &self.buffer);
@@ -169,7 +193,7 @@ impl Sha256 {
     }
 }
 
-/// Render a digest as 64 lowercase hex characters.
+/// Allocate exactly 64 lowercase hexadecimal characters, including leading zeroes, with no prefix.
 #[allow(dead_code)]
 pub(crate) fn hex(digest: &[u8; 32]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -182,9 +206,14 @@ pub(crate) fn hex(digest: &[u8; 32]) -> String {
 }
 
 /// One FIPS 180-4 compression over a single 64-byte block.
+///
+/// Mutates the eight chaining words only. Block decoding is big-endian and addition wraps modulo
+/// 2^32 regardless of build mode. Padding and message-length accounting belong to `finalize`, so
+/// this routine can process both original data blocks and synthetic final blocks.
 #[allow(clippy::many_single_char_names)] // FIPS 180-4 working-variable names (a–h)
 fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_BYTES]) {
-    // Message schedule W[0..64] (§6.2.2 step 1).
+    // Decode the first sixteen words directly; later schedule words depend on earlier words,
+    // not further input bytes. The full schedule is scratch state, never retained by the hasher.
     let mut w = [0_u32; 64];
     let (words, _tail) = block.as_chunks::<4>();
     for (word, bytes) in w.iter_mut().zip(words) {
@@ -198,7 +227,8 @@ fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_BYTES]) {
             .wrapping_add(w[i - 7])
             .wrapping_add(s1);
     }
-    // Working variables + the 64 rounds (§6.2.2 steps 2–3).
+    // Keep the incoming chaining words intact until feed-forward combines them with the round
+    // result. The FIPS working-variable names make the round equations directly comparable.
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
     for (&k, &wi) in ROUND_CONSTANTS.iter().zip(&w) {
         let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
@@ -220,7 +250,7 @@ fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_BYTES]) {
         b = a;
         a = temp1.wrapping_add(temp2);
     }
-    // Intermediate hash value update (§6.2.2 step 4).
+    // Feed-forward binds this block's result to the state of all preceding blocks (§6.2.2).
     for (slot, word) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
         *slot = slot.wrapping_add(word);
     }

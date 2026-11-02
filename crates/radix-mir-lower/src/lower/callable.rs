@@ -1,26 +1,70 @@
-//! Callable values and captured-closure lowering (M-004).
+//! Callable values, forwarding functions, and closure capture environments.
 //!
-//! Closure expressions lower to synthetic MIR functions referenced by
-//! `MirConstant::Function`. Indirect calls use `MirCallee::Value`. This module
-//! owns the nested-function builder path for `clausura` and collection
-//! callbacks, then emits ordinary MIR call statements for function-id and
-//! value-backed callees.
+//! `expr.rs` sends closure expressions here; path lowering in `lower.rs` also
+//! uses this module for named function values. `collection_higher_order.rs`
+//! requests fixed-arity callbacks and emits their loops separately. General
+//! failable-call control flow belongs to `runtime.rs`, not the ordinary call
+//! emitter here. General closures may have alternate exits; collection callbacks
+//! with declared alternate exits are rejected.
 //!
-//! ERROR STRATEGY
-//! ==============
-//! Failable closures and callbacks fail closed until MIR models alternate-exit
-//! call contracts for synthetic functions. Nested lowering errors are merged
-//! into the parent builder and abort closure emission when any diagnostic was
-//! recorded.
+//! Analyzed HIR types/definitions must match the builder's arenas and context;
+//! emitting a value or call requires an open parent frontier. Capture discovery
+//! walks resolved HIR paths against current bindings, not source spellings.
+//! Parent body analysis must already have classified rebinding into shared cells.
+//! The environment captures those cells, or reads a value from its source place;
+//! nested functions reach them through a hidden local and `ClosureCapture`
+//! projections. Value capture here does not request a deep `Duplicate`.
+//!
+//! Produces callable-typed temps holding function constants or closure values,
+//! synthetic functions, environment descriptors, and local/temp callee-cache entries.
+//! Environment IDs reuse their synthetic function's numeric ID within this unit.
+//! Synthetic IDs follow the parent and its accumulated synthetics: callers must
+//! reserve that contiguous range and keep counts/additions representable as `u32`.
+//! This arithmetic is unchecked and may panic with overflow checks enabled.
+//! Do not drain the synthetic queue until allocation is finished, since its
+//! length participates in the next ID. `lower.rs` must assemble the functions
+//! with their environment/device metadata before whole-program MIR validation.
+//!
+//! Helpers mutate builder state and, through nested lowering, may append pending
+//! tensor-policy work to the shared context queue; they perform no file/process
+//! I/O. `None` stops a path; some lookups decline without a diagnostic, while
+//! unsupported signatures and nested-body errors record `MirError`. Nested errors
+//! prevent publishing that function, but queued environment facts and other
+//! mutations are not rolled back. Ordinary call emission can record sealed-block
+//! errors while returning an operand; `Some` alone is never a validation proof.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 use radix_hir::visit::{HirVisitor, walk_expr};
 
+/// Diagnostic detail for callbacks whose alternate exit has no collection-loop edge.
 const FAILABLE_CALLBACK_MESSAGE: &str = "failable collection callbacks before failable-callable MIR lowering";
 
 impl FunctionBuilder<'_> {
+    /// Lower a closure expression into a typed callable operand.
+    ///
+    /// `params`, optional authored return/error types, and `body` must be the parts
+    /// of `expr`. With no return annotation, infer from the body or callable type.
+    /// With no error annotation, the synthetic function has no alternate exit;
+    /// this does not infer an error channel from the callable type. A capture-free
+    /// constant is still stored in a callable-typed temp. Capturing closures
+    /// additionally construct an environment at the parent's current frontier
+    /// and cache its callee; the closure body is lowered, not executed, here.
+    /// Both forms queue a synthetic function with async/generator flags false.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` if no return type can be established, a required expression
+    /// type is missing, or nested body lowering records errors/produces no blocks.
+    /// Missing inferred return information can return `None` without a diagnostic.
+    /// A missing callable value type is checked after nested-function lowering,
+    /// so failure can leave a synthetic function or environment descriptor queued.
+    ///
+    /// # Panics
+    ///
+    /// Synthetic function IDs must fit the reserved `u32` range; unchecked ID
+    /// addition can panic in overflow-checked builds if that precondition fails.
     pub(super) fn lower_clausura_expr(
         &mut self,
         params: &[radix_hir::HirParam],
@@ -45,10 +89,9 @@ impl FunctionBuilder<'_> {
         )?;
         let value_ty = self.expr_ty(expr)?;
         if captures.is_empty() {
-            // A bare function constant has no semantic callable type in MIR;
-            // validators can only recover the nested function's return type.
-            // Materialize the constant through a typed temp so higher-order
-            // calls retain the closure signature at their argument boundary.
+            // A bare function constant is typed as Ignotum by the validator,
+            // not as the synthetic function's signature. A typed temp preserves
+            // the callable type at higher-order argument boundaries.
             return Some(self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(function_id))),
                 value_ty,
@@ -63,6 +106,8 @@ impl FunctionBuilder<'_> {
                 value: MirOperand::Place(capture.source_place.clone()),
             })
             .collect();
+        // The descriptor, not a source-level struct type, supplies environment
+        // field types. Ignotum is only the aggregate's storage carrier here.
         let environment = self.construct_temp(
             MirAggregateKind::ClosureEnvironment(environment_id),
             MirAggregateFields::Named(fields),
@@ -90,16 +135,35 @@ impl FunctionBuilder<'_> {
     /// MIR function ids are assigned as items lower, so the target's id is not
     /// known here. The value is a synthetic forwarding function with the
     /// target's parameter modes that calls the definition; the call through the
-    /// value then behaves exactly like a direct call (mutable parameters stay
-    /// references, failable targets propagate their error).
+    /// value preserves parameter modes and propagates a declared alternate
+    /// exit through the forwarding function's failable-call path. A single
+    /// `Option<Func>` layer is accepted as the present function payload.
+    ///
+    /// The context must contain a `function_params` entry for `def_id`; it is an
+    /// admission check, not the forwarding signature. The analyzed callable type
+    /// supplies parameter order/modes and result/error types, and must agree with
+    /// the named definition. Success queues a source-less forwarding function
+    /// and returns a temp typed as the expression. No default arguments are
+    /// inserted by the forwarder; every signature parameter is passed through.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` without a diagnostic when metadata, expression type, or a
+    /// recognized callable signature is absent. Async, generator, and generic
+    /// signatures are diagnosed as unsupported; nested errors also prevent
+    /// publishing the forwarding function.
+    ///
+    /// # Panics
+    ///
+    /// The reserved synthetic ID must fit `u32`; unchecked ID addition can panic
+    /// in overflow-checked builds when the range is exhausted.
     pub(super) fn lower_function_value(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
         if !self.context.function_params.contains_key(&def_id) {
             return None;
         }
         let value_ty = expr.ty?;
-        // WHY: a named function bound into an optional function type
-        // (`let Op ∪ none f ← shout`) is typed at the store's option type; the
-        // function value is the present payload.
+        // A function stored at an optional callable type is still the present
+        // payload. Preserve the outer value type but read its inner signature.
         let signature = match self.normalized_type(value_ty) {
             Type::Func(signature) => signature.clone(),
             Type::Option(inner) => match self.normalized_type(*inner) {
@@ -134,6 +198,8 @@ impl FunctionBuilder<'_> {
         let mut args = Vec::with_capacity(signature.params.len());
         for param in &signature.params {
             let local = nested.next_local_id();
+            // Access intent travels in MirParamMode. The local holds payload
+            // storage so forwarding a borrowed argument does not add a Ref layer.
             let storage_ty = match self.types.get(param.ty) {
                 Type::Ref(_, inner) => *inner,
                 _ => param.ty,
@@ -194,6 +260,23 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Build a one-parameter, non-failable collection callback callee.
+    ///
+    /// `expected_return` supplies the return type only when the closure has no
+    /// explicit return annotation. Captures produce `MirCallee::Closure`; an empty
+    /// capture list produces `MirCallee::Function`. The environment, if needed,
+    /// is constructed now in the parent, not afresh for each loop iteration.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` and records errors for non-closure syntax, a declared alternate
+    /// exit, wrong arity, or nested-body failure. Type compatibility is validated
+    /// later; supplying `expected_return` is not a local signature check.
+    ///
+    /// # Panics
+    ///
+    /// Synthetic ID addition can panic in overflow-checked builds if the caller's
+    /// reserved `u32` function-ID range is exhausted.
     pub(super) fn lower_closure_function(
         &mut self,
         closure: &HirExpression,
@@ -202,6 +285,21 @@ impl FunctionBuilder<'_> {
         self.lower_collection_closure_function(closure, expected_return, 1)
     }
 
+    /// Build a two-parameter, non-failable reducer callee.
+    ///
+    /// Uses the same capture and error policy as `lower_closure_function`, but
+    /// requires accumulator and element parameters in that order. The supplied
+    /// return type is a fallback, not a coercion of an explicit annotation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for non-closure syntax, alternate exits, wrong arity, or nested
+    /// lowering errors, with diagnostics retained in the parent builder.
+    ///
+    /// # Panics
+    ///
+    /// Synthetic ID addition can panic in overflow-checked builds if the caller's
+    /// reserved `u32` function-ID range is exhausted.
     pub(super) fn lower_reducer_function(
         &mut self,
         closure: &HirExpression,
@@ -210,6 +308,12 @@ impl FunctionBuilder<'_> {
         self.lower_collection_closure_function(closure, expected_return, 2)
     }
 
+    /// Check collection-specific syntax and arity before constructing a callback.
+    ///
+    /// The loop has no alternate-exit edge for a failable callback, so rejecting
+    /// `err_ty` here avoids silently discarding an error. This helper constructs
+    /// any environment in the parent's current block before returning the callee;
+    /// collection loop emission can then reuse it on every iteration.
     fn lower_collection_closure_function(
         &mut self,
         closure: &HirExpression,
@@ -271,6 +375,21 @@ impl FunctionBuilder<'_> {
         }))
     }
 
+    /// Build a nested function and transfer its successful body and auxiliary data.
+    ///
+    /// `return_ty` is the fallback for absent `ret_ty`; `err_ty: None` means no
+    /// alternate exit. For captures, absent `value_ty` uses an unknown callable
+    /// carrier in environment metadata. No hidden environment local is created
+    /// when captures are empty. Capture source places are in the parent function;
+    /// their replacement projections and environment local belong to the nested
+    /// function. `value_ty` describes the callable, not a semantic struct layout
+    /// for its environment; the descriptor supplies capture-field types.
+    ///
+    /// Block bodies use ordinary body lowering; expression bodies explicitly
+    /// compute shared-binding facts and emit copy-parameter entries before their
+    /// result. Nested errors are merged and stop function publication. This is
+    /// not transactional: an environment descriptor can already have been queued
+    /// when lowering fails.
     fn lower_closure_from_parts(
         &mut self,
         params: &[radix_hir::HirParam],
@@ -298,6 +417,8 @@ impl FunctionBuilder<'_> {
         );
         if !captures.is_empty() {
             let value_ty = value_ty.unwrap_or_else(|| MirType::semantic(self.types.primitive(Primitive::Ignotum)));
+            // This local is populated by closure-call execution, not supplied as
+            // an authored parameter. Its projections need the descriptor below.
             let environment_local = nested.add_hidden_closure_environment_local(value_ty, span);
             for capture in captures {
                 let slot = MirPlace {
@@ -312,6 +433,8 @@ impl FunctionBuilder<'_> {
                     MirCaptureMode::Shared => {
                         let mut content = slot.clone();
                         content.projections.push(MirProjection::SharedCell);
+                        // Preserve the cell for captures by deeper closures, but
+                        // make body reads/writes address its content, not the cell.
                         nested.shared_cells.insert(capture.source, slot);
                         content
                     }
@@ -360,6 +483,8 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
+        // Publishing the outer synthetic first preserves the ID range assumed
+        // by deeper builders. Transfer their environment/device facts with them.
         self.synthetic_functions.push(MirFunction {
             id,
             source: None,
@@ -381,6 +506,15 @@ impl FunctionBuilder<'_> {
         Some(id)
     }
 
+    /// Emit an ordinary indirect call, retaining known capture-environment facts.
+    ///
+    /// Unprojected tracked closure locals/temps use `MirCallee::Closure`; other
+    /// operands use `MirCallee::Value`. Caller-supplied arguments and return type
+    /// must match the analyzed non-failable signature. Failable calls must use the
+    /// `runtime.rs` path instead. Returns `Unit` for vacuum or a fresh result temp;
+    /// statement-construction errors accumulate in the builder, not the result.
+    /// A cache miss does not discard captures: the value-callee form carries the
+    /// runtime closure value, whose environment metadata must also be assembled.
     pub(super) fn call_value_operand(
         &mut self,
         callee: MirOperand,
@@ -394,6 +528,12 @@ impl FunctionBuilder<'_> {
         self.emit_call(MirCallee::Value(callee), args, return_ty, span)
     }
 
+    /// Emit an ordinary call to an already-lowered collection callback.
+    ///
+    /// The caller must provide signature-compatible arguments in parameter order
+    /// and a non-failable callee. Returns `Unit` for vacuum or a fresh typed temp.
+    /// No signature or CFG validation is performed here; emission diagnostics stay
+    /// in the builder even though this method always returns an operand.
     pub(super) fn call_callback_callee(
         &mut self,
         callee: MirCallee,
@@ -404,7 +544,11 @@ impl FunctionBuilder<'_> {
         self.emit_call(callee, args, return_ty, span)
     }
 
-    // consumes callee and args into MIR statements
+    /// Emit statement-call storage, keeping vacuum out of destination slots.
+    ///
+    /// Alternate exits require a terminator and cannot be represented here.
+    /// `append_stmt` diagnoses a sealed frontier rather than accepting a call
+    /// after a terminator; the returned operand alone does not prove emission.
     fn emit_call(&mut self, callee: MirCallee, args: Vec<MirOperand>, return_ty: MirType, span: Span) -> MirOperand {
         if self.is_vacuum(return_ty) {
             self.append_stmt(MirStatement { kind: MirStatementKind::Call { destination: None, callee, args }, span });
@@ -425,7 +569,8 @@ impl FunctionBuilder<'_> {
     /// type when the body is not a block. When neither is present the closure
     /// expression's annotated callable type supplies the return (a binding such
     /// as `let (int) → void f ← int n ∴ do { … }`). A statement-only `do`/`fac`
-    /// body with no annotation performs statements and returns nothing.
+    /// body with no annotation falls back to vacuum. A non-block with neither
+    /// body typing nor callable annotation returns `None` without a diagnostic.
     fn infer_closure_return_ty(&self, body: &HirExpression, expr: &HirExpression) -> Option<MirType> {
         let head_ty = match &body.kind {
             HirExpressionKind::Block(block) => block.expr.as_ref().and_then(|tail| tail.ty),
@@ -445,6 +590,9 @@ impl FunctionBuilder<'_> {
 
     /// The return type a callable-typed closure expression carries from its binding
     /// annotation, when it is a function type.
+    ///
+    /// `None` means the expression has no type or is not a normalized `Func`;
+    /// optional callable wrappers are not peeled by this lookup.
     fn closure_annotation_return_ty(&self, expr: &HirExpression) -> Option<MirType> {
         let ty = expr.ty?;
         match self.normalized_type(ty) {
@@ -453,6 +601,15 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Share semantic facts and the pending-work queue with a nested builder.
+    ///
+    /// Borrowed symbol/diagnostic facts retain their lifetime and arena identity;
+    /// reference-counted maps are cloned by handle, not reconstructed or reanalyzed.
+    /// The synchronized pending tensor-policy queue is shared too, so nested
+    /// lowering contributes work to the same queue. No locals, capture bindings,
+    /// CFG state, or synthetic queues are copied. In particular, declared error
+    /// channels and handler/trap stacks are not inherited: the nested builder
+    /// receives its own error type at construction.
     pub(super) fn clone_context<'a>(context: &'a FunctionBuilderContext<'a>) -> FunctionBuilderContext<'a> {
         FunctionBuilderContext {
             interner: context.interner,
@@ -489,6 +646,7 @@ impl FunctionBuilder<'_> {
             structs: Arc::clone(&context.structs),
             imported_struct_defaults: Arc::clone(&context.imported_struct_defaults),
             struct_field_types: Arc::clone(&context.struct_field_types),
+            struct_type_params: Arc::clone(&context.struct_type_params),
             variant_parents: Arc::clone(&context.variant_parents),
             enum_variants: Arc::clone(&context.enum_variants),
             enum_variant_by_name: Arc::clone(&context.enum_variant_by_name),
@@ -515,9 +673,20 @@ impl FunctionBuilder<'_> {
             cli_record_fields_by_type: Arc::clone(&context.cli_record_fields_by_type),
             cli_adapter_active: context.cli_adapter_active,
             kernel_lowering: context.kernel_lowering,
+            range_guard_i64_edges: context.range_guard_i64_edges,
         }
     }
 
+    /// Collect referenced outer bindings, excluding the supplied definition IDs.
+    ///
+    /// Results retain first-path-visit order and contain each `DefId` at most once.
+    /// Only bindings discoverable in this builder with capture metadata or a named
+    /// local are included; other paths are ignored, not diagnosed. An empty vector
+    /// means no captures were found, not that the expression has been validated.
+    /// This traversal does not allocate storage or mutate the parent; returned
+    /// source places must be interpreted against that parent's locals/captures.
+    /// Definition IDs must be unique across nested scopes so exclusions do not
+    /// depend on shadowed names.
     pub(super) fn collect_expression_captures(
         &self,
         excluded: FxHashSet<DefId>,
@@ -533,6 +702,10 @@ impl FunctionBuilder<'_> {
         collector.captures
     }
 
+    /// Discover captures using the closure's parameters as excluded definitions.
+    ///
+    /// The visitor walks nested bodies as well: an outer environment may need to
+    /// carry a value that only a nested closure references.
     fn collect_closure_captures(&self, params: &[radix_hir::HirParam], body: &HirExpression) -> Vec<MirClosureCapture> {
         let params = params.iter().map(|param| param.def_id).collect();
         let mut collector =
@@ -544,6 +717,12 @@ impl FunctionBuilder<'_> {
     /// The outer bindings a `filum` term block reads: every referenced
     /// definition bound in this builder that is not one of `excluded` (the
     /// term's own coordinate and element binders).
+    ///
+    /// Returns unique captures in first-path-visit order, including nested
+    /// bodies. Unavailable/unnamed bindings are skipped as in
+    /// `collect_expression_captures`; empty means none were discovered.
+    /// Results are discovered without mutating the parent. Capture source places
+    /// remain relative to this parent function, not to a generated term function.
     pub(super) fn collect_block_captures(
         &self,
         excluded: FxHashSet<DefId>,
@@ -559,6 +738,12 @@ impl FunctionBuilder<'_> {
         collector.captures
     }
 
+    /// Reserve immutable storage for the closure-call environment, not a parameter.
+    ///
+    /// Its ID is local to the nested function; environment metadata tells consumers
+    /// which slot to populate and how capture projections are interpreted. The
+    /// slot's `ty` is the callable's semantic type, not a separately interned
+    /// environment-record type; consumers need the environment descriptor too.
     fn add_hidden_closure_environment_local(&mut self, ty: MirType, span: Span) -> MirLocalId {
         let id = self.next_local_id();
         self.locals
@@ -566,6 +751,13 @@ impl FunctionBuilder<'_> {
         id
     }
 
+    /// Look up cached environment facts for an unprojected local or temp operand.
+    ///
+    /// Returns a cloned descriptor, leaving the cache unchanged. `None` means no
+    /// tracked descriptor or an unsupported operand shape (constants, values, or
+    /// projected places); it does not prove that the operand is not callable.
+    /// Assigning a tracked closure to a direct local updates this cache through
+    /// `record_closure_destination` in `lower.rs`; projected stores do not.
     pub(super) fn closure_callee_for_operand(&self, operand: &MirOperand) -> Option<MirClosureCallee> {
         match operand {
             MirOperand::Place(place) if place.projections.is_empty() => match place.base {
@@ -577,19 +769,33 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Drain accumulated device-function facts, leaving an empty metadata map.
+    ///
+    /// Transfer these with the synthetic functions they describe before validation
+    /// or composition. An empty map means no facts are pending; it is not a claim
+    /// that every synthetic function has a device role. Repeated drains are empty.
     pub(super) fn take_device_function_metadata(&mut self) -> MirDeviceFunctionMetadataMap {
         std::mem::take(&mut self.device_function_metadata)
     }
 }
 
+/// Discover parent-owned path bindings without inventing captures for definitions.
+///
+/// Deduplication is by semantic definition, not spelling. The visitor deliberately
+/// walks nested expressions; binding availability in `parent` is the scope filter.
 struct ClosureCaptureCollector<'a, 'builder> {
+    /// Parent storage and capture metadata; never mutated during discovery.
     parent: &'a FunctionBuilder<'builder>,
+    /// Definitions excluded by the caller, including parameters or iteration binders.
     params: FxHashSet<DefId>,
+    /// Paths already considered, including paths that did not resolve to captures.
     seen: FxHashSet<DefId>,
+    /// Captures in first-visit order, with source places in the parent function.
     captures: Vec<MirClosureCapture>,
 }
 
 impl HirVisitor for ClosureCaptureCollector<'_, '_> {
+    /// Observe resolved paths before descending so capture order follows HIR traversal.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let HirExpressionKind::Path(def_id) = &expr.kind {
             self.capture_path(*def_id);
@@ -599,6 +805,10 @@ impl HirVisitor for ClosureCaptureCollector<'_, '_> {
 }
 
 impl ClosureCaptureCollector<'_, '_> {
+    /// Prefer shared cells, then inherited captures, then ordinary named locals.
+    ///
+    /// Unknown paths can denote globals or definitions owned inside the body, so
+    /// absence from parent bindings is not itself a lowering error.
     fn capture_path(&mut self, def_id: DefId) {
         if self.params.contains(&def_id) || !self.seen.insert(def_id) {
             return;
@@ -618,6 +828,8 @@ impl ClosureCaptureCollector<'_, '_> {
             });
             return;
         }
+        // Inherited captures already address the parent's environment. Reuse that
+        // place as the source; the child's descriptor will name its own slot.
         if let (Some(source_place), Some((name, ty))) = (
             self.parent.captured_bindings.get(&def_id),
             self.parent.captured_binding_metadata.get(&def_id),

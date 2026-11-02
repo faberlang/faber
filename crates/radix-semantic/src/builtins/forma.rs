@@ -2,8 +2,21 @@
 //! lista<valor>`).
 //!
 //! Registers `forma` in the resolver and injects the corresponding HIR item
-//! when the program uses forma literals. Validation and rendering of forma
-//! payloads belong here, not in the lexer.
+//! when the program uses forma literals. The lexer captures template text
+//! verbatim; interpreting, validating, and rendering payloads is later
+//! phases' work, never the lexer's.
+//!
+//! Ownership: the canonical name and the two field names, the usage scan that
+//! decides whether the builtin is reachable, and the shape of the injected
+//! struct item. Lexing forma literals and lowering them into constructor
+//! calls belong to the lexer and the lowering pass; whatever renders a
+//! captured template at runtime is downstream of this registration.
+//!
+//! Boundary: resolver, type table, and interner enter by mutable reference;
+//! definition ids and the appended HIR item leave. Registration is idempotent
+//! and emits no diagnostic; the usage scan fails closed (see
+//! [`program_uses_forma`]) so an unreadable subtree injects rather than
+//! silently dropping the builtin.
 
 use std::collections::HashSet;
 
@@ -17,9 +30,13 @@ const PARAMS_FIELD: &str = "params";
 
 /// Register the builtin `forma` genus in the resolver.
 ///
-/// `forma` is reserved like `numerus` or `textus`: user source cannot shadow it.
-/// The def id is allocated from the builtin low range via `fresh_builtin_def_id`,
-/// so user declaration ids stay stable regardless of builtin count.
+/// `forma` is reserved like `numerus` or `textus`: user source cannot shadow
+/// it. The def id is allocated from the builtin low range via
+/// `fresh_builtin_def_id`, so user declaration ids stay stable regardless of
+/// builtin count. Besides the genus symbol, the two field names are recorded
+/// on the resolver so later phases recover `template`/`params` by symbol
+/// instead of re-interning or guessing spellings. Idempotent: a name that
+/// already resolves to a type ends registration early.
 pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     let name = interner.intern(FORMA_NAME);
     if resolver.lookup_type(name).is_some() {
@@ -46,24 +63,36 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
 }
 
 /// Lookup the builtin `forma` definition id.
+///
+/// `None` until [`register`] has run for this resolver (or when registration
+/// declined because the name was already taken).
 #[must_use]
 pub fn def_id(resolver: &Resolver) -> Option<DefId> {
     resolver.builtin_forma_def_id()
 }
 
+/// The registered `template` field symbol; `None` before [`register`].
 pub(crate) fn template_field(resolver: &Resolver) -> Option<Symbol> {
     resolver.builtin_forma_template_field()
 }
 
+/// The registered `params` field symbol; `None` before [`register`].
 pub(crate) fn params_field(resolver: &Resolver) -> Option<Symbol> {
     resolver.builtin_forma_params_field()
 }
 
+/// Intern (or fetch) the `forma` struct type for a forma-literal constructor.
 pub(crate) fn type_id(types: &mut TypeTable, def_id: DefId) -> TypeId {
     types.intern(Type::Struct(def_id))
 }
 
 /// Return whether parsed source references captured `forma` templates.
+///
+/// True when the program contains a forma literal or a non-member reference
+/// to the name `forma`. Member positions (`expr.forma`, optional chains,
+/// non-null accesses) are deliberately excluded: those name properties and
+/// methods — the tensor reshape member shares this spelling — and must not
+/// pull the builtin struct into HIR.
 ///
 /// Answers fail-closed: if the walker refuses to descend past its depth limit
 /// the scan is incomplete, so the builtin item is injected rather than reporting
@@ -171,7 +200,16 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
     visitor.found || visitor.depth_exceeded.is_some()
 }
 
-/// Append the builtin `forma` struct item to lowered HIR when needed for codegen.
+/// Append the builtin `forma` struct item to lowered HIR when needed for
+/// codegen.
+///
+/// Precondition: the caller (`builtins::inject_hir_items`) has already run
+/// the usage scan and decided the program needs the builtin; this function
+/// only re-checks cheap guards — the item is not already present, and the
+/// registered field symbols exist. The field types are fixed (`textus`,
+/// `lista<valor>`), so the item carries no type parameters. Like the other
+/// injected builtins it has a default span and the placeholder `HirId(0)`:
+/// no authored source site exists for it.
 pub fn inject_hir_item(
     items: &mut Vec<HirItem>,
     resolver: &mut Resolver,

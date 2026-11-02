@@ -1,3 +1,24 @@
+//! Static structural checks for collection-kernel recipe data.
+//!
+//! `CollectionKernelPlan::validate` in `build.rs` dispatches to these borrowed-plan checks; the
+//! same file handles grid-reduction and prefix-scan capacities directly. This module owns the
+//! shared `PlanValidationError` surface and its text rendering. It does not construct plans,
+//! inspect arbitrary MIR bodies, validate their type arenas, or decide whether a backend implements
+//! a recipe.
+//!
+//! Checks stop at the first error in call order and leave the plan unchanged. Success establishes
+//! only the predicates implemented below: barrier schedules are checked by first phase and phase
+//! counts, not by control-flow analysis; shared-memory limits are per buffer, not aggregate device
+//! allocation. Shape/binder/resource coherence must come from construction with the matching MIR
+//! and signature. Runtime row extents are skipped by the dispatcher where no literal positive-size
+//! fact exists.
+//!
+//! Failures return structured values without emitting diagnostics, reading files, or launching
+//! tools. The caller decides how to report or refuse a plan. `plan.rs` defines the payloads,
+//! `build.rs` derives and cross-checks them, and `device_program_plans/launch.rs` carries
+//! downstream launch facts. `kernel_plan_test.rs` contains focused acceptance and deliberately
+//! malformed-plan checks.
+
 use super::plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, CausalMaskedSoftmaxPlan, DistributedSumPlan,
     GatherPlan, GroupedMatMulPlan, MatMulPlan, PlanDim, QuantizedMatMulPlan, ReduceOp,
@@ -6,6 +27,14 @@ use super::plan::{
 };
 use std::fmt;
 
+/// Check the flat-reduction structure, returning the first failure.
+///
+/// Barrier shape precedes partial-count, per-buffer memory, and padding-range checks so a zero or
+/// non-power-of-two workgroup is refused before dependent arithmetic. This does not verify one
+/// shared slot per lane, slot width, buffer identity, or emitted memory accesses.
+///
+/// # Errors Returns [`PlanValidationError`] for invalid workgroup/barriers, mismatched partial
+/// count, an oversized shared buffer, or zero/uncovered source length. The plan is not mutated.
 pub(super) fn validate_reduction_plan(plan: &ReductionPlan) -> Result<(), PlanValidationError> {
     validate_barrier_dominance(plan)?;
     validate_output_write_exclusivity(plan)?;
@@ -14,10 +43,15 @@ pub(super) fn validate_reduction_plan(plan: &ReductionPlan) -> Result<(), PlanVa
     Ok(())
 }
 
-/// Declared distributed sum-reduce (SFR-5): the tree-floor facts must pass
-/// the same checks as the [`ReductionPlan`] recipe (the floor IS the tree
-/// recipe), plus the filum declaration coherence — lane width equals the
-/// workgroup, and the term-body/coordinate facts name distinct locals.
+/// Check the declared sum's tree floor and lane-width agreement.
+///
+/// A temporary sum-reduction record deliberately reuses the ordinary reduction checks so the
+/// portable fallback has the same structural floor. Captured term-body locals and coordinate
+/// binders are not inspected here and must remain coherent from MIR construction.
+///
+/// # Errors Returns the first floor error, a lane-width mismatch, or a zero source length. In
+/// current order the reduction floor already rejects zero length before the dedicated error is
+/// reached.
 pub(super) fn validate_distributed_sum_plan(
     plan: &DistributedSumPlan,
 ) -> Result<(), PlanValidationError> {
@@ -43,13 +77,12 @@ pub(super) fn validate_distributed_sum_plan(
     Ok(())
 }
 
-/// Barrier dominance (L12): every shared-memory read must be dominated by a
-/// barrier after the corresponding write. The tree recipe reads shared
-/// memory only inside the halving steps; the post-load barrier must precede
-/// the first tree read, and every halving step must end with a barrier
-/// before the next step's reads (and before the mean divide / output read).
-/// The workgroup must be a power of two (the reference body's HIGH comment:
-/// tree reduction requires it).
+/// Check a tree schedule's entry phase and minimum phase counts, not a MIR CFG.
+///
+/// A positive power-of-two width needs `log2(workgroup_x)` halving steps. The first phase must
+/// publish the cooperative load; at least that many reduction-step barriers must occur, and no
+/// matmul-only phase is allowed. Extra load/step barriers are accepted. Actual placement in uniform
+/// control flow and association with individual reads remain emitter obligations.
 fn validate_barrier_dominance(plan: &ReductionPlan) -> Result<(), PlanValidationError> {
     if !plan.workgroup_x.is_power_of_two() {
         return Err(PlanValidationError::NonPowerOfTwoWorkgroup {
@@ -64,9 +97,8 @@ fn validate_barrier_dominance(plan: &ReductionPlan) -> Result<(), PlanValidation
         match point.after {
             BarrierPhase::SharedMemoryLoad => load_barriers += 1,
             BarrierPhase::ReductionStep => reduction_barriers += 1,
-            // A matmul-only phase has no place in the tree recipe; the plan
-            // is a closed recipe set (L2), so a cross-recipe barrier is a
-            // malformed plan.
+            // A phase from another recipe cannot stand in for a tree-step barrier, even if
+            // accepting it would make the total schedule long enough.
             BarrierPhase::InnerProductStep => cross_recipe_barriers += 1,
         }
     }
@@ -77,8 +109,8 @@ fn validate_barrier_dominance(plan: &ReductionPlan) -> Result<(), PlanValidation
             present_count: cross_recipe_barriers,
         });
     }
-    // The post-load barrier must dominate the first tree read: it is the
-    // first barrier in the schedule.
+    // The post-load barrier must dominate the first tree read: it is the first barrier in the
+    // schedule.
     if plan.barriers.first()
         != Some(&BarrierPoint {
             after: BarrierPhase::SharedMemoryLoad,
@@ -100,11 +132,11 @@ fn validate_barrier_dominance(plan: &ReductionPlan) -> Result<(), PlanValidation
     Ok(())
 }
 
-/// Output-write exclusivity (L12): each output element is written exactly
-/// once across the grid. The reduction recipe writes one partial slot per
-/// workgroup (`output[workgroup_id.x]`, guarded by
-/// `workgroup_id.x < partials`); exclusivity holds exactly when the partial
-/// count tiles the tensor (`partials == ceil(length / workgroup_x)`).
+/// Require one partial slot per workgroup in the canonical reduction grid.
+///
+/// Each workgroup owns `output[workgroup_id.x]`; matching `ceil(length / workgroup_x)` preserves
+/// that recipe's output shape. This count equality does not analyze stores in emitted code. The
+/// zero-width branch makes the arithmetic total; the preceding barrier check rejects it.
 fn validate_output_write_exclusivity(plan: &ReductionPlan) -> Result<(), PlanValidationError> {
     let workgroup_x = u64::from(plan.workgroup_x);
     let expected = if workgroup_x == 0 {
@@ -121,11 +153,11 @@ fn validate_output_write_exclusivity(plan: &ReductionPlan) -> Result<(), PlanVal
     Ok(())
 }
 
-/// Shared-memory sizing (L12): `slot_count * element_byte_width` within the
-/// conservative device workgroup-memory limit (`32KB`). The reduction recipe
-/// allocates one shared slot per workgroup lane; the matmul recipe allocates
-/// two `tile × tile` operand tiles. An oversize footprint fails to
-/// compile/launch on the target.
+/// Bound one logical buffer's byte footprint by the conservative static ceiling.
+///
+/// Conversion/multiplication saturate instead of wrapping an oversized footprint into a small
+/// allocation. This is a per-buffer test; zero width/count and the sum of multiple buffers are not
+/// checked here.
 fn validate_shared_memory_sizing(layout: &SharedMemoryLayout) -> Result<(), PlanValidationError> {
     let element_width = u64::try_from(layout.element_byte_width).unwrap_or(u64::MAX);
     let bytes = u64::from(layout.slot_count).saturating_mul(element_width);
@@ -139,10 +171,11 @@ fn validate_shared_memory_sizing(layout: &SharedMemoryLayout) -> Result<(), Plan
     Ok(())
 }
 
-/// OOB-padding coverage (L12): the dispatched grid must not leave real
-/// elements inside the "padding" range, so the partial count must tile the
-/// tensor (`partials == ceil(length / workgroup_x)`). A zero workgroup or
-/// zero length dispatches an empty/garbage grid and is rejected here.
+/// Reject empty reduction domains and partial counts that do not tile the source.
+///
+/// The canonical body guards real accesses and folds only source indices below length. This check
+/// establishes the launch-count relation, not physical memory safety or an operator's inactive-lane
+/// identity. It does not inspect the padding tag or shared-memory slot count.
 fn validate_oob_padding_coverage(plan: &ReductionPlan) -> Result<(), PlanValidationError> {
     let workgroup_x = u64::from(plan.workgroup_x);
     if workgroup_x == 0 || plan.length == 0 {
@@ -162,6 +195,14 @@ fn validate_oob_padding_coverage(plan: &ReductionPlan) -> Result<(), PlanValidat
     Ok(())
 }
 
+/// Check dense matmul geometry, batch counts, tiles, barriers, then literal extents.
+///
+/// The ordering rejects zero tile width before tile-dependent checks. Runtime plans retain
+/// structural checks but skip literal M/K/N positivity; their bound dimensions belong to launch
+/// validation. Duplicated `dims` literals, layouts, padding tags, and resource bindings are not
+/// cross-checked here.
+///
+/// # Errors Returns the first workgroup, batch, shared-memory, barrier, or literal-dimension error.
 pub(super) fn validate_matmul_plan(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
     validate_matmul_workgroup(plan)?;
     validate_matmul_batch_law(plan)?;
@@ -171,10 +212,10 @@ pub(super) fn validate_matmul_plan(plan: &MatMulPlan) -> Result<(), PlanValidati
     Ok(())
 }
 
-/// U1 head-axis batch law: both batch counts are positive and the argument
-/// batch count divides the receiver's (the argument batch dims are a
-/// prefix of the receiver's — the GQA share; the prefix itself is a
-/// resolution-time typed fact, the plan carries only the counts).
+/// Require positive left/right batch counts and exact right-to-left divisibility.
+///
+/// Construction checks the typed prefix-axis sharing relation; this record carries only the
+/// products, so divisibility cannot itself reestablish the original axis geometry.
 fn validate_matmul_batch_law(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
     if plan.batch == 0 || plan.right_batch == 0 || !plan.batch.is_multiple_of(plan.right_batch) {
         return Err(PlanValidationError::MatMulBatchLaw {
@@ -185,16 +226,18 @@ fn validate_matmul_batch_law(plan: &MatMulPlan) -> Result<(), PlanValidationErro
     Ok(())
 }
 
-/// U2 head-axis row-softmax batch law: positive batch/width and — when the
-/// additive mask operand is carried — a positive mask count that divides
-/// `batch · width` (the mask dims are a trailing block of the score dims,
-/// so the broadcast read `flat % count` covers exactly the mask buffer).
-/// The trailing-block geometry itself is a resolution-time typed fact; the
-/// plan carries only the counts.
+/// Check only explicit batched-softmax row and mask counts.
+///
+/// `batched: None` succeeds without checking dimensions or the axis; construction owns those facts.
+/// With a mask, the row-by-width product uses saturation, so divisibility is tested on that value
+/// rather than proving a representable true product.
+///
+/// # Errors Returns [`PlanValidationError::RowSoftmaxBatchLaw`] for zero rows/width, or a mask
+/// count that is zero or does not divide the saturated output count.
 pub(super) fn validate_row_softmax_plan(plan: &RowSoftmaxPlan) -> Result<(), PlanValidationError> {
     let Some(batch) = &plan.batched else {
-        // The ordinary rank-1/2 image: no static batch structure (every
-        // algorithmic fact is a resolution-time typed check).
+        // No batch payload means there is no batch law to recheck. The constructor remains
+        // responsible for the ordinary row shape and axis.
         return Ok(());
     };
     if batch.batch == 0 || batch.width == 0 {
@@ -217,12 +260,13 @@ pub(super) fn validate_row_softmax_plan(plan: &RowSoftmaxPlan) -> Result<(), Pla
     Ok(())
 }
 
-/// Transpose recipe validation (S5-U1): positive source dims (a zero dim
-/// dispatches an empty grid and the remap arithmetic would divide by zero
-/// when `M` or `N` is zero), a positive workgroup lane count, and a dispatch
-/// extent that tiles exactly `M·N` output elements — one thread per output
-/// element under the elementwise-style 1D contract. The recipe has no shared
-/// memory or barriers, so those checks do not apply.
+/// Check positive transpose geometry and the carried logical output-element count.
+///
+/// No tile, barrier, or shared-memory checks apply to this copy/remap recipe. `batched: None` means
+/// one rank-2 image; `Some(batch)` must be positive. Dispatch comparison uses saturated products,
+/// so success is not proof that the mathematical element count fits u64.
+///
+/// # Errors Returns zero-dimension/workgroup, zero-batch, or dispatch-count errors, in that order.
 pub(super) fn validate_transpose_plan(plan: &TransposePlan) -> Result<(), PlanValidationError> {
     if plan.m == 0 || plan.n == 0 {
         return Err(PlanValidationError::TransposeZeroDimension {
@@ -236,9 +280,8 @@ pub(super) fn validate_transpose_plan(plan: &TransposePlan) -> Result<(), PlanVa
         });
     }
     let count = match plan.batched {
-        // U3 head-axis: the batch folds into the same 1D contract — the
-        // dispatch tiles `batch·M·N` output elements, one thread per
-        // element across the whole batched output.
+        // Batches share one flattened output domain; omitting the factor would leave later matrices
+        // undispatched despite a valid per-matrix remap.
         Some(batch) => {
             if batch == 0 {
                 return Err(PlanValidationError::TransposeBatchLaw {
@@ -262,17 +305,14 @@ pub(super) fn validate_transpose_plan(plan: &TransposePlan) -> Result<(), PlanVa
     Ok(())
 }
 
-/// Axis-reduction recipe validation (S6-P1).
+/// Check the axis-sum recipe's operator and reduced-buffer projection floor.
 ///
-/// The v1 recipe set admits only `Sum` (a mean-over-axis is not part of the
-/// transformer surface; the tree-reduction family already covers flat
-/// means). The axis value, its in-range check, and the input/output element
-/// counts are resolution-time typed-fact checks
-/// ([`super::CollectionKernelPlan::from_transformer_op`] — the plan carries
-/// only the resolved axis), so the static check pins the closed op set and
-/// the carried reduced-resource projection (council-8 CB-3): a zero axis
-/// extent or inner stride would make the producer-defined projection
-/// degenerate.
+/// Construction checks axis range, input/output counts, and the projection against tensor types;
+/// only the resolved axis and projection survive in this record. These checks cannot rederive that
+/// mapping from an element count.
+///
+/// # Errors Returns an unsupported-operator error unless the operation is sum, or a zero-projection
+/// error for zero axis extent or inner stride. The numeric axis itself is not checked here.
 pub(super) fn validate_axis_reduction_plan(
     plan: &AxisReductionPlan,
 ) -> Result<(), PlanValidationError> {
@@ -288,19 +328,21 @@ pub(super) fn validate_axis_reduction_plan(
     Ok(())
 }
 
-/// Row-gather recipe validation (GI3-1). Positive dims only (a zero table
-/// row/col or a zero id count dispatches an empty grid and the gather
-/// remap would be degenerate); the id-range/table-shape facts are
-/// resolution-time typed checks
-/// ([`super::CollectionKernelPlan::from_transformer_op`]).
+/// Reject literal zero table/id extents without inventing runtime dimensions.
+///
+/// Runtime axes are left for launch binding. This does not check token values, table/output shape
+/// coherence, or signature resources.
+///
+/// # Errors Returns [`PlanValidationError::GatherZeroDimension`] if any extent is `Literal(0)`. In
+/// that error only, unavailable runtime extents are reported as zero too.
 pub(super) fn validate_gather_plan(plan: &GatherPlan) -> Result<(), PlanValidationError> {
     let table_rows_zero = matches!(plan.table_rows, PlanDim::Literal(0));
     let table_cols_zero = matches!(plan.table_cols, PlanDim::Literal(0));
     let id_count_zero = matches!(plan.id_count, PlanDim::Literal(0));
     if table_rows_zero || table_cols_zero || id_count_zero {
-        // The public diagnostic retains its numeric arguments. Runtime axes
-        // do not trigger this check; their unavailable value is represented
-        // as zero only if another literal zero already caused this error.
+        // The public diagnostic retains its numeric arguments. Runtime axes do not trigger this
+        // check; their unavailable value is represented as zero only if another literal zero
+        // already caused this error.
         return Err(PlanValidationError::GatherZeroDimension {
             table_rows: plan.table_rows.literal().unwrap_or(0),
             table_cols: plan.table_cols.literal().unwrap_or(0),
@@ -310,10 +352,12 @@ pub(super) fn validate_gather_plan(plan: &GatherPlan) -> Result<(), PlanValidati
     Ok(())
 }
 
-/// Root-mean-square-normalization recipe validation (GI3-1). A positive
-/// normalization width (a zero width dispatches an empty row pass and the
-/// rsqrt divisor would be degenerate); the axis-in-range / positive-finite
-/// epsilon / gamma-width facts are resolution-time typed checks.
+/// Require a positive literal RMS-normalization width.
+///
+/// The dispatcher skips this helper for runtime plans. Axis, gamma shape/resource, and epsilon
+/// facts are checked during construction, not reconstructed here.
+///
+/// # Errors Returns [`PlanValidationError::RmsNormalizationZeroWidth`] for zero width.
 pub(super) fn validate_rms_normalization_plan(
     plan: &RmsNormalizationPlan,
 ) -> Result<(), PlanValidationError> {
@@ -323,9 +367,13 @@ pub(super) fn validate_rms_normalization_plan(
     Ok(())
 }
 
-/// Rotary-position-embedding recipe validation (GI3-1). A positive rotated
-/// width (a zero `dim` admits no pair) and a positive row width; the
-/// even-`dim` / in-extent facts are resolution-time typed checks.
+/// Require positive rotated/row widths and, in per-row mode, a positive table row count.
+///
+/// Construction checks even `dim`, `dim <= width`, and the explicit angle-table shape. Those
+/// relations, the position, and pairing mode are not validated by this floor check.
+///
+/// # Errors Returns [`PlanValidationError::RopeZeroDimension`] for a zero required extent.
+/// `rows == 0` is accepted when the representable `per_row` flag is false.
 pub(super) fn validate_rope_plan(plan: &RopePlan) -> Result<(), PlanValidationError> {
     if plan.dim == 0 || plan.width == 0 || (plan.per_row && plan.rows == 0) {
         return Err(PlanValidationError::RopeZeroDimension {
@@ -338,9 +386,13 @@ pub(super) fn validate_rope_plan(plan: &RopePlan) -> Result<(), PlanValidationEr
     Ok(())
 }
 
-/// Causal masked-row softmax recipe validation (GI3-1). Positive row/column
-/// extents (a zero extent dispatches an empty grid and the row-mask remap
-/// would be degenerate).
+/// Require positive literal causal-score row/column extents.
+///
+/// The dispatcher skips this helper for runtime plans; it does not check the duplicated extent
+/// record or inspect masking/softmax arithmetic.
+///
+/// # Errors Returns [`PlanValidationError::CausalMaskedSoftmaxZeroDimension`] for either zero
+/// extent.
 pub(super) fn validate_causal_masked_softmax_plan(
     plan: &CausalMaskedSoftmaxPlan,
 ) -> Result<(), PlanValidationError> {
@@ -353,9 +405,13 @@ pub(super) fn validate_causal_masked_softmax_plan(
     Ok(())
 }
 
-/// Packed quantized GEMM validation (R-PACK-01A). Positive M/K/N and a
-/// non-zero tile; the workgroup must equal the tile on both axes (same
-/// coupling as [`validate_matmul_plan`]).
+/// Check packed-matmul extents, tile/workgroup coupling, and the dense-layout exclusion.
+///
+/// The packed layout is already a closed enum; this does not establish decoder support, block
+/// alignment, operand byte counts, or target execution capability.
+///
+/// # Errors Returns zero-dimension, workgroup-mismatch, or F32-fallback errors, in that order. F32
+/// must have been routed to the ordinary dense recipe during admission.
 pub(super) fn validate_quantized_matmul_plan(
     plan: &QuantizedMatMulPlan,
 ) -> Result<(), PlanValidationError> {
@@ -380,8 +436,14 @@ pub(super) fn validate_quantized_matmul_plan(
     Ok(())
 }
 
-/// Grouped packed GEMM validation (R-PACK-01A). Positive M/K/N/groups and a
-/// non-zero tile; the workgroup must equal the tile on both axes.
+/// Check attention's positive axes/strides and optional decode workgroup partition.
+///
+/// A carried decode output count must be in `1..=64` and divide 64. Sequence-major context
+/// additionally requires hidden width equal to the saturated head-count/feature product. Other
+/// stride formulas, kind/layout agreement, scale, and the tie between decode geometry and
+/// projection kind are construction facts, not established here.
+///
+/// # Errors Returns [`PlanValidationError::BatchedAttentionInvalid`] for any failed predicate.
 pub(super) fn validate_batched_attention_plan(
     plan: &super::plan::BatchedAttentionPlan,
 ) -> Result<(), PlanValidationError> {
@@ -394,8 +456,8 @@ pub(super) fn validate_batched_attention_plan(
     {
         return Err(PlanValidationError::BatchedAttentionInvalid);
     }
-    // R4 repair: a typed decode launch fact of zero would divide by zero at
-    // grid derivation; it must also partition the 64-thread workgroup.
+    // Grid derivation divides by this count; it must be nonzero and partition the fixed 64-thread
+    // projection workgroup without leftover lanes.
     if plan
         .decode_outputs_per_workgroup
         .is_some_and(|outputs| outputs == 0 || outputs > 64 || 64 % outputs != 0)
@@ -414,6 +476,12 @@ pub(super) fn validate_batched_attention_plan(
     Ok(())
 }
 
+/// Check positive expert-group contraction extents and square tile/workgroup coupling.
+///
+/// Unlike the quantized-matmul helper, this does not exclude F32. Packed block alignment, operand
+/// storage, and the number or identity of expert resources are not checked here.
+///
+/// # Errors Returns zero-dimension or workgroup-mismatch errors; no plan data is modified.
 pub(super) fn validate_grouped_matmul_plan(
     plan: &GroupedMatMulPlan,
 ) -> Result<(), PlanValidationError> {
@@ -436,8 +504,10 @@ pub(super) fn validate_grouped_matmul_plan(
     Ok(())
 }
 
-/// SSM conv1d validation (R-PACK-01A). Positive length, channels, and kernel
-/// width (a zero extent dispatches an empty grid).
+/// Require positive convolution sequence length, channels, and kernel width.
+///
+/// # Errors Returns [`PlanValidationError::SsmConv1dZeroDimension`] for a zero extent. Layout
+/// support, state/resources, and convolution arithmetic are outside this check.
 pub(super) fn validate_ssm_conv1d_plan(plan: &SsmConv1dPlan) -> Result<(), PlanValidationError> {
     if plan.length == 0 || plan.channels == 0 || plan.kernel_width == 0 {
         return Err(PlanValidationError::SsmConv1dZeroDimension {
@@ -449,7 +519,10 @@ pub(super) fn validate_ssm_conv1d_plan(plan: &SsmConv1dPlan) -> Result<(), PlanV
     Ok(())
 }
 
-/// SSM scan validation (R-PACK-01A). Positive length and state dim.
+/// Require positive state-space recurrence length and state width.
+///
+/// # Errors Returns [`PlanValidationError::SsmScanZeroDimension`] for a zero extent. This is not
+/// the general prefix-scan validator and does not inspect recurrence state or layout support.
 pub(super) fn validate_ssm_scan_plan(plan: &SsmScanPlan) -> Result<(), PlanValidationError> {
     if plan.length == 0 || plan.state_dim == 0 {
         return Err(PlanValidationError::SsmScanZeroDimension {
@@ -460,15 +533,13 @@ pub(super) fn validate_ssm_scan_plan(plan: &SsmScanPlan) -> Result<(), PlanValid
     Ok(())
 }
 
-/// Workgroup coupling (L12 / PRP-004 U2): tile-local addressing derives from
-/// workgroup-local ids, so the shared-memory tile is only correct when the
-/// workgroup equals the tile grid on both axes — the pre-fix `id % 8` aliased
-/// shared slots for any other workgroup size. The one admitted exception is
-/// the PGC-B2 T=1 one-row launch (see the check below): an M=1 plan may
-/// carry workgroup `(tile, 1)` because its body never addresses a y tile.
-/// A zero tile is degenerate (no
-/// dispatch arithmetic could tile it) and is rejected here, before any
-/// `div_ceil` runs.
+/// Enforce tile-local addressing geometry, with a nonbatched one-row exception.
+///
+/// A cooperative tile needs both lane axes equal to its edge. A one-row independent-column body has
+/// no y tile, so it may use `(w, 1)` where w is a tile multiple at most 64. Batch count one keeps
+/// this exception separate from the cooperative batched body. The predicate does not independently
+/// reject zero x lanes in that exception; callers still need valid launch geometry. A zero tile is
+/// rejected before any multiple test.
 fn validate_matmul_workgroup(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
     if plan.tile == 0 {
         return Err(PlanValidationError::MatMulZeroDimension {
@@ -479,14 +550,8 @@ fn validate_matmul_workgroup(plan: &MatMulPlan) -> Result<(), PlanValidationErro
         });
     }
     if plan.workgroup_x != plan.tile || plan.workgroup_y != plan.tile {
-        // PGC-B2 T=1 one-row exception (B2-RETUNE width sweep): an M=1
-        // plan (the decode GEMV / lm-head shapes) may carry workgroup
-        // `(w, 1)` with `w` a tile multiple up to 64 — the one-row body
-        // streams each output column independently (no shared tiles, no
-        // barriers), so any admitted lane count is correct and the width
-        // is an occupancy knob, not an addressing fact. A batched plan
-        // (U1 head-axis) always keeps the cooperative-tile body, so the
-        // exception stays rank-2-only.
+        // Independent output columns do not share y-addressed tiles. Limit this exception to one
+        // nonbatched row; batched plans keep cooperative tiling.
         let one_row = plan.batch == 1
             && plan.m == 1
             && plan.workgroup_y == 1
@@ -503,9 +568,11 @@ fn validate_matmul_workgroup(plan: &MatMulPlan) -> Result<(), PlanValidationErro
     Ok(())
 }
 
-/// Shared-memory sizing (L12): both operand tiles must be exactly
-/// `tile × tile` slots (the cooperative load fills the whole tile) and each
-/// footprint must fit the conservative device workgroup-memory limit.
+/// Require two complete operand tiles and bound each buffer's bytes independently.
+///
+/// Cooperative loads address every `tile * tile` slot, so a smaller buffer is not a harmless memory
+/// optimization. Width/name coherence and the combined two-buffer footprint are not checked; the
+/// canonical constructor supplies four-byte slots and distinct logical names.
 fn validate_matmul_shared_memory(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
     let expected_slots = u64::from(plan.tile) * u64::from(plan.tile);
     for layout in [&plan.shared_memory.shared_a, &plan.shared_memory.shared_b] {
@@ -521,12 +588,12 @@ fn validate_matmul_shared_memory(plan: &MatMulPlan) -> Result<(), PlanValidation
     Ok(())
 }
 
-/// Barrier coverage (L12): every shared-memory read must be dominated by a
-/// barrier after the corresponding write. The matmul recipe reads the tiles
-/// inside the inner-product step; the post-cooperative-load barrier must
-/// head the per-K-tile schedule, and a post-inner-product-step barrier must
-/// follow (it publishes the read completion before the next tile load
-/// overwrites the buffers).
+/// Check the matmul schedule starts with a load barrier and contains a reuse barrier.
+///
+/// The load barrier publishes tiles to the inner product; the inner-product barrier prevents
+/// premature overwrite by the next K iteration. Reduction-step phases are rejected. Extra
+/// load/inner-product phases are accepted, and this phase-count test does not analyze actual
+/// control flow, divergent guards, or exact read/write placement.
 fn validate_matmul_barrier_coverage(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
     let load = BarrierPoint {
         after: BarrierPhase::SharedMemoryLoad,
@@ -540,9 +607,8 @@ fn validate_matmul_barrier_coverage(plan: &MatMulPlan) -> Result<(), PlanValidat
         .filter(|point| matches!(point.after, BarrierPhase::ReductionStep))
         .count();
     if cross_recipe_barriers > 0 {
-        // A reduction-only phase has no place in the matmul recipe; the
-        // plan is a closed recipe set (L2), so a cross-recipe barrier is
-        // a malformed plan.
+        // A tree-step barrier cannot satisfy the distinct tile-reuse phase; mixing schedules would
+        // hide a malformed recipe rather than repair it.
         return Err(PlanValidationError::BarrierDominance {
             phase: BarrierPhase::ReductionStep,
             required_count: 0,
@@ -568,12 +634,14 @@ fn validate_matmul_barrier_coverage(plan: &MatMulPlan) -> Result<(), PlanValidat
     Ok(())
 }
 
-/// Matmul zero-dimension guard: runtime extents have no literal numbers to
-/// check; concrete plans must have positive M/K/N and a non-zero tile (a
-/// zero dimension dispatches an empty grid).
+/// Reject zero literal M/K/N or tile, but leave runtime extent checks to launch binding.
+///
+/// The earlier workgroup check already rejects zero tile even on runtime plans. Here `dims` is
+/// consulted only to distinguish runtime from literal; literal values inside `dims` are not
+/// compared with the separate `m/k/n` fields.
 fn validate_matmul_zero_dimension(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
-    // Run-time extents carry no literal numbers; the body's own guards
-    // express the M, N and K bounds (design note section 5).
+    // Zero placeholders are not runtime dimensions. Checking them here would reject every runtime
+    // plan before the call-site shape can be bound.
     if matches!(plan.dims, super::MatMulDims::Runtime { .. }) {
         return Ok(());
     }
@@ -588,155 +656,197 @@ fn validate_matmul_zero_dimension(plan: &MatMulPlan) -> Result<(), PlanValidatio
     Ok(())
 }
 
-/// Plan validation failure (L12 static plan checks).
+/// First failed predicate in static kernel-plan validation.
+///
+/// Variants preserve offending counts and logical buffer identities without a source span or target
+/// diagnostic code. Several capacity variants are produced directly by
+/// `CollectionKernelPlan::validate` in `build.rs`. Success or failure concerns recipe data, not
+/// arbitrary MIR well-formedness, device limits, or execution. Display text is human-readable;
+/// callers can match the variants and fields instead of parsing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanValidationError {
-    /// The barrier schedule does not dominate every shared-memory read.
+    /// The schedule has a wrong first phase, a missing required phase, or a cross-recipe phase.
     BarrierDominance {
+        /// Phase whose required or forbidden occurrence caused failure.
         phase: BarrierPhase,
+        /// Minimum required occurrences, or zero for a forbidden cross-recipe phase.
         required_count: u32,
+        /// Observed occurrences of that phase; a wrong first phase can fail even at this count.
         present_count: u32,
     },
-    /// Tree reduction requires a power-of-two workgroup size.
+    /// A tree/grid/scan workgroup width is zero or not a power of two. `workgroup_x` is the
+    /// offending lane count, not an element extent.
     NonPowerOfTwoWorkgroup { workgroup_x: u32 },
-    /// The output buffer is not written exactly once per grid position.
+    /// Reduction partial-slot count disagrees with the canonical number of workgroups.
     OutputWriteExclusivity {
+        /// Carried output partial-record count.
         output_slots: u64,
+        /// Expected `ceil(length / workgroup_x)` records.
         expected_partials: u64,
     },
-    /// The shared-memory footprint exceeds the device workgroup-memory limit.
+    /// One shared buffer exceeds the conservative per-buffer byte ceiling.
     SharedMemorySizing {
+        /// Logical recipe buffer identity, not a target variable or physical allocation.
         buffer_name: String,
+        /// Computed footprint in bytes, saturated on overflow.
         bytes: u64,
+        /// Static ceiling in bytes used for this comparison.
         limit: u64,
     },
-    /// The OOB padding policy does not cover the last workgroup's tail.
+    /// The reduction domain is empty or its partial count does not tile the source.
     OobPaddingCoverage {
+        /// True source element count.
         length: u64,
+        /// Carried workgroup lane width.
         workgroup_x: u32,
+        /// Reported end of grid coverage, saturated; zero for an empty/invalid domain.
         covered_until: u64,
     },
-    /// Matmul requires the workgroup to equal the tile on both axes
-    /// (PRP-004 U2).
+    /// Workgroup axes violate the tile relation and any applicable dense one-row exception.
     MatMulWorkgroupMismatch {
+        /// Observed x-axis lane count.
         workgroup_x: u32,
+        /// Observed y-axis lane count.
         workgroup_y: u32,
+        /// Required square tile edge in elements/lanes.
         tile: u32,
     },
-    /// The shared-memory tile slot count is not `tile × tile`.
+    /// A dense operand tile has a slot count different from `tile * tile`.
     MatMulSharedMemoryLayout {
+        /// Logical left/right tile buffer identity.
         buffer_name: String,
+        /// Observed element slots, not bytes.
         slot_count: u64,
+        /// Required squared tile edge in element slots.
         expected_slots: u64,
     },
-    /// Matmul requires positive M/K/N and a non-zero tile (a zero dimension
-    /// dispatches an empty grid).
+    /// Dense literal matmul has a zero extent or any dense plan has a zero tile. `m`, `k`, and `n`
+    /// are carried element extents; `tile` is the square tile edge.
     MatMulZeroDimension { m: u64, k: u64, n: u64, tile: u32 },
-    /// U1 head-axis batch law: both batch counts positive and the argument
-    /// batch count dividing the receiver's (the prefix share).
+    /// Batch counts are zero or right-to-left sharing is not an exact division. `batch` counts left
+    /// batches; `right_batch` counts right batches shared across them.
     MatMulBatchLaw { batch: u64, right_batch: u64 },
-    /// U2 head-axis row-softmax batch law: positive batch/width and — when
-    /// the additive mask operand is carried — a positive mask count that
-    /// divides `batch · width`.
+    /// Explicit softmax rows/width or mask divisibility fail the batch floor.
     RowSoftmaxBatchLaw {
+        /// Flattened independent row count.
         batch: u64,
+        /// Elements in each row.
         width: u64,
+        /// Carried mask element count; zero also reports an absent mask on a row/width failure.
         mask_count: u64,
     },
-    /// Transpose requires positive source dims (a zero `M` or `N` dispatches
-    /// an empty grid and the column-major remap would divide by zero).
+    /// Transpose source extents must be positive. `m` is the source row count and `n` the source
+    /// column count.
     TransposeZeroDimension { m: u64, n: u64 },
-    /// Transpose requires a positive workgroup lane count.
+    /// Transpose x-axis lane width is zero. `workgroup_x` is the invalid lane count.
     TransposeZeroWorkgroup { workgroup_x: u32 },
-    /// The transpose dispatch extent must tile exactly `M·N` output
-    /// elements (one thread per output element).
+    /// Transpose dispatch differs from the saturated expected total, including any batch factor.
+    /// `m` and `n` are per-matrix source extents; `dispatch_x` is the carried logical output count.
+    /// The batch factor is not included in this error payload.
     TransposeDispatchMismatch { m: u64, n: u64, dispatch_x: u64 },
-    /// U3 head-axis batched transpose law: the carried batch count must be
-    /// positive and the dispatch extent must tile exactly `batch·M·N`
-    /// output elements (the batch folds into the same 1D contract).
+    /// A carried transpose batch count is zero.
     TransposeBatchLaw {
+        /// Observed leading-axis batch count.
         batch: u64,
+        /// Source rows per matrix.
         m: u64,
+        /// Source columns per matrix.
         n: u64,
+        /// Carried logical output-element extent across batches.
         dispatch_x: u64,
     },
-    /// The axis-reduction recipe's v1 closed op set is `Sum` only — a
-    /// mean-over-axis is not part of the transformer surface.
+    /// Axis reduction currently admits sum only. `op` is the unsupported carried combination
+    /// operator.
     AxisReductionUnsupportedOp { op: ReduceOp },
-    /// The carried reduced-resource projection (council-8 CB-3) must be
-    /// positive in both facts — a zero axis extent or inner stride would
-    /// make the producer-defined projection degenerate.
+    /// The reduced-buffer projection has a zero component. `axis_extent` counts reduced source
+    /// positions; `inner_stride` is the following-axis product.
     AxisReductionZeroProjection { axis_extent: u64, inner_stride: u64 },
-    /// The row-gather recipe requires positive table dims and a positive id
-    /// count (a zero dimension dispatches an empty grid and the gather remap
-    /// would be degenerate).
+    /// At least one row-gather extent is a literal zero.
     GatherZeroDimension {
+        /// Table rows; zero may also stand for an unavailable runtime extent in this error.
         table_rows: u64,
+        /// Table row width; zero may also stand for an unavailable runtime extent.
         table_cols: u64,
+        /// Selected row count; zero may also stand for an unavailable runtime extent.
         id_count: u64,
     },
-    /// The RMS-normalization recipe requires a positive normalization width
-    /// (a zero width dispatches an empty row pass).
+    /// Literal normalization width is zero. `width` is the invalid row/gamma extent.
     RmsNormalizationZeroWidth { width: u64 },
-    /// The `RoPE` recipe requires a positive rotated width and a positive row
-    /// width (a zero width admits no rotation pair).
+    /// A required rotation extent is zero; per-row mode also requires positive rows.
     RopeZeroDimension {
+        /// Carried position constant for context; zero position is not itself invalid.
         pos: u64,
+        /// Number of row elements to rotate.
         dim: u64,
+        /// Full row element extent.
         width: u64,
+        /// Per-row table count; zero is only refused in per-row mode.
         rows: u64,
     },
-    /// The causal masked-softmax recipe requires positive row/column extents
-    /// (a zero extent dispatches an empty grid).
+    /// Literal causal score rows or columns are zero. `rows` counts query positions and `cols`
+    /// counts key positions.
     CausalMaskedSoftmaxZeroDimension { rows: u64, cols: u64 },
-    /// Packed quantized GEMM requires positive M/K/N and a non-zero tile.
+    /// Packed contraction has a zero M/K/N extent or tile. `m`, `k`, and `n` count elements on
+    /// contraction axes; `tile` is the square edge.
     QuantizedMatMulZeroDimension { m: u64, k: u64, n: u64, tile: u32 },
-    /// F32 must fall back to `TiledMatMul` (R-PACK-02A); it is not a
-    /// `QuantizedMatMul` layout.
+    /// An F32 weight layout incorrectly remained in the quantized recipe instead of dense matmul.
     QuantizedMatMulF32Fallback,
-    /// Grouped packed GEMM requires positive M/K/N/groups and a non-zero tile.
+    /// Expert-group contraction has a zero axis, group count, or tile.
     GroupedMatMulZeroDimension {
+        /// Activation rows per contraction.
         m: u64,
+        /// Contracted feature extent.
         k: u64,
+        /// Output feature extent.
         n: u64,
+        /// Leading expert-slice count.
         groups: u64,
+        /// Square tile edge.
         tile: u32,
     },
-    /// A batched attention contract has a zero axis or an invalid stride.
+    /// Attention has a zero axis/stride, an invalid decode partition, or incoherent context width.
+    /// This variant carries no per-predicate payload; it does not imply every stride was rederived.
     BatchedAttentionInvalid,
-    /// SSM conv1d requires positive length, channels, and kernel width.
+    /// State-space convolution has a zero required extent.
     SsmConv1dZeroDimension {
+        /// Sequence element count.
         length: u64,
+        /// Channel extent.
         channels: u64,
+        /// Convolution tap count.
         kernel_width: u64,
     },
-    /// SSM scan requires positive length and state dim.
+    /// State-space recurrence has a zero required extent. `length` counts sequence positions;
+    /// `state_dim` is the state width.
     SsmScanZeroDimension { length: u64, state_dim: u64 },
-    /// The filum lane width must equal the tree-floor workgroup lane count
-    /// (SFR-5: one shared slot per lane).
+    /// Declared sum lane width differs from its portable tree workgroup. `lane_width` is the
+    /// declaration count; `workgroup_x` is the tree-floor lane count.
     DistributedSumLaneWidthMismatch { lane_width: u32, workgroup_x: u32 },
-    /// The filum source length `K` must be positive (SFR-5).
+    /// Declared sum source length is zero. The current validator calls the tree floor first, which
+    /// already rejects this case.
     DistributedSumZeroLength,
-    /// A grid reduction needs at least one partial slot (C4-8).
+    /// A grid reduction retains no source-workgroup partial rows.
     GridReduceZeroPartialsCap,
-    /// A grouped grid reduction must carry one literal extent per key axis.
+    /// A grouped grid reduction has no bucket axes; use `None` for the scalar form.
     GridReduceEmptyGroupShape,
-    /// The product of a grouped grid reduction's literal extents overflows.
+    /// The checked product of a grid reduction's literal bucket extents exceeds u64.
     GridReduceGroupCountOverflow,
-    /// The workgroup-by-bucket partial slot count overflows.
+    /// The checked workgroup-row by bucket partial-record count exceeds u64.
     GridReducePartialSlotsOverflow,
-    /// A scan must retain at least one possible source block.
+    /// A prefix scan retains no source-block summary rows.
     ScanZeroBlocksCap,
-    /// A scan's finite group domain must contain at least one group.
+    /// A prefix scan declares an empty finite group domain.
     ScanZeroGroupCount,
-    /// The scan's prefix values must occupy at least one byte.
+    /// A prefix scan assigns zero bytes to each output prefix value.
     ScanZeroElementBytes,
-    /// The scan's block-by-group summary allocation overflows.
+    /// A scan summary-record count exceeds u32 or its total summary-byte count exceeds u64.
     ScanPartialSlotsOverflow,
 }
 
 impl fmt::Display for PlanValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Keep formatting separate from refusal policy: callers can preserve the typed predicate
+        // and numeric facts without depending on this human-readable wording.
         match self {
             Self::BarrierDominance {
                 phase,

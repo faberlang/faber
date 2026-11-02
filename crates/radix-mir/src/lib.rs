@@ -1,6 +1,29 @@
-//! Middle IR model for execution-shaped compiler analysis (leaf crate).
+//! Middle IR: the execution-shaped representation that backends consume.
 //!
-//! Package `radix` re-exports this crate and owns HIR→MIR lowering plus emit backends.
+//! This crate owns the MIR data model ([`nodes`]), structural validation and
+//! the `ValidatedMir` proof token ([`validate`]), target-neutral physical
+//! layout facts ([`layout`]), the per-lane scalar rules shared by the vector
+//! and matrix lifters ([`lane_op`]), and the analyses that stand between a
+//! validated program and a systems target: device-program and kernel planning
+//! ([`device_program`], [`kernel_plan`]), kernel decomposition, host
+//! partitioning, shape folding ([`static_shape_fold`]), and the status tables
+//! (cost, parity, readiness) that record what each target supports.
+//!
+//! It deliberately does not own HIR→MIR lowering (`radix-mir-lower`),
+//! execution (`radix-mir-runner`), portable images (`radix-mir-fmir`), or
+//! target text emission (`radix-mir-wgsl`, `radix-mir-metal`, `radix-mir-llvm`,
+//! `radix-mir-clif`); those crates consume the model defined here. The
+//! `radix` façade package re-exports part of this surface for library
+//! consumers. `docs/internals/mir.md` is the prose companion: the owners
+//! table, the value-ordering invariant, and the validation boundary.
+//!
+//! Boundary and effects: the crate reads `radix-types` type tables and
+//! `radix-hir` facts (spans, store sites) and constructs its results in
+//! memory. Nothing here runs a tool, reads or writes a file, or ends a
+//! process. Failure is a typed error value carrying a stable issue name
+//! (`MirValidationError`, `MirLayoutError`, ...), never a panic on malformed
+//! programs; validation is the gate that keeps malformed MIR away from the
+//! consumers above.
 
 #![allow(clippy::struct_excessive_bools)] // structural: ABI structs model hardware flags
 
@@ -79,6 +102,11 @@ mod packed_negative_matrix_test;
 mod param_mode_test;
 /// Shared statement/value read analysis for device-program lowering.
 mod read_analysis;
+// Private helpers: figura (index-literal resolution), text (infallible text
+// appending), local_ty (params-then-locals type lookup), collection_ops
+// (collection-op statement classification), kernel_shift_view (device
+// lowering of `shift` views; reached through `static_shape_fold`).
+
 #[cfg(test)]
 mod struct_layout_test;
 #[cfg(test)]
@@ -97,6 +125,7 @@ pub mod matrix_shape;
 /// Literal vector width resolution for MIR layout and the runner.
 pub mod vector_width;
 
+// Kernel ABI: signatures, resource and launch reflection, fault kinds, index proofs.
 pub use abi::{
     INDEX_FAULT_TEXT, IndexGuard, LaneIndexProof, MirAbiError, MirBoundResourceReflection,
     MirBroadcastDeclaration, MirColorTargetFormat, MirDepthCompareFunction, MirDepthStencilState,
@@ -120,33 +149,39 @@ pub use abi::{
     is_d64_type, rank_extension_broadcast_fact, reject_kernel_matrix_abi, throw_sites,
     unproven_indexes, unproven_vector_indexes, validate_varying_consistency,
 };
+// Status rows for the AI-workbench reporting facet.
 pub use ai_workbench_stage5::{
     AiWorkbenchStage5Facet, AiWorkbenchStage5Row, AiWorkbenchStage5Status,
     ai_workbench_stage5_native_status, ai_workbench_stage5_rows,
 };
+// Versioned host/device call boundary and its compile-time validation.
 pub use boundary_abi::{
     BoundaryAbiError, BoundaryAbiKind, BoundaryCall, HOST_CALL_ABI_VERSION, PreparedRegion,
     validate_boundary_abi,
 };
+// Static cost classification of MIR conversions (feeds the `cost` command).
 pub use cost_analysis::{
     COST_BASIS, CostBasisRow, CostClass, CostFamily, CostFunctionRollup, CostSite, CostSiteKind,
     CostTag, amplify_class, basis_tag, classify_conversion, conversion_family, cost_rollups,
     cost_sites, foldable_tag, uncosted_tag,
 };
+// Program-level display-token table and per-function ids into it.
 pub use display_tokens::{DisplayTokensId, MirDisplayTokens};
-// Vocabulary moved down to radix-types (feature-granularity §2); re-exported
+// Device-role classification of definitions and surviving fragments.
 pub use device::{
     FragmentSurvivor, FragmentSurvivorKind, MirDeviceContext, MirDeviceRole,
     NUCLEUM_FRAGMENT_SURVIVED, classify_device_safe, classify_device_safe_for_target_entry,
     device_entry_roles_from_hir, device_roles_from_hir, first_surviving_fragment_call,
     reject_nucleum_fragment_survivors, surviving_nucleum_fragments,
 };
+// Device-program model: buffers, lifetimes, launches, observation cadence.
 pub use device_program::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRegistry, BufferRole, BufferVersion,
     DataFlowPair, DeviceProgram, DeviceProgramError, DeviceProgramLifetime, DeviceResource,
     KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence, RegistryBuffer,
     RegistryVersion, ResultBuffer,
 };
+// Launch descriptors and executor-plan mapping for device programs.
 pub use device_program_plans::{
     BackendRequirement, BindDescriptor, BindLayout, DECODE_GEMV_SELECTION_ENABLED,
     DECODE_GEMV_UNIFORM, ExecutorPlanExtension, KernelLaunchDescriptor, LaunchBufferSlot,
@@ -157,29 +192,36 @@ pub use device_program_plans::{
     kernel_plan_for_function, launch_descriptors, plan_for_collection_op,
     subchain_signature_for_emission,
 };
+// Human-readable dump entry point.
 pub use dump::dump_program;
+// Target-neutral elementwise expression planning.
 pub use elementwise_plan::{
     ConcreteTensorShape, ElementwiseBarrierError, ElementwiseExpr, ElementwiseInput, ElementwiseOp,
     ElementwiseOutput, ElementwisePlan, IndexMapping, NumericalPolicy, ReassociationPolicy,
     SourceSpanFact, elementwise_plan_summary, plan_elementwise,
 };
+// Generic instantiation and shape-constant substitution helpers.
 pub use generic::{
     MirGenericBindings, bind_generic_type_witness, fold_shape_size_constant,
     function_contains_shape_size, instantiate_existing_generic_type, rewrite_function_constants,
     substitute_shape_size_constants, type_contains_param,
 };
+// Host/device partitioning and kernel entry naming.
 pub use host_partition::{
     HostPartition, HostPartitionError, derive_host_partition,
     derive_partition_record_with_metadata, kernel_entry_name, unique_kernel_entry_name,
 };
+// Inference blocker/non-claim status rows (product reporting).
 pub use inference_blocker_matrix::{
     InferenceBlockerKind, InferenceBlockerRow, InferenceBlockerStatus, InferenceNonClaim,
     InferenceNonClaimKind, inference_blocker_rows, inference_non_claims,
 };
+// Fusion-group decomposition of multi-recipe kernel bodies.
 pub use kernel_decomposition::{
     KernelDecomposition, KernelSubchain, decompose_kernel_function,
     decompose_kernel_function_with_limit,
 };
+// Collection kernel plans: matmul, reduction, quantized, transpose recipes.
 pub use kernel_plan::{
     BarrierPhase, BarrierPoint, CollectionKernelPlan, GroupedMatMulPlan, MatMulClass, MatMulDims,
     MatMulPlan, MatMulShapes, OobPaddingPolicy, PackedAdmissionError, PackedDequantError,
@@ -188,9 +230,10 @@ pub use kernel_plan::{
     SIMDGROUP_MATMUL_MAX_N, SIMDGROUP_MATMUL_PARTIAL_SLOTS, SIMDGROUP_MATMUL_STAGING_SLOTS,
     SharedMemoryLayout, SimdgroupMatMulFacts, SsmConv1dPlan, SsmScanPlan, TRANSPOSE_WORKGROUP_X,
     TransposePlan, admit_quantized_gather, admit_quantized_matmul,
-    causal_softmax_row_reduction_admission, matmul_class_for_extents,
-    rmsnorm_row_reduction_admission, simdgroup_matmul_admission,
+    causal_softmax_row_reduction_admission, layernorm_row_reduction_admission,
+    matmul_class_for_extents, rmsnorm_row_reduction_admission, simdgroup_matmul_admission,
 };
+// Target-neutral physical layout facts and the layout table.
 pub use layout::{
     MirAggregateCarrier, MirAggregateFamily, MirAggregateLayout, MirAtomicLayout,
     MirDeviceMatrixLayout, MirDeviceVectorLayout, MirDeviceViewElement, MirDeviceViewLayout,
@@ -198,20 +241,26 @@ pub use layout::{
     MirPackedNumericFormat, MirPackedNumericLayout, MirScalarLayout, MirTensorLocusLayout,
     MirTensorStorageLayout, MirTensorStrideLayout, MirTensorViewLayout,
 };
+// Naming ledger shared by the text emitters.
 pub use names::{
     MirNames, ascii_literal_identity, external_function_import_name, octeti_literal_identity,
     regex_flags_literal_identity, regex_literal_flags_suffix, regex_pattern_literal_identity,
     text_literal_identity,
 };
+// The core node model (see `nodes.rs`).
 pub use nodes::*;
+// Shared vocabulary owned by radix-types; re-exported so MIR consumers need
+// one import.
 pub use radix_types::{
     CapabilityGap, KernelModule, Lowerability, MirAtomicOp, MirCollectionOp, MirKernelAxis,
     MirKernelBuiltin,
 };
+// Rank-2 matmul/reduction readiness rows (product reporting).
 pub use rank2_reduction_readiness::{
     Rank2ReductionReadinessPath, Rank2ReductionReadinessRow, Rank2ReductionReadinessStatus,
     rank2_reduction_readiness_rows,
 };
+// Shader contract records and code-to-contract converters.
 pub use shader_contract::{
     ContractProvenance, ShaderBoundResourceBinding, ShaderFragmentOutput, ShaderPipelineState,
     ShaderResourceBinding, ShaderStageIoRole, ShaderVarying, ShaderVertexAttribute,
@@ -225,41 +274,50 @@ pub use shader_contract::{
     varying_reflection_from_shader_contract, vertex_entry_from_shader_contract,
     vertex_format_from_code, vertex_input_reflection_from_shader_contract,
 };
+// Static-shape folding and device-materialization admission.
 pub use static_shape_fold::{
     FoldedShapeFact, ShapeFactSource, ShapeFoldError, ShapeFoldKind, ShapeFoldOutcome,
     ShapeFoldReport, ShapeFoldedAdmission, admit_device_shape_materialization, fold_static_shapes,
     fold_validated_device_program,
 };
+// Genus kernel-parameter struct layout resolution.
 pub use struct_layout::{
     MAX_STRUCT_LAYOUT_BYTES, MirStructField, MirStructLayout, StructLayoutRefusal,
     resolve_struct_layout,
 };
+// Tensor operation coverage-floor rows (product reporting).
 pub use tensor_operation_floor::{
     TensorOperationFloorFamily, TensorOperationFloorRow, TensorOperationFloorStatus,
     TensorOperationFloorTarget, required_tensor_operation_floor_families,
     tensor_operation_floor_rows,
 };
+// Tensor operation parity rows (product reporting).
 pub use tensor_operation_parity::{
     TensorOperationFamily, TensorOperationParityRow, TensorParityStatus, TensorParityTarget,
     indexed_access_parity,
 };
+// Placement and transfer policy rows (product reporting).
 pub use tensor_placement::{
     TensorPlacementFacet, TensorPlacementOperation, TensorPlacementPolicyRow,
     TensorPlacementStatus, tensor_placement_operations, tensor_placement_policy_rows,
 };
+// Tensor runtime ABI rows (product reporting).
 pub use tensor_runtime_abi::{
     TensorRuntimeAbiFacet, TensorRuntimeAbiRow, TensorRuntimeAbiStatus, TensorRuntimeAbiTarget,
     tensor_runtime_abi_rows,
 };
+// Systems-target tensor support rows (product reporting).
 pub use tensor_systems_target::{
     TensorSystemsTarget, TensorSystemsTargetLayout, TensorSystemsTargetRank,
     TensorSystemsTargetRow, TensorSystemsTargetStatus, selected_tensor_systems_family,
     tensor_systems_target_rows,
 };
+// Shared type-resolution helpers for the text probes.
 pub use ty::{
     MirTypeError, MirTypeLookup, constant_ty, index_projection_result_ty, option_chain_base_ty,
     option_payload_ty, place_base_ty,
 };
+// Validation entry points, the validation context, and the proof token.
 pub use validate::{
     DEFERRED_VECTOR_OP_SURVIVED, DetachedMir, INTEGER_PAYLOAD_I64_SENTINEL,
     INTEGER_PAYLOAD_U8_SENTINEL, INTEGER_PAYLOAD_U64_SENTINEL, MirEnumRepresentation,
@@ -267,12 +325,18 @@ pub use validate::{
     MirValidationContext, MirValidationError, ValidatedMir, validate_program,
     validate_program_with_device_roles,
 };
+// Read-only visitors and CFG successor enumeration.
 pub use visit::{
     terminator_successors, walk_operand, walk_place, walk_stmt, walk_terminator, walk_value,
 };
+// Wrapping-store region analysis.
 pub use wrapping_store::{
     WrappingStoreRegion, WrappingStoreSite, wrapping_reduce_width, wrapping_store_regions,
 };
 
-/// Field name for string-backed fac/cape handler error message projection.
+/// Field name of the built-in error-message projection: `.nuntius` on a
+/// `textus` or `ignotum` value reads the message text as an identity read of
+/// the payload (no copy, no method call). Type checking, MIR lowering and MIR
+/// validation all compare the projected field symbol against this constant,
+/// so the spelling of the built-in field has exactly one home.
 pub const HANDLER_MESSAGE_FIELD: &str = "nuntius";

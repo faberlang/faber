@@ -72,7 +72,7 @@ fn reduced_projection_fixture() -> WireDeviceProgram {
                         binding: 0,
                     },
                     access: WireResourceAccess::Read,
-                    generation: 1,
+                    generation: 0,
                     initialization: WireInitializationPolicy::HostProvided,
                 },
                 WireDeviceResource {
@@ -122,6 +122,265 @@ fn reduced_projection_fixture() -> WireDeviceProgram {
         dependencies: Vec::new(),
         relations: Vec::new(),
     }
+}
+
+/// A source-provided initial value has generation 0, distinct from the first
+/// kernel write; its explicit initialization fact admits the read.
+#[test]
+fn sequential_buffer_reuse_initial_generation_zero_admits_host_read() {
+    validate_wire_program(&reduced_projection_fixture())
+        .expect("generation 0 names the initialized caller-provided value");
+}
+
+/// A read-write generation starts at 1 while its read side consumes the
+/// zero-filled initial generation 0.
+#[test]
+fn sequential_buffer_reuse_read_write_generation_one_consumes_initial_zero() {
+    let mut wire = reduced_projection_fixture();
+    let resource = &mut wire.kernels[0].resources[0];
+    resource.buffer.role = WireBufferRole::InOut;
+    resource.access = WireResourceAccess::ReadWrite;
+    resource.generation = 1;
+    resource.initialization = WireInitializationPolicy::ZeroFill;
+    validate_wire_program(&wire)
+        .expect("read-write generation 1 consumes the independently initialized generation 0");
+}
+
+/// Generation 0 is reserved for an initial read, never a claimed producer.
+#[test]
+fn sequential_buffer_reuse_rejects_zero_write_generation() {
+    for access in [WireResourceAccess::Write, WireResourceAccess::ReadWrite] {
+        let mut wire = reduced_projection_fixture();
+        let resource = &mut wire.kernels[0].resources[0];
+        resource.buffer.role = WireBufferRole::InOut;
+        resource.access = access;
+        resource.generation = 0;
+        resource.initialization = WireInitializationPolicy::ZeroFill;
+        let error = validate_wire_program(&wire)
+            .expect_err("a write cannot claim the initial-read generation");
+        assert!(
+            matches!(
+                &error,
+                crate::error::FmirImageError::WireProgramInvalid { .. }
+            ),
+            "the decoder rejects zero on {access:?}: {error}"
+        );
+    }
+}
+
+/// The initial value cannot reuse generation 1: that number belongs to a
+/// kernel write, even when this fixture has no such producer.
+#[test]
+fn sequential_buffer_reuse_does_not_treat_generation_one_as_initial() {
+    let mut wire = reduced_projection_fixture();
+    wire.kernels[0].resources[0].generation = 1;
+    let error = validate_wire_program(&wire)
+        .expect_err("a read cannot use a write generation without its producer");
+    assert!(
+        matches!(
+            &error,
+            crate::error::FmirImageError::WireProgramInvalid { .. }
+        ),
+        "the decoder rejects the missing write-generation producer: {error}"
+    );
+}
+
+/// A write slot elsewhere is not enough to justify a read of its generation:
+/// without the carried producer-to-consumer edge, an independently rooted
+/// later writer cannot initialize the earlier read.
+#[test]
+fn sequential_buffer_reuse_rejects_a_read_without_its_producer_edge() {
+    let mut wire = reduced_projection_fixture();
+    wire.kernels[0].resources[0].generation = 1;
+    let (buffer, version, launch) = {
+        let input = &wire.kernels[0].resources[0];
+        (
+            input.buffer.clone(),
+            input.version.clone(),
+            wire.kernels[0].launch.clone(),
+        )
+    };
+    wire.kernels.push(WireKernelUnit {
+        function: 1,
+        entry: "late-writer".to_owned(),
+        plan: WireCollectionKernelPlan::Elementwise,
+        resources: vec![WireDeviceResource {
+            buffer,
+            version,
+            binding: WireBinding {
+                group: 0,
+                binding: 0,
+            },
+            access: WireResourceAccess::Write,
+            generation: 1,
+            initialization: WireInitializationPolicy::HostProvided,
+        }],
+        launch,
+    });
+    wire.launches.push(WireLaunchUnit {
+        id: 2,
+        kernel_index: 1,
+    });
+    wire.roots.push(2);
+
+    let error = validate_wire_program(&wire)
+        .expect_err("the later writer is not a producer dependency of the earlier read");
+    assert!(
+        matches!(
+            &error,
+            crate::error::FmirImageError::WireProgramInvalid { .. }
+        ),
+        "the decoder rejects a read without its producer edge: {error}"
+    );
+}
+
+/// A write in the same launch cannot satisfy the read side of another slot;
+/// that read observes the generation before the launch writes.
+#[test]
+fn sequential_buffer_reuse_rejects_same_launch_producer() {
+    let mut wire = reduced_projection_fixture();
+    wire.kernels[0].resources[0].buffer.role = WireBufferRole::InOut;
+    wire.kernels[0].resources[0].generation = 1;
+    let mut writer = wire.kernels[0].resources[0].clone();
+    writer.binding.binding = 2;
+    writer.access = WireResourceAccess::Write;
+    wire.kernels[0].resources.push(writer);
+
+    let error = validate_wire_program(&wire)
+        .expect_err("a same-launch write is not the generation read by that launch");
+    assert!(
+        matches!(
+            &error,
+            crate::error::FmirImageError::WireProgramInvalid { .. }
+        ),
+        "the decoder rejects a same-launch producer: {error}"
+    );
+}
+
+/// A declared writer with no launch cannot produce a generation consumed by
+/// an active reader.
+#[test]
+fn sequential_buffer_reuse_rejects_unlaunched_producer() {
+    let mut wire = reduced_projection_fixture();
+    wire.kernels[0].resources[0].buffer.role = WireBufferRole::InOut;
+    wire.kernels[0].resources[0].generation = 1;
+    let (buffer, version, launch) = {
+        let input = &wire.kernels[0].resources[0];
+        (
+            input.buffer.clone(),
+            input.version.clone(),
+            wire.kernels[0].launch.clone(),
+        )
+    };
+    wire.kernels.push(WireKernelUnit {
+        function: 1,
+        entry: "unlaunched-writer".to_owned(),
+        plan: WireCollectionKernelPlan::Elementwise,
+        resources: vec![WireDeviceResource {
+            buffer,
+            version,
+            binding: WireBinding {
+                group: 0,
+                binding: 0,
+            },
+            access: WireResourceAccess::Write,
+            generation: 1,
+            initialization: WireInitializationPolicy::HostProvided,
+        }],
+        launch,
+    });
+
+    let error = validate_wire_program(&wire)
+        .expect_err("an unlaunched kernel does not produce a consumed generation");
+    assert!(
+        matches!(
+            &error,
+            crate::error::FmirImageError::WireProgramInvalid { .. }
+        ),
+        "the decoder rejects an unlaunched producer: {error}"
+    );
+}
+
+/// A nonzero read on an unlaunched kernel is not a valid consumer, even when
+/// a different launched kernel claims its generation.
+#[test]
+fn sequential_buffer_reuse_rejects_unlaunched_consumer() {
+    let mut wire = reduced_projection_fixture();
+    wire.kernels[0].resources[0].buffer.role = WireBufferRole::InOut;
+    let (buffer, version, launch) = {
+        let input = &wire.kernels[0].resources[0];
+        (
+            input.buffer.clone(),
+            input.version.clone(),
+            wire.kernels[0].launch.clone(),
+        )
+    };
+    wire.kernels.push(WireKernelUnit {
+        function: 1,
+        entry: "writer".to_owned(),
+        plan: WireCollectionKernelPlan::Elementwise,
+        resources: vec![WireDeviceResource {
+            buffer: buffer.clone(),
+            version: version.clone(),
+            binding: WireBinding {
+                group: 0,
+                binding: 0,
+            },
+            access: WireResourceAccess::Write,
+            generation: 1,
+            initialization: WireInitializationPolicy::HostProvided,
+        }],
+        launch: launch.clone(),
+    });
+    wire.launches.push(WireLaunchUnit {
+        id: 2,
+        kernel_index: 1,
+    });
+    wire.roots.push(2);
+    wire.kernels.push(WireKernelUnit {
+        function: 2,
+        entry: "unlaunched-reader".to_owned(),
+        plan: WireCollectionKernelPlan::Elementwise,
+        resources: vec![WireDeviceResource {
+            buffer,
+            version,
+            binding: WireBinding {
+                group: 0,
+                binding: 0,
+            },
+            access: WireResourceAccess::Read,
+            generation: 1,
+            initialization: WireInitializationPolicy::HostProvided,
+        }],
+        launch,
+    });
+
+    let error = validate_wire_program(&wire)
+        .expect_err("an unlaunched kernel cannot consume a produced generation");
+    assert!(
+        matches!(
+            &error,
+            crate::error::FmirImageError::WireProgramInvalid { .. }
+        ),
+        "the decoder rejects an unlaunched consumer: {error}"
+    );
+}
+
+/// Generation 0 is not a general bypass: a kernel-initialized buffer cannot
+/// satisfy a read that occurs before its first write.
+#[test]
+fn sequential_buffer_reuse_requires_initialization_for_generation_zero() {
+    let mut wire = reduced_projection_fixture();
+    wire.kernels[0].resources[0].initialization = WireInitializationPolicy::KernelInitialized;
+    let error = validate_wire_program(&wire)
+        .expect_err("an initial read without a host or zero initialization fails closed");
+    assert!(
+        matches!(
+            &error,
+            crate::error::FmirImageError::WireProgramInvalid { .. }
+        ),
+        "the decoder rejects an uninitialized initial read: {error}"
+    );
 }
 
 /// A consistent reduced-resource projection admits at the decode boundary.

@@ -508,10 +508,31 @@ fn plain_callee_program(types: &mut TypeTable) -> MirProgram {
 /// Run the plain-callee entry under `Dispatch` with a dispatcher that claims
 /// `claimed` (if any), and return the run's return value plus the recorded
 /// dispatch calls.
-fn run_plain_callee(claimed: Option<MirFunctionId>) -> (Option<Value>, Vec<MirFunctionId>) {
+fn run_plain_callee(
+    claimed: Option<MirFunctionId>,
+    eligible: bool,
+) -> (Option<Value>, Vec<MirFunctionId>) {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let program = plain_callee_program(&mut types);
+    let mut program = plain_callee_program(&mut types);
+    if eligible {
+        program.functions[0].blocks[0].statements.insert(
+            0,
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: radix_mir::MirRuntimeCall {
+                        intrinsic: radix_mir::MirIntrinsic::EligibilityScope(
+                            radix_mir::MirEligibilityScopeOp::Enter,
+                        ),
+                        args: vec![],
+                        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+                    },
+                },
+                span: Span::default(),
+            },
+        );
+    }
     let context = MirValidationContext::new(&types);
     let mut host = BufferHost::default();
     let recorder = Rc::new(RefCell::new(Recorder {
@@ -541,12 +562,11 @@ fn run_plain_callee(claimed: Option<MirFunctionId>) -> (Option<Value>, Vec<MirFu
     (return_value, callees)
 }
 
-/// The dispatcher owns the fact that a device kernel exists for a plain
-/// function: a claim routes the call to it even though the callee carries no
-/// shader stage, and the dispatcher's value is the call's value.
+/// Within active eligibility permission, the dispatcher owns the fact that a
+/// proved variant exists for a plain function; a claim selects that variant.
 #[test]
 fn claims_dispatch_routes_a_claimed_plain_function_to_the_dispatcher() {
-    let (return_value, callees) = run_plain_callee(Some(PLAIN_CALLEE));
+    let (return_value, callees) = run_plain_callee(Some(PLAIN_CALLEE), true);
     assert_eq!(return_value, Some(Value::Int(DISPATCHED_VALUE)));
     assert_eq!(callees, vec![PLAIN_CALLEE]);
 }
@@ -555,7 +575,14 @@ fn claims_dispatch_routes_a_claimed_plain_function_to_the_dispatcher() {
 /// computes the call's value and nothing reaches the dispatcher.
 #[test]
 fn claims_dispatch_leaves_an_unclaimed_plain_function_local() {
-    let (return_value, callees) = run_plain_callee(None);
+    let (return_value, callees) = run_plain_callee(None, true);
     assert_eq!(return_value, Some(Value::Int(PLAIN_BODY_VALUE)));
     assert!(callees.is_empty(), "no dispatch record for a plain call");
+}
+
+#[test]
+fn claims_dispatch_does_not_authorize_a_plain_call_outside_scope() {
+    let (return_value, callees) = run_plain_callee(Some(PLAIN_CALLEE), false);
+    assert_eq!(return_value, Some(Value::Int(PLAIN_BODY_VALUE)));
+    assert!(callees.is_empty());
 }

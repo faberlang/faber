@@ -2701,6 +2701,24 @@ fn elementwise_only_multi_op_body_is_elementwise() {
 // -----------------------------------------------------------------------
 
 #[test]
+fn layer_norm_workgroup_descriptor_accounts_for_the_shared_reduction() {
+    let plan =
+        CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
+            dims: crate::kernel_plan::RowOpDims::Literal { rows: 3, width: 37 },
+            axis: 1,
+            epsilon_bits: 1e-5_f32.to_bits(),
+        });
+    assert_eq!(
+        plan_shared_memory_bytes(&plan, MirWorkgroupSize { x: 32, y: 1, z: 1 }),
+        32 * 4
+    );
+    assert_eq!(
+        plan_shared_memory_bytes(&plan, MirWorkgroupSize { x: 1, y: 1, z: 1 }),
+        0
+    );
+}
+
+#[test]
 fn elementwise_kernel_descriptor_carries_typed_facts() {
     let program = elementwise_device_program();
     let descriptors = launch_descriptors(&program);
@@ -5092,9 +5110,19 @@ fn distributed_sum_floor_is_the_tree_reduction_recipe() {
         RecipeKind::from_plan(&declared),
         RecipeKind::from_plan(&recognized)
     );
+    let declared_workgroup = MirWorkgroupSize {
+        x: declared_plan.workgroup_x,
+        y: 1,
+        z: 1,
+    };
+    let recognized_workgroup = MirWorkgroupSize {
+        x: tree.workgroup_x,
+        y: 1,
+        z: 1,
+    };
     assert_eq!(
-        plan_shared_memory_bytes(&declared),
-        plan_shared_memory_bytes(&recognized)
+        plan_shared_memory_bytes(&declared, declared_workgroup),
+        plan_shared_memory_bytes(&recognized, recognized_workgroup)
     );
     let _ = validation;
 }
@@ -5158,6 +5186,7 @@ fn data_flow_or_runtime_binds_runtime_dims_at_the_marker() {
     let runtime = rank2_tensor_ty_mixed(&mut types, [Err(0), Ok(4)]);
     let literal = rank2_tensor_ty(&mut types, [3, 5]);
     let overflow = rank2_tensor_ty(&mut types, [4_294_967_296, 4_294_967_296]);
+    let marker_collision = rank2_tensor_ty(&mut types, [RUNTIME_SHAPED_ELEMENT_COUNT, 1]);
     let expected_element_ty = f32_ty(&mut types);
     let validation = MirValidationContext::new(&types);
 
@@ -5174,6 +5203,18 @@ fn data_flow_or_runtime_binds_runtime_dims_at_the_marker() {
     assert_eq!(literal_count, 15);
 
     assert!(data_flow_element_ty_and_count_or_runtime(overflow, &validation).is_err());
+    let error = data_flow_element_ty_and_count_or_runtime(marker_collision, &validation)
+        .expect_err("a literal shape product cannot use the run-time marker");
+    assert_eq!(
+        error.message,
+        crate::tensor_type::DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE
+    );
+    let literal_error = data_flow_element_ty_and_count(marker_collision, &validation)
+        .expect_err("literal-only subchain counts also reserve the marker");
+    assert_eq!(
+        literal_error.message,
+        crate::tensor_type::DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE
+    );
 }
 
 #[test]
@@ -5354,16 +5395,27 @@ fn literal_data_flow_sites_still_fail_closed() {
     let mut types = TypeTable::new();
     let runtime = rank2_tensor_ty_mixed(&mut types, [Err(0), Ok(4)]);
 
-    // RMSNorm's gamma peer remains a literal-demanding data-flow resource.
+    // A run-time-shaped gamma may be bound as a resource, but the RMSNorm
+    // recipe still rejects a rank-2 affine peer when it resolves the plan.
     let mut rms = rms_norm_function(&mut types);
     rms.params[1].ty = runtime;
     rms.locals[1].ty = runtime;
     let validation = MirValidationContext::new(&types);
-    let error = transformer_shape_signature(&rms, MirCollectionOp::TensorRmsNorm, &validation)
-        .expect_err("runtime gamma stays literal-demanding");
+    let signature = transformer_shape_signature(&rms, MirCollectionOp::TensorRmsNorm, &validation)
+        .expect("runtime gamma receives a run-time-shaped resource marker");
     assert_eq!(
-        error.message,
-        "kernel collection op requires literal dimensions"
+        signature.extra_inputs[0].element_count,
+        RUNTIME_SHAPED_ELEMENT_COUNT
+    );
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &signature,
+            &rms,
+            &validation,
+            MirCollectionOp::TensorRmsNorm,
+        )
+        .is_none(),
+        "the RMSNorm recipe must still reject a rank-2 gamma peer"
     );
 
     // The batched-attention operand reader also keeps its literal law.
@@ -5748,4 +5800,34 @@ fn matmul_runtime_batched_signature_extents_follow_the_operands() {
     )
     .expect("only-K run-time batched matmul signature resolves");
     assert_eq!(signature.output.element_count, 105);
+}
+
+/// Tensor trigonometry is pointwise; unsupported math must still name its refusal.
+#[test]
+fn tensor_sin_cos_have_elementwise_kernel_plans() {
+    use radix_types::MirMathFunction;
+    for math in [MirMathFunction::Sin, MirMathFunction::Cos] {
+        let mut types = TypeTable::new();
+        let function = tensor_kernel_function(
+            &mut types,
+            4,
+            1,
+            &[(MirCollectionOp::TensorMath(math), vec![0], 1)],
+        );
+        let validation = MirValidationContext::new(&types);
+        let plan = kernel_plan_for_function(&function, &transformer_signature(4, 4), &validation)
+            .expect("tensor trigonometry has an elementwise plan");
+        assert!(plan.is_none(), "pointwise math needs no recipe: {math:?}");
+    }
+    let mut types = TypeTable::new();
+    let function = tensor_kernel_function(
+        &mut types,
+        4,
+        1,
+        &[(MirCollectionOp::TensorMath(MirMathFunction::Ln), vec![0], 1)],
+    );
+    let validation = MirValidationContext::new(&types);
+    let error = kernel_plan_for_function(&function, &transformer_signature(4, 4), &validation)
+        .expect_err("unimplemented tensor math remains unplannable");
+    assert!(error.message.contains("TensorMath(Ln)"), "{error}");
 }

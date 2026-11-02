@@ -17,6 +17,12 @@
       "phase": "build",
       "diagnostic_contains": "the process leaf is not supported on the llvm-text target",
       "reason": "The llvm-host target serves no process leaf yet: its leaf gate refuses a program that reaches a process route by name, before any LLVM is emitted."
+    },
+    "python": {
+      "outcome": "known-fail",
+      "phase": "emit",
+      "diagnostic_contains": "the process leaf is not supported on the python target (route `processus:identitas`)",
+      "reason": "The python target has no port of the process leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

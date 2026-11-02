@@ -55,6 +55,7 @@ fn commune_fields_round_trip_on_union_payload() {
         ],
     };
     let mut artifact = stub_artifact();
+    artifact.kernel_eligibility.functions.clear();
     artifact.hir.items = vec![HirItem {
         annotations: Vec::new(),
         id: HirId(0),

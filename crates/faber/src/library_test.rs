@@ -24,6 +24,24 @@ impl Drop for ConfiguredHomeReset {
     }
 }
 
+/// Restore the process working directory when the test ends, including on a
+/// failed assertion.
+struct RestoreCwd(PathBuf);
+
+impl RestoreCwd {
+    fn enter(dir: &Path) -> Self {
+        let previous = std::env::current_dir().expect("current dir");
+        std::env::set_current_dir(dir).expect("set current dir");
+        Self(previous)
+    }
+}
+
+impl Drop for RestoreCwd {
+    fn drop(&mut self) {
+        std::env::set_current_dir(&self.0).expect("restore current dir");
+    }
+}
+
 #[test]
 fn embedded_library_home_holds_norma_when_home_unset() {
     let _guard = env_guard();
@@ -123,6 +141,99 @@ fn configure_library_home_reads_manifest_paths_key() {
     let resolved = resolved_library_home().expect("manifest home");
     assert_eq!(resolved.path, package.join("vendor/libs"));
     assert_eq!(resolved.source, LibraryHomeSource::Configured);
+}
+
+#[test]
+fn manifest_walk_from_a_relative_probe_reaches_the_manifest_above_cwd() {
+    // From a package subdirectory, `faber format .` probes a relative path;
+    // the ancestors of a relative start stop at the empty path, so the walk
+    // never reached a manifest above the working directory. The probe must
+    // be absolutized before walking.
+    let _guard = env_guard();
+    let _configured = ConfiguredHomeReset::clear();
+
+    let root = tempfile::tempdir().expect("temp");
+    let package = root.path().join("pkg");
+    std::fs::create_dir_all(package.join("src")).expect("package src");
+    std::fs::write(
+        package.join("faber.toml"),
+        "[paths]\nlibrary_home = \"vendor/libs\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(package.join("src/main.fab"), "main {\n}\n").expect("source");
+
+    // The walk absolutizes the probe through `current_dir()`, and getcwd
+    // resolves a symlinked temp-root prefix (macOS `/var/folders/...` is
+    // `/private/var/folders/...`), so the expected home is spelled from the
+    // canonical temp root, not tempfile's spelling.
+    let home = std::fs::canonicalize(root.path())
+        .expect("canonical temp root")
+        .join("pkg")
+        .join("vendor/libs");
+
+    let _cwd = RestoreCwd::enter(&package.join("src"));
+    configure_library_home(None, Some(Path::new("main.fab")));
+
+    let resolved = resolved_library_home().expect("manifest home");
+    assert_eq!(
+        resolved.path, home,
+        "file probe must reach the manifest above the working directory"
+    );
+    drop(_cwd);
+
+    // The directory form of the same probe (`faber format .`).
+    let _cwd = RestoreCwd::enter(&package.join("src"));
+    configure_library_home(None, Some(Path::new(".")));
+
+    let resolved = resolved_library_home().expect("manifest home");
+    assert_eq!(
+        resolved.path, home,
+        "directory probe must reach the manifest above the working directory"
+    );
+}
+
+#[test]
+fn reconfigure_library_home_for_input_resolves_each_input_independently() {
+    // Several format inputs may sit under different manifests; each file
+    // must resolve its own `[paths] library_home`, and a file whose manifest
+    // selects none must not keep an earlier file's home.
+    let _guard = env_guard();
+    let _configured = ConfiguredHomeReset::clear();
+
+    let root = tempfile::tempdir().expect("temp");
+    let with_home = root.path().join("with-home");
+    std::fs::create_dir_all(with_home.join("src")).expect("package src");
+    std::fs::write(
+        with_home.join("faber.toml"),
+        "[paths]\nlibrary_home = \"home-a\"\n",
+    )
+    .expect("manifest");
+    let home_file = with_home.join("src/main.fab");
+    std::fs::write(&home_file, "main {\n}\n").expect("source");
+    let without_home = root.path().join("without-home");
+    std::fs::create_dir_all(without_home.join("src")).expect("package src");
+    let plain_file = without_home.join("src/main.fab");
+    std::fs::write(&plain_file, "main {\n}\n").expect("source");
+
+    reconfigure_library_home_for_input(&home_file, false);
+    let resolved = resolved_library_home().expect("configured home");
+    assert_eq!(resolved.path, with_home.join("home-a"));
+
+    reconfigure_library_home_for_input(&plain_file, false);
+    assert!(
+        radix::program::configured_library_home_setting().is_none(),
+        "a later input without a manifest home must not keep the earlier home"
+    );
+
+    // With the embedded fallback (format is a gated command) the same file
+    // resolves the embedded Norma home, the setting a single-input run gets.
+    reconfigure_library_home_for_input(&plain_file, true);
+    let embedded = embedded_runtime_root()
+        .expect("embedded runtime root")
+        .join("lib");
+    let installed = radix::program::configured_library_home_setting().expect("embedded home");
+    assert_eq!(installed, embedded);
+    assert!(installed.join("norma/src/fs.fab").is_file());
 }
 
 #[test]

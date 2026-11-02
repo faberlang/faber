@@ -1,12 +1,24 @@
-//! Hand-written JSON builders for CLI inspection command output.
+//! JSON fragments for source/CLI inspection, not compiler artifact encoding.
 //!
-//! Owns the narrow, deterministic JSON serializers used by [`super::inspect`]
-//! and [`escape_json`] for string safety. Delegates no compilation; this is a
-//! pure formatting surface that produces machine-readable inspection payloads
-//! without depending on a serialization framework contract.
+//! `services::inspect` supplies syntax, presentation, or CLI-analysis values;
+//! builders return owned JSON objects or explicitly documented array-item
+//! fragments. Collection order follows the input slices. Symbols must be
+//! resolved with their originating interner, and spans/IDs are copied without
+//! validation or remapping. The output is a debug summary rather than a complete
+//! AST/HIR schema or the versioned FHIR/FMIR format.
+//!
+//! Most formatting is hand-written with `escape_json` for source-derived strings;
+//! frontmatter delegates to `serde_json` and falls back to `null` on failure.
+//! Optional values generally render as `null`, while empty slices yield empty
+//! arrays or empty item fragments. Numeric CLI defaults are formatted directly;
+//! callers requiring strict JSON must supply finite floating-point defaults.
+//! These helpers perform no analysis, I/O, or process effects. Writes to owned
+//! strings have no recoverable formatting-error channel.
 
 use crate::diagnostics::DiagnosticConvert;
 use std::fmt::Write;
+/// Serialize parsed TOML frontmatter, or `null` if absent or serialization fails.
+/// No diagnostic distinguishes those two null cases on this inspection surface.
 pub(crate) fn frontmatter_json(frontmatter: Option<&crate::driver::FileFrontmatter>) -> String {
     match frontmatter {
         None => "null".to_owned(),
@@ -14,6 +26,10 @@ pub(crate) fn frontmatter_json(frontmatter: Option<&crate::driver::FileFrontmatt
     }
 }
 
+/// Return comma-separated AST trivia objects without enclosing array brackets.
+///
+/// Preserve slice order and body byte spans, resolving comment text through its
+/// own `interner`. Empty input returns an empty fragment, not `[]`.
 pub(crate) fn leading_trivia_json(trivia: &[crate::syntax::Trivia], interner: &crate::lexer::Interner) -> String {
     trivia
         .iter()
@@ -33,13 +49,13 @@ pub(crate) fn leading_trivia_json(trivia: &[crate::syntax::Trivia], interner: &c
         .join(", ")
 }
 
-/// HIR presentation sidecar inspection JSON (U-6).
+/// Summarize presentation owners, trivia attachments, structural ends, and entry anchor.
 ///
-/// Serializes the presentation layer — typed owners (anchor + kind + semantic
-/// back-reference), ordered trivia attachments, structural block ends, the
-/// program end, and the entry-start anchor — into the same narrow, hand-written
-/// JSON surface as the other inspection builders. Debug tooling only; never
-/// changes semantic behavior.
+/// `interner` must own the sidecar's comment symbols. IDs remain module-local;
+/// missing semantic references and a missing entry anchor render as `null`.
+/// Slice ordering is preserved. Authored-form witnesses and other unlisted
+/// sidecar fields are omitted, so this is not a presentation round-trip codec.
+/// The function does not validate owner/attachment coherence or alter HIR.
 pub(crate) fn presentation_json(
     presentation: &radix_hir::HirPresentation,
     interner: &crate::lexer::Interner,
@@ -121,7 +137,7 @@ pub(crate) fn presentation_json(
     out
 }
 
-/// Owner-kind name for inspection JSON.
+/// Map owner kinds to inspection labels, omitting variant-specific payloads.
 fn hir_owner_kind_name(kind: &radix_hir::HirTriviaOwnerKind) -> &'static str {
     match kind {
         radix_hir::HirTriviaOwnerKind::Item => "Item",
@@ -135,7 +151,8 @@ fn hir_owner_kind_name(kind: &radix_hir::HirTriviaOwnerKind) -> &'static str {
     }
 }
 
-/// Ordered HIR trivia entries for inspection JSON.
+/// Return ordered HIR trivia object fragments, resolving symbols in the matching interner.
+/// Like AST trivia formatting, this omits brackets and returns empty text for no trivia.
 fn hir_trivia_json(trivia: &[radix_hir::HirTrivia], interner: &crate::lexer::Interner) -> String {
     trivia
         .iter()
@@ -154,6 +171,10 @@ fn hir_trivia_json(trivia: &[radix_hir::HirTrivia], interner: &crate::lexer::Int
         .join(", ")
 }
 
+/// Return comma-separated annotation kind/span objects without brackets.
+///
+/// Only the variant label and body-relative span are retained, not arguments or
+/// nested annotation data. Empty input returns an empty fragment.
 pub(crate) fn annotation_json(annotations: &[crate::syntax::Annotation]) -> String {
     annotations
         .iter()
@@ -190,10 +211,15 @@ pub(crate) fn annotation_json(annotations: &[crate::syntax::Annotation]) -> Stri
         .join(", ")
 }
 
+/// Format CLI annotation analysis, including any partial command model and errors.
+///
+/// JSON success is exactly an empty analysis error list. `program == None`
+/// renders as `null`, which can be valid for a non-CLI source. This summarizes
+/// annotation analysis only, not successful semantic compilation or execution.
 pub(crate) fn cli_analysis_json(analysis: &crate::cli::CliAnalysis) -> String {
     let mut out = String::new();
     out.push_str("{\n");
-    writeln!(out, "  \"mode\": \"{}\",", cli_mode_name(&analysis.mode)).ok();
+    writeln!(out, "  \"mode\": \"{}\",", cli_mode_name(analysis.mode)).ok();
     writeln!(out, "  \"success\": {},", analysis.errors.is_empty()).ok();
     if let Some(program) = &analysis.program {
         out.push_str("  \"program\": ");
@@ -206,6 +232,7 @@ pub(crate) fn cli_analysis_json(analysis: &crate::cli::CliAnalysis) -> String {
     out
 }
 
+/// Keep CLI-analysis diagnostics in encounter order within a complete JSON array.
 fn cli_analysis_errors_json(errors: &[crate::semantic::SemanticError]) -> String {
     format!(
         "[{}]",
@@ -217,6 +244,8 @@ fn cli_analysis_errors_json(errors: &[crate::semantic::SemanticError]) -> String
     )
 }
 
+/// Render only a diagnostic message and span; synthetic source identity is not exposed.
+/// Location text is not reconstructed from the empty source passed to the converter.
 fn cli_analysis_error_json(err: &crate::semantic::SemanticError) -> String {
     let diagnostic = crate::diagnostics::Diagnostic::from_semantic_error("<cli>", "", err);
     format!(
@@ -227,6 +256,8 @@ fn cli_analysis_error_json(err: &crate::semantic::SemanticError) -> String {
     )
 }
 
+/// Render the normalized CLI model with cosmetic indentation, preserving list order.
+/// Optional version/description values remain distinct from empty strings via `null`.
 fn cli_program_json(program: &crate::cli::CliProgram, indent: usize) -> String {
     let pad = " ".repeat(indent);
     let inner = " ".repeat(indent + 2);
@@ -234,7 +265,7 @@ fn cli_program_json(program: &crate::cli::CliProgram, indent: usize) -> String {
     out.push_str("{\n");
     writeln!(out, "{inner}\"name\": \"{}\",", escape_json(&program.name)).ok();
     writeln!(out, "{inner}\"entry_args\": \"{}\",", escape_json(&program.entry_args)).ok();
-    writeln!(out, "{inner}\"mode\": \"{}\",", cli_mode_name(&program.mode)).ok();
+    writeln!(out, "{inner}\"mode\": \"{}\",", cli_mode_name(program.mode)).ok();
     writeln!(out, "{inner}\"version\": {},", json_string_opt(program.version.as_deref())).ok();
     writeln!(
         out,
@@ -256,6 +287,7 @@ fn cli_program_json(program: &crate::cli::CliProgram, indent: usize) -> String {
     out
 }
 
+/// Render commands in normalized-model order; empty input yields `[]`.
 fn cli_commands_json(commands: &[crate::cli::CliCommand]) -> String {
     format!(
         "[{}]",
@@ -267,6 +299,7 @@ fn cli_commands_json(commands: &[crate::cli::CliCommand]) -> String {
     )
 }
 
+/// Preserve the command path and aliases as arrays rather than flattening qualified names.
 fn cli_command_json(command: &crate::cli::CliCommand) -> String {
     format!(
         "{{ \"path\": [{}], \"function\": \"{}\", \"aliases\": [{}], \"description\": {}, \"options\": {}, \"operands\": {} }}",
@@ -279,6 +312,7 @@ fn cli_command_json(command: &crate::cli::CliCommand) -> String {
     )
 }
 
+/// Keep declared option order for command-model inspection, including an empty array.
 fn cli_options_json(options: &[crate::cli::CliOption]) -> String {
     format!(
         "[{}]",
@@ -290,6 +324,7 @@ fn cli_options_json(options: &[crate::cli::CliOption]) -> String {
     )
 }
 
+/// Render option binding/type and optional spellings/default without resolving target flags.
 fn cli_option_json(option: &crate::cli::CliOption) -> String {
     format!(
         "{{ \"binding\": \"{}\", \"type\": \"{}\", \"short\": {}, \"long\": {}, \"global\": {}, \"flag\": {}, \"default\": {} }}",
@@ -303,6 +338,7 @@ fn cli_option_json(option: &crate::cli::CliOption) -> String {
     )
 }
 
+/// Preserve operand order, which determines positional command-line meaning.
 fn cli_operands_json(operands: &[crate::cli::CliOperand]) -> String {
     format!(
         "[{}]",
@@ -314,6 +350,7 @@ fn cli_operands_json(operands: &[crate::cli::CliOperand]) -> String {
     )
 }
 
+/// Expose rest/global posture alongside the normalized binding, type, and default.
 fn cli_operand_json(operand: &crate::cli::CliOperand) -> String {
     format!(
         "{{ \"binding\": \"{}\", \"type\": \"{}\", \"rest\": {}, \"global\": {}, \"default\": {} }}",
@@ -325,6 +362,9 @@ fn cli_operand_json(operand: &crate::cli::CliOperand) -> String {
     )
 }
 
+/// Retain default kind tags so explicit nil differs from no default (`null`).
+/// Expression defaults remain source text, not evaluated values. Float values
+/// are interpolated directly; strict JSON requires callers to exclude non-finite values.
 fn cli_default_json(default: Option<&crate::cli::CliDefault>) -> String {
     match default {
         Some(crate::cli::CliDefault::Text(value)) => {
@@ -341,7 +381,8 @@ fn cli_default_json(default: Option<&crate::cli::CliDefault>) -> String {
     }
 }
 
-fn cli_mode_name(mode: &crate::cli::CliMode) -> &'static str {
+/// Use inspection spellings rather than Rust debug names for CLI mode.
+fn cli_mode_name(mode: crate::cli::CliMode) -> &'static str {
     match mode {
         crate::cli::CliMode::NotCli => "not-cli",
         crate::cli::CliMode::SingleCommand => "single-command",
@@ -349,6 +390,7 @@ fn cli_mode_name(mode: &crate::cli::CliMode) -> &'static str {
     }
 }
 
+/// Use canonical semantic CLI type labels, independent of reader locale.
 fn cli_type_name(ty: &crate::cli::CliType) -> &'static str {
     match ty {
         crate::cli::CliType::Textus => "textus",
@@ -362,6 +404,7 @@ fn cli_type_name(ty: &crate::cli::CliType) -> &'static str {
     }
 }
 
+/// Render absent strings as JSON null, keeping present empty strings as `""`.
 fn json_string_opt(value: Option<&str>) -> String {
     match value {
         Some(value) => format!("\"{}\"", escape_json(value)),
@@ -369,6 +412,7 @@ fn json_string_opt(value: Option<&str>) -> String {
     }
 }
 
+/// Quote and join string values without brackets; empty input yields an empty fragment.
 fn json_string_array_items(values: &[String]) -> String {
     values
         .iter()
@@ -377,11 +421,11 @@ fn json_string_array_items(values: &[String]) -> String {
         .join(", ")
 }
 
-/// Escape special characters for hand-written `JSON` inspection strings.
+/// Escape a string's contents for JSON, without adding surrounding quotes.
 ///
-/// The inspection commands use narrow, deterministic `JSON` builders instead of a
-/// public serialization contract. This helper keeps those surfaces valid for
-/// strings that come from source text or diagnostics.
+/// Quotes, backslashes, and control characters are escaped; other Unicode is
+/// retained. Empty input returns empty text. This is a string-fragment helper,
+/// not a serializer for raw JSON or a validator of the surrounding document.
 #[must_use]
 pub(crate) fn escape_json(s: &str) -> String {
     let mut escaped = String::with_capacity(s.len());

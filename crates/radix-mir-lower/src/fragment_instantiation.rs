@@ -1,11 +1,28 @@
-//! Per-instantiation nucleum-fragment checking after shape finalization.
+//! Check device-call contexts and specialized signatures before MIR composition.
 //!
-//! Every call from an `Entry` or `Fragment` is checked against the callee's
-//! specialized signature. Under the v2 device contract (DFV2-4) a device
-//! caller may call any concrete device function — entry or helper — so the
-//! remaining matrix rows reject only non-device callees (host callables,
-//! graphics stages) and host callers of fragments. Errors are call-site
-//! primary; the callee definition is a secondary span.
+//! Inputs are shape-finalized concrete functions with their monomorphization records, semantic
+//! type arena, rebuilt layout table, source device roles, optional semantic effect summaries,
+//! and explicit device-function metadata for synthetic closures and inferred kernel variants.
+//! These tables must share the functions' identity namespaces. This pass reads them without
+//! mutation and returns structured diagnostics whose primary spans are call sites and whose
+//! optional secondary spans identify callee definitions. It does not instantiate templates,
+//! alter the type arena, or splice function bodies; those operations live in `lower` and
+//! `fragment_composition`.
+//!
+//! Kernel-to-kernel and supported device-helper calls receive signature, shape, layout, mode,
+//! target-type, return, and effect checks. The current context matrix still rejects a fragment
+//! calling a kernel-role function, device code calling host/graphics functions, and host or
+//! graphics code calling a device fragment. Host calls to kernels remain launch boundaries.
+//! A compute stage or absent source definition alone does not establish device identity.
+//!
+//! This is an additional pre-composition check, not a replacement for general MIR validation.
+//! Unresolved direct callees receive no signature checks, though explicit unmatched generic
+//! calls can still be refused by source-role checks. Constants and projected places have no
+//! inferred type here, and absent effect summaries do not imply an error. An empty diagnostic
+//! vector therefore proves only the checks implemented here passed.
+//! `lower::apply_device_form_lowering` rejects errors before `fragment_composition` rewrites
+//! bodies and the caller validates the resulting MIR. This module does not emit diagnostics,
+//! perform I/O, launch tools, or execute device code.
 
 use handroll::FxHashMap;
 use radix_diagnostics::DiagnosticArg;
@@ -22,23 +39,41 @@ use radix_semantic::{
     passes::fragment_definition::{DeviceEffectKind, FragmentEffectTable},
 };
 
+/// Diagnostic issue for a call forbidden by the caller/callee role matrix.
+/// Indirect calls from device code also use this issue when no direct callee can be checked.
+/// An unmatched explicit specialization can carry it based on its source's role alone.
 pub const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
+/// Diagnostic issue for specialized binding, shape, layout, argument, mode, target, return,
+/// or effect failures; the diagnostic's `reason` selects the failed check.
 pub const ISSUE_TYPE: &str = "nucleum_fragment_type";
-/// A kernel that inlines a throwing (`⇥ text`) kernel must itself declare
-/// `⇥ text`: the callee's constant throws become throw sites of the caller.
+/// Diagnostic issue when a `TryCall` to a text-error device callee has no matching caller channel.
+/// Composition can retain a callee's error return inside the caller, so the caller must also
+/// declare the direct primitive text error type recognized by this checker.
 pub const ISSUE_THROW_CALLER: &str = "nucleum_fragment_throw_caller";
 
-/// One instantiation or matrix diagnostic.
+/// A call-context or specialization failure, without diagnostic rendering side effects.
+///
+/// Match the issue and named facts for diagnostic identity rather than [`Self::message`] prose.
+/// The checker usually reports the first failed obligation per call and continues to other calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FragmentInstantiationError {
+    /// Catalog issue identifying a context, specialization, or caller error-channel failure.
     pub issue: &'static str,
+    /// Failed obligation, such as `bindings`, `shape`, `argument`, or `caller_not_failable`.
     pub reason: &'static str,
+    /// Primary span of the ordinary call statement or `TryCall` terminator.
     pub span: Span,
+    /// Callee definition span, including a same-source body used only for role classification.
+    /// `None` means no body supplied a location, not that the source's role was unknown.
     pub definition_span: Option<Span>,
+    /// Named rendering facts: `caller` plus `expected`/`actual` when that check provides them.
+    /// Missing facts and an empty vector are allowed by the diagnostic carrier.
     pub args: Vec<DiagnosticArg>,
 }
 
 impl FragmentInstantiationError {
+    /// Render developer-facing English prose without emitting it or rendering source locations.
+    /// Unknown issues or unrecognized type-check reasons fall back to `issue: reason`.
     #[must_use]
     pub fn message(&self) -> String {
         let rendered = match self.issue {
@@ -70,6 +105,7 @@ fn nucleum_fragment_context_message(reason: &str, args: &[DiagnosticArg]) -> Str
     .to_owned()
 }
 
+/// Format the first failing specialization check using optional expected/actual labels.
 fn nucleum_fragment_type_message(reason: &str, args: &[DiagnosticArg]) -> Option<String> {
     let expected = arg_value(args, "expected");
     let actual = arg_value(args, "actual");
@@ -103,20 +139,26 @@ fn nucleum_fragment_type_message(reason: &str, args: &[DiagnosticArg]) -> Option
     })
 }
 
+/// Roles for call legality, not entry visibility or a guarantee of executable backend support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoleKind {
+    /// A source kernel or inferred kernel entry/helper, including private compute helpers.
     Entry,
+    /// A source fragment or inferred fragment-role helper, not a graphics fragment stage.
     Fragment,
     /// A source-less synthetic kernel closure: device-side for call checking
     /// (kernel callers and fragments compose it; host callers launch it),
     /// never a launch entry. Classified only through the explicit metadata
     /// carrier — never from `source: None`, a name, or the compute stage.
     SyntheticKernel,
+    /// A vertex or graphics-fragment stage without a stronger source/metadata role.
     Graphics,
+    /// No proven device identity; a compute stage alone still lands here.
     Ordinary,
 }
 
 impl RoleKind {
+    /// Stable diagnostic label; graphics stages share the host-side label for call checking.
     fn caller_arg(self) -> &'static str {
         match self {
             Self::Entry => "entry",
@@ -127,10 +169,43 @@ impl RoleKind {
     }
 }
 
-/// Check every nucleum-relevant call against the specialized signature and
-/// matrix, with the explicit metadata carrier for source-less synthetic
-/// kernel closures (KCM-05). Programs lowered without kernel closures pass
-/// no rows and classify exactly as before.
+/// Check direct ordinary/failable calls involving device functions without changing the MIR.
+///
+/// Supply functions after specialization and shape finalization, with unique function IDs and
+/// coherent function-local identities. All semantic `TypeId`s must address `types`; `layouts`
+/// must have been built from that finalized arena. Monomorphization/source-role records and
+/// device-origin `metadata` must use this program's IDs. Empty metadata is appropriate only
+/// when source roles suffice: synthetic closures and inferred variants cannot be recognized
+/// from a compute stage or an absent source definition. This function checks existing instances;
+/// it never creates a missing specialization.
+///
+/// Kernel and synthetic-kernel callers may call any device role. Fragment callers may call
+/// fragments or synthetic closures, but not kernel-role functions. Host/graphics callers may
+/// launch kernels or synthetic closures without signature checks here, but cannot call
+/// fragments. Device callers cannot call host/graphics functions or indirect targets.
+///
+/// `summaries` optionally adds the semantic device-effect allowlist check. `None`, an absent
+/// source definition, or a missing summary row skips that additional check, but signature flags
+/// still reject async/generator or incompatible error channels for checked device pairs. Lane
+/// parameters are implicit iteration bindings and consume no call arguments. A `None`
+/// destination discards the normal result and skips its destination-type comparison; it does
+/// not skip parameter, target-type, or effect checks.
+///
+/// # Errors
+/// Returns diagnostics in function/block traversal order, with statement calls before each
+/// block's `TryCall` terminator. Usually only the first failing obligation per call is reported.
+/// No diagnostics means the implemented context/signature checks passed, not that MIR is valid:
+/// unresolved direct targets have no signature checks, though explicit unmatched specializations
+/// can receive role-only diagnostics. Indirect device calls are rejected; projected places and
+/// constants defer type checking to general validation, while still receiving mode checks.
+/// The target-type allowlist is shallow for aggregate types and independent of any selected
+/// backend. Run MIR validation on the result of subsequent composition before constructing a
+/// validated-program token. A nonempty result rejects this pre-composition boundary; no input
+/// has been modified.
+///
+/// # Panics
+/// Invalid semantic type IDs can panic through arena indexing. Alias chains must be acyclic;
+/// the local alias resolver recurses without a cycle guard.
 #[must_use]
 pub fn check_with_metadata(
     functions: &[MirFunction],
@@ -147,6 +222,9 @@ pub fn check_with_metadata(
         if let Some(source) = function.source {
             functions_by_source.entry(source).or_insert(function);
         }
+        // Value IDs are function-local, so the same numeric ID in two callers can carry
+        // unrelated types. Collect types without using block order as a dominance proof;
+        // general MIR validation still checks whether each use is available in its block.
         for block in &function.blocks {
             for statement in &block.statements {
                 if let MirStatementKind::Assign { value, .. } = &statement.kind {
@@ -174,6 +252,9 @@ pub fn check_with_metadata(
     checker.errors
 }
 
+/// Read-only call environment and accumulated diagnostics for one check invocation.
+/// Source lookup retains the first function for a definition; value lookup is function-scoped
+/// and retains the first assignment type for each value ID. Neither lookup proves dominance.
 struct InstantiationChecker<'a> {
     functions: &'a [MirFunction],
     function_index: MirFunctionIndex,
@@ -189,6 +270,9 @@ struct InstantiationChecker<'a> {
 }
 
 impl<'a> InstantiationChecker<'a> {
+    /// Visit only ordinary Call statements and `TryCall` terminators, not runtime intrinsics,
+    /// optional-chain calls, or captured intrinsic statement bodies. General validation owns
+    /// those representations; this pass does not descend into them.
     fn check_program(&mut self) {
         for function in self.functions {
             let caller = self.role_of_function(function);
@@ -213,6 +297,8 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Resolve and classify first: host launch boundaries deliberately bypass specialization
+    /// checks here, while a device-side indirect call has no checkable concrete signature.
     fn check_call(
         &mut self,
         caller: RoleKind,
@@ -224,7 +310,11 @@ impl<'a> InstantiationChecker<'a> {
         span: Span,
     ) {
         let Some((callee_id, callee_role, definition_span)) = self.resolve_callee(target) else {
-            if matches!(caller, RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel)
+            // Missing specialization is not permission to check a different instance's
+            // signature. Source-role facts remain usable for context refusals, however.
+            if let Some((callee_role, definition_span)) = self.uninstantiated_definition_role(target) {
+                self.check_uninstantiated_role(caller, callee_role, span, definition_span);
+            } else if matches!(caller, RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel)
                 && matches!(target, MirCallee::Closure(_) | MirCallee::Value(_))
             {
                 self.context(caller, "host_callable", span, None);
@@ -232,14 +322,10 @@ impl<'a> InstantiationChecker<'a> {
             return;
         };
         match (caller, callee_role) {
-            // DFV2-4 (v2 design §1): device code may call device code —
-            // entry or helper — and the call composes. Role-based call
-            // legality is gone; the former `nested_dispatch` reject is now
-            // the ordinary typed instantiation check.
-            // KCM-05: a synthetic kernel closure is device-side for its
-            // callers — a kernel caller or fragment composes it, it composes
-            // entries/helpers itself, and a host caller's direct call is the
-            // launch boundary (unmatched, so legal).
+            // Supported device pairs need typed instantiation, not a launch: composition
+            // removes the call. The separate fragment-to-entry row below remains forbidden.
+            // Synthetic kernels use explicit origin metadata and can participate on either
+            // side; a host call to one falls through as a launch boundary.
             (RoleKind::Entry, RoleKind::Entry)
             | (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Fragment)
             | (RoleKind::Entry | RoleKind::Fragment, RoleKind::SyntheticKernel)
@@ -260,6 +346,9 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Check in diagnostic-priority order, stopping at the first failed obligation for this call.
+    /// Solved bindings must precede layout/type inspection because those checks need concrete
+    /// signatures. More specific shape/layout failures precede generic argument mismatches.
     fn check_instantiation(
         &mut self,
         caller: RoleKind,
@@ -287,6 +376,8 @@ impl<'a> InstantiationChecker<'a> {
             self.ty(caller, "layout", span, definition_span, Some(&expected), Some(&actual));
             return;
         }
+        // Shape/layout checks intentionally precede arity diagnostics, but must use the
+        // identical lane-filtered parameter list or a lane would shift every argument pair.
         let callable_params = sig
             .params
             .iter()
@@ -338,9 +429,8 @@ impl<'a> InstantiationChecker<'a> {
             return;
         }
         if failable && throws_text(self.types, sig) {
-            // U9-6b: a throwing kernel composes into a caller that can
-            // itself throw its text; its constant throws become the
-            // caller's throw sites.
+            // A composed error return can become the caller's own throw site, so even a
+            // locally handled TryCall requires the caller's text error channel here.
             if !throws_text(self.types, caller_fn) {
                 self.errors.push(FragmentInstantiationError {
                     issue: ISSUE_THROW_CALLER,
@@ -359,6 +449,11 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Require no generic occurrences in the signature within `type_contains_param`'s coverage
+    /// and, for generic definitions, a matching monomorphization record. Nominal fields and
+    /// inference holes are not independently proved concrete by that helper. Callee resolution
+    /// already selected the candidate instance; this check does not independently compare a
+    /// complete type/shape argument key.
     fn bindings_solved(&self, callee: &MirCallee, sig: &MirFunction) -> bool {
         if signature_has_unsolved_params(self.types, sig) {
             return false;
@@ -385,6 +480,8 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Compare same-kind tensor/vector/matrix/sparse shapes by semantic index equality,
+    /// not numerical `IndexId` equality. Unknown operand types are deferred, not defaulted.
     fn shape_mismatch(
         &self,
         caller_fn: &MirFunction,
@@ -409,6 +506,11 @@ impl<'a> InstantiationChecker<'a> {
         None
     }
 
+    /// Compare physical layout kinds only for recognized device-array parameter types.
+    /// Only `MirLayoutKind` equality is tested, not equality of layout-row identities or every
+    /// layout property. A missing expected layout ends this search with no mismatch and is
+    /// rejected by target checking; a missing actual layout is a mismatch once the expected
+    /// layout is known.
     fn layout_mismatch(
         &self,
         caller_fn: &MirFunction,
@@ -438,6 +540,10 @@ impl<'a> InstantiationChecker<'a> {
         None
     }
 
+    /// Return the first unsafe parameter/return label, also requiring parameter array layouts.
+    /// Includes lane parameters, unlike argument pairing. Return layouts, the error type, and
+    /// recursive aggregate field/element safety are not checked here; error-channel legality
+    /// is handled by the effect checks. No target selector is supplied to this allowlist.
     fn target_illegal_type(&self, sig: &MirFunction) -> Option<String> {
         for param in &sig.params {
             if !self.is_device_safe_type(param.ty) {
@@ -453,6 +559,11 @@ impl<'a> InstantiationChecker<'a> {
         None
     }
 
+    /// Always enforce signature-level effects, then filter any available semantic summary.
+    /// Missing summaries are permissive; this helper does not infer effects from the MIR body
+    /// or compare caller/callee summaries. Only argument reads/writes, fragment calls, and device
+    /// intrinsics are admitted from a present summary. Text throwing is admitted separately
+    /// through the signature when `allow_text_throw` is true.
     fn effect_fits(&self, sig: &MirFunction, allow_text_throw: bool) -> bool {
         if (sig.error_ty.is_some() && !(allow_text_throw && throws_text(self.types, sig)))
             || sig.is_async
@@ -480,6 +591,57 @@ impl<'a> InstantiationChecker<'a> {
         })
     }
 
+    /// Classify an explicit definition even when its requested specialization was
+    /// not instantiated. The source body is consulted only for its role and
+    /// definition location, never as a substitute signature.
+    fn uninstantiated_definition_role(&self, callee: &MirCallee) -> Option<(RoleKind, Option<Span>)> {
+        let MirCallee::Definition { source, type_args } = callee else {
+            return None;
+        };
+        if type_args.is_empty() {
+            return None;
+        }
+        if let Some(function) = self.functions_by_source.get(source) {
+            return Some((self.role_of_function(function), Some(function.span)));
+        }
+        let role = match self.roles.get(source)? {
+            MirDeviceRole::Kernel => RoleKind::Entry,
+            MirDeviceRole::Fragment => RoleKind::Fragment,
+        };
+        Some((role, None))
+    }
+
+    /// Apply role-only prohibitions when an explicit specialization is absent.
+    /// Signature obligations require the exact requested instance and are not
+    /// inferred from a different same-source body.
+    fn check_uninstantiated_role(
+        &mut self,
+        caller: RoleKind,
+        target_role: RoleKind,
+        span: Span,
+        definition_span: Option<Span>,
+    ) {
+        let reason = match (caller, target_role) {
+            (RoleKind::Fragment, RoleKind::Entry) => Some("entry_callee"),
+            (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Graphics) => {
+                Some("graphics_stage")
+            }
+            (RoleKind::Ordinary | RoleKind::Graphics, RoleKind::Fragment)
+            | (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Ordinary) => {
+                Some("host_callable")
+            }
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            self.context(caller, reason, span, definition_span);
+        }
+    }
+
+    /// Prefer the first source/type-argument monomorphization, then the first same-source body.
+    /// As in composition's resolver, the same-source fallback applies only to a callee without
+    /// explicit type arguments: explicit arguments that match no monomorphization are unresolved,
+    /// never a different same-source specialization. Shape arguments are not compared.
+    /// `None` means unresolved or indirect, not a host role.
     fn resolve_callee(&self, callee: &MirCallee) -> Option<(MirFunctionId, RoleKind, Span)> {
         let function = match callee {
             MirCallee::Function(id) => self.function_by_id(*id)?,
@@ -488,13 +650,33 @@ impl<'a> InstantiationChecker<'a> {
                 .iter()
                 .find(|mono| mono.key.source == *source && (type_args.is_empty() || &mono.key.type_args == type_args))
                 .and_then(|mono| self.function_by_id(mono.function))
-                .or_else(|| self.functions_by_source.get(source).copied())?,
+                .or_else(|| {
+                    // Only a callee without explicit type args names its source
+                    // plainly; explicit args that match no monomorphization are
+                    // unresolved, never an arbitrary same-source body.
+                    if !type_args.is_empty() {
+                        return None;
+                    }
+                    self.functions_by_source.get(source).copied()
+                })?,
             MirCallee::Closure(_) | MirCallee::Value(_) => return None,
         };
         Some((function.id, self.role_of_function(function), function.span))
     }
 
+    /// Recognize inferred entries before source roles, then synthetic closures and inferred
+    /// helpers. Source roles override the latter two origins; inferred helpers use the row's
+    /// role. Keep this device classification aligned with `fragment_composition::role_of`.
+    /// Only when no device identity was established do vertex/fragment shader stages select
+    /// Graphics; a compute stage alone remains Ordinary.
     fn role_of_function(&self, function: &MirFunction) -> RoleKind {
+        if self
+            .metadata
+            .get(&function.id)
+            .is_some_and(|row| row.origin == MirFunctionOrigin::InferredKernelEntry)
+        {
+            return RoleKind::Entry;
+        }
         if let Some(source) = function.source {
             match self.roles.get(&source) {
                 Some(MirDeviceRole::Kernel) => return RoleKind::Entry,
@@ -502,10 +684,8 @@ impl<'a> InstantiationChecker<'a> {
                 None => {}
             }
         }
-        // The explicit metadata carrier classifies source-less synthetic
-        // kernel closures; without it a source-less compute-stage function
-        // has no proven device identity and is never admitted as an entry
-        // (fail-closed selection — KCM-05).
+        // Require explicit origin evidence for a synthetic closure. An absent source or compute
+        // stage is not evidence, and inferred helpers below have their own role-bearing origin.
         if self
             .metadata
             .get(&function.id)
@@ -513,16 +693,35 @@ impl<'a> InstantiationChecker<'a> {
         {
             return RoleKind::SyntheticKernel;
         }
+        if self
+            .metadata
+            .get(&function.id)
+            .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::InferredKernelHelper)
+        {
+            return if self
+                .metadata
+                .get(&function.id)
+                .is_some_and(|row| row.role == MirDeviceRole::Kernel)
+            {
+                RoleKind::Entry
+            } else {
+                RoleKind::Fragment
+            };
+        }
         match function.shader_stage {
             Some(MirKernelShaderStage::Fragment | MirKernelShaderStage::Vertex) => RoleKind::Graphics,
             Some(MirKernelShaderStage::Compute) | None => RoleKind::Ordinary,
         }
     }
 
+    /// Resolve a program-scoped function ID using the index built for this immutable slice;
+    /// an unknown ID returns `None` rather than becoming a host-function classification.
     fn function_by_id(&self, id: MirFunctionId) -> Option<&'a MirFunction> {
         self.function_index.function(self.functions, id)
     }
 
+    /// Recover types only where this checker has semantic evidence. Constants and projected
+    /// places return `None` and skip specialized type comparisons, not mode checks.
     fn operand_ty(&self, function: &MirFunction, operand: &MirOperand) -> Option<MirType> {
         match operand {
             MirOperand::Place(place) => Self::place_ty(function, place),
@@ -559,6 +758,7 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Compare semantic identities after alias expansion; layout equality is a separate check.
     fn types_fit(&self, expected: MirType, actual: MirType) -> bool {
         self.types.equals(
             resolve_ty(self.types, expected.semantic_id()),
@@ -566,6 +766,8 @@ impl<'a> InstantiationChecker<'a> {
         )
     }
 
+    /// Expose shape indices only for matching outer array kinds; kind/type mismatches belong
+    /// to the later argument comparison rather than being mislabeled as shape errors.
     fn tensor_shape_pair(
         &self,
         expected: MirType,
@@ -586,6 +788,8 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Select outer array kinds that require layout evidence after alias expansion.
+    /// Applied wrappers are not peeled here, unlike the outer-type safety allowlist.
     fn needs_device_layout(&self, ty: MirType) -> bool {
         matches!(
             self.types.get(resolve_ty(self.types, ty.semantic_id())),
@@ -601,6 +805,8 @@ impl<'a> InstantiationChecker<'a> {
         type_label(self.types, ty.semantic_id())
     }
 
+    /// Enforce only addressability: borrow/move modes require a Place operand.
+    /// Mutability, ownership, and projection validity are not established by this predicate.
     fn mode_legal(expected: MirParamMode, arg: &MirOperand) -> bool {
         match expected {
             MirParamMode::Owned | MirParamMode::Lane | MirParamMode::LaneInherited => true,
@@ -608,6 +814,7 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Keep context refusals structured even when no callee definition span can be recovered.
     fn context(&mut self, caller: RoleKind, reason: &'static str, span: Span, definition_span: Option<Span>) {
         self.errors.push(FragmentInstantiationError {
             issue: ISSUE_CONTEXT,
@@ -618,6 +825,7 @@ impl<'a> InstantiationChecker<'a> {
         });
     }
 
+    /// Attach only facts established by the failing check; absent labels are not invented types.
     fn ty(
         &mut self,
         caller: RoleKind,
@@ -646,14 +854,17 @@ fn is_callable_param(param: &radix_mir::MirParam) -> bool {
     !matches!(param.mode, MirParamMode::Lane | MirParamMode::LaneInherited)
 }
 
-/// Whether `function` declares the text error channel (`⇥ text`), the only
-/// error a kernel can carry.
+/// Whether the declared error type is directly primitive text, without alias expansion.
+/// This is the only error channel admitted by this checker's throwing-call path.
 fn throws_text(types: &TypeTable, function: &MirFunction) -> bool {
     function
         .error_ty
         .is_some_and(|ty| matches!(types.get(ty.semantic_id()), Type::Primitive(Primitive::Textus)))
 }
 
+/// Inspect parameter, normal-return, and optional error types for remaining generic occurrences.
+/// The shared `type_contains_param` helper also examines shape expressions, but does not expand
+/// nominal fields or treat inference holes as generic parameters. False is not a new typecheck.
 fn signature_has_unsolved_params(types: &TypeTable, sig: &MirFunction) -> bool {
     sig.params
         .iter()
@@ -664,6 +875,8 @@ fn signature_has_unsolved_params(types: &TypeTable, sig: &MirFunction) -> bool {
             .is_some_and(|ty| type_contains_param(types, ty.semantic_id()))
 }
 
+/// Follow aliases for semantic comparisons; the supplied analyzed arena must have valid IDs
+/// and acyclic alias chains because this recursive helper has no independent cycle detection.
 fn resolve_ty(types: &TypeTable, ty: TypeId) -> TypeId {
     match types.get(ty) {
         Type::Alias(_, inner) => resolve_ty(types, *inner),
@@ -671,10 +884,13 @@ fn resolve_ty(types: &TypeTable, ty: TypeId) -> TypeId {
     }
 }
 
+/// A shallow outer-type allowlist, not a recursive proof of aggregate payload safety.
+/// Applied types delegate to their base, but struct fields and array/atomic elements are not
+/// visited here. Other semantic and backend checks must establish their suitability.
 fn is_device_safe_type(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(resolve_ty(types, ty)) {
-        // These primitives are the host-side carriers the device cannot hold;
-        // every other primitive is a fixed-width numeric.
+        // Exclude the listed host-oriented carriers. Other primitive variants pass this
+        // outer-type check without a separate width or representation test.
         Type::Primitive(Primitive::Textus | Primitive::Ascii | Primitive::Octeti | Primitive::Ignotum) => false,
         Type::Primitive(_)
         | Type::SizedNumeric(_, _)
@@ -687,12 +903,13 @@ fn is_device_safe_type(types: &TypeTable, ty: TypeId) -> bool {
         | Type::Atomic(_)
         | Type::Struct(_) => true,
         Type::Applied(inner, _) => is_device_safe_type(types, *inner),
-        // WHY: fail closed — a type not enumerated here (param, infer, ref,
-        // cursor, promissum, …) is rejected on the device target.
+        // Reject unenumerated outer kinds rather than guessing a device representation for
+        // parameters, inference holes, references, cursors, or promises.
         _ => false,
     }
 }
 
+/// Produce explanatory diagnostic/debug labels, not canonical source spellings or lookup keys.
 fn type_label(types: &TypeTable, ty: TypeId) -> String {
     match types.get(resolve_ty(types, ty)) {
         Type::Primitive(prim) => format!("{prim:?}"),
@@ -706,6 +923,7 @@ fn type_label(types: &TypeTable, ty: TypeId) -> String {
     }
 }
 
+/// Use stable parameter-mode labels in diagnostic arguments; lane variants share one label.
 fn mode_label(mode: MirParamMode) -> &'static str {
     match mode {
         MirParamMode::Owned => "owned",
@@ -716,6 +934,7 @@ fn mode_label(mode: MirParamMode) -> &'static str {
     }
 }
 
+/// Explain the addressability distinction used by `mode_legal`, not the operand's value type.
 fn operand_mode_label(arg: &MirOperand) -> &'static str {
     match arg {
         MirOperand::Place(_) => "place",

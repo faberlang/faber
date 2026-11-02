@@ -109,7 +109,11 @@ fn emit_retry_folds_imported_comptime_for_ts_and_go() {
             issues(&single)
         );
 
-        let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+        let retried = emit::retry_single_file_via_package_analysis(
+            emit::PackageAnalysisRetry::from(&command),
+            pack.as_ref(),
+            single,
+        );
         let retry_issues = issues(&retried);
         let output = retried
             .output
@@ -142,7 +146,11 @@ fn emit_retry_skips_package_analysis_for_unrelated_error() {
     );
 
     emit::reset_package_analysis_entries();
-    let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+    let retried = emit::retry_single_file_via_package_analysis(
+        emit::PackageAnalysisRetry::from(&command),
+        pack.as_ref(),
+        single,
+    );
     assert_eq!(
         emit::package_analysis_entries(),
         0,
@@ -186,8 +194,11 @@ fn emit_retry_matches_single_file_output_for_plain_imports() {
                     let single = single_file_result(&command, pack.as_ref());
                     let single_issues = issues(&single);
                     let single_code = single.output.map(radix::services::output_code);
-                    let package =
-                        emit::emit_through_package_analysis(&command, pack.as_ref(), &plain);
+                    let package = emit::emit_through_package_analysis(
+                        emit::PackageAnalysisRetry::from(&command),
+                        pack.as_ref(),
+                        &plain,
+                    );
                     let package_issues = issues(&package);
                     let package_code = package.output.map(radix::services::output_code);
 
@@ -237,7 +248,11 @@ fn emit_retry_reports_forbidden_effect_once() {
     );
 
     emit::reset_package_analysis_entries();
-    let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+    let retried = emit::retry_single_file_via_package_analysis(
+        emit::PackageAnalysisRetry::from(&command),
+        pack.as_ref(),
+        single,
+    );
     assert_eq!(
         emit::package_analysis_entries(),
         1,
@@ -272,7 +287,11 @@ fn package_analysis_bindings_skip_non_wgsl_targets() {
         "expected the single-file refusal before the retry"
     );
 
-    let retried = emit::retry_single_file_via_package_analysis(&command, pack.as_ref(), single);
+    let retried = emit::retry_single_file_via_package_analysis(
+        emit::PackageAnalysisRetry::from(&command),
+        pack.as_ref(),
+        single,
+    );
     assert!(
         retried.output.is_some(),
         "a non-WGSL target must keep emitting through the retry: {:?}",
@@ -287,7 +306,8 @@ fn package_analysis_config_leaves_file_locale_declarations_in_charge() {
     let command = emit_command(&input, Target::HirTypeScript);
     let pack = code_pack(&command).unwrap_or_else(radix::module::locale::latin_locale_pack);
 
-    let config = emit::package_analysis_config(&command, Some(&pack));
+    let config =
+        emit::package_analysis_config(emit::PackageAnalysisRetry::from(&command), Some(&pack));
     assert!(
         !config.locale_pack_explicit,
         "the retry config must leave each file's frontmatter locale in charge"
@@ -297,7 +317,7 @@ fn package_analysis_config_leaves_file_locale_declarations_in_charge() {
         "the retry config still carries the resolved pack as the fallback"
     );
     assert!(
-        emit::package_analysis_config(&command, None)
+        emit::package_analysis_config(emit::PackageAnalysisRetry::from(&command), None)
             .locale_pack
             .is_none(),
         "without a pack there is no reader pack to carry"

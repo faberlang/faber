@@ -421,6 +421,7 @@ fn collects_function_definitions() {
         }),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        kernel_head: false,
     };
     let program = program(vec![stmt(StmtKind::Func(func))]);
 
