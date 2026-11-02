@@ -207,6 +207,9 @@ pub mod json_genus;
 pub mod littera_conversio;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
+mod lockstep_shape;
+#[cfg(test)]
+mod lockstep_shape_test;
 /// Lexical binding lookup, diagnostic construction, and semantic type predicates.
 pub mod lookup;
 mod loop_shape;

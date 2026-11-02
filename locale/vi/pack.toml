@@ -4828,3 +4828,7 @@ help = "Chỉ dùng tập con vô hướng evm_entry đã giới hạn; đích t
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "chưa cài đặt lease tài nguyên native cho đích này"
 help = "chạy phạm vi tài nguyên bằng runner hoặc Rust đã sinh"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "chưa chứng minh được các nguồn tensor duyệt đồng bộ có cùng hình dạng"
+help = "Dùng các nguồn tensor có cùng hạng đã biết và độ dài bằng nhau đã được chứng minh trên mọi trục; cùng số phần tử là chưa đủ."

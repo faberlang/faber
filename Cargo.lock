@@ -1380,6 +1380,7 @@ dependencies = [
  "radix-lexer",
  "radix-mir",
  "radix-runtime-contract",
+ "radix-syntax",
  "radix-types",
  "regex",
  "regex-syntax",

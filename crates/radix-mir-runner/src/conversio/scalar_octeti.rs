@@ -6,9 +6,12 @@
 //! width. Integers contribute their low-width two's-complement bits, and floats contribute IEEE
 //! bits at the declared width. This is encoding, not numeric range conversion.
 //!
-//! Typechecking checks width, hint, and capacity; this boundary rechecks them as internal errors,
-//! without recovery or host effects. Scalar byte decoding lives in `scalar.rs`; bulk tensor
-//! decoding and encoding live in `octeti_tensor.rs`.
+//! Only structural checks are repeated here: typechecking must establish that the carrier matches
+//! its declared numeric family and fits its integer width. Unsupported widths, absent hints, and
+//! capacity mismatches return internal errors without recovery. Encoding allocates owned bytes but
+//! has no host effects or diagnostic emission. Scalar byte decoding lives in `scalar.rs`; bulk
+//! tensor decoding and encoding live in `octeti_tensor.rs`. Byte-order classification is shared
+//! with other consumers through `radix_codegen_shared::hints`, not inferred from the host.
 
 use crate::value::Value;
 use crate::{Host, Runner, RunnerError};
@@ -21,7 +24,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// `source_ty` and `capacity` must refer to this runner's type table. The caller must supply a
     /// carrier consistent with that type and already valid for its width: integer values are not
-    /// range-checked here. The output owns its bytes and has no spare logical capacity or padding.
+    /// range-checked here. In particular, an integer paired with a float width is not rejected or
+    /// numerically converted: its low bits would be serialized, so such pairs must not reach this
+    /// boundary. The first recognized endian hint wins; conflicts are left to upstream validation.
+    ///
+    /// `capacity` is an exact byte length on this path, not an upper bound: neither larger nor
+    /// smaller capacities are accepted. The output has no logical padding; for example, signed
+    /// `i16` -2 yields `fe ff` with `Le` and `ff fe` with `Be`. Existing byte-buffer capacity
+    /// checks use `convert_to_bounded_octeti` instead.
     ///
     /// # Errors
     /// Returns an internal `RunnerError` for absent or unsupported widths, a missing endian hint,
