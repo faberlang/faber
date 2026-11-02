@@ -14,7 +14,8 @@
 //! own resolved axes. Immutable plain-integer locals may inherit their initializer's range.
 //!
 //! Expression queries combine declared/value ranges with symbolic paths, live lengths, size
-//! parameters, min/max, positive-divisor remainder, and literal shifts. Absolute endpoints
+//! parameters, min/max, positive-divisor remainder, literal shifts, and finite addition or
+//! multiplication over flow-refined operands. Absolute endpoints
 //! outside the finite envelope below are discarded. Each side retains one endpoint, favoring
 //! an absolute lower floor and a symbolic upper relation for the access consumers. Unknown
 //! forms yield an unbounded interval or `None`, never an invented bound or a diagnostic.
@@ -89,10 +90,38 @@ pub(super) fn hi_const(range: &IntRange) -> Option<i128> {
     range.hi.as_ref().and_then(const_of)
 }
 
+/// Combine finite inclusive integer intervals without overflowing or inventing symbolic relations.
+/// Unknown, contradictory, or out-of-envelope intervals deliberately provide no arithmetic fact.
+/// Multiplication considers all four corners so negative operands cannot reverse an endpoint.
+pub(super) fn finite_arithmetic(op: HirBinOp, a: IntRange, b: IntRange) -> Option<IntRange> {
+    let (a, b) = (a.normalized(), b.normalized());
+    let (a_lo, a_hi) = (finite(lo_const(&a)?)?, finite(hi_const(&a)?)?);
+    let (b_lo, b_hi) = (finite(lo_const(&b)?)?, finite(hi_const(&b)?)?);
+    if a_lo > a_hi || b_lo > b_hi {
+        return None;
+    }
+    let (lo, hi) = match op {
+        HirBinOp::Add => (a_lo.checked_add(b_lo)?, a_hi.checked_add(b_hi)?),
+        HirBinOp::Mul => {
+            let products = [
+                a_lo.checked_mul(b_lo)?,
+                a_lo.checked_mul(b_hi)?,
+                a_hi.checked_mul(b_lo)?,
+                a_hi.checked_mul(b_hi)?,
+            ];
+            (*products.iter().min()?, *products.iter().max()?)
+        }
+        _ => return None,
+    };
+    Some(IntRange {
+        lo: Some(Endpoint::new(BoundKey::Const(finite(lo)?), false)),
+        hi: Some(Endpoint::new(BoundKey::Const(finite(hi)?), false)),
+    })
+}
+
 /// `value ≥ x ≥ lo` (`>` when either step is strict).
-fn lower_through(strict: bool, via: &Option<Endpoint>) -> Option<Endpoint> {
-    via.as_ref()
-        .map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
+fn lower_through(strict: bool, via: Option<&Endpoint>) -> Option<Endpoint> {
+    via.map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
 }
 
 impl TypeChecker<'_> {
@@ -336,9 +365,46 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Derive only the supported symbolic relations, leaving absolute arithmetic to `value_range`.
-    /// Value-preserving wrappers may pass facts through; literal shifts retain a symbolic
-    /// upper key only when order alone suffices without an offset-bearing key representation.
+    /// Combine local flow bounds only for exact, plain integer arithmetic. Policy-word ring
+    /// operations and decimal arithmetic must not acquire an exact-integer proof this way.
+    fn finite_arithmetic_range(
+        &self,
+        expr: &HirExpression,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+    ) -> IntRange {
+        let Some(ty) = self.value_type(expr) else {
+            return IntRange::default();
+        };
+        let ty = self.resolve_inferred_type(ty);
+        let Some(shape) = self.numeric_shape(ty) else {
+            return IntRange::default();
+        };
+        if !self.is_plain_integer(ty) || shape.width.is_decimal() {
+            return IntRange::default();
+        }
+        let Some(range) = finite_arithmetic(op, self.range_of_expr(lhs), self.range_of_expr(rhs))
+        else {
+            return IntRange::default();
+        };
+        // Device arithmetic can keep a narrow operand width instead of widening like host
+        // arithmetic. Do not use mathematical bounds as a proof if that computation may wrap.
+        if self.current_device_function
+            && shape.width.integer_range().is_none_or(|(lo, hi)| {
+                lo_const(&range).is_none_or(|value| value < lo)
+                    || hi_const(&range).is_none_or(|value| value > hi)
+            })
+        {
+            return IntRange::default();
+        }
+        range
+    }
+
+    /// Derive supported relations and finite arithmetic from local flow facts. `value_range`
+    /// separately supplies declared-width arithmetic. Value-preserving wrappers may pass facts
+    /// through; literal shifts retain a symbolic upper key only when order alone suffices
+    /// without an offset-bearing key representation.
     fn symbolic_range(&self, expr: &HirExpression) -> IntRange {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.path_range(*def_id),
@@ -363,22 +429,25 @@ impl TypeChecker<'_> {
                 }
                 IntRange {
                     lo: Some(Endpoint::new(BoundKey::Const(0), false)),
-                    hi: lower_through(true, &divisor.hi),
+                    hi: lower_through(true, divisor.hi.as_ref()),
                 }
             }
             HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
                 // `e + c` for a literal `c` (either side): the literal shifts
                 // every literal endpoint. A relation keeps its key only where
                 // integer order proves it: `e < K` gives `e + 1 ≤ K`, and a
-                // non-positive `c` only lowers the value. A variable addend
-                // has no fact (`column + shift` stays unproven).
+                // non-positive `c` only lowers the value. Non-literal addends
+                // require finite bounds on both operands; a symbolic axis plus
+                // an unknown shift still has no arithmetic fact.
                 let (operand, shift) = match (
                     super::integer_range::const_int_value(rhs),
                     super::integer_range::const_int_value(lhs),
                 ) {
                     (Some(shift), _) => (lhs, shift),
                     (None, Some(shift)) => (rhs, shift),
-                    (None, None) => return IntRange::default(),
+                    (None, None) => {
+                        return self.finite_arithmetic_range(expr, HirBinOp::Add, lhs, rhs);
+                    }
                 };
                 let operand = self.range_of_expr(operand);
                 let shifted = |endpoint: &Option<Endpoint>| {
@@ -397,6 +466,9 @@ impl TypeChecker<'_> {
                     hi: shifted(&operand.hi).or(relation),
                 }
             }
+            HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
+                self.finite_arithmetic_range(expr, HirBinOp::Mul, lhs, rhs)
+            }
             HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs) => {
                 let Some(shift) = super::integer_range::const_int_value(rhs) else {
                     return IntRange::default();
@@ -412,8 +484,11 @@ impl TypeChecker<'_> {
                     lo: shifted(&lhs.lo),
                     // `e ≤ K` gives `e - c < K` for a positive `c`; a relation
                     // has no offset form, so a non-positive `c` drops it.
-                    hi: shifted(&lhs.hi)
-                        .or_else(|| (shift >= 1).then(|| lower_through(true, &lhs.hi)).flatten()),
+                    hi: shifted(&lhs.hi).or_else(|| {
+                        (shift >= 1)
+                            .then(|| lower_through(true, lhs.hi.as_ref()))
+                            .flatten()
+                    }),
                 }
             }
             _ => IntRange::default(),
@@ -551,13 +626,13 @@ impl TypeChecker<'_> {
         let inclusive = matches!(kind, HirRangeKind::Inclusive);
         // Ascending: start ≤ i, and i < end (i ≤ end when inclusive).
         let ascending = IntRange {
-            lo: lower_through(false, &start.lo),
-            hi: lower_through(!inclusive, &end.hi),
+            lo: lower_through(false, start.lo.as_ref()),
+            hi: lower_through(!inclusive, end.hi.as_ref()),
         };
         // Descending: i ≤ start, and end < i (end ≤ i when inclusive).
         let descending = IntRange {
-            lo: lower_through(!inclusive, &end.lo),
-            hi: lower_through(false, &start.hi),
+            lo: lower_through(!inclusive, end.lo.as_ref()),
+            hi: lower_through(false, start.hi.as_ref()),
         };
         let ascends = matches!((hi_const(&start), lo_const(&end)), (Some(s), Some(e)) if s <= e);
         let descends = matches!((lo_const(&start), hi_const(&end)), (Some(s), Some(e)) if s > e);
@@ -717,14 +792,14 @@ fn flipped(op: HirBinOp) -> HirBinOp {
 fn upper_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
         lo: None,
-        hi: lower_through(strict, &bound.hi),
+        hi: lower_through(strict, bound.hi.as_ref()),
     }
 }
 
 /// `x > y` / `x ≥ y` from `y`'s lower bound: `x` is above it too.
 fn lower_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
-        lo: lower_through(strict, &bound.lo),
+        lo: lower_through(strict, bound.lo.as_ref()),
         hi: None,
     }
 }

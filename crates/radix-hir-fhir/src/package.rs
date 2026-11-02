@@ -2,8 +2,10 @@
 //!
 //! A package groups ordered module artifacts with entry, import, and dependency coordinates. Each
 //! unit retains its own HIR, type, symbol, resolver, and presentation tables; numeric IDs are not
-//! package-global. Compiler-side assembly and analyzed-module reconstruction live in
-//! `radix-module/src/hir/package.rs`, not in this format layer.
+//! package-global. Compiler-side snapshot assembly and analyzed-module reconstruction live in
+//! `radix-module/src/hir/package.rs`, not in this format layer. Source-graph discovery and package
+//! persistence live in `radix-program/src/fhir.rs`. Consumers still apply their own HIR admission
+//! and MIR lowering/linking checks after reconstruction.
 //!
 //! [`FhirPackage`] holds postcard unit bytes in memory. The live package codecs,
 //! [`crate::encode_package_msgpack`] and [`crate::decode_package_msgpack`], translate those bytes
@@ -15,7 +17,9 @@
 //! unit integrity and matching source-hash strings, strict module/dependency/link order, one
 //! flagged entry matching `entry_path`, and local-link target membership. It does not normalize
 //! paths, parse frontmatter, verify source bytes, or acquire dependencies. Identity, module
-//! segments, exports, and library-import coordinates are carried without semantic checks.
+//! segments, exports, and library-import coordinates are carried without semantic checks. Ordering
+//! uses Rust string comparison on stored keys, not path collation or a topological dependency
+//! order. Local cycles, self-links, and modules unreachable from the entry are not rejected here.
 //!
 //! Encoders preserve supplied order rather than repairing it. Decode failures return
 //! [`FhirPackageError`] without a partial package. All operations are in memory: no source reads,
@@ -34,8 +38,8 @@ pub const PACKAGE_SCHEMA_VERSION: u32 = 2;
 
 /// Version accepted by [`decode_package`], the legacy postcard envelope decoder.
 ///
-/// This is not a unit artifact version. The live `MessagePack` decoder does not load this envelope as
-/// a compatibility fallback.
+/// This is not a unit artifact version. The live `MessagePack` decoder does not load this envelope
+/// as a compatibility fallback.
 pub const LEGACY_PACKAGE_SCHEMA_VERSION: u32 = 1;
 
 /// Conventional package artifact extension, without the leading dot; codecs do not inspect names.
@@ -97,6 +101,8 @@ pub struct LibraryImportWire {
 /// Decoding checks binding order/uniqueness within the importing module and target-path membership
 /// in the module table. It does not verify that the binding occurs in that unit's HIR or name an
 /// individual export. Consumers need not rediscover local targets from source files.
+/// Target membership permits self-links and cycles; it establishes no initialization or compilation
+/// order. Link lists are metadata for reconstruction, not a flattened HIR call graph.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalLinkWire {
     /// Local import binding; strict string order is required within a module's link list.
@@ -113,6 +119,7 @@ pub struct LocalLinkWire {
 pub struct FhirPackageModule {
     /// Canonical package-root-relative path, such as `src/main.fab`; the module ordering key.
     /// Decoding compares strings but does not enforce relativity or normalize separators/segments.
+    /// It also does not compare this key with the unit's `source_identity.relative_path`.
     pub path: String,
     /// Logical module-name segments, such as `["main"]`; not rederived from `path` on decode. An
     /// empty vector is preserved for the caller to interpret.
@@ -135,8 +142,9 @@ pub struct FhirPackageModule {
     pub source_hash: String,
     /// Manifest copy of the unit schema version, checked separately for module-attributed errors.
     pub unit_schema_version: u32,
-    /// Postcard-encoded [`HirArtifact`] with its own version, shape hash, and companion tables. The
-    /// live `MessagePack` package wire embeds a named value instead, converting at codec boundaries.
+    /// Postcard-encoded [`HirArtifact`] with its own version, shape hash, and companion tables.
+    /// The live `MessagePack` package wire embeds a named value instead, converting at codec
+    /// boundaries. Empty bytes cannot decode as a unit; there is no absent-unit sentinel.
     pub unit: Vec<u8>,
 }
 
@@ -147,7 +155,8 @@ pub struct FhirPackageModule {
 /// targets. Each unit has passed its version, wire-shape, and referential-integrity gates, and its
 /// content-hash string agrees with the module record. These checks do not reestablish semantic
 /// analysis or prove that a backend can execute the package. Public construction alone establishes
-/// none of these facts.
+/// none of these facts. Derived serde deserialization alone also bypasses the gates: load wire
+/// bytes through the package codec entry points rather than treating `Deserialize` as validation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FhirPackage {
     /// Envelope version: [`PACKAGE_SCHEMA_VERSION`] for live `MessagePack`, or
@@ -170,8 +179,8 @@ pub struct FhirPackage {
 /// Legacy-decoder module record with an owned, decoded unit in place of postcard bytes.
 ///
 /// Produced by [`decode_package`] after unit validation; this is portable data, not a reconstructed
-/// compiler module or an unforgeable validation token. The live `MessagePack` decoder instead returns
-/// [`FhirPackage`] with postcard unit bytes.
+/// compiler module or an unforgeable validation token. The live `MessagePack` decoder instead
+/// returns [`FhirPackage`] with postcard unit bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedFhirPackageModule {
     /// Module ordering key, copied from `FhirPackageModule::path` without normalization.
@@ -232,8 +241,10 @@ pub enum FhirPackageError {
     MalformedMsgpack(String),
     /// Input ended before the envelope could be consumed.
     TruncatedPackage,
-    /// Envelope version mismatch. `found` is the input version and `expected` is the selected
-    /// decoder's accepted version; oversized `MessagePack` values are reported as `u32::MAX`.
+    /// Envelope version mismatch.
+    ///
+    /// `found` is the input version and `expected` is the selected decoder's accepted version;
+    /// oversized `MessagePack` values are reported as `u32::MAX`.
     UnsupportedPackageSchemaVersion { found: u32, expected: u32 },
     /// The live decoder recognized an integer prefix with following bytes as a legacy envelope. No
     /// fallback postcard decoding occurs; the package must be rebuilt for the live format.
@@ -262,8 +273,10 @@ pub enum FhirPackageError {
         /// Shape hash derived by this reader.
         expected: u64,
     },
-    /// Embedded-unit decode or integrity failure. `module` identifies the unit; `detail` is the
-    /// original error's display text rather than an error source or structured unit error.
+    /// Embedded-unit decode or integrity failure.
+    ///
+    /// `module` identifies the unit by its stored module path. `detail` is the original error's
+    /// display text rather than an error source or structured unit error.
     MalformedUnit { module: String, detail: String },
     /// Adjacent equal module paths in an otherwise expected strict ordering; `path` is the
     /// duplicate.
@@ -429,6 +442,11 @@ pub fn encode_package(pkg: &FhirPackage) -> Result<Vec<u8>, postcard::Error> {
 /// 3. check module order and entry flags, dependency order/uniqueness, and local-link
 ///    order/targets.
 ///
+/// The prefix check deliberately runs before full envelope decoding: a foreign positional layout
+/// must produce a compatibility error rather than a misleading payload-field failure. Unlike the
+/// standalone unit decoder, this legacy path delegates envelope consumption to
+/// `postcard::from_bytes` and has no explicit check for a remaining byte slice.
+///
 /// Returns portable artifacts, not reconstructed analyzed compiler modules. No frontend phase,
 /// dependency lookup, source read, or frontmatter parsing runs. Paths and other unchecked metadata
 /// retain the producer obligations described on [`FhirPackage`].
@@ -465,6 +483,8 @@ pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageErr
     })?;
 
     let mut modules = Vec::with_capacity(pkg.modules.len());
+    // Keep decoded units beside the envelope until all shared checks pass. Their row order must
+    // match `pkg.modules`, because the entry check reads flags from these decoded records.
     for module in &pkg.modules {
         if module.unit_schema_version != SCHEMA_VERSION {
             return Err(FhirPackageError::UnsupportedUnitSchemaVersion {
@@ -516,7 +536,8 @@ pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageErr
 ///
 /// Both codecs pass `decoded` in one-to-one correspondence with `pkg.modules`; this helper assumes
 /// that correspondence rather than checking it. Paths are string keys, not normalized here. Returns
-/// the first adjacent duplicate/decreasing pair, or `MissingEntry` for inconsistent flags.
+/// the first adjacent duplicate/decreasing pair, or `MissingEntry` for inconsistent flags. It
+/// neither inspects an executable HIR entry block nor checks which modules are reachable from it.
 pub(crate) fn validate_module_table(
     pkg: &FhirPackage,
     decoded: &[DecodedFhirPackageModule],
@@ -574,7 +595,9 @@ pub(crate) fn validate_dependencies(pkg: &FhirPackage) -> Result<(), FhirPackage
 ///
 /// Empty link lists are valid. Duplicate bindings use `DanglingModuleRef` with the binding in `to`;
 /// missing targets put the target path there instead. Decreasing bindings use `Unsorted`. Does not
-/// check HIR bindings, exports, library imports, or path normalization.
+/// check HIR bindings, exports, library imports, or path normalization. The set records only module
+/// paths: duplicate path detection is `validate_module_table`'s responsibility, and link cycles or
+/// self-links are accepted. The two decoders run the module check first.
 pub(crate) fn validate_local_links(pkg: &FhirPackage) -> Result<(), FhirPackageError> {
     // Link validation needs only membership: preserve producer path spelling and do not resolve
     // filesystem paths or merge any unit-local identity spaces.

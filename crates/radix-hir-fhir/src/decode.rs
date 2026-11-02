@@ -4,6 +4,8 @@
 //! snapshot. Decoding checks the schema version, then the derived wire-shape hash,
 //! before interpreting the full payload. It rejects trailing data and runs the
 //! integrity walker in `validate.rs`; errors return no partially accepted artifact.
+//! The walk checks arena bounds, collected definition/node membership, presentation,
+//! and selected table/graph constraints. It does not establish full semantic validity.
 //!
 //! These functions operate only on memory, with no source reads, diagnostics, or tool
 //! execution. The returned snapshot still needs live-arena reconstruction in
@@ -21,9 +23,10 @@ use crate::validate::validate_referential_integrity;
 /// Fields, vector order, and header values are written exactly as supplied. Callers
 /// must set `schema_version` to [`SCHEMA_VERSION`] and `shape_hash` to
 /// [`crate::wire_shape_hash()`], and keep HIR, arenas, and side tables coherent if the
-/// result is intended for [`decode`]. No validation or sorting is performed here:
+/// result is intended for [`decode()`]. No validation or sorting is performed here:
 /// successful serialization does not prove that the loader will accept the bytes.
-/// The same field values and collection order produce the same encoding.
+/// The same field values and collection order produce the same encoding. No files are written or
+/// package envelope added; persistence and package assembly belong to the caller.
 ///
 /// # Errors
 ///
@@ -41,8 +44,10 @@ pub fn encode(artifact: &HirArtifact) -> Result<Vec<u8>, postcard::Error> {
 /// decoder. Concatenated artifacts and trailing bytes are refused rather than ignored.
 ///
 /// Success returns an owned [`HirArtifact`] whose references and presentation have
-/// passed the integrity walker. It is not a live analyzed module, a new typecheck,
-/// or proof that any backend can consume the program. Source provenance strings
+/// passed the integrity walker. Missing optional expression types and recovery expressions are
+/// not rejected solely for being absent or recovered. Original eligibility facts are checked for
+/// record/graph consistency, not reproved against the body. This is not a live analyzed module,
+/// a new typecheck, or proof that any backend can consume the program. Source provenance strings
 /// are not verified against files. Reconstruct the live arenas through the module
 /// driver before compiler use; reconstruction can still return structural errors.
 ///
@@ -55,14 +60,16 @@ pub fn encode(artifact: &HirArtifact) -> Result<Vec<u8>, postcard::Error> {
 /// Trailing bytes produce [`HirArtifactError::MalformedSnapshot`]. The integrity walk
 /// can also return [`HirArtifactError::DanglingIndex`],
 /// [`HirArtifactError::MalformedSnapshot`], or [`HirArtifactError::InvalidPresentation`].
-/// No partial snapshot is returned on failure.
+/// No partial snapshot is returned on failure. Rejection is ordered: version, shape, full payload,
+/// trailing bytes, then integrity checks. A later defect is not inspected when an earlier gate
+/// fails; callers should not treat a header error as evidence about the unread payload.
 ///
 /// This function has no deliberate panic path. Resource limits for arbitrarily large
 /// or deeply nested postcard input are not verified; this is not a bounded-resource
 /// parser contract.
 pub fn decode(bytes: &[u8]) -> Result<HirArtifact, HirArtifactError> {
-    // The payload is positional: reject a foreign schema before interpreting its
-    // layout, so callers see a version error rather than an unrelated field error.
+    // Preserve unexpected-end as a transport/truncation failure rather than malformed data.
+    // The same mapping serves the header peeks and the full-record read below.
     let to_error = |e| {
         if matches!(e, postcard::Error::DeserializeUnexpectedEnd) {
             HirArtifactError::TruncatedArtifact
@@ -70,6 +77,8 @@ pub fn decode(bytes: &[u8]) -> Result<HirArtifact, HirArtifactError> {
             HirArtifactError::Malformed(e)
         }
     };
+    // Reject a foreign schema before interpreting its positional layout, so callers see
+    // a version error rather than an unrelated field error from an incompatible record.
     let (schema_version, rest) = postcard::take_from_bytes::<u32>(bytes).map_err(to_error)?;
     if schema_version != SCHEMA_VERSION {
         return Err(HirArtifactError::UnsupportedSchemaVersion {
@@ -78,9 +87,9 @@ pub fn decode(bytes: &[u8]) -> Result<HirArtifact, HirArtifactError> {
         });
     }
 
-    // The wire-shape hash is the second header field. It is derived from the
-    // live type definitions, so a serialized-type change that forgot the
-    // version bump is rejected here, before the positional payload is read.
+    // The wire-shape hash is the second header field. Comparing the derived
+    // fingerprints catches reflected layout drift even when both builds claim
+    // the same version; do this before decoding the rest of a positional record.
     let (shape_hash, _rest) = postcard::take_from_bytes::<u64>(rest).map_err(to_error)?;
     let expected = wire_shape_hash();
     if shape_hash != expected {
@@ -101,9 +110,9 @@ pub fn decode(bytes: &[u8]) -> Result<HirArtifact, HirArtifactError> {
         });
     }
 
-    // Serde establishes field shape, not ID validity. Use the supplied arena sizes
-    // and the artifact's definition/node inventories before exposing it to consumers;
-    // numeric IDs alone cannot establish that their referenced entries exist.
+    // Serde establishes field shape, not ID validity. Supply the matching arena sizes
+    // to the walker rather than reconstructing live tables first: consumers must not
+    // receive unchecked numeric references as though they were usable compiler facts.
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
     validate_referential_integrity(&artifact, type_count, interner_len)?;
