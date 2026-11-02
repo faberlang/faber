@@ -150,6 +150,30 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
     )
 }
 
+/// Whether a scalar layout is admitted as the element of a device tensor view.
+///
+/// The shared scalar ABI can describe native `f64` values, but the device-view
+/// transport has not proved their storage and target handling. Keep that path
+/// closed until it has an end-to-end representation.
+pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
+    layout != MirScalarLayout::F64 && is_kernel_element_layout(layout)
+}
+
+/// Whether a semantic type is the unsized `fractus` default, following aliases.
+///
+/// Its inferred `f64` layout is not an explicit f64 representation and must not
+/// be treated as a supported kernel storage scalar.
+pub(crate) fn is_default_fractus_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+    let mut semantic = ty.semantic_id();
+    loop {
+        match validation.types.get(semantic) {
+            Type::Alias(_, target) => semantic = *target,
+            Type::Primitive(radix_types::Primitive::Fractus) => return true,
+            _ => return false,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "tensor_type_test.rs"]
 mod tests;
