@@ -11,12 +11,17 @@
 //! Queries and diagnostic construction are side-effect free. Refusals carry
 //! `PKG001:target_not_in_this_build` plus `target` and `feature` facts; only the exit adapter
 //! writes stderr and terminates. Its rendering needs no loaded locale pack, allowing callers
-//! to reject unavailable targets before source or locale discovery.
+//! to reject unavailable targets before source or locale discovery. `radix-target` owns target
+//! names and required-feature metadata; `radix::services` owns reported command capabilities.
+//! Keep those contracts separate from this binary's feature test: neither an enum variant nor
+//! a capability row substitutes for admission through the product gate.
 
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 
-/// Diagnostic issue name for a target that this faber build does not contain.
+/// Diagnostic issue name for an unavailable product target, carried under code `PKG001`.
+///
+/// This stable structured argument is independent of the target-specific message and help.
 pub const TARGET_NOT_IN_THIS_BUILD: &str = "target_not_in_this_build";
 
 /// Feature-name bucket selecting the experimental/rebuild help text.
@@ -42,7 +47,9 @@ const RUNNER_FEATURE: &str = "runner";
 /// use their required feature, with missing or unknown feature names refused. `true` is not a
 /// promise of command-route support or acceptance of a particular program. This query is
 /// independent of the feature-name bucket used to select diagnostic help; that bucket is not
-/// an authoritative list of defaults or of features enabled in the running binary.
+/// an authoritative list of defaults or of features enabled in the running binary. In particular,
+/// `Target::is_available` is not consulted: compiler identity and this product's feature flags
+/// are separate inputs and can report different availability for runner-backed formats.
 #[must_use]
 pub fn target_compiled_in(target: Target) -> bool {
     match target {
@@ -155,7 +162,9 @@ pub fn require_target_compiled_in(target: Target) -> Result<(), Diagnostic> {
 /// The shared plain renderer expects an issue-specific reader-pack row for `PKG001` prose.
 /// This gate can run before a reader pack is loaded and has no such row, so using that renderer
 /// can lose the message and help. Build guidance must remain readable even when source-locale
-/// discovery is unavailable. This adapter returns text; only the exit wrapper writes it.
+/// discovery is unavailable. This adapter returns text; only the exit wrapper writes it. The
+/// identity still comes from `display_label`, so compact diagnostic consumers retain the same
+/// code/issue pair even though prose is rendered locally.
 fn render_gate_refusal(diag: &Diagnostic) -> String {
     let label = diag.display_label().unwrap_or_else(|| "PKG001".to_owned());
     let mut out = format!("error[{label}]: {}", diag.message);
@@ -169,7 +178,8 @@ fn render_gate_refusal(diag: &Diagnostic) -> String {
 ///
 /// The caller must already know that `target` is unavailable: this adapter does not check
 /// the gate. It prints the diagnostic's own message/help without loading a locale pack and
-/// exits without unwinding, so stack-owned cleanup guards do not run.
+/// exits without unwinding, so stack-owned cleanup guards do not run. Result-returning library
+/// routes should use `require_target_compiled_in` and leave termination to their command caller.
 pub fn exit_target_not_in_this_build(target: Target) -> ! {
     let diag = target_not_in_this_build(target);
     eprintln!("{}", render_gate_refusal(&diag));

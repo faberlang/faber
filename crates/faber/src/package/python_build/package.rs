@@ -1,25 +1,25 @@
-//! Python package assembly: the compiler-side half of the Python build.
+//! Assemble a successfully analyzed package as an entry and separate Python modules.
 //!
-//! Mirrors the Go and TypeScript posture: the product side owns the assembly
-//! and supplies it to the shared dispatch through
-//! [`radix::program::emit::EmissionSeams::emit_python`], so the public crate
-//! reaches this code only through the target-neutral seam. Every unit is
-//! emitted through the shared HIR→Python codegen as a standalone module —
-//! per-module `.py` emission with imports derived from analyzed identity —
-//! and the collection travels in [`PackageModuleEmission::modules`] (the Go
-//! `go_modules` analog).
+//! `faber_emission_seams` installs this callback in `radix::program::emit`. Input nodes must
+//! retain their own coherent HIR, type arena, interner, resolver, and function/provider facts;
+//! an `AnalyzedProgram` assembled by hand is not proof of those invariants. The callback emits
+//! every local node, not just the entry's reachable closure. The entry becomes primary Python
+//! output; sibling `(relative path, source)` pairs travel in `PackageModuleEmission::modules`.
+//! `python_build` writes that set, while the compiler's single-stream route refuses siblings.
 //!
-//! Filenames and imports share one law: both derive from the analyzed module
-//! identity of the unit. A sibling at `src/sub/thing.fab` is written as
-//! `sub/thing.py`, and every importer's `import` line spells the same segments
-//! dotted (`import sub.thing as thing`) through the package-import override
-//! installed on the codegen — never the textual import path, which cannot
-//! express `../` escapes, frontmatter groups, or identifier sanitization. The
-//! writer (`super`) consumes the collection and the entry directly; there is
-//! no single-stream fold. Because identifier sanitization can map two
-//! identities to one file (`main_.fab` and the entry both spell `main`),
-//! assembly refuses colliding module names by name instead of letting the
-//! writer overwrite one with the other.
+//! Files and imports derive from analyzed module identity through the same Python naming rules,
+//! rather than from authored import-path text. Sanitized filename collisions, including the
+//! reserved entry and shared-error filenames, are refused before emission. A non-entry module
+//! with empty identity is also refused because the output root has no importable module name.
+//! Multi-node graphs use a shared `FaberError` class when needed so cross-module handlers agree
+//! on exception identity. Node-map order determines emission order, not dependency order.
+//!
+//! Missing entry, naming refusals, preflight rejection, and backend errors retain prior
+//! diagnostics but return neither primary output nor siblings. Existing diagnostic severities
+//! are not rechecked here; the surrounding compiler applies warning policy and suppresses
+//! error-bearing output. This module generates text in memory: no files, tools, diagnostic
+//! printing, Python syntax checking, or program execution. Per-unit source generation remains
+//! in the Python code generator; publication and stale-file cleanup belong to the parent writer.
 
 use std::path::Path;
 
@@ -38,8 +38,19 @@ use radix::program::emit::PackageModuleEmission;
 use super::PYTHON_TARGET;
 use crate::package_diagnostic_error;
 
-/// Assemble a Python package: every unit as a standalone `.py` module with
-/// its analyzed imports, plus the entry module the writer runs.
+/// Assemble all local nodes as importable Python source, preserving package diagnostics.
+///
+/// The caller supplies successful analysis with coherent per-unit arenas and import identities;
+/// `input` only anchors package-wide errors. A missing entry selection is refused, as is
+/// an entry ID absent from `nodes`. No graph traversal restricts which nodes are emitted.
+/// Success returns the entry as primary output and non-entry files in node-map order, with a
+/// shared-error module prepended only if used. An empty sibling list is valid for one node.
+///
+/// Collision checks accumulate all conflicts and return before root-module checks; if those
+/// pass, root-module checks accumulate all refusals. Codegen then stops at the first failing node.
+/// Every refusal has no output and an empty module list, even if earlier nodes emitted
+/// successfully. The result retains diagnostics rather than printing them; the outer dispatcher,
+/// not this callback, enforces warning/error policy.
 pub(crate) fn generate_package_python_emission(
     package: &AnalyzedProgram,
     input: &Path,
@@ -144,7 +155,7 @@ pub(crate) fn generate_package_python_emission(
     }
 }
 
-/// Failed assembly: no output and no module files.
+/// Failed assembly: retain diagnostics in order, but expose no entry or partially emitted files.
 fn failure(diagnostics: Vec<Diagnostic>) -> PackageModuleEmission {
     PackageModuleEmission {
         compile_result: radix::module::CompileResult {
@@ -160,7 +171,10 @@ fn failure(diagnostics: Vec<Diagnostic>) -> PackageModuleEmission {
 /// the entry's [`PYTHON_ENTRY_FILE`] — would overwrite each other on disk
 /// (the writer emits modules first and the entry last) and be
 /// indistinguishable to `import`. The entry claims its file first; every
-/// later claimant is refused with both claimants named.
+/// later claimant is refused with both claimants named. For multi-node graphs the shared-error
+/// filename is reserved even if no emitted unit ultimately uses that runtime module. This
+/// checks exact filename equality, not case-folded filesystem equivalence or Python import
+/// resolution between directory modules and ordinary modules.
 fn python_module_file_collisions(
     package: &AnalyzedProgram,
     entry_id: &ModuleId,
@@ -237,14 +251,11 @@ fn reject_source_root_modules(package: &AnalyzedProgram, entry_id: &ModuleId) ->
     refusals
 }
 
-/// The name a unit's identity is refused by: the dotted spelling its
-/// importers use, or `__init__` for a source-root `mod.fab` unit.
+/// Derive a diagnostic module label from the proposed filename, not Python import resolution.
 ///
-/// Derived from the file the unit would write — the same spelling law that
-/// names it — so the refused name is always the module the collision is
-/// about: `main.py` refuses as `main`, the source root's `__init__.py` as
-/// `__init__`. Segments are identifier-sanitized file stems, so the
-/// directory-to-dot restore is lossless.
+/// This conversion drops a trailing `.py` and replaces directory separators with dots; a string
+/// without that suffix returns empty. It does not special-case a nested `__init__.py`: its
+/// display name retains the `.__init__` component.
 fn python_module_display_name(file: &str) -> String {
     file.strip_suffix(".py")
         .map_or_else(String::new, |stem| stem.replace('/', "."))
@@ -255,7 +266,9 @@ fn python_module_display_name(file: &str) -> String {
 /// target-unsupported type gates and the native-leaf gate, which walks this
 /// unit's own `ad` routes, the routes its imports serve, and the carried
 /// provider units. A unit the single-file compile refuses is refused here
-/// with the same named issue instead of reaching backend emission.
+/// with the same named issue instead of reaching backend emission. This explicitly runs the
+/// listed type and leaf gates, not the whole single-file dispatcher; it relies on successful
+/// package analysis for the remaining semantic invariants.
 fn preflight_python_unit(
     unit: &AnalyzedProgramNode,
 ) -> Result<(), radix_codegen_shared::CodegenError> {
@@ -267,8 +280,13 @@ fn preflight_python_unit(
     radix::module::codegen::reject_unsupported_leaves(analysis, PYTHON_TARGET)
 }
 
-/// Emit one analyzed unit as a standalone Python module. The second return
-/// reports whether the unit imported `FaberError` through the shared module.
+/// Emit one analyzed unit with its own arenas and imported-definition spellings.
+///
+/// `None` keeps the emitter's local error class; `Some` names the shared module to import if
+/// failure support is used. The boolean reports actual shared-error use, not merely that a
+/// module name was supplied. Unavailable declarations are removed from the emission view
+/// without changing the stored analysis. CLI-bearing units use CLI generation and its extra
+/// value-type gate; other units use ordinary generation. Backend errors propagate unchanged.
 fn generate_python_unit(
     unit: &AnalyzedProgramNode,
     shared_error_module: Option<&str>,
@@ -304,7 +322,9 @@ fn generate_python_unit(
 
 /// The shared failable-fact surface, built from the unit's analyzed function
 /// facts (the same conversion the dispatch boundary performs for every
-/// analyzed emit).
+/// analyzed emit). Definition and type IDs keep their unit-local identity; this is not a
+/// cross-module remapping pass. No `err_ty` entry means no analyzed alternate-exit type for
+/// that definition; it is not filled with an inferred backend default.
 fn failable_facts(analysis: &AnalyzedModule) -> FailableFacts {
     let facts = &analysis.function_facts;
     FailableFacts {
@@ -383,7 +403,10 @@ fn sibling_import_modules(analysis: &AnalyzedModule) -> std::collections::BTreeM
 /// member spelling qualified through the binding (`shapes.Circle`) — both
 /// the standalone module file and any consumer resolve the member through
 /// the binding (the module attribute on its own file). This mirrors the Go
-/// registration at the same boundary.
+/// registration at the same boundary. All definition IDs, symbols, and library membership
+/// checks must refer to this same analysis. The spelled-import walk skips explicit target
+/// imports; library-registry definitions keep their existing emitter route. Explicit qualified
+/// or selective registrations take precedence over the bindingless file-interface fallback.
 fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedModule) {
     let resolver = &analysis.resolver;
     let interner = &analysis.interner;

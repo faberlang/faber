@@ -1,14 +1,21 @@
-//! Write the compiler-planned Python package module set to a persistent output directory.
+//! Persist the Python entry and sibling modules returned by package compilation.
 //!
-//! The assembly (`package`) emits every sibling unit as its own importable
-//! module file with the imports the per-unit emitter spells
-//! (`import planum as geometry`) and travels to the dispatch through the
-//! [`radix::program::emit::EmissionSeams::emit_python`] seam; this module
-//! writes the set under `target/faber/python` — an explicit `--out-dir`
-//! relocates it — with the entry as `main.py`, so running `python3 main.py`
-//! resolves the sibling imports from the same directory (or a nested package
-//! directory, which Python 3 treats as a namespace package).
+//! `python_build::package` assembles analyzed HIR through the Python emission seam in
+//! `faber_emission_seams`; this module owns only delivery of that result. It requires Python
+//! output with compiler-planned relative sibling paths and writes `main.py`, those siblings,
+//! and `.faber-python-modules.json`. The default root is the layout's `target/faber/python`;
+//! an explicit output directory relocates the whole set. Python resolves sibling imports from
+//! the entry's directory, including nested namespace packages; no stream concatenation occurs.
+//!
+//! Absent or wrong-family output is refused before any output-directory mutation. Compilation
+//! diagnostics are printed; write/cleanup failures are returned as package diagnostics. Stale
+//! recorded modules are removed before new files are written, with the ownership record last.
+//! Cleanup checks recorded paths, but writes trust compiler paths and the output tree. Updates
+//! are neither transactional nor locked: a failed build can leave a partial set, and callers
+//! must serialize builds sharing a directory. Python postprocessing currently launches no tools;
+//! this builder neither checks Python syntax nor runs the entry. `package::cmd` reports its path.
 
+/// In-memory assembly behind the compiler's Python package-emission callback.
 pub(crate) mod package;
 
 use std::collections::BTreeSet;
@@ -35,7 +42,11 @@ const ENTRY_FILE: &str = radix::program::PYTHON_ENTRY_FILE;
 /// postprocessing. The optional locale pack affects diagnostic rendering only. Compilation
 /// diagnostics are printed before inspecting output; on absent output, those same diagnostics
 /// are also returned. A caller that renders the returned batch will therefore print it again.
-/// An empty sibling list is valid and writes only the entry and ownership record.
+/// An empty sibling list is valid and writes only the entry and ownership record. The returned
+/// path keeps the output root's spelling and may be relative; success proves the writes finished,
+/// not that an interpreter has accepted the source. Sibling paths and names must already have
+/// passed assembly's collision checks, and the output tree must be trusted against symlink
+/// redirection during writes. Only stale-file deletion uses the confinement checks below.
 ///
 /// # Errors
 /// Returns compiler diagnostics when output is absent, one package diagnostic for a wrong
@@ -60,6 +71,8 @@ pub(crate) fn build_python_program(
         diagnostic_mode,
         locale_pack,
     );
+    // Warning policy can suppress the primary output while leaving sibling files in the
+    // envelope. Never publish those siblings unless the primary result is usable too.
     let Some(output) = result.compile_result.output else {
         return Err(result.compile_result.diagnostics);
     };
@@ -105,7 +118,9 @@ fn python_output_dir(layout: &BuildLayout, out_dir: &Path) -> PathBuf {
 /// Compiler-supplied paths are trusted for writes. The ownership set normalizes `\` to `/`
 /// only for recording/comparison; it is not a write-path validator. Cleanup precedes writes so
 /// renamed modules cannot shadow the new package. The old record stays until all writes
-/// succeed, but neither files nor record replacement are transactional or locked.
+/// succeed, but neither files nor record replacement are transactional or locked. Module bodies
+/// are UTF-8 source, and list order determines overwrite order if the assembly contract is broken;
+/// the ownership set deduplicates names for cleanup, not for write validation.
 fn write_python_module_set(
     output_dir: &Path,
     entry_code: &str,
@@ -323,6 +338,8 @@ fn read_owned_record(output_dir: &Path) -> Option<Vec<String>> {
 ///
 /// Called after module writes succeed. Returns a cannot-create diagnostic on failure; the
 /// record is written directly rather than atomically replaced, so interruption can invalidate it.
+/// It records names only, not file hashes: later cleanup cannot distinguish a generated file from
+/// user edits at the same recorded name.
 fn write_owned_record(output_dir: &Path, owned: &BTreeSet<String>) -> Result<(), Diagnostic> {
     let record = json!({"files": owned.iter().collect::<Vec<_>>()});
     fs::write(owned_record_path(output_dir), format!("{record}\n")).map_err(|err| {
