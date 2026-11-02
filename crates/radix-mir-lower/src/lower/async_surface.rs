@@ -1,18 +1,21 @@
 //! Lower yield and await expressions using MIR's existing payload carriers.
 //!
 //! `expr.rs` dispatches analyzed HIR `Yield`, `Tacebit`, and `Reddet` here.
-//! Operand evaluation and call/error edges belong to the shared expression and
-//! runtime lowering paths, not to a scheduler or suspension-state machine here.
-//! Promise-producing calls already carry their success payload; discarding or
-//! retyping that operand therefore needs no separate wait instruction.
+//! These helpers consume the inner expression plus the enclosing expression's
+//! type/span and return an operand in the current function. Call and error-edge
+//! construction belongs to `runtime.rs`; awaited local stores use its separate
+//! `lower_await_store` path. No scheduler or suspension-state machine is built
+//! here: await operations rely on the payload carriers produced upstream.
 //!
-//! Requires coherent expression types and builder context from semantic analysis.
-//! Helpers append statements/temps and propagate child failures as `None`;
-//! missing required result types record `MirError`. A returned operand is not
-//! validated MIR, and failed lowering does not undo earlier builder mutations.
-//! This code neither executes async work nor performs file/process I/O. Runtime
-//! `Cede` typing is checked in `radix-mir/src/validate/intrinsic.rs`; execution
-//! belongs to the MIR consumer, such as `radix-mir-runner`.
+//! HIR IDs/types must match the builder's semantic arenas and context. Emission
+//! requires an open frontier, and child lowering may change that frontier.
+//! `None` propagates a child failure/control transfer or a missing required
+//! result type; missing types record `MirError`. `Some` can coexist with builder
+//! errors, and neither outcome rolls back earlier statements or temps.
+//! This module does not execute async work or perform file/process I/O.
+//! `lower.rs` assembles and validates the function; `Cede` typing lives in
+//! `radix-mir/src/validate/intrinsic.rs`, and execution in a MIR consumer such
+//! as `radix-mir-runner`. This lowering shape is not a scheduling guarantee.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -21,9 +24,13 @@ use super::*;
 impl FunctionBuilder<'_> {
     /// Emit `Cede` after evaluating `inner`, using `expr`'s analyzed result type.
     ///
-    /// The enclosing function's generator posture determines whether MIR
-    /// validation treats the argument as a yielded value or a promise payload.
-    /// This helper does not inspect that posture or validate the argument type.
+    /// The enclosing MIR function's generator flag determines the validator's
+    /// interpretation: a generator's argument is its yielded value, while a
+    /// non-generator's argument must have `Promissum` type and is compared by
+    /// payload type. The caller must preserve that function flag during assembly;
+    /// this helper neither inspects it nor checks argument compatibility.
+    /// Returns `Unit` for the canonical vacuum result or a typed result temp.
+    /// `Cede` is a runtime-call statement, not a CFG suspension terminator.
     ///
     /// # Errors
     ///
@@ -37,9 +44,10 @@ impl FunctionBuilder<'_> {
 
     /// Evaluate `tacebit`'s operand for effects and return the vacuum carrier.
     ///
-    /// Awaited calls already produce their payload through shared call lowering;
-    /// this helper only discards it. `expr`'s type is deliberately not read, and
-    /// no return terminator or separate await operation is emitted.
+    /// The inner expression is lowered once, including any call/error edges.
+    /// Its successful payload is discarded; an alternate exit is not caught
+    /// here. `expr`'s type is deliberately not read, and no return terminator
+    /// or separate await operation is emitted.
     ///
     /// # Errors
     ///
@@ -52,10 +60,11 @@ impl FunctionBuilder<'_> {
 
     /// Materialize `reddet`'s resolved payload at the analyzed expression type.
     ///
-    /// A promise-typed operand already holds its success payload. A typed temp
-    /// exposes the payload type to validation of the enclosing return. Vacuum
-    /// results instead return constant `Unit`, after evaluating the operand.
-    /// This helper supplies an operand; statement lowering owns the return edge.
+    /// The caller supplies a payload-typed `expr` and an `inner` whose lowered
+    /// operand carries that payload. A typed temp exposes this type to validation
+    /// of the enclosing return; the helper does not inspect or unwrap a promise
+    /// type itself. The canonical vacuum result instead returns constant `Unit`,
+    /// after lowering the operand. Statement lowering owns the return edge.
     ///
     /// # Errors
     ///
@@ -66,6 +75,8 @@ impl FunctionBuilder<'_> {
         if self.is_vacuum(ty) {
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
+        // Keep the payload type on addressable storage: the inner HIR type may
+        // still describe a promise, and this helper must not re-run its call.
         Some(self.assign_temp(MirValueKind::Operand(value), ty, expr.span))
     }
 }
