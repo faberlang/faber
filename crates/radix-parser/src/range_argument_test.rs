@@ -415,3 +415,38 @@ fn spaced_and_tight_list_size_ranges_parse_the_same_in_en() {
         );
     }
 }
+
+#[test]
+fn size_witness_range_parsed_affine_ends_lower_with_resolved_snapshots() {
+    let parsed = parse_ok("sit exactus<i32, A + 1 ‥ B - 1> x ← 1\n");
+    let program = parsed.program.as_ref().expect("program");
+    let StmtKind::Var(decl) = &program.statements[0].kind else {
+        panic!("expected a declaration");
+    };
+    let TypeExprKind::Named(_, params) = &decl.ty.as_ref().expect("annotation").kind else {
+        panic!("expected a named type");
+    };
+    let mut types = radix_types::TypeTable::new();
+    let ty = radix_types::lower_ranged_word_with_sizes(
+        radix_types::IntPolicy::Trapping,
+        params,
+        &parsed.interner,
+        &mut types,
+        &mut |ident| match parsed.interner.resolve(ident.name) {
+            "A" => Some(2),
+            "B" => Some(8),
+            _ => None,
+        },
+        &mut |issue| panic!("unexpected lowering issue: {issue:?}"),
+    )
+    .expect("ranged syntax");
+    assert_eq!(
+        types.ranged_int_parts(ty),
+        Some((
+            radix_types::IntPolicy::Trapping,
+            radix_types::NumericWidth::I32,
+            3,
+            6
+        ))
+    );
+}

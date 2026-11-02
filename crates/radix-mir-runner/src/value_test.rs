@@ -559,6 +559,43 @@ fn empty_record_prints_empty_braces() {
 }
 
 #[test]
+fn bounded_byte_list_displays_as_b8_tokens_when_the_type_holds_bits() {
+    let interner = radix_lexer::Interner::new();
+    let empty = handroll::FxHashMap::default();
+    let order = FieldOrder::new(&empty, &empty).with_bits(Some(radix_types::BitsWidth::B8));
+    let bytes = Value::Octeti(vec![0x01, 0x02]);
+    assert_eq!(
+        bytes.display(&interner, order, Span::default()).unwrap(),
+        "[0x01, 0x02]"
+    );
+}
+
+#[test]
+fn empty_bounded_byte_list_displays_as_an_empty_token_list() {
+    let interner = radix_lexer::Interner::new();
+    let empty = handroll::FxHashMap::default();
+    let order = FieldOrder::new(&empty, &empty).with_bits(Some(radix_types::BitsWidth::B8));
+    let bytes = Value::Octeti(Vec::new());
+    assert_eq!(
+        bytes.display(&interner, order, Span::default()).unwrap(),
+        "[]"
+    );
+}
+
+#[test]
+fn octeti_carrier_without_a_bits_hint_keeps_text_display() {
+    let interner = radix_lexer::Interner::new();
+    let empty = handroll::FxHashMap::default();
+    let bytes = Value::Octeti(vec![b'a', b'b']);
+    assert_eq!(
+        bytes
+            .display(&interner, FieldOrder::new(&empty, &empty), Span::default())
+            .unwrap(),
+        "ab"
+    );
+}
+
+#[test]
 fn record_through_dynamic_carrier_keeps_json_shape() {
     let mut interner = radix_lexer::Interner::new();
     let (zed, alpha, mid) = (

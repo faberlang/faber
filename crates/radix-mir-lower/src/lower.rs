@@ -1,25 +1,30 @@
 //! HIR-to-MIR lowering for one semantically analyzed module.
 //!
-//! `lower_analyzed_unit` reads a coherent `AnalyzedModuleApplicationView`: HIR, resolver,
+//! `lower_analyzed_unit` reads a coherent `AnalyzedModuleApplicationView`: typed HIR, resolver,
 //! type/symbol arenas, shape obligations, imports, and device/CLI/display facts from one analysis.
-//! Required expression and callable types must already exist; this is not a typechecker. Types and
-//! symbols synthesized here extend owned clones, leaving the analyzed input unchanged.
+//! Coherence and in-bounds arena IDs are caller obligations, not checked by comparing analysis
+//! stamps here. Required expression and callable types must already exist; this is not a
+//! typechecker. Synthesized types and symbols extend owned clones without changing the input.
 //!
 //! This file coordinates context collection, callable/entry construction, monomorphization, shape
-//! finalization, optional device composition, and validation. Child modules own expression,
-//! statement, place, aggregate, and runtime-call lowering. `FunctionBuilder` tracks each body's
-//! storage and control-flow frontier; unfinished blocks become `Unreachable` on extraction.
+//! finalization, optional device composition, and validation. Child modules own expression
+//! dispatch, statement/control, place, aggregate, and runtime-call lowering. `FunctionBuilder`
+//! tracks each body's storage and control-flow frontier; unfinished blocks become `Unreachable`
+//! on extraction.
 //!
 //! Success returns `LoweredMirUnit`: a `ValidatedMir` program/context plus templates and side
 //! tables that package linking must preserve. Function IDs are program-local; block/local/temp IDs
-//! are function-local; semantic IDs and symbols require their matching arenas. Validation
-//! establishes MIR well-formedness, not support by every target or correctness of runtime effects.
+//! are function-local; semantic IDs and symbols require their matching arenas. Value IDs cannot
+//! carry results across blocks: joins use storage. Validation establishes MIR well-formedness, not
+//! backend support or runtime-effect correctness. Generic templates are not validated instances.
 //!
 //! Unsupported input, missing facts, construction errors, and invalid MIR return `MirError`
-//! values, never a successful partial program. This module constructs data and diagnostics only: it
-//! does not read files, launch tools, render diagnostics, or execute runtime calls. Semantic
-//! analysis lives in `radix-semantic`; validation in `radix_mir::validate`; package merging in
-//! `radix-program`. The runner, FMIR serializer, and Cranelift backend consume the resulting MIR.
+//! values, never an error-bearing successful program. Bad arena references can panic rather than
+//! diagnose. Optional inferred-device failures are retained separately as non-fatal rejections.
+//! This module constructs data and diagnostics only: it does not read files, launch tools, render
+//! diagnostics, or execute runtime calls. Semantic analysis lives in `radix-semantic`; validation
+//! in `radix_mir::validate`; package merging in `radix-program`. The runner, FMIR serializer, and
+//! Cranelift backend consume the resulting MIR and its companion validation context.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern, walk_program};
@@ -70,10 +75,12 @@ mod context;
 mod control;
 mod conversio_route;
 mod discerne;
+/// HIR-shape dispatch and expression visitor hooks; operations mutate the function builder.
 pub mod expr;
 mod fractus_potentia;
 mod item;
 mod kernel_eligibility;
+/// Device launch-grid lowering for pre-scanned lane loops and whole-grid reductions.
 pub mod lane_form;
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;
@@ -102,10 +109,8 @@ pub use package_instantiate::{
     instantiate_merged_generic_calls_with_tensor_edge_policy,
 };
 use runtime::SyntheticHelperKey;
-// Portable tensor edge-policy identity moved to `tensor_edge`; the `pub use`
-// keeps the `radix_mir_lower::lower::…` paths (radix-program, package
-// instantiation) stable. The private `use` below keeps the sibling submodules'
-// `super::portable_tensor_edge_type_identity` paths resolving.
+/// Portable tensor-policy carriers defined in `tensor_edge`, re-exported for package linking.
+// Keep these public paths stable; sibling modules also use the private converter imports below.
 pub use tensor_edge::{
     MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector,
     MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity, MirTensorLimesTemplate,
@@ -137,7 +142,7 @@ pub enum KernelEligibilityRejectionReason {
     Dependency(MirCallee),
     /// The source function did not carry the semantic eligibility proof.
     NotProven,
-    /// The function was eligible but no authored eligible-scope call requested it.
+    /// Neither a device-call dependency nor an eligible-scope call demanded this candidate.
     NotRequested,
     /// Optional tensor-body lowering failed; host lowering remains authoritative.
     TensorLowering(Vec<MirError>),
@@ -178,6 +183,13 @@ impl From<super::fragment_instantiation::FragmentInstantiationError> for MirErro
 /// `types` must resolve the function's types and literal widths. Appends failures to `errors`
 /// without clearing earlier entries; failed sites remain for validation to reject. Successful sites
 /// may add storage or split blocks. This mutates MIR, not a validation token.
+///
+/// # Errors
+/// Appends width, operand, arity, or operation-specific refusals as [`MirError`] values. Earlier
+/// successful rewrites are not rolled back; callers must reject errors before consuming the result.
+///
+/// # Panics
+/// Can panic if type/index IDs read during expansion are outside `types`.
 pub fn expand_deferred_vector_ops(types: &TypeTable, function: &mut MirFunction, errors: &mut Vec<MirError>) {
     errors.extend(
         expand_vector_ops(types, function)
@@ -301,10 +313,16 @@ impl LoweredMirUnit<'_> {
     /// Consume the carrier and return a replacement only after the patch passes validation.
     ///
     /// Only the program is patched; the validation context and auxiliary tables are retained. The
-    /// caller must preserve their agreement with changed functions and identities.
+    /// caller must keep them consistent with changed functions and identities. The callback runs
+    /// once, and successful revalidation rebuilds the token's derived function indexes. It does not
+    /// update device metadata or repeat device composition checks.
     ///
     /// # Errors
     /// Returns the patch error or validation errors; the consumed carrier is not recoverable.
+    ///
+    /// # Panics
+    /// Callback panics propagate. Introducing out-of-bounds type/index IDs or symbols can panic in
+    /// validation rather than return a validation error.
     pub fn patch_program<E>(
         self,
         patch: impl FnOnce(&mut MirProgram) -> Result<(), E>,
@@ -373,6 +391,7 @@ pub struct MirGenericParam {
     pub runtime_witness: Option<IndexId>,
 }
 
+/// Host/device kernel representation policy, defined by `radix_types::KernelLowering`.
 pub use radix_types::KernelLowering;
 
 /// Optional-argument metadata for a package-linked callee absent from local HIR maps.
@@ -395,11 +414,14 @@ pub struct ImportedCallableParam {
 pub struct MirLoweringOptions {
     /// How `@ kernel` functions lower; see [`KernelLowering`].
     pub kernel_lowering: KernelLowering,
-    /// SPIKE: infer separate device variants for proven local scalar helpers.
+    /// Infer device variants for proven local helpers demanded by device calls or eligible scopes.
+    /// Includes scalar cloning and optional tensor-body lowering; non-fatal refusals are retained
+    /// in `LoweredMirUnit::kernel_eligibility_rejections`. Required device dependencies can still
+    /// fail lowering. Disabled by default.
     pub infer_kernel_helpers: bool,
-    /// Parsed runtime CLI record fields keyed by the `argumenta` record
-    /// `TypeId` (entry record and each `@ imperium` command record), so
-    /// surfaces sharing a binding name do not collide.
+    /// Parsed CLI record fields keyed by the `argumenta` record type (entry and command records),
+    /// so surfaces sharing a binding name do not collide. Used before descriptor defaults unless
+    /// adapter mode is active; missing keys fall back, but an empty field vector is used as given.
     pub cli_parsed_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
     /// Descriptor-derived CLI fields keyed by record type. `lower_analyzed_unit` rebuilds this map
     /// from the analyzed CLI descriptor, replacing any supplied value.
@@ -413,17 +435,11 @@ pub struct MirLoweringOptions {
     /// Parameter-order omission/default metadata keyed by package-linked synthetic callee
     /// definition.
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
-    /// Whether the range-walk increment guard may materialize the default
-    /// `numerus` carrier's edges as `i64::MAX`/`i64::MIN` constants.
+    /// Whether the range-walk guard may materialize the default `numerus` carrier's i64 edges.
     ///
-    /// The exact i64-edge corpus walk needs the guard on every native
-    /// backend (they trap a numerus `+` whose result does not fit), so the
-    /// default guards. A target whose scalar cannot hold an `i64` constant —
-    /// BASIC's floats carry a 32-bit mantissa — omits it: a float add cannot
-    /// trap, and the edge constant would be refused at emit time. A sized
-    /// `numerus` width always guards at its own edges, which fit its own
-    /// carrier; an `inf` binder never guards (its walk is exact past the
-    /// 64-bit edges).
+    /// `Guard` is the default: avoid a trapping increment after the last representable value.
+    /// `Omit` serves targets unable to represent i64 edge constants. Sized integer walks use their
+    /// own representable edges regardless of this option; unbounded `inf` walks need no guard.
     pub range_guard_i64_edges: RangeGuardI64Edges,
 }
 
@@ -434,8 +450,7 @@ pub enum RangeGuardI64Edges {
     /// Guard the default `numerus` walk at the `i64` carrier edges.
     #[default]
     Guard,
-    /// Lower the default `numerus` walk unguarded, for targets whose scalar
-    /// cannot hold an `i64` constant (BASIC's 32-bit float mantissa).
+    /// Lower the default `numerus` walk unguarded when its target cannot hold i64 edge constants.
     Omit,
 }
 
@@ -470,7 +485,7 @@ pub enum MirRuntimeRecordValue {
     },
     /// Nested arrays, used for rest byte-list operands; rows and their elements preserve order.
     Rows {
-        /// Outer array type; its element type supplies each row's array type.
+        /// Outer array type; must be `Type::Array` with each row's array type as its element.
         ty: MirType,
         /// One inner array per row; an empty vector constructs an empty outer array.
         rows: Vec<Vec<MirOperand>>,
@@ -489,7 +504,12 @@ pub enum MirRuntimeRecordValue {
 /// # Errors
 /// Returns accumulated body errors, or errors from the first failing later phase: generic/shape
 /// finalization, device instantiation/composition, or validation. A corrupt type snapshot fails
-/// before body lowering. No partially lowered carrier is returned.
+/// before body lowering. No partially lowered carrier is returned. Optional inferred-device
+/// candidates may be omitted without failing the host program; inspect the returned rejection list.
+///
+/// # Panics
+/// Can panic on out-of-bounds type/index IDs or symbols in HIR, metadata, or options. The caller
+/// must provide valid, coherent arenas; this API does not validate arbitrary recovered HIR.
 pub fn lower_analyzed_unit(
     unit: AnalyzedModuleApplicationView<'_>,
     options: MirLoweringOptions,
@@ -1087,6 +1107,9 @@ fn cli_type_zero_operand(interner: &mut Interner, ty: &CliType) -> MirOperand {
 ///
 /// # Errors
 /// Forwards `lower_analyzed_unit` failures; no dump is returned on rejection.
+///
+/// # Panics
+/// Has the same arena-validity preconditions as [`lower_analyzed_unit`].
 pub fn dump_analyzed_unit(unit: AnalyzedModuleApplicationView<'_>) -> Result<String, Vec<MirError>> {
     lower_analyzed_unit(unit, MirLoweringOptions::default()).map(|lowered| dump_program(lowered.validated.program()))
 }
@@ -1197,6 +1220,8 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
     }
 
     impl IteraCoordinateCollector<'_> {
+        /// Look through aliases/references without evaluating the source; only shaped walks need
+        /// coordinate lists. Plain vectors use their separate register representation.
         fn collect_shaped_element(&mut self, iter: &HirExpression) {
             let mut iter_ty = iter.ty;
             while let Some(ty) = iter_ty {
@@ -1258,13 +1283,10 @@ fn ensure_enum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut Typ
 
 /// Pre-intern each discerne pattern's variant member type (`Type::Struct(variant_def)`).
 ///
-/// The variant probe tests the scrutinee's tag with a positive runtime type check against the
-/// candidate variant's member type, comparing definition IDs only, so a NaN payload no longer
-/// fails its own recognition. Builders borrow the arena immutably, and member types are absent
-/// from the analyzed table (no source type spells them), so this pass interns the missing ones
-/// before body lowering. Imported, generic, and compiler-synthesized variants all appear as
-/// variant patterns in this HIR, and member types are keyed by variant definition, so one pass
-/// covers every probe site. Existing entries keep their identity.
+/// Tag probes compare variant definitions, not payload equality: a NaN payload must still match
+/// its own variant. No authored type need name these members. Collect before builders borrow the
+/// arena read-only; local, imported, generic, and synthesized patterns all key by variant `DefId`.
+/// Existing entries retain their identity.
 fn ensure_discerne_variant_member_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
     struct VariantPatternCollector(FxHashSet<DefId>);
 
@@ -1320,6 +1342,7 @@ fn ensure_intervallum_iteration_array_types(hir: &radix_hir::HirModule, types: &
 /// Pre-intern lists for coordinate indices and slice-axis flags absent from authored expression
 /// types.
 fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
+    /// A range in any coordinate slot requires slice-axis flags as well as numeric indices.
     fn index_has_range(index: &HirExpression) -> bool {
         match &index.kind {
             HirExpressionKind::Intervallum { .. } => true,
@@ -1377,7 +1400,9 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
 /// Pre-interned runtime diagnostic/format symbols from the lowering-owned interner.
 #[derive(Clone, Copy)]
 struct DiagnosticSymbols {
+    /// Templates for one, two, and three formatted arguments, in that order.
     format_templates: [Symbol; 3],
+    /// Space separating diagnostic arguments.
     separator: Symbol,
     /// Absent-option display text from the analyzed file's display tokens, not a hard-coded type
     /// name.
@@ -1419,8 +1444,7 @@ struct MirLowerer<'a> {
     /// extends). Every type read during the walk goes through this table so synthesized shapes
     /// resolve like analyzed ones.
     types: &'a TypeTable,
-    /// Lowering-owned interner clone: same law as [`Self::types`] for the runtime/diagnostic
-    /// symbols lowering interns.
+    /// Lowering-owned interner clone: like `types`, contains analyzed and synthesized identities.
     interner: &'a Interner,
     options: MirLoweringOptions,
     empty_textus: Symbol,
@@ -1633,8 +1657,8 @@ impl<'a> MirLowerer<'a> {
         }
     }
 
-    /// Compute shader stage from HIR function flags and emit a diagnostic when conflicting
-    /// annotations make the stage unresolvable.
+    /// Prefer an exclusive HIR stage flag, then a caller-supplied stage binding.
+    /// Conflicting flags are diagnosed only when neither route yields a stage.
     fn compute_shader_stage(
         &mut self,
         function: &HirFunction,
@@ -2198,7 +2222,7 @@ fn index_contains_runtime_extent(types: &TypeTable, index: IndexId, seen: &mut F
     index_contains_extent(types, index, false, seen)
 }
 
-/// As [`index_contains_runtime_extent`], but a symbolic `size` parameter also counts: lowering
+/// Like `index_contains_runtime_extent`, but a symbolic `size` parameter also counts: lowering
 /// resolves a witnessed parameter to a run-time tensor axis, so the shape array type must exist
 /// before that resolution is known.
 fn index_may_contain_runtime_extent(types: &TypeTable, index: IndexId, seen: &mut FxHashSet<IndexId>) -> bool {
@@ -2229,6 +2253,9 @@ fn index_contains_extent(
 }
 
 /// A HIR definition's local slot and storage type, valid only inside its owning builder.
+///
+/// Created by binding/parameter lowering; its fields are intentionally opaque to external callers.
+/// A binding names storage, not a computed value, and does not establish definite initialization.
 #[derive(Debug, Clone, Copy)]
 pub struct LocalBinding {
     local: MirLocalId,
@@ -2241,9 +2268,11 @@ pub struct LocalBinding {
 /// validation of the completed program establishes well-formedness.
 pub struct OpenBlock {
     id: MirBlockId,
-    /// Ordered effects and assignments; append only while the block is open.
+    /// Ordered effects and assignments; append only while the block is open. Direct mutation
+    /// bypasses builder diagnostics and must preserve operand ordering and type invariants.
     pub statements: Vec<MirStatement>,
-    /// `None` while open; `Some` seals the block and determines its outgoing control flow.
+    /// `None` while open; `Some` seals the block and determines its outgoing control flow. Do not
+    /// clear a terminator to reopen a block: emission-frontier state is tracked separately.
     pub terminator: Option<MirTerminator>,
     span: Span,
 }
@@ -2324,8 +2353,8 @@ struct HandlerContext {
     error_block: MirBlockId,
     /// Resource-bearing locals and temporaries declared inside the handled body so far, in
     /// declaration order. The body's scope stays on the stack when its error edge seals the block,
-    /// so the normal scope-exit release never runs on that edge; the catch block releases these
-    /// records (reverse declaration order) before it reads the error.
+    /// so the normal scope-exit release never runs on that edge; the catch block releases temps,
+    /// then locals, each in reverse allocation order, before it reads the error.
     resource_locals: Vec<MirLocalId>,
     resource_temps: Vec<MirTempId>,
     /// DFS push order of this capture boundary (shared counter with `TrapContext`), so mixed `fac {
@@ -2405,7 +2434,7 @@ struct ImportedMethodProvider {
     canonical_name: Symbol,
 }
 
-/// One callee parameter, snapshotted out of [`FunctionBuilderContext`]'s `function_params` before
+/// One callee parameter, snapshotted out of `FunctionBuilderContext::function_params` before
 /// call lowering mutably borrows the builder.
 #[derive(Clone, Copy)]
 struct CallableParamLowerMeta<'a> {
@@ -2464,7 +2493,7 @@ pub struct FunctionBuilderContext<'a> {
     /// Producer-side defaults for imported class fields.
     imported_struct_defaults: Arc<FxHashMap<DefId, Vec<(Symbol, HirExpression)>>>,
     /// Field-name → `MirType` metadata for EVERY struct the analysis knows (local + imported
-    /// file-interface structs). Local structs are also in [`Self::structs`]; imported structs exist
+    /// file-interface structs). Local structs are also in `structs`; imported structs exist
     /// only here. Aggregate materialization falls back to this map for zero-init of imported
     /// struct-typed values.
     struct_field_types: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
@@ -2480,7 +2509,8 @@ pub struct FunctionBuilderContext<'a> {
     enum_variant_by_name: Arc<FxHashMap<(DefId, Symbol), DefId>>,
     enum_type_params: Arc<FxHashMap<DefId, Vec<Symbol>>>,
     /// Variant definition to payload names in declaration order; an empty list denotes a unit
-    /// variant.
+    /// variant. A missing key is missing metadata, not a unit variant; `variant_payload` diagnoses
+    /// that omission.
     pub variant_fields: Arc<FxHashMap<DefId, Vec<radix_lexer::Symbol>>>,
     variant_field_tys: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
     /// Registry conversion rows keyed by ordered pair `(source → destination)`: the coherence
@@ -2643,12 +2673,20 @@ pub(crate) struct ElementWriteback {
 /// `switch_to` selects an unfinished block. Emission after sealing records an error. Lowering can
 /// leave partial storage/CFG on failure: reject `errors` and validate completed MIR before
 /// execution. IDs are dense construction-local slots; never remove or reorder storage/blocks.
+/// Allocation assumes local/temp/block counts fit `u32` and the value counter does not overflow.
+/// Type/index IDs and symbols must be in bounds; arena access can panic on malformed input.
+///
+/// Expression lowering uses `None` both for failure and intentional divergence. A returned operand
+/// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
+/// construction API, owns final diagnostic rejection and the validation token.
 pub struct FunctionBuilder<'a> {
     types: &'a TypeTable,
     error_ty: Option<MirType>,
-    /// Companion semantic facts and runtime symbols for this body.
+    /// Companion semantic facts and runtime symbols for this body; replacements must describe the
+    /// same arenas and definitions. Empty context supports only metadata-independent construction.
     pub context: FunctionBuilderContext<'a>,
-    /// Definition-to-local bindings established by successful declaration/parameter lowering.
+    /// Definition-to-local bindings established by declaration/parameter lowering. Entries may
+    /// refer to deferred, uninitialized storage and are not a definite-assignment proof.
     pub bindings: FxHashMap<DefId, LocalBinding>,
     /// While lowering `casu A aut B`, every alternative binds the same `DefId`s: payload bindings
     /// reuse the local an earlier alternative made.
@@ -2683,7 +2721,7 @@ pub struct FunctionBuilder<'a> {
     device_blocks: Vec<DeviceBlockContext>,
     /// Authored active-execution permission, independent of fault ownership.
     eligibility_scopes: Vec<EligibilityScopeContext>,
-    /// Active `capta` trap boundaries; see [`TrapContext`].
+    /// Active `capta` trap boundaries; `TrapContext` carries the destination and cleanup depth.
     traps: Vec<TrapContext>,
     /// Monotonic DFS order shared by handler and trap pushes, so `innermost_capture` picks the
     /// lexically innermost boundary.
@@ -2693,7 +2731,8 @@ pub struct FunctionBuilder<'a> {
     /// payload temp, storage type)`. A receiver write lands on the payload temp, so a mutating call
     /// stores the payload back into the storage afterwards (`lower_method_call`).
     asserted_receivers: Vec<(MirPlace, MirPlace, MirType)>,
-    /// Accumulated construction failures; a nonempty vector disqualifies the body from success.
+    /// Accumulated construction failures; nonempty disqualifies the body from success. Clearing
+    /// this vector does not repair partial MIR or undo a failed operation.
     pub errors: Vec<MirError>,
     next_value: u32,
     synthetic_functions: Vec<MirFunction>,
@@ -2819,8 +2858,8 @@ impl<'a> FunctionBuilder<'a> {
         self.device_role.is_some() && self.context.kernel_lowering == KernelLowering::Device
     }
 
-    /// Whether the route lowers kernels as ordinary host functions. Unlike
-    /// [`Self::is_device_lowering`], this holds for every body of the lowering call, kernel or not.
+    /// Whether the route lowers kernels as ordinary host functions. Unlike `is_device_lowering`,
+    /// this holds for every body of the lowering call, kernel or not.
     fn is_host_kernel_lowering(&self) -> bool {
         self.context.kernel_lowering == KernelLowering::Host
     }
@@ -2884,7 +2923,10 @@ impl<'a> FunctionBuilder<'a> {
     /// `ty` and `name` belong to the supplied arenas. Access intent becomes `MirParamMode`; the
     /// local stores the referent type. Copy-view parameters bind a duplicate filled at body entry.
     /// This requires no current block; callers must supply unique definitions and valid signature
-    /// types.
+    /// types. Access wrappers and aliases are inspected, but mode/type agreement is not checked.
+    ///
+    /// # Panics
+    /// Can panic if `ty` or an alias/access payload is outside this builder's type arena.
     pub fn add_param(&mut self, def_id: DefId, name: radix_lexer::Symbol, ty: TypeId, mode: HirParamMode, span: Span) {
         let local = self.next_local_id();
         // MIR access intent lives in parameter modes, not slot types. Peel the access wrapper so
@@ -2988,7 +3030,8 @@ impl<'a> FunctionBuilder<'a> {
         self.shared_bindings = radix_hir::capture::CaptureFacts::for_block(body).shared;
         let entry = self.fresh_block(body.span);
         self.switch_to(entry);
-        // `None` means the check already recorded its diagnostic in `self.errors`.
+        // Entry checks precede body effects; their diagnostic state, not a return value, determines
+        // whether the enclosing lowering may eventually succeed.
         self.emit_function_entry_shape_check(body.span);
         self.emit_copy_param_entries();
         if let Some(cli_args) = cli_args {
@@ -3170,8 +3213,12 @@ impl<'a> FunctionBuilder<'a> {
     /// may use shared cells. The caller owns resource-scope registration.
     ///
     /// # Errors
-    /// Returns `None` on missing facts or failed lowering; errors and partial storage may remain.
-    /// `Some(())` means the definition is bound, not that all accumulated errors are clear.
+    /// Returns `None` for missing facts, failure, or divergence. Diagnostics and partial
+    /// storage may remain; `None` alone is not an error count. `Some(())` means the definition is
+    /// bound, not that storage is initialized on all paths or that accumulated errors are clear.
+    ///
+    /// # Panics
+    /// Can panic if supplied type/index IDs or symbols are outside the builder's matching arenas.
     pub fn lower_local(&mut self, local: &HirLocal, span: Span) -> Option<()> {
         if local.runtime_provided && self.bindings.contains_key(&local.def_id) {
             return Some(());
@@ -3330,8 +3377,11 @@ impl<'a> FunctionBuilder<'a> {
     /// allocates, so callers must avoid duplicate materialization.
     ///
     /// # Errors
-    /// Returns `None` on missing type or initializer failure, leaving the definition unbound;
-    /// partial MIR and diagnostics may remain.
+    /// Returns `None` on missing type, initializer failure, or divergence, without publishing this
+    /// binding. Partial MIR and diagnostics may remain.
+    ///
+    /// # Panics
+    /// Can panic on out-of-bounds type/index IDs or symbols in the constant or its initializer.
     pub fn lower_const_binding(&mut self, item_def_id: DefId, konst: &HirConst, span: Span) -> Option<()> {
         let Some(ty) = konst.ty else {
             self.errors
@@ -3405,7 +3455,11 @@ impl<'a> FunctionBuilder<'a> {
     /// lowering; decoded tensor-record elements are written back after the store.
     ///
     /// # Errors
-    /// `None` means lowering could not produce an operand; inspect `errors` and the changed CFG.
+    /// `None` means no usable operand, including failure or RHS divergence; inspect `errors` and
+    /// frontier state. Partial work is not rolled back.
+    ///
+    /// # Panics
+    /// Can panic on out-of-bounds type/index IDs or symbols in the expression and context.
     pub fn lower_assignment_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         let HirExpressionKind::Assign(lhs, rhs) = &expr.kind else {
             return self.lower_expr_value(expr);
@@ -3604,8 +3658,7 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     /// The place an assignment to `expr` writes, with the record tensor elements it reaches
-    /// through: the caller stores the written place and then calls
-    /// [`Self::flush_element_writebacks`].
+    /// through: the caller stores the written place and then calls `flush_element_writebacks`.
     fn lower_assignment_place_writeback(
         &mut self,
         expr: &HirExpression,
@@ -4143,7 +4196,11 @@ impl<'a> FunctionBuilder<'a> {
     /// MIR binary value.
     ///
     /// # Errors
-    /// Returns `None` for missing facts or unsupported lowering; errors and partial MIR may remain.
+    /// Returns `None` for missing facts, unsupported lowering, or divergent operands; errors and
+    /// partial MIR may remain. A returned operand is not a guarantee of an open frontier.
+    ///
+    /// # Panics
+    /// Can panic if operand/result types or referenced symbols are outside the supplied arenas.
     pub fn lower_binary(
         &mut self,
         op: HirBinOp,
@@ -4807,7 +4864,12 @@ impl<'a> FunctionBuilder<'a> {
         ))
     }
 
-    /// Type-shaped zero/default used at MIR lowering sites for voluntary slots.
+    /// Construct a type-shaped zero without applying authored defaults.
+    ///
+    /// Options and nil-containing unions use nil; other unions choose their first member, and enums
+    /// choose their first variant. Supported collections use empty aggregates. Unsupported types,
+    /// empty unions/enums, or missing payload metadata record errors and return `None`. Recursive
+    /// field initialization has no cycle guard; do not request an infinitely nested value.
     pub(super) fn type_zero_operand(&mut self, ty: TypeId, span: Span) -> Option<MirOperand> {
         let mir_ty = MirType::semantic(ty);
         match self.normalized_type(ty) {
@@ -5279,8 +5341,8 @@ impl<'a> FunctionBuilder<'a> {
         }
     }
 
-    /// Emit reverse-order storage releases only on an open frontier; sealed exits use their own
-    /// cleanup or frame teardown.
+    /// Emit releases only on an open frontier: temps first, then locals, reversing allocation order
+    /// within each group. Sealed exits use their own cleanup or frame teardown.
     fn emit_scope_release(&mut self, scope: &ResourceScope, span: Span) {
         if !self.current_is_open() {
             return;
@@ -5333,9 +5395,9 @@ impl<'a> FunctionBuilder<'a> {
         self.drop_inner_resource_scopes(resource_depth);
     }
 
-    /// Whether a MIR storage type owns a native resource that lexical-scope cleanup must release.
-    /// Results are memoized for the full body, so repeated locals/temps and shared type subgraphs
-    /// are classified in time linear in the reachable type graph.
+    /// Whether a storage type may contain a resource needing lexical cleanup. Per-body memoization
+    /// reuses classifications for repeated locals/temps and shared type subgraphs; the separate DFS
+    /// set terminates recursive nominal walks.
     fn mir_type_bears_resource(&mut self, ty: MirType) -> bool {
         let mut visiting = std::mem::take(&mut self.resource_type_visiting);
         let bears = self.type_id_bears_resource(ty.semantic_id(), &mut visiting);
@@ -5510,6 +5572,8 @@ impl<'a> FunctionBuilder<'a> {
         })
     }
 
+    /// Recognize the analyzed native conversation/ownership definitions, never their spellings.
+    /// Missing definitions match nothing.
     fn is_native_resource_def(&self, def: DefId) -> bool {
         Some(def) == self.context.sermo_def || Some(def) == self.context.meus_def || Some(def) == self.context.tuus_def
     }
@@ -5517,7 +5581,8 @@ impl<'a> FunctionBuilder<'a> {
     /// Allocate an empty block with a dense function-local ID, without selecting it.
     ///
     /// The source span is also used if finalization supplies an `Unreachable` terminator. Preserve
-    /// block-vector positions so the returned ID continues to identify this block.
+    /// block-vector positions so the returned ID continues to identify this block. No entry edge is
+    /// created: selecting this block with `switch_to` does not make it reachable.
     pub fn fresh_block(&mut self, span: Span) -> MirBlockId {
         #[expect(
             clippy::cast_possible_truncation,

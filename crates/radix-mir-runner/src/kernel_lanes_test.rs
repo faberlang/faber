@@ -18,7 +18,7 @@
 
 use super::kernel_lanes::{
     run_device_form_call_prepared, run_device_form_lane, run_device_form_lanes,
-    run_device_form_lanes_prepared,
+    run_device_form_lanes_prepared, run_one_lane,
 };
 use super::*;
 use crate::host::BufferHost;
@@ -386,6 +386,94 @@ fn add_fixture() -> Fixture {
             ),
         ]
     })
+}
+
+#[test]
+fn lane_frames_reuse_slots() {
+    let fx = add_fixture();
+    let validated = fx.validated();
+    let context = validated.validation();
+    let prepared = RunnerPrepared::new(validated.program(), context, context.types.as_table());
+    let interner = context.interner.as_interner().expect("fixture interner");
+    let mut host = BufferHost::default();
+    let mut runner = Runner::with_prepared(
+        &prepared,
+        validated.program(),
+        context,
+        context.types.as_table(),
+        interner,
+        &mut host,
+    );
+    runner.kernel_policy = RunnerKernelPolicy::Execute;
+    let out = tensor(&[0.0; 4], &[4]);
+    let mut args = vec![
+        tensor(&[1.0, 2.0, 3.0, 4.0], &[4]),
+        tensor(&[0.5, 0.25, 8.0, -1.0], &[4]),
+        out.clone(),
+    ];
+    let arg_seeds = [(0, 0, false), (1, 1, false), (2, 2, true)];
+    let lane_seeds = [(3, 0)];
+    let mut returned = Vec::new();
+
+    run_one_lane(
+        &mut runner,
+        MirFunctionId(0),
+        &mut args,
+        &arg_seeds,
+        &lane_seeds,
+        [0, 0, 0],
+        &mut |value| returned.push(value),
+    )
+    .expect("first lane");
+    let mut first_buffers: Vec<_> = runner
+        .slot_pool
+        .iter()
+        .map(|slots| (slots.as_ptr() as usize, slots.capacity()))
+        .collect();
+    assert_eq!(
+        first_buffers.len(),
+        4,
+        "two returned frames provide four buffers"
+    );
+    first_buffers.sort_unstable();
+
+    run_one_lane(
+        &mut runner,
+        MirFunctionId(0),
+        &mut args,
+        &arg_seeds,
+        &lane_seeds,
+        [1, 0, 0],
+        &mut |value| returned.push(value),
+    )
+    .expect("second lane");
+    let mut second_buffers: Vec<_> = runner
+        .slot_pool
+        .iter()
+        .map(|slots| (slots.as_ptr() as usize, slots.capacity()))
+        .collect();
+    second_buffers.sort_unstable();
+
+    assert_eq!(
+        second_buffers, first_buffers,
+        "lane frame slot allocations are recycled"
+    );
+    assert_eq!(contents(&out), vec![1.5, 2.25, 0.0, 0.0]);
+    assert_eq!(returned, vec![Some(Value::Unit), Some(Value::Unit)]);
+
+    let failure = run_one_lane(
+        &mut runner,
+        MirFunctionId(0),
+        &mut args,
+        &arg_seeds,
+        &lane_seeds,
+        [4, 0, 0],
+        &mut |_| {},
+    )
+    .expect_err("out-of-range lane remains a runner failure");
+    assert_eq!(failure.lane, Some([4, 0, 0]));
+    assert!(!failure.errors.is_empty());
+    assert_eq!(contents(&out), vec![1.5, 2.25, 0.0, 0.0]);
 }
 
 #[test]

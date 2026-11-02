@@ -4548,3 +4548,7 @@ help = "केवल सीमित अदिश evm_entry उपसमुच�
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "इस लक्ष्य पर native resource lease का कार्यान्वयन नहीं है"
 help = "resource scope को runner या उत्पन्न Rust से चलाएँ"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "समकालिक टेंसर स्रोतों के आकार समान सिद्ध नहीं हैं"
+help = "समान ज्ञात रैंक और हर अक्ष पर सिद्ध समान विस्तार वाले टेंसर स्रोत उपयोग करें; केवल तत्वों की समान संख्या पर्याप्त नहीं है।"
