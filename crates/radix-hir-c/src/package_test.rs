@@ -213,10 +213,8 @@ fn a_private_function_stays_static_in_a_module_unit() {
 
 #[test]
 fn an_export_annotation_is_ignorable_in_package_emission() {
-    // The package assembly marks every unit (entry or not) as package
-    // emission, so an `@ public` marker refuses nothing there: the export
-    // surface travels as the assembly's facts, not as generated C. Standalone
-    // emission keeps the marker's named refusal (`item_test.rs`).
+    // Export markers need no C representation in either emission route. Package linkage
+    // still depends on the assembly's resolved export facts, not on these annotations.
     let session = Session::new(
         DriverConfig::default()
             .with_target(Target::HirC)

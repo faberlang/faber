@@ -1894,9 +1894,7 @@ fn dependency_ordered_launches(
         ) else {
             continue;
         };
-        if wiring.is_before(first_function, second_function)
-            && !wiring.is_before(second_function, first_function)
-        {
+        if wiring.is_before_unopposed(first_function, second_function) {
             ordering_edges.insert((first_id, second_id));
         }
     }
@@ -2223,7 +2221,7 @@ fn write_follows_initial_read(
     else {
         return false;
     };
-    wiring.is_before(reader, writer) && !wiring.is_before(writer, reader)
+    wiring.is_before_unopposed(reader, writer)
 }
 
 /// Whether the first matching resource in launch/resource order is strictly read-only.

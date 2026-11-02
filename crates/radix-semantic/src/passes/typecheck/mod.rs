@@ -950,6 +950,10 @@ pub(crate) fn typecheck_with_config(
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
+    // LLVM field layout consumes concrete nullable carriers even when no
+    // expression reads the optional field. Finalize after checking so local and
+    // imported generic applications are both present in the type arena.
+    checker.finalize_applied_nullable_fields();
     // Generic policy forwarding can depend on bodies declared later in the module.
     checker.discharge_tensor_edge_policy_obligations(hir);
     if let Some(presentation) = presentation {
@@ -1465,6 +1469,10 @@ mod decimal_equality_test;
 #[cfg(test)]
 #[path = "gate_law_totality_test.rs"]
 mod gate_law_totality_test;
+
+#[cfg(test)]
+#[path = "device_integer_arithmetic_test.rs"]
+mod device_integer_arithmetic_test;
 
 #[cfg(test)]
 #[path = "integer_range_test.rs"]
