@@ -63,7 +63,7 @@ enum Home {
 /// references of one module (`from`).
 ///
 /// `nodes`, graph edges, resolver-installed interfaces, and namespace export maps must come from the
-/// same analysis. References passed through `ImportedEffects` must use `from`'s DefIds and interner.
+/// same analysis. References passed through `ImportedEffects` must use `from`'s `DefIds` and interner.
 /// Queries mutate only a private memo; absence yields `Unavailable`, not a diagnostic or a file
 /// lookup. `Pure` is an effect classification, not a guarantee of termination or evaluability on a
 /// particular MIR route. A fresh resolver is required when the analyzed program changes.
