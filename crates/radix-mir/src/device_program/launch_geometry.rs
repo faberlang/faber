@@ -238,7 +238,7 @@ pub fn geometry_for_call(
     }
 }
 
-/// Match the compile-time LayerNorm body contract while deriving its grid from call-site shapes.
+/// Match the compile-time `LayerNorm` body contract while deriving its grid from call-site shapes.
 /// A 32-thread workgroup marks the cooperative one-group-per-row body; all other admitted
 /// signatures retain the generic flattened launch. Dispatch is recomputed from the runtime output
 /// shape rather than copied from the stored launch descriptor.

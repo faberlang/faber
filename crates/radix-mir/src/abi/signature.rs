@@ -2527,7 +2527,7 @@ impl MirKernelSignature {
         ))
     }
 
-    /// The one-resource ABI for a mut-only LaneGrid function: the same
+    /// The one-resource ABI for a mut-only `LaneGrid` function: the same
     /// caller-owned tensor supplies the lane domain and receives each lane's
     /// write. The input/output fields alias one binding with read-write access;
     /// `resources()` exposes that physical storage slot once.
@@ -2984,7 +2984,7 @@ impl MirKernelSignature {
 
     /// All physical storage-buffer resources in role order: inputs, then the
     /// first output, then the extra tuple outputs, then the accumulation
-    /// buffers. A mut-only LaneGrid signature's input/output fields may name
+    /// buffers. A mut-only `LaneGrid` signature's input/output fields may name
     /// the same read-write binding; that physical slot is emitted once.
     pub fn resources(&self) -> impl Iterator<Item = &MirKernelResource> {
         let output_aliases_input = self.input.binding == self.output.binding

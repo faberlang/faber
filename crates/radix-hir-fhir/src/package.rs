@@ -7,7 +7,7 @@
 //!
 //! [`FhirPackage`] holds postcard unit bytes in memory. The live package codecs,
 //! [`crate::encode_package_msgpack`] and [`crate::decode_package_msgpack`], translate those bytes
-//! to and from nested named MessagePack values. [`encode_package`] and [`decode_package`] here
+//! to and from nested named `MessagePack` values. [`encode_package`] and [`decode_package`] here
 //! retain the separate, version-1 postcard envelope; neither decoder falls back to the other.
 //! Package and unit schema versions are independent gates.
 //!
@@ -25,7 +25,7 @@ use crate::artifact::{HirArtifact, SCHEMA_VERSION};
 use crate::decode::decode as decode_unit;
 use serde::{Deserialize, Serialize};
 
-/// Version accepted by the live MessagePack package decoder, independent of [`SCHEMA_VERSION`].
+/// Version accepted by the live `MessagePack` package decoder, independent of [`SCHEMA_VERSION`].
 ///
 /// Version 2 identifies the named-map envelope. Writers must stamp this value themselves;
 /// serialization does not replace a caller-supplied version. The live decoder rejects other
@@ -34,7 +34,7 @@ pub const PACKAGE_SCHEMA_VERSION: u32 = 2;
 
 /// Version accepted by [`decode_package`], the legacy postcard envelope decoder.
 ///
-/// This is not a unit artifact version. The live MessagePack decoder does not load this envelope as
+/// This is not a unit artifact version. The live `MessagePack` decoder does not load this envelope as
 /// a compatibility fallback.
 pub const LEGACY_PACKAGE_SCHEMA_VERSION: u32 = 1;
 
@@ -136,7 +136,7 @@ pub struct FhirPackageModule {
     /// Manifest copy of the unit schema version, checked separately for module-attributed errors.
     pub unit_schema_version: u32,
     /// Postcard-encoded [`HirArtifact`] with its own version, shape hash, and companion tables. The
-    /// live MessagePack package wire embeds a named value instead, converting at codec boundaries.
+    /// live `MessagePack` package wire embeds a named value instead, converting at codec boundaries.
     pub unit: Vec<u8>,
 }
 
@@ -150,9 +150,9 @@ pub struct FhirPackageModule {
 /// none of these facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FhirPackage {
-    /// Envelope version: [`PACKAGE_SCHEMA_VERSION`] for live MessagePack, or
+    /// Envelope version: [`PACKAGE_SCHEMA_VERSION`] for live `MessagePack`, or
     /// [`LEGACY_PACKAGE_SCHEMA_VERSION`] for legacy postcard. First positional field in postcard;
-    /// emitted first as a named key in MessagePack, whose decoder looks it up by name.
+    /// emitted first as a named key in `MessagePack`, whose decoder looks it up by name.
     pub package_schema_version: u32,
     /// Manifest coordinates, preserved without manifest validation.
     pub identity: PackageIdentityWire,
@@ -170,7 +170,7 @@ pub struct FhirPackage {
 /// Legacy-decoder module record with an owned, decoded unit in place of postcard bytes.
 ///
 /// Produced by [`decode_package`] after unit validation; this is portable data, not a reconstructed
-/// compiler module or an unforgeable validation token. The live MessagePack decoder instead returns
+/// compiler module or an unforgeable validation token. The live `MessagePack` decoder instead returns
 /// [`FhirPackage`] with postcard unit bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedFhirPackageModule {
@@ -228,31 +228,31 @@ pub enum FhirPackageError {
     /// The legacy envelope decoder uses this for malformed input, while package assembly can use
     /// it for unit serialization failures.
     Malformed(postcard::Error),
-    /// MessagePack syntax/shape failure, or another codec error reduced to detail text.
+    /// `MessagePack` syntax/shape failure, or another codec error reduced to detail text.
     MalformedMsgpack(String),
     /// Input ended before the envelope could be consumed.
     TruncatedPackage,
     /// Envelope version mismatch. `found` is the input version and `expected` is the selected
-    /// decoder's accepted version; oversized MessagePack values are reported as `u32::MAX`.
+    /// decoder's accepted version; oversized `MessagePack` values are reported as `u32::MAX`.
     UnsupportedPackageSchemaVersion { found: u32, expected: u32 },
     /// The live decoder recognized an integer prefix with following bytes as a legacy envelope. No
     /// fallback postcard decoding occurs; the package must be rebuilt for the live format.
     LegacyPostcardPackage {
         /// Version inferred from the rejected prefix, not proof of a fully decoded legacy envelope.
         found: u32,
-        /// Live MessagePack package version accepted by this reader.
+        /// Live `MessagePack` package version accepted by this reader.
         expected: u32,
     },
     /// An embedded unit's manifest version or nested header version is unsupported.
     UnsupportedUnitSchemaVersion {
         /// Package-relative module path used to attribute the failure.
         module: String,
-        /// Rejected version; oversized MessagePack values are represented by `u32::MAX`.
+        /// Rejected version; oversized `MessagePack` values are represented by `u32::MAX`.
         found: u32,
         /// Unit schema version accepted by this reader.
         expected: u32,
     },
-    /// A nested MessagePack unit has a different derived wire shape despite an accepted version.
+    /// A nested `MessagePack` unit has a different derived wire shape despite an accepted version.
     /// The legacy postcard decoder instead wraps unit shape errors in `MalformedUnit`.
     UnsupportedUnitWireShape {
         /// Module path whose nested unit failed the shape gate.

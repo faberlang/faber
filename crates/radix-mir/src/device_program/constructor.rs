@@ -2125,11 +2125,10 @@ fn cycle_witness(
         ),
     };
     let buffer = cycle.flow_edge.map(|edge| {
-        let name = program
-            .buffer_registry()
-            .buffer(edge.buffer)
-            .map(|entry| entry.identity.name.clone())
-            .unwrap_or_else(|| edge.buffer.0.to_string());
+        let name = program.buffer_registry().buffer(edge.buffer).map_or_else(
+            || edge.buffer.0.to_string(),
+            |entry| entry.identity.name.clone(),
+        );
         (edge.buffer, name)
     });
     DependencyCycleWitness {

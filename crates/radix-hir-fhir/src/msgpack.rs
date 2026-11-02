@@ -1,9 +1,9 @@
-//! Named-field MessagePack encoding and validation for FHIR packages.
+//! Named-field `MessagePack` encoding and validation for FHIR packages.
 //!
 //! The live package entry points take and return [`FhirPackage`]. In memory each module holds
 //! postcard unit bytes; on this wire it holds a nested named unit map instead. Private DTOs bridge
 //! those forms and turn function-fact and GPU-builtin tuple rows into named records. The standalone
-//! MessagePack unit helpers remain internal to this private module; the public unit codec is
+//! `MessagePack` unit helpers remain internal to this private module; the public unit codec is
 //! [`crate::encode`] / [`crate::decode()`]. Envelope metadata and shared table checks live in
 //! [`crate::package`]; compiler reconstruction lives in `radix-module/src/hir/package.rs`.
 //!
@@ -72,7 +72,7 @@ const I128_EXT_TYPE: u8 = 1;
 // Error type
 // ---------------------------------------------------------------------------
 
-/// Serialization, syntax, compatibility, and integrity failures for the MessagePack codecs.
+/// Serialization, syntax, compatibility, and integrity failures for the `MessagePack` codecs.
 ///
 /// Decoding returns the first failure and no partial artifact. `Invalid` and `InvalidPackage`
 /// expose their wrapped errors through `std::error::Error::source`; textual encode/decode details
@@ -285,7 +285,7 @@ fn len_u16_be(len: u32) -> [u8; 2] {
     [bytes[2], bytes[3]]
 }
 
-/// Prefix a UTF-8 string by byte length, rejecting lengths outside MessagePack's `u32` range.
+/// Prefix a UTF-8 string by byte length, rejecting lengths outside `MessagePack`'s `u32` range.
 fn write_str(out: &mut Vec<u8>, s: &str) -> Result<(), MsgpackError> {
     let len = u32::try_from(s.len())
         .map_err(|_| MsgpackError::Encode("string length exceeds msgpack u32".to_string()))?;
@@ -1314,7 +1314,7 @@ impl<'de> Deserializer<'de> for Value {
 // Unit artifact DTO (named records for tuple-based side tables)
 // ---------------------------------------------------------------------------
 
-/// Replace one `(DefId, GpuBuiltinWire)` row with stable field names on the MessagePack wire.
+/// Replace one `(DefId, GpuBuiltinWire)` row with stable field names on the `MessagePack` wire.
 #[derive(Serialize, Deserialize)]
 struct GpuBuiltinEntryDto {
     def_id: DefId,
@@ -1516,7 +1516,7 @@ impl From<HirArtifactDto> for HirArtifact {
 // ---------------------------------------------------------------------------
 
 /// Package-wire module metadata with a nested unit map instead of postcard bytes. This keeps the
-/// entire package inspectable as one MessagePack document, while `FhirPackageModule` can continue
+/// entire package inspectable as one `MessagePack` document, while `FhirPackageModule` can continue
 /// to use the public postcard unit codec as its in-memory interchange form.
 #[derive(Serialize, Deserialize)]
 struct FhirPackageModuleDto {
@@ -1778,7 +1778,7 @@ fn gate_module_versions(module: &Value) -> Result<(), MsgpackError> {
 ///
 /// Real version-1 postcard envelopes start with byte 1, whereas live packages start with a map.
 /// This is a rejection classifier, not a general postcard varint parser: it also recognizes
-/// MessagePack unsigned width markers and does not validate the following envelope bytes. Returns
+/// `MessagePack` unsigned width markers and does not validate the following envelope bytes. Returns
 /// `None` for map markers, incomplete/bare integers, and values outside `u32`.
 fn legacy_postcard_version(bytes: &[u8]) -> Option<u32> {
     // Live maps cannot match these integer prefixes. Decide without a full tree parse that
@@ -1812,7 +1812,7 @@ fn legacy_postcard_version(bytes: &[u8]) -> Option<u32> {
 // Public codec entry points
 // ---------------------------------------------------------------------------
 
-/// Serialize a standalone artifact as a named-field MessagePack value, without validation.
+/// Serialize a standalone artifact as a named-field `MessagePack` value, without validation.
 ///
 /// This internal alternative does not replace the public postcard unit codec. It clones the
 /// artifact into a DTO and preserves its versions, shape hash, IDs, and row order as supplied. No
@@ -1829,7 +1829,7 @@ pub fn encode_msgpack(artifact: &HirArtifact) -> Result<Vec<u8>, MsgpackError> {
     Ok(out)
 }
 
-/// Parse and validate a standalone named-field MessagePack artifact into owned portable data.
+/// Parse and validate a standalone named-field `MessagePack` artifact into owned portable data.
 ///
 /// Reject trailing bytes, gate the parsed map's `schema_version` and `shape_hash`, deserialize the
 /// DTO, then run the same referential-integrity validator as [`crate::decode()`]. No arena
@@ -1899,7 +1899,7 @@ pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
     Ok(artifact)
 }
 
-/// Serialize a package to the live named-field MessagePack envelope.
+/// Serialize a package to the live named-field `MessagePack` envelope.
 ///
 /// Each module's postcard unit bytes are decoded through [`crate::decode()`] and moved into a
 /// nested named unit map, not a binary blob. Unit-local IDs and tables retain their identities. The
@@ -1913,7 +1913,7 @@ pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
 /// # Errors
 ///
 /// Returns [`MsgpackError::Encode`] if an embedded postcard unit fails decoding/version/shape/
-/// integrity gates, serialization fails, or a length cannot fit MessagePack's `u32` range.
+/// integrity gates, serialization fails, or a length cannot fit `MessagePack`'s `u32` range.
 /// Embedded-unit failures retain the module path in detail text, not as `InvalidPackage`.
 pub fn encode_package_msgpack(pkg: &FhirPackage) -> Result<Vec<u8>, MsgpackError> {
     let dto = FhirPackageDto::from_package(pkg)?;
@@ -1922,7 +1922,7 @@ pub fn encode_package_msgpack(pkg: &FhirPackage) -> Result<Vec<u8>, MsgpackError
     Ok(out)
 }
 
-/// Decode the live MessagePack envelope, validate it, and restore postcard unit-byte storage.
+/// Decode the live `MessagePack` envelope, validate it, and restore postcard unit-byte storage.
 ///
 /// Checks run in this order, stopping at the first error without returning partial output:
 ///

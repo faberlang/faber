@@ -423,17 +423,6 @@ fn leaf_error_facts(data: &Value) -> Option<(String, String)> {
 /// carrier. Accepted strings/integers become strings for `RunnerError::args`; downstream
 /// alternate-exit construction reparses known numeric keys.
 pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>> {
-    let Value::Map(entries) = data else {
-        return None;
-    };
-    let entries = entries.borrow();
-    if !matches!(
-        entries.get(&MapKey::Str("operation".to_owned())),
-        Some(Value::Str(_))
-    ) || !entries.contains_key(&MapKey::Str("primary_code".to_owned()))
-    {
-        return None;
-    }
     const KEYS: &[&str] = &[
         "kind",
         "operation",
@@ -446,6 +435,17 @@ pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>
         "extended_code",
         "message",
     ];
+    let Value::Map(entries) = data else {
+        return None;
+    };
+    let entries = entries.borrow();
+    if !matches!(
+        entries.get(&MapKey::Str("operation".to_owned())),
+        Some(Value::Str(_))
+    ) || !entries.contains_key(&MapKey::Str("primary_code".to_owned()))
+    {
+        return None;
+    }
     let mut facts = Vec::with_capacity(KEYS.len());
     for key in KEYS {
         let Some(value) = entries.get(&MapKey::Str((*key).to_owned())) else {

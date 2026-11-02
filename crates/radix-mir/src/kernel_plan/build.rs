@@ -461,7 +461,7 @@ impl CollectionKernelPlan {
     /// Sum-axis admits ranks 1-2 and a literal in-range axis. Row softmax admits literal ranks 1-4
     /// (runtime ranks 1-2); higher literal ranks fold leading axes into rows and may carry a
     /// restricted additive mask. Layer norm and RMS norm admit ranks 1-2 with a last-axis const;
-    /// RMS norm also checks that its gamma local has a read-only input resource. RoPE admits
+    /// RMS norm also checks that its gamma local has a read-only input resource. `RoPE` admits
     /// literal ranks 1-2 and checks the explicit table operand. Causal softmax requires rank 2.
     /// Gather checks table/result/id ranks, paired extents, and each resource's own count or
     /// runtime marker. An optional gather layout is admitted but is not stored in `GatherPlan`.
@@ -1592,7 +1592,7 @@ fn mask_broadcast_count(score_dims: &[u64], mask_dims: &[u64]) -> Option<u64> {
 ///
 /// Sum-axis accepts ranks 1-2 and an in-range integer const axis. Softmax accepts ranks 1-4
 /// and selects the last axis. Layer norm and RMS norm accept ranks 1-2 with a last-axis const;
-/// only layer norm checks epsilon/affine facts here. RoPE accepts ranks 1-2; gather and causal
+/// only layer norm checks epsilon/affine facts here. `RoPE` accepts ranks 1-2; gather and causal
 /// softmax require rank 2. Their additional operand facts are checked by their plan builders.
 ///
 /// Returns `None` for an unsupported operation, absent tensor type, any runtime extent, or a
@@ -1987,7 +1987,7 @@ fn rms_norm_const_facts(
     Some((epsilon_bits, norm_dim, gamma_local))
 }
 
-/// Resolve `(position, rotated_width, row_width, per_row, rows)` for a literal RoPE call.
+/// Resolve `(position, rotated_width, row_width, per_row, rows)` for a literal `RoPE` call.
 ///
 /// Position must be a direct nonnegative integer const, and rotated width a positive even
 /// const no larger than the selected axis. The fourth operand must be a local tensor with

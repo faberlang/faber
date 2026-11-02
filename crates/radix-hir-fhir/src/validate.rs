@@ -1397,8 +1397,8 @@ fn validate_type_form(
                     if level.0 > 4
                         || !policy_ok
                         || !inf_word_ok
-                        || (!form.args.is_empty()
-                            && !(range_arg
+                        || !(form.args.is_empty()
+                            || (range_arg
                                 && matches!(level.0, 2..=4)
                                 && *prim == radix_types::Primitive::Numerus))
                     {
@@ -5688,10 +5688,10 @@ fn validate_kernel_eligibility(
         match &item.kind {
             radix_hir::HirItemKind::Function(_) => required.push(item.def_id),
             radix_hir::HirItemKind::Struct(strukt) => {
-                required.extend(strukt.methods.iter().map(|method| method.def_id))
+                required.extend(strukt.methods.iter().map(|method| method.def_id));
             }
             radix_hir::HirItemKind::Interface(interface) => {
-                required.extend(interface.methods.iter().map(|method| method.def_id))
+                required.extend(interface.methods.iter().map(|method| method.def_id));
             }
             _ => {}
         }

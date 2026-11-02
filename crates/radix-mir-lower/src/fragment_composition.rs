@@ -200,7 +200,7 @@ fn nucleum_fragment_expansion_message(reason: &str, args: &[DiagnosticArg]) -> S
 ///
 /// This mutates bodies and may remove functions, but does not remap types or symbols, update
 /// the borrowed side tables, or validate the result. Non-lane arguments bind once; bare-local
-/// MutRef arguments alias the caller slot, while other MutRef places use a mutable copy written
+/// `MutRef` arguments alias the caller slot, while other `MutRef` places use a mutable copy written
 /// back on normal return. Pass `budget` explicitly; to honor the thread-local override, obtain
 /// it with [`active_budget`].
 ///
@@ -1240,7 +1240,7 @@ struct CallSite {
     /// Position in the caller's block vector; distinct from the block's MIR identity.
     block_index: usize,
     block_id: MirBlockId,
-    /// `None` selects the block's TryCall terminator instead of a statement.
+    /// `None` selects the block's `TryCall` terminator instead of a statement.
     stmt_index: Option<usize>,
     is_try_call: bool,
     /// `None` discards the normal return value, not the callee's effects.
@@ -1255,7 +1255,7 @@ struct InlineBlocks {
     /// Fresh block ids the splice added (cloned callee blocks).
     cloned: Vec<MirBlockId>,
     /// Fresh continuation holding an ordinary call's original tail and terminator.
-    /// `None` means either an in-place splice or a TryCall reusing its existing `ok` block;
+    /// `None` means either an in-place splice or a `TryCall` reusing its existing `ok` block;
     /// the latter can still add cloned blocks.
     continue_id: Option<MirBlockId>,
 }
@@ -1907,7 +1907,7 @@ fn remap_terminator(terminator: &MirTerminator, alpha: &mut Alpha, ids: &mut IdG
     }
 }
 
-/// Publish a copied MutRef parameter to an already caller-relative place on normal return.
+/// Publish a copied `MutRef` parameter to an already caller-relative place on normal return.
 fn writeback_stmt(place: &MirPlace, local: MirLocalId, ty: MirType, span: Span, ids: &mut IdGen) -> MirStatement {
     MirStatement {
         kind: MirStatementKind::Assign {
@@ -2061,7 +2061,7 @@ fn operand_is_place(operand: &MirOperand, place: &MirPlace) -> bool {
     }
 }
 
-/// Recover a TryCall's existing continuations, or `None` for an ordinary/stale call site.
+/// Recover a `TryCall`'s existing continuations, or `None` for an ordinary/stale call site.
 /// Only a statement-free block returning the identical error place can be bypassed: a handler
 /// with work to do must remain on the error path.
 fn try_route_of(caller: &MirFunction, site: &CallSite) -> Option<TryRoute> {
