@@ -13,13 +13,16 @@
 //! Tensor-pair arithmetic not selected here continues through the arithmetic/glyph routes in
 //! `lower.rs`; register vectors and matrices have separate classifiers in `register_lift.rs`.
 //! No element loop, scalar broadcast, or element conversion is expanded here. The intrinsic and
-//! analyzed result type carry those obligations to MIR validation and the execution backend.
+//! analyzed result type carry those obligations to the execution backend. MIR intrinsic validation
+//! checks arity, operand well-formedness, and result category, not element compatibility or equal
+//! shapes; it cannot replace the semantic checks required on entry.
 //!
 //! Classifier `None` means this route does not handle the operand/operator pair. Emission `None`
-//! means missing type information, failed child lowering, or a diagnosed missing select value;
-//! child failure stops further operand emission, and earlier MIR is not rolled back. These helpers
-//! perform no I/O or tensor computation themselves. `radix-mir` owns intrinsic validation; the
-//! selected execution backend may still refuse a well-formed intrinsic.
+//! means missing type information, no usable child operand, or a diagnosed missing select value;
+//! child absence stops further operand emission, and earlier MIR is not rolled back. A child may
+//! intentionally diverge rather than diagnose, so `None` alone does not distinguish the two. These
+//! helpers perform no I/O or tensor computation themselves. `radix-mir` owns intrinsic validation;
+//! the selected execution backend may still refuse a well-formed intrinsic.
 
 #[allow(clippy::wildcard_imports)]
 // Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
@@ -58,7 +61,8 @@ impl FunctionBuilder<'_> {
         if !left && !right {
             return None;
         }
-        // Tensor with tensor keeps the existing `addita`/`subtrahe` routes.
+        // Basic tensor/tensor arithmetic continues to the shaped arithmetic and glyph routes in
+        // `lower.rs`; selecting a scalar lift here would bypass their operator-specific handling.
         let against_scalar = left != right;
         Some(match op {
             HirBinOp::Add if against_scalar => MirLiftOp::Add,
@@ -104,11 +108,14 @@ impl FunctionBuilder<'_> {
     /// The caller supplies the operator's correct arity and compatible operand/result types; this
     /// helper does not check them, and an empty slice is not rejected locally. Original lowered
     /// operands are passed unchanged, without extra snapshots or scalar-expansion MIR. The runtime
-    /// call's result operand is returned without executing the tensor operation.
+    /// call's result operand is returned without executing the tensor operation. Operand order
+    /// must not be canonicalized by tensor/scalar position: subtraction, division, and comparisons
+    /// distinguish a scalar on the left from a scalar on the right.
     ///
     /// # Errors
-    /// Returns `None` for a failed operand or absent result type. Missing result types are diagnosed
-    /// by `expr_ty`; preceding operand effects already represented in MIR are not rolled back.
+    /// Returns `None` if an operand produces no value or the result type is absent. Missing result
+    /// types are diagnosed by `expr_ty`, but child divergence need not add an error. Preceding
+    /// operand effects already represented in MIR are not rolled back.
     pub(super) fn lower_tensor_lift(
         &mut self,
         op: MirLiftOp,
@@ -143,9 +150,10 @@ impl FunctionBuilder<'_> {
     /// and assignment without constructing a conditional CFG of its own.
     ///
     /// # Errors
-    /// Missing branch tails add an unsupported-lowering error. Any failed operand returns `None`
-    /// with its child diagnostics and already emitted MIR retained. Branch statements are not
-    /// visited or rejected here; the typechecker enforces their absence.
+    /// Missing branch tails add an unsupported-lowering error before any of the three operands is
+    /// lowered. A child returning no operand stops the operation; its diagnostics, if any, and
+    /// already emitted MIR are retained. Branch statements are not visited or rejected here; the
+    /// typechecker enforces their absence.
     pub(super) fn lower_tensor_select(
         &mut self,
         cond: &HirExpression,
