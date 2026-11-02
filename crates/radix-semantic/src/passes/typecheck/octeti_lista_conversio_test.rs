@@ -60,14 +60,14 @@ fn octeti_lista_numeric_elements_accept_both_directions() {
 }
 
 #[test]
-fn wider_octeti_lista_numeric_elements_require_endian() {
+fn wider_bits_list_numeric_elements_require_endian() {
     test_support::assert_rejects_with_issue_la(
         "functio decode(lista<b8> o) → lista<f32> { redde o ↦ lista<f32> }",
-        "octeti_to_fractus_unspecified",
+        "bits_via_clause_required",
     );
     test_support::assert_rejects_with_issue_la(
         "functio encode(lista<i16> n) → lista<b8> { redde n ↦ lista<b8> }",
-        "numeric_to_octeti_unspecified",
+        "bits_via_clause_required",
     );
 }
 

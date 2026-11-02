@@ -1660,9 +1660,20 @@ impl TypeChecker<'_> {
         let Type::Array(elem) = self.types.get(target_resolved).clone() else {
             return None;
         };
+        // Dynamic byte-list to numeric-list conversions belong to the ordinary
+        // list width checker, which owns `bits_via_clause_required`. Keep the
+        // octeti-specific unsupported refusal for nonnumeric list elements.
+        if self.is_bytes_list(source_ty)
+            && matches!(
+                self.primitive_conversio_family(elem),
+                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+            )
+        {
+            return None;
+        }
         // The primitive `octeti` carrier retains its historical raw-bits
-        // bridge. A `lista<b8>` source, on the other hand, is delegated to
-        // the ordinary list width-change checker below.
+        // bridge. A `lista<b8>` source delegates bit elements to the ordinary
+        // list width-change checker below.
         if self.bits_width_of(elem).is_some() {
             return matches!(
                 self.types.get(self.resolve_inferred_type(source_ty)),
@@ -1711,6 +1722,17 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Octeti)
         ) || self.is_bytes_list(target_resolved);
         if !target_is_octeti {
+            return None;
+        }
+        // A dynamic numeric list targeting `lista<b8>` is a list-to-list
+        // width conversion, so the bits checker owns its endian requirement
+        // and named refusal. This row handles scalar and octeti carriers.
+        if self.is_bytes_list(target_resolved)
+            && matches!(
+                self.types.get(self.resolve_inferred_type(source_ty)),
+                Type::Array(_)
+            )
+        {
             return None;
         }
         let Type::Array(elem) = self
