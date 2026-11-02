@@ -399,7 +399,7 @@ pub fn lane_identity_sum(
     }
     if extent_definitions.len() != filum.coordinates.len()
         || !extent_operands.iter().enumerate().all(|(axis, operand)| {
-            u32::try_from(axis).ok().is_some_and(|axis| {
+            u32::try_from(axis).is_ok_and(|axis| {
                 operand_is_extent_from(operand, source_local, axis, &copies, &extent_definitions)
             })
         })
