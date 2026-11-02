@@ -798,6 +798,75 @@ fn constructor_decomposes_a_runtime_shaped_elementwise_tail() {
             .any(|resource| resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT),
         "the matmul resources carry the runtime marker"
     );
+    let emitted_resource_names: std::collections::BTreeSet<_> = matmul_kernel
+        .resources
+        .iter()
+        .map(|resource| resource.buffer.name.as_str())
+        .collect();
+    assert!(
+        ["a", "b", "m"]
+            .into_iter()
+            .all(|name| emitted_resource_names.contains(name)),
+        "the decomposed matmul keeps each operand/output resource identity: {emitted_resource_names:?}"
+    );
+    assert!(
+        matmul_kernel.resources.iter().all(|resource| {
+            resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
+                && resource.version.shape.is_none()
+        }),
+        "every emitted matmul storage resource remains run-time shaped"
+    );
+
+    // The emission signature carries each runtime axis separately, even
+    // though the device-program storage buffers retain only the flattened
+    // launch-time marker.
+    let source = &validated.program().functions[0];
+    let runtime_parameters = |ty: MirType| {
+        let Type::Tensor(_, shape) = types.get(ty.semantic_id()) else {
+            panic!("expected tensor type")
+        };
+        let IndexExpr::Tuple(dims) = types.get_index(*shape) else {
+            panic!("expected rank-two tuple shape")
+        };
+        dims.iter()
+            .map(|&dim| match types.get_index(dim) {
+                IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter { parameter }) => {
+                    *parameter
+                }
+                other => panic!("expected runtime scalar parameter axis, got {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(runtime_parameters(source.params[0].ty), vec![0, 1]);
+    assert_eq!(runtime_parameters(source.params[1].ty), vec![1, 2]);
+    assert_eq!(runtime_parameters(source.locals[3].ty), vec![0, 2]);
+    let decomposition =
+        crate::kernel_decomposition::decompose_kernel_function(source, validated.validation())
+            .expect("the runtime fixture decomposes into recipe subchains");
+    let first_subchain = &decomposition.subchains[0];
+    let subchain = decomposition.subchain_function(source, 0, &types);
+    let contract = crate::abi::collection_op_contract(&subchain, validated.validation())
+        .expect("the decomposed matmul contract resolves")
+        .expect("the subchain has a matmul contract");
+    let signature = crate::device_program_plans::subchain_signature_for_emission_with_source(
+        &subchain,
+        &contract,
+        validated.validation(),
+        &first_subchain.outputs,
+        Some(source),
+    )
+    .expect("the runtime matmul subchain emission signature resolves");
+    let runtime_axes: Vec<_> = signature
+        .resources()
+        .filter_map(|resource| match resource.kind {
+            MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding,
+                axis,
+            } => Some((tensor_binding, axis)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runtime_axes, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
 
     let tail = program
         .kernels
