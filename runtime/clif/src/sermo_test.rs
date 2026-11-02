@@ -10,7 +10,8 @@ use super::{
     __faber_clif_v1_sermo_materialize_strs, __faber_clif_v1_sermo_materialize_text,
     __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
     __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
-    __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS, Conversation, Opener, slot,
+    __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS, Conversation, ConversationTable, Opener,
+    Slot, slot,
 };
 use faber_leaf::{Arg, LeafErrorKind, Reply};
 
@@ -38,6 +39,42 @@ unsafe fn raw_field(
     assert!(!bytes.is_null(), "a raw fault field is never null");
     let length = usize::try_from(length).expect("the export writes a byte count");
     unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec()
+}
+
+#[test]
+fn sermo_handles_are_run_scoped() {
+    let mut table = ConversationTable::new();
+    let first_arena = crate::Arena::new();
+    let first_slot = first_arena.put(Slot {
+        conversation: Conversation::open("tempus:nunc"),
+        fault: None,
+    });
+    let stale_handle = table.register(first_slot);
+    assert!(stale_handle > 0);
+
+    // Reset the registry before releasing the arena, as run_program does.
+    table.reset();
+    unsafe { std::ptr::drop_in_place(first_slot) };
+    drop(first_arena);
+
+    let second_arena = crate::Arena::new();
+    let second_slot = second_arena.put(Slot {
+        conversation: Conversation::open("tempus:monotonicum"),
+        fault: None,
+    });
+    let current_handle = table.register(second_slot);
+    assert!(current_handle > 0);
+    assert_ne!(stale_handle, current_handle);
+    assert!(slot(&mut table, stale_handle).is_none());
+    assert_eq!(
+        slot(&mut table, current_handle)
+            .expect("the current handle names its conversation")
+            .conversation
+            .route(),
+        "tempus:monotonicum"
+    );
+
+    unsafe { std::ptr::drop_in_place(second_slot) };
 }
 
 #[test]
