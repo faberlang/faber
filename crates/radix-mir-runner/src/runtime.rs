@@ -284,7 +284,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             MirIntrinsic::Pow => self.eval_float_pow(&call.args, span),
             MirIntrinsic::Scan(op) => self.eval_scan(op, &call.args, span),
-            MirIntrinsic::FilumReduce(op) if op.form == radix_mir::MirFilumForm::Grid => {
+            MirIntrinsic::FilumReduce(op)
+                if matches!(
+                    op.form,
+                    radix_mir::MirFilumForm::Grid | radix_mir::MirFilumForm::Nested
+                ) =>
+            {
                 self.eval_filum_grid_reduce(op, &call.args, call.return_ty, span)
             }
             MirIntrinsic::Duplicate => {
