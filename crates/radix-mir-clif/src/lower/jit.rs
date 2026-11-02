@@ -40,7 +40,7 @@ pub(crate) enum EntryMode {
 ///
 /// `enable_multi_ret_implicit_sret` lets returns that overflow the host's
 /// return-register budget — a failable function's status, result and error
-/// payload are three values, and x86-64 SystemV returns integers in two
+/// payload are three values, and x86-64 `SystemV` returns integers in two
 /// registers — pass through a hidden return-area pointer instead of failing
 /// compilation with "Too many return values to fit in registers". The hidden
 /// pointer is a Cranelift-internal convention: it applies to calls between
