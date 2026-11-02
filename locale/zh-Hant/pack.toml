@@ -4331,6 +4331,58 @@ help = "在引數後以 ')' 關閉 `{scriptum}` 呼叫。"
 [diagnostics.PKG001]
 message = "套件建置失敗"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "叢集設定無效：{detail}"
+help = "請檢查工作節點身分、裝置類別、分區數量和資源預算。"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host 不支援主機 {arch}-{os}"
 help = "llvm-host 僅在 aarch64 或 x86_64 的 macOS 與 Linux 上原生建置；請改用受支援的主機或選擇其他目標"

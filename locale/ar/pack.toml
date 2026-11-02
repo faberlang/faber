@@ -4478,6 +4478,58 @@ help = "أغلق استدعاء `{scriptum}` بـ ')' بعد وسائطه."
 [diagnostics.PKG001]
 message = "فشل بناء الحزمة"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "تكوين المجموعة غير صالح: {detail}"
+help = "تحقق من هويات العمال وفئات الأجهزة وأعداد التقسيمات وميزانيات الموارد."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host لا يدعم المضيف {arch}-{os}"
 help = "يبني llvm-host أصلياً على macOS وLinux بمعمارية aarch64 أو x86_64 فقط؛ ابنِ على مضيف مدعوم أو اختر هدفاً آخر"

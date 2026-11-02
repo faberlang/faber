@@ -4334,6 +4334,58 @@ help = "参数后用 ')' 闭合 `{scriptum}` 调用。"
 [diagnostics.PKG001]
 message = "包构建失败"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "集群配置无效：{detail}"
+help = "请检查工作节点身份、设备类别、分区数量和资源预算。"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host 不支持主机 {arch}-{os}"
 help = "llvm-host 仅在 aarch64 或 x86_64 的 macOS 和 Linux 上原生构建；请换用受支持的主机或选择其他目标"

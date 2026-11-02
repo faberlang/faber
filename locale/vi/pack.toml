@@ -4334,6 +4334,58 @@ help = "viết một số nguyên hoặc một chuỗi sau '='"
 [diagnostics.PKG001]
 message = "xây dựng gói thất bại"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "cấu hình cụm không hợp lệ: {detail}"
+help = "hãy kiểm tra danh tính worker, loại thiết bị, số lượng phân vùng và ngân sách tài nguyên"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host không hỗ trợ máy chủ {arch}-{os}"
 help = "llvm-host chỉ xây dựng gốc trên macOS và Linux aarch64 hoặc x86_64; hãy xây dựng trên máy chủ được hỗ trợ hoặc chọn đích khác"
