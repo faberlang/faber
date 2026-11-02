@@ -60,8 +60,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             Value::UInt(v) => v,
             Value::Float(v) => match width {
                 NumericWidth::F32 => {
-                    // cast: scalar f32 encoding requires the IEEE binary32 rounded pattern.
-                    u64::from((v as f32).to_bits())
+                    // The scalar f32 encoding uses the IEEE binary32 rounded pattern.
+                    u64::from(crate::round_f64_to_f32(v).to_bits())
                 }
                 NumericWidth::F64 => v.to_bits(),
                 _ => {
