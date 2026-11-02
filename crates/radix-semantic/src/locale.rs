@@ -38,7 +38,7 @@ use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
     keyword_spelling_for_token, keyword_token_kind, lookup_keyword_spec,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -1181,7 +1181,7 @@ impl<'a> KeywordSurface<'a> {
 }
 
 /// Pack identity and fallback policy.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalePackMetadata {
     /// Reader identifier used for diagnostics and library-fragment discovery.
     /// Validation rejects whitespace-only IDs but does not validate path syntax.
@@ -1199,7 +1199,7 @@ pub struct LocalePackMetadata {
 }
 
 /// Reader spellings for a token-shaped or contextual keyword registry identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeywordBinding {
     /// Keyword registry key, also required as the containing map's key.
     pub key: String,
@@ -1211,7 +1211,7 @@ pub struct KeywordBinding {
 }
 
 /// Reader spellings and family identity for a known type registry key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypeBinding {
     /// Type registry key, also required as the containing map's key.
     pub key: String,
@@ -1231,7 +1231,7 @@ pub struct TypeBinding {
 /// `canonical` is the localized surface spelling for this pack; `aliases` are
 /// additional accepted surface spellings. A row applies to every receiver
 /// family that owns the canonical name.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntrinsicBinding {
     /// Canonical registry name, also required as the containing map's key.
     pub key: String,
@@ -1243,7 +1243,7 @@ pub struct IntrinsicBinding {
 }
 
 /// Canonical identity of one public library member within a module interface.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct LibraryMemberKey {
     /// Canonical containing type name for methods/fields, or `None` for a
     /// module-level member. Whitespace-only owner names are invalid.
@@ -1258,7 +1258,7 @@ pub struct LibraryMemberKey {
 ///
 /// This selects a primitive or parameterized family; it does not allocate a
 /// `TypeId`, carry generic arguments, or describe target layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TypeBindingKind {
     /// Primitive identity from the semantic primitive registry.
     Primitive(Primitive),
@@ -1294,7 +1294,7 @@ pub enum TypeBindingKind {
 
 /// The four conversation-family type identities behind
 /// [`TypeBindingKind::Frame`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FrameTypeKind {
     /// Conversation carrier, canonically named `sermo`.
     Sermo,
@@ -1332,7 +1332,7 @@ impl FrameTypeKind {
 
 /// The three census relational type identities behind
 /// [`TypeBindingKind::Relational`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RelationalTypeKind {
     /// Inert relational plan family `filtrum`.
     Filtrum,
@@ -1343,7 +1343,7 @@ pub enum RelationalTypeKind {
 }
 
 /// Message/help template row keyed by a stable diagnostic code.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticTemplate {
     /// Message template using named placeholders and optional fragments.
     /// An empty message is allowed by validation.
@@ -1371,7 +1371,7 @@ pub struct RenderedDiagnosticText {
 /// Full validation requires a nonblank snippet and at least one exemplar;
 /// member-fragment validation permits the empty default. This module carries
 /// references only: it never reads exemplar contents or invokes a model.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LlmArtifacts {
     /// Reader-specific source-generation guidance; whitespace-only is invalid
     /// for full reader packs.
@@ -2898,6 +2898,183 @@ struct LibraryMemberToml {
     kind: InterfaceMemberKind,
     canonical: String,
     surface: String,
+}
+
+/// Row-shape revision of [`LocalePackImage`].
+///
+/// Bump when the serializable row fields change shape; an embedded image
+/// carrying a different revision is rejected loudly instead of being
+/// deserialized into rows that no longer mean the same thing.
+pub const LOCALE_PACK_IMAGE_VERSION: u32 = 1;
+
+/// Serialized row image of a reader pack for build-time-compiled embeds.
+///
+/// Carries exactly the row fields; every derived cache is rebuilt by
+/// [`LocalePack::from_image`]. An image is only produced from a pack that
+/// already passed full path validation (see [`LocalePack::to_image`]), so
+/// reconstruction trusts the rows and does not re-run registry validation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalePackImage {
+    /// Row-shape revision; must equal [`LOCALE_PACK_IMAGE_VERSION`].
+    pub image_version: u32,
+    /// Pack identity and fallback policy.
+    pub metadata: LocalePackMetadata,
+    /// Keyword registry key to reader spellings.
+    pub keywords: BTreeMap<String, KeywordBinding>,
+    /// Type registry key to reader spellings and family identity.
+    pub types: BTreeMap<String, TypeBinding>,
+    /// Scoped public library-member projections keyed by stable module identity.
+    pub library_members: BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, String>>,
+    /// All explicitly declared surfaces for each canonical library member.
+    pub library_member_surfaces:
+        BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, Vec<String>>>,
+    /// Canonical intrinsic registry name to reader spellings.
+    pub intrinsics: BTreeMap<String, IntrinsicBinding>,
+    /// Diagnostic code to message/help templates.
+    pub diagnostics: BTreeMap<String, DiagnosticTemplate>,
+    /// Prompt and exemplar references.
+    pub llm: LlmArtifacts,
+}
+
+/// Failure decoding or admitting a [`LocalePackImage`].
+#[derive(Debug)]
+pub enum LocalePackImageError {
+    /// The image's row-shape revision differs from this build's.
+    UnsupportedImageVersion {
+        /// Revision carried by the image.
+        found: u32,
+        /// Revision this build accepts.
+        expected: u32,
+    },
+    /// The pack rows declare an unsupported pack schema revision.
+    UnsupportedPackSchema {
+        /// Revision declared by the embedded rows.
+        found: u32,
+        /// Revision this build accepts.
+        expected: u32,
+    },
+    /// The bytes are not a decodable image.
+    Decode(postcard::Error),
+}
+
+impl std::fmt::Display for LocalePackImageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedImageVersion { found, expected } => write!(
+                f,
+                "reader-pack image revision {found} is not supported (expected {expected}); rebuild the binary"
+            ),
+            Self::UnsupportedPackSchema { found, expected } => write!(
+                f,
+                "embedded reader pack declares schema {found}, expected {expected}"
+            ),
+            Self::Decode(err) => write!(f, "cannot decode reader-pack image: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for LocalePackImageError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Decode(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
+impl LocalePack {
+    /// Serialize this pack's rows (and only its rows) as a build-time image.
+    ///
+    /// The caller is responsible for having validated the pack: full path
+    /// loading ([`LocalePack::from_toml_path`]) is the validation boundary,
+    /// and the product's build step refuses to embed an image cut from a
+    /// pack that failed it.
+    #[must_use]
+    pub fn to_image(&self) -> LocalePackImage {
+        LocalePackImage {
+            image_version: LOCALE_PACK_IMAGE_VERSION,
+            metadata: self.metadata.clone(),
+            keywords: self.keywords.clone(),
+            types: self.types.clone(),
+            library_members: self.library_members.clone(),
+            library_member_surfaces: self.library_member_surfaces.clone(),
+            intrinsics: self.intrinsics.clone(),
+            diagnostics: self.diagnostics.clone(),
+            llm: self.llm.clone(),
+        }
+    }
+
+    /// Rebuild a pack from a trusted image: rows are taken as-is (they were
+    /// validated when the image was cut) and every derived cache is
+    /// reconstructed by [`LocalePack::rebuild_surfaces`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LocalePackImageError`] when the image revision or the pack
+    /// schema revision is not supported. Content-level row validation is not
+    /// repeated.
+    pub fn from_image(image: LocalePackImage) -> Result<Self, LocalePackImageError> {
+        if image.image_version != LOCALE_PACK_IMAGE_VERSION {
+            return Err(LocalePackImageError::UnsupportedImageVersion {
+                found: image.image_version,
+                expected: LOCALE_PACK_IMAGE_VERSION,
+            });
+        }
+        if image.metadata.schema_version != LOCALE_PACK_SCHEMA_VERSION {
+            return Err(LocalePackImageError::UnsupportedPackSchema {
+                found: image.metadata.schema_version,
+                expected: LOCALE_PACK_SCHEMA_VERSION,
+            });
+        }
+        let LocalePackImage {
+            image_version: _,
+            metadata,
+            keywords,
+            types,
+            library_members,
+            library_member_surfaces,
+            intrinsics,
+            diagnostics,
+            llm,
+        } = image;
+        let mut pack = LocalePack {
+            metadata,
+            keywords,
+            types,
+            library_members,
+            library_member_surfaces,
+            intrinsics,
+            diagnostics,
+            llm,
+            keyword_surfaces: HashMap::new(),
+            type_surfaces: HashMap::new(),
+            keyword_fallbacks: Vec::new(),
+            type_fallbacks: Vec::new(),
+            keyword_folded_spellings: Vec::new(),
+            suggestion_input_len_min: 0,
+            suggestion_input_len_max: 0,
+            suggestion_memo: SuggestionMemoHandle::default(),
+            keyword_latin_key_by_spelling: HashMap::new(),
+            type_binding_by_spelling: HashMap::new(),
+            intrinsic_surfaces: HashMap::new(),
+            intrinsic_canonical_by_surface: HashMap::new(),
+            sermo_view_canonical_by_surface: HashMap::new(),
+        };
+        pack.rebuild_surfaces();
+        Ok(pack)
+    }
+
+    /// Decode a build-time pack image (postcard) and rebuild the pack.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LocalePackImageError`] for undecodable bytes or an
+    /// unsupported image/pack revision.
+    pub fn from_postcard(bytes: &[u8]) -> Result<Self, LocalePackImageError> {
+        let image: LocalePackImage =
+            postcard::from_bytes(bytes).map_err(LocalePackImageError::Decode)?;
+        Self::from_image(image)
+    }
 }
 
 impl ReaderPackToml {
