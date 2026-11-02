@@ -1,23 +1,31 @@
-//! Control-flow construction within one HIR-to-MIR function builder.
+//! Control-flow construction within one analyzed HIR-to-MIR function builder.
 //!
-//! Owns destination-based joins, matches, loops, reductions, and error/capture
-//! boundaries. `expr.rs`/`stmt.rs` dispatch analyzed HIR here; `runtime.rs` owns
-//! call error edges and `lane_form.rs` device-region admission. `lower.rs` owns
-//! assembly and final validation through `lower_analyzed_unit`.
+//! Owns destination-based joins, conditionals, loops, reductions, error/capture
+//! boundaries, and edge-specific resource, eligibility, and device-region cleanup.
+//! `expr.rs` and `stmt.rs` dispatch HIR here; pattern matches live in `discerne.rs`,
+//! call/error-edge construction in `runtime.rs`, and device-region admission in
+//! `lane_form.rs`. The parent `lower.rs` assembles and validates complete programs
+//! through `lower_analyzed_unit`; these helpers do not produce a validation token.
 //!
-//! HIR IDs/types/symbols must match the builder's arenas and context maps for
-//! variants, error channels, proven indexes, and device facts. Storage/block IDs
-//! are function-local. Helpers normally enter at an open block, allocate storage
-//! and blocks, then move or seal that frontier. Values cross branches in places,
-//! not block-local value IDs. Only open arms get join edges; unused blocks are
-//! sealed here or by `finish_blocks`. Reduction helpers also append synthetic
-//! functions, closure environments, and device metadata.
+//! HIR definition/type/symbol IDs must match the builder's arenas and context maps
+//! for variants, error channels, proven indexes, and device facts. Required types
+//! must already exist. Storage and block IDs are function-local, with block IDs
+//! indexing the builder's allocation vector. Helpers normally enter at an open
+//! emission frontier, allocate storage and blocks, then move or seal that frontier.
+//! Values cross branches in places, not block-local value IDs. Destination joins
+//! need stores only on surviving paths; unused blocks become `Unreachable` here or
+//! in `finish_blocks`. Reduction helpers may also append synthetic functions,
+//! closure environments, and device metadata that must accompany the program.
 //!
+//! Lexical context stacks describe the HIR being visited, not one runtime path:
+//! emitting cleanup on an exit edge must preserve records needed by sibling arms.
 //! Rejections generally accumulate `MirError`, not rendered diagnostics. Some
 //! lookups propagate `None` without recording an error; `lower_iace` also returns
-//! `None` on successful divergence. Partial mutation is not rolled back; only
-//! outer validation accepts a program. Runtime calls/panic edges are constructed,
-//! never executed here. There is no file I/O or process launch.
+//! `None` on successful divergence, while some unit-valued helpers return `Some`
+//! even on a sealed frontier. Partial mutation is not rolled back, so callers must
+//! inspect errors and complete outer validation before using produced MIR. Runtime
+//! calls and panic edges are constructed, never executed; no files or processes
+//! are accessed here.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -28,6 +36,7 @@ use radix_types::i64s_from_literal_index;
 /// Read the last visited valued `redde` type, including nested HIR.
 /// `None` means no valued return or an untyped last one; not return-path analysis.
 fn filum_term_type(body: &HirBlock) -> Option<MirType> {
+    // Walking nested HIR records visitation order, not a join of return-path types.
     struct TermType(Option<TypeId>);
     impl HirVisitor for TermType {
         fn visit_stmt(&mut self, stmt: &HirStatement) {
@@ -228,7 +237,9 @@ fn mir_reduce_op(op: radix_hir::HirReductionOp) -> Option<MirReduceOp> {
     })
 }
 
-/// Grid-term request; source/extents/identity precede capture/function/key operands.
+/// Grid/nested term-helper request with operands already lowered in the enclosing flow.
+/// `args` holds source/extents/optional identity; captures and the helper function
+/// are appended before `group_args`. All borrowed HIR and arena IDs share the caller's context.
 struct FilumTermFunction<'a> {
     op: MirReduceOp,
     form: MirFilumForm,
@@ -242,12 +253,17 @@ struct FilumTermFunction<'a> {
     args: Vec<MirOperand>,
     /// Absent for an ungrouped result; `group_args` otherwise carries key helpers.
     group: Option<MirFilumGroupOp>,
+    /// Key-helper capture/function operands in the order described by `group`.
+    /// Empty when there is no grouping plan.
     group_args: Vec<MirOperand>,
     /// Whole reduction result type, distinct from the helper term type.
     result_mir_ty: MirType,
     expr: &'a HirExpression,
 }
 
+/// One inline numeric range, with an analyzed binder and source-ordered bound expressions.
+/// The counter carrier comes from typed body uses or bound/step types; `mutable`
+/// changes binder storage, not the hidden counter's progression.
 struct RangeIteraLowering<'a> {
     binding: DefId,
     name: Symbol,
@@ -280,11 +296,9 @@ struct RangeProductAxis {
     index_ty: MirType,
 }
 
-/// The range increment guard's loop-invariant parts, computed once before
-/// the walk (see [`FunctionBuilder::lower_range_guard_parts`]): the stride's
-/// sign and the carrier brink, the carrier edge the settled stride advances
-/// toward reduced by the stride. The guard on every back edge only reads
-/// them.
+/// The range increment guard's loop-invariant parts, computed once before the walk
+/// by `FunctionBuilder::lower_range_guard_parts`. Every back edge reads the settled
+/// stride's sign and the carrier brink rather than recomputing them.
 struct RangeGuardParts {
     /// Whether the settled stride is positive (`bivalens`).
     sign: MirOperand,
@@ -365,11 +379,15 @@ pub(super) struct FilumReduceLowering<'a> {
     pub(super) binding: Option<&'a (DefId, Symbol)>,
     /// Optional term block with valued `redde`; `None` uses the element directly.
     pub(super) body: Option<&'a HirBlock>,
-    /// Optional explicit identity operand, used on the grid route; not read by declared form.
+    /// Explicit identity operand for grid/nested forms; not read by declared form.
+    /// `None` adds no explicit identity argument to the runtime node.
     pub(super) identity: Option<&'a HirExpression>,
 }
 
 /// One analyzed collection walk; coordinate interpretation depends on its classified kind.
+/// Source and body IDs/types must agree with the builder. Ordinary collection
+/// binders are mutable MIR locals refreshed on each visit; range binder mutability
+/// is handled separately by `RangeIteraLowering`.
 struct ArrayIteraLowering<'a> {
     mode: HirIteraMode,
     coordinates: &'a [(DefId, Symbol)],
@@ -450,6 +468,8 @@ impl FunctionBuilder<'_> {
     /// Install a typed `cape` context around `body`, not around the catch itself.
     /// Release body resources before catch execution; join only surviving paths.
     /// A missing catch binding type records an error before creating the context.
+    /// Capture depth is a monotonic visitation order shared with traps, not the
+    /// current stack length: it orders mixed handler/trap nesting unambiguously.
     fn lower_handled_block(&mut self, body: &HirBlock, catch: &HirCape, span: Span) {
         let Some(error_ty) = catch.binding_ty.map(MirType::semantic) else {
             self.errors
@@ -524,7 +544,8 @@ impl FunctionBuilder<'_> {
 
     /// Lower `capta` into a tagged `trapped<R, T>` result temporary.
     /// Normal fallthrough wraps the body's destination as `returned`; captured error
-    /// edges write `thrown` to the same result. A join with no incoming path is sealed.
+    /// edges write `thrown` to the same result. A join with no incoming path is sealed;
+    /// a returned temp operand is then only a construction result, not a reachable read.
     ///
     /// # Errors
     /// Returns `None` for missing result/success types, carrier metadata, or failed
@@ -750,8 +771,11 @@ impl FunctionBuilder<'_> {
     }
 
     /// Lower one kernel tensor-read default to a bounds branch, without `TryCall`.
-    /// The device read uses a linear projection; the host arm re-lowers `body` with
-    /// the function error channel removed. Only the other arm evaluates `default`.
+    /// The receiver and coordinates are first lowered for the bounds test. On the
+    /// in-range arm, device lowering lowers the coordinate HIR again for a linear
+    /// projection; host-kernel lowering re-lowers `body` with the function error
+    /// channel removed. Thus this helper does not ensure single evaluation of the
+    /// source expressions. Only the out-of-range arm evaluates `default`.
     /// Unrecognized call/rank shapes, missing types, or failed lowering yield `None`.
     fn lower_kernel_call_default(
         &mut self,
@@ -1770,6 +1794,10 @@ impl FunctionBuilder<'_> {
         dims: &[usize],
         span: Span,
     ) -> Option<MirOperand> {
+        let dimensions = dims
+            .iter()
+            .map(|dim| i64::try_from(*dim).ok())
+            .collect::<Option<Vec<_>>>()?;
         let flat_ty =
             MirType::semantic(self.require_array(element_ty.semantic_id(), span, "reduction tensor element list")?);
         let integer = self.types.primitive(Primitive::Numerus);
@@ -1788,8 +1816,9 @@ impl FunctionBuilder<'_> {
         let dimensions = self.construct_temp(
             MirAggregateKind::Array,
             MirAggregateFields::Ordered(
-                dims.iter()
-                    .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(*dim as i64))))
+                dimensions
+                    .into_iter()
+                    .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(dim))))
                     .collect(),
             ),
             dimensions_ty,
@@ -1922,8 +1951,8 @@ impl FunctionBuilder<'_> {
                     self.switch_to(block);
                     let mut cell = source.clone();
                     cell.projections.push(MirProjection::MatrixCell {
-                        row: (offset / usize::from(columns)) as u8,
-                        column: (offset % usize::from(columns)) as u8,
+                        row: u8::try_from(offset / usize::from(columns)).ok()?,
+                        column: u8::try_from(offset % usize::from(columns)).ok()?,
                     });
                     self.assign(MirPlace::local(element_local), MirOperand::Place(cell), element_ty, span);
                     self.terminate_current(MirTerminatorKind::Goto(ready), span);
@@ -2037,10 +2066,15 @@ impl FunctionBuilder<'_> {
                 }
                 let mut condition: Option<MirOperand> = None;
                 for (key, coordinate) in keys.iter().zip(coordinates) {
+                    let Ok(coordinate) = i64::try_from(coordinate) else {
+                        self.errors
+                            .push(MirError::unsupported(span, "reduction coordinate exceeds integer range"));
+                        return;
+                    };
                     let matches = self.binary_temp(
                         MirBinOp::Eq,
                         key.clone(),
-                        MirOperand::Constant(MirConstant::Int(coordinate as i64)),
+                        MirOperand::Constant(MirConstant::Int(coordinate)),
                         boolean,
                         span,
                     );
@@ -2086,10 +2120,13 @@ impl FunctionBuilder<'_> {
 
     /// Update one bucket using the fold's term, accumulator, and coordinate types.
     ///
-    /// Extrema retain the first tie and replace a NaN score with a numeric score.
-    /// `First` stores the source element at the first true predicate, while `Count`
-    /// increments for true terms. Logical folds do not skip term evaluation. The
-    /// caller owns iteration continuation; this helper may add internal branch joins.
+    /// Caller supplies an open frontier, a term operand of `fold.term_ty`, and a
+    /// bucket whose storage belongs to this fold and function. Extrema retain the
+    /// first tie and replace a NaN score with a numeric score. `First` stores the
+    /// source element at the first true predicate, while `Count` increments for
+    /// true terms. Logical folds do not skip term evaluation. The caller owns
+    /// iteration continuation; this helper may add internal branch joins. It does
+    /// not validate types or return a status; construction errors stay on the builder.
     pub(super) fn combine_reduction_bucket(
         &mut self,
         fold: &ReductionFoldContext,
@@ -2775,9 +2812,11 @@ impl FunctionBuilder<'_> {
     }
 
     /// Capture declared-form term statements; `stmt.rs` redirects `redde` to `term_result`.
-    /// Only statements survive; the body must not need the discarded scratch edges.
-    /// Restore the current block and discard scratch blocks, but keep storage/errors.
-    /// If no scratch block terminates, record a missing-term error.
+    /// Only statements survive, concatenated in allocation order: the body must not
+    /// depend on discarded scratch CFG edges. Restore the current block and discard
+    /// scratch blocks, but keep allocated storage, value counters, and errors.
+    /// No scratch terminator records a missing-term error; the presence of any
+    /// terminator is not a check that every path yielded a valued `redde`.
     fn capture_filum_term_body(
         &mut self,
         body: &HirBlock,
@@ -3790,11 +3829,13 @@ impl FunctionBuilder<'_> {
 
     /// Select a collection walk from its analyzed type, mode, and coordinate count.
     ///
-    /// Peels reference markers recursively. Tensor rank must be known; coordinates
-    /// must match it, or be absent for rank one. Matrices need two literal `u8` axes.
-    /// Small bounded lists/buffers may split by length; maps/sets use snapshots,
-    /// cursors use their dedicated path. Does not allocate or diagnose: `Unsupported`
-    /// means this type/mode/coordinate combination has no represented route here.
+    /// Peels reference markers recursively. Arrays support value/index walks; bounded
+    /// arrays also split small literal capacities, and bounded byte/text buffers split
+    /// capacities through ten. Byte/text values, queues, stacks, sets, maps/ledgers,
+    /// and sync/async cursors have their dedicated `ex`/`de` paths. Tensors support rank
+    /// one or matching coordinates; matrices require two coordinates and literal `u8` axes.
+    /// Unsupported type/mode/coordinate combinations return `Unsupported`; the caller
+    /// rejects them with `MirError::unsupported` rather than emitting partial iteration MIR.
     pub(super) fn classify_collection_itera(
         &self,
         ty: TypeId,
@@ -3961,7 +4002,10 @@ impl FunctionBuilder<'_> {
         for axis in 0..rank {
             let bound = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Index),
-                vec![shape_value.clone(), MirOperand::Constant(MirConstant::Int(axis as i64))],
+                vec![
+                    shape_value.clone(),
+                    MirOperand::Constant(MirConstant::Int(i64::try_from(axis).ok()?)),
+                ],
                 option_ty,
                 span,
             );
@@ -5059,7 +5103,8 @@ impl FunctionBuilder<'_> {
         let mut reaches_after = false;
         for (k, arm_id) in arm_blocks.into_iter().enumerate() {
             self.switch_to(arm_id);
-            for lane in 0..k as i64 {
+            let arm_length = i64::try_from(k).ok()?;
+            for lane in 0..arm_length {
                 // Length arm k proves this literal lane is live.
                 let mut indexed = reads.clone();
                 indexed
@@ -5222,7 +5267,9 @@ impl FunctionBuilder<'_> {
 
     /// Make an operand addressable, reusing places/temps or assigning a fresh temp.
     /// Caller supplies the correct `ty` and an open block. Existing storage is not
-    /// validated or snapshotted against later mutation.
+    /// validated or snapshotted against later mutation. A sealed frontier records
+    /// an error if a store is needed, but still returns the newly allocated place;
+    /// callers must not treat a returned place as a success or initialization proof.
     pub(super) fn materialize_operand_place(&mut self, operand: MirOperand, ty: MirType, span: Span) -> MirPlace {
         match operand {
             MirOperand::Place(place) => place,
@@ -5384,14 +5431,13 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
     }
 
-    /// Inclusive edges of a range counter's integer carrier, at the counter's
-    /// own width. Signed carriers use `Int`; unsigned carriers use `UInt`, so
-    /// the full `u64` endpoint remains representable in the guard.
+    /// Inclusive edges of a range counter's integer carrier, or `None` for no guard.
     ///
-    /// The default carrier (bare `numerus`, the `i64` walk) guards at the
-    /// `i64` edges unless this lowering runs for a target whose scalar cannot
-    /// hold an `i64` constant (BASIC's 32-bit float mantissa), which walks
-    /// unguarded. The unbounded `inf` binder has no carrier edge to guard.
+    /// Sized integer carriers use their own width, including unsigned `u64`: signed
+    /// edges become `Int` constants and unsigned edges become `UInt`. Noninteger
+    /// widths or failed constant conversions return `None`. Bare `numerus` uses
+    /// the `i64` edges only when `context.range_guard_i64_edges` is enabled; other
+    /// carriers, including unbounded integers, have no edge constants here.
     fn range_carrier_edges(&self, ty: MirType) -> Option<(MirConstant, MirConstant)> {
         let (_, carrier) = self.types.peel_access_marker(ty.semantic_id());
         match self.types.get(carrier) {
@@ -5416,33 +5462,24 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Advance a range counter by its stride without ever leaving the
-    /// counter's own integer carrier.
+    /// Advance a range counter, guarding carrier overflow when `guard` is present.
     ///
-    /// The admission test already accepted the current value, so at the
-    /// increment the counter sits inside the bound. Adding the stride can
-    /// still leave the carrier at an edge bound (past-the-end inclusive
-    /// steps at the carrier's top edge) and every native backend traps that
-    /// add even though the walk is about to exit — when the carrier's edges
-    /// are spellable constants (see [`Self::range_carrier_edges`]). Split
-    /// the advance by stride sign and test the carrier headroom first —
-    /// `max - step` with a positive stride and `min - step` with a negative
-    /// one never overflow, at the counter's own width — so the add runs only
-    /// in range. Both loop-invariant parts of that test, the stride's sign
-    /// and the carrier brink (the edge this sign advances toward, minus the
-    /// stride), were hoisted out of the walk (see [`RangeGuardParts`]): the
-    /// guard on every back edge only reads them. A carrier with no spellable
-    /// edges (an `inf` binder, `u64`, a target without `i64` constants)
-    /// advances by the plain add: its walk is exact (or approximate by
-    /// target policy) and the admission bound ends it.
-    /// A candidate past the carrier
-    /// edge is also past the bound (the bound lives in the same carrier), so
-    /// the walk leaves through `exit` without storing an out-of-carrier
-    /// counter; the math stays unbounded and only in-carrier stores are
-    /// observed.
+    /// The current counter has already passed admission against a bound in the same
+    /// integer carrier. With a settled nonzero stride, the guard compares it with
+    /// the hoisted brink: `max - step` for a positive stride, `min - step` otherwise.
+    /// Crossing the brink means the candidate lies past the carrier and therefore
+    /// past the bound, so exit without executing or storing the overflowing add.
+    /// This avoids a spurious arithmetic trap after the last admitted iteration.
     ///
-    /// Ends with the current block terminated; callers continue from
-    /// `exit`.
+    /// `guard` must come from `lower_range_guard_parts` for this counter type and
+    /// settled stride. Its sign operand must be available across back edges, not
+    /// a block-local value ID. `None` emits an ordinary add with no carrier check;
+    /// subsequent arithmetic behavior belongs to the MIR consumer. In particular,
+    /// `u64` is guarded when `range_carrier_edges` supplies its unsigned constants.
+    ///
+    /// Requires allocated counter/step locals and condition/exit blocks in this
+    /// function. Terminates the frontier with paths to `cond_id` or `exit_id`;
+    /// callers select the loop exit separately.
     fn lower_guarded_range_increment(
         &mut self,
         index: MirLocalId,
@@ -5455,11 +5492,8 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) {
         let Some(guard) = guard else {
-            // No edge the guard can spell (an `inf` binder, `u64`, or a
-            // target without `i64` constants): the advance is a plain add.
-            // An exact carrier traps past its own edge exactly as the
-            // unguarded walk always did; the admission bound still ends the
-            // walk for every bound the carrier holds.
+            // No guard was requested for this carrier. Keep the plain add rather than
+            // pretending the admission test also proves headroom for the next stride.
             let next = self.binary_temp(
                 MirBinOp::Add,
                 MirOperand::Place(MirPlace::local(index)),
@@ -5527,18 +5561,16 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
     }
 
-    /// Compute the increment guard's loop-invariant parts once, in the
-    /// current (pre-walk) block, ending on `goto continuation`: the stride's
-    /// sign and the carrier brink. The brink is the carrier edge the
-    /// settled stride advances toward — `max` for a positive stride, `min`
-    /// for a negative one — reduced by the stride: selecting the edge by the
-    /// stride's sign first keeps `edge - stride` inside the carrier under
-    /// either sign, where reducing either edge blind would wrap (a positive
-    /// stride off `min`, a negative one off `max`). Lowered after the stride
-    /// settles and before the walk's first admission, so
-    /// [`Self::lower_guarded_range_increment`] only reads the parts on every
-    /// back edge. The caller supplies edges the guard can spell (see
-    /// [`Self::range_carrier_edges`]).
+    /// Hoist the settled stride's sign and carrier brink before the first admission.
+    ///
+    /// Caller supplies an open frontier, a nonzero stride local of `index_ty`, edges
+    /// from `range_carrier_edges`, and an allocated continuation block. Select `max`
+    /// for a positive stride or `min` otherwise before computing `edge - stride`:
+    /// this keeps subtraction in the integer carrier, unlike subtracting a positive
+    /// stride from `min` or a negative stride from `max`. The sign is a temp operand
+    /// and the brink a local so both survive the setup blocks and every back edge.
+    /// Ends with a goto to `continuation`; `lower_guarded_range_increment` later
+    /// reads the returned parts without changing them.
     fn lower_range_guard_parts(
         &mut self,
         step: MirLocalId,
@@ -5586,9 +5618,11 @@ impl FunctionBuilder<'_> {
         RangeGuardParts { sign, brink }
     }
 
-    /// Emit a binary computation into a temp with result type `ty` in the current block.
-    /// Caller supplies correctly typed operands; unlike block-local value IDs, the
-    /// returned temp can carry the result across successor edges.
+    /// Emit a binary computation into a fresh temp of result type `ty`.
+    /// Caller supplies an open frontier, correctly typed operands, and the matching
+    /// semantic arena. Unlike block-local value IDs, the returned temp is addressable
+    /// across successor edges. Sealed-frontier errors accumulate; an operand is still
+    /// returned, so its existence is not proof that an assignment was emitted.
     pub(super) fn binary_temp(
         &mut self,
         op: MirBinOp,
@@ -5600,8 +5634,13 @@ impl FunctionBuilder<'_> {
         self.assign_temp(MirValueKind::Binary { op, lhs, rhs }, ty, span)
     }
 
-    /// Eligibility is separate from handled-block fault delivery: ordinary
-    /// non-failable host code must carry it too.
+    /// Record permission to select proved device variants within an authored host region.
+    ///
+    /// This is independent of fault delivery and of whether the function is failable.
+    /// Device-form lowering and unmarked blocks return `false` without changing state.
+    /// Otherwise emit `Enter`, save the breakable depth and monotonic capture order,
+    /// and return `true`. The caller must pass that flag to `close_eligibility_scope`
+    /// after visiting the region, even if its current path has terminated.
     fn open_eligibility_scope(&mut self, block: &HirBlock, span: Span) -> bool {
         if self.is_device_lowering()
             || !block
@@ -5616,6 +5655,10 @@ impl FunctionBuilder<'_> {
         true
     }
 
+    /// Balance one successful eligibility open, restoring only the lexical stack.
+    /// `opened == false` is a no-op. An open fallthrough also emits `Exit`; sealed
+    /// paths rely on their edge cleanup. The flag must belong to the matching open,
+    /// since the stack pop itself does not verify scope identity.
     fn close_eligibility_scope(&mut self, opened: bool, span: Span) {
         if opened {
             self.eligibility_scopes.pop();
@@ -5625,17 +5668,30 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Emit a zero-argument, unit-result permission marker on the current frontier.
+    /// This represents runtime state changes only; it does not alter lexical stacks
+    /// or select a device backend during lowering. A sealed frontier records an error.
     fn emit_eligibility_marker(&mut self, op: radix_mir::MirEligibilityScopeOp, span: Span) {
         let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
         self.runtime_call_to_place(None, MirIntrinsic::EligibilityScope(op), Vec::new(), unit, span);
     }
 
+    /// Emit `count` permission exits for one edge, retaining lexical records for siblings.
+    /// Zero is a no-op; callers derive the count from active contexts rather than
+    /// assuming resource, handler, or device-region depths share this namespace.
     fn emit_eligibility_exits(&mut self, count: usize, span: Span) {
         for _ in 0..count {
             self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Exit, span);
         }
     }
 
+    /// Restore permission for scopes left by a break, continue, or captured-term edge.
+    ///
+    /// `breakables_len` is the destination breakable stack depth, including the target
+    /// context, not a block ID or resource depth. Exit the innermost suffix opened at
+    /// or inside that depth; zero exits all active permission scopes. The caller must
+    /// provide an open frontier and emit the control edge afterward. Lexical records
+    /// remain intact, and a depth beyond all active scopes emits nothing.
     pub(super) fn emit_eligibility_exits_to(&mut self, breakables_len: usize, span: Span) {
         let count = self
             .eligibility_scopes
@@ -5646,7 +5702,10 @@ impl FunctionBuilder<'_> {
         self.emit_eligibility_exits(count, span);
     }
 
-    /// Only the edge that crosses a capture boundary restores permission.
+    /// Count permission scopes crossed by an error edge to a known handler or trap.
+    /// Compare monotonic capture order, not handler/trap stack lengths: a permission
+    /// scope opened before the target capture remains active within that capture's
+    /// continuation. Unknown targets need no capture cleanup and return zero.
     /// Lexical contexts remain intact while sibling CFG arms are lowered.
     fn eligibility_capture_exits(&self, target: MirBlockId) -> usize {
         let depth = self
@@ -5669,8 +5728,18 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// Central alternate-exit hook covers host failable calls, checked
-    /// conversions and explicit throws without depending on device markers.
+    /// Attach permission restoration to a terminator before it seals the current block.
+    ///
+    /// Called by `terminate_current` with an open frontier. Returns retain their
+    /// payloads but first emit exits for all active scopes; gotos emit only the
+    /// exits crossing a known capture boundary. Other ordinary edges are unchanged.
+    /// A `TryCall` gets a fresh cleanup block on its error edge only, leaving normal
+    /// execution inside the region. Break/continue cleanup is supplied separately by
+    /// their callers because those targets are not capture boundaries.
+    ///
+    /// This mutates statements/blocks and may rewrite the returned error target,
+    /// but never pops lexical permission records. It neither releases resources
+    /// nor emits device fault-delivery markers; those have separate ownership.
     pub(super) fn with_eligibility_error_cleanup(
         &mut self,
         mut kind: MirTerminatorKind,
@@ -5687,6 +5756,8 @@ impl FunctionBuilder<'_> {
                 let count = self.eligibility_capture_exits(*error_block);
                 if count > 0 {
                     let target = *error_block;
+                    // Exits belong only to the failing edge. Emitting them before TryCall would
+                    // also revoke permission on its normal continuation.
                     let cleanup = self.fresh_block(span);
                     let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
                     let block = self.block_mut(cleanup);
@@ -5712,7 +5783,10 @@ impl FunctionBuilder<'_> {
         kind
     }
 
-    /// Emit one device fault-delivery marker (a value-less runtime call).
+    /// Emit one device fault-delivery marker as a destination-less unit runtime call.
+    /// `args` must match `op` (entry carries an error place; exits/delivery carry none).
+    /// Requires an open frontier. This does not update `device_blocks` or check the
+    /// fault-delivery option: its caller owns those decisions; append errors accumulate.
     pub(super) fn emit_device_marker(&mut self, op: radix_mir::MirDeviceBlockOp, args: Vec<MirOperand>, span: Span) {
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
         self.runtime_call_to_place(None, MirIntrinsic::DeviceBlock(op), args, vacuum, span);
@@ -5848,9 +5922,8 @@ impl FunctionBuilder<'_> {
             self.drop_inner_resource_scopes(resource_depth);
         }
         self.close_eligibility_scope(eligibility, span);
-        // WHY: read back the context so `rumpe_used` reflects any `rumpe` that
-        // fired while lowering the body. The body may have pushed and popped
-        // nested breakable scopes, so a copy taken upfront would go stale.
+        // Read back the context so `rumpe_used` includes breaks seen while visiting
+        // the body. An entry-time copy would miss those updates after nested scopes.
         let Some(context) = self.breakables.pop() else {
             return;
         };
@@ -5917,19 +5990,19 @@ fn bounded_kernel_reduction_identity<'a>(
     if !reduction_shape_matches {
         return None;
     }
-    let identity = match op {
-        HirBinOp::Add => 0.0,
-        HirBinOp::Mul => 1.0,
+    let (float_identity, integer_identity) = match op {
+        HirBinOp::Add => (0.0, 0),
+        HirBinOp::Mul => (1.0, 1),
         _ => return None,
     };
     Some((
         accumulator,
         match types.get(binding_ty.semantic_id()) {
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
-                MirConstant::Float(identity)
+                MirConstant::Float(float_identity)
             }
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
-                MirConstant::Int(identity as i64)
+                MirConstant::Int(integer_identity)
             }
             _ => return None,
         },

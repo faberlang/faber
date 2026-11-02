@@ -277,31 +277,19 @@ fn layer_normalization_geometry_tracks_the_selected_body() {
         resource(1, MirKernelResourceAccess::Write, Some(vec![3, 37])),
     ];
     let shapes = [vec![3, 37], vec![3, 37]];
-    let mut cooperative = unit(plan.clone(), resources.clone());
-    cooperative.launch.workgroup = MirWorkgroupSize { x: 32, y: 1, z: 1 };
-    assert_eq!(
-        geometry_for_call(&cooperative, &shapes),
-        Ok(CallGeometry {
-            grid: [3, 1, 1],
-            block: [32, 1, 1],
-        })
-    );
+    let expected = CallGeometry {
+        grid: [111, 1, 1],
+        block: [1, 1, 1],
+    };
+
+    // A stale or externally supplied 32-lane signature must not select a
+    // cooperative body whose result changes when the launch width changes.
+    let mut row_signature = unit(plan.clone(), resources.clone());
+    row_signature.launch.workgroup = MirWorkgroupSize { x: 32, y: 1, z: 1 };
+    assert_eq!(geometry_for_call(&row_signature, &shapes), Ok(expected));
 
     let generic = unit(plan, resources);
-    assert_eq!(
-        geometry_for_call(&generic, &shapes),
-        Ok(CallGeometry {
-            grid: [111, 1, 1],
-            block: [1, 1, 1],
-        })
-    );
-    assert_eq!(
-        geometry_for_call(&cooperative, &[vec![3, 37], vec![3, 38]])
-            .unwrap_err()
-            .code,
-        GEOMETRY_SHAPE_NOT_COVERED,
-        "a call shape that contradicts the literal layer-norm plan is refused"
-    );
+    assert_eq!(geometry_for_call(&generic, &shapes), Ok(expected));
 }
 
 #[test]

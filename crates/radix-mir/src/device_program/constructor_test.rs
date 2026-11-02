@@ -1365,7 +1365,11 @@ fn build_in_place_update(
 /// A reader writes an unrelated result, then a later writer replaces its
 /// input. The writer is declared first so only host call order can put the
 /// read before the overwrite; no data-flow edge connects the two launches.
-fn independent_reuse_functions(types: &mut TypeTable, interner: &mut Interner) -> Vec<MirFunction> {
+fn independent_reuse_functions(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    writer_output_local: u32,
+) -> Vec<MirFunction> {
     let r4 = rank1_tensor_ty(types, 4);
     let vacuum = vacuum_ty(types);
     let writer = device_function(
@@ -1406,9 +1410,17 @@ fn independent_reuse_functions(types: &mut TypeTable, interner: &mut Interner) -
         3,
         interner,
         "main",
-        &[(20, "old", r4), (21, "replacement", r4), (22, "stage", r4)],
+        &[
+            (20, "old", r4),
+            (21, "replacement", r4),
+            (22, "stage", r4),
+            (23, "new", r4),
+        ],
         &[],
-        vec![host_call_into(2, &[20], 22), host_call_into(1, &[21], 20)],
+        vec![
+            host_call_into(2, &[20], 22),
+            host_call_into(1, &[21], writer_output_local),
+        ],
         None,
         Vec::new(),
         vacuum,
@@ -1421,7 +1433,25 @@ fn build_independent_reuse()
 -> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
-    let functions = independent_reuse_functions(&mut types, &mut interner);
+    let functions = independent_reuse_functions(&mut types, &mut interner, 20);
+    let validated = validated(&types, functions);
+    build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .map(|(program, semantics, _)| (program, semantics))
+}
+
+fn build_disjoint_host_order()
+-> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = independent_reuse_functions(&mut types, &mut interner, 23);
     let validated = validated(&types, functions);
     build_device_program(
         &validated,
@@ -1488,6 +1518,58 @@ fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
         .expect("the ordered roots and their initialization validate together");
 }
 
+#[test]
+fn host_order_candidates_require_a_shared_buffer_with_a_write() {
+    let (mut program, _) = build_independent_reuse().expect("shared-buffer fixture builds");
+    assert_eq!(
+        super::constructor::host_order_candidate_pairs(&program),
+        BTreeSet::from([(LaunchId(1), LaunchId(2)), (LaunchId(2), LaunchId(1))]),
+        "shared read/write access is a host-order candidate"
+    );
+
+    let reader = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("reader kernel");
+    let shared_buffer = reader
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("reader consumes old")
+        .buffer
+        .id;
+    let writer = program
+        .kernels
+        .iter_mut()
+        .find(|kernel| kernel.function == MirFunctionId(1))
+        .expect("writer kernel");
+    writer
+        .resources
+        .iter_mut()
+        .find(|resource| resource.buffer.id == shared_buffer)
+        .expect("writer overwrites old")
+        .access = MirKernelResourceAccess::Read;
+    assert!(
+        super::constructor::host_order_candidate_pairs(&program).is_empty(),
+        "read/read sharing is not an overwrite hazard"
+    );
+}
+
+#[test]
+fn host_call_order_does_not_order_disjoint_buffers() {
+    let (program, _) = build_disjoint_host_order().expect("disjoint calls build");
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(1, 0), (2, 1)],
+        "disjoint calls retain deterministic declaration order, not host-call order"
+    );
+}
+
 /// `fwd(w, y)` then `upd(y, w)` in a host loop: `fwd` reads the `w` that `upd`
 /// wrote one iteration earlier. That edge is the loop carry, so the launch
 /// sequence is the call order (`fwd` before `upd`), although `upd` is declared
@@ -1519,6 +1601,79 @@ fn an_in_place_update_in_a_host_loop_is_a_loop_carry_not_a_cycle() {
     program
         .validate_with_semantics(&semantics)
         .expect("the loop-carried program passes the shared semantic gate");
+}
+
+/// An unrelated caller's mutually exclusive branch arms have an RPO order opposite to the
+/// loop body. That rank must not borrow reachability from the loop and manufacture a cycle.
+#[test]
+fn caller_order_witnesses_remain_scoped_during_construction() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut functions = in_place_update_functions(&mut types, &mut interner, true);
+    let mut branch_host = functions[2].clone();
+    branch_host.id = MirFunctionId(4);
+    branch_host.name = Some(interner.intern("branch_host"));
+    let block = |id, statements, kind| MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator: MirTerminator { kind, span: span() },
+        span: span(),
+    };
+    branch_host.blocks = vec![
+        block(
+            0,
+            Vec::new(),
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(crate::MirConstant::Bool(true)),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+        ),
+        block(
+            1,
+            vec![host_call_into(2, &[20], 21)],
+            MirTerminatorKind::Return(None),
+        ),
+        block(
+            2,
+            vec![host_call_into(1, &[21], 20)],
+            MirTerminatorKind::Return(None),
+        ),
+    ];
+    functions.push(branch_host);
+    let validated = validated(&types, functions);
+    let (program, semantics, _) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect("a branch-only caller cannot turn the other caller's loop carry into a cycle");
+
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| launch.id)
+            .collect::<Vec<_>>(),
+        vec![LaunchId(2), LaunchId(1)]
+    );
+    assert_eq!(
+        semantics
+            .dependencies
+            .iter()
+            .map(|edge| (edge.producer, edge.consumer))
+            .collect::<Vec<_>>(),
+        vec![(LaunchId(2), LaunchId(1))],
+        "the within-iteration value flow remains; only the loop carry is omitted"
+    );
+    assert_eq!(semantics.roots, vec![LaunchId(2)]);
+    program
+        .validate_with_semantics(&semantics)
+        .expect("caller-scoped ordering and value dependencies validate together");
 }
 
 /// `fwd(w, y)` then `upd(y, w)` is an ordinary sequential reuse: `fwd` consumes
