@@ -1,7 +1,7 @@
 //! File-scope behavior: storage of uncalled functions, the header a signature
 //! needs, and module constants that are built at run time.
 
-use crate::test_support::{emitted, rejected_construct};
+use crate::test_support::{emitted, rejected, rejected_construct};
 
 #[test]
 fn failable_function_carries_the_channel() {
@@ -161,16 +161,14 @@ fn access_control_annotations_are_ignored() {
 }
 
 #[test]
-fn export_annotations_are_ignored() {
-    // `@ public` / `@ publica` mark the export surface; they decide what an
-    // importer may name and have no runtime effect, so the target ignores
-    // them on items, fields and methods.
-    let code = emitted(
-        "@ public\nclass Tab {\n    @ public\n    const int LIMIT = 7\n    @ public { }\n    fn get() → int {\n        return Tab.LIMIT\n    }\n}\n@ public\nfn top() → int {\n    return 1\n}\nmain {\n    print top()\n    print Tab.LIMIT\n}",
-    );
-    assert!(code.contains("struct g_Tab"), "{code}");
-    assert!(code.contains("k_Tab_LIMIT"), "{code}");
-    assert!(code.contains("f_top"), "{code}");
+fn export_annotations_refuse_outside_package_emission() {
+    // `@ public` / `@ publica` mark the export surface an importer may name.
+    // A standalone unit has no importer, so the marker keeps its named
+    // refusal here; package emission (whose assembly resolves the surface
+    // into export facts) ignores it.
+    let construct =
+        rejected("@ public\nfn top() → int {\n    return 1\n}\nmain {\n    print top()\n}");
+    assert_eq!(construct, "annotation");
 }
 
 #[test]

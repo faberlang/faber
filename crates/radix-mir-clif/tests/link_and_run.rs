@@ -459,6 +459,149 @@ fn build_and_run(
 }
 
 #[test]
+fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let valor = MirType::semantic(types.primitive(Primitive::Valor));
+    let nested_map = MirType::semantic(types.map(text.semantic_id(), numerus.semantic_id()));
+    let outer_map = MirType::semantic(types.map(text.semantic_id(), nested_map.semantic_id()));
+    let projected_maps = MirType::semantic(types.array(nested_map.semantic_id()));
+    let mut interner = Interner::new();
+    let answer = interner.intern("answer");
+    let nested = interner.intern("nested");
+    let main = &mut program.functions[1];
+    main.locals = (0..6)
+        .map(|id| {
+            let ty = match id {
+                0 => nested_map,
+                1 | 3 | 4 => outer_map,
+                2 => valor,
+                5 => nested_map,
+                _ => unreachable!(),
+            };
+            MirLocal {
+                id: MirLocalId(id),
+                name: None,
+                ty,
+                mutable: false,
+                span: span(),
+            }
+        })
+        .collect();
+    main.temps.push(temp(1, projected_maps));
+    main.temps.push(temp(2, numerus));
+    main.blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: nested_map,
+                fields: MirAggregateFields::Keyed(vec![MirKeyValueOperand {
+                    key: MirOperand::Constant(MirConstant::String(answer)),
+                    value: MirOperand::Constant(MirConstant::Int(42)),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: outer_map,
+                fields: MirAggregateFields::Keyed(vec![MirKeyValueOperand {
+                    key: MirOperand::Constant(MirConstant::String(nested)),
+                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: outer_map,
+                    target_ty: valor,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                return_ty: valor,
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(3)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: outer_map,
+                fields: MirAggregateFields::Keyed(Vec::new()),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(4))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: valor,
+                    target_ty: outer_map,
+                    params: Vec::new(),
+                    recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                return_ty: outer_map,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Values),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(4)))],
+                return_ty: projected_maps,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(5))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                args: vec![
+                    MirOperand::Temp(MirTempId(1)),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                ],
+                return_ty: nested_map,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(5)))],
+                return_ty: numerus,
+            },
+        }),
+        nota(
+            MirOperand::Temp(MirTempId(2)),
+            MirType::semantic(types.primitive(Primitive::Vacuum)),
+        ),
+    ]);
+
+    let run = build_and_run("nested-dyn-map-projection", &program, &types, &mut interner);
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n1\n",
+        "nested map projection must read the raw nested map after valor unboxing"
+    );
+}
+
+#[test]
 fn recursive_function_links_and_prints_scalars() {
     let (program, types) = fixture(vec![], vec![]);
     let run = build_and_run("fact", &program, &types, &mut Interner::new());
@@ -636,6 +779,142 @@ fn decimals_compute_exactly_and_print_shortest() {
     assert_eq!(run.status.code(), Some(0));
 }
 
+/// Decimal methods use exact values, including adjacent carriers that a
+/// binary float cannot distinguish and intermediates finer than scale 8.
+#[test]
+#[allow(clippy::too_many_lines)] // one native MIR fixture exercises the decimal method family
+fn decimal_methods_preserve_exact_handles() {
+    let (_, mut table) = fixture(vec![], vec![]);
+    let decimal = table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64));
+    let d64 = MirType::semantic(decimal);
+    let list = MirType::semantic(table.intern(Type::Array(decimal)));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let value = |id| MirOperand::Temp(MirTempId(id));
+    let carrier = |bits| MirOperand::Constant(MirConstant::Int(bits));
+    let method = |id, op, args| {
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(id))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(op),
+                args,
+                return_ty: d64,
+            },
+        })
+    };
+    let mut tail = Vec::new();
+    for (id, bits) in [
+        (1, 150_000_000),
+        (2, -225_000_000),
+        (3, 0),
+        (16, i64::MAX),
+        (17, i64::MAX - 1),
+        (20, i64::MIN),
+        (22, 1),
+        (23, 50_000_000),
+    ] {
+        tail.push(assign(
+            MirPlace::temp(MirTempId(id)),
+            id,
+            d64,
+            MirValueKind::Operand(carrier(bits)),
+        ));
+    }
+    for (id, op, args) in [
+        (4, MirCollectionOp::Minimum, vec![value(1), value(2)]),
+        (5, MirCollectionOp::Maximum, vec![value(1), value(2)]),
+        (6, MirCollectionOp::Absolute, vec![value(2)]),
+        (7, MirCollectionOp::Signum, vec![value(2)]),
+        (8, MirCollectionOp::Signum, vec![value(1)]),
+        (9, MirCollectionOp::Signum, vec![value(3)]),
+        (
+            10,
+            MirCollectionOp::Maximum,
+            vec![value(1), carrier(200_000_000)],
+        ),
+        (
+            11,
+            MirCollectionOp::Minimum,
+            vec![value(1), carrier(100_000_000)],
+        ),
+    ] {
+        tail.push(method(id, op, args));
+        tail.push(nota(value(id), vacuum));
+    }
+    for (list_id, sum_id, items) in [
+        (
+            12,
+            13,
+            vec![
+                carrier(10_000_000),
+                carrier(20_000_000),
+                carrier(30_000_000),
+            ],
+        ),
+        (14, 15, vec![]),
+    ] {
+        tail.push(statement(MirStatementKind::Construct {
+            destination: MirPlace::temp(MirTempId(list_id)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: list,
+                fields: MirAggregateFields::Ordered(
+                    items.into_iter().map(MirAggregateItem::Operand).collect(),
+                ),
+            },
+        }));
+        tail.push(method(sum_id, MirCollectionOp::Sum, vec![value(list_id)]));
+        tail.push(nota(value(sum_id), vacuum));
+    }
+    for (id, op, args) in [
+        (18, MirCollectionOp::Minimum, vec![value(16), value(17)]),
+        (19, MirCollectionOp::Maximum, vec![value(17), value(16)]),
+        (21, MirCollectionOp::Absolute, vec![value(20)]),
+    ] {
+        tail.push(method(id, op, args));
+        tail.push(nota(value(id), vacuum));
+    }
+    tail.push(assign(
+        MirPlace::temp(MirTempId(24)),
+        24,
+        d64,
+        binary(MirBinOp::Mul, value(22), value(23)),
+    ));
+    tail.push(assign(
+        MirPlace::temp(MirTempId(25)),
+        25,
+        d64,
+        MirValueKind::Unary {
+            op: MirUnOp::Neg,
+            operand: value(24),
+        },
+    ));
+    for (id, op, args) in [
+        (26, MirCollectionOp::Maximum, vec![value(24), value(3)]),
+        (27, MirCollectionOp::Signum, vec![value(24)]),
+        (28, MirCollectionOp::Absolute, vec![value(25)]),
+    ] {
+        tail.push(method(id, op, args));
+        tail.push(nota(value(id), vacuum));
+    }
+    let temps = (1..=28)
+        .map(|id| temp(id, if matches!(id, 12 | 14) { list } else { d64 }))
+        .collect();
+    let (program, _) = fixture(tail, temps);
+    let run = build_and_run("decimal-methods", &program, &table, &mut Interner::new());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        concat!(
+            "3628800\n1.5\ntrue\n",
+            "-2.25\n1.5\n2.25\n-1\n1\n0\n2\n1\n0.6\n0\n",
+            "92233720368.54775806\n92233720368.54775807\n92233720368.54775808\n",
+            "0.000000005\n1\n0.000000005\n",
+        ),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.status.code(), Some(0));
+}
+
 /// The public clif lane serves a native clock leaf end to end: `SermoOpen` on
 /// `tempus:monotonicum`, a materializing `numerus` conversion, then a
 /// comparison against zero. A monotonic reading counts from the clock's first
@@ -694,6 +973,240 @@ fn sermo_clock_leaf_materializes_and_prints() {
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         "3628800\n1.5\ntrue\ntrue\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// A leaf fault under a `⊥` recovery answers the recovery value, for every
+/// materialization target: `tempus:dormiet` with a negative sleeper faults,
+/// and the `bivalens` conversion's recovery crosses as the answer.
+#[test]
+fn sermo_fault_answers_the_bool_recovery() {
+    let (_, mut table) = fixture(vec![], vec![]);
+    let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:dormiet");
+    let tail = vec![
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoOpen,
+                args: vec![MirOperand::Constant(MirConstant::String(route))],
+                return_ty: handle,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoSetOpener,
+                args: vec![
+                    MirOperand::Temp(MirTempId(1)),
+                    MirOperand::Constant(MirConstant::Int(-1)),
+                ],
+                return_ty: vacuum,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: handle,
+                    target_ty: bivalens,
+                    params: vec![],
+                    recovery: Some(MirOperand::Constant(MirConstant::Bool(true))),
+                    struct_defaults: vec![],
+                }),
+                args: vec![MirOperand::Temp(MirTempId(1))],
+                return_ty: bivalens,
+            },
+        }),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ];
+    let extra_temps = vec![temp(1, handle), temp(2, bivalens)];
+    let (program, _) = fixture(tail, extra_temps);
+    let run = build_and_run("sermo-bool-recovery", &program, &table, &mut interner);
+    assert!(run.status.success(), "exit {:?}", run.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\ntrue\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// A call-containing recovery lives in a detached MIR region and must run
+/// only after the conversation materialization reports a fault.
+#[test]
+fn sermo_fault_runs_deferred_bool_recovery_region() {
+    let (mut program, mut table) = fixture(vec![], vec![]);
+    let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:dormiet");
+    let main = function(
+        1,
+        vec![],
+        vec![],
+        vec![temp(1, handle), temp(2, bivalens), temp(3, bivalens)],
+        vec![
+            block(
+                0,
+                vec![
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::SermoOpen,
+                            args: vec![MirOperand::Constant(MirConstant::String(route))],
+                            return_ty: handle,
+                        },
+                    }),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::SermoSetOpener,
+                            args: vec![
+                                MirOperand::Temp(MirTempId(1)),
+                                MirOperand::Constant(MirConstant::Int(-1)),
+                            ],
+                            return_ty: vacuum,
+                        },
+                    }),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: handle,
+                                target_ty: bivalens,
+                                params: vec![],
+                                recovery: Some(MirOperand::Temp(MirTempId(3))),
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Temp(MirTempId(1))],
+                            return_ty: bivalens,
+                        },
+                    }),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(2)),
+            ),
+            block(
+                1,
+                vec![
+                    statement(MirStatementKind::Call {
+                        destination: Some(MirPlace::temp(MirTempId(3))),
+                        callee: MirCallee::Function(MirFunctionId(2)),
+                        args: vec![],
+                    }),
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        0,
+                        bivalens,
+                        MirValueKind::Operand(MirOperand::Temp(MirTempId(3))),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(2)),
+            ),
+            block(
+                2,
+                vec![nota(MirOperand::Temp(MirTempId(2)), vacuum)],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+        vacuum,
+    );
+    let fallback = function(
+        2,
+        vec![],
+        vec![],
+        vec![],
+        vec![block(
+            0,
+            vec![],
+            MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Bool(true)))),
+        )],
+        bivalens,
+    );
+    program.functions[1] = main;
+    program.functions.push(fallback);
+
+    let run = build_and_run(
+        "sermo-deferred-bool-recovery",
+        &program,
+        &table,
+        &mut interner,
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}; stderr: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "true\n");
+}
+
+/// The same fault under a `textus` conversion answers the recovery text:
+/// before the recovery operand crossed, the runtime answered an empty text.
+#[test]
+fn sermo_fault_answers_the_text_recovery() {
+    let (_, mut table) = fixture(vec![], vec![]);
+    let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
+    let textus = MirType::semantic(table.primitive(Primitive::Textus));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:dormiet");
+    let recovery = interner.intern("substitutus");
+    let tail = vec![
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoOpen,
+                args: vec![MirOperand::Constant(MirConstant::String(route))],
+                return_ty: handle,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::SermoSetOpener,
+                args: vec![
+                    MirOperand::Temp(MirTempId(1)),
+                    MirOperand::Constant(MirConstant::Int(-1)),
+                ],
+                return_ty: vacuum,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: handle,
+                    target_ty: textus,
+                    params: vec![],
+                    recovery: Some(MirOperand::Constant(MirConstant::String(recovery))),
+                    struct_defaults: vec![],
+                }),
+                args: vec![MirOperand::Temp(MirTempId(1))],
+                return_ty: textus,
+            },
+        }),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ];
+    let extra_temps = vec![temp(1, handle), temp(2, textus)];
+    let (program, _) = fixture(tail, extra_temps);
+    let run = build_and_run("sermo-text-recovery", &program, &table, &mut interner);
+    assert!(run.status.success(), "exit {:?}", run.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\nsubstitutus\n",
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );

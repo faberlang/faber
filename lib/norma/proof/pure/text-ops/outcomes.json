@@ -10,7 +10,7 @@
       "outcome": "known-fail",
       "phase": "build",
       "diagnostic_contains": "clif-subset",
-      "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the text-ops proof never reaches the run phase. The proof calls `text.keep_between` / `text.drop_between`, whose carried bodies declare `string optional` parameters, and a carried function with an optional parameter declines by name (`optional parameter omission`) because its none-tolerant reads have no clif lowering; re-measure this row when optional parameters join the subset."
+      "reason": "The clif package builder declines this case before any code is generated: `norma:text`'s `keep_between`/`drop_between` take optional parameters, and the clif lowering has no native form for a none-tolerant read of an omitted one, so the MIR capability classifier refuses the function by name (`clif-subset`, shape `optional parameter omission`). The earlier row pinned a stdout mismatch of `text.try_to_ascii` at run; that build no longer reaches codegen. Re-measure this row when optional parameter omission lowers on clif."
     },
     "go": {
       "outcome": "known-fail",
@@ -23,12 +23,6 @@
       "phase": "build",
       "diagnostic_contains": "code generation failed: unsupported-mir-shape:try_call destination type",
       "reason": "MIR code generation fails before any LLVM is emitted: unsupported-mir-shape:try_call destination type."
-    },
-    "python": {
-      "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `pure/text-ops` proof is never lowered. Re-measure this row when the python package assembly lands."
     }
   }
 }

@@ -1,4 +1,4 @@
-use super::{Arg, Reply, is_route, serve};
+use super::{Arg, Reply, is_pure_read, is_route, serve};
 use crate::LeafErrorKind;
 
 #[test]
@@ -9,6 +9,27 @@ fn route_list_matches_serve() {
     }
     assert!(!is_route("tempus:nope"));
     assert!(serve("tempus:nope", &[]).is_none());
+}
+
+#[test]
+fn pure_read_classification_covers_exactly_the_three_reads() {
+    for route in ["tempus:nunc", "tempus:monotonicum", "tempus:activum"] {
+        assert!(is_pure_read(route), "{route} is a pure read");
+        assert!(is_route(route), "{route} is a clock route");
+    }
+    // The sleeping route blocks and reports cancellation: never a pure read.
+    assert!(!is_pure_read("tempus:dormiet"));
+    // Non-clock routes and non-routes are never clock pure reads.
+    for route in [
+        "solum:lege",
+        "consolum:scribe",
+        "aleator:sortire",
+        "db:open",
+        "tempus:nope",
+        "",
+    ] {
+        assert!(!is_pure_read(route), "{route} is not a clock pure read");
+    }
 }
 
 #[test]

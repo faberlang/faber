@@ -85,6 +85,26 @@ fn a_size_lift_is_a_lifted_named_bound() {
 }
 
 #[test]
+fn affine_size_terms_parse_with_their_witness_and_offset() {
+    let (lo, hi, _) = range_of("sit modulus<u32, A + 2‥B - 1> x ← 1\n");
+    assert!(matches!(lo, RangeBoundExpr::Affine { offset: 2, .. }));
+    assert!(matches!(hi, RangeBoundExpr::Affine { offset: -1, .. }));
+}
+
+#[test]
+fn a_size_lift_can_be_adjusted_by_a_literal() {
+    let (_, hi, _) = range_of("sit modulus<u32, 0‥magnitudo A - 1> x ← 1\n");
+    assert!(matches!(
+        hi,
+        RangeBoundExpr::Affine {
+            lifted: true,
+            offset: -1,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_one_sided_range_is_refused_by_name() {
     assert_parse_error_issue("sit saturatus<u32, 0…> x ← 1\n", "range_bound_required");
 }

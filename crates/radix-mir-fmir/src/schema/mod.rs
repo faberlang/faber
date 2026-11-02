@@ -1,34 +1,24 @@
-//! FMIR portable package-image schema.
+//! Schema root of the FMIR portable package image.
 //!
-//! Owns the wire structs, the artifact-version constant (clean-break ratchets;
-//! no compatibility decoder — A7), the `fmir-text` / `fmir` target tags, the
-//! SHA-256 same-package identity + the artifact content/packet digests, and
-//! the host runtime-requirement allowlist + the typed device target-feature
-//! surface.
+//! This module re-exports the wire structs the two codecs serialize: the
+//! text/binary image files (`image`), the optional device section with its
+//! typed device program, backend artifacts, and optional distributed and
+//! session carriers (`wire`, `device`, `distributed`, `executor_plan`), the
+//! artifact admission gates and compatibility tables (`admit`,
+//! `requirements`, `executor_plan_admission`), the identity digests
+//! (`hash`), the wire-level semantic validation (`validate`), and the v1
+//! physical execution/invocation packets with their projection
+//! (`host_execution`, `host_execution_project`). Parsing and serialization
+//! live in `crate::codec`; every failure these schemas can produce is a
+//! structured [`crate::error::FmirImageError`].
 //!
-//! # Device payload (N1.7 / architecture record §7)
-//!
-//! A `3 → 4` clean break adds the optional `device` section to
-//! [`FmirTextImageFile`] / [`FmirBinaryImageFile`] for the differentiable-GPU
-//! campaign. A `4 → 5` clean break (operator-authorized package-seam break,
-//! S3-A4 / N3.3) replaces the section's opaque payload string with the
-//! **typed complete device program** (kernels, launches, results,
-//! per-resource access + version, lifetime) and moves CUDA symbols + host
-//! input values to per-artifact / declared-inputs metadata, so the canonical
-//! program bytes (the A10 identity substrate) are semantics-only. The section
-//! carries the backend selection request and the declared backend artifacts
-//! (Metal MSL + CUDA PTX) each with its own content/packet identity digest
-//! and its typed device target features.
-//!
-//! A `5 → 6` clean break (Stage 3R U1, the F1–F7 frozen contract) carries the
-//! repaired semantic facts on the wire: a **semantic value identity** per
-//! buffer (F1), explicit **value generations** per write slot (F2), carried
-//! **roots + producer/consumer dependencies** (F3), the lossless
-//! **primal/companion relation** (F4), and independent **initialization +
-//! observation axes** (F5/F6). The nested device-program wire version
-//! ([`WIRE_DEVICE_PROGRAM_VERSION`]) and the outer image version
-//! ([`PACKAGE_MIR_ARTIFACT_VERSION`]) fail closed **independently** at the
-//! radix decode boundary (F7/S8), before host construction or launch.
+//! The constants below are the format's version ratchets. Each one is an
+//! exact-match clean break: a carried value that differs fails admission
+//! with a structured version diagnostic, and no compatibility decoder
+//! upgrades an older shape. The outer image version, the nested
+//! device-program wire version, and each optional section's own version are
+//! admitted independently, so a consumer never silently misreads a newer
+//! sibling field it does not know.
 
 mod admit;
 mod device;
@@ -92,42 +82,56 @@ mod host_execution_test;
 mod host_execution_project_test;
 
 /// Image schema version. Ratchets as clean breaks; there is no compatibility
-/// decoder (A7). `3 → 4` clean break adds the optional `device` section
-/// (canonical device-program payload, selection, backend artifacts, device
-/// runtime requirements) for the differentiable-GPU campaign (N1.7). `4 → 5`
-/// clean break (operator memo; S3-A4) makes the device section a
-/// TYPED complete program (the opaque payload string is replaced) and moves
-/// CUDA symbols + host inputs to metadata. `5 → 6` clean break (Stage 3R U1)
-/// carries the F1–F7 semantic facts (semantic value identity, generations,
-/// roots, dependencies, lossless relation, initialization/observation axes).
-/// `6 → 7` clean break (DDCP2-U2) migrates `FmirDeviceArtifact` to the frozen
-/// **`DeviceArtifact` packet** (typed backend id with the unknown-representable
-/// case, explicit format id, materialization stage, typed target id +
-/// required features, ABI/schema version, canonical raw bytes, explicit
-/// text/binary payload encoding, the entrypoint symbol map, and the
-/// `content_sha256`/`packet_sha256` identity fields; FNV artifact provenance
-/// removed). `7 → 8` adds the ordered `MirIntrinsic::Scan` payload to the
-/// serialized MIR program; old version-7 decoders cannot interpret that enum
-/// variant. Old images fail closed with
-/// [`UnsupportedVersion`](crate::error::FmirImageError::VersionMismatch).
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 8;
-
-/// The accepted artifact ABI/schema version of the `DeviceArtifact` packet
-/// (DDCP3-U0 (c) / CTO9-6 c): the **exact-match** admission set for an
-/// artifact's declared `abi_version`. Rides the coordinated artifact
-/// boundary; the nested device-program wire has its own exact-match ratchet
-/// and may advance independently. A deliberate
-/// future minor-compatibility lane is an explicit decision, never a silent
-/// addition; a packet whose `abi_version` is not this value fails admission
-/// with [`UnsupportedArtifactAbiVersion`](crate::error::FmirImageError::ArtifactAbiVersionMismatch).
+/// decoder. The ratchet history records what each bump changed on the wire:
 ///
-/// NOTE (rebaselined at DDCP3-U0; amended at the fire-12/fire-13 cleanup):
-/// faber's landed `DEVICE_ARTIFACT_ABI_VERSION` is **8** (aligned with this
-/// coordinated value — faber `0109453` bumped it as part of the U0 consumer
-/// migration; the earlier record of a same-boundary `1` divergence is
-/// superseded). DDPP1-U5/U6 re-verify the landed value ("summaries are
-/// claims"); any future drift is recorded with a `fix:` marker, never
-/// silently patched radix-side.
+/// - `3 → 4` added the optional `device` section (canonical device-program
+///   payload, backend selection, backend artifacts, device runtime
+///   requirements).
+/// - `4 → 5` replaced the section's opaque payload string with the typed
+///   complete device program (kernels, launches, results, per-resource
+///   access and version, lifetime) and moved CUDA symbols and host input
+///   values to per-artifact and declared-inputs metadata, so the canonical
+///   program bytes carry semantics only.
+/// - `5 → 6` carried the repaired semantic facts: a semantic-value identity
+///   per buffer, explicit value generations per write slot, carried roots
+///   and producer/consumer dependencies, the lossless primal/companion
+///   relation, and independent initialization and observation axes. The
+///   nested device-program wire version ([`WIRE_DEVICE_PROGRAM_VERSION`])
+///   and this outer version fail closed independently at the decode
+///   boundary.
+/// - `6 → 7` migrated `FmirDeviceArtifact` to the frozen `DeviceArtifact`
+///   packet: typed backend id (with the unknown-representable case),
+///   explicit format id, materialization stage, typed target id and
+///   required features, ABI/schema version, canonical raw bytes, explicit
+///   text/binary payload encoding, the entrypoint symbol map, and the
+///   `content_sha256`/`packet_sha256` identity fields.
+/// - `7 → 8` added the ordered `MirIntrinsic::Scan` payload to the
+///   serialized MIR program; a version-7 decoder cannot interpret that enum
+///   variant, so the bump makes the break explicit.
+///
+/// An image with any other version fails closed with
+/// [`UnsupportedVersion`](crate::error::FmirImageError::VersionMismatch).
+// EligibilityScope changes the serialized intrinsic vocabulary. Old readers
+// must reject the image before interpreting the MIR payload.
+// Version 10 records mandatory compilation-mode identity in the toolchain.
+// Version 11 preserves complete compiled device-function provenance.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 11;
+
+/// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
+/// the exact-match admission set for an artifact's declared `abi_version`.
+/// It rides the coordinated artifact boundary (the host-call ABI version
+/// and the device run-plan constructor ratchet move together); the nested
+/// device-program wire ([`WIRE_DEVICE_PROGRAM_VERSION`]) has its own
+/// exact-match ratchet and may advance independently. A deliberately
+/// admitted minor-compatibility lane would be an explicit decision, never
+/// a silent addition; a packet whose `abi_version` is not this value fails
+/// admission with
+/// [`UnsupportedArtifactAbiVersion`](crate::error::FmirImageError::ArtifactAbiVersionMismatch).
+///
+/// The artifact producer in the `faber` crate stamps its own copy of this
+/// number; the two constants are changed together deliberately. A divergence
+/// between them is a defect to record at the owning boundary, never
+/// something to patch silently here.
 pub const ARTIFACT_ABI_VERSION: u32 = 8;
 
 /// The faber-owned wire/codec version of the typed device-program section
@@ -181,32 +185,37 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// generations 1 and greater. A produced read also needs its carried
 /// producer-to-consumer dependency; a matching writer elsewhere is not enough.
 /// Admitted independently of the outer image version:
-/// [`admit_device_section`] rejects a mismatched nested version before any
+/// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
 pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 15;
 
-/// The version ratchet of the optional distributed execution section
-/// (MD2-W1 A7). The section carries its OWN nested version, admitted
-/// fail-closed **before field interpretation** (the `admit_device_section`
-/// pattern, FC4) — independently of the nested device-program wire version
-/// and the outer image version. The first distributed-section shape is v1;
-/// the nested `WIRE_DEVICE_PROGRAM_VERSION` and the outer package version
-/// stayed unchanged for that MD2 boundary (FC1); later clean breaks ratchet
-/// them independently.
+/// The version ratchet of the optional distributed execution section. The
+/// section carries its own nested version, admitted fail-closed before any
+/// field interpretation — independently of the nested device-program wire
+/// version and the outer image version. The first distributed-section shape
+/// is v1; that boundary left the nested device-program wire version and the
+/// outer package version unchanged, and later clean breaks ratchet the three
+/// versions independently.
 pub const WIRE_DISTRIBUTED_SECTION_VERSION: u32 = 1;
 
-/// Text image `target` tag.
+/// Text image `target` tag: the exact value a TOML image must declare in its
+/// `target` field to decode through `crate::decode_text_image`. Any other
+/// value fails closed with a target-mismatch diagnostic, so an image cannot
+/// be decoded through the wrong codec.
 pub const FMIR_TEXT_TARGET_NAME: &str = "fmir-text";
 
-/// Binary image `target` tag.
+/// Binary image `target` tag: the exact value a postcard image must declare
+/// in its `target` field to decode through `crate::decode_binary_image`. Any
+/// other value fails closed with a target-mismatch diagnostic.
 pub const FMIR_TARGET_NAME: &str = "fmir";
 
-/// Deterministic canonical bytes of the COMPLETE device program — the A10
-/// identity substrate. Both image routes carry the identical typed program
-/// (Metal and CUDA images derive the same `WireDeviceProgram`), so both
-/// derive identical bytes. Postcard serialization is deterministic for a
-/// fixed struct shape and infallible for these scalar/string/enum fields.
+/// Deterministic canonical bytes of the complete device program — the
+/// substrate of the same-package identity hash
+/// ([`device_identity_hash`]). Both image routes carry the identical typed
+/// program (Metal and CUDA images derive the same `WireDeviceProgram`), so
+/// both derive identical bytes. Postcard serialization is deterministic for
+/// a fixed struct shape and infallible for these scalar/string/enum fields.
 ///
 /// # Panics
 ///

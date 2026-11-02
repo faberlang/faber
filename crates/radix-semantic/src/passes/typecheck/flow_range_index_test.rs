@@ -64,6 +64,109 @@ fn a_loop_bounded_list_read_is_proven() {
 }
 
 #[test]
+fn a_kernel_generic_range_binder_proves_tensor_reads_at_the_matching_extent() {
+    let source = r"
+@ nucleum
+functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, tensor<f32, [K, N]> right, tensor<f32, [M, N]> output) → vacuum {
+    itera ex output apud [i, j] filum lane sit cell {
+        itera ab 0‥K sit k {
+            sit f32 product ← left[[i, k]] * right[[k, j]]
+        }
+    }
+}
+";
+    assert_eq!(proofs(source), vec![true, true]);
+}
+
+#[test]
+fn a_kernel_keeps_mismatched_or_mutated_generic_range_indexes_checked() {
+    let different_extent = r"
+@ nucleum
+functio k<magnitudo N, magnitudo K>(tensor<f32, [N]> src) → vacuum {
+    itera ab 0‥K sit i {
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(proofs(different_extent), vec![false]);
+
+    let one_past = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0‥K sit i {
+        sit f32 value ← src[i + 1]
+    }
+}
+";
+    assert_eq!(proofs(one_past), vec![false]);
+
+    let mutated = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0‥K varia i {
+        i ← K
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(proofs(mutated), vec![false]);
+
+    let inclusive = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0…K sit i {
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(proofs(inclusive), vec![false]);
+}
+
+#[test]
+fn tensor_index_proofs_follow_the_direction_of_extent_inclusion() {
+    let smaller_iteration = r"
+@ nucleum
+functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
+    itera ex small apud [i] filum lane sit v {
+        sit f32 value ← big[i]
+    }
+}
+";
+    assert_eq!(proofs(smaller_iteration), vec![true]);
+
+    let larger_iteration = r"
+@ nucleum
+functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
+    itera ex big apud [i] filum lane sit v {
+        sit f32 value ← small[i]
+    }
+}
+";
+    assert_eq!(proofs(larger_iteration), vec![false]);
+}
+
+#[test]
+fn tensor_index_proof_uses_a_runtime_let_point_but_not_an_unknown_copy() {
+    let fixed_point = r"
+@ nucleum
+functio k(tensor<f32, [8]> src) → vacuum {
+    sit numerus i ← 2
+    sit f32 value ← src[i]
+}
+";
+    assert_eq!(proofs(fixed_point), vec![true]);
+
+    let unknown_copy = r"
+@ nucleum
+functio k(tensor<f32, [8]> src, i32 j) → vacuum {
+    sit i32 i ← j
+    sit f32 value ← src[i]
+}
+";
+    assert_eq!(proofs(unknown_copy), vec![false]);
+}
+
+#[test]
 fn an_unbounded_list_read_keeps_its_check() {
     let source = list_fn("lista<numerus> s, numerus x", "    n ← s[x]");
     assert_eq!(proofs(&source), vec![false]);
@@ -321,6 +424,99 @@ fn a_literal_extent_proves_a_range_loop_coordinate() {
 fn a_range_loop_past_the_extent_is_not_proven() {
     let source = "@ nucleum\nfunctio k(tensor<f32, [4]> src, varia tensor<f32, [4]> dst) → vacuum {\n    itera ab 0‥5 sit i {\n        dst[i] ← src[i]\n    }\n}";
     assert_eq!(tally(source), (0, 2));
+}
+
+fn flattened_kernel(node_range: &str, component_range: &str, body: &str) -> String {
+    format!(
+        "@ nucleum\nfunctio k(tensor<f32, [12]> src) → vacuum {{\n    itera ab {node_range} sit node {{\n        itera ab {component_range} sit component {{\n{body}\n        }}\n    }}\n}}"
+    )
+}
+
+#[test]
+fn flattened_three_component_index_is_proven() {
+    let source = flattened_kernel(
+        "0‥4",
+        "0‥3",
+        "            sit f32 direct ← src[3 * node + component]\n            sit numerus index ← 3 * node + component\n            sit f32 indirect ← src[index]\n            sit f32 commuted ← src[component + node * 3]",
+    );
+    assert_eq!(proofs(&source), vec![true, true, true]);
+}
+
+#[test]
+fn finite_device_multiplication_requires_a_width_fit() {
+    for (max_node, expected) in [(1, true), (3, false)] {
+        let source = format!(
+            "@ nucleum\nfunctio k(tensor<f32, [512]> src, i8 node) → vacuum {{\n    si node ≥ 0 et node ≤ {max_node} {{\n        sit f32 value ← src[node * 100]\n    }}\n}}"
+        );
+        assert_eq!(proofs(&source), vec![expected], "node ≤ {max_node}");
+    }
+}
+
+#[test]
+fn unsafe_flattened_ranges_keep_their_checks() {
+    for (nodes, components) in [
+        ("-1‥4", "0‥3"),
+        ("0‥4", "-1‥3"),
+        ("0‥4", "0…3"),
+        ("0…4", "0‥3"),
+    ] {
+        let source = flattened_kernel(
+            nodes,
+            components,
+            "            sit numerus index ← 3 * node + component\n            sit f32 value ← src[index]",
+        );
+        assert_eq!(proofs(&source), vec![false], "{nodes}, {components}");
+    }
+}
+
+#[test]
+fn a_one_past_flattened_index_keeps_its_check() {
+    let source = flattened_kernel(
+        "0‥4",
+        "0‥3",
+        "            sit f32 value ← src[3 * node + component + 1]",
+    );
+    assert_eq!(proofs(&source), vec![false]);
+}
+
+#[test]
+fn flattened_index_mutation_does_not_reuse_initializer_facts() {
+    let source = flattened_kernel(
+        "0‥4",
+        "0‥3",
+        "            varia numerus index ← 3 * node + component\n            index ← 12\n            sit f32 value ← src[index]",
+    );
+    assert_eq!(proofs(&source), vec![false]);
+
+    let mutated_binder = r"
+@ nucleum
+functio k(tensor<f32, [12]> src) → vacuum {
+    itera ab 0‥4 varia node {
+        node ← 4
+        itera ab 0‥3 sit component {
+            sit f32 value ← src[3 * node + component]
+        }
+    }
+}
+";
+    assert_eq!(proofs(mutated_binder), vec![false]);
+}
+
+#[test]
+fn a_flattened_proof_cannot_be_borrowed_by_another_axis() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [12, 3]> src) → vacuum {
+    itera ab 0‥4 sit node {
+        itera ab 0‥3 sit component {
+            sit numerus index ← 3 * node + component
+            sit f32 matching ← src[[index, component]]
+            sit f32 swapped ← src[[component, index]]
+        }
+    }
+}
+";
+    assert_eq!(proofs(source), vec![true, false]);
 }
 
 // ── effects between a guard and its use ───────────────────

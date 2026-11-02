@@ -1,56 +1,92 @@
-//! Fractus `potentia` lowering: IEEE 754 `pow` composed from existing MIR ops.
+//! Expand floating `potentia` into scalar MIR arithmetic and control flow.
 //!
-//! Faber float math follows IEEE 754 results (operator ruling 2026-09-24),
-//! so `x.potentia(y)` must match C99 Annex F `pow` — not the retired
-//! `base ≤ 0 → 0` guard. MIR carries no native `pow` op, so the lowering
-//! spells the special cases as branches and computes the finite core from
-//! `Mul`/`Div`/`Mod` plus `MirUnOp::{Log, Exp}`:
+//! Numeric method dispatch in `runtime.rs` selects this path for fractus-family receivers;
+//! integer powers are lowered there separately. Input is a typed receiver, one typed
+//! exponent argument, and the result expression, using the builder's coherent type arena.
+//! The receiver is lowered before the exponent, once each, before any special-case branch.
 //!
-//! - `y = 0 → 1` and `x = 1 → 1`, even for NaN; otherwise NaN propagates.
-//! - `y = ±∞`: `(-1)^±∞ = 1`; else `∞` or `0` by whether `|x| > 1` agrees
-//!   with the exponent sign.
-//! - `x = ±0` / `x = ±∞`: pole and magnitude rules, signed for odd `y`.
-//! - `x < 0`: NaN for non-integral `y`; odd `y` negates `|x|^y`.
-//! - finite `x > 0`: integral `|y| ≤ 64` uses exact repeated squaring (so
-//!   `2^3 = 8` exactly), `y = ½` uses `sqrt`, everything else is
-//!   `exp(y · ln x)` (within a few ulps of libm `pow`, not correctly rounded).
+//! MIR has no scalar `pow` operation. This module emits IEEE-style special cases for NaN,
+//! infinities, signed zero, and negative bases, then uses repeated squaring for small
+//! integral exponents, `Sqrt` for one half, or `Exp(y * Log(abs(x)))` otherwise. All result
+//! paths assign a shared temp before jumping to its join; loop-carried values use mutable
+//! locals rather than block-local value IDs. Helpers assume an open insertion block.
 //!
-//! WHY the extra guards around `exp`: the MIR runner rejects `Log` of a
-//! non-positive operand and `Exp` with a non-finite result, so the CFG only
-//! reaches `Log` with a finite positive base and splits large exponents as
-//! `exp(t/2)²`, which overflows to `∞` in the multiply instead of the `Exp`.
+//! Missing result types record `MirError`s; wrong argument arity and failed child lowering
+//! return `None`. Arity/type compatibility is expected to have been checked by method
+//! admission, not repaired here. Building the CFG mutates only the function builder;
+//! no host math call, I/O, or emitted program execution occurs during lowering.
+//!
+//! The guards keep `Log` on finite positive bases and avoid overflowing the runner's
+//! `Exp`, which rejects non-finite results: large positive arguments are split so the
+//! final multiply can produce infinity instead. Thresholds are fixed f64 constants,
+//! not derived from the semantic result width. Repeated squaring still uses floating
+//! operations and the transcendental path is not a correctly-rounded `pow` implementation;
+//! uniform error bounds and cross-backend rounding are not verified. Each intermediate
+//! arithmetic result carries the analyzed floating type, so narrow-width rounding can affect
+//! path selection and accuracy. `lower.rs` validates the produced MIR before it reaches
+//! interpreter, image, or native consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 use radix_hir::HirCallArg;
 
-/// Largest integral `|y|` the exact repeated-squaring path accepts. Squaring
-/// error grows with the exponent; beyond this the `exp · ln` path is as good.
+/// Maximum integral exponent magnitude admitted to repeated squaring.
+///
+/// This bounds the loop and avoids routing small integer powers through `Log`/`Exp`;
+/// it is a path-selection cutoff, not a proof of exact rounding.
 const EXACT_EXPONENT_BOUND: f64 = 64.0;
 
-/// Above this `t = y · ln x`, `exp(t)` may overflow; compute `exp(t/2)²`.
+/// Conservative f64 cutoff for direct `Exp(t)`, where `t = y * ln(x)`.
+///
+/// Above it, splitting moves any overflow to a multiply rather than the checked `Exp`.
 const EXP_SPLIT_THRESHOLD: f64 = 709.0;
 
-/// Above this `t`, `exp(t/2)` itself would overflow; the result is `∞`.
+/// Upper cutoff for the split path: above it, emit infinity without calling `Exp`.
+///
+/// Twice the direct cutoff keeps the half-argument within the same conservative bound.
 const EXP_OVERFLOW_THRESHOLD: f64 = 1418.0;
 
-/// Shared frame for one `pow` CFG: result temp, join block, and types.
+/// Shared destinations and semantic types for all paths of one power expression.
+///
+/// Copying this frame does not allocate a new result: every branch writes the same temp
+/// before reaching `join`. Storage/block IDs belong to the current function; semantic
+/// types refer to the builder's matching type arena.
 #[derive(Clone, Copy)]
 struct PowFrame {
+    /// Analyzed floating result type used for arithmetic and the shared destination.
     ty: MirType,
+    /// Boolean carrier for scalar branch conditions.
     bool_ty: MirType,
+    /// Original power expression's diagnostic span, reused by synthetic operations.
     span: Span,
+    /// Temp assigned by every normally completing result path.
     result: MirTempId,
+    /// Continuation selected after all special-case and magnitude paths are emitted.
     join: MirBlockId,
 }
 
+/// Preserve an f64 constant payload, including signed zero, infinities, and NaN.
+///
+/// The surrounding MIR operation supplies its semantic floating type.
 fn float(value: f64) -> MirOperand {
     MirOperand::Constant(MirConstant::Float(value))
 }
 
 impl FunctionBuilder<'_> {
-    /// Lower `potentia` for a fractus-family receiver as IEEE 754 `pow`.
+    /// Expand a scalar floating power and return the result temp at its join block.
+    ///
+    /// Requires an open insertion block, one exponent argument, and the analyzed floating
+    /// result type on `expr`; operand compatibility is the caller's responsibility. On success,
+    /// both operands are lowered once and every completing branch assigns the shared result.
+    /// Floating special cases are handled before entering the finite positive-base core;
+    /// no claim of correctly-rounded general powers is made.
+    ///
+    /// # Errors
+    ///
+    /// Wrong arity returns `None` without a diagnostic; missing result type records a
+    /// missing-type error. Child lowering can also return `None` after partially mutating the
+    /// builder. There is no rollback, and emitted construction errors can accompany `Some`.
     pub(super) fn lower_fractus_potentia(
         &mut self,
         receiver: &HirExpression,
@@ -72,13 +108,15 @@ impl FunctionBuilder<'_> {
             join: self.fresh_block(span),
         };
 
-        // x^0 = 1 and 1^y = 1, even for NaN operands.
+        // These identities must precede NaN propagation: either can define a result even
+        // when the other operand is NaN. Operand effects have already been emitted.
         let y_zero = self.pow_bool(MirBinOp::Eq, y.clone(), float(0.0), frame);
         self.pow_when(y_zero, frame, |this, _| this.pow_return(float(1.0), frame));
         let x_one = self.pow_bool(MirBinOp::Eq, x.clone(), float(1.0), frame);
         self.pow_when(x_one, frame, |this, _| this.pow_return(float(1.0), frame));
 
-        // NaN in → NaN out. `v == v` is false exactly for NaN on every lane.
+        // After the two identities, unordered operands yield NaN. Self-equality is the
+        // scalar NaN test available without introducing a new MIR operation.
         let x_ordered = self.pow_bool(MirBinOp::Eq, x.clone(), x.clone(), frame);
         let y_ordered = self.pow_bool(MirBinOp::Eq, y.clone(), y.clone(), frame);
         let ordered = self.pow_bool(MirBinOp::And, x_ordered, y_ordered, frame);
@@ -102,7 +140,8 @@ impl FunctionBuilder<'_> {
             this.pow_select(x_big, float(0.0), float(f64::INFINITY), frame);
         });
 
-        // y is finite and nonzero from here, so `fmod` is exact and never NaN.
+        // Removing infinite/NaN exponents before remainder makes the integral/parity
+        // tests meaningful; fractional exponents must never count as odd integers.
         let whole_rem = self.binary_temp(MirBinOp::Mod, y.clone(), float(1.0), ty, span);
         let y_integral = self.pow_bool(MirBinOp::Eq, whole_rem.clone(), float(0.0), frame);
         let parity_rem = self.binary_temp(MirBinOp::Mod, y.clone(), float(2.0), ty, span);
@@ -153,8 +192,14 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Temp(frame.result))
     }
 
-    /// `a^y` for finite `a > 0` and finite nonzero `y`; leaves the CFG open in
-    /// a block holding the returned value.
+    /// Compute the magnitude `a^y` for finite `a > 0` and finite nonzero `y`.
+    ///
+    /// `y_integral` and `y_negative` must describe that same exponent and remain readable
+    /// across emitted blocks. Returns a temp assigned on all paths to a fresh local join,
+    /// leaving that join open; the caller applies any negative-base sign and writes the
+    /// outer frame's result. This helper does not terminate at `frame.join`. `frame.ty` must
+    /// be the same floating carrier as the operands; no integer exponent conversion occurs.
+    /// The finite/positive preconditions are enforced by the caller's earlier guards, not here.
     fn lower_positive_pow(
         &mut self,
         a: MirOperand,
@@ -179,7 +224,8 @@ impl FunctionBuilder<'_> {
             span,
         );
 
-        // Exact path: repeated squaring over n = |y| (an integer ≤ 64).
+        // Repeated squaring avoids transcendental error for small integer powers.
+        // Mutable locals carry accumulator/base/count around the loop's back edge.
         self.switch_to(exact);
         let accumulator = self.pow_local(float(1.0), frame);
         let base = self.pow_local(a.clone(), frame);
@@ -225,6 +271,7 @@ impl FunctionBuilder<'_> {
             span,
         );
 
+        // Skipping the last unused square avoids overflow unrelated to the answer.
         self.switch_to(square);
         let squared = self.binary_temp(
             MirBinOp::Mul,
@@ -261,8 +308,8 @@ impl FunctionBuilder<'_> {
         self.assign(out_place.clone(), inverse, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(done), span);
 
-        // Transcendental path: y = ½ is the correctly rounded `sqrt`; otherwise
-        // exp(t) with t = y · ln a, split for large t.
+        // The half-power uses the dedicated square-root operation rather than an
+        // approximation through logarithms. Other exponents need the guarded Exp path.
         self.switch_to(transcendental);
         let y_half = self.pow_bool(MirBinOp::Eq, y.clone(), float(0.5), frame);
         self.pow_when(y_half, frame, |this, _| {
@@ -305,10 +352,16 @@ impl FunctionBuilder<'_> {
         MirOperand::Temp(out)
     }
 
+    /// Emit a binary condition with the frame's boolean result carrier.
+    ///
+    /// Operands must be readable at the insertion point and valid for `op`.
     fn pow_bool(&mut self, op: MirBinOp, lhs: MirOperand, rhs: MirOperand, frame: PowFrame) -> MirOperand {
         self.binary_temp(op, lhs, rhs, frame.bool_ty, frame.span)
     }
 
+    /// Allocate and initialize a mutable, unnamed floating local for a loop-carried value.
+    ///
+    /// A place, unlike a block-local value ID, can be read after a back edge.
     fn pow_local(&mut self, initial: MirOperand, frame: PowFrame) -> MirPlace {
         let id = self.next_local_id();
         self.locals
@@ -318,13 +371,19 @@ impl FunctionBuilder<'_> {
         place
     }
 
-    /// Store `value` as the `pow` result and jump to the join block.
+    /// Assign the shared result and terminate the open block with a jump to `frame.join`.
+    ///
+    /// The caller must not append to this path until it selects another open block.
     fn pow_return(&mut self, value: MirOperand, frame: PowFrame) {
         self.assign(MirPlace::temp(frame.result), value, frame.ty, frame.span);
         self.terminate_current(MirTerminatorKind::Goto(frame.join), frame.span);
     }
 
-    /// Return `when_true` or `when_false` by `condition`.
+    /// Emit two completing result paths, selected by a boolean `condition`.
+    ///
+    /// The supplied operands must already be readable in both successor blocks; this
+    /// helper does not lazily evaluate expressions. Both paths end at `frame.join` and
+    /// the insertion point remains the terminated false block, not the join.
     fn pow_select(&mut self, condition: MirOperand, when_true: MirOperand, when_false: MirOperand, frame: PowFrame) {
         let then_block = self.fresh_block(frame.span);
         let else_block = self.fresh_block(frame.span);
@@ -342,11 +401,20 @@ impl FunctionBuilder<'_> {
         self.pow_branch(condition, true, frame, body);
     }
 
-    /// Run `body` (same contract as [`Self::pow_when`]) when `condition` fails.
+    /// Run `body` when `condition` fails, then select the open fall-through block.
+    ///
+    /// As with `pow_when`, the callback must terminate its path, either at the result
+    /// join or at the supplied fall-through block.
     fn pow_unless(&mut self, condition: MirOperand, frame: PowFrame, body: impl FnOnce(&mut Self, MirBlockId)) {
         self.pow_branch(condition, false, frame, body);
     }
 
+    /// Emit a conditional callback arm and resume construction on its opposite edge.
+    ///
+    /// The insertion block must be open and `condition` Boolean. `on` selects which truth
+    /// value enters `body`. The callback owns termination of that arm; switching to `next`
+    /// afterward does not insert a missing edge for it. Nested callbacks may emit more blocks,
+    /// but the callback still must seal its final active path before returning.
     fn pow_branch(
         &mut self,
         condition: MirOperand,

@@ -1,28 +1,53 @@
-//! The whole-grid filum reduction (`FilumReduce`, form `Grid`, gpu-reset
-//! C4-8) run as one sequential fold.
+//! Sequential interpretation of whole-grid and nested `FilumReduce` runtime calls.
 //!
-//! A device emitter splits the node into a grid-stride stage and a combine
-//! stage. The runner reads the same node as its meaning: the term of every
-//! source element in row-major order, folded left to right with the
-//! operator; an empty grid yields the `coalesce` identity. This is the form
-//! the CPU device runs (the kernel's device-form MIR is one whole call).
+//! `runtime.rs` dispatches grid-form MIR here with a source tensor, logical extents, optional
+//! scalar empty-grid identity, and captured helper operands. Function IDs, coordinate metadata,
+//! and result/term types must belong to the runner's validated program and type table. This code
+//! consumes the device-form operation directly; it does not generate or launch device stages.
 //!
-//! Scalar operators include `sum` and `product` (a binary32 term rounds each
-//! partial, as the device partials do), `max` / `min` (the first extreme wins
-//! a tie; a number beats NaN), and `argmax` / `argmin` (the row-major index of
-//! that winner). Grouped sum/count fold into a typed bucket tensor; each key
-//! axis keeps the same fatal out-of-range index behavior as a tensor access.
+//! Elements are read by logical linear index in row-major order and folded left to right. Scalar
+//! forms implement sum/product and extrema, with arg forms returning the winner's linear index.
+//! An identity is used only for an empty grid, not as the initial accumulator of a nonempty fold.
+//! Grouped sum/count instead build a typed, zero-initialized bucket tensor with literal shape.
+//! Helper functions execute through the runner; tensor reads may synchronize device residency.
+//!
+//! Binary32 term metadata rounds the first scalar term and float sum/product partials. Ungrouped
+//! decimal sums use exact scaled `i128` intermediates and defer stored-carrier range checks to the
+//! destination. Extrema prefer a number to NaN and retain the previous value on ties. This
+//! sequential order is not a promise of bitwise float agreement with a parallel device reduction.
+//! Flat inline term bodies and unsupported carrier/operator combinations fail with `RunnerError`;
+//! malformed arguments, shape mismatch, overflow, and invalid group keys also stop the run. There
+//! is no file or process I/O here beyond effects reached through tensor access or invoked helper
+//! functions. `scan.rs` shares the scalar combine helper, while lowering and validation own
+//! construction of the operand ABI.
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
-use radix_mir::{MirConstant, MirFilumReduceOp, MirOperand, MirReduceOp};
+use radix_mir::{MirBinOp, MirConstant, MirFilumReduceOp, MirOperand, MirReduceOp};
 use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
-    /// Evaluate a scalar grid-form `FilumReduce` call: `args` are the source tensor,
-    /// one extent per axis, the optional identity, then a function term's
-    /// captures and its function constant.
+    /// Evaluate a grid- or nested-form reduction, delegating grouped metadata to bucket
+    /// accumulation. The reference runner folds either form serially in row-major order.
+    ///
+    /// Scalar `args` are source tensor, one extent per coordinate axis, optional identity, then
+    /// term captures and a function constant when `term_captures` is `Some`. `Some(0)` still needs
+    /// a function constant; `None` with an empty term body means the source element itself. Helpers
+    /// receive captures, row-major coordinates as `Int`s, then the element. `return_ty` is used
+    /// to validate/build grouped results; scalar results are returned as folded runner carriers.
+    ///
+    /// Extents must be representable as `usize`, have a checked product, and describe accessible
+    /// source elements. Validated MIR supplies the rank and operand layout; this is not a complete
+    /// malformed-MIR validator. Zero total elements skip helpers and require a scalar identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns `RunnerError` for malformed operands/extents, inaccessible elements, missing empty
+    /// identity, helper/tensor-access failures, inline term bodies, or unsupported combinations.
+    /// Scalar decimal sums retain wide intermediates until a destination store checks the range;
+    /// other integer combine overflow is reported through the unsupported-combination path.
+    /// Helper effects and completed tensor reads are not rolled back on failure.
     pub(crate) fn eval_filum_grid_reduce(
         &mut self,
         op: &MirFilumReduceOp,
@@ -35,6 +60,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
         let rank = op.coordinates.len();
         let term_operands = op.term_captures.map_or(0, |captures| captures as usize + 1);
+        // The ABI has no identity tag: its presence is inferred from the total operand count.
+        // Capture count alone cannot distinguish identity from a zero-capture function term.
         let has_identity = args.len() == 2 + rank + term_operands;
         let (Some(source), true) = (args.first(), args.len() >= 1 + rank + term_operands) else {
             return Err(RunnerError::internal(span, "filum grid reduce arity"));
@@ -60,6 +87,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         } else {
             None
         };
+        // Function terms use ordinary runner invocation. A nonempty inline body would need
+        // binder/frame handling and must not be approximated as an element-only term.
         let term = match op.term_captures {
             Some(count) => {
                 let start = 1 + rank + usize::from(has_identity);
@@ -88,6 +117,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             self.types.get(op.term_ty.semantic_id()),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
         );
+        let sum_d64 = op.op == MirReduceOp::Sum
+            && self
+                .prepared
+                .width_facts
+                .effective(self.types, op.term_ty.semantic_id())
+                == Some(NumericWidth::D64);
         let total = extents
             .iter()
             .try_fold(1_usize, |acc, extent| acc.checked_mul(*extent))
@@ -131,6 +166,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             };
             folded = Some(match folded {
                 None => round_term(value, round_f32),
+                // A stored decimal's Int carrier is not an i64 accumulator: cancellation can
+                // bring a wide partial back into range, so only the destination may narrow it.
+                Some(previous) if sum_d64 => {
+                    crate::decimal::binop(&previous, &value, MirBinOp::Add, span)?
+                }
                 Some(previous) => {
                     let combined =
                         combine(arg.unwrap_or(op.op), previous.clone(), value, round_f32)
@@ -153,6 +193,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .ok_or_else(|| RunnerError::internal(span, "empty filum grid reduce has no identity"))
     }
 
+    /// Fold sum/count into zero-initialized buckets, evaluating term then key helpers per element.
+    ///
+    /// Arguments end in one captures-plus-function group per key axis; these follow any term
+    /// helper operands. Explicit identities are refused: each bucket already has its numeric zero.
+    /// Key helpers receive captures and coordinates, but not the source element. `return_ty` must
+    /// be a tensor whose literal shape and element ID exactly match the group metadata.
+    ///
+    /// Unsupported groups fail closed; wrong arity/type/shape, helper failures, inaccessible source
+    /// elements, overflowing dimensions, and non-integer/out-of-range keys return `RunnerError`.
+    /// Key failures use the fatal tensor-index trap rather than clamping or dropping a sample.
     fn eval_filum_grouped_reduce(
         &mut self,
         op: &MirFilumReduceOp,
@@ -183,6 +233,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             })
             .ok_or_else(|| RunnerError::internal(span, "filum grouped helper operand overflow"))?;
         let base = 1 + rank;
+        // Locate key helpers from the tail: each key contributes its captures plus one function
+        // constant. The remaining prefix must match the source/extents/optional-term ABI exactly.
         let group_start = args
             .len()
             .checked_sub(group_operands)
@@ -279,6 +331,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         }
 
+        // Validate the declared output before allocation so dimensions cannot silently reshape a
+        // tensor whose semantic element/shape metadata describes a different set of buckets.
         let (result_element, result_shape) = match self.types.get(return_ty.semantic_id()) {
             Type::Tensor(element, shape) => {
                 let return_shape = radix_types::i64s_from_literal_index(*shape, self.types)
@@ -356,6 +410,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     self.invoke_runtime_values(*function, arguments, span)?
                 }
             };
+            // Evaluate keys even when a count term is false: invalid coordinates remain fatal.
+            // Multiply-and-add flattens the key axes in the same row-major order as result shape.
             let mut bucket = 0_usize;
             for (axis, ((captures, function), extent)) in
                 helpers.iter().zip(&dimensions).enumerate()
@@ -420,6 +476,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
+/// Choose the bucket zero from the declared numeric result type without alias expansion.
+/// Unsigned widths use `UInt`; floats use `Float`; other admitted integer widths use `Int`.
+/// Unsupported types return an internal error rather than guessing an accumulator carrier.
 fn reduction_zero(
     types: &radix_types::TypeTable,
     element: TypeId,
@@ -443,6 +502,8 @@ fn reduction_zero(
     }
 }
 
+/// Increment a bounded integer bucket; `None` means overflow or an unsupported carrier.
+/// This checks the runner carrier's range, not a narrower semantic destination width.
 fn count_one(value: Value) -> Option<Value> {
     match value {
         Value::Int(value) => Some(Value::Int(value.checked_add(1)?)),
@@ -451,7 +512,8 @@ fn count_one(value: Value) -> Option<Value> {
     }
 }
 
-/// Whether two folded scalars are the same value, bit for bit.
+/// Detect a change of extreme for arg reductions. Float comparison is bitwise, distinguishing
+/// signed zero and NaN payloads; only bounded integer and float carriers participate.
 fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
@@ -461,15 +523,26 @@ fn same_value(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// Round float partials through binary32 when requested; leave other carriers unchanged.
+/// Grid evaluation derives the flag from the term type; callers of `combine` supply their own
+/// rounding posture (for example, scan execution uses its result element type).
 fn round_term(value: Value, round_f32: bool) -> Value {
     match value {
-        Value::Float(v) if round_f32 => Value::Float(f64::from(v as f32)),
+        Value::Float(v) if round_f32 => {
+            // cast: reduction results explicitly round through binary32 when requested.
+            Value::Float(f64::from(v as f32))
+        }
         other => other,
     }
 }
 
-/// Fold `next` into `previous`; `None` for an operator or operand kind the
-/// sequential form does not cover.
+/// Combine two same-carrier scalars for sequential reduction and scan execution.
+///
+/// Supports sum/product and min/max on bounded integers or floats. `round_f32` rounds only float
+/// sum/product results, not extrema operands. Extrema retain `previous` on ties, a number beats
+/// NaN, and two NaNs retain the previous payload. `None` means unsupported operator/carriers or
+/// integer carrier overflow; there is no narrow-width, decimal, or bignum fallback here. Arg
+/// operators must be translated to their extrema by the caller, which separately tracks indices.
 pub(super) fn combine(
     op: MirReduceOp,
     previous: Value,

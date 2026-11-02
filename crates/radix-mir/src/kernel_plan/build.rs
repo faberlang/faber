@@ -1,3 +1,23 @@
+//! Resolve collection-kernel recipes from typed MIR and ABI launch facts.
+//!
+//! Inputs must describe the same function: the applied `CollectionOpContract`, kernel resource
+//! signature, operand shapes, and `MirValidationContext` type/layout tables cannot be mixed
+//! across independently lowered programs. Runtime calls must already have validated arity and
+//! types. Literal dimension products used by matmul must fit `u64`; not all arithmetic here is
+//! checked. Statement helpers use the first matching call in stored block/statement order;
+//! whole-function classification and decomposition enforce the single-recipe boundary outside
+//! this file, in `device_program_plans` and `kernel_decomposition`.
+//!
+//! Constructors return owned plans without changing the input MIR or signature. `None` means
+//! that no recipe was established, not that elementwise execution is safe. The mapping caller
+//! supplies diagnostics and decides whether decomposition is possible. A constructed plan still
+//! needs [`CollectionKernelPlan::validate`], whose checks dispatch to `validate.rs`; that check
+//! neither revalidates MIR nor proves runtime shapes or backend support. Plan fields live in
+//! `plan.rs`, and packed-layout admission lives in `packed.rs`.
+//!
+//! This file performs no I/O, process execution, device work, or diagnostic emission. Its only
+//! effects are allocations for owned recipe data and scratch collections used during scans.
+
 use super::plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, DistributedSumPlan, F32_ELEMENT_BYTE_WIDTH,
@@ -25,15 +45,11 @@ use crate::{
     MirValueKind, MirWorkgroupSize,
 };
 
-/// Whether a kernel signature's **result-tuple contract** is coherent for
-/// plan resolution (S3-A1): every output resource (the first plus the extra
-/// tuple elements) is a write storage buffer bound to a DISTINCT slot — two
-/// gradient outputs must never alias a binding. The accumulation buffers are
-/// not outputs and are not part of this check.
+/// Check that output resources are write-only storage buffers with distinct binding numbers.
 ///
-/// The plan pass resolves one plan per kernel; the multi-output contract
-/// guarantees the kernel body's outputs bind to separate device slots, so a
-/// backward companion's N gradient outputs each land in their own buffer.
+/// Only the primary output and extra tuple outputs participate; inputs and accumulation
+/// buffers are excluded. Success establishes no allocation identity, extent, or input/output
+/// aliasing fact beyond those binding numbers. The signature always has a primary output.
 #[must_use = "the result-tuple contract is either coherent or not; callers must act on it"]
 pub fn multi_output_contract_valid(signature: &MirKernelSignature) -> bool {
     use crate::abi::{MirKernelResourceAccess, MirKernelResourceKind};
@@ -49,12 +65,12 @@ pub fn multi_output_contract_valid(signature: &MirKernelSignature) -> bool {
     true
 }
 
-/// R6/P1: per-output write extents for a result-tuple (multi-output)
-/// signature, in binding order (the first output resource, then the extra
-/// tuple elements). The plan pass records one extent per output resource; the
-/// emitters guard each output's write with its own extent, so a smaller
-/// buffer is never overrun and a larger one is never left partial under the
-/// union dispatch.
+/// Return each output's logical element count in tuple order, primary output first.
+///
+/// The vector is nonempty and is not sorted by binding number. Counts are copied as stored,
+/// including zero or a runtime-shape marker; this helper neither validates the signature nor
+/// resolves launch-bound extents. A consumer using a union dispatch must guard each output
+/// with its own resolved extent.
 #[must_use]
 pub fn multi_output_output_extents(signature: &MirKernelSignature) -> Vec<u64> {
     signature
@@ -63,12 +79,11 @@ pub fn multi_output_output_extents(signature: &MirKernelSignature) -> Vec<u64> {
         .collect()
 }
 
-/// R6/P1: the dispatch extent for a result-tuple (multi-output) kernel — the
-/// max (union) of every output resource's element count, so one launch covers
-/// ALL output buffers. Never derive the dispatch from the first output's
-/// count alone (the P1 shortcut): with unequal extents that either overruns a
-/// smaller buffer or leaves a larger one incomplete. Each output's write is
-/// still guarded by its own per-output extent in the emitters.
+/// Return the maximum stored output element count for a union dispatch.
+///
+/// The primary output always participates; zero is returned when all output counts are zero.
+/// This is not a sum: one launch covers the largest output, and each smaller output needs an
+/// independent write guard. Runtime-shape markers are not resolved by this helper.
 #[must_use]
 pub fn multi_output_dispatch_extent(signature: &MirKernelSignature) -> u64 {
     multi_output_output_extents(signature)
@@ -78,26 +93,23 @@ pub fn multi_output_dispatch_extent(signature: &MirKernelSignature) -> u64 {
 }
 
 impl CollectionKernelPlan {
-    /// Build the plan from a resolved kernel signature and collection-op
-    /// contract — the plan pass, a sibling of `abi::collection_op_contract`
-    /// (L5: two passes, never merged).
+    /// Construct a recipe from an already-applied ABI contract and its collection operation.
     ///
-    /// `op` is the collection intrinsic resolved from the kernel body's
-    /// statement scan (the same scan `abi::collection_op_contract` runs); the
-    /// contract itself does not distinguish `Sum` from `TensorMean`, so the
-    /// op is threaded through here. `matmul_shapes` carries the rank-2
-    /// operand dims `(M, K, N)` resolved from the matmul operands' tensor
-    /// types in the same scan — the contract stops at the tile grid, the
-    /// recipe needs the exact dims (K-tile loop count, output guard, OOB
-    /// tails). `signature` must already carry the contract it was built from
-    /// (the shape `apply_collection_op_contract` produces: corrected
-    /// workgroup, dispatch, and output count) — a mismatched signature yields
-    /// `None` rather than a plan that assumes a dispatch the host will not
-    /// honor.
+    /// `signature` must carry the workgroup, dispatch, and resource counts produced for `contract`.
+    /// `op` distinguishes operations sharing launch geometry, such as sum, mean, max, and min.
+    /// For literal dense matmul, `matmul_shapes` must carry the exact per-matrix `(M, K, N)`
+    /// and scalar layouts from the operand types; batch counts are derived from resource counts.
+    /// It is unused by the other arms, including runtime matmul. Matmul dimension and batch
+    /// products must fit `u64` before calling; the batch checks use ordinary multiplication.
     ///
-    /// Returns `None` for elementwise kernels (no plan needed) and for
-    /// contract/op/shape mismatches (the kernel keeps the elementwise
-    /// fallback).
+    /// Returns `None` for an operation/contract/shape mismatch or a `RowReduction` contract;
+    /// row-reduction recipe facts resolve through [`Self::from_transformer_op`] instead. A runtime
+    /// matmul starts with the tiled class and zero dormant literal dimensions. The checks are
+    /// recipe-specific: success does not establish every resource fact or static plan invariant.
+    /// Call [`Self::validate`] separately. This method never selects an elementwise fallback.
+    ///
+    /// # Panics
+    /// Matmul dimension products that overflow can panic when overflow checks are enabled.
     #[must_use]
     pub fn from_contract(
         signature: &MirKernelSignature,
@@ -106,17 +118,9 @@ impl CollectionKernelPlan {
         matmul_shapes: Option<MatMulShapes>,
     ) -> Option<CollectionKernelPlan> {
         match *contract {
-            // PGC-R5 (verdict 91fe3d59): the row-reduction family. The
-            // contract owns only launch geometry (one workgroup per row),
-            // never plan facts: both ops are transformer recipe ops, so
-            // every live resolution path (the whole-function scan, the
-            // subchain seam, the emitters' cross-check) resolves the frozen
-            // RmsNormalization/CausalMaskedSoftmax plans through
-            // `from_transformer_op` with the SAME signature (element
-            // counts are the generic 1D facts). This arm exists only to
-            // keep the contract match exhaustive; a caller that reaches it
-            // has routed a row-reduction op through the contract plan pass
-            // and fails closed (None) instead of guessing plan facts.
+            // A row-reduction contract carries launch geometry, not the epsilon, axis,
+            // or tensor facts needed for a recipe. Refuse this route rather than guess;
+            // `from_transformer_op` resolves the row recipe from typed MIR.
             CollectionOpContract::RowReduction { .. } => None,
             CollectionOpContract::Reduction {
                 length,
@@ -159,7 +163,7 @@ impl CollectionKernelPlan {
                     return None;
                 };
                 let tile = MATMUL_TILE;
-                // U1 head-axis: the batch facts derive from the signature's
+                // Batch facts derive from the signature's
                 // own element counts — the ABI resource extents of the
                 // operand tensors (`batch·M·K` left, `right_batch·K·N`
                 // right, `batch·M·N` output). An exact division with a
@@ -193,12 +197,10 @@ impl CollectionKernelPlan {
                     right_batch,
                 }))
             }
-            // Run-time extents (design note item 5). The plan is built at emit
-            // time but the shape class is chosen at launch (item 7), so the
-            // plan records the one class that is correct for every shape,
-            // `Tiled` (its guards express the M, N and K tails); item 7
-            // substitutes the launch-selected class on a copy of this plan.
-            // The literal `m`/`k`/`n` fields are unused (zero) in this arm.
+            // Runtime dimensions are unavailable during recipe construction. Start with
+            // the tiled class, whose guards can express all three tails; concrete launch
+            // shapes can select a specialized class later. Zeroes are dormant literal
+            // fields, not zero-sized matrix facts.
             CollectionOpContract::MatMul {
                 dispatch: MatMulDispatch::Runtime,
             } => {
@@ -247,7 +249,7 @@ impl CollectionKernelPlan {
                 if op != MirCollectionOp::TensorTranspose {
                     return None;
                 }
-                // U3 head-axis: the batch fact derives from the signature's
+                // The batched transpose must agree with the signature's
                 // own element counts — the operand's full extent
                 // (`batch·M·N`) with the trailing dims already pinned by the
                 // contract. An exact division with a positive quotient
@@ -288,7 +290,7 @@ impl CollectionKernelPlan {
                 if !signature_matches_matmul(signature, dispatch_x, dispatch_y, shapes) {
                     return None;
                 }
-                // R-PACK-02A: F32 falls back to TiledMatMul; packed layouts
+                // F32 falls back to TiledMatMul; packed layouts
                 // keep QuantizedMatMul. The signature already matches the
                 // shared tile grid.
                 Some(super::admit_quantized_matmul(layout, shapes))
@@ -410,12 +412,11 @@ impl CollectionKernelPlan {
         }
     }
 
-    /// Resolve the declared distributed sum-reduce (`summa ex … filum …`,
-    /// SFR-5) — the declared-recipe admission path.
+    /// Construct a declared distributed-sum recipe with a shared-memory tree fallback.
     ///
     /// Like the transformer recipes, the filum sum has **no**
     /// `CollectionOpContract` variant: the declaration facts come from the
-    /// [`MirIntrinsic::FilumReduce`] runtime call the module lowering emitted
+    /// `MirIntrinsic::FilumReduce` runtime call the module lowering emitted
     /// (filum metadata, term-body MIR, coordinate binders), and `length` is
     /// the source buffer's element count resolved from the kernel signature
     /// — never guessed from the body. The tree-floor facts
@@ -424,8 +425,9 @@ impl CollectionKernelPlan {
     /// backend with no native collective arm emits the shared-memory tree
     /// floor by construction (the plan law of this module).
     ///
-    /// Returns `None` on a degenerate declaration (zero lane width or
-    /// length); the caller fails closed with a typed diagnostic.
+    /// Returns `None` for zero length or a lane width that is zero or not a power of two.
+    /// The constructor does not enforce the shared-memory limit; call [`Self::validate`] before
+    /// consumption. No signature is checked here.
     #[must_use]
     pub fn from_filum_summa(
         filum: &crate::MirFilumReduceOp,
@@ -447,33 +449,35 @@ impl CollectionKernelPlan {
         }))
     }
 
-    /// Resolve the transformer-op recipe plans (`AxisReduction` /
-    /// `RowSoftmax` / `LayerNormalization`) — the S6-P1 admission path.
+    /// Resolve an axis, row, rotary-embedding, or gather recipe from typed runtime calls.
     ///
-    /// The transformer ops have **no** `CollectionOpContract` variant: the
-    /// ABI's `collection_op_contract` resolves none for them, so their
-    /// signatures keep the generic 1D contract the ABI applies to
-    /// non-collection kernels. The plan pass therefore resolves these
-    /// recipes directly from the kernel function's typed facts:
+    /// `function`, `signature`, and `validation` must come from the same lowered program; runtime
+    /// call arity and operand typing must already be validated. Helpers inspect the first matching
+    /// call, so the caller must classify the whole body or isolate a single-recipe subchain first.
+    /// Shapes come from the function's local/temp types and the matching validation type arena,
+    /// not from names or numerical binding positions.
     ///
-    /// - `TensorSumAxis` → [`CollectionKernelPlan::AxisReduction`] with
-    ///   `op: Sum` and the axis from the trailing integer const operand (the
-    ///   S6-N1-frozen `AxisReductionPlan`);
-    /// - `TensorSoftmax` → [`CollectionKernelPlan::RowSoftmax`] with the
-    ///   last axis (the row-wise, numerically stable softmax recipe);
-    /// - `TensorLayerNorm` → [`CollectionKernelPlan::LayerNormalization`]
-    ///   with the last axis, epsilon from the const operand, and the
-    ///   optional affine operand shapes cross-checked.
+    /// Literal recipes compare flattened input/output counts, not workgroup or dispatch geometry.
+    /// Sum-axis admits ranks 1-2 and a literal in-range axis. Row softmax admits literal ranks 1-4
+    /// (runtime ranks 1-2); higher literal ranks fold leading axes into rows and may carry a
+    /// restricted additive mask. Layer norm and RMS norm admit ranks 1-2 with a last-axis const;
+    /// RMS norm also checks that its gamma local has a read-only input resource. `RoPE` admits
+    /// literal ranks 1-2 and checks the explicit table operand. Causal softmax requires rank 2.
+    /// Gather checks table/result/id ranks, paired extents, and each resource's own count or
+    /// runtime marker. An optional gather layout is admitted but is not stored in `GatherPlan`.
     ///
-    /// The resolved plan is cross-checked against the signature's element
-    /// counts (input/output buffers must carry the flattened input/output
-    /// dims) — the A3 typed cross-check: recipe facts are carried facts, never
-    /// inferred from names or bindings. Rank 1-2 only (the runner's v1
-    /// constraint for all three ops); anything else yields `None` and the
-    /// caller fails closed with a typed diagnostic.
+    /// Runtime row recipes require runtime-shaped input/output resources and reject a temporary
+    /// input. They retain a shape class instead of concrete row extents; launch-time checks are
+    /// still needed. Epsilon bits are stored at f32 precision; zero marks a dynamic epsilon,
+    /// though literal zero is also accepted for layer norm.
     ///
-    /// Returns `None` on any resolution or signature mismatch (the kernel
-    /// keeps the fail-closed typed diagnostic of the caller).
+    /// Returns `None` for unsupported operations, absent facts, or failed recipe-specific checks.
+    /// That is a refusal, not an elementwise fallback. Success is not static validation; call
+    /// [`Self::validate`] separately. This method emits no diagnostics.
+    ///
+    /// # Panics
+    /// Malformed runtime calls with missing operands can panic at direct argument indexing;
+    /// validated call arity is a precondition.
     #[must_use]
     pub fn from_transformer_op(
         signature: &MirKernelSignature,
@@ -529,7 +533,7 @@ impl CollectionKernelPlan {
                     return None;
                 }
                 if op == MirCollectionOp::TensorSoftmax && dims.len() > 2 {
-                    // U2 head-axis: a rank-3/4 softmax is the batched row
+                    // A rank-3/4 softmax is the batched row
                     // law — leading head/query axes fold into the row
                     // count, the last axis stays the row width, and the
                     // additive-idiom mask (when present) rides the plan as
@@ -565,14 +569,14 @@ impl CollectionKernelPlan {
                 rope_plan(signature, function, validation, op)
             }
             MirCollectionOp::TensorGather => {
-                // GI3-1: the row-gather recipe resolves the rank-2 `[V, D]`
+                // The row-gather recipe resolves the rank-2 `[V, D]`
                 // table dims and the id-vector length `T` (from the output
                 // row count) and cross-checks the signature's input/output
                 // element counts plus the ids extra-input count.
                 let (table_rows, table_cols, id_count) = gather_recipe_facts(function, validation)?;
-                // R-PACK-02A: optional trailing GGML type-id const. Packed
-                // tables admit QuantizedGather; unrepresentable ids fail
-                // closed. The carried plan stays Gather (no wire change).
+                // Validate an optional layout independently of gather shape facts.
+                // GatherPlan has no layout field, so admission does not preserve a
+                // packed-layout discriminator in the carried recipe.
                 if let Some(operand) =
                     super::trailing_layout_operand(function, MirCollectionOp::TensorGather)
                 {
@@ -599,7 +603,7 @@ impl CollectionKernelPlan {
                             return None;
                         }
                     }
-                    // A run-time extent is a launch fact (rule 11), so a
+                    // A run-time extent is a launch fact, so a
                     // resource sized from it carries the runtime-shaped
                     // marker instead of a count. Each resource is checked
                     // against the extents IT is sized from — the table
@@ -647,7 +651,7 @@ impl CollectionKernelPlan {
                         CausalMaskedSoftmaxPlan { dims, rows, cols },
                     ));
                 }
-                // GI3-1: the causal masked-row softmax recipe resolves the
+                // The causal masked-row softmax recipe resolves the
                 // rank-2 causal score matrix dims (row = query extent, col =
                 // key extent) and keeps the same shape end to end.
                 let (dims, _axis) = transformer_recipe_shape(function, validation, op)?;
@@ -673,46 +677,34 @@ impl CollectionKernelPlan {
         }
     }
 
-    /// Validate the plan before any emitter consumes it (L12).
+    /// Check the static invariants retained in this recipe without mutating it.
     ///
-    /// Checks, per recipe:
-    /// - barrier dominance: every shared-memory read is dominated by a
-    ///   barrier after the corresponding write;
-    /// - output-write exclusivity: each output element is written exactly
-    ///   once across the grid;
-    /// - shared-memory sizing: `slot_count * element_byte_width` within the
-    ///   device workgroup-memory limit;
-    /// - OOB-padding coverage: the padding policy covers the tail range of
-    ///   the last workgroup.
+    /// `validate.rs` owns per-recipe checks: reduction/matmul barrier and memory facts, literal
+    /// extent floors, batch laws, and selected recipe constraints. Grid reduction checks a
+    /// power-of-two workgroup, nonzero partial capacity, a nonempty optional group shape, and
+    /// checked group/slot products. Scan also checks nonzero groups and element width, and that
+    /// summary slots fit `u32` and their byte count fits `u64`.
     ///
-    /// Matmul adds: the workgroup equals the `tile × tile` grid (PRP-004
-    /// U2), both operand tiles are sized `tile × tile` and within the
-    /// workgroup-memory limit, the per-K-tile barrier pair is present and
-    /// ordered, and the zero-fill policy covers both operand tile tails.
+    /// This is not MIR, signature, or emitted-control-flow validation. Axis, operand, epsilon,
+    /// and resource compatibility facts established during construction are not reconstructed.
+    /// `Elementwise`, `LayerNormalization`, `LaneGrid`, and `SingleLane` return success without
+    /// additional checks. Runtime RMS norm and causal softmax also skip literal extent checks;
+    /// launch-bound shapes remain the launch caller's responsibility.
     ///
     /// # Errors
-    /// Returns [`PlanValidationError`] when any check fails. Elementwise
-    /// kernels always validate.
+    /// Returns the first [`PlanValidationError`] produced by the selected recipe's checks.
+    /// Success does not imply that a backend implements or can launch the recipe.
     pub fn validate(&self) -> Result<(), PlanValidationError> {
         match self {
             CollectionKernelPlan::TreeReduction(plan) => validate_reduction_plan(plan),
             CollectionKernelPlan::TiledMatMul(plan) => validate_matmul_plan(plan),
             CollectionKernelPlan::Transpose(plan) => validate_transpose_plan(plan),
             CollectionKernelPlan::AxisReduction(plan) => validate_axis_reduction_plan(plan),
-            // S6-P1: the row-softmax and layer-normalization recipes carry
-            // no static grid/shared-memory structure — every algorithmic
-            // fact (last-axis constraint, epsilon const/finite, affine
-            // operand shapes, element counts) is a resolution-time typed
-            // check in [`CollectionKernelPlan::from_transformer_op`].
-            // U2 head-axis: a batched row-softmax image additionally pins
-            // the batch/mask counts law.
+            // Row geometry and operand facts were checked during construction; only
+            // the optional batch/mask count law is retained for static checking here.
             CollectionKernelPlan::RowSoftmax(plan) => validate_row_softmax_plan(plan),
-            // GI3-1: the inference recipes carry no static grid/shared-memory
-            // structure — every algorithmic fact (axis/epsilon/gamma-width,
-            // pos/dim/row-width, table/id dims, causal extents) is a
-            // resolution-time typed check in
-            // [`CollectionKernelPlan::from_transformer_op`]; the static
-            // validators pin the positive-dimension floors.
+            // These plans retain extent floors, not all source operands. Validation
+            // cannot repeat the axis, epsilon, affine, or table-compatibility checks.
             CollectionKernelPlan::Gather(plan) => validate_gather_plan(plan),
             CollectionKernelPlan::RmsNormalization(plan)
                 if matches!(plan.dims, RowOpDims::Runtime { .. }) =>
@@ -739,7 +731,7 @@ impl CollectionKernelPlan {
             CollectionKernelPlan::SsmConv1d(plan) => validate_ssm_conv1d_plan(plan),
             CollectionKernelPlan::SsmScan(plan) => validate_ssm_scan_plan(plan),
             CollectionKernelPlan::DistributedSum(plan) => validate_distributed_sum_plan(plan),
-            // gpu-reset C4: a lane grid carries no static grid structure; the
+            // A lane grid carries no static grid structure; the
             // lane domain is a call-site fact checked by `geometry_for_call`.
             CollectionKernelPlan::Elementwise
             | CollectionKernelPlan::LayerNormalization(_)
@@ -841,7 +833,7 @@ fn attention_output_strides(
     }
 }
 
-/// R4 repair: the M=1 projection body computes this many outputs per
+/// The M=1 projection body computes this many outputs per
 /// 64-thread workgroup, so the same typed fact must drive the launch grid.
 /// `seq` is the contract's step-row count (decode = 1); the score, softmax
 /// and context kinds keep the generic one-thread-per-output law (`None`).
@@ -860,13 +852,18 @@ fn attention_decode_outputs_per_workgroup(kind: BatchedAttentionKind, seq: u64) 
     }
 }
 
+/// Resolve literal rotary-embedding facts and require shape-preserving input/output counts.
+///
+/// The fourth call operand, not an arbitrary parameter, must name the interleaved table.
+/// The operation selects consecutive-pair versus split-half rotation; missing facts or
+/// count disagreement return `None`.
 fn rope_plan(
     signature: &MirKernelSignature,
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     op: MirCollectionOp,
 ) -> Option<CollectionKernelPlan> {
-    // GI3-1: the RoPE recipe resolves pos/dim from the trailing
+    // The RoPE recipe resolves pos/dim from the trailing
     // const operands and the row width from the operand dims.
     // The caller-provided interleaved `[rows, dim/2, 3]` table
     // is the explicit fourth MIR operand; no unrelated kernel
@@ -889,6 +886,12 @@ fn rope_plan(
     }))
 }
 
+/// Resolve runtime RMS norm's epsilon bits, normalization extent, gamma local, and gamma extent.
+///
+/// Epsilon must narrow to positive finite f32 or name a scalar local (returned bits zero).
+/// Gamma must be rank 1 and extent-compatible with the normalization axis; a runtime gamma
+/// against a literal width is refused. Resource presence/access is checked by `rms_norm_plan`.
+/// Returns `None` when any operand, shape, or scalar-layout fact is unavailable.
 fn rms_norm_runtime_const_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -932,6 +935,11 @@ fn rms_norm_runtime_const_facts(
     Some((epsilon_bits, norm_dim, gamma_local, gamma_dims[0]))
 }
 
+/// Construct literal or runtime RMS norm only when gamma has a matching read-only input resource.
+///
+/// Literal input/output counts must agree with operand dimensions; runtime rows require the
+/// runtime resource markers. Gamma is retained in the signature, not duplicated as a plan
+/// field. Any missing fact or resource disagreement returns `None`.
 fn rms_norm_plan(
     signature: &MirKernelSignature,
     function: &MirFunction,
@@ -965,8 +973,7 @@ fn rms_norm_plan(
             },
         ));
     }
-    // GI3-1: the RMSNorm recipe resolves the typed facts like the
-    // S6-P1 transformer recipes — dims from the operand tensor,
+    // Literal RMSNorm resolves dimensions from the operand tensor,
     // axis from the trailing const operand (must be the last
     // axis for the v1 row-wise recipe), epsilon from the const
     // operand, and the affine gamma peer width cross-checked.
@@ -1005,6 +1012,9 @@ fn rms_norm_plan(
 /// (publishes each lane's partial to its own shared slot), then one barrier
 /// after every tree halving step (`log2(workgroup_x)` steps for the
 /// power-of-two workgroup).
+///
+/// The caller must provide a nonzero power of two. This helper does not
+/// validate it: the step count is taken directly from `trailing_zeros`.
 pub(super) fn reduction_barrier_schedule(workgroup_x: u32) -> Vec<BarrierPoint> {
     let mut barriers = vec![BarrierPoint {
         after: BarrierPhase::SharedMemoryLoad,
@@ -1043,7 +1053,7 @@ pub(crate) fn matmul_barrier_schedule() -> Vec<BarrierPoint> {
 
 /// The matmul recipe's two shared-memory operand tiles: `tile` × `tile` f32
 /// slots each, the cooperative-load targets the per-K-tile barrier pair
-/// guards.
+/// guards. Callers use the canonical tile; its square must fit `u32`.
 fn matmul_shared_memory(tile: u32) -> MatMulSharedMemory {
     MatMulSharedMemory {
         shared_a: SharedMemoryLayout {
@@ -1062,10 +1072,11 @@ fn matmul_shared_memory(tile: u32) -> MatMulSharedMemory {
 /// The matmul shapes must reproduce the contract's tile grid: `dispatch_y`
 /// tiles the `M` rows and `dispatch_x` tiles the `N` columns. A
 /// shapes/dispatch mismatch means the caller resolved shapes that disagree
-/// with the contract the signature carries. A batched plan (U1 head-axis)
+/// with the contract the signature carries. A batched plan
 /// folds the batch into `dispatch_y` — one padded row-block of
 /// `ceil(M/tile)` tiles per batch — so an ordinary rank-2 launch
-/// (`batch == 1`) keeps the legacy law byte-identically.
+/// (`batch == 1`) uses the unbatched grid. `tile` must be nonzero and the
+/// batch-folded grid height must fit `u64`.
 fn shapes_match_matmul_dispatch(
     shapes: MatMulShapes,
     dispatch_x: u64,
@@ -1085,12 +1096,13 @@ fn shapes_match_matmul_dispatch(
     }
 }
 
-/// U1 head-axis: derive the batch counts from the signature's own resource
-/// extents. The left operand buffer holds `batch·M·K` elements and the
-/// right `right_batch·K·N`; both quotients must divide exactly and be
-/// positive, and the output must hold exactly `batch·M·N` — any
-/// contradiction fails closed (`None`) rather than yielding a plan that
-/// disagrees with the buffers the launch binds.
+/// Derive batch counts from the signature's resource extents; products must fit `u64`.
+///
+/// The left buffer holds `batch·M·K` elements and the right `right_batch·K·N`.
+/// Both quotients must be positive and divide exactly, `right_batch` must
+/// divide `batch`, and the output must hold exactly `batch·M·N`. Zero matrix
+/// extents or contradictory counts return `None`; the right operand must be
+/// the first extra input, and later extra inputs do not affect this check.
 fn matmul_batch_from_signature(
     signature: &MirKernelSignature,
     shapes: MatMulShapes,
@@ -1180,11 +1192,11 @@ fn signature_matches_matmul(
         && signature.dispatch_size.z == 1
 }
 
-/// The run-time-extent matmul signature must carry the runtime marker: an
-/// 8x8x1 workgroup, the right operand as the first extra input, at least one
-/// operand or output buffer that is runtime-shaped, and at least one
-/// `TensorAxisExtent` resource (the extents the emitter reads). The dispatch
-/// is a launch fact, so it is not checked.
+/// The run-time-extent matmul signature must carry an 8x8x1 workgroup,
+/// at least one runtime-shaped input/output/first-extra-input resource, and
+/// at least one `TensorAxisExtent` resource (the extents the emitter reads).
+/// Dispatch is a launch fact, so it is not checked. This predicate does not
+/// prove that the first extra input is a right-operand storage buffer.
 fn signature_matches_matmul_runtime(signature: &MirKernelSignature) -> bool {
     use crate::abi::MirKernelResourceKind;
     let has_extent = signature.extra_inputs.iter().any(|resource| {
@@ -1224,6 +1236,10 @@ fn signature_matches_grouped_matmul(
             == groups.saturating_mul(shapes.k).saturating_mul(shapes.n)
 }
 
+/// Require the flat state-space recipe's 1D launch and equal input/output element counts.
+///
+/// `extent` is the contract's already-flattened sequence-by-channel/state count. Extra inputs
+/// are intentionally not inspected by this predicate.
 fn signature_matches_ssm_extent(signature: &MirKernelSignature, extent: u64) -> bool {
     signature.workgroup.x == TRANSPOSE_WORKGROUP_X
         && signature.workgroup.y == 1
@@ -1252,7 +1268,7 @@ fn signature_matches_transpose(signature: &MirKernelSignature, m: u64, n: u64) -
         && signature.output.element_count == count
 }
 
-/// U3 head-axis: the batched transpose signature cross-check — the same
+/// The batched transpose signature cross-check uses the same
 /// elementwise-style 1D contract over the batch-folded thread count, with
 /// the input/output resources carrying the operands' full `batch·M·N`
 /// extents and the carried batch agreeing with the input's own count.
@@ -1279,10 +1295,9 @@ fn signature_matches_batched_transpose(
 /// buffers must carry the flattened input and output dims of the recipe
 /// (the shape facts the ABI's generic 1D contract produces for these ops).
 ///
-/// The workgroup/dispatch are deliberately not pinned here: the transformer
-/// recipes have no `CollectionOpContract` variant, so the generic 1D
-/// contract the ABI applies is the only dispatch the signature carries, and
-/// the emitter units (S6-P2/P3) own the row-wise thread mapping under it.
+/// Workgroup and dispatch are deliberately not pinned here: this predicate
+/// checks resource extents only. Launch contracts and backend row-wise
+/// thread mapping are separate obligations.
 fn signature_matches_transformer_counts(
     signature: &MirKernelSignature,
     input_count: u64,
@@ -1343,15 +1358,15 @@ fn literal_dim_or_zero(dim: Dim) -> u64 {
     }
 }
 
-/// U2 head-axis: resolve the batched row-softmax facts from the softmax
+/// Resolve the batched row-softmax facts from the softmax
 /// statement's own typed facts. `dims` are the softmax operand's literal
 /// dims (rank 3-4, already count-checked against the signature): the
 /// leading head/query axes fold into the batch (the row count), the last
 /// axis is the row width, and the additive-idiom mask — when the operand
 /// is the `(scores + mask)` temp — rides the plan as an operand fact
 /// cross-checked against the signature's own resources. A rank-3/4
-/// operand that is a NON-additive elementwise temp fails closed (the
-/// batched body reads raw buffers only, v1).
+/// operand that is a non-additive elementwise temp fails closed because
+/// the batched recipe requires raw buffers.
 fn batched_row_softmax_plan(
     signature: &MirKernelSignature,
     function: &MirFunction,
@@ -1376,7 +1391,7 @@ fn batched_row_softmax_plan(
     };
     // A plain local operand is the unmasked batched softmax; a temp
     // operand must be the additive `(scores + mask)` idiom (anything else
-    // fails closed — the batched body reads raw buffers only, v1).
+    // fails closed because the batched recipe requires raw buffers).
     let mask = if operand_is_temp {
         Some(batched_softmax_mask_facts(
             signature, function, validation, dims, operand,
@@ -1394,8 +1409,8 @@ fn batched_row_softmax_plan(
 /// The additive-mask operand facts of a batched softmax whose operand is
 /// the `(scores + mask)` temp: the mask dims must satisfy the broadcast
 /// law and the signature must carry both addend buffers at their own
-/// extents (the A3 cross-check — the resource for each addend local must
-/// exist, be read-only, and hold exactly the addend's element count).
+/// extents: the resource for each addend local must exist, be read-only,
+/// and hold exactly the addend's element count.
 /// `None` fails closed.
 fn batched_softmax_mask_facts(
     signature: &MirKernelSignature,
@@ -1412,7 +1427,7 @@ fn batched_softmax_mask_facts(
         return None;
     }
     let total = dims_product(score_dims)?;
-    // A3 cross-check: both addend locals resolve to read-only kernel
+    // Both addend locals must resolve to read-only kernel
     // resources holding exactly their own element counts.
     let resource_count = |local: MirLocalId, expected: u64| {
         signature.resources().any(|resource| {
@@ -1427,8 +1442,18 @@ fn batched_softmax_mask_facts(
     Some(RowSoftmaxMask { count })
 }
 
-/// Resolve the additive softmax's raw scores and mask buffers. Explicit
-/// expansion is admitted only when its proven flat index is `flat % count`.
+/// Recover `(scores_local, mask_local, mask_count)` for the additive softmax input.
+///
+/// Local IDs belong to `function`; `validation` must contain its matching tensor types.
+/// The input must name a temporary/place produced by a two-argument `TensorAdd` whose score
+/// operand is a whole local. A direct mask local must have a trailing-full-block broadcast
+/// shape. An expanded mask must have one unprojected runtime-call producer in a single-block
+/// function, the score result shape, and an exact `flat % mask_count` index mapping.
+///
+/// Returns `None` for an absent add, nonlocal base data, unsupported/ambiguous expansion, or
+/// incompatible/overflowing mask shape. `mask_count` is positive on success. This helper
+/// establishes operand geometry only, not read-only resource bindings or reaching-definition
+/// order; callers must provide well-formed producer/use sequencing.
 #[must_use]
 pub fn softmax_additive_mask_locals(
     function: &MirFunction,
@@ -1485,9 +1510,12 @@ pub fn softmax_additive_mask_locals(
     Some((scores, operand_local_id(call.args.first()?)?, count))
 }
 
-/// The `(scores, mask)` local operands of the `TensorAdd` statement whose
-/// destination is the softmax's additive-idiom temp (the same statement
-/// scan [`crate::abi::softmax_operand_is_additive_mask_temp`] admits).
+/// Borrow the two args of the first `TensorAdd` writing the input operand's base.
+///
+/// Matching is by temporary/place base only: projections, reaching-definition
+/// order, and argument locality are not checked here. `None` means no such
+/// two-argument runtime call or an operand that cannot name a place base.
+/// The caller must establish that this producer supplies the softmax input.
 fn additive_mask_add_args<'a>(
     function: &'a MirFunction,
     operand: &MirOperand,
@@ -1532,13 +1560,13 @@ fn operand_local_id(operand: &MirOperand) -> Option<MirLocalId> {
     }
 }
 
-/// U2 head-axis mask broadcast law: the mask dims (right-aligned against
-/// the score dims) must be a trailing block of FULL dims — leading 1s are
-/// broadcast, and from the mask's first non-1 dim onward every mask dim
-/// must equal its aligned score dim. Under that law (and only it) the
-/// flat score index's trailing digits ARE the mask's flat index, so the
-/// body reads `mask[flat % count]`; any other geometry fails closed
-/// (`None`). Returns the mask's element count on admission.
+/// Mask dimensions must form a trailing block of full score dimensions.
+///
+/// Right-aligned leading ones broadcast; every dimension from the first
+/// non-one onward must equal its aligned score dimension. This lets the
+/// recipe use `mask[flat % count]` instead of a general broadcast index map.
+/// Returns a positive mask count, or `None` for an empty/rank-incompatible
+/// mask, a geometry disagreement, a zero count, or product overflow.
 fn mask_broadcast_count(score_dims: &[u64], mask_dims: &[u64]) -> Option<u64> {
     if mask_dims.is_empty() || mask_dims.len() > score_dims.len() {
         return None;
@@ -1560,19 +1588,15 @@ fn mask_broadcast_count(score_dims: &[u64], mask_dims: &[u64]) -> Option<u64> {
         .filter(|count| *count > 0)
 }
 
-/// The transformer recipe's typed shape facts: the literal dims of the
-/// operand tensor and the resolved axis, cross-checked against the op's
-/// const-operand constraints.
+/// Read literal tensor dimensions and the recipe axis from the first matching call.
 ///
-/// - `TensorSumAxis`: axis from the trailing `MirConstant::Int` const
-///   operand, in range for the rank (v1: rank 1-2);
-/// - `TensorSoftmax`: the last axis (row-wise), rank 1-2;
-/// - `TensorLayerNorm`: the last axis (v1), the const axis must equal it,
-///   the epsilon const must be finite and non-negative, and the optional
-///   affine pair must be rank-1 over the normalization dimension.
+/// Sum-axis accepts ranks 1-2 and an in-range integer const axis. Softmax accepts ranks 1-4
+/// and selects the last axis. Layer norm and RMS norm accept ranks 1-2 with a last-axis const;
+/// only layer norm checks epsilon/affine facts here. `RoPE` accepts ranks 1-2; gather and causal
+/// softmax require rank 2. Their additional operand facts are checked by their plan builders.
 ///
-/// `None` when the op statement is absent, the operand has no static tensor
-/// dims, a const constraint fails, or the shape is outside the v1 surface.
+/// Returns `None` for an unsupported operation, absent tensor type, any runtime extent, or a
+/// failed rank/const constraint. Call arity must already be validated before indexing args.
 pub(crate) fn transformer_recipe_shape(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -1597,7 +1621,7 @@ pub(crate) fn transformer_recipe_shape(
             let args = transformer_statement_args(function, MirCollectionOp::TensorSoftmax)?;
             let dims = transformer_operand_dims(function, &args[0], validation)?;
             let rank = dims.len();
-            // U2 head-axis: rank 1-4 — the batched softmax carries leading
+            // Rank 1-4: batched softmax carries leading
             // head/query axes over the same last-axis row law; rank 5+
             // stays outside the admitted surface.
             if rank == 0 || rank > 4 {
@@ -1614,7 +1638,7 @@ pub(crate) fn transformer_recipe_shape(
             }
             let axis = (rank - 1) as u64;
             // v1: layer norm normalizes over the last axis; the const axis
-            // must agree (the plan never infers facts, A3).
+            // must agree so the recipe never normalizes a different axis.
             if const_non_negative(args.get(1)?)? != axis {
                 return None;
             }
@@ -1623,7 +1647,7 @@ pub(crate) fn transformer_recipe_shape(
             Some((dims, axis))
         }
         MirCollectionOp::TensorRmsNorm => {
-            // GI3-1: RMSNorm normalizes over the last axis in v1 (row-wise,
+            // RMSNorm normalizes over the last axis (row-wise,
             // like softmax/layer-norm); the const axis must agree.
             let args = transformer_statement_args(function, MirCollectionOp::TensorRmsNorm)?;
             let dims = transformer_operand_dims(function, &args[0], validation)?;
@@ -1638,7 +1662,7 @@ pub(crate) fn transformer_recipe_shape(
             Some((dims, axis))
         }
         MirCollectionOp::TensorRope | MirCollectionOp::TensorRopeHalf => {
-            // GI3-1: RoPE rotates on the last axis. Pairing is a plan fact
+            // RoPE rotates on the last axis. Pairing is a plan fact
             // (`rotate_half`); the shape contract is shared.
             let args = transformer_statement_args(function, op)?;
             let dims = transformer_operand_dims(function, &args[0], validation)?;
@@ -1649,7 +1673,7 @@ pub(crate) fn transformer_recipe_shape(
             Some((dims, (rank - 1) as u64))
         }
         MirCollectionOp::TensorCausalMaskedSoftmax => {
-            // GI3-1: the causal masked-row softmax consumes a rank-2 causal
+            // The causal masked-row softmax consumes a rank-2 causal
             // score matrix `[rows, cols]`.
             let args =
                 transformer_statement_args(function, MirCollectionOp::TensorCausalMaskedSoftmax)?;
@@ -1660,7 +1684,7 @@ pub(crate) fn transformer_recipe_shape(
             Some((dims, 1))
         }
         MirCollectionOp::TensorGather => {
-            // GI3-1: the row-gather table is a rank-2 `[V, D]` tensor; the
+            // The row-gather table is a rank-2 `[V, D]` tensor; the
             // id count resolves separately from the return-type dims (the
             // shape facts the plan pass cross-checks).
             let args = transformer_statement_args(function, MirCollectionOp::TensorGather)?;
@@ -1674,15 +1698,13 @@ pub(crate) fn transformer_recipe_shape(
     }
 }
 
-/// The transformer row-op recipes' typed shape facts: the operand dims with
-/// run-time extents kept as [`Dim::Runtime`], and the resolved axis. Covers
-/// the four row recipes ([`MirCollectionOp::TensorSoftmax`],
-/// [`MirCollectionOp::TensorLayerNorm`], [`MirCollectionOp::TensorRmsNorm`],
-/// [`MirCollectionOp::TensorCausalMaskedSoftmax`]) under the same rank,
-/// last-axis and const-operand rules as [`transformer_recipe_shape`]; the
-/// literal-only recipes (sum-axis, rope, gather) still resolve through the
-/// literal helper. `None` where the literal helper refuses: the recipe is
-/// absent, a const axis disagrees, or a const fact fails.
+/// Read row-recipe dimensions while retaining [`Dim::Runtime`] and resolve the last axis.
+///
+/// Softmax admits ranks 1-4, layer norm/RMS norm ranks 1-2 with an agreeing const axis, and
+/// causal softmax rank 2. Layer norm also checks epsilon and affine operands. Other recipes
+/// use the literal helper instead. `None` means an unsupported op, unavailable type facts,
+/// or a failed rank/const constraint, not an empty shape. Call arity must already be valid;
+/// runtime softmax ranks 3-4 are refused later by the public plan constructor.
 pub(crate) fn transformer_recipe_shape_typed(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -1693,7 +1715,7 @@ pub(crate) fn transformer_recipe_shape_typed(
             let args = transformer_statement_args(function, MirCollectionOp::TensorSoftmax)?;
             let dims = transformer_operand_dims_typed(function, &args[0], validation)?;
             let rank = dims.len();
-            // U2 head-axis: rank 1-4 — the same surface the literal helper
+            // Rank 1-4: the same shape surface the literal helper
             // admits.
             if rank == 0 || rank > 4 {
                 return None;
@@ -1744,11 +1766,13 @@ pub(crate) fn transformer_recipe_shape_typed(
     }
 }
 
-/// The `TensorLayerNorm` operand facts: a literal epsilon must be a
-/// `MirConstant::Float` that is finite and non-negative; a dynamic epsilon
-/// must resolve to a scalar local. Optional affine peers (gamma, beta) must
-/// each be rank-1 tensors whose extent agrees with the normalization axis.
-/// Returns the epsilon's f32 bits, with zero reserved for a dynamic operand.
+/// Resolve layer norm's epsilon bits and check optional rank-1 affine peers.
+///
+/// The call must have three to five args. A literal epsilon must be a float, nonnegative,
+/// and finite after f32 narrowing; positive underflow is refused. A nonliteral epsilon must
+/// name a scalar local. Gamma and beta, when present, must have extent-compatible rank-1
+/// types. Returns `None` on any failed fact. Returned zero bits mean dynamic epsilon or
+/// literal positive zero; the call operands distinguish them.
 fn layer_norm_const_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -1799,10 +1823,10 @@ fn layer_norm_const_facts(
     Some(epsilon_bits)
 }
 
-/// Whether a rank-1 affine peer's extent can agree with the normalization
-/// extent: two literals must be equal, a literal peer against a run-time
-/// extent is reconciled at launch, and a run-time peer against a literal
-/// extent cannot be checked here (the v1 affine surface is literal extents).
+/// Test whether an affine extent can match the normalization width.
+///
+/// Literal pairs must be equal. Any affine extent is accepted against a runtime width for
+/// launch-time reconciliation; a runtime peer against a literal width is refused.
 fn affine_extent_agrees(affine: Dim, norm: Dim) -> bool {
     match (affine, norm) {
         (Dim::Literal(affine), Dim::Literal(norm)) => affine == norm,
@@ -1853,12 +1877,16 @@ fn terminator_writes_whole_temp(terminator: &MirTerminatorKind, temp: MirTempId)
     }
 }
 
-/// Resolve a literal constant operand, including the single const-temp
-/// materialization the source frontend uses for floating-point literals.
-/// The resolver stays typed and local: it does not infer values from names or
-/// arbitrary expressions, and ambiguous/multi-assignment temps fail closed —
-/// any other whole-temp write (call/construct destination or `try` place) on
-/// the temp disqualifies it.
+/// Clone a direct constant or the constant assigned to a whole temporary.
+///
+/// A temporary must have exactly one whole-temp statement writer, a constant `Assign`, and
+/// no whole-temp `TryCall` destination/error write anywhere in `function`. Other whole-temp
+/// writers, multiple definitions, projected input operands, locals, and unresolved values
+/// return `None`; this is not constant folding or expression evaluation.
+///
+/// The scan does not establish dominance, initialization at the use, or absence of projected
+/// writes into the temporary. Callers must already know that the unique whole-temp assignment
+/// is the operand's value, as for frontend literal materialization. IDs are function-local.
 #[must_use]
 pub fn literal_const_operand(function: &MirFunction, operand: &MirOperand) -> Option<MirConstant> {
     if let MirOperand::Constant(constant) = operand {
@@ -1901,16 +1929,12 @@ pub fn literal_const_operand(function: &MirFunction, operand: &MirOperand) -> Op
     found.cloned()
 }
 
-/// The `TensorRmsNorm` const-operand facts (GI3-1): the epsilon must be a
-/// finite, positive `MirConstant::Float`, either directly or through the
-/// frontend's single literal-const temp (never an inferred value, A3), and
-/// the mandatory affine
-/// gamma peer must be a rank-1 tensor of the normalization dimension (the
-/// CCI-1 source contract). Returns the f32 epsilon bits (the CCI-1
-/// `epsilon_bits` precedent — the op-precision f32 bits) when literal, or
-/// zero when the explicit scalar epsilon is dynamic; the normalization width,
-/// and the gamma source local. `None` means a const or typed-peer constraint
-/// failed.
+/// Resolve literal-shape RMS norm's epsilon bits, normalization width, and gamma source local.
+///
+/// The four-argument call must provide a literal float narrowing to positive finite f32, or
+/// a scalar-local dynamic epsilon (returned bits zero). Gamma must be a local rank-1 tensor
+/// with exactly the literal normalization width. `None` means a failed operand/type/extent
+/// check; the caller separately verifies gamma's signature resource.
 fn rms_norm_const_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -1950,8 +1974,8 @@ fn rms_norm_const_facts(
         .ok()
         .filter(|index| *index < dims.len())?;
     let norm_dim = dims[norm_index];
-    // Gamma is the mandatory affine peer (args[3]); the CCI-1 source
-    // contract enforces a rank-1 tensor of the normalization dimension.
+    // Gamma must scale each coordinate of the normalized row; any other
+    // rank or width would require a different indexing recipe.
     let gamma_ty = crate::local_ty::operand_local_ty(function, &args[3])?;
     let Ok(gamma_dims) = crate::tensor_type::tensor_literal_dims(gamma_ty, validation) else {
         return None;
@@ -1963,12 +1987,13 @@ fn rms_norm_const_facts(
     Some((epsilon_bits, norm_dim, gamma_local))
 }
 
-/// The `TensorRope` / `TensorRopeHalf` const-operand facts (GI3-1): `pos`
-/// must be a non-negative `MirConstant::Int`/`UInt` and `dim` a positive,
-/// even `MirConstant::Int`/`UInt` not exceeding the last-axis extent (the
-/// CCI-1 source contract; the MIR validator re-checks). The fourth operand
-/// must be the caller-provided interleaved `[rows, dim/2, 3]` tensor. Returns
-/// `(pos, dim, width)`; `None` when a const or table-shape constraint fails.
+/// Resolve `(position, rotated_width, row_width, per_row, rows)` for a literal `RoPE` call.
+///
+/// Position must be a direct nonnegative integer const, and rotated width a positive even
+/// const no larger than the selected axis. The fourth operand must be a local tensor with
+/// literal shape `[rows, rotated_width / 2, 3]`, where rows is the leading-dimension product.
+/// `per_row` is always true: only per-row tables are constructed here. Unsupported ops or
+/// failed operand/table checks return `None`; dimension products must fit `u64`.
 fn rope_plan_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -2007,10 +2032,8 @@ fn rope_plan_facts(
     if table_dims != [expected_rows, expected_pairs, 3] {
         return None;
     }
-    // WHY: `per_row` is always true today because single-position mode is
-    // not built yet; the flag is an unfinished feature, not a dead flag
-    // (operator ruling 2026-10-13, need, finding G-04). gpu-reset
-    // decides whether single-position mode exists; do not delete the flag.
+    // Only the per-row table shape is admitted above. Preserve that fact
+    // explicitly so consumers need not infer table addressing from `pos`.
     Some((pos, dim, width, true, expected_rows))
 }
 
@@ -2024,20 +2047,16 @@ fn const_non_negative(operand: &MirOperand) -> Option<u64> {
     }
 }
 
-/// The `TensorGather` recipe facts (GI3-1): the rank-2 `[V, D]` table extents
-/// and the id-vector length `T`. `T` resolves from the gather statement's
-/// return-type dims (`[T, D]`, the shape-transforming result of the CCI-1
-/// source contract) divided by the table row width — the CCI-1 contract
-/// validated the ids' *literal* values only, so the plan carries the count
-/// as a typed fact, never inferred from text (A3); the emitted body
-/// bounds-checks the runtime token against the table row count (SEC-G1).
+/// Resolve table rows/columns and id count from the first gather's typed operands and result.
 ///
-/// An extent the source wrote as a number is [`PlanDim::Literal`]; an extent
-/// bound at launch is [`PlanDim::Runtime`] (rule 11: a glyph takes run-time
-/// sizes). `None` when the table is not rank-2, a literal extent is zero, the
-/// return shape is not `[T, D]`, or a paired extent is not
-/// [Dim-compatible](dims_agree) (a size mismatch is a recoverable error,
-/// never a silent reshape).
+/// The table must be rank 2 with no literal zero extent; the result must be `[T, D]` with a
+/// column extent agreeing with the table. The ids must be rank 1 and agree with result rows.
+/// Extent pairs must both be runtime or equal literals; mixed pairs are refused. The id count
+/// comes directly from the result's first axis, not division by the table width.
+///
+/// Returns `None` on missing or disagreeing type facts. Each extent becomes [`PlanDim::Literal`]
+/// or [`PlanDim::Runtime`]; resource counts are checked separately. This helper does not inspect
+/// id values, and literal zero id/result rows are left for static plan validation.
 fn gather_recipe_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -2056,7 +2075,7 @@ fn gather_recipe_facts(
     if return_dims.len() != 2 || !dims_agree(return_dims[1], table_cols) {
         return None;
     }
-    // K7c: the ids are a `tensor<u32, [n]>` whose own extent is the row
+    // The ids are a `tensor<u32, [n]>` whose own extent is the row
     // count, so it must agree with the return rows (the extent travels with
     // the value); a disagreeing pair fails closed.
     let ids_dims = transformer_operand_dims_typed(function, &args[1], validation)?;
@@ -2103,8 +2122,7 @@ fn gather_count_matches_extents(
 
 /// Whether two paired extents agree: both literal and equal, or both bound at
 /// run time. A literal-vs-runtime pair cannot be proven from the source, so it
-/// fails closed (rule 11: a size mismatch is a recoverable error, never a
-/// silent reshape).
+/// fails closed rather than silently treating different shapes as a reshape.
 fn dims_agree(left: Dim, right: Dim) -> bool {
     match (left, right) {
         (Dim::Literal(left), Dim::Literal(right)) => left == right,
@@ -2138,8 +2156,10 @@ fn transformer_statement_return_dims_typed(
     None
 }
 
-/// The args of the first statement carrying `op` in the function body (the
-/// typed-fact scan the transformer recipes resolve from).
+/// Borrow args of the first runtime call carrying `op`, in stored block/statement order.
+///
+/// `None` means no matching runtime call. A present empty argument slice is
+/// not rejected; callers requiring operands rely on already-validated arity.
 fn transformer_statement_args(
     function: &MirFunction,
     op: MirCollectionOp,
@@ -2162,9 +2182,10 @@ fn transformer_statement_args(
     None
 }
 
-/// The literal dims of a transformer recipe operand (the tensor the recipe
-/// reads) for the non-row callers (sum-axis, rope, gather): a run-time extent
-/// has no literal size and maps to `None`.
+/// Resolve literal tensor dimensions for an operand; any runtime extent gives `None`.
+///
+/// Missing local/temp type facts and nontensor types also return `None`;
+/// literal extents, including zero, are copied without validation.
 fn transformer_operand_dims(
     function: &MirFunction,
     operand: &MirOperand,
@@ -2179,18 +2200,19 @@ fn transformer_operand_dims(
         .collect()
 }
 
-/// The typed dims of a transformer recipe operand (the tensor the recipe
-/// reads), keeping a run-time extent as [`Dim::Runtime`] for the row ops that
-/// carry their extents from the launch.
+/// Resolve tensor dimensions through local or temporary types, retaining [`Dim::Runtime`].
+///
+/// IDs must belong to `function`, and `validation` must contain its type arena.
+/// Missing base types or a failed tensor-type lookup return `None`. This uses
+/// the base slot's type, not a separately derived projected-place type.
 pub(crate) fn transformer_operand_dims_typed(
     function: &MirFunction,
     operand: &MirOperand,
     validation: &MirValidationContext<'_>,
 ) -> Option<Vec<Dim>> {
-    // PGC-R5: the additive-idiom softmax reads an elementwise TEMP
-    // (`(x + mask)` — the GEA2-U5e surface); its type lives in the temps
-    // table, which the local-only `operand_local_ty` cannot read (the same
-    // temp-aware lookup the ABI contract resolver applies).
+    // Additive softmax may read an elementwise temporary `(x + mask)`.
+    // Its type lives in the temporary table, not the local-only lookup;
+    // retain the same typed shape evidence for both operand forms.
     let ty = crate::local_ty::operand_local_ty(function, operand).or_else(|| {
         let temp = match operand {
             MirOperand::Temp(temp) => Some(*temp),
@@ -2209,10 +2231,11 @@ pub(crate) fn transformer_operand_dims_typed(
     crate::tensor_type::tensor_dims(ty, validation).ok()
 }
 
-/// The flattened element count of the literal dims. A product that does not
-/// fit a `u64` fails closed (`None` = no plan) rather than saturating: a
-/// saturated count is not a real buffer size, and launching against it is a
-/// defect, not a clamp.
+/// The flattened element count of literal dimensions.
+///
+/// Empty dimensions or a product that does not fit `u64` return `None`:
+/// a saturated count is not a real buffer size. Zero extents are retained
+/// as `Some(0)` rather than rejected by this arithmetic helper.
 pub(super) fn dims_product(dims: &[u64]) -> Option<u64> {
     if dims.is_empty() {
         return None;
@@ -2223,6 +2246,8 @@ pub(super) fn dims_product(dims: &[u64]) -> Option<u64> {
 /// The flattened element count of the dims with `axis` removed — the output
 /// shape of an axis reduction (`result rank = input rank - 1`; a rank-1
 /// reduction over its only axis yields the scalar 1-element output).
+/// An invalid/unrepresentable axis or product overflow returns `None`;
+/// a zero extent outside the removed axis yields `Some(0)`.
 pub(super) fn dims_without_axis_product(dims: &[u64], axis: u64) -> Option<u64> {
     let axis = usize::try_from(axis).ok()?;
     if axis >= dims.len() {
@@ -2235,11 +2260,13 @@ pub(super) fn dims_without_axis_product(dims: &[u64], axis: u64) -> Option<u64> 
         .try_fold(1_u64, u64::checked_mul)
 }
 
-/// The producer-defined reduced-buffer projection of an axis reduction
-/// (council-8 CB-3): `axis_extent` = `dims[axis]` (the per-row reduction
-/// width) and `inner_stride` = the product of the dims after the axis (`1`
-/// when the axis is last). Carried into each consuming resource/version so
-/// consumers never reconstruct the projection from element count.
+/// Return the producer-defined reduced-buffer projection for an axis reduction.
+///
+/// `axis_extent` is `dims[axis]`; `inner_stride` is the product after that axis, or one for
+/// the last axis. Consumers carry these facts rather than reconstructing an index map from
+/// a flat count. An invalid/unrepresentable axis returns `None`. The stride product saturates
+/// on overflow; callers needing an exact projection must ensure that this suffix product
+/// fits `u64` before calling.
 pub(crate) fn axis_reduction_projection(
     dims: &[u64],
     axis: u64,

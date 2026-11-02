@@ -1,7 +1,22 @@
-//! Target-directed `↦` conversion for the MIR runner.
+//! Target-directed runtime conversion of interpreter values.
 //!
-//! WHY: MIR validation proves `MirConversion.target_ty`; guessing from the
-//! source `Value` shape disagrees with typed contracts (e.g. `textus ↦ bivalens`).
+//! `runtime.rs` evaluates the source operand, handles nil recovery and implicit stores, and
+//! selects runtime conversion rather than cast or proven narrowing. This module then dispatches
+//! by `MirConversion`'s semantic source and target types, not just by the `Value` carrier. The
+//! runner's type table, interner, validation metadata, and any active-frame default/recovery
+//! operands must belong to the same MIR program. Target aliases must be acyclic.
+//!
+//! Results are runtime `Value`s, sometimes in freshly allocated collection cells and sometimes
+//! sharing an existing cell. `aggregate` owns collection and dynamic extraction, `scalar` owns
+//! scalar checks, `bits_list` owns bit-list codecs, and `inf` owns unbounded-integer input rows.
+//! Byte/tensor and bounded scalar byte conversions live in the other child modules.
+//!
+//! Recoverable failures evaluate an optional fallback through the runner; absence of a fallback
+//! produces a conversion error. Unsupported targets and broken carrier/metadata assumptions can
+//! instead return unsupported or internal errors without recovery. Errors carry the supplied
+//! source span; they are returned, not rendered here. Conversion may consume conversation replies
+//! through `sermo.rs`, and recovery may execute MIR with host effects. This dispatcher itself does
+//! not open files or launch processes, and success does not promise a deep copy of the source.
 
 use super::regex_program::RegexProgram;
 use super::value::{
@@ -17,7 +32,6 @@ use radix_mir::{MirConversion, MirNamedOperand, MirOperand, MirStructFieldDefaul
 use radix_runtime_contract::instans::{Instans, InstansPraecisio};
 use radix_types::{
     BitsWidth, FloatPolicy, InstansPrecision, NumericWidth, Primitive, Type, TypeId, TypeTable,
-    effective_width,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,33 +56,61 @@ mod rounding_test;
 mod scalar;
 mod scalar_octeti;
 
+/// Source-origin policy for absent fields during recursive map-to-struct extraction.
+///
+/// Declared defaults and optional-field metadata take precedence over this policy. It does not
+/// select a parser or change how a target's field identities are resolved.
 #[derive(Clone, Copy)]
 pub(crate) enum MissingFieldPolicy {
+    /// Supply zero/empty values for the defaultable types listed by `missing_struct_field_default`.
     Valor,
+    /// Require a declared default, except that absent nihil/option fields may become nil.
     Json,
 }
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
-    /// Normalize a typed decimal MIR value into the scaled `Value::Int`
-    /// carrier. Decimal literals lower to exact carriers at the MIR literal
-    /// seam; this boundary re-derives from the f64 field only
-    /// for legacy float-constant values that still reach a decimal slot.
+    /// Normalize a value whose MIR type has decimal width using the matching type table.
+    ///
+    /// Nondecimal values and exact `Value::Dec` intermediates pass through unchanged; other
+    /// decimal carriers go through scalar conversion with no hints or fallback. Exact
+    /// intermediates remain exact until storage applies the slot's representation policy.
+    ///
+    /// # Errors
+    ///
+    /// Propagates decimal-conversion errors, including unsupported carriers and range failures.
     pub(crate) fn normalize_decimal_value(
         &mut self,
         value: Value,
         ty: TypeId,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        let Some(width) = effective_width(self.types, ty).filter(|width| width.is_decimal()) else {
+        // PERF: the prepared width cache answers the common non-decimal case
+        // with one dense read; the live walk ran on every expression.
+        let Some(width) = self
+            .prepared
+            .width_facts
+            .effective(self.types, ty)
+            .filter(|width| width.is_decimal())
+        else {
             return Ok(value);
         };
-        // An exact intermediate stays exact until a slot stores it (D11.7).
+        // Rounding here would lose precision before the destination slot applies its policy.
         if matches!(value, Value::Dec(..)) {
             return Ok(value);
         }
         self.convert_to_numerus_from(value, ty, &[], width, None, span)
     }
 
+    /// Convert an already evaluated source according to a runtime conversion's typed payload.
+    ///
+    /// `conversion` supplies types, interned hints, per-struct defaults, and optional recovery.
+    /// This bypasses the outer evaluator's nil/store/flavor handling; callers must select the
+    /// runtime path first. An empty defaults slice means no declared defaults at this site.
+    ///
+    /// # Errors
+    ///
+    /// Returns row-specific conversion, unsupported, or internal errors. A fallback is evaluated
+    /// only on paths that explicitly request recovery; errors from that evaluation propagate.
     pub(crate) fn eval_runtime_convert(
         &mut self,
         conversion: &MirConversion,
@@ -86,9 +128,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
-    /// `octeti ↦ tensor<E, [.., size n]>`: the conversion carries the target's
-    /// evaluated `shape` as a second operand, because a run-time extent is a
-    /// value and cannot be read from the target type the way a literal is.
+    /// Convert a byte source to a tensor using already evaluated runtime extents.
+    ///
+    /// `shape` is the second runtime operand decoded by `runtime.rs`, not a shape inferred from
+    /// byte count. The source must be `Value::Octeti` or an array typed as `lista<b8>`; aliases
+    /// are resolved when recognizing that list and the tensor target. The child codec prefers
+    /// literal target dimensions when available, otherwise it uses `shape`. Extent/count checks
+    /// and endian decoding belong to `octeti_tensor`.
+    ///
+    /// # Errors
+    ///
+    /// A nonbyte carrier or invalid list element is an internal error. Tensor decoding returns
+    /// its own conversion/shape errors and uses the conversion's recovery where supported.
     pub(crate) fn eval_runtime_convert_shaped(
         &mut self,
         conversion: &MirConversion,
@@ -119,6 +170,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
+    /// Select a conversion row after resolving target aliases.
+    ///
+    /// Dynamic extraction must precede static coercion: a boxed string must not acquire the
+    /// numeric parse semantics of a statically typed string. Bit reinterpretation and width/text
+    /// codecs likewise precede ordinary array conversion. Child rows decide recovery policy.
     #[allow(clippy::too_many_arguments)]
     fn convert_to_target(
         &mut self,
@@ -151,20 +207,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 Err(_) => self.recover_or_fail(recovery, span, &dynamic_conversion_error(&target)),
             };
         }
-        // Same-width bN <-> iN and bN <-> fN (need, C2 and C3): the
-        // pattern is kept and read as the other type.
+        // Bit reinterpretation must keep the pattern rather than take a numeric cast.
         if let Some(reinterpreted) = self.reinterpret_bits(&value, source_ty, &target) {
             return Ok(reinterpreted);
         }
-        // `lista<bN> ↔ lista<number | bits>` across a width change takes a
-        // `via Le|Be` clause (need, B5).
+        // Width-changing bit lists regroup bytes; element-wise numeric conversion is wrong.
         if let Some(converted) =
             self.convert_bits_list_width(&value, source_ty, &target, params, recovery, span)
         {
             return converted;
         }
-        // `lista<bN> ↦ textus` is a UTF-8/16/32 decode and `textus ↦
-        // lista<bN>` the encode (need, B4).
+        // Text codecs consume code units, not the decimal display of list elements.
         if matches!(target, Type::Primitive(Primitive::Textus))
             && let Some(width) = self.bits_text_width(source_ty)
         {
@@ -194,10 +247,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             _ => value,
         };
-        // Need: `octeti` is `lista<b8>`. A byte source that is not
-        // already a list (a conversation reply, an `inf` via `Le|Be`, a
-        // tensor, a text) takes the byte conversion and lands as a list of
-        // byte patterns.
+        // Byte-producing rows use an opaque carrier internally. Normalize it to the target
+        // list representation only after decoding the reply, integer, tensor, or text source.
         if let Type::Array(elem) = &target
             && !matches!(value, Value::Array(_))
             && matches!(
@@ -214,14 +265,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             Type::Primitive(Primitive::Vacuum) => self.convert_to_vacuum(value, span),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
-                // WHY: `textus ↦ numerus<W>` must honor `W` exactly as Rust codegen's
-                // `.parse::<W>()` does — a value outside `W`'s signed range is a
-                // conversion failure (SA-002). Unsized numerus defaults to i64.
-                // D10.6: a `littera` source parses its digit (or, with
-                // `Code`, reads its code point) — never a text parse. A
-                // one-letter literal is `ascii<1>`, so its rows ride the same
-                // path; a multi-letter `ascii<N>` arrives as `Value::Str` and
-                // keeps the whole-string digits parse below.
+                // The declared width controls range checks; the shared i64 carrier alone
+                // cannot distinguish a narrow slot. Unsized numerus uses i64.
+                // Character carriers need digit/code-point conversion, not string parsing.
+                // Multi-letter ASCII remains a string and takes the whole-string parse row.
                 if matches!(
                     self.types.get(source_ty),
                     Type::Primitive(Primitive::Littera | Primitive::Ascii)
@@ -339,7 +386,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     self.convert_octeti_to_tensor(bytes, target_ty, None, params, recovery, span)
                 }
                 // The same row over a `lista<b8>` value held as a list of
-                // byte patterns (need: `octeti` is `lista<b8>`).
+                // byte patterns rather than the opaque byte carrier.
                 Value::Array(cell)
                     if matches!(target, Type::Tensor(_, _))
                         && self.is_bytes_list_type(source_ty) =>
@@ -359,9 +406,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Type::Struct(def_id) => {
                 self.convert_to_struct(value, source_ty, *def_id, recovery, struct_defaults, span)
             }
-            // N7E-3 (D1, D2, D3): a conversion into a policy-float cell is the
-            // conversion to the bare float of the cell's width; a `trapping`
-            // cell then checks the result, as the end of the conversion row.
+            // Apply the float width before policy checks so trapping observes the stored
+            // representation, including any overflow introduced by narrowing.
             Type::PolicyFloat(policy, width) => self
                 .convert_to_policy_float(value, source_ty, *policy, *width, params, recovery, span),
             Type::BoundedArray { element, capacity } => self.convert_to_bounded_array(
@@ -390,6 +436,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Build a literal-shape matrix from a flat list or uniformly nested row lists.
+    ///
+    /// Nested rows must match both declared dimensions; flat lists must match their product.
+    /// Cell conversion uses the list converter without an inner fallback. Count or cell failures
+    /// recover as one matrix conversion, while nonliteral shapes and wrong carriers are refused.
+    /// The result owns a fresh row-major data cell; cloned element values may still share storage.
     fn convert_to_matrix(
         &mut self,
         value: Value,
@@ -486,9 +538,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }))))
     }
 
-    /// `bN ↦ iN`, `iN ↦ bN`, `bN ↦ fN` and `fN ↦ bN` at one width. The
-    /// checker admits only exact width matches. `None` when neither side is a
-    /// `bN` paired with a signed integer or a float, so the ordinary rows run.
+    /// Reinterpret a bits/signed-integer or bits/float pair rather than converting its magnitude.
+    ///
+    /// Callers rely on typechecking for equal widths; signed-integer arms do not recheck that
+    /// relation here. `None` means no matching carrier/type row, leaving ordinary dispatch in
+    /// charge. Float helpers explicitly restrict supported width pairs.
     fn reinterpret_bits(&self, value: &Value, source_ty: TypeId, target: &Type) -> Option<Value> {
         let source = self.types.get(self.resolve_conversion_target(source_ty));
         match (source, target) {
@@ -537,6 +591,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
+    /// Recognize direct valor/ignotum types; source aliases are not peeled by this predicate.
     fn is_dynamic_source(&self, source_ty: TypeId) -> bool {
         matches!(
             self.types.get(source_ty),
@@ -544,6 +599,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
+    /// Peel aliases in the runner's type table. The caller must provide an acyclic alias chain.
     fn resolve_conversion_target(&self, mut target_ty: TypeId) -> TypeId {
         while let Type::Alias(_, inner) = self.types.get(target_ty) {
             target_ty = *inner;
@@ -552,7 +608,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
-/// The bytes of a `lista<b8>` value held as a list of byte patterns.
+/// Copy list patterns into bytes; a noninteger or out-of-byte-range element is an internal error.
+///
+/// This checks the carrier, not the declared type. Empty input produces an empty byte vector.
 fn bytes_of_list(items: &[Value], span: Span) -> Result<Vec<u8>, RunnerError> {
     items
         .iter()
@@ -566,6 +624,7 @@ fn bytes_of_list(items: &[Value], span: Span) -> Result<Vec<u8>, RunnerError> {
         })
 }
 
+/// Restrict sign reinterpretation to bounded signed machine widths, excluding decimal and inf.
 fn is_signed_width(width: NumericWidth) -> bool {
     matches!(
         width,
@@ -574,7 +633,8 @@ fn is_signed_width(width: NumericWidth) -> bool {
 }
 
 /// A byte value as the `lista<b8>` the language sees: one unsigned pattern
-/// per byte. Any other value passes through unchanged.
+/// per byte in a new array cell, preserving byte order and emptiness. Any other value passes
+/// through unchanged, including existing array cells; this helper does not validate their type.
 pub(crate) fn octeti_into_bits_list(value: Value) -> Value {
     match value {
         Value::Octeti(bytes) => Value::Array(Rc::new(RefCell::new(
@@ -587,7 +647,9 @@ pub(crate) fn octeti_into_bits_list(value: Value) -> Value {
     }
 }
 
-/// The unsigned pattern a `bN` cell holds.
+/// Read integer carriers as unsigned patterns; signed integers retain their two's-complement bits.
+///
+/// Returns `None` for other carriers. Width masking and range checks belong to the caller.
 fn bits_pattern(value: &Value) -> Option<u64> {
     match value {
         Value::UInt(v) => Some(*v),
@@ -597,12 +659,13 @@ fn bits_pattern(value: &Value) -> Option<u64> {
 }
 
 /// Read a `bN` pattern as the float of the same width (`f16` and `bf16` pair
-/// with `b16`, `f32` with `b32`, `f64` with `b64`).
+/// with `b16`, `f32` with `b32`, `f64` with `b64`). Narrow patterns are masked before decoding.
+/// Returns `None` for other pairs; results use the runner's f64 float carrier.
 fn float_from_pattern(pattern: u64, width: BitsWidth, float: NumericWidth) -> Option<Value> {
     let value = match (width, float) {
         (BitsWidth::B16, NumericWidth::F16) => {
             let bits = u16::try_from(pattern & 0xffff).ok()?;
-            // A NaN keeps its payload: the half seam canonicalizes it.
+            // Bypass the ordinary half helper for NaNs because it canonicalizes their payload.
             if bits & 0x7c00 == 0x7c00 && bits & 0x03ff != 0 {
                 let sign = u32::from(bits >> 15) << 31;
                 let payload = u32::from(bits & 0x03ff) << 13;
@@ -623,21 +686,27 @@ fn float_from_pattern(pattern: u64, width: BitsWidth, float: NumericWidth) -> Op
     Some(Value::Float(value))
 }
 
-/// Write a float as the `bN` pattern of the same width.
+/// Encode a float carrier into the matching bits width; `None` means a wrong carrier or pair.
+///
+/// Half and bfloat encodings round to nearest, ties to even; NaN branches retain sign and upper
+/// payload bits while ensuring the result remains a NaN rather than infinity.
 fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> Option<Value> {
     let Value::Float(v) = value else { return None };
     let pattern = match (float, width) {
         (NumericWidth::F16, BitsWidth::B16) => {
+            // cast: the half encoder's f32 intermediate is part of its specified rounding path.
             let wide = (*v as f32).to_bits();
             if v.is_nan() {
                 // Keep the sign and the top payload bits; never collapse to infinity.
                 let payload = ((wide >> 13) & 0x03ff).max(0x0200);
                 u64::from(u16::try_from(((wide >> 16) & 0x8000) | 0x7c00 | payload).ok()?)
             } else {
+                // cast: the half encoder's f32 intermediate is part of its specified rounding path.
                 u64::from(super::f32_to_f16_rn(*v as f32))
             }
         }
         (NumericWidth::BF16, BitsWidth::B16) => {
+            // cast: bfloat16 encoding rounds through binary32 by definition.
             let wide = (*v as f32).to_bits();
             if v.is_nan() {
                 u64::from(u16::try_from((wide >> 16) | 0x0040).ok()?)
@@ -646,13 +715,17 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
                 u64::from((rounded >> 16) as u16)
             }
         }
-        (NumericWidth::F32, BitsWidth::B32) => u64::from((*v as f32).to_bits()),
+        (NumericWidth::F32, BitsWidth::B32) => {
+            // cast: f32 bit encoding requires the IEEE binary32 rounded pattern.
+            u64::from((*v as f32).to_bits())
+        }
         (NumericWidth::F64, BitsWidth::B64) => v.to_bits(),
         _ => return None,
     };
     Some(Value::UInt(pattern))
 }
 
+/// Collapse dynamic-extraction details into the target-family message used by outer recovery.
 fn dynamic_conversion_error(target: &Type) -> String {
     let label = match target {
         Type::Primitive(Primitive::Textus) => "textus",
@@ -676,6 +749,7 @@ fn dynamic_conversion_error(target: &Type) -> String {
     format!("valor to {label} conversion failed")
 }
 
+/// Translate sized instant precision; unsized instants and other inputs default to seconds.
 fn instans_precision(target: &Type) -> InstansPraecisio {
     match target {
         Type::SizedInstans(InstansPrecision::Millis) => InstansPraecisio::Millisecunda,

@@ -1,41 +1,30 @@
-//! Producers of integer interval facts for typechecking.
+//! Derive integer interval facts from checked HIR expressions and loop-entry witnesses.
 //!
-//! The engine in `flow_range.rs` holds, joins and kills interval facts; this
-//! module decides what the checker may put in it. The consumers in
-//! `flow_range_access.rs` and `flow_range_index.rs` use those facts to prove
-//! accesses safe. This module produces facts but does not remove runtime checks.
+//! `flow_range` owns storage, interval algebra, joins, and mutation versions. This module
+//! supplies guard refinements, binder seeds, and expression-range queries; `control`, `stmt`,
+//! and loop/reduction checking choose when to apply them. Consumers in `flow_range_access`
+//! and `flow_range_index` decide whether these facts discharge an access requirement. No
+//! runtime check is removed here, and no field-path interval fact is produced.
 //!
-//! WHERE FACTS COME FROM
-//! =====================
-//! - Integer guards `≺ ≤ ≻ ≥ ≡ ≢` between an integer binding and an integer
-//!   expression. The else edge is the negation in integer total order. A float
-//!   or any non-integer operand produces nothing. A guard alone never proves a
-//!   lower bound for the subject: `i ≺ n` has an upper bound only, and a lower
-//!   bound needs its own origin (a range start, an unsigned or ranged cell, a
-//!   `⤒`), because the other operand's own bounds are all a guard can pass on.
-//! - Range loops (`itera ab a‥b`) and range products: the binder lies between
-//!   the endpoints captured at loop entry, in the direction the loop takes.
-//!   The direction is a run-time comparison of the endpoints, so it is used
-//!   only when it is proven; otherwise the two directions are joined and a side
-//!   that cannot be compared is dropped (`0‥n` with a signed `n` of unknown
-//!   sign proves nothing).
-//! - List coordinates (`itera ex xs apud i`): `0 ≤ i < len(xs)`, for a source
-//!   that is a named binding. Tensor and reduction/scan coordinates: `0 ≤ iₖ <`
-//!   the resolved extent of axis k, via `axis_bound`; an unresolved or
-//!   mismatched extent leaves the upper bound off.
-//! - Immutable `let` bindings of an integer: the initializer's interval.
+//! Queries use types, bindings, symbols, index substitutions, and range state from one checker
+//! run. Guards require integer operands and at least one visible binding path. Loop endpoints
+//! are interpreted as captured at entry: a direction is used only when numeric bounds prove
+//! it, otherwise ascending and descending ranges are conservatively joined. List coordinates
+//! get a live-length upper bound only for a named source; tensor/matrix coordinates use their
+//! own resolved axes. Immutable plain-integer locals may inherit their initializer's range.
 //!
-//! VALUE RANGES OF EXPRESSIONS (`range_of_expr`)
-//! ============================================
-//! An expression's interval combines the absolute interval of the existing
-//! `value_range` (declared types, ranged cells, constants) with symbolic
-//! knowledge: a binding's flow fact, an immutable binding's own value, the live
-//! length of a list/text, a size parameter's extent, `⤒`/`⤓`, `% e` for a
-//! divisor proven positive, and `e ± c` for a literal `c`. Each side holds one
-//! endpoint: a lower endpoint prefers an absolute floor (consumers need
-//! `0 ≤ i`), an upper one prefers a relation (consumers need `i < len`).
+//! Expression queries combine declared/value ranges with symbolic paths, live lengths, size
+//! parameters, min/max, positive-divisor remainder, literal shifts, and finite addition or
+//! multiplication over flow-refined operands. Absolute endpoints
+//! outside the finite envelope below are discarded. Each side retains one endpoint, favoring
+//! an absolute lower floor and a symbolic upper relation for the access consumers. Unknown
+//! forms yield an unbounded interval or `None`, never an invented bound or a diagnostic.
 //!
-//! `FactKey::Field` joins are not built, so no field-path range fact is made.
+//! Call classification consults the intrinsic registry; unresolved/user calls are not assumed
+//! read-only. Seeding mutates facts and binding-name metadata; axis queries can normalize index
+//! state and intern terms. Ordinary range queries are read-only except for inference resolution's
+//! internal bookkeeping. This module performs no file or process I/O. Scope exit and effect
+//! invalidation remain the callers' responsibility, using `release_range_binders` and `control`.
 
 use radix_hir::{HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
@@ -52,6 +41,7 @@ fn finite(value: i128) -> Option<i128> {
     (-LIMIT..=LIMIT).contains(&value).then_some(value)
 }
 
+/// Extract a literal key without adjusting strictness; symbolic endpoints return `None`.
 fn const_of(endpoint: &Endpoint) -> Option<i128> {
     match endpoint.key {
         BoundKey::Const(value) => Some(value),
@@ -88,23 +78,56 @@ fn pick_upper(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint
         })
 }
 
+/// Read a literal lower key, or `None` for an absent/symbolic lower endpoint.
+/// Strictness is not incorporated: callers needing an inclusive adjacent integer normalize first.
 pub(super) fn lo_const(range: &IntRange) -> Option<i128> {
     range.lo.as_ref().and_then(const_of)
 }
 
+/// Read a literal upper key, or `None` for an absent/symbolic upper endpoint.
+/// Like `lo_const`, returns the key itself regardless of strictness.
 pub(super) fn hi_const(range: &IntRange) -> Option<i128> {
     range.hi.as_ref().and_then(const_of)
 }
 
+/// Combine finite inclusive integer intervals without overflowing or inventing symbolic relations.
+/// Unknown, contradictory, or out-of-envelope intervals deliberately provide no arithmetic fact.
+/// Multiplication considers all four corners so negative operands cannot reverse an endpoint.
+pub(super) fn finite_arithmetic(op: HirBinOp, a: IntRange, b: IntRange) -> Option<IntRange> {
+    let (a, b) = (a.normalized(), b.normalized());
+    let (a_lo, a_hi) = (finite(lo_const(&a)?)?, finite(hi_const(&a)?)?);
+    let (b_lo, b_hi) = (finite(lo_const(&b)?)?, finite(hi_const(&b)?)?);
+    if a_lo > a_hi || b_lo > b_hi {
+        return None;
+    }
+    let (lo, hi) = match op {
+        HirBinOp::Add => (a_lo.checked_add(b_lo)?, a_hi.checked_add(b_hi)?),
+        HirBinOp::Mul => {
+            let products = [
+                a_lo.checked_mul(b_lo)?,
+                a_lo.checked_mul(b_hi)?,
+                a_hi.checked_mul(b_lo)?,
+                a_hi.checked_mul(b_hi)?,
+            ];
+            (*products.iter().min()?, *products.iter().max()?)
+        }
+        _ => return None,
+    };
+    Some(IntRange {
+        lo: Some(Endpoint::new(BoundKey::Const(finite(lo)?), false)),
+        hi: Some(Endpoint::new(BoundKey::Const(finite(hi)?), false)),
+    })
+}
+
 /// `value ≥ x ≥ lo` (`>` when either step is strict).
-fn lower_through(strict: bool, via: &Option<Endpoint>) -> Option<Endpoint> {
-    via.as_ref()
-        .map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
+fn lower_through(strict: bool, via: Option<&Endpoint>) -> Option<Endpoint> {
+    via.map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
 }
 
 impl TypeChecker<'_> {
     /// The type an expression's value has. A binding read keeps the binding's
-    /// declared type: the node's own type can be the slot it is stored into.
+    /// declared type: the node's own type can be the slot it is stored into. Other expressions
+    /// use their optional annotation; `None` means no value type is available to this query.
     pub(super) fn value_type(&self, expr: &HirExpression) -> Option<TypeId> {
         if let HirExpressionKind::Path(def_id) = &expr.kind
             && let Some(binding) = self.lookup_binding(*def_id)
@@ -114,12 +137,15 @@ impl TypeChecker<'_> {
         expr.ty
     }
 
+    /// Whether the available value type is recognized as integer by the checker.
+    /// An absent type is not evidence of an integer and returns `false`.
     pub(super) fn is_integer_expr(&self, expr: &HirExpression) -> bool {
         self.value_type(expr).is_some_and(|ty| self.is_integer(ty))
     }
 
-    /// Whether `ty` is a list or text: the sources whose live length is a
-    /// bound.
+    /// Recognize ordinary/bounded arrays and text-family values as live-length sources.
+    /// Resolves inference and peels an access marker, but does not recursively dereference
+    /// references or include every collection type.
     pub(super) fn has_live_length(&self, ty: TypeId) -> bool {
         let peeled = self
             .types
@@ -131,7 +157,9 @@ impl TypeChecker<'_> {
         ) || self.is_text_family(peeled)
     }
 
-    /// The named binding a list/text expression stands for, if it is one.
+    /// Return the direct binding path of a recognized live-length source.
+    /// `None` covers projections, wrappers, unknown bindings, and other types. Callers that
+    /// accept store wrappers must peel them before this query; arbitrary aliases are not traced.
     pub(super) fn length_source(&self, expr: &HirExpression) -> Option<DefId> {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return None;
@@ -140,8 +168,9 @@ impl TypeChecker<'_> {
         self.has_live_length(binding.ty).then_some(*def_id)
     }
 
-    /// A zero-argument registry `longitudo` reads the live length and writes
-    /// nothing, so it is the one call that does not end interval facts.
+    /// Recognize a zero-argument registry collection-length call on a typed receiver.
+    /// Requires an interner and receiver annotation; missing metadata returns `false`. This
+    /// identifies the symbolic length producer, not the broader read-only-call exemption.
     pub(super) fn is_pure_length_call(
         &self,
         receiver: &HirExpression,
@@ -173,7 +202,8 @@ impl TypeChecker<'_> {
     /// after it was checked. A checked expression has its own type; a name has
     /// its binding's declared type; a call chain of read-only intrinsics (a loop
     /// body is scanned before it is checked) has the family its return kind
-    /// names. Anything else, a user type included, is unknown.
+    /// names. Returns `None` when that evidence is unavailable. A known type can produce an
+    /// empty family vector, which still gives no intrinsic dispatch candidate.
     fn builtin_families(&self, expr: &HirExpression) -> Option<Vec<IntrinsicReceiver>> {
         let typed = expr.ty.or_else(|| match &expr.kind {
             HirExpressionKind::Path(def_id) => self.lookup_binding(*def_id).map(|b| b.ty),
@@ -198,7 +228,9 @@ impl TypeChecker<'_> {
 
     /// The registry row of a call that only reads: the catalog does not mark it
     /// as mutating its receiver and it takes no closure (a closure argument runs
-    /// arbitrary code). `None` for an unresolved receiver or an ordinary method.
+    /// arbitrary code). Also excludes higher-order list MIR operations. `None` means no
+    /// proven read-only registry row, including missing interner/family/arity information;
+    /// it does not establish that an ordinary method actually writes.
     fn read_only_entry(
         &self,
         receiver: &HirExpression,
@@ -229,7 +261,9 @@ impl TypeChecker<'_> {
     }
 
     /// A registry intrinsic that only reads cannot write any list, so it ends
-    /// no interval fact (`longitudo`, `apud`, `sectio`, ...).
+    /// no interval fact (`longitudo`, `apud`, `sectio`, ...). This classifies only the outer
+    /// call: effects from evaluating its receiver and arguments must still be checked normally.
+    /// `false` asks the caller to use conservative invalidation, not emit a diagnostic.
     pub(super) fn is_read_only_intrinsic_call(
         &self,
         receiver: &HirExpression,
@@ -249,7 +283,9 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// The extent a size-parameter name denotes.
+    /// Recover a size parameter's symbolic extent from the active function map or resolver.
+    /// `None` means no recognized parameter identity. Names use the current checker context;
+    /// callers must not compare unrelated modules' interned symbols.
     fn size_param_bound(&self, def_id: DefId) -> Option<BoundKey> {
         let name = if self.current_size_param_defs.contains(&def_id) {
             self.current_size_param_by_name
@@ -262,6 +298,9 @@ impl TypeChecker<'_> {
         Some(BoundKey::Axis(AxisIdentity::Param(name)))
     }
 
+    /// Combine a path's active flow fact with its stable identity when available.
+    /// Size parameters have a nonnegative floor. Mutable values get only current facts;
+    /// immutable values may use their own binding key for a side with no stronger fact.
     fn path_range(&self, def_id: DefId) -> IntRange {
         if let Some(key) = self.size_param_bound(def_id) {
             let mut range = IntRange::exact(key);
@@ -286,8 +325,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The interval of an integer expression's value, symbolic where a name is
-    /// stable. Empty for a non-integer expression.
+    /// Return conservative integer constraints on a checked expression at the current point.
+    ///
+    /// Non-integer or untyped expressions yield an unbounded interval, not an empty value set.
+    /// Declared cell ranges take precedence over computed value ranges; finite absolute bounds
+    /// are combined with symbolic ones and literal strictness is normalized. This does not
+    /// evaluate effects, mutate the flow table, or establish reachability from contradictions.
     pub(super) fn range_of_expr(&self, expr: &HirExpression) -> IntRange {
         if !self.is_integer_expr(expr) {
             return IntRange::default();
@@ -322,6 +365,46 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Combine local flow bounds only for exact, plain integer arithmetic. Policy-word ring
+    /// operations and decimal arithmetic must not acquire an exact-integer proof this way.
+    fn finite_arithmetic_range(
+        &self,
+        expr: &HirExpression,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+    ) -> IntRange {
+        let Some(ty) = self.value_type(expr) else {
+            return IntRange::default();
+        };
+        let ty = self.resolve_inferred_type(ty);
+        let Some(shape) = self.numeric_shape(ty) else {
+            return IntRange::default();
+        };
+        if !self.is_plain_integer(ty) || shape.width.is_decimal() {
+            return IntRange::default();
+        }
+        let Some(range) = finite_arithmetic(op, self.range_of_expr(lhs), self.range_of_expr(rhs))
+        else {
+            return IntRange::default();
+        };
+        // Device arithmetic can keep a narrow operand width instead of widening like host
+        // arithmetic. Do not use mathematical bounds as a proof if that computation may wrap.
+        if self.current_device_function
+            && shape.width.integer_range().is_none_or(|(lo, hi)| {
+                lo_const(&range).is_none_or(|value| value < lo)
+                    || hi_const(&range).is_none_or(|value| value > hi)
+            })
+        {
+            return IntRange::default();
+        }
+        range
+    }
+
+    /// Derive supported relations and finite arithmetic from local flow facts. `value_range`
+    /// separately supplies declared-width arithmetic. Value-preserving wrappers may pass facts
+    /// through; literal shifts retain a symbolic upper key only when order alone suffices
+    /// without an offset-bearing key representation.
     fn symbolic_range(&self, expr: &HirExpression) -> IntRange {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.path_range(*def_id),
@@ -346,22 +429,25 @@ impl TypeChecker<'_> {
                 }
                 IntRange {
                     lo: Some(Endpoint::new(BoundKey::Const(0), false)),
-                    hi: lower_through(true, &divisor.hi),
+                    hi: lower_through(true, divisor.hi.as_ref()),
                 }
             }
             HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
                 // `e + c` for a literal `c` (either side): the literal shifts
                 // every literal endpoint. A relation keeps its key only where
                 // integer order proves it: `e < K` gives `e + 1 ≤ K`, and a
-                // non-positive `c` only lowers the value. A variable addend
-                // has no fact (`column + shift` stays unproven).
+                // non-positive `c` only lowers the value. Non-literal addends
+                // require finite bounds on both operands; a symbolic axis plus
+                // an unknown shift still has no arithmetic fact.
                 let (operand, shift) = match (
                     super::integer_range::const_int_value(rhs),
                     super::integer_range::const_int_value(lhs),
                 ) {
                     (Some(shift), _) => (lhs, shift),
                     (None, Some(shift)) => (rhs, shift),
-                    (None, None) => return IntRange::default(),
+                    (None, None) => {
+                        return self.finite_arithmetic_range(expr, HirBinOp::Add, lhs, rhs);
+                    }
                 };
                 let operand = self.range_of_expr(operand);
                 let shifted = |endpoint: &Option<Endpoint>| {
@@ -380,6 +466,9 @@ impl TypeChecker<'_> {
                     hi: shifted(&operand.hi).or(relation),
                 }
             }
+            HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
+                self.finite_arithmetic_range(expr, HirBinOp::Mul, lhs, rhs)
+            }
             HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs) => {
                 let Some(shift) = super::integer_range::const_int_value(rhs) else {
                     return IntRange::default();
@@ -395,14 +484,20 @@ impl TypeChecker<'_> {
                     lo: shifted(&lhs.lo),
                     // `e ≤ K` gives `e - c < K` for a positive `c`; a relation
                     // has no offset form, so a non-positive `c` drops it.
-                    hi: shifted(&lhs.hi)
-                        .or_else(|| (shift >= 1).then(|| lower_through(true, &lhs.hi)).flatten()),
+                    hi: shifted(&lhs.hi).or_else(|| {
+                        (shift >= 1)
+                            .then(|| lower_through(true, lhs.hi.as_ref()))
+                            .flatten()
+                    }),
                 }
             }
             _ => IntRange::default(),
         }
     }
 
+    /// Produce nonnegative named lengths or integer min/max intervals from registry methods.
+    /// Unknown receiver/registry metadata and all other methods yield no constraints.
+    /// These are value queries: purity/effect invalidation is decided separately by the caller.
     fn method_range(
         &self,
         receiver: &HirExpression,
@@ -462,6 +557,12 @@ impl TypeChecker<'_> {
 
     /// The `(then, else)` facts of an integer comparison leaf, or `None` when
     /// the leaf is not one (so the null/member probes get their turn).
+    ///
+    /// The operands must already be checked at the current flow point. When both are visible
+    /// paths, the left is chosen as subject; swapping operands reverses ordered comparisons.
+    /// `Some((None, None))` is still a recognized integer comparison, but yields no useful
+    /// endpoints. Inequality's non-equal edge supplies no interval because it is disjoint;
+    /// this query never applies the returned binding refinements itself.
     pub(super) fn guard_refinement(&self, cond: &HirExpression) -> Option<LeafRefinement> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return None;
@@ -511,7 +612,9 @@ impl TypeChecker<'_> {
     // ── loops and coordinates ─────────────────────────────────────────────
 
     /// The interval a range loop's binder lies in, from the endpoints captured
-    /// at entry.
+    /// at entry. `None` means unsupported range syntax or no retained endpoint, not an empty
+    /// loop. A direction is selected only from proven absolute ordering; otherwise both possible
+    /// directions contribute to a hull. Inclusive ranges include the end in either direction.
     fn range_loop_interval(&self, iter: &HirExpression) -> Option<IntRange> {
         let HirExpressionKind::Intervallum {
             start, end, kind, ..
@@ -523,13 +626,13 @@ impl TypeChecker<'_> {
         let inclusive = matches!(kind, HirRangeKind::Inclusive);
         // Ascending: start ≤ i, and i < end (i ≤ end when inclusive).
         let ascending = IntRange {
-            lo: lower_through(false, &start.lo),
-            hi: lower_through(!inclusive, &end.hi),
+            lo: lower_through(false, start.lo.as_ref()),
+            hi: lower_through(!inclusive, end.hi.as_ref()),
         };
         // Descending: i ≤ start, and end < i (end ≤ i when inclusive).
         let descending = IntRange {
-            lo: lower_through(!inclusive, &end.lo),
-            hi: lower_through(false, &start.hi),
+            lo: lower_through(!inclusive, end.lo.as_ref()),
+            hi: lower_through(false, start.hi.as_ref()),
         };
         let ascends = matches!((hi_const(&start), lo_const(&end)), (Some(s), Some(e)) if s <= e);
         let descends = matches!((lo_const(&start), hi_const(&end)), (Some(s), Some(e)) if s > e);
@@ -541,6 +644,8 @@ impl TypeChecker<'_> {
         Some(interval.normalized()).filter(|range| !range.is_unbounded())
     }
 
+    /// Normalize and conjoin a binder constraint, skipping entirely unbounded results.
+    /// No undo record is kept: loop/local scope management owns later release or restoration.
     fn assume_binder(&mut self, binder: DefId, range: IntRange) {
         let range = range.normalized();
         if !range.is_unbounded() {
@@ -548,7 +653,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Seed a range loop's binder before its body is checked.
+    /// Seed an already-registered integer range binder before checking its body.
+    /// Always records the name; missing/non-integer binding types and unsupported intervals
+    /// add no range. The caller must release the binder or restore flow state at scope exit.
     pub(super) fn seed_range_loop_binder(
         &mut self,
         binder: DefId,
@@ -567,8 +674,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Seed the coordinates of an indexed iteration (`apud`): a list's single
-    /// coordinate or a tensor's per-axis ones.
+    /// Seed already-registered indexed-iteration or reduction/scan coordinate bindings.
+    ///
+    /// `dispatch_ty` is the selected iterable type. Arrays require exactly one coordinate;
+    /// tensors/matrices require one per resolved axis. A missing `source` or unrecognized list
+    /// path loses only its upper bound; an unresolved individual axis also retains a zero floor.
+    /// Unsupported dispatch or rank mismatch seeds nothing, though names are still recorded.
+    /// The caller owns scope release and mutation invalidation before entering the body.
     pub(super) fn seed_coordinates(
         &mut self,
         dispatch_ty: TypeId,
@@ -619,7 +731,9 @@ impl TypeChecker<'_> {
 
     /// The resolved extent of each axis of a shape; `None` per axis whose
     /// extent is an unsolved hole or unspecified, `None` overall for a shape
-    /// that is not a literal or a tuple of dimensions.
+    /// that is not a literal or a tuple of dimensions. A scalar literal shape represents one
+    /// axis; a bare symbolic shape is not promoted to a one-axis shape here. An empty tuple
+    /// produces `Some` of an empty vector. Resolution may mutate index state and intern terms.
     pub(super) fn axis_bounds(&mut self, shape: IndexId) -> Option<Vec<Option<BoundKey>>> {
         let shape = self.resolve_index(shape);
         let dims = match self.types.get_index(shape).clone() {
@@ -634,7 +748,9 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Forget the facts about loop or reduction binders that leave scope.
+    /// Forget interval facts for the supplied out-of-scope loop/reduction bindings.
+    /// Also invalidates live-length dependents through the flow engine; binding registration
+    /// and lexical scope teardown are separate. An empty iterator is a no-op.
     pub(super) fn release_range_binders(&mut self, binders: impl IntoIterator<Item = DefId>) {
         for binder in binders {
             self.range_flow.drop_subject(binder);
@@ -643,7 +759,9 @@ impl TypeChecker<'_> {
 
     /// An immutable integer `let` holds its initializer's interval. A `wrapping`
     /// or `saturating` destination reduces at the store, so only a plain
-    /// destination qualifies.
+    /// destination qualifies. Call after the local has been registered and its initializer
+    /// checked. Missing initializer/binding metadata and mutable or non-plain slots are no-ops;
+    /// ranged cells obtain their bounds from declared types rather than this seed path.
     pub(super) fn seed_let_range(&mut self, local: &radix_hir::HirLocal) {
         let (false, Some(init), Some(binding)) = (
             local.mutable,
@@ -674,14 +792,14 @@ fn flipped(op: HirBinOp) -> HirBinOp {
 fn upper_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
         lo: None,
-        hi: lower_through(strict, &bound.hi),
+        hi: lower_through(strict, bound.hi.as_ref()),
     }
 }
 
 /// `x > y` / `x ≥ y` from `y`'s lower bound: `x` is above it too.
 fn lower_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
-        lo: lower_through(strict, &bound.lo),
+        lo: lower_through(strict, bound.lo.as_ref()),
         hi: None,
     }
 }

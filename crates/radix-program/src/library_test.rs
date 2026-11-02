@@ -397,3 +397,24 @@ fn bodyless_binding_declaration_exports_only_when_marked() {
     );
     assert_eq!(declarations.get("adiutrix"), Some(&VisibilityTier::Privata));
 }
+
+#[test]
+fn library_cache_compilation_mode_is_forwarded_and_prevents_reuse() {
+    let explicit = LibraryInterfaceCache::with_config(&Config::default());
+    let eligible = LibraryInterfaceCache::with_config(
+        &Config::default().with_device_mode(radix_types::DeviceMode::Eligible),
+    );
+    assert_eq!(
+        explicit.analysis_config.device_mode,
+        radix_types::DeviceMode::Explicit
+    );
+    assert_eq!(
+        eligible.analysis_config.device_mode,
+        radix_types::DeviceMode::Eligible
+    );
+    assert!(!explicit.analyzes_like(&eligible));
+    assert!(!eligible.analyzes_like(&explicit));
+    assert!(eligible.analyzes_like(&LibraryInterfaceCache::with_config(
+        &Config::default().with_device_mode(radix_types::DeviceMode::Eligible)
+    )));
+}

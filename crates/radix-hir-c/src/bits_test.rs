@@ -246,11 +246,11 @@ fn a_same_width_list_view_copies_into_the_other_family() {
         "main {\n    let list<b8> raw ← [1, 2]\n    let list<u8> plain ← raw ↦ list<u8>\n    let list<b8> back ← plain ↦ list<b8>\n    print plain, back\n}",
     );
     assert!(
-        code.contains("faber_list_u8_of(faber_a, (l_raw)->len, (l_raw)->items)"),
+        code.contains("faber_list_u8_of(faber_a, (faber_t0)->len, (faber_t0)->items)"),
         "{code}"
     );
     assert!(
-        code.contains("faber_list_b8_of(faber_a, (l_plain)->len, (l_plain)->items)"),
+        code.contains("faber_list_b8_of(faber_a, (faber_t1)->len, (faber_t1)->items)"),
         "{code}"
     );
 }

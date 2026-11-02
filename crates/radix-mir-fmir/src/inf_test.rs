@@ -55,6 +55,7 @@ fn image_returning(constants: &[MirConstant]) -> (FmirBinaryImageFile, radix_typ
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: "0.84.0".to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -77,6 +78,7 @@ fn image_returning(constants: &[MirConstant]) -> (FmirBinaryImageFile, radix_typ
             table: types.snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program,
         device: None,
     };

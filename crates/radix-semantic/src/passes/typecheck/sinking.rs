@@ -1,10 +1,17 @@
-//! The sinking contract: `Sink<T>`.
+//! Recognition of the sinking contract: `Sink<T>`.
 //!
 //! Norma declares `implendum Sink<T> { functio sink(T res) → vacuum ⇥ E;
 //! functio flush() → vacuum ⇥ E }` under `@ radix contract "sinking"`.
 //! `s ⇜ x` is the operator form of `s.sink(x)` and dies on a failed write;
-//! `s.sink(x)` reports. This module owns recognition only; the glyph's typing
-//! rules come with the sink-into check (unit 0c4d3dc1-4).
+//! `s.sink(x)` reports.
+//!
+//! This module owns recognition only: it verifies the implendum's shape and
+//! records its `DefId` in `TypeTable::sinking_contract`, where the sink-into
+//! operand check (in `call.rs`) and the import-binding bookkeeping read it.
+//! The role registry — the annotation spelling and the shared method-name
+//! constants — lives in `radix_contract.rs`. Failures are named diagnostics;
+//! a unit with no recognized contract simply leaves the slot empty, and the
+//! sink-into check then declines by itself.
 
 use radix_hir::{DefId, HirInterface, HirInterfaceMethod};
 use radix_lexer::Span;
@@ -39,6 +46,9 @@ impl TypeChecker<'_> {
     }
 
     /// Record an imported implendum whose file interface names the role.
+    ///
+    /// The import carries no local source span, so a duplicate claim from
+    /// this path reports at the default (empty) span rather than a real one.
     pub(super) fn register_imported_sinking_contract(&mut self, def_id: DefId) {
         if self
             .resolver
@@ -50,6 +60,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Claim the sinking role for `def_id`, or report a duplicate when a
+    /// different implendum already holds it. Re-registering the same def
+    /// (for example once as a local item and once through its import) is
+    /// idempotent, never a duplicate.
     fn claim_sinking_contract(&mut self, def_id: DefId, span: Span) {
         match self.types.sinking_contract {
             Some(existing) if existing != def_id => {
@@ -61,6 +75,9 @@ impl TypeChecker<'_> {
     }
 
     /// `Name<T> { sink(T) → vacuum ⇥ E; flush() → vacuum ⇥ E }`, nothing else.
+    /// The two methods may appear in either order; the parameter of `sink`
+    /// must be the interface's own type parameter, and each method may
+    /// choose its own error identity.
     fn sinking_contract_shape_ok(&self, interface: &HirInterface) -> bool {
         let ([param], methods) = (
             interface.type_params.as_slice(),
@@ -89,7 +106,8 @@ impl TypeChecker<'_> {
         (is_sink(first) && is_flush(second)) || (is_flush(first) && is_sink(second))
     }
 
-    /// `→ vacuum ⇥ E`: the error identity is the contract's own choice.
+    /// `→ vacuum ⇥ E`: the error identity is the contract's own choice, so
+    /// only its presence is required, not a particular type.
     fn returns_vacuum_with_err(&self, method: &HirInterfaceMethod) -> bool {
         method
             .ret_ty

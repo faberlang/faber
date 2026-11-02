@@ -1,22 +1,38 @@
-//! Type-level index terms for indexed types (tensor shape is the first deployment).
+//! Structured index identities for sizes, capacities, and tensor shapes.
 //!
-//! Index terms include literals, declared size variables (`magnitudo N`),
-//! runtime extent identities, affine offsets, exact constant division, and tuple
-//! shapes. Arithmetic is represented structurally so equality, substitution,
-//! and runtime exactness checks never depend on rendered strings.
+//! Semantic lowering stores [`IndexExpr`] nodes in the index arena of [`crate::TypeTable`].
+//! Expressions name constants, size parameters, runtime origins, arithmetic obligations, or
+//! inference holes; a tuple gives ordered shape axes. This module owns term construction,
+//! concrete evaluation, broadcast-cotangent axis selection, and explicit-size spellings.
+//! Solving inference, proving runtime relations, and emitting checks belong to consumers.
 //!
-//! WHY: Indexed types treat container size as a static fact parallel to dtype.
-//! `Figura` in `tensor<T, Figura>` lowers into interned [`IndexExpr`] nodes.
+//! Every handle and nested handle must refer into the supplied table, with acyclic arithmetic
+//! edges. Symbols need the corresponding interner; local runtime-expression IDs need their
+//! originating HIR/call context. Helpers do not validate these namespaces. Invalid handles
+//! can panic, and cycles are not detected. Concrete arithmetic errors are returned without
+//! diagnostics; unknown scalar leaves remain `None`, never an invented extent. Mutating
+//! helpers append arena nodes and do not roll back on error. No I/O occurs here.
+//!
+//! Keep `Unspecified` (omitted shape) distinct from an empty tuple (known rank zero).
+//! `radix-semantic` consumes these terms for shape checking; MIR lowering carries runtime
+//! extent identities into executable shape checks rather than reparsing display strings.
 
 use crate::DefId;
 use radix_lexer::Symbol as LexSymbol;
 use serde::{Deserialize, Serialize};
 
-/// Arena index into a [`TypeTable`](crate::TypeTable) index store.
+/// Table-local handle into the index arena of a [`crate::TypeTable`].
+///
+/// The public `u32` field is an arena offset, not a portable shape identity. Construction
+/// does not check bounds. Equal offsets from unrelated tables need not denote equal terms;
+/// use the matching table's structural comparison when comparing separately stored terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct IndexId(pub u32);
 
-/// Identifier for an index inference metavariable (Gate 2).
+/// Identity of an index inference metavariable within its inference context.
+///
+/// The public numeric field names a hole, not an [`IndexId`] arena entry or a known extent.
+/// Solvers must preserve its namespace when substituting or merging terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct IndexVar(pub u32);
 
@@ -27,45 +43,62 @@ pub struct IndexVar(pub u32);
 /// local to one analyzed unit; function-parameter identities use declaration
 /// order so public callable shapes can cross module boundaries without
 /// serializing producer-local `DefId`s.
+///
+/// Numeric parameter/argument positions and axis indices are zero-based. Field paths are
+/// ordered outer-to-inner symbols from the matching interner; an empty path has no field
+/// projection. This enum records origins but neither reads a value nor checks axis bounds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RuntimeExtentId {
     /// A scalar runtime binding whose integer value is an extent.
     ScalarBinding(DefId),
     /// A scalar function argument used directly as a dimension, in parameter
-    /// declaration order. This form is portable across module interfaces.
+    /// declaration order (`parameter`, zero-based). This form is portable across module
+    /// interfaces when the callable parameter order is preserved.
     ScalarParameter { parameter: u32 },
-    /// An already-bound tensor value's shape axis.
+    /// Axis `axis` of the tensor named by `binding`, both in the analyzed unit's context.
     TensorBindingAxis { binding: DefId, axis: u32 },
-    /// An axis read from a record field rooted at a tensor-valued binding.
+    /// An axis read from a tensor field rooted at a record-valued binding.
     TensorFieldAxis {
+        /// Root record binding in the analyzed definition namespace.
         binding: DefId,
+        /// Ordered outer-to-inner field path in the accompanying interner.
         fields: Vec<LexSymbol>,
+        /// Zero-based axis of the tensor reached by the field path.
         axis: u32,
     },
-    /// A scalar expression result used as an extent (local to one HIR unit).
+    /// Scalar HIR node `expression` used as an extent, local to one analyzed unit.
     ScalarExpression { expression: u32 },
-    /// An axis read from an expression-produced tensor carrier.
+    /// Axis `axis` read from HIR tensor expression `expression`, local to one unit.
     ExpressionAxis { expression: u32, axis: u32 },
     /// An axis read from a tensor field inside an expression-produced record.
     ExpressionFieldAxis {
+        /// Root HIR expression identity in the originating analyzed unit.
         expression: u32,
+        /// Ordered outer-to-inner field path in the accompanying interner.
         fields: Vec<LexSymbol>,
+        /// Zero-based axis of the tensor reached by the field path.
         axis: u32,
     },
-    /// An axis of a value in a call's already-evaluated argument list.
+    /// Axis `axis` of call argument `argument`, after evaluation in that call's context.
     CallArgumentAxis { argument: u32, axis: u32 },
     /// An axis of a tensor field inside a call's already-evaluated argument.
     CallArgumentFieldAxis {
+        /// Zero-based position in this call's evaluated argument list.
         argument: u32,
+        /// Ordered outer-to-inner field path in the accompanying interner.
         fields: Vec<LexSymbol>,
+        /// Zero-based axis of the tensor reached by the field path.
         axis: u32,
     },
-    /// An axis of a formal tensor parameter, in function parameter order.
+    /// Axis `axis` of formal tensor `parameter`, in function declaration order.
     FunctionParameterAxis { parameter: u32, axis: u32 },
     /// An axis of a tensor field reached from a formal record parameter.
     FunctionParameterFieldAxis {
+        /// Zero-based position in the function's declaration-ordered parameters.
         parameter: u32,
+        /// Ordered outer-to-inner field path in the accompanying interner.
         fields: Vec<LexSymbol>,
+        /// Zero-based axis of the tensor reached by the field path.
         axis: u32,
     },
 }
@@ -74,7 +107,8 @@ pub enum RuntimeExtentId {
 ///
 /// Tuple nodes represent rank-n shapes (`[N, M]`). An empty tuple is rank-0
 /// (`tensor<T, []>`). [`IndexExpr::Unspecified`] is an internal bridge for
-/// legacy `tensor<T>` spellings.
+/// omitted `tensor<T>` shapes, not a known rank-zero shape. Arithmetic may be symbolic;
+/// direct construction does not enforce positive divisors or valid natural results.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IndexExpr {
     /// Compile-time natural literal, including `0`.
@@ -86,25 +120,31 @@ pub enum IndexExpr {
     /// Add a signed constant to another natural-number term.
     ///
     /// The term remains symbolic while its base is unknown. Evaluation reports
-    /// a negative or overflowing natural when the base becomes concrete.
+    /// a negative or overflowing natural when the base becomes concrete. `base` is a
+    /// same-table scalar term; `offset` is a signed additive constant.
     Affine { base: IndexId, offset: i128 },
     /// Divide a term by a positive natural constant, requiring exact division
-    /// whenever the numerator is known.
+    /// whenever the numerator is known. `numerator` is a same-table scalar term and
+    /// `divisor` must be nonzero; direct variant construction can violate this requirement.
     Divide { numerator: IndexId, divisor: u64 },
-    /// Rank-n compound shape.
+    /// Ordered axis terms; an empty vector is a known rank-zero shape.
     Tuple(Vec<IndexId>),
-    /// Inference hole; solved by the index inference pass (Stage 3+).
+    /// Inference hole whose constraints and eventual substitution belong to the solver.
     Infer(IndexVar),
-    /// Internal sentinel: source omitted `Figura` (pre-grammar bridge).
+    /// Internal sentinel for an omitted shape; not a scalar extent or an inference proof.
     Unspecified,
 }
 
 /// Failure while evaluating or constructing natural-number index arithmetic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexArithmeticError {
+    /// The division term or requested operation has a zero divisor.
     DivideByZero,
+    /// A concrete affine result is below zero.
     Negative,
+    /// A known numerator is not exactly divisible by its divisor.
     NonIntegral,
+    /// A combined signed offset or concrete natural result exceeds its carrier range.
     Overflow,
     /// The term is a tuple shape or the unspecified bridge, not one dimension.
     NotScalar,
@@ -113,11 +153,18 @@ pub enum IndexArithmeticError {
 /// Evaluate an index term when all of its leaves are statically known.
 ///
 /// Returns `Ok(None)` for parameters, runtime extents, and inference holes.
-/// Exact division and natural-number range are checked for concrete terms.
+/// Exact division and natural-number range are checked for concrete terms. A zero divisor
+/// is rejected even if its numerator is symbolic. Unknown bases defer their affine-range
+/// checks until a later evaluation; `Ok(None)` is not proof that every instantiation is valid.
+///
+/// The root and all visited children must be valid same-table handles with acyclic edges.
 ///
 /// # Errors
 /// Returns an error for non-scalar terms, negative or overflowing extents,
 /// division by zero, or a non-integral quotient.
+///
+/// # Panics
+/// Panics for an out-of-bounds visited index. Cyclic terms are not detected.
 pub fn evaluate_index_dimension(
     index_id: IndexId,
     types: &crate::TypeTable,
@@ -158,9 +205,15 @@ pub fn evaluate_index_dimension(
 /// Add a signed constant to an index term, folding known values and combining
 /// adjacent affine offsets.
 ///
+/// Returns a table-local literal for a concrete result, otherwise a structured symbolic
+/// term. May append an affine node even if subsequent evaluation fails; there is no rollback.
+///
 /// # Errors
 /// Returns an error for non-scalar terms or invalid concrete arithmetic,
 /// including negative or overflowing results.
+///
+/// # Panics
+/// Panics for an out-of-bounds visited index. Arithmetic edges must be acyclic.
 pub fn add_index_constant(
     types: &mut crate::TypeTable,
     base: IndexId,
@@ -179,10 +232,17 @@ pub fn add_index_constant(
 /// must be natural: `0 - 1 + 1` is therefore zero, while `0 - 1` is invalid.
 /// Lowerers use this helper across a complete additive chain, then call
 /// [`evaluate_index_dimension`] once at the expression boundary. Division
-/// remains a separate exactness boundary.
+/// remains a separate exactness boundary. This helper combines at most the outer affine
+/// node with `amount`; it does not evaluate the resulting natural or recursively normalize
+/// arbitrary manually constructed chains. Zero combined offset returns the base unchanged;
+/// otherwise a new arena term is appended.
 ///
 /// # Errors
-/// Returns an error for non-scalar terms or an overflowing combined offset.
+/// Returns an error for a tuple/unspecified base after peeling the outer affine node,
+/// or an overflowing combined `i128` offset.
+///
+/// # Panics
+/// Panics if the base or peeled base handle is outside the supplied table.
 pub fn compose_index_affine_constant(
     types: &mut crate::TypeTable,
     base: IndexId,
@@ -219,9 +279,16 @@ pub fn compose_index_affine_constant(
 /// Divide an index term by a positive constant, folding known values and
 /// retaining a structured exact-division obligation for symbolic terms.
 ///
+/// A symbolic numerator with divisor one is returned unchanged; otherwise success appends
+/// a literal or division node. A retained division is an obligation for later substitution
+/// or runtime checking, not proof that arbitrary runtime values divide exactly.
+///
 /// # Errors
 /// Returns an error for zero divisors, non-integral quotients, or invalid
-/// concrete numerator arithmetic.
+/// concrete numerator arithmetic, including a non-scalar numerator.
+///
+/// # Panics
+/// Panics for an out-of-bounds visited index. Arithmetic edges must be acyclic.
 pub fn divide_index_exact(
     types: &mut crate::TypeTable,
     numerator: IndexId,
@@ -248,25 +315,31 @@ pub fn divide_index_exact(
 }
 
 impl IndexExpr {
-    /// Whether this expression is the internal unspecified-shape bridge.
+    /// Test only this node for the omitted-shape sentinel; no child traversal or solving.
     #[must_use]
     pub fn is_unspecified(&self) -> bool {
         matches!(self, Self::Unspecified)
     }
 
-    /// Whether this expression is an inference hole awaiting constraints.
+    /// Test only this node for an inference-hole variant, without consulting solver state.
     #[must_use]
     pub fn is_infer(&self) -> bool {
         matches!(self, Self::Infer(_))
     }
 }
 
-/// Extract compile-time literal dimensions when every term is a natural literal.
+/// Extract ordered concrete dimensions, evaluating affine/exact-division terms as needed.
+///
+/// A scalar root yields a one-element vector; a tuple yields its dimensions, including
+/// `Some(vec![])` for rank zero. This does not mutate or solve the index arena.
 ///
 /// Returns `None` when a dimension is symbolic (`Param`, `Runtime`, `Infer`, or
 /// `Unspecified`), when its arithmetic has no concrete value (non-integral
 /// division, a negative offset, or overflow), or when the value does not fit
-/// the target `i64` representation.
+/// the target `i64` representation. Nested tuple dimensions also return `None`.
+///
+/// # Panics
+/// Panics for an out-of-bounds visited index. Arithmetic edges must be acyclic.
 #[must_use]
 pub fn i64s_from_literal_index(index_id: IndexId, types: &crate::TypeTable) -> Option<Vec<i64>> {
     match types.get_index(index_id) {
@@ -291,7 +364,17 @@ pub fn i64s_from_literal_index(index_id: IndexId, types: &crate::TypeTable) -> O
 /// `Some(axes)` where `axes` is a list of axis indices in operand-local
 /// space (0-indexed from the operand's own rank, not the padded rank).
 ///
-/// A non-tuple term counts as rank 1 and [`IndexExpr::Unspecified`] as rank 0.
+/// Axes are ascending and include only existing operand axes that expand from a literal
+/// one. Leading axes introduced by left-padding are deliberately omitted: consumers must
+/// account for rank removal separately. `Some(vec![])` means no existing axis needs reduction,
+/// not necessarily that operand and result have equal rank.
+///
+/// A non-tuple term counts as rank one and [`IndexExpr::Unspecified`] as rank zero. Non-one
+/// dimensions must compare equal via the table's structural index equality; symbolic
+/// constraints are not solved and arithmetic expressions are not evaluated to recognize one.
+///
+/// # Panics
+/// Panics for an out-of-bounds visited index. Compared term graphs must be acyclic.
 #[must_use]
 pub fn compute_cotangent_reduction_axes(
     operand_shape: IndexId,
@@ -337,6 +420,8 @@ pub fn compute_cotangent_reduction_axes(
     Some(axes)
 }
 
+/// Present shape roots uniformly for right-aligned broadcast comparison, without changing
+/// the arena. The omitted-shape bridge contributes no axes, unlike a symbolic scalar.
 fn dims_from_shape(shape_id: IndexId, types: &crate::TypeTable) -> Vec<IndexId> {
     match types.get_index(shape_id) {
         IndexExpr::Tuple(dims) => dims.clone(),
@@ -350,15 +435,16 @@ fn dims_from_shape(shape_id: IndexId, types: &crate::TypeTable) -> Vec<IndexId> 
     }
 }
 
+/// Broadcasting expands only a stored literal one here; no inference/evaluation is attempted.
 fn is_literal_one(id: IndexId, types: &crate::TypeTable) -> bool {
     matches!(types.get_index(id), IndexExpr::Literal(1))
 }
 
-/// Parse a NATURAL capacity spelling interned as a named type-argument ident.
+/// Parse a capacity spelling represented as a named type argument, such as `8` in `ascii<8>`.
 ///
-/// BB-1R interns `8` in `ascii<8>` as the decimal ident `"8"`. Only a pure
-/// ASCII-digit spelling is a capacity literal; other names are magnitudo
-/// params or non-natural rejects at the resolve site.
+/// Accepts a nonempty ASCII digit string fitting `u64`, including leading zeros. Empty text,
+/// overflow, whitespace, signs, and radix prefixes return `None`; callers decide whether a
+/// nonliteral name denotes a size parameter or is an invalid capacity.
 #[must_use]
 pub fn parse_natural_capacity(name: &str) -> Option<u64> {
     if !name.bytes().all(|b| b.is_ascii_digit()) {
@@ -388,14 +474,20 @@ pub enum ExplicitSize<'a> {
     Name(&'a str),
 }
 
-/// Spell one marked explicit size argument as the `Param` name it travels as.
+/// Prefix an explicit size operand for transport as a `Type::Param` name.
+///
+/// Copies the operand verbatim without validating or normalizing it. Callers must supply a
+/// natural, canonical shape spelling, or valid name if that interpretation is required.
 #[must_use]
 pub fn spell_explicit_size(operand: &str) -> String {
     format!("{EXPLICIT_SIZE_MARKER}{operand}")
 }
 
-/// Read a `Param` name back as a marked explicit size argument; `None` when
-/// the name is a plain type parameter.
+/// Interpret a marked `Type::Param` spelling, borrowing names from the input string.
+///
+/// Returns `None` for an absent marker or empty operand. Tries a natural first, then a
+/// canonical shape spelling, then treats any other nonempty operand as `Name`. Malformed
+/// numeric/shape-looking text therefore falls back to a name; name validity is not checked.
 #[must_use]
 pub fn parse_explicit_size(spelling: &str) -> Option<ExplicitSize<'_>> {
     let operand = spelling.strip_prefix(EXPLICIT_SIZE_MARKER)?;
@@ -418,7 +510,9 @@ pub fn spell_natural_shape(dims: &[u64]) -> String {
 }
 
 /// Read back a [`spell_natural_shape`] spelling: `[` natural dimensions
-/// separated by `, ` `]`. Any other text is not a spelled shape.
+/// separated by exactly `, ` `]`. `[]` yields an empty vector. Leading zeros in dimensions
+/// are accepted, but extra whitespace, empty dimensions, or a dimension outside `u64`
+/// returns `None`; this is not a general shape-expression parser.
 #[must_use]
 pub fn parse_spelled_shape(name: &str) -> Option<Vec<u64>> {
     let inner = name.strip_prefix('[')?.strip_suffix(']')?;

@@ -19,12 +19,9 @@
       "reason": "C has no package emit path yet: `faber emit -t c` fails closed on this package with the `package_target_unsupported` issue before any leaf gate or bits gate runs, so no C code is produced. The C build and run recipe arrives with the first carried leaf; re-measure this row then."
     },
     "clif": {
-      "outcome": "known-fail",
-      "phase": "run",
-      "failure_kind": "nonzero-exit",
-      "reason": "The clif-linked executable builds and runs but the `processus` exit route returns to the caller instead of ending the process, so the program aborts with `process exit returned unexpectedly` and exits 1 rather than the requested 3. This is the exit-status contract measured on the clif lane; re-measure this row when the clif lane carries the exit route.",
+      "outcome": "pass",
       "expect": {
-        "exit_nonzero": true
+        "exit": 3
       }
     },
     "ts": {
@@ -48,8 +45,8 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `process/process-exit` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the process leaf is not supported on the python target (route `processus:genera`)",
+      "reason": "The python target has no port of the process leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

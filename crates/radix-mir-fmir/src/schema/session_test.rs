@@ -262,6 +262,7 @@ fn session_image_round_trips_through_the_binary_codec() {
         entry: "main.fab".to_owned(),
         entry_function: "run_entry".to_owned(),
         toolchain: FmirTextToolchainSection {
+            device_mode: radix_types::DeviceMode::Explicit,
             faber_cli_version: "0.79.0".to_owned(),
         },
         runtime: FmirTextRuntimeSection {
@@ -279,6 +280,7 @@ fn session_image_round_trips_through_the_binary_codec() {
             table: TypeTable::new().snapshot(),
         },
         interner: vec!["main".to_owned()],
+        device_function_metadata: Vec::new(),
         program: MirProgram::new(),
         device: Some(device_section_with_session(Some(honest_session_section()))),
     };
@@ -603,6 +605,6 @@ fn session_section_version_ratchet_is_declared() {
     assert_eq!(EXECUTOR_PLAN_V2_VERSION, 2);
     assert_eq!(LEGACY_EXECUTOR_PLAN_SECTION_VERSION, 1);
     assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 8);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 11);
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
 }

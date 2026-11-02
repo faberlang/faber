@@ -68,6 +68,21 @@ fn run_on_default_route(source: &str) -> Result<Vec<String>, RunSourceError> {
     run_source(&session, "kernel-device-run.fab", &english(source), &mut host).map(|()| host.stdout_lines)
 }
 
+#[test]
+fn cpu_route_runs_f64_kernel_natively() {
+    let source = r"
+@ kernel
+@ public
+fn add_half(f64 value) → f64 {
+    return value + 0.5
+}
+main {
+    print add_half(1.25)
+}
+";
+    assert_eq!(run_on_cpu(source), ["1.75"]);
+}
+
 const TENSOR_READ_KERNEL: &str = r"
 @ kernel
 @ public
