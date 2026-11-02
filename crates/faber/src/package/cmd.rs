@@ -818,7 +818,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
 ///
 /// Callers hold the layout's build lock across this operation so crate files and the runtime
 /// plan cannot be interleaved with another build. `code` is already postprocessed; `meta == None`
-/// omits optional manifest metadata. `plan.library_crate` selects the library invocation and
+/// omits optional manifest metadata. `plan.is_library_crate()` selects the library invocation and
 /// `release` selects the build profile. Returns the builder's artifact path, which need not name
 /// a binary. Emission or Cargo failures are reported and terminate the process.
 #[cfg(feature = "hir-rust")]
@@ -832,7 +832,7 @@ fn emit_crate_and_build(
     if let Err(d) = emit_generated_crate_with_runtime_plan(layout, code, meta, plan) {
         fail_with_diagnostic(&d);
     }
-    let built = if plan.library_crate {
+    let built = if plan.is_library_crate() {
         invoke_cargo_build_library(layout, release)
     } else {
         invoke_cargo_build(layout, release)
@@ -908,7 +908,11 @@ fn single_file_rust_runtime_plan(
         non_runtime_routes: std::collections::BTreeSet::new(),
         library_path_deps: Vec::new(),
         // A file with no entry point cannot be a binary crate: build a library.
-        library_crate: analysis.hir.entry.is_none(),
+        crate_root: if analysis.hir.entry.is_none() {
+            super::RustCrateRoot::Library
+        } else {
+            super::RustCrateRoot::Binary
+        },
     })
 }
 
