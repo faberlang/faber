@@ -1,14 +1,17 @@
-//! Project product `[device]` settings into package-MIR preparation inputs.
+//! Project product `[device]` settings into package-MIR preparation inputs (`runner` feature).
 //!
-//! Reads the governing `faber.toml` through the strict product parser and returns owned
-//! `DeviceManifestConfig`: named `f32` inputs, optional image selection, optional steps,
-//! and an explicit payload opt-in bit. Discovery/read/selection errors and zero steps
-//! return diagnostics; a discovered layout without a manifest yields an empty config.
-//! This does not validate input shapes, build a device image, or open a device.
+//! Build-layout discovery supplies the governing manifest path. An absent manifest yields
+//! an empty `DeviceManifestConfig`; otherwise the strict product reader's settings become
+//! named `f32` inputs, optional portable-image selection/steps, and a payload opt-in bit.
+//! Discovery, read, selection, and zero-step errors stop the projection with diagnostics,
+//! not defaults.
+//! This reads configuration only: no MIR/type arenas are consumed, shapes checked, images
+//! built, devices opened, or files written. Runtime worker, safe-kernel, and CUDA-path policy
+//! are deliberately not part of this carrier.
 //!
-//! `faber_mir_seams` passes this projection to `radix::program::mir`, whose driver
-//! carries it into preparation. Portable-image encoding and manifest writing are owned
-//! by `radix::program::mir`; runtime selection is resolved separately by product commands.
+//! `faber_mir_seams` installs this callback for `radix::program::mir`. Its driver calls it
+//! after linking/lowering/validation and copies the result into `PreparedPackageMir`; device
+//! image construction consumes those settings later. Runtime selection remains separate.
 
 use std::path::Path;
 
@@ -16,17 +19,26 @@ use radix::module::diagnostics::Diagnostic;
 
 use radix::program::mir::DeviceManifestConfig;
 
-/// Read device-image defaults for an input accepted by package-layout discovery.
+/// Read device-image defaults for an input accepted by build-layout discovery.
 ///
-/// Rounds manifest inputs to `f32` without shape/range validation. `reference` and `cpu`
-/// are filtered out of image selection, but their input maps are retained. `declared`
-/// is true exactly when the resulting input map is nonempty or selection is present:
-/// an explicit `auto` opts in, while steps alone or an empty table do not. `steps == None`
-/// leaves the image builder's default intact.
+/// Returns owned settings; discovery or manifest loading may read files, but this does not
+/// run full product validation. Input names remain in sorted order and each flat element
+/// list is cast from `f64` to `f32`, allowing rounding and overflow without shape/range checks.
+/// `reference` and `cpu` are filtered out of image selection, but their input maps and steps
+/// are retained. An absent selection stays `None`, not an explicit `auto` request.
+///
+/// `declared` is true exactly when the resulting input map is nonempty or selection is
+/// present. Thus explicit `auto` or a named empty list opts in, while steps alone, a
+/// runtime-only request, or an empty table does not. `steps == None` leaves the image
+/// builder's default intact; a positive count is carried even when `declared` is false.
+/// Consumers must consult the opt-in bit rather than infer it from the step count.
 ///
 /// # Errors
-/// Returns discovery or strict manifest read/parse diagnostics, an unsupported device
-/// spelling, or `package_device_steps_zero`. Does not run full product validation.
+///
+/// Returns discovery or strict product-read diagnostics (including unknown fields and the
+/// retired device key), an unsupported device spelling, or `package_device_steps_zero`.
+/// Selection is checked before steps. Unlike the best-effort runtime setting probes, this
+/// propagates discovery errors even when caused by an unreadable or invalid manifest.
 pub(super) fn manifest_device_config(
     input: &Path,
 ) -> Result<DeviceManifestConfig, Vec<Diagnostic>> {
@@ -62,6 +74,8 @@ pub(super) fn manifest_device_config(
                 .with_arg("issue", "package_device_steps_zero"),
         ]);
     }
+    // Steps describe an opted-in payload, not the decision to construct one. A named
+    // input counts even when its list is empty; the image builder owns resource validation.
     let declared = !inputs.is_empty() || selection.is_some();
     Ok(DeviceManifestConfig {
         inputs,
