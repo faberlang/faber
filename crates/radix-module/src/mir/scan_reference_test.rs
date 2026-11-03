@@ -89,6 +89,22 @@ incipit {
 }
 
 #[test]
+fn grouped_scan_with_negative_offset_keys_keeps_reverse_prefixes_at_source_positions() {
+    let source = r"
+@ nucleum
+@ publica
+functio per_paritatem(tensor<f32, [6]> xs) → tensor<f32, [6]> {
+    redde scan via summa ex xs apud [i] pro i % 2 - 3 order descendens filum lane sit value { redde value }
+}
+incipit {
+    sit tensor<f32, [6]> xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    nota per_paritatem(xs)
+}
+";
+    assert_eq!(run(source), ["[9.0, 12.0, 8.0, 10.0, 5.0, 6.0]"]);
+}
+
+#[test]
 fn empty_scan_returns_an_empty_source_shaped_tensor() {
     let source = r"
 @ nucleum

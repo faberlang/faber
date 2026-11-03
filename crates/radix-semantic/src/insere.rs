@@ -3,7 +3,9 @@
 //! `radix-module` resolves authored `insere` paths before analysis and supplies
 //! `InsereFiles` through pass configuration. That driver owns file access,
 //! package-root discovery, path containment, and build-input tracking; this
-//! module stores its answers without normalizing paths or reading files.
+//! module stores its answers without normalizing paths or reading files. A
+//! supplied answer is trusted data, not proof that the driver enforced its path
+//! policy; callers constructing a table must uphold that boundary themselves.
 //!
 //! Keys are exact authored path spellings for one source module. Missing keys
 //! fail closed as `NoSourceRoot`, including analysis without driver context.
@@ -16,13 +18,16 @@
 use std::collections::BTreeMap;
 
 /// Why the driver could not supply an embedded file.
+/// No source span is stored: the fold attaches each occurrence's span when it
+/// reports a shared path's rejection. Other fold failures, such as invalid UTF-8
+/// or an unsupported slot type, are not driver rejections in this enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsereRejection {
     /// The path is absolute; embeds are package-relative only.
     AbsolutePath,
     /// The path leaves the package root (through `..` or a symlink).
     EscapesPackage,
-    /// No file exists at the resolved path.
+    /// No file exists at the resolved path, or the authored path normalizes to empty.
     Missing,
     /// The path could not be resolved or read (for example, a directory or
     /// insufficient permissions).
@@ -64,6 +69,7 @@ pub enum InsereSource {
 /// every lookup through the `NoSourceRoot` fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InsereFiles {
+    /// Exact authored keys, not canonical filesystem paths; no spans or dependency list.
     entries: BTreeMap<String, InsereSource>,
 }
 
@@ -102,7 +108,9 @@ impl InsereFiles {
 /// so raw embedded text must use that representation as well. Backslash, quote,
 /// newline, carriage return, tab, and NUL are escaped; other Unicode scalars
 /// are retained. Empty input produces an empty payload. This performs no UTF-8
-/// validation because `text` is already a Rust string.
+/// validation because `text` is already a Rust string. Input must be decoded
+/// text, not an already escaped literal payload: existing backslashes are escaped
+/// again. This helper does not normalize newlines or Unicode.
 #[must_use]
 pub fn textus_literal_payload(text: &str) -> String {
     let mut payload = String::with_capacity(text.len());
@@ -124,7 +132,9 @@ pub fn textus_literal_payload(text: &str) -> String {
 ///
 /// Returns exactly two digits per byte, including leading zeroes, with no
 /// prefix, quotes, separators, or UTF-8 interpretation. Empty input produces
-/// an empty payload, suitable for interning as a HIR byte literal.
+/// an empty payload, suitable for interning as a HIR byte literal. Unlike text
+/// escaping, each input byte is encoded independently; embedded NUL and arbitrary
+/// non-UTF-8 data require no special failure path.
 #[must_use]
 pub fn octeti_literal_payload(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";

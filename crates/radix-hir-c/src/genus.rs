@@ -688,10 +688,10 @@ impl Emitter<'_> {
     /// arguments are not inspected here. Authored family spellings survive in some HIR
     /// annotations, so both locale spellings are matched.
     pub(crate) fn ignorable_annotation(&self, annotation: &radix_hir::HirAnnotation) -> bool {
-        match self.names.resolve_symbol(annotation.family) {
-            "private" | "internal" | "privata" | "interna" | "public" | "publica" => true,
-            _ => false,
-        }
+        matches!(
+            self.names.resolve_symbol(annotation.family),
+            "private" | "internal" | "privata" | "interna" | "public" | "publica"
+        )
     }
 
     /// Resolve and invoke an instance method, passing the receiver after the optional arena.

@@ -5,13 +5,20 @@
 //! giving away unmarked locals, branch snapshots, repeated-loop-move checks, and capture checks for
 //! directly named closure locals. It neither builds the region CFG nor decides region liveness.
 //!
-//! Callers supply resolved HIR and seed constants, unmarked parameters, and iteration bindings
-//! before checking their uses. `reset` clears body-local facts but preserves the module constant
-//! index. An exclusive source goes through the parent's move checker; an unmarked path records the
-//! argument span so a later use can blame the transfer and suggest `copy`. Reassigning a whole path
+//! Callers supply resolved, typed HIR with the parent's matching type arena and seed constants,
+//! unmarked parameters, and iteration bindings before checking their uses. `reset` clears
+//! body-local facts but preserves the module constant index. An exclusive source goes through the
+//! parent's move checker; an unmarked path records the argument span so a later use can blame the
+//! transfer and suggest `copy`. Reassigning a whole path
 //! revives it; assigning a projection does not. Branch callers restore a common snapshot before
 //! each sibling and join only continuing paths. These snapshots are not a copy of all
-//! borrow-checker state.
+//! borrow-checker state. A join retains a binding's death if any supplied continuing path retains
+//! it; it does not require every path to consume the binding.
+//!
+//! The parent's call checker chooses acquisition policy before entering this module, including
+//! giving a copy destination precedence over an argument's explicit marker. These helpers do not
+//! validate parameter types, argument arity, or the consistency of argument and destination modes.
+//! They can update transfer facts even when an earlier check has already diagnosed the call.
 //!
 //! All effects are in-memory updates to `BorrowChecker` and its accumulated semantic diagnostics.
 //! Rejected sources are still traversed for ordinary use errors. The loop and divergence helpers
@@ -44,15 +51,19 @@ const ISSUE_MOVED_NAME_CAPTURED: &str = "moved_name_captured_by_closure";
 
 /// Additional definition-keyed facts for `own` arguments in one borrow-checker run.
 ///
+/// All keys belong to the input HIR's definition namespace, shared with `BorrowChecker::states`.
+/// Entries are not removed merely because a lexical block ends; distinct HIR definition IDs
+/// keep a body-local binding from being mistaken for a later binding with the same spelling.
 /// Empty maps mean no restriction, pending transfer, move site, or recorded capture respectively;
 /// they do not certify that the parent's ordinary borrow/move state permits an operation.
 #[derive(Default)]
 pub(super) struct OwnArgState {
-    /// Module-level constants (survive per-function resets).
+    /// Module-level constants, indexed before body traversal and retained across body resets.
     module_consts: FxHashSet<DefId>,
     /// Bindings that may not be passed as `own`, with the issue naming why.
     unpassable: FxHashMap<DefId, &'static str>,
-    /// Unmarked locals given away by `own`; a later use rejects the call.
+    /// Unmarked locals given away by `own`; a later use rejects the call. Repeated transfers
+    /// replace the stored span after checking the previous pending transfer as a use.
     pending: FxHashMap<DefId, radix_lexer::Span>,
     /// Most recently recorded `own` argument span, retained for repeated-loop diagnostics.
     move_spans: FxHashMap<DefId, radix_lexer::Span>,
@@ -130,6 +141,8 @@ impl BorrowChecker<'_> {
                     self.own.unpassable.get(def_id).copied()
                 };
                 if let Some(issue) = issue {
+                    // Report the source-category restriction first, but retain ordinary use
+                    // checking so a rejected transfer does not hide an earlier dead-name error.
                     self.error(SemanticErrorKind::ModeMismatch, issue, expr.span);
                     self.check_expr(expr);
                     return;
@@ -138,6 +151,9 @@ impl BorrowChecker<'_> {
                     self.own.move_spans.insert(*def_id, expr.span);
                     self.move_from_expr(expr);
                 } else {
+                    // The transfer is tentative for a nonexclusive source: only a later access
+                    // disproves that this was its final use. Check before inserting so a second
+                    // transfer diagnoses the earlier one rather than erasing its blame site.
                     self.check_expr(expr);
                     self.own.pending.insert(*def_id, expr.span);
                     self.own.move_spans.insert(*def_id, expr.span);
@@ -216,7 +232,8 @@ impl BorrowChecker<'_> {
     /// Restore the snapshot's two fact classes on the currently known definitions.
     ///
     /// Definitions absent from `marks.moved` become unmoved; this neither restores lexical scopes
-    /// nor rolls back diagnostics or the auxiliary move-span and capture maps.
+    /// nor rolls back diagnostics or the auxiliary move-span and capture maps. Borrow counts are
+    /// unchanged: the caller's scoped borrow ledger, not these marks, owns borrow release.
     pub(super) fn restore_marks(&mut self, marks: &FlowMarks) {
         for (def_id, state) in &mut self.states {
             state.moved = marks.moved.contains(def_id);
@@ -226,8 +243,10 @@ impl BorrowChecker<'_> {
 
     /// Merge may-be-dead facts from branches the caller considers able to continue.
     ///
-    /// The caller must exclude diverging branches. An empty input clears both fact classes; when
-    /// several pending entries name one binding, the last supplied branch supplies its blame span.
+    /// The caller must exclude diverging branches. The current branch visitors retain the incoming
+    /// snapshot when no branch continues; this helper does not make that choice itself. An empty
+    /// input clears both fact classes; when several pending entries name one binding, the last
+    /// supplied branch supplies its blame span.
     pub(super) fn join_marks(&mut self, branches: Vec<FlowMarks>) {
         let mut moved = FxHashSet::default();
         let mut pending = FxHashMap::default();
@@ -259,6 +278,8 @@ impl BorrowChecker<'_> {
             return;
         }
         let mut repeated: Vec<(DefId, radix_lexer::Span)> = Vec::new();
+        // Only entry-known roots can be consumed again on the next iteration. A binding declared
+        // in the body denotes a fresh per-iteration value even though this traversal sees one ID.
         for (def_id, state) in &self.states {
             if state.moved
                 && !entry.moved.contains(def_id)
@@ -305,8 +326,10 @@ impl BorrowChecker<'_> {
 
     /// Reject a direct call if any recorded capture is moved or awaiting a transfer error.
     ///
-    /// `span` is the call site to blame. Non-path callees and unrecorded closures are ignored;
-    /// this is not alias analysis for closure values. One diagnostic covers all dead captures.
+    /// `span` is the call site to blame. The parent invokes this after checking call arguments, so
+    /// an argument that consumes a capture can make it dead for this check. Non-path callees and
+    /// unrecorded closures are ignored; this is not alias analysis for closure values. One
+    /// diagnostic covers all dead captures without consuming pending errors or reviving captures.
     pub(super) fn check_closure_call(&mut self, callee: &HirExpression, span: radix_lexer::Span) {
         let HirExpressionKind::Path(closure) = &callee.kind else {
             return;
@@ -346,7 +369,8 @@ pub(super) fn block_diverges(block: &HirBlock) -> bool {
 ///
 /// A `rumpe` inside a nested loop only leaves that inner loop, and a `redde` inside a closure
 /// returns from the closure, so neither stops the outer body from repeating. Any qualifying exit
-/// is enough: this visitor does not prove reachability or that every path leaves.
+/// is enough: this visitor does not prove reachability or that every path leaves. Only loop depth
+/// is tracked; a breakable non-loop block does not establish a separate break target here.
 fn block_may_leave(block: &HirBlock) -> bool {
     let mut finder = LeaveFinder {
         found: false,
@@ -358,11 +382,14 @@ fn block_may_leave(block: &HirBlock) -> bool {
 
 /// Syntactic exit search that stops at closure boundaries and tracks nested loop depth.
 struct LeaveFinder {
+    /// Sticky result: later statements cannot undo an observed possible exit.
     found: bool,
+    /// Zero denotes the loop body being checked, not the absence of an enclosing loop.
     loop_depth: u32,
 }
 
 impl HirVisitor for LeaveFinder {
+    /// Treat a return at any loop depth as an exit, but count breaks only at depth zero.
     fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
         let leaves = match stmt.kind {
             HirStatementKind::Redde(_) => true,
@@ -376,6 +403,7 @@ impl HirVisitor for LeaveFinder {
         radix_hir::visit::walk_stmt(self, stmt);
     }
 
+    /// Exclude closure returns and keep nested-loop breaks from suppressing an outer-loop error.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Clausura(..) => {}
@@ -396,10 +424,12 @@ impl HirVisitor for LeaveFinder {
 /// Collect all path IDs for later filtering against the closure creation environment.
 #[derive(Default)]
 struct PathCollector {
+    /// Syntactic references in walker order, with repeated uses deliberately retained.
     paths: Vec<DefId>,
 }
 
 impl HirVisitor for PathCollector {
+    /// Keep nested closure references too; filtering against known outer IDs happens afterward.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let HirExpressionKind::Path(def_id) = &expr.kind {
             self.paths.push(*def_id);

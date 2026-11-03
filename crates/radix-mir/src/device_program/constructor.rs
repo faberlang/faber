@@ -826,7 +826,7 @@ pub fn build_device_program(
                     interner,
                     &device_program,
                     &builder.wiring,
-                    cycle,
+                    &cycle,
                 )),
             },
         )?;
@@ -874,7 +874,7 @@ pub fn build_device_program(
                     interner,
                     &device_program,
                     &builder.wiring,
-                    OrderCycle {
+                    &OrderCycle {
                         launches: vec![edge.producer, edge.consumer],
                         flow_edge: Some(super::DataFlowPair {
                             buffer: edge.buffer,
@@ -1018,6 +1018,8 @@ impl<'a> KernelBuilder<'a> {
         // which disagree with the whole-function buffer indices the emitters
         // lay out (`v ⊙ v + x` would bind `v` at slot 0).
         if let Ok(signature) = &whole_signature
+            // Recipes in static loops must be expanded before choosing a single recipe plan.
+            && !crate::kernel_decomposition::requires_static_expansion(function)
             && let Ok(plan) = kernel_plan_for_function(function, signature, self.validation)
         {
             let plan = match plan {
@@ -1114,8 +1116,8 @@ impl<'a> KernelBuilder<'a> {
         self.emit_decomposition_subchains(
             function,
             &decomposition,
-            subchain_validation,
-            base_entry,
+            &subchain_validation,
+            &base_entry,
             &return_tuple_locals,
             &mut subchain_output_buffer_ids,
         )?;
@@ -1137,11 +1139,12 @@ impl<'a> KernelBuilder<'a> {
         &mut self,
         function: &MirFunction,
         decomposition: &crate::kernel_decomposition::KernelDecomposition,
-        subchain_validation: crate::MirValidationContext<'_>,
-        base_entry: String,
+        subchain_validation: &crate::MirValidationContext<'_>,
+        base_entry: &str,
         return_tuple_locals: &[MirLocalId],
         subchain_output_buffer_ids: &mut BTreeMap<(usize, u32), BufferId>,
     ) -> Result<(), DeviceProgramBuildError> {
+        let function = decomposition.source_function(function);
         for (subchain_index, subchain) in decomposition.subchains.iter().enumerate() {
             let synthetic = decomposition.subchain_function(
                 function,
@@ -1149,7 +1152,7 @@ impl<'a> KernelBuilder<'a> {
                 subchain_validation.types.as_table(),
             );
             let contract =
-                collection_op_contract(&synthetic, &subchain_validation).map_err(|error| {
+                collection_op_contract(&synthetic, subchain_validation).map_err(|error| {
                     DeviceProgramBuildError::KernelPlan {
                         function: function.id,
                         detail: error.message,
@@ -1164,7 +1167,7 @@ impl<'a> KernelBuilder<'a> {
                     explicit_output_subchain_signature(
                         &synthetic,
                         output_param,
-                        &subchain_validation,
+                        subchain_validation,
                         self.interner,
                     )
                 })
@@ -1178,7 +1181,7 @@ impl<'a> KernelBuilder<'a> {
                 (None, Some(contract)) => subchain_signature_for_emission_with_source(
                     &synthetic,
                     contract,
-                    &subchain_validation,
+                    subchain_validation,
                     &subchain.outputs,
                     Some(function),
                 )
@@ -1196,7 +1199,7 @@ impl<'a> KernelBuilder<'a> {
                         transformer_subchain_signature_for_emission_with_source(
                             &synthetic,
                             op,
-                            &subchain_validation,
+                            subchain_validation,
                             &subchain.outputs,
                             Some(function),
                         )
@@ -1219,11 +1222,11 @@ impl<'a> KernelBuilder<'a> {
                         let mut signature = if subchain_has_runtime_shaped_buffer(
                             &synthetic,
                             &subchain.outputs,
-                            &subchain_validation,
+                            subchain_validation,
                         ) {
                             elementwise_subchain_signature_for_emission(
                                 &synthetic,
-                                &subchain_validation,
+                                subchain_validation,
                                 &subchain.outputs,
                             )
                             .map_err(|error| {
@@ -1235,7 +1238,7 @@ impl<'a> KernelBuilder<'a> {
                         } else {
                             MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
                                 &synthetic,
-                                &subchain_validation,
+                                subchain_validation,
                                 self.interner,
                             )
                             .map_err(|error| DeviceProgramBuildError::KernelAbi {
@@ -1258,7 +1261,7 @@ impl<'a> KernelBuilder<'a> {
                 }
             };
             let entry = if decomposition.subchains.len() == 1 {
-                base_entry.clone()
+                base_entry.to_owned()
             } else {
                 format!("{base_entry}__{subchain_index}")
             };
@@ -2129,7 +2132,7 @@ fn cycle_witness(
     interner: &Interner,
     program: &DeviceProgram,
     wiring: &HostWiring,
-    cycle: OrderCycle,
+    cycle: &OrderCycle,
 ) -> DependencyCycleWitness {
     let mir = validated.program();
     let entry = crate::names::MirNames::new(mir, validated.validation().types.as_table(), interner)
@@ -2158,14 +2161,14 @@ fn cycle_witness(
             host_call: wiring.first_call(function.id, entry),
         }
     };
-    let (writer_launch, reader_launch) = match &cycle.flow_edge {
+    let (writer_launch, reader_launch) = match cycle.flow_edge.as_ref() {
         Some(edge) => (edge.producer, edge.consumer),
         None => (
             cycle.launches.first().copied().unwrap_or(LaunchId(0)),
             cycle.launches.get(1).copied().unwrap_or(LaunchId(0)),
         ),
     };
-    let buffer = cycle.flow_edge.map(|edge| {
+    let buffer = cycle.flow_edge.as_ref().map(|edge| {
         let name = program.buffer_registry().buffer(edge.buffer).map_or_else(
             || edge.buffer.0.to_string(),
             |entry| entry.identity.name.clone(),

@@ -2051,6 +2051,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Read retained struct-field metadata, following aliases only. Unknown
     /// fields and non-struct bases are diagnosed; applied types and references
     /// are not implicitly normalized by this lookup.
+    ///
+    /// WHY: structural records are a deliberate non-goal in this witness
+    /// lookup. Validation accepts record field projection, so record reads in
+    /// ordinary code lower and run; only generic-call witness inference refuses
+    /// them. No source in the tree projects a record field at a generic-call
+    /// witness — the simulations' tensor-bearing aggregates are nominal
+    /// classes — so a `Type::Record` arm needs a reproducing source first
+    /// (pinned by `record_field_at_generic_call_witness_fails_closed`).
     fn field_projection_ty(&mut self, base_ty: MirType, field: Symbol, span: Span) -> Option<MirType> {
         match self.types().get(base_ty.semantic_id()) {
             Type::Struct(def_id) => self

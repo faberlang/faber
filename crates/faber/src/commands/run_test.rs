@@ -1068,6 +1068,7 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
             );
             if mode == "explicit" {
                 let stderr = String::from_utf8_lossy(&output.stderr);
+                // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes refusal identity only through rendered stderr.
                 assert!(
                     stderr.contains("SEM008") || stderr.contains("SEM010"),
                     "{stderr}"

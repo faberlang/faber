@@ -1,34 +1,27 @@
-//! Pattern lowering for `discerne` and other binding-sensitive forms.
+//! Pattern classification and binding allocation during AST-to-HIR lowering.
 //!
-//! Patterns sit on a different boundary than ordinary expressions: an
-//! identifier may either refer to an existing variant or introduce a fresh local
-//! binding. This module makes that distinction explicit by resolving known
-//! variants through the resolver while allocating new `DefId`s for names that
-//! the pattern binds.
+//! `stmt.rs` supplies parser patterns for `discerne` arms and literal case values
+//! for `elige`. The caller owns arm scopes: binding patterns allocate synthetic
+//! `DefId`s and immediately enter names in the lowerer's current scope. Resolver
+//! definitions, type handles, and symbols must share the lowerer's arenas. This
+//! module does not decide exhaustiveness, scrutinee compatibility, or constructor
+//! payload arity; those checks belong to typecheck and later HIR analyses.
 //!
-//! Boundary: in comes a parser `Pattern` (or `Literal`) plus the shared
-//! `Lowerer`; out goes an `HirPattern` whose fresh bindings are already
-//! entered into the lowerer's local scopes. The callers are the `discerne`
-//! arm lowering and the `elige` case values in `stmt` (each arm opens its own
-//! scope before its patterns lower) and expression lowering, which reuses
-//! `lower_literal`.
+//! Bare names are classified as variants, types, or fresh recovery bindings;
+//! qualified patterns consult namespace/parent identity before applicable bare
+//! fallbacks. The resolver, not this fallback, decides source-name admission.
+//! Outputs are `HirPattern` trees, updated local bindings, interned pattern types,
+//! and qualified-path presentation witnesses. Matching or-pattern alternatives
+//! share the first alternative's binding IDs when their ordered names agree.
+//! Type-test candidates remain unresolved until typecheck sees the scrutinee.
 //!
-//! INVARIANTS
-//! ==========
-//! - Fresh pattern bindings are immediately added to the lowering scope so guard
-//!   and arm bodies can resolve them like ordinary locals.
-//! - Variant patterns preserve the resolved variant `DefId`; constructor arity
-//!   and payload typing remain typecheck responsibilities.
-//! - Literal patterns lower through the same HIR literal taxonomy used by
-//!   expressions, keeping match analysis and expression analysis aligned.
-//! - Unsupported pattern policies still emit diagnostics and choose a recoverable
-//!   HIR shape instead of aborting lowering.
-//!
-//! ERROR STRATEGY
-//! ==============
-//! Mutable pattern bindings are parsed but not semantically implemented here.
-//! Lowering records the diagnostic and keeps the binding structure so later
-//! phases can still report useful errors in the rest of the arm.
+//! Invalid shapes append lowering diagnostics and retain a recoverable pattern:
+//! for example, refused literals become `Literal(Nil)` and rejected qualified
+//! paths become wildcards. Mutable payload bindings are diagnosed but still
+//! allocated. Neither a returned pattern nor a placeholder proves validity;
+//! the semantic coordinator stops before typecheck on lowering errors. No files
+//! are read, no tools run, and no pattern is executed here. Shared literal
+//! representation mapping is owned by `literal.rs`, not this policy layer.
 
 use super::Lowerer;
 use crate::{IndexExpr, Type};
@@ -39,12 +32,21 @@ use radix_syntax::{
     TypeFormLevel,
 };
 
-/// Lower a parser pattern into HIR while establishing any new bindings.
+/// Lower one parser pattern and make its introduced names visible to the arm body.
 ///
-/// This entry point preserves the central pattern distinction: variant names
-/// refer to existing definitions, while binding names allocate fresh `DefId`s
-/// in the current scope. It intentionally does not validate constructor payload
-/// types or exhaustiveness; those remain later analysis responsibilities.
+/// The caller must open the arm's local scope before calling and close it after
+/// lowering the body; this function does not isolate bindings itself. Variant
+/// references retain resolver IDs, while locals use the lowerer's synthetic-ID
+/// range. Type-test types are interned in the shared type table. Constructor
+/// payload types, arity, and exhaustiveness are not validated here. An empty
+/// or-pattern remains `Or([])` for later analysis to reject.
+///
+/// # Errors
+///
+/// Appends diagnostics for unsupported binding mutability, invalid type bindings,
+/// bad literals, and rejected qualified references, retaining recovery patterns.
+/// A returned tree can also defer unresolved variant metadata or or-pattern
+/// binding disagreements to typecheck; it is not evidence of successful analysis.
 pub fn lower_pattern(lowerer: &mut Lowerer, pattern: &Pattern) -> HirPattern {
     match pattern {
         Pattern::Wildcard(span) => {
@@ -62,9 +64,9 @@ pub fn lower_pattern(lowerer: &mut Lowerer, pattern: &Pattern) -> HirPattern {
 
 /// Record the diagnostic for a mutable payload binding.
 ///
-/// Mutable pattern bindings are parsed but not semantically implemented here
-/// (see the module error strategy); the binding structure is kept so later
-/// phases still report useful errors for the rest of the arm.
+/// Records `mutable_pattern_binding` without discarding names, so lowering the
+/// rest of the arm can still resolve them. The diagnostic makes this recovery
+/// tree ineligible to continue through the normal analysis pipeline.
 fn reject_mutable_pattern_binding(lowerer: &mut Lowerer, mutability: AstMutability) {
     if mutability == AstMutability::Mutable {
         lowerer.error("mutable_pattern_binding");
@@ -87,6 +89,9 @@ fn lower_or_pattern(lowerer: &mut Lowerer, alternatives: &[Pattern]) -> HirPatte
     let Some(first) = lowered_patterns.first() else {
         return HirPattern::Or(Vec::new());
     };
+    // Lowering alternatives eagerly creates different IDs for the same arm-visible
+    // names. Reconcile identities only after their ordered binding lists agree;
+    // otherwise a positional rewrite could silently join unrelated bindings.
     let canonical = pattern_bindings(first);
     if lowered_patterns.iter().skip(1).all(|alternative| {
         pattern_bindings(alternative)
@@ -113,7 +118,8 @@ fn pattern_bindings(pattern: &HirPattern) -> Vec<(radix_hir::DefId, radix_lexer:
 
 /// Pre-order accumulation of every binding position: direct bindings,
 /// aliases (the alias first, then the wrapped pattern), type-test bindings,
-/// and the nested alternatives of variant and or-patterns.
+/// and the children of variant and or-patterns. Names are not deduplicated:
+/// positional agreement, including repeated names, drives ID reconciliation.
 fn collect_pattern_bindings(
     pattern: &HirPattern,
     bindings: &mut Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
@@ -138,8 +144,10 @@ fn collect_pattern_bindings(
     }
 }
 
-/// Replace every binding `DefId` in `pattern` with the canonical list's
-/// entry at the same binding position.
+/// Replace binding IDs with canonical IDs at the same traversal positions.
+///
+/// The caller must first establish equal ordered binding-name lists, which also
+/// proves that the canonical list has the required length. Names are unchanged.
 fn rewrite_pattern_bindings(
     pattern: &mut HirPattern,
     canonical: &[(radix_hir::DefId, radix_lexer::Symbol)],
@@ -148,7 +156,7 @@ fn rewrite_pattern_bindings(
     rewrite_pattern_bindings_at(pattern, canonical, &mut index);
 }
 
-/// Positional rewrite engine for [`rewrite_pattern_bindings`]. `index`
+/// Positional rewrite engine for `rewrite_pattern_bindings`. `index`
 /// walks the same pre-order that `collect_pattern_bindings` produces, so
 /// the canonical list and the walker agree on binding order by construction.
 fn rewrite_pattern_bindings_at(
@@ -183,8 +191,8 @@ fn rewrite_pattern_bindings_at(
 
 /// Lower a type-test pattern: `ty`, `ty as alias`, or `ty { bindings }`.
 ///
-/// The type expression lowers through the ordinary type path, with pattern
-/// capacity holes normalized away first (see [`normalize_pattern_width_hole`]).
+/// The type expression lowers through the ordinary type path, then any
+/// top-level capacity hole is normalized by `normalize_pattern_width_hole`.
 /// A bare named type that also resolves to exactly one variant carries that
 /// variant as `candidate`; typecheck lets the scrutinee decide — a candidate
 /// that is a member of the scrutinee's union wins over the named type, and
@@ -193,7 +201,10 @@ fn rewrite_pattern_bindings_at(
 ///
 /// Bindings: `as alias` binds the whole matched value under the alias name;
 /// a binding list accepts exactly one name (an empty list is refused, extras
-/// are refused beyond the first) and binds it to the tested value.
+/// are refused beyond the first) and binds it to the tested value. For a list,
+/// the first field's alias wins over its label. `binding: None` means no value
+/// name was requested, or an empty binding list was diagnosed; `candidate: None`
+/// means no unambiguous bare variant was found, not a failed type check.
 fn lower_type_pattern(
     lowerer: &mut Lowerer,
     ty_expr: &TypeExpr,
@@ -250,7 +261,9 @@ fn lower_type_pattern(
 /// A capacity hole in a pattern means "any member of this family", not an
 /// unresolved type that must be solved by a value witness. Lowering it to the
 /// unbounded family keeps the pattern checkable and prevents finalization from
-/// reporting an unrelated unsolved-capacity error.
+/// reporting an unrelated unsolved-capacity error. Only the outer array, text,
+/// ASCII, or byte capacity is widened; nested types and concrete capacities are
+/// unchanged. Any replacement type is interned in the lowerer's type table.
 fn normalize_pattern_width_hole(lowerer: &mut Lowerer, ty: crate::TypeId) -> crate::TypeId {
     let width_hole =
         |capacity: crate::IndexId| matches!(lowerer.types.get_index(capacity), IndexExpr::Infer(_));
@@ -277,21 +290,22 @@ fn normalize_pattern_width_hole(lowerer: &mut Lowerer, ty: crate::TypeId) -> cra
 /// that resolves as a type lowers as a type-test pattern (the body comments
 /// give the exact lookup order); anything else introduces a fresh binding.
 /// The optional bind suffix then wraps that core: `as alias` binds the whole
-/// value, and a binding list supplies variant-payload names.
+/// value, and a binding list supplies variant-payload names. An unknown name
+/// with a binding list still becomes a `Variant` carrying the new synthetic ID;
+/// this helper does not establish that constructor metadata exists. Typecheck
+/// diagnoses missing variant metadata. The normal resolver rejects bare names
+/// that are not members or types; the fresh-binding fallback is not a separate
+/// source-language catch-all rule.
 fn lower_ident_pattern(
     lowerer: &mut Lowerer,
     ident: &radix_syntax::Ident,
     bind: Option<&PatternBind>,
 ) -> HirPattern {
     lowerer.current_span = ident.span;
-    // Ident patterns are ambiguous until resolver state is consulted: a known
-    // variant is a constructor pattern, otherwise the name introduces a binding.
-    // Variants no longer occupy the bare scope table, so a failed bare lookup
-    // falls back to the per-union namespace (exactly one defining union keeps
-    // today's single-union behavior; a multi-union bare name is reported by the
-    // resolve pass and must never silently become a binding here — it falls
-    // through to the non-variant binding path only when the diagnostic already
-    // failed closed at resolve time).
+    // Resolver-level variants take precedence over type tests and new locals.
+    // Per-union lookup is needed because variant names are not necessarily in
+    // the ordinary scope table. An ambiguous result supplies no candidate here;
+    // the normal pipeline relies on resolution to diagnose that ambiguity.
     let known_variant = lowerer
         .resolver
         .lookup(ident.name)
@@ -364,22 +378,26 @@ fn lower_ident_pattern(
     }
 }
 
-/// Lower a path pattern as an explicit variant reference.
+/// Resolve a path pattern as a variant reference or a qualified imported type.
 ///
-/// Path syntax is already a reference form, so this does not allocate a binding
-/// for the terminal segment. Payload names still allocate fresh locals.
-/// A two-segment path (`A.X`) resolves the terminal segment against the
-/// penultimate segment's union when it names one. A path with leading path
-/// segments (`a.A.X`) resolves the leading path as a real qualifier first — a
-/// prefix that is not a real qualifier fails closed as an unknown variant, so
-/// `missing.A.X` must never silently bind the local `A.X`; a qualified
-/// imported parent resolves through the imported union's parent link, because
-/// two imported unions may share a terminal variant name. Otherwise the
-/// terminal segment resolves through the bare table and the per-union
-/// namespace, so single-union bare variants keep resolving exactly as before.
-/// A two-segment path whose namespace pair names an imported type
-/// (`geo.Circle`) lowers as a type pattern instead of a variant reference, the
-/// qualified twin of the bare imported-name classification.
+/// No terminal name enters the local scope merely by appearing in the path.
+/// Three or more segments require `qualified_variant_path` to identify a variant;
+/// failure records `unknown_variant` and returns a wildcard, without a bare-name
+/// fallback. For two segments, a visible enum child wins. Otherwise the shared
+/// qualified lookup is consulted, but currently returns `NotQualified` for paths
+/// this short; the namespace's imported-type lookup can then select a type test.
+/// That path lowers through `lower_type_pattern`, including any binding suffix.
+///
+/// When no child or imported type is selected, or the path has one segment,
+/// ordinary terminal lookup and unambiguous bare-variant lookup are tried.
+/// A miss allocates an unregistered synthetic ID rather than a local
+/// binding; this is recovery metadata for typecheck, not a resolved constructor.
+/// Empty paths record `empty_path_pattern` and become wildcards. Resolved or
+/// fallback variant paths with at least two segments are offered to the
+/// presentation recorder, which keeps only recognized module/enum prefixes.
+/// Payload bindings and whole-value aliases use the caller's current scope.
+/// Earlier resolution owns diagnostics for a two-segment reference missing a
+/// child of a known parent; lowering's terminal fallback does not redo that check.
 fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
     lowerer.current_span = path.span;
     let Some(last) = path.segments.last() else {
@@ -415,17 +433,9 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
         {
             variant_def
         } else {
-            // The penultimate segment names no visible enum (imported types are
-            // reached through their namespace, so `token.TokenKind.Palabra`
-            // never binds `TokenKind` in scope). A qualified imported parent
-            // (`a.A.X`) resolves through the imported union's parent link
-            // BEFORE any bare fallback: two imported unions may share the
-            // terminal variant name, and a miss against an identified
-            // variant-bearing parent fails closed instead of synthesizing an
-            // identity or binding through another union. Anything else falls
-            // back to the terminal segment's own identity through the bare
-            // table and the per-union namespace — exactly the single-segment
-            // policy.
+            // Keep the shared lookup before imported-type classification. It returns
+            // NotQualified for two segments, leaving the type/terminal fallbacks
+            // below; earlier resolution diagnoses missing children of known enums.
             let symbols: Vec<radix_lexer::Symbol> =
                 path.segments.iter().map(|ident| ident.name).collect();
             match lowerer.resolver.qualified_variant_path(&symbols) {
@@ -531,8 +541,8 @@ fn lower_pattern_bindings(
 /// Bind an alias name to the whole lowered pattern shape.
 ///
 /// The alias is a fresh local even when the wrapped pattern resolves to a
-/// variant. This lets arm bodies refer to both destructured payloads and the
-/// original matched value when later phases support that distinction.
+/// variant. The wrapper preserves a whole-value binding alongside any nested
+/// payload bindings; typecheck assigns it the scrutinee's expected type.
 fn lower_alias_pattern(
     lowerer: &mut Lowerer,
     alias: &radix_syntax::Ident,
@@ -544,15 +554,22 @@ fn lower_alias_pattern(
     HirPattern::Alias(alias_def_id, alias.name, Box::new(pattern))
 }
 
-/// Lower a literal pattern through the expression literal taxonomy.
+/// Lower a literal case value, applying pattern-specific refusals first.
 ///
-/// Shared with expression lowering, so a literal means the same thing in a
-/// pattern and in an expression. Four payloads are refused as patterns —
-/// JSON values, regex and forma literals, and NaN (which never equals
-/// itself, so a NaN pattern could never match) — each recording its
-/// diagnostic and lowering to `Nil` so the rest of the arm still lowers.
-/// Other literals map through `literal_to_hir`; a mapping failure arrives as
-/// a legacy message string and is converted into a stable issue fact.
+/// `lit` must use the lowerer's interner; `span` becomes the diagnostic location.
+/// This function changes no bindings and assigns no type. It is used by parser
+/// literal patterns and by `elige` case-value lowering, not by expression
+/// lowering. Successful representation mapping is shared through `literal_to_hir`.
+///
+/// # Errors
+///
+/// JSON, regex, and forma payloads record `json_valor_pattern`,
+/// `regex_literal_pattern`, and `forma_literal_pattern`, respectively. A
+/// `Literal::Float` NaN records `nan_pattern` because NaN cannot equal itself;
+/// `FloatText` is mapped without that guard. Mapping failures go through the
+/// lowerer's message-to-issue conversion. Every refusal returns `Literal(Nil)`
+/// so the enclosing arm can keep lowering; that placeholder must not be treated
+/// as an accepted nil case when diagnostics are present.
 pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPattern {
     lowerer.current_span = span;
     let literal = match lit {
@@ -585,11 +602,20 @@ pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPat
     HirPattern::Literal(literal)
 }
 
-/// Lower a negated number literal pattern (`casu -1`) over its magnitude.
+/// Lower a negated literal case value while keeping its sign outside the payload.
 ///
-/// The sign stays on the pattern because `HirLiteral::Int` is an unsigned
-/// magnitude. A NaN magnitude (`-nonnumerus` in `elige`) is rejected exactly
-/// like a bare NaN pattern; any non-number payload is not a case value.
+/// The caller supplies the unsigned operand and the whole pattern's diagnostic
+/// span. Numeric `Int`, `BigInt`, `Float`, and `FloatText` payloads become
+/// `NegatedLiteral` so integer magnitudes need not fit a signed representation.
+/// No scope is opened and no bindings are created.
+///
+/// # Errors
+///
+/// First applies `lower_literal`, preserving its diagnostics. A resulting
+/// `Literal(Nil)` is forwarded unchanged, whether it came from an authored nil
+/// or diagnostic recovery. Other nonnumeric literals record
+/// `elige_case_value_shape` and become wildcards. Scrutinee compatibility and
+/// whether this dispatch form permits literal arms remain later checks.
 pub fn lower_negated_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPattern {
     match lower_literal(lowerer, lit, span) {
         HirPattern::Literal(

@@ -1365,18 +1365,21 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check `+ - * / % ÷` operands with exact integer constants where possible.
+    /// Check `+ - * / % ÷` operands with exact host integer constants where possible.
     ///
     /// A trapping-integer peer does not force an exact integer constant to its width.
     /// Float, word, bit-word, and inference peers may supply literal context instead.
-    /// `expected` is an optional enclosing hint; this returns operand types and
-    /// annotations, not a validated result pair.
+    /// Device functions use the peer-shaped path. `expected` is an optional enclosing
+    /// hint; this returns operand types and annotations, not a validated result pair.
     fn check_arithmetic_operands(
         &mut self,
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> (TypeId, TypeId) {
+        if self.current_device_function {
+            return self.check_arithmetic_operands_legacy(lhs, rhs, expected);
+        }
         match (
             integer_range::is_const_int(lhs),
             integer_range::is_const_int(rhs),
@@ -1676,11 +1679,7 @@ impl TypeChecker<'_> {
                 self.scalar_arithmetic(op, lhs, rhs, lhs_ty, rhs_ty, expected)
             }
             HirBinOp::TrueDiv => {
-                let (lhs_ty, rhs_ty) = if self.current_device_function {
-                    self.check_arithmetic_operands_legacy(lhs, rhs, expected)
-                } else {
-                    self.check_arithmetic_operands(lhs, rhs, expected)
-                };
+                let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2714,10 +2713,11 @@ impl TypeChecker<'_> {
 
     /// Check bitwise/shift operands before bit-word and integer-range admission.
     ///
-    /// Integer constants remain exact where possible, while typed peers can shape
-    /// literals. Bit-word peers shape non-shift literals to their bit width; a bit-word
-    /// shift count instead remains an integer, not another bit word. `expected` is
-    /// optional context, and the returned pair can carry diagnostics or error types.
+    /// Host integer constants remain exact where possible, while typed peers can
+    /// shape literals. Bit-word peers shape non-shift literals to their bit width;
+    /// a bit-word shift count instead remains an integer, not another bit word.
+    /// Device functions use the ordinary literal/peer path. `expected` is optional
+    /// context, and the returned pair can carry diagnostics or error types.
     fn check_integer_operands(
         &mut self,
         op: HirBinOp,
@@ -2727,33 +2727,35 @@ impl TypeChecker<'_> {
     ) -> (TypeId, TypeId) {
         // A shift count is an integer of any width, never a `bN`.
         let shift = matches!(op, HirBinOp::Shl | HirBinOp::Shr);
-        match (
-            integer_range::is_const_int(lhs),
-            integer_range::is_const_int(rhs),
-        ) {
-            (true, true) if !self.const_pair_is_legacy(expected) => {
-                return (self.check_const_operand(lhs), self.check_const_operand(rhs));
-            }
-            (true, false) => {
-                let rhs_ty = self.check_expr(rhs);
-                if !shift && let Some(lhs_ty) = self.bits_peer_literal(lhs, rhs_ty) {
-                    return (lhs_ty, rhs_ty);
+        if !self.current_device_function {
+            match (
+                integer_range::is_const_int(lhs),
+                integer_range::is_const_int(rhs),
+            ) {
+                (true, true) if !self.const_pair_is_legacy(expected) => {
+                    return (self.check_const_operand(lhs), self.check_const_operand(rhs));
                 }
-                return (self.check_const_beside(lhs, rhs_ty, expected), rhs_ty);
-            }
-            (false, true) => {
-                let lhs_ty = self.check_expr(lhs);
-                if self.bits_width_of(lhs_ty).is_some() {
-                    if shift {
-                        return (lhs_ty, self.check_expr(rhs));
-                    }
-                    if let Some(rhs_ty) = self.bits_peer_literal(rhs, lhs_ty) {
+                (true, false) => {
+                    let rhs_ty = self.check_expr(rhs);
+                    if !shift && let Some(lhs_ty) = self.bits_peer_literal(lhs, rhs_ty) {
                         return (lhs_ty, rhs_ty);
                     }
+                    return (self.check_const_beside(lhs, rhs_ty, expected), rhs_ty);
                 }
-                return (lhs_ty, self.check_const_beside(rhs, lhs_ty, expected));
+                (false, true) => {
+                    let lhs_ty = self.check_expr(lhs);
+                    if self.bits_width_of(lhs_ty).is_some() {
+                        if shift {
+                            return (lhs_ty, self.check_expr(rhs));
+                        }
+                        if let Some(rhs_ty) = self.bits_peer_literal(rhs, lhs_ty) {
+                            return (lhs_ty, rhs_ty);
+                        }
+                    }
+                    return (lhs_ty, self.check_const_beside(rhs, lhs_ty, expected));
+                }
+                _ => {}
             }
-            _ => {}
         }
         if is_numeric_literal(lhs) && !is_numeric_literal(rhs) {
             let rhs_ty = self.check_expr(rhs);

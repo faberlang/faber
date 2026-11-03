@@ -1,17 +1,20 @@
 //! Binding-level initialization lattice for definite-assignment analysis.
 //!
 //! `passes/definite_assignment.rs` owns the HIR walk, binding-to-state map,
-//! reachability decisions, and diagnostics. This module only defines states and
-//! the pure merge operation for incoming paths: a read is definitely initialized
-//! only when every represented path assigned the binding. It neither tracks
-//! fields separately nor decides write-once or optional-parameter policy.
-//! No arena, mutable side table, diagnostics, or I/O is involved here.
+//! choice of incoming paths, and diagnostics. This module only defines states
+//! and their pure merge: a read is definitely initialized only when every
+//! represented path assigned the binding. It does not establish which paths
+//! actually reach a join, track fields separately, or decide write-once or
+//! optional-parameter policy. No arena, mutable side table, diagnostics, or I/O
+//! is involved here.
 
 /// Initialization knowledge for one binding at an analysis point.
 ///
 /// The default is `Unassigned`. This value carries no binding ID; the analysis
 /// stores it under a root `DefId` and joins states only for that same binding.
 /// `MaybeAssigned` cannot justify a read or prove that no prior write occurred.
+/// These states summarize the caller's modeled paths, not a count of writes;
+/// assigning an already initialized binding does not require a fourth state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum InitState {
     /// No represented incoming path has assigned the binding.
@@ -40,8 +43,14 @@ impl InitState {
     /// initialized on every incoming path. `Unassigned ∧ Unassigned` stays
     /// `Unassigned` (preserves the pre-join state of untouched bindings); any
     /// mixed pair degrades to `MaybeAssigned`. `MaybeAssigned` is absorbing,
-    /// including when joined with itself. The caller must exclude paths that
-    /// do not reach the join; this operation has no unreachable-state sentinel.
+    /// including when joined with itself. Joins are commutative, associative,
+    /// and idempotent, so incoming-path order does not affect the result.
+    ///
+    /// There is no unreachable-state sentinel or identity element: in particular,
+    /// `Unassigned` is a real incoming-path fact, not an empty accumulator. Fold
+    /// nonempty path lists starting with their first state. A caller seeking a
+    /// reachability-aware result must exclude paths that cannot reach the join;
+    /// this operation does not filter them.
     #[must_use]
     pub fn join_paths(self, other: Self) -> Self {
         match (self, other) {

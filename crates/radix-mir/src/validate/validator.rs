@@ -96,9 +96,9 @@ unsafe impl Send for DetachedMir {}
 /// field fails the build until it is classified here: `types` is covered by the
 /// uniqueness argument, every other field must be `Send`.
 #[allow(dead_code)]
-fn detached_fields_are_send(context: MirValidationContext<'static>, program: MirProgram) {
+fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &MirProgram) {
     fn assert_send<T: Send>(_: &T) {}
-    assert_send(&program);
+    assert_send(program);
     let MirValidationContext {
         types: _,
         layouts,
@@ -131,35 +131,35 @@ fn detached_fields_are_send(context: MirValidationContext<'static>, program: Mir
         closure_environments,
         ad_routes,
     } = context;
-    assert_send(&layouts);
-    assert_send(&interner);
-    assert_send(&functions);
-    assert_send(&grid_reduce_helper_indexes);
-    assert_send(&method_defs);
-    assert_send(&external_function_identities);
-    assert_send(&package_product);
-    assert_send(&struct_fields);
-    assert_send(&struct_field_order);
-    assert_send(&variant_field_order);
-    assert_send(&display_names);
-    assert_send(&display_tokens);
-    assert_send(&struct_type_params);
-    assert_send(&struct_contracts);
-    assert_send(&enum_type_params);
-    assert_send(&optional_struct_fields);
-    assert_send(&nullable_struct_fields);
-    assert_send(&opaque_structs);
-    assert_send(&sermo_def);
-    assert_send(&meus_def);
-    assert_send(&tuus_def);
-    assert_send(&json_struct_field_keys);
-    assert_send(&variant_parents);
-    assert_send(&enum_variants);
-    assert_send(&variant_positions);
-    assert_send(&variant_fields);
-    assert_send(&scalar_value_domains);
-    assert_send(&closure_environments);
-    assert_send(&ad_routes);
+    assert_send(layouts);
+    assert_send(interner);
+    assert_send(functions);
+    assert_send(grid_reduce_helper_indexes);
+    assert_send(method_defs);
+    assert_send(external_function_identities);
+    assert_send(package_product);
+    assert_send(struct_fields);
+    assert_send(struct_field_order);
+    assert_send(variant_field_order);
+    assert_send(display_names);
+    assert_send(display_tokens);
+    assert_send(struct_type_params);
+    assert_send(struct_contracts);
+    assert_send(enum_type_params);
+    assert_send(optional_struct_fields);
+    assert_send(nullable_struct_fields);
+    assert_send(opaque_structs);
+    assert_send(sermo_def);
+    assert_send(meus_def);
+    assert_send(tuus_def);
+    assert_send(json_struct_field_keys);
+    assert_send(variant_parents);
+    assert_send(enum_variants);
+    assert_send(variant_positions);
+    assert_send(variant_fields);
+    assert_send(scalar_value_domains);
+    assert_send(closure_environments);
+    assert_send(ad_routes);
 }
 
 impl DetachedMir {
