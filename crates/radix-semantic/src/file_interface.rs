@@ -7,11 +7,16 @@
 //! projection belong to `Resolver` in `scope.rs`.
 //!
 //! Snapshot inputs must use finite, coherent type/index graphs and a matching interner and
-//! resolver. Structural snapshots replace arena-local type, index, symbol, and definition
-//! references with owned data; imports rebuild them in the consumer's arenas. Nominal shells must
-//! be registered before importing their payloads. A canonical nominal identity never falls back to
-//! an unrelated short name. Ordered parameter and argument lists remain ordered; these records do
-//! not themselves validate declaration legality.
+//! resolver. Type snapshots replace arena-local type, index, symbol, and definition references
+//! with owned data; imports rebuild them in the consumer's arenas. Nominal shells must be
+//! registered before importing their payloads. A canonical nominal identity never falls back to
+//! an unrelated short name. Parameter and argument order is significant; type-table constructors
+//! may canonicalize other shapes. These records do not themselves validate declaration legality.
+//!
+//! Callable signatures cannot establish body eligibility, device roles, or body availability.
+//! Declaration-aware producers attach those facts separately; import checks an attached
+//! eligibility proof's signature/channel shape but does not reanalyze its body. Source channels
+//! are markers, not embedded HIR, and canonical body bytes remain opaque here.
 //!
 //! Conversion returns `FileInterfaceError` for unsupported or unresolved facts rather than guessing
 //! a type. Imports may extend the type/index arenas and interner before failing; there is no
@@ -435,11 +440,12 @@ pub struct InterfaceMethodExport {
 
 /// Structural type tree independent of a producer's type and symbol arenas.
 ///
-/// Vector children preserve semantic order; record keys are owned spellings in sorted order.
-/// Nominal leaves need the consumer's resolver, but no variant carries a producer `DefId`.
+/// Tuple elements and applied arguments are positional; record keys are owned spellings in sorted
+/// order. Nominal leaves need the consumer's resolver, but no variant carries a producer `DefId`.
 /// This is not a lossless type codec: aliases expand, interval steps are omitted, and bounded text
 /// and ASCII types have no supported snapshot. Import uses type-table constructors, which can
-/// canonicalize a structural shape such as a bounded `b8` list into a byte-buffer type.
+/// canonicalize a bounded `b8` list into a byte-buffer type, reduce a full-width integer range,
+/// or sort union/intersection members by consumer-local type ID.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceTypeSnapshot {
     /// A primitive semantic kind, with no arena references.
@@ -613,8 +619,10 @@ pub enum InterfaceIndexSnapshot {
 ///
 /// Semantic signature snapshots preserve return wrappers as stored. Syntax-built interfaces can
 /// instead carry the raw return type plus async/generator flags; import supplies missing wrappers.
-/// Declaration-only axis, device, and tensor-policy facts require a producer with declaration or
-/// analysis metadata: converting a `FuncSig` alone cannot establish them.
+/// Declaration-only axis, eligibility, device, and tensor-policy facts require a producer with
+/// declaration or analysis metadata: converting a `FuncSig` alone cannot establish them.
+/// `import_interface_callable_with_resolver` validates an attached eligibility contract, then
+/// returns only the semantic signature; `scope.rs` installs the other facts in separate tables.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceCallable {
     /// Ordered generic-declaration parameters (`typus`/`magnitudo`) with
@@ -637,19 +645,32 @@ pub struct InterfaceCallable {
     /// Whether return-shape reconstruction uses a generator result.
     pub is_generator: bool,
     /// Closed typed-body proof, independent of authored device roles.
-    /// Function-type and syntax-only snapshots never assert this fact.
-    pub eligibility: Option<InterfaceEligibilityContract>,
-    /// v2 device contract (`@ nucleum`) riding the callable export (DFV2-3).
     ///
-    /// `None` for ordinary callables and for function-type snapshots; the
-    /// device fact exists only where an exporting declaration carries the
-    /// annotation. The role fact never travels without the body channel.
+    /// `None` means no proof was attached, not that the body was rejected. Function-type and
+    /// syntax-only snapshots never assert this fact. A declaration-aware producer must establish
+    /// the body proof before attaching it; `eligibility_contract_valid` checks only its portable
+    /// signature and channel requirements.
+    pub eligibility: Option<InterfaceEligibilityContract>,
+    /// Authored device role, launch visibility, and body channel for an exported `@ nucleum`.
+    ///
+    /// `None` supplies no device contract, as for ordinary callables and function-type snapshots.
+    /// The role always travels with an explicit body channel, which can still be `Missing`.
     pub device: Option<InterfaceDeviceContract>,
 }
 
 impl InterfaceCallable {
-    /// A transported proof must retain its exact concrete signature and a
-    /// source body. This checks the contract shape, not the producer's body.
+    /// Check that an attached eligibility proof still has its required signature and body channel.
+    ///
+    /// Returns `true` when `eligibility` is `None`: absence is not malformed and does not prove
+    /// eligibility. `ScalarF32V1` requires `Source`, no generic parameters or tensor-policy
+    /// requirements, synchronous non-generator posture, no separate error channel, and an exact
+    /// `SizedNumeric(Fractus, F32)` return. Every value parameter must have that same exact type,
+    /// use `Owned`, and have `optional`, `sponte`, and `axis` unset. Zero parameters are allowed;
+    /// equivalent aliases or primitive `fractus` do not satisfy the exact snapshot match.
+    ///
+    /// This is a read-only shape check. It does not inspect a body or its dependencies, confirm a
+    /// source provider, check device metadata, or grant runtime permission or launchability.
+    /// `Canonical` and `Missing` both fail the current proof's source-channel requirement.
     #[must_use]
     pub fn eligibility_contract_valid(&self) -> bool {
         let Some(contract) = &self.eligibility else {
@@ -696,16 +717,34 @@ impl InterfaceCallable {
     }
 }
 
-/// Versioned ordinary-callable proof. Runtime permission and launchability
-/// are deliberately absent: consumers must obtain those at their callsite.
+/// Versioned body-eligibility assertion for an ordinary callable, not a runtime permission.
+///
+/// The analyzed export builder in `radix-program` uses
+/// [`crate::passes::kernel_eligibility::scalar_f32_helpers`] to establish the body/dependency proof
+/// before attaching this record. Public fields do not enforce that provenance. Consumers must also
+/// check the enclosing [`InterfaceCallable::eligibility_contract_valid`]; neither the assertion nor
+/// that shape check grants a device role, launchability, or permission at a particular call site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceEligibilityContract {
+    /// Versioned proof domain established for the producer's analyzed body and dependencies.
     pub proof: InterfaceEligibilityProof,
+    /// Availability of the proved body; the current proof accepts only `Source`.
+    ///
+    /// No body is embedded by that marker. `Canonical` or `Missing` makes the enclosing callable's
+    /// eligibility contract invalid rather than degrading it to an absent proof.
     pub body: InterfaceBodyChannel,
 }
 
+/// Closed body-proof domains understood by callable eligibility transport.
+///
+/// A variant identifies a producer-established subset, not a request to analyze the body here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterfaceEligibilityProof {
+    /// Concrete synchronous scalar-f32 helper subset with closed local dependencies.
+    ///
+    /// The producer's `scalar_f32_helpers` body scan narrows the general eligibility report to this
+    /// subset. The enclosing callable must also pass `eligibility_contract_valid`; signature shape
+    /// alone cannot establish this proof.
     ScalarF32V1,
 }
 
@@ -727,12 +766,12 @@ pub struct InterfaceTensorEdgePolicyRequirement {
 /// that a particular backend can execute it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceDeviceContract {
-    /// `@ nucleum` (compute Kernel) or `@ nucleum fragment` (composition
-    /// Fragment). Mirrors `MirDeviceRole`; graphics `@ fragment` never
-    /// appears here.
+    /// `@ nucleum` compute role or `@ nucleum fragment` composition role.
+    /// Graphics `@ fragment` is a different annotation and never appears here.
     pub role: InterfaceDeviceRole,
-    /// Launch-surface gate: `@ publica`/`@ public` marks a launchable entry;
-    /// an unmarked device function is a module-internal helper.
+    /// Launch-surface visibility from `@ publica`/`@ public`.
+    /// Only a public `Kernel` is an entry candidate; a `Fragment` remains a composition helper.
+    /// Visibility alone does not establish body availability or backend support.
     pub visibility: InterfaceDeviceVisibility,
     /// Explicit body availability and source for cross-unit composition.
     pub body: InterfaceBodyChannel,
@@ -755,7 +794,7 @@ impl InterfaceDeviceContract {
 /// Device role carried by an exported `@ nucleum` callable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceDeviceRole {
-    /// `@ nucleum` — device function; launchable entry when public.
+    /// `@ nucleum` compute function; an entry candidate when public and backed by a usable body.
     Kernel,
     /// `@ nucleum fragment` — composition helper, never a dispatch stage.
     Fragment,
@@ -764,17 +803,18 @@ pub enum InterfaceDeviceRole {
 /// Launch visibility carried by an exported device callable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceDeviceVisibility {
-    /// `@ nucleum @ publica` — dispatch/reflection entry in the consumer.
+    /// Public device surface; a dispatch/reflection entry only when the role is `Kernel`.
     Public,
-    /// Unmarked `@ nucleum` — composable helper, never a launch entry.
+    /// Unmarked device surface: helper-only visibility, never a launch entry.
     Private,
 }
 
-/// Availability channel for cross-module device composition, separate from a callable's signature.
+/// Body availability for cross-module composition and eligibility, separate from a signature.
 ///
 /// `Source` is an availability marker, not embedded HIR. `Canonical` owns an opaque payload; its
 /// consumer validates compatibility. `Missing` records that neither route is usable so a consumer
-/// can refuse composition rather than silently treating a signature as a body.
+/// can refuse composition rather than silently treating a signature as a body. Device contracts
+/// admit both usable channels; the current ordinary-callable eligibility proof requires `Source`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterfaceBodyChannel {
     /// The exporter's source body is available to this consumer (the
@@ -806,8 +846,9 @@ pub struct InterfaceCanonicalBody {
 impl InterfaceCanonicalBody {
     /// Own the supplied bytes and compute a lowercase, 16-digit FNV-1a/64 digest.
     ///
-    /// Empty bytes are accepted and hashed. No decoding occurs, and the digest is not a
-    /// cryptographic authenticity check.
+    /// Empty bytes are accepted and hashed. The digest covers only `template`, not `device_mode`;
+    /// consumers must check profile compatibility separately. No decoding occurs, and the digest
+    /// is not a cryptographic authenticity check.
     #[must_use]
     pub fn new(template: Vec<u8>, device_mode: radix_types::DeviceMode) -> Self {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -976,7 +1017,12 @@ pub enum FileInterfaceError {
     /// An export builder cannot express a tensor edge-policy requirement; type conversion here
     /// does not itself construct this variant.
     TensorEdgePolicyRequirementUnsupported,
+    /// An attached callable eligibility proof fails its exact signature/body-channel requirements.
+    /// This does not mean the body was analyzed and rejected; import only checks contract shape.
     EligibilityContractInvalid,
+    /// Capacity or shape arithmetic is non-scalar, divides by zero, or has a known negative,
+    /// overflowing, or non-integral result. Symbolic terms retain their obligations for later
+    /// checking instead of requiring a concrete value here.
     InvalidIndexArithmetic(radix_types::IndexArithmeticError),
 }
 
@@ -1441,8 +1487,9 @@ pub fn snapshot_contract_ref_with_identity(
 /// # Errors
 ///
 /// Propagates type-import failures, including unknown/ambiguous nominals and invalid index
-/// arithmetic. Returns `NominalTypeUnsupported` with kind `Interface` for a non-interface base, any
-/// size argument, or any other imported shape that cannot be represented by `ContractRef`.
+/// arithmetic or invalid eligibility contracts in nested callable types. Returns
+/// `NominalTypeUnsupported` with kind `Interface` for a non-interface base, any size argument,
+/// or any other imported shape that cannot be represented by `ContractRef`.
 ///
 /// # Panics
 ///
@@ -1526,8 +1573,9 @@ fn snapshot_nominal_type(
 ///
 /// # Errors
 ///
-/// Returns `FileInterfaceError` for any nested nominal or invalid index arithmetic, including
-/// failures in nested callable types. Use `import_interface_type_with_resolver` for nominals.
+/// Returns `FileInterfaceError` for any nested nominal, invalid index arithmetic, or invalid
+/// eligibility contract in a nested callable type. Use `import_interface_type_with_resolver` for
+/// nominals.
 pub fn import_interface_type(
     snapshot: &InterfaceTypeSnapshot,
     types: &mut TypeTable,
@@ -1547,7 +1595,8 @@ pub fn import_interface_type(
 /// # Errors
 ///
 /// Returns `FileInterfaceError` for missing, ambiguous, or unknown canonical nominals, unavailable
-/// builtins, and invalid known index arithmetic, including failures in nested callable types.
+/// builtins, invalid known index arithmetic, or an invalid eligibility contract in a nested
+/// callable type.
 ///
 /// # Panics
 ///
@@ -1868,15 +1917,18 @@ fn import_nominal_type(
 ///
 /// Preserves generic/value parameter order, defaults, modes, and flags. Reconstructs absent return
 /// wrappers from async/generator flags, moving a separate error type into a newly created async
-/// wrapper. Axis markers, tensor-policy requirements, and device contracts are not fields of
-/// `FuncSig` and must be installed separately by declaration-aware consumers. The resolver and
-/// arenas must be coherent, with nominal shells registered. Allocations are not rolled back on
-/// error.
+/// wrapper. Axis markers, tensor-policy requirements, eligibility proofs, and device contracts are
+/// not fields of `FuncSig` and must be installed separately by declaration-aware consumers. An
+/// attached eligibility contract must pass `eligibility_contract_valid` before signature import;
+/// its body is not reanalyzed. The resolver and arenas must be coherent, with nominal shells
+/// registered. Allocations are not rolled back on error.
 ///
 /// # Errors
 ///
-/// Returns `FileInterfaceError` when any parameter, return, alternate-exit, constraint alternative,
-/// or type-valued default fails type import, including nominal and index-arithmetic failures.
+/// Returns `EligibilityContractInvalid` before importing signature types if the attached proof's
+/// signature or channel is invalid. Also returns `FileInterfaceError` when any parameter, return,
+/// alternate-exit, constraint alternative, or type-valued default fails type import, including
+/// nominal, index-arithmetic, and nested eligibility-contract failures.
 ///
 /// # Panics
 ///
@@ -1933,7 +1985,8 @@ fn import_callable_return_shape(
 ///
 /// Declaration-only metadata deliberately stays outside `FuncSig`. Defaults are copied by their own
 /// variant without verifying that they match the declared parameter sort; producers own that
-/// invariant.
+/// invariant. Eligibility is checked before arena mutation so an inconsistent attached proof cannot
+/// be silently discarded when the signature is reduced to `FuncSig`.
 fn import_interface_callable_inner(
     callable: &InterfaceCallable,
     types: &mut TypeTable,
@@ -2006,9 +2059,10 @@ fn import_interface_callable_inner(
 ///
 /// Generic and value parameter order, constraints, defaults, return/error types, and
 /// async/generator flags are copied from `sig`. Tensor-policy requirements start empty, parameter
-/// `axis` flags start false, and `device` is `None`; a declaration-aware builder must attach these
-/// separately. The signature, resolver, arenas, and symbols must come from one analysis; inputs are
-/// not mutated. No exporting-module identity fallback is supplied for local nominals.
+/// `axis` flags start false, and `eligibility` and `device` are `None`; a declaration-aware builder
+/// must attach these separately. The signature, resolver, arenas, and symbols must come from one
+/// analysis; inputs are not mutated. No exporting-module identity fallback is supplied for local
+/// nominals.
 ///
 /// # Errors
 ///
@@ -2033,9 +2087,9 @@ pub fn snapshot_interface_callable_with_resolver(
 ///
 /// Generic and value parameter order, constraints, defaults, return/error types, and
 /// async/generator flags are copied from `sig`. Tensor-policy requirements start empty, parameter
-/// `axis` flags start false, and `device` is `None`; a declaration-aware builder must attach these
-/// separately. The signature, resolver, arenas, and symbols must come from one analysis; inputs are
-/// not mutated. `module_identity` has the same fallback semantics as
+/// `axis` flags start false, and `eligibility` and `device` are `None`; a declaration-aware builder
+/// must attach these separately. The signature, resolver, arenas, and symbols must come from one
+/// analysis; inputs are not mutated. `module_identity` has the same fallback semantics as
 /// `snapshot_interface_type_with_identity`; `None` leaves local nominals identity-less when the
 /// resolver supplies no identity.
 ///
@@ -2151,9 +2205,9 @@ fn snapshot_interface_callable_inner(
             .transpose()?,
         is_async: sig.is_async,
         is_generator: sig.is_generator,
-        // A semantic `FuncSig` carries no device fact; the v2 contract is
-        // attached by the export-surface builders that know the declaration's
-        // annotations and body availability (DFV2-3).
+        // A semantic `FuncSig` carries neither a body proof nor an authored device role.
+        // Export builders with analyzed bodies attach proofs separately from role/body channels;
+        // inferring either here would turn a matching signature into an unjustified body claim.
         eligibility: None,
         device: None,
     })

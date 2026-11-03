@@ -1,10 +1,11 @@
 //! Transport definition-free field defaults across a file interface without reusing arena IDs.
 //!
 //! `InterfaceFieldDefault` owns a cloned HIR expression and portable type/text side tables.
-//! Snapshot accepts a matching producer type table, interner, and resolver; import rebuilds the
-//! admitted type and symbol references in the consumer arenas through `file_interface.rs`.
-//! Expression IDs and spans are retained, not reallocated or rebased; this is not a general HIR
-//! linker or an evaluator.
+//! Snapshot accepts finite default-expression/type graphs with a matching producer type table,
+//! interner, and resolver; import rebuilds admitted type and symbol references in the consumer
+//! arenas through `file_interface.rs`. Expression IDs and spans are retained, not reallocated or
+//! rebased; consumers must not mistake these clones for freshly identified consumer HIR. This is
+//! not a general HIR linker, constant folder, or typechecker.
 //!
 //! Both directions use one restricted walker so embedded type targets and literal/key text receive
 //! the same remapping. Unsupported HIR or types return `FileInterfaceError`, never a partial
@@ -25,7 +26,9 @@ use radix_lexer::{Interner, Symbol};
 ///
 /// Construct through `snapshot`, then use `import` to obtain HIR with consumer-local references.
 /// The stored expression is not suitable for direct analysis: its numeric type/symbol values index
-/// these side tables, not a compiler arena. Construction does not evaluate or prove constness.
+/// these side tables, not a compiler arena. Cloning this record also clones the side tables, so its
+/// slots stay paired with the expression. Construction does not evaluate or prove constness, and
+/// successful import does not prove that the default is assignable to its enclosing field's type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceFieldDefault {
     /// Cloned HIR with local slots in every type/symbol position visited by `rewrite_default`.
@@ -70,6 +73,9 @@ impl InterfaceFieldDefault {
         let mut expression = expression.clone();
         let mut snapshots = Vec::new();
         let mut text = Vec::new();
+        // Use occurrence slots rather than producer arena ordinals: the consumer may already have
+        // unrelated types or text at those ordinals. Both remap tables follow the shared walk's
+        // reference order, so repeated references need not be deduplicated.
         rewrite_default(
             &mut expression,
             &mut |ty| {
@@ -96,9 +102,10 @@ impl InterfaceFieldDefault {
     /// Clone the stored default and remap its local slots into the consumer's arenas.
     ///
     /// `resolver` must describe the supplied consumer arenas and already register required nominal
-    /// shells. All type snapshots are imported before text is interned and the expression is
-    /// rewritten. Success returns HIR whose visited type/symbol references are consumer-local;
-    /// optional missing types, producer HIR IDs, and producer source spans remain unchanged.
+    /// shells. All type snapshots are imported before the literal/key text table is interned and
+    /// the expression is rewritten; type import can itself intern names. Success returns HIR whose
+    /// visited type/symbol references are consumer-local; optional missing types, producer HIR IDs,
+    /// and producer source spans remain unchanged.
     /// Callers needing fresh node identities or relocated spans must arrange those separately.
     /// Neither this snapshot nor its producer arenas are modified; consumer allocations persist
     /// even if a subsequent import fails.
@@ -120,6 +127,8 @@ impl InterfaceFieldDefault {
         interner: &mut Interner,
         resolver: &Resolver,
     ) -> FileInterfaceResult<HirExpression> {
+        // Resolve the fallible type payloads before substituting slots. The final walk can then
+        // use direct lookups while returning only a fully remapped clone, never mixed-arena HIR.
         let imported_types = self
             .types
             .iter()
@@ -148,6 +157,9 @@ impl InterfaceFieldDefault {
 /// snapshot/import coverage symmetric; it preserves node IDs, spans, and absent type annotations.
 /// Rewrites occur in place before a later error, so callers work on disposable clones. Visit order
 /// defines snapshot side-table allocation; both directions must visit the same reference positions.
+/// This is transport order, not evaluation order: a `Verte` target is rewritten before its source,
+/// and an object's key before its optional value. New admitted HIR forms must cover every embedded
+/// type and symbol position without introducing an unmapped definition reference.
 fn rewrite_default(
     expression: &mut HirExpression,
     ty: &mut impl FnMut(&mut TypeId) -> FileInterfaceResult<()>,
@@ -174,6 +186,7 @@ fn rewrite_default(
                         rewrite_default(inner, ty, text)?;
                     }
                     HirArrayElement::Infer(_) => {
+                        // A hole is not an initializer expression that this transport can rebuild.
                         return Err(FileInterfaceError::FieldDefaultUnsupported);
                     }
                 }
