@@ -1,14 +1,17 @@
 //! Source-compilation and output assertions shared by the C target's Rust tests.
 //!
 //! These helpers pass source through `radix_module::driver::compile` with the C
-//! target and development locale root. Callers supply a diagnostic filename and
-//! complete source, or use `inline` to add English frontmatter. Success helpers
+//! target and development locale root. Callers supply a source name and complete
+//! source, or use `inline` to add English frontmatter. Success helpers
 //! return generated C; rejection helpers require no output and inspect structured
 //! diagnostic facts rather than localized prose. Failed expectations panic.
 //!
-//! Locale loading belongs to the module driver. These helpers do not write files,
-//! launch a C compiler, or execute the generated program: pinned text proves emitted
-//! shape only. `emitted` additionally normalizes interned text literals for assertions.
+//! Reader-pack loading and build-time input evaluation belong to the module driver;
+//! the supplied filename is not loaded as the source. Each compilation creates its
+//! own session. These helpers do not write generated files, launch a C compiler, or
+//! execute the generated program: pinned text proves emitted shape only. `emitted`
+//! additionally normalizes interned text literals for assertions, losing pool/header
+//! evidence. Use `program` for translation-unit snapshots that must retain it.
 
 use crate::error::UNSUPPORTED_ISSUE;
 use radix_module::codegen::Target;
@@ -17,8 +20,12 @@ use radix_module::{CompileResult, Output};
 
 /// Compile complete source under the C target, retaining output and all diagnostics.
 ///
-/// `name` identifies the source in diagnostics; this helper does not read that path.
-/// Earlier front-end failures are returned unchanged, not asserted to be C rejections.
+/// `name` identifies the source in diagnostics and supplies the root for build-time
+/// embeds; it does not load that path as source or discover sibling imports. The
+/// driver's reader-pack loading and build-time evaluation still apply, so this is
+/// not an isolated parser probe. The default request installs no caller-resolved
+/// package identities or provider facts. Earlier front-end failures are returned
+/// unchanged, not asserted to be C rejections; all diagnostics remain in the result.
 pub(crate) fn compile_c(name: &str, source: &str) -> CompileResult {
     let session = Session::new(
         Config::default()
@@ -46,6 +53,8 @@ pub(crate) fn program(name: &str, source: &str) -> String {
 /// Requires absent output and the C leaf's `issue` and `target` facts. An earlier
 /// semantic failure does not satisfy this assertion. Diagnostic arguments, not
 /// rendered wording, identify a rejection independently of the message locale.
+/// Only the first matching diagnostic is inspected; this does not assert that it
+/// is the sole diagnostic or that later errors have the same rejection identity.
 ///
 /// # Panics
 /// Panics if output exists, the diagnostic or a required argument is missing, or
@@ -83,6 +92,9 @@ pub(crate) fn inline(body: &str) -> String {
 /// Compile an English source body and normalize literal references in its C output.
 ///
 /// Use `program` instead when literal pooling or static metadata is under test.
+/// The result retains C escape spelling, not decoded UTF-8, and is intended only
+/// for textual assertions: normalization removes runtime text headers, so the
+/// returned string must not be treated as executable C with equivalent text values.
 ///
 /// # Panics
 /// Panics under the same missing/wrong-output conditions as `program`.
@@ -95,8 +107,12 @@ pub(crate) fn emitted(body: &str) -> String {
 /// This is a textual normalizer for the emitter's current declaration spelling, not
 /// a C parser or a semantics-preserving transformation for arbitrary C. It assumes
 /// literal contents contain neither `, ` nor `);`, the delimiters used below.
-/// Unrecognized lines remain unchanged. Tests can compare shape without depending
-/// on pool indices; they cannot use this to prove the runtime text-header contract.
+/// Only recognized literal declarations are removed. Replacements are global,
+/// including inside quoted text or comments, so fixtures must avoid literal contents
+/// that look like pool references. Tests can compare shape without depending on pool
+/// indices; they cannot use this to prove the runtime text-header contract. The input
+/// is borrowed and a separate owned string is returned, leaving the actual generated
+/// C untouched.
 fn deliteralize(code: &str) -> String {
     let mut out = code.to_owned();
     for line in code.lines() {

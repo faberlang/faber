@@ -5,7 +5,9 @@
 //! belong to the same checker run. Canonicalization follows aliases and substitutions, rebuilds
 //! the compound types handled below, and interns results in that same type table. Index-hole
 //! solving is owned by `index_infer`; local bounded-list literals may supply a final capacity
-//! constraint here. Authored forms are finalized separately and never drive semantic decisions.
+//! constraint here. This visitor updates HIR slots, not resolver declarations or the checker's
+//! collected signature tables. `typecheck_with_config` later calls `finalize_authored_forms`
+//! on presentation from the same lowering run; those witnesses never drive semantic decisions.
 //!
 //! This is writeback and diagnosis, not a new constraint-gathering pass for missing contracts.
 //! Unresolved inference produces missing-annotation errors at the relevant visitor sites; hole
@@ -45,6 +47,11 @@ impl TypeChecker<'_> {
     /// hole-warning deduplication, then visits declarations, expressions, and handler bindings.
     /// Missing constraints append diagnostics to `errors` rather than aborting traversal; this
     /// method does not promise that every type is resolved or that every optional slot is filled.
+    /// The item override handles functions, constants, and struct fields/methods only; other
+    /// item kinds are not recursively finalized. Node identities and spans are preserved.
+    ///
+    /// Canonical results remain cached on the checker after this call. Rechecking a mutated
+    /// module with changed substitutions requires discarding or invalidating those cached facts.
     pub fn finalize_hir(&mut self, hir: &mut HirModule) {
         WARNED_HOLE_VARS.with(|cell| cell.borrow_mut().clear());
         self.visit_program_mut(hir);
@@ -56,6 +63,8 @@ impl TypeChecker<'_> {
     /// each form's `ty` and nested type arguments, preserving authored structure and size
     /// arguments. An empty authored-type list is a no-op. This uses the canonicalization cache
     /// but emits no diagnostics: unresolved witnesses can remain on an erroneous analysis.
+    /// It does not walk HIR or alter the authored spelling, and is not a replacement for
+    /// `finalize_hir`. In particular, authored size arguments are not canonicalized here.
     pub fn finalize_authored_forms(&mut self, presentation: &mut HirPresentation) {
         for authored in &mut presentation.authored_types {
             self.canonicalize_form(&mut authored.form);
@@ -80,6 +89,9 @@ impl TypeChecker<'_> {
     /// reuse stale cache entries. This is not a general recursive walk of every type variant;
     /// unhandled variants are returned as resolved by `resolve_inferred_type`. Recursive
     /// substitutions and compound terms must be acyclic; this walk has no cycle guard.
+    /// Unlike outer resolution, this can materialize an accumulated union hole. An explicit
+    /// `Type::Union` only has its children rebuilt; member deduplication here belongs specifically
+    /// to the union-hole solve, not to every union encountered by this walk.
     pub(super) fn canonicalize_type(&mut self, ty: TypeId) -> TypeId {
         if let Some(&cached) = self.canonical_cache.get(&ty) {
             return cached;
@@ -515,8 +527,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Emit one shape warning for a hole variable, deduplicated per `InferVar`
-    /// so the decl + init nodes sharing the hole produce a single diagnostic.
+    /// Emit one shape warning for a hole variable, deduplicated across warning kinds.
+    /// A declaration and initializer sharing that variable must not each warn; the first
+    /// visited site supplies the diagnostic span and the type argument's display text.
     fn warn_hole_shape_once(
         &mut self,
         var: InferVar,
@@ -548,8 +561,9 @@ impl TypeChecker<'_> {
     ///
     /// Call with the original type and its annotation/expression span before writeback removes
     /// hole identities. Source ordinary holes warn on a multi-member union; union holes warn
-    /// on a single surviving member. Checker-internal and trapped-error holes are exempt.
-    /// Traverses only the compound forms matched below; explicit aliases are not searched.
+    /// on a single surviving member. Ordinary checker-internal holes and trapped-error union
+    /// holes are exempt. Traverses only the compound forms matched below; explicit aliases are
+    /// not searched, though an ordinary hole's substitution may resolve through an alias.
     ///
     /// Appends structured warnings to `errors` and deduplicates by variable in thread-local
     /// state reset by `finalize_hir`. It may populate canonicalization caches, but does not
@@ -733,7 +747,8 @@ impl TypeChecker<'_> {
 
 impl HirVisitorMut for TypeChecker<'_> {
     /// Finalize function, constant, and struct field/method types before their child nodes.
-    /// Other item kinds are not traversed by this override.
+    /// Other item kinds are not traversed by this override: adding a type-bearing item to the
+    /// general HIR walker alone does not extend this finalization walk.
     fn visit_item_mut(&mut self, item: &mut HirItem) {
         match &mut item.kind {
             HirItemKind::Function(function) => self.finalize_function(function, item.span),

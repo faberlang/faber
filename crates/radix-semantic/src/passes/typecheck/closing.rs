@@ -3,22 +3,28 @@
 //! `ordering.rs` dispatches marked local interfaces and imported role metadata here.
 //! Local dispatch follows signature collection in `collect.rs` and checks the HIR
 //! method shape; imported registration trusts the resolver's role metadata. The
-//! selected definition is stored in `TypeTable::closing_contract`; duplicate
-//! definitions diagnose without replacing the first claim.
+//! first valid claim sets `TypeTable::closing_contract`; `None` means no role has
+//! been registered, and a conflicting claim diagnoses without replacing it.
 //!
-//! `call.rs` uses the conversation checks to type `close()` and `resource_id(kind)`;
-//! `contract_bound.rs`, through `ordering.rs`, uses built-in closing conformance.
-//! These checks require definition and type handles from the checker's resolver and
-//! type table, with the matching interner for local method-name recognition. They
-//! annotate argument expressions, intern signature types, and append diagnostics;
-//! they neither close a resource nor authenticate a native identifier at compile time.
+//! `call.rs` supplies a receiver type, method spelling, and mutable argument HIR
+//! for `close()` and `resource_id(kind)`. `contract_bound.rs`, through `ordering.rs`,
+//! queries built-in closing conformance; `duplicability.rs` also reads declared
+//! closing membership. All handles must use the checker's resolver, type table,
+//! and matching interner. Argument checking annotates HIR and updates inference;
+//! signature construction interns types, and failures append diagnostics. Even a
+//! known, non-error result type can accompany a refused call: callers must inspect
+//! diagnostics. No routine closes resources or authenticates native identifiers.
 //!
-//! After item bodies are checked, `warn_closable_cycles` reads local aggregate HIR
-//! and the collected struct/conformance tables. It warns about possible retention
-//! cycles, not observed runtime reachability. Its traversal is limited to the type
-//! forms below and stops beyond depth 64, so silence is not a proof of automatic
-//! closing. Runtime cleanup and resource operations live outside this module.
-//! No routine here reads files or starts processes.
+//! The coordinator in `mod.rs` scans for cycles after item bodies, but before the
+//! entry block and HIR type finalization. The scan reads local aggregate HIR plus
+//! collected field/conformance tables without mutating HIR. It warns about possible
+//! retention, not observed runtime reachability: only the supported type forms are
+//! traversed, and searches stop beyond depth 64. Silence does not prove automatic
+//! closing. Runtime cleanup and resource operations live elsewhere.
+//!
+//! These routines perform no file or process I/O and do not roll back diagnostics
+//! or type/argument mutations. Arena handles are assumed valid; out-of-range type
+//! or symbol indices can panic in their accessors rather than produce source errors.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{DefId, HirCallArg, HirInterface, HirItemKind, HirModule};
@@ -98,7 +104,8 @@ impl TypeChecker<'_> {
     ///
     /// The interface must be nongeneric and spell the method through the matching
     /// interner. Return types are inspected directly, without alias expansion or
-    /// inference resolution. This predicate does not inspect method posture.
+    /// inference resolution. This predicate does not inspect method posture:
+    /// successful recognition alone does not prove the method is synchronous.
     fn closing_contract_shape_ok(&self, interface: &HirInterface) -> bool {
         let [method] = interface.methods.as_slice() else {
             return false;
@@ -124,6 +131,8 @@ impl TypeChecker<'_> {
     /// Both the contract definition identity and its empty argument list must
     /// match; a similarly named interface is insufficient. Returns false if no
     /// closing role or no conversation shape is known, without emitting errors.
+    /// `sermo_shape` resolves outer inference/aliases but does not peel reference
+    /// wrappers; payload types do not affect this closing-role test.
     pub(super) fn builtin_satisfies_closing(
         &self,
         witness: TypeId,
@@ -142,8 +151,10 @@ impl TypeChecker<'_> {
     /// checks argument expressions for further diagnostics and returns `Some(error_type)`.
     /// Otherwise checks one owned `textus` argument and a `numerus` result with
     /// alternate exit `textus`. Argument or error-sink diagnostics do not replace
-    /// that result type. Authenticating the kind and retained lease is outside
-    /// this routine; accepting the call does not prove the resource exists.
+    /// that result type. `method_name` is the spelling supplied by `call.rs`, and
+    /// `span` normally identifies its receiver for diagnostics. Authenticating the
+    /// kind and retained lease is outside this routine; accepting the call does
+    /// not prove the resource exists or is still open.
     pub(super) fn check_sermo_resource_id(
         &mut self,
         receiver_ty: TypeId,
@@ -180,6 +191,8 @@ impl TypeChecker<'_> {
             is_async: false,
             is_generator: false,
         };
+        // Use the ordinary call checks so the builtin shares argument-store and
+        // alternate-exit rules with declared functions, without a nominal method row.
         self.check_call_args(&sig, args, span);
         self.reject_failable_call(&sig, span);
         Some(ret)
@@ -191,7 +204,9 @@ impl TypeChecker<'_> {
     /// names. Explicit type arguments or any value arguments are checked for
     /// additional errors, diagnosed, and return `Some(error_type)`. A valid call
     /// checks the current alternate-exit context via `reject_failable_call` but
-    /// retains `Some(bivalens)` even if that check emits an error. This routine
+    /// retains `Some(bivalens)` even if that check emits an error, including a
+    /// missing error sink. Unlike bounded-method checking, this path does not
+    /// replace the result with the error sentinel on that refusal. This routine
     /// only checks the call contract; it performs no cleanup.
     pub(super) fn check_sermo_close(
         &mut self,
@@ -235,6 +250,10 @@ impl TypeChecker<'_> {
     /// though closable payload lookup may inspect collected imported structs.
     /// Every selected field of a cyclic owner warns if the owner declares closing
     /// or the field can hold a closable value under the bounded traversal below.
+    /// The warned field need not itself be an edge that closes the cycle: a
+    /// resource held alongside the cycle can also be retained by that owner.
+    /// Enum variants share one vertex, so mutually exclusive payloads can still
+    /// contribute edges to the same possible-cycle approximation.
     ///
     /// Appends `ClosableInCycle` warnings at field spans without modifying HIR.
     /// Diagnostic `type` and `field` names are empty without an interner. An empty
@@ -290,6 +309,8 @@ impl TypeChecker<'_> {
         };
 
         for (owner, span, name, ty) in fields {
+            // Each field needs its own payload search: sharing a visited set here
+            // would let an earlier field suppress a later field's diagnostic.
             let owner_closable = self.def_is_closable(owner);
             if !cyclic(owner)
                 || !(owner_closable
@@ -348,7 +369,9 @@ impl TypeChecker<'_> {
     /// are checked separately, avoiding duplicate warnings at incoming references.
     /// `seen` is shared across a field's search to avoid revisiting definitions.
     /// Beyond depth 64 the search returns false, so this is not an exhaustive
-    /// proof of absence. Enum payloads are not expanded here.
+    /// proof of absence. Enum payloads are not expanded here. Applied types are
+    /// traversed as their base and type arguments, not by substituting arguments
+    /// into the base struct's declared fields; this is not an instance layout walk.
     fn type_holds_closable(
         &self,
         ty: TypeId,
@@ -433,8 +456,9 @@ fn referenced_nominals(
 /// Follows the listed collection, reference, alias, async, and aggregate forms;
 /// map keys and values and both async exit types are included. Applied types
 /// contribute the base and type arguments, not size arguments. Nominal fields,
-/// function signatures, and unlisted type forms are not traversed. The caller
-/// owns recursion, depth limits, and visited-definition tracking.
+/// function signatures, and unlisted type forms are not traversed. In particular,
+/// this is not a general type visitor: tensor/vector/matrix elements are omitted.
+/// The caller owns recursion, depth limits, and visited-definition tracking.
 fn child_types(ty: &Type, out: &mut Vec<TypeId>) {
     match ty {
         Type::Array(inner)

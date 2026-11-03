@@ -24,7 +24,20 @@
 //! and MIR validation in `lower_analyzed_unit` must still succeed before a consumer receives
 //! validated MIR.
 
-use super::*;
+use super::{
+    AnalyzedModuleApplicationView, BodyLoweringContext, CallableLoweringConfig, CallableLoweringTarget, DefId,
+    FxHashMap, FxHashSet, HirBlock, HirExpression, HirExpressionKind, HirItemKind, KernelEligibilityRejection,
+    KernelEligibilityRejectionReason, MirBinOp, MirCallee, MirConstant, MirDeviceFunctionMetadata,
+    MirDeviceFunctionMetadataMap, MirDeviceRole, MirError, MirFunction, MirFunctionId, MirFunctionOrigin,
+    MirFunctionVisibility, MirKernelShaderStage, MirLowerer, MirOperand, MirParamMode, MirProgram, MirStatementKind,
+    MirSyntheticFunctionIdentity, MirTerminatorKind, MirType, MirUnOp, MirValueKind, NumericWidth, Primitive, Span,
+    Type, TypeTable,
+};
+#[cfg(test)]
+use super::{
+    MirBlock, MirBlockId, MirLayoutTable, MirLocalId, MirParam, MirPlace, MirStatement, MirTemp, MirTempId,
+    MirTerminator, MirValue, MirValueId,
+};
 use radix_mir::device::{KernelTier, MirRefusedBackends};
 
 mod host_roots;

@@ -1,34 +1,32 @@
-//! Elementwise arithmetic, comparison and logic over numeric lists.
+//! Elementwise list arithmetic, comparison, and logic, plus lifted-result element adoption.
 //!
-//! Ownership: the lifting of scalar operators over `lista` operands. The
-//! same lifting for tensors and registers lives in `tensor_lift.rs` and for
-//! queues and stacks in `queue_stack_lift.rs`; the scalar operator rules,
-//! the element-join helpers this module calls, and the `check_binary`
-//! dispatcher live in `ops.rs` and `integer_range.rs`.
+//! `ops.rs` checks operands and calls these rules before scalar fallback. Tensor/register
+//! lifting lives in `tensor_lift.rs`; queue/stack glyph pairing lives in
+//! `queue_stack_lift.rs`. This module also rejects fuzzy comparisons on other collection
+//! kinds after their specialized handlers decline. It constructs semantic result types,
+//! not runtime loops or collection-length checks.
 //!
-//! `+ - * / % ÷` take a list and a scalar on either side (operand order is
-//! kept) and unary `-` negates each element. Two lists pair by position:
-//! `+ - ÷` and the glyph forms `⊙ ⊘` apply per element, while `*` and `/`
-//! between two lists are errors that name `⊙` and `⊘`, exactly as for a
-//! vector or a tensor. `%` takes a scalar on one side only.
+//! Type/index IDs and HIR operands must come from the checker's analysis. List discovery
+//! resolves inference and follows `Type::Alias`, accepting only `Array` and `BoundedArray`:
+//! ranged lists and outer access markers are not recognized by that helper. A missing
+//! capacity means unbounded, never an unknown live length. Two unequal literal capacities
+//! are rejected; otherwise a list pair currently retains the left capacity without
+//! equating symbolic bounds. Scalar broadcasts retain the sole list's capacity.
 //!
-//! The element type of a list/scalar pair is the scalar elementwise join of
-//! the list element and the scalar, so an untyped literal adopts the list's
-//! element type and a constant joins by value; two typed lists keep the
-//! strict rule that their elements are one type (`↦` aligns widths). `÷`
-//! takes its width from the scalar true-division rule. A fixed capacity is
-//! part of the type: two lists of different literal capacities are a
-//! check-time error, and the live lengths pair at run time (a capacity never
-//! stands in for a length). Check-time success says nothing about target
-//! support: the MIR runner executes these forms, and HIR source emitters
-//! refuse them through the shared `lista_lift_gate` rejection gate.
+//! Typed list pairs require matching numeric primitive, width, and overflow family;
+//! list/scalar arithmetic uses the shared element join and preserves operand order.
+//! `÷` delegates result selection to scalar true division and rejects decimal elements.
+//! `*`, `/`, and `%` between lists are refused here; `⊙`/`⊘` have their own pair rule.
+//! Numeric comparisons produce boolean lists, and boolean logic checks both operands.
+//! Fuzzy `≈`/`≉` on numeric lists are explicitly unsupported.
 //!
-//! Failure policy: every refusal is a named diagnostic (`ISSUE_*` below) and
-//! yields the checker error type. An entry point returns `None` when neither
-//! operand is a list, handing the pair back to the caller's own rule. `≈ ≉`
-//! over a numeric list fail closed with a deferral diagnostic, exactly like
-//! the tensor form, because the tolerance semantics for aggregates is not
-//! settled.
+//! Operator helpers return `None` when their rule does not apply, including nonnumeric
+//! lists for comparison; handled rejections return `Some(error_type)` and append named
+//! diagnostics. Checking may bind inference and intern result types, with no rollback
+//! after errors. The enclosing binary checker can adopt an expected numeric element for
+//! a fresh result, but this is not general container covariance. No files or processes
+//! are touched. Later HIR consumers and MIR lowering must independently admit the form;
+//! a semantic result type is not proof of target or runtime support.
 
 use super::tensor_lift::{ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED, approx_glyph};
 use super::{
@@ -57,18 +55,21 @@ const ISSUE_APPROX_REQUIRES_NUMERIC_OPERANDS: &str = "approx_requires_numeric_op
 const ISSUE_LISTA_DECIMAL_ELEMENT: &str = "lista_decimal_element_unsupported";
 
 #[derive(Clone, Copy)]
-/// One `lista` operand of an elementwise operator: its element type and its
-/// capacity (`None` for an unbounded list).
+/// An ordinary or bounded list operand; a ranged list is not classified here.
+/// Both IDs refer to the checker's arenas, and capacity is not the live element count.
 struct ListaArithmeticShape {
     /// The element type the scalar rule operates on.
     element: TypeId,
-    /// The literal-or-symbolic capacity of a bounded `lista`.
+    /// The literal-or-symbolic bound, or `None` for an unbounded list.
     capacity: Option<radix_types::IndexId>,
 }
 
 impl TypeChecker<'_> {
-    /// The type a literal beside a list or a tensor/vector takes as its peer:
-    /// the numeric element, so `xs * 0.5` on an `f32` list stays `f32`.
+    /// Choose the element-level context for a numeric constant beside an aggregate.
+    ///
+    /// Numeric lists contribute their resolved element; otherwise `scalar_peer_type`
+    /// tries a tensor/register element and finally returns the original `ty`. The binary
+    /// operand checker uses this before checking a literal, not to convert a checked value.
     pub(in crate::passes::typecheck) fn arith_peer_type(&mut self, ty: TypeId) -> TypeId {
         match self.lista_arithmetic_shape(ty) {
             Some(shape) if self.is_numeric_lista_element(shape.element) => {
@@ -78,13 +79,17 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// A lifted operator builds a fresh container, so its elements are stores
-    /// into the destination's element type, exactly as a literal's are. The
-    /// exact range the operator gave each element (`list<u8> + list<u8>` is a
-    /// list of `0…510`) is not a type the author can spell, and no name shares
-    /// its storage, so type-argument invariance does not apply to it: a result
-    /// whose element fits the expected container's element takes that element
-    /// type. A named container never does.
+    /// Adopt an expected numeric element for a freshly computed binary result.
+    ///
+    /// `ops.rs::check_binary` calls this after operator selection, not for reads of named
+    /// containers. The caller must preserve that distinction: fresh element stores can
+    /// accept an assignable numeric representation without making containers covariant.
+    /// The outer kind must match; bounded lists, tensors, vectors, and matrices also need
+    /// arena-equal capacity/shape indices. Expected aliases/access markers are peeled.
+    /// `expected == None` returns the original result. Otherwise failed eligibility or
+    /// already-equal elements retain its resolved type. This interns an adopted type but
+    /// does not rewrite operand HIR, constrain shape holes, insert conversions, or emit
+    /// diagnostics.
     pub(in crate::passes::typecheck) fn adopt_expected_lift_element(
         &mut self,
         result: TypeId,
@@ -139,8 +144,8 @@ impl TypeChecker<'_> {
         adopted.unwrap_or(result)
     }
 
-    /// Whether a lifted element widens into the destination element: a
-    /// different numeric type that the ordinary scalar store accepts.
+    /// Permit adoption only for different numeric types accepted by scalar assignment.
+    /// Resolves substitutions but does not bind them or report a failed fit.
     fn lift_element_fits(&self, from: TypeId, to: TypeId) -> bool {
         let from = self.resolve_inferred_type(from);
         let to = self.resolve_inferred_type(to);
@@ -155,6 +160,10 @@ impl TypeChecker<'_> {
     /// `None` means neither operand is a `lista`, so the scalar/tensor caller
     /// continues with its existing arithmetic rule. `Some` means a list pair
     /// or list/scalar broadcast was handled, including a deliberate error.
+    /// Operands must already have been checked, with literal context supplied by
+    /// `arith_peer_type`; this helper uses their constant values but does not recheck HIR.
+    /// Capacity refusal precedes element selection for list pairs. Invalid handled forms
+    /// append diagnostics and return `Some(error_type)`, not a scalar fallback.
     pub(in crate::passes::typecheck) fn check_lista_arithmetic_bin(
         &mut self,
         op: HirBinOp,
@@ -243,13 +252,17 @@ impl TypeChecker<'_> {
         Some(self.lista_result(result_element, result_capacity))
     }
 
-    /// `≺ ≻ ≤ ≥ ≅ ≇` over numeric lists: the glyph applies per element,
-    /// between two lists or a list and a scalar in either order, and gives a
-    /// `lista<bivalens>` of the list shape. The element rule is the scalar
-    /// rule for the glyph (the same one a tensor uses). `None` means the pair
-    /// is not lifted here: no list, or a list whose elements are not numbers
-    /// (whole-value `≅`, or the scalar rule's own refusal). A `lista<bN>`
-    /// ordering names the whole-value-only rule.
+    /// Lift ordering or promoted-exact equality over numeric lists to a boolean list.
+    ///
+    /// Two lists pair by position; a scalar on either side broadcasts in source order.
+    /// `None` means no recognized list or a nonnumeric list delegated to the caller's
+    /// whole-value comparison/refusal rule.
+    ///
+    /// Call only for ordering, promoted-exact equality, or fuzzy equality. Fuzzy numeric
+    /// lists are rejected before capacity pairing; nonnumeric lists delegate, except
+    /// that bit-element ordering is explicitly rejected. Numeric element errors or newly
+    /// emitted scalar-comparison diagnostics return `Some(error_type)`. Capacity follows
+    /// the left-biased `lista_pair_capacity` rule rather than proving equal live lengths.
     pub(in crate::passes::typecheck) fn check_lista_compare(
         &mut self,
         op: HirBinOp,
@@ -328,9 +341,14 @@ impl TypeChecker<'_> {
         Some(self.lista_result(bivalens, capacity))
     }
 
-    /// `⊙` and `⊘` over two lists: the element is the shared element type and
-    /// the result keeps the list shape. `None` means the operands are not two
-    /// lists, so the caller reports the glyph's own operand diagnostic.
+    /// Check `⊙`/`⊘` for two recognized lists and retain their common numeric shape.
+    /// `None` means at least one operand is not an ordinary/bounded list.
+    ///
+    /// Call only for `Hadamard`/`HadamardDiv` with checked types. Matching numeric shape
+    /// means primitive, width, and overflow family agree; aliases/ranges need not have
+    /// equal type IDs. The result keeps the left element and paired left capacity.
+    /// Capacity, numeric-element, and shape refusals return `Some(error_type)` with a
+    /// diagnostic.
     pub(in crate::passes::typecheck) fn check_lista_hadamard(
         &mut self,
         op: HirBinOp,
@@ -358,9 +376,9 @@ impl TypeChecker<'_> {
         Some(self.lista_result(left.element, capacity))
     }
 
-    /// Unary `-` over a list keeps the element type and the list shape; each
-    /// element is stored under it, so negating the minimum of a signed width
-    /// traps at the store.
+    /// Unary `-` over a numeric list retains element type and capacity.
+    /// `None` means no recognized list; nonnumeric elements report at the operand and
+    /// return `Some(error_type)`. No range widening or runtime negation happens here.
     pub(in crate::passes::typecheck) fn check_lista_neg(
         &mut self,
         operand: &HirExpression,
@@ -430,8 +448,10 @@ impl TypeChecker<'_> {
         Some(self.lista_result(bivalens, capacity))
     }
 
-    /// Whether `ty` is a bool (an inferred slot is unified with bool); a
-    /// non-bool reports `issue` and gives `false`.
+    /// Check a boolean element or bind a monomorphic inference slot to boolean.
+    /// An existing error returns `false` without another diagnostic. Other concrete
+    /// non-booleans report `issue` and return `false`; the inference arm returns `true`
+    /// after requesting unification, leaving any resulting diagnostics in the checker.
     fn lista_bool_element(
         &mut self,
         ty: TypeId,
@@ -454,10 +474,12 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// `≈ ≉` over a list, set, map, queue, stack or ledger that reached here
-    /// is not a numeric tensor (numeric lists, tensors, registers and sparsa
-    /// answered earlier): the author gets a named error at check time, not
-    /// an `invalid MIR` failure at run time. `None` means no aggregate operand.
+    /// Reject fuzzy equality on a remaining list, set, map, queue, stack, or ledger.
+    /// `None` means neither operand is a collection recognized by this fallback.
+    ///
+    /// Call only for `FuzzyEq`/`FuzzyNotEq` after the numeric list/tensor/register paths
+    /// decline. The first recognized collection supplies the diagnostic kind. A handled
+    /// pair always returns `Some(error_type)`; no comparison or result container is built.
     pub(in crate::passes::typecheck) fn check_approx_aggregate(
         &mut self,
         op: HirBinOp,
@@ -521,7 +543,9 @@ impl TypeChecker<'_> {
         self.lista_arithmetic_shape(ty).map(|shape| shape.element)
     }
 
-    /// The literal-or-symbolic capacity of a bounded `lista` operand.
+    /// Return the bound of a recognized bounded list.
+    /// `None` conflates an unbounded list and a non-list; use `lista_element_type` first
+    /// when that distinction matters. Does not resolve the returned index.
     pub(super) fn lista_capacity(&mut self, ty: TypeId) -> Option<radix_types::IndexId> {
         self.lista_arithmetic_shape(ty)
             .and_then(|shape| shape.capacity)
@@ -533,8 +557,9 @@ impl TypeChecker<'_> {
         self.numeric_shape(ty).is_some()
     }
 
-    /// The result list of an elementwise operator: bounded when an operand
-    /// was bounded, unbounded otherwise (never a ranged list).
+    /// Intern an ordinary result list, bounded exactly when `capacity` is `Some`.
+    /// `None` means unbounded, not unknown; no length or capacity check occurs here and
+    /// a ranged-list result is never constructed.
     fn lista_result(&mut self, element: TypeId, capacity: Option<radix_types::IndexId>) -> TypeId {
         match capacity {
             Some(capacity) => self.types.bounded_array(element, capacity),
@@ -542,8 +567,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The capacity of a list pair's result. Two literal capacities that
-    /// differ are different types: a named check-time error, `None`.
+    /// Validate known literal capacity agreement and return the left capacity.
+    ///
+    /// Outer `None` means unequal resolved literal bounds, already diagnosed. `Some(None)`
+    /// means an unbounded left operand; `Some(Some(bound))` keeps its original bound ID.
+    /// A bounded right operand never supplies a missing left bound. Non-literal bounds
+    /// are neither unified nor compared for conflict, and live lengths are not inspected.
     fn lista_pair_capacity(
         &mut self,
         left: ListaArithmeticShape,
@@ -551,6 +580,8 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         op: HirBinOp,
     ) -> Option<Option<radix_types::IndexId>> {
+        // Capacity is a type-level bound, not a length. Only two resolved literals can
+        // trigger this diagnostic; symbolic agreement and runtime lengths are not proved.
         if let (Some(left_capacity), Some(right_capacity)) = (left.capacity, right.capacity) {
             let left_capacity = self.resolve_index(left_capacity);
             let right_capacity = self.resolve_index(right_capacity);
@@ -574,9 +605,11 @@ impl TypeChecker<'_> {
         Some(left.capacity)
     }
 
-    /// The element of two typed lists: one numeric type on both sides. `÷`
-    /// takes its width from the scalar true-division rule. `None` is the
-    /// list law error.
+    /// Select a typed-list pair element after numeric-shape agreement.
+    ///
+    /// `None` asks the arithmetic caller to report its list-law diagnostic. Other operators
+    /// keep the left element unchanged; `÷` uses scalar true division and returns
+    /// `Some(error_type)` after a decimal refusal. This is not the tensor range rule.
     fn lista_pair_element(
         &mut self,
         op: HirBinOp,

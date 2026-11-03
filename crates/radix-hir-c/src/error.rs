@@ -1,10 +1,15 @@
-//! Structured unsupported-construct errors for C source emission.
+//! Structured emission failures for unsupported C constructs and constant-initialization cycles.
 //!
-//! Accepts a caller-supplied construct description and returns an owned `CodegenError` with
-//! `issue`, `construct`, and `target` arguments. This module neither validates HIR nor renders
-//! diagnostics: emitters propagate the error, and `radix-module` wraps it in a diagnostic instead
-//! of returning generated C. Shared pre-emission gates can produce other issue slugs.
-//! Construction has no I/O, source-span lookup, process effects, or emitter-state mutation.
+//! Leaf emitters supply a construct description to `unsupported`; constant dependency ordering
+//! in `items.rs` supplies a preformatted cycle to `constant_cycle`. Both return owned
+//! `CodegenError` values with `issue`, `construct`, and `target` arguments; cycle errors also carry
+//! `cycle`. Issue slugs and named facts identify the failure independently of the English message.
+//!
+//! This module neither validates HIR nor renders diagnostics. Emitters propagate the error and
+//! abandon partial output; `radix-module`'s driver wraps it in a `CODEGEN001` diagnostic instead
+//! of returning generated C. Shared pre-emission gates can produce other issue slugs. Construction
+//! has no I/O, source-span lookup, process effects, or emitter-state mutation; it only allocates
+//! the returned strings and argument vector. No source or target code is executed here.
 
 use radix_codegen_shared::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -14,10 +19,21 @@ use radix_diagnostics::DiagnosticArg;
 /// This identifies the rejection family; `construct` distinguishes individual refusals.
 /// Errors propagated from shared gates need not use this slug.
 pub(crate) const UNSUPPORTED_ISSUE: &str = "c_target_unsupported";
-/// Issue slug for a cycle among run-time initialized constants.
+/// Issue slug for a cycle among constants considered by initialization dependency ordering.
+///
+/// Distinct from the unsupported-construct family so consumers can select the cycle diagnostic
+/// and inspect its `cycle` argument without parsing the human-readable `construct` description.
 pub(crate) const CONSTANT_CYCLE_ISSUE: &str = "c_constant_initialization_cycle";
 
-/// Build the named refusal for a cycle in run-time constant initialization.
+/// Build the named refusal for a cycle in constant initialization dependencies.
+///
+/// `cycle` is already formatted for display. The ordering walk in `items.rs` joins declaration
+/// labels with ` -> ` and repeats the first label at the end to show the closing edge. This helper
+/// does not discover or validate the cycle; empty text is accepted and no IDs are resolved here.
+///
+/// The returned argument order is `issue`, `construct`, `cycle`, `target`, with target fixed to
+/// `c`. The cycle text is copied verbatim into `cycle` and prefixed in the message and construct.
+/// As with `unsupported`, the caller must propagate the error rather than publish partial output.
 #[must_use]
 pub(crate) fn constant_cycle(cycle: &str) -> CodegenError {
     let construct = format!("cyclic constant initialization: {cycle}");

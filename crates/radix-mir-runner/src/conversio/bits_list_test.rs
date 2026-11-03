@@ -1,6 +1,7 @@
-//! Runner pins for `octeti ↦ lista<E> via Le|Be` and its inverse
-//! `lista<E> ↦ octeti via Le|Be`: `octeti` is `lista<b8>`, so
-//! both directions are the bits-list width change.
+//! Runner parity for endian regrouping through array and primitive byte carriers.
+//!
+//! Both representations must preserve fixed-width patterns, including floating
+//! payloads, and route incomplete target elements through the same failure.
 
 use crate::host::BufferHost;
 use crate::{Runner, RunnerError, Value};
@@ -37,6 +38,9 @@ fn byte_list(bytes: &[u8]) -> Value {
 }
 
 fn list_bytes(value: &Value) -> Vec<u8> {
+    if let Value::Octeti(bytes) = value {
+        return bytes.clone();
+    }
     let Value::Array(cell) = value else {
         panic!("expected a list, got {value:?}");
     };
@@ -56,7 +60,30 @@ fn bytes_to_list(bytes: &[u8], element: NumericWidth, hint: &str) -> Result<Valu
     let source = types.intern(Type::Array(b8));
     let element = element_type(&mut types, element);
     let target = types.intern(Type::Array(element));
-    convert(&types, byte_list(bytes), source, target, hint)
+    let array = convert(&types, byte_list(bytes), source, target, hint);
+    let primitive = convert(
+        &types,
+        Value::Octeti(bytes.to_vec()),
+        types.primitive(Primitive::Octeti),
+        target,
+        hint,
+    );
+    match (&array, &primitive) {
+        (Ok(array), Ok(primitive)) => {
+            let array = elements(array);
+            let primitive = elements(primitive);
+            assert_eq!(array.len(), primitive.len());
+            for (array, primitive) in array.iter().zip(&primitive) {
+                match (array, primitive) {
+                    (Value::Float(a), Value::Float(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+                    _ => assert_eq!(array, primitive),
+                }
+            }
+        }
+        (Err(array), Err(primitive)) => assert_eq!(array.issue, primitive.issue),
+        _ => panic!("byte carrier disagreement: {array:?} vs {primitive:?}"),
+    }
+    primitive
 }
 
 /// `lista<element> ↦ octeti via hint`.
@@ -66,7 +93,16 @@ fn list_to_bytes(list: Value, element: NumericWidth, hint: &str) -> Result<Value
     let element = element_type(&mut types, element);
     let source = types.intern(Type::Array(element));
     let target = types.intern(Type::Array(b8));
-    convert(&types, list, source, target, hint)
+    let array = convert(&types, list.clone(), source, target, hint).expect("array byte encode");
+    let primitive = convert(
+        &types,
+        list,
+        source,
+        types.primitive(Primitive::Octeti),
+        hint,
+    )?;
+    assert_eq!(list_bytes(&array), list_bytes(&primitive));
+    Ok(primitive)
 }
 
 fn convert(
@@ -248,13 +284,12 @@ fn octeti_lista_round_trip_keeps_float_nan_payloads_and_signed_zero() {
 
 #[test]
 fn octeti_to_lista_non_multiple_length_is_a_recoverable_named_failure() {
-    for (element, len) in [
-        (NumericWidth::U16, 3),
-        (NumericWidth::I32, 7),
-        (NumericWidth::U64, 12),
-        (NumericWidth::F32, 5),
-        (NumericWidth::F64, 9),
-    ] {
+    for element in WIDE_ELEMENTS {
+        let len = match element {
+            NumericWidth::U16 | NumericWidth::I16 => 3,
+            NumericWidth::U32 | NumericWidth::I32 | NumericWidth::F32 => 7,
+            _ => 9,
+        };
         for hint in ["Le", "Be"] {
             let err = bytes_to_list(&vec![0_u8; len], element, hint)
                 .expect_err("a ragged byte length must fail");
@@ -271,5 +306,105 @@ fn octeti_lista_empty_converts_both_ways() {
         assert!(elements(&list).is_empty());
         let back = list_to_bytes(list, element, "Be").expect("empty lista");
         assert!(list_bytes(&back).is_empty());
+    }
+}
+
+#[test]
+fn primitive_octeti_encode_in_the_other_order_reverses_each_element() {
+    let bytes: Vec<u8> = (0..32).map(|i| i * 7).collect();
+    for element in WIDE_ELEMENTS {
+        let width = match element {
+            NumericWidth::U16 | NumericWidth::I16 => 2,
+            NumericWidth::U32 | NumericWidth::I32 | NumericWidth::F32 => 4,
+            _ => 8,
+        };
+        let expected: Vec<u8> = bytes
+            .chunks_exact(width)
+            .flat_map(|chunk| chunk.iter().rev().copied())
+            .collect();
+        for (decode, encode) in [("Le", "Be"), ("Be", "Le")] {
+            let list = bytes_to_list(&bytes, element, decode).expect("decode primitive bytes");
+            let encoded = list_to_bytes(list, element, encode).expect("encode primitive bytes");
+            assert_eq!(list_bytes(&encoded), expected, "{element:?} via {decode}");
+        }
+    }
+}
+
+#[test]
+fn primitive_octeti_and_raw_bits_lists_regroup_at_every_width() {
+    let mut types = TypeTable::new();
+    let octeti = types.primitive(Primitive::Octeti);
+    // Aliases must retain the primitive byte representation in both directions.
+    let octeti = types.intern(Type::Alias(radix_types::DefId(1), octeti));
+    let bytes: Vec<u8> = (0..16).collect();
+    for width in [BitsWidth::B16, BitsWidth::B32, BitsWidth::B64] {
+        let element = types.bits(width);
+        let list = types.array(element);
+        for hint in ["Le", "Be"] {
+            let decoded = convert(&types, Value::Octeti(bytes.clone()), octeti, list, hint)
+                .expect("primitive bytes to raw bits");
+            assert_eq!(elements(&decoded).len(), 16 / (width.bits() as usize / 8));
+            let back =
+                convert(&types, decoded, list, octeti, hint).expect("raw bits to primitive bytes");
+            assert_eq!(back, Value::Octeti(bytes.clone()));
+        }
+    }
+}
+
+#[test]
+fn primitive_octeti_ragged_decode_uses_typed_list_recovery() {
+    use radix_mir::{MirBlockId, MirFunction, MirFunctionId, MirOperand, MirTemp, MirTempId};
+
+    for element in WIDE_ELEMENTS {
+        let mut types = TypeTable::new();
+        let octeti = types.primitive(Primitive::Octeti);
+        let element = element_type(&mut types, element);
+        let list = types.array(element);
+        for hint in ["Le", "Be"] {
+            let mut interner = Interner::new();
+            let hint = interner.intern(hint);
+            let context = MirValidationContext::new(&types);
+            let mut program = MirProgram::new();
+            program.functions.push(MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![],
+                temps: vec![MirTemp {
+                    id: MirTempId(0),
+                    ty: MirType::semantic(list),
+                    span: Span::default(),
+                }],
+                blocks: vec![],
+                return_ty: MirType::semantic(list),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span: Span::default(),
+            });
+            let mut host = BufferHost::default();
+            let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+            runner.push_frame(MirFunctionId(0), MirBlockId(0));
+            let fallback = Value::Array(Rc::new(RefCell::new(vec![])));
+            runner.frames.last_mut().expect("frame").temps[0] = Some(fallback.clone());
+            let converted = runner
+                .eval_runtime_convert(
+                    &MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: MirType::semantic(octeti),
+                        target_ty: MirType::semantic(list),
+                        params: vec![hint],
+                        recovery: Some(MirOperand::Temp(MirTempId(0))),
+                        struct_defaults: vec![],
+                    },
+                    Value::Octeti(vec![0xff]),
+                    Span::default(),
+                )
+                .expect("recover ragged list");
+            assert_eq!(converted, fallback);
+        }
     }
 }

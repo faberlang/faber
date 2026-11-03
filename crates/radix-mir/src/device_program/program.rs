@@ -2,8 +2,8 @@
 //!
 //! The constructor supplies kernels, launch references, and result rows using the schema in
 //! `types.rs`. This module creates empty programs, derives owned buffer registries, and checks
-//! repeated facts without mutating the program. `validate_with_semantics` also consumes a borrowed
-//! `DeviceSemantics` side table from the same construction run; buffer and launch IDs must share
+//! repeated facts without mutating the program. `validate_with_semantics` also reads a borrowed
+//! `DeviceSemantics` side table matching the program; buffer and launch IDs must share
 //! that program's namespace. Element types are compared as MIR handles, not resolved in an arena.
 //!
 //! Validation is fail-fast through `DeviceProgramError`: structural checks precede semantic
@@ -44,13 +44,18 @@ impl DeviceProgram {
         }
     }
 
-    /// Derive the program's buffer registry: every distinct `BufferId` with
-    /// its identity facts, version chain, and producer/consumer launch edges.
+    /// Collect owned buffer/version access rows from launches, followed by declared results.
+    ///
+    /// Each row retains the first encountered identity and version snapshot. Resources in kernels
+    /// with no launch are omitted unless a result also references their buffer/version. Buffer
+    /// and version order is first encounter; access lists preserve launch/resource occurrences,
+    /// including duplicates. Results add snapshots but no producer or consumer accesses.
     ///
     /// Call [`Self::validate`] before relying on identity consistency or launch references.
-    /// This method also accepts malformed or empty programs without reporting errors: out-of-range
+    /// This method accepts malformed or empty programs without reporting errors: out-of-range
     /// launches are skipped and contradictory later snapshots are ignored. The result is not
-    /// cached, does not borrow the program, and can be empty.
+    /// cached, does not borrow the program, and can be empty. Registry pairs are candidates for
+    /// dependency construction, not proof of execution order.
     #[must_use]
     pub fn buffer_registry(&self) -> BufferRegistry {
         let mut buffers: Vec<RegistryBuffer> = Vec::new();
@@ -73,7 +78,8 @@ impl DeviceProgram {
             }
         }
 
-        // Results contribute the observed versions to the chain.
+        // A result-only reference must remain visible even without a resource access. Do not
+        // invent a writer here: validation separately requires the named launch to supply one.
         for result in &self.results {
             let entry = registry_buffer_mut(&mut buffers, &result.buffer);
             registry_version_mut(&mut entry.versions, &result.version);
@@ -89,18 +95,25 @@ impl DeviceProgram {
     /// 2. per kernel: a non-empty entry name, a valid
     ///    `CollectionKernelPlan`, unique (group, binding) slots, version
     ///    numbers ≥ 1, and role/access consistency (inputs are read-only;
-    ///    outputs are written; in-out buffers may be read or written);
+    ///    outputs are write or read-write; in-out buffers allow any access);
     /// 3. the launch sequence: every kernel reference is in range and launch
     ///    ids are unique;
     /// 4. results: version ≥ 1, role output or in-out, the observation role
-    ///    agrees with the buffer's identity role, and the producing
-    ///    launch exists;
+    ///    agrees with the buffer's identity role, cadence matches lifetime
+    ///    (`PerStep` requires `ObservationPoint`; `EndOfRun` requires `PerStep` or `PerProgram`),
+    ///    and the producing launch exists;
     /// 5. cross-reference consistency: every reference to the same
     ///    `BufferId` carries the same identity facts (name, role, storage,
     ///    lifetime), and every reference to the same `(BufferId, version)`
-    ///    carries the same shape — a shape change must be a **new version**
-    ///    (no in-place reinterpretation);
-    /// 6. every result is actually produced by its named launch.
+    ///    carries the same full `MirType`, flattened count, and reduced projection;
+    /// 6. each result's named launch has a write or read-write slot for its buffer/version.
+    ///
+    /// Kernel checks include unlaunched declarations. Results may be empty; no rule requires every
+    /// kernel to launch or every writable buffer to be observed. Repeated references may share
+    /// a buffer ID, but must agree on identity facts. Zero buffer/launch IDs and gaps in content
+    /// versions are not rejected; version monotonicity and literal `BufferVersion::shape` axis
+    /// agreement are not checked. Geometry, storage-layout eligibility, MIR function existence,
+    /// and type-handle validity require separate checks against the relevant MIR context.
     ///
     /// # Errors
     ///
@@ -213,9 +226,11 @@ impl DeviceProgram {
     /// Dependency edges must name a registry writer of the flowing version and exactly one
     /// producer generation with matching element type/count. If companion relations are present,
     /// that generation must also be the producer's latest for the logical value. Resource checks
-    /// require initialization declarations for reads, result declarations for observation-lifetime
-    /// buffers, and enough static dispatch coverage for each output. Finally, derive prepared
-    /// submission regions and validate their totality, observation boundaries, and connectivity.
+    /// require initialization declarations for reads and result declarations for
+    /// observation-lifetime buffers. Output coverage uses plan-specific static domains;
+    /// runtime-shaped outputs defer coverage to launch-time checks, and single-lane bodies supply
+    /// their own coverage. Finally, derive prepared regions and validate their totality,
+    /// observation boundaries, and connectivity.
     ///
     /// The method neither rewrites launches nor returns the derived regions. Initialization checks
     /// establish declaration presence, not dynamic first-write-before-read behavior; target
@@ -226,6 +241,13 @@ impl DeviceProgram {
     ///
     /// Returns the first [`DeviceProgramError`] from structural validation, semantic validation,
     /// result/observation matching, edge bindings, resource axes, or regions, in that order.
+    ///
+    /// # Panics
+    ///
+    /// Output-coverage calculation multiplies grid counts and workgroup dimensions without checked
+    /// arithmetic. Unrepresentable geometry can panic when overflow checks are enabled; callers
+    /// must supply dimensions whose products fit in `u64`. Base schema validation does not prove
+    /// this precondition or target hardware limits.
     pub fn validate_with_semantics(
         &self,
         semantics: &DeviceSemantics,
@@ -500,7 +522,7 @@ fn validate_kernel_resources(kernels: &[KernelUnit]) -> Result<(), DeviceProgram
 /// Reconcile repeated identities and version fields, then witness result writers.
 ///
 /// Visit all declared resources before results so conflicts retain a deterministic first snapshot.
-/// [`record_shape`] defines the compared fields; axis vectors are not included. A result writer
+/// `record_shape` defines the compared fields; axis vectors are not included. A result writer
 /// check matches buffer/version/access only, relying on the preceding reconciliation for type and
 /// count agreement. Returns the first conflicting reference or unwritten result without mutation.
 fn validate_recorded_identities(program: &DeviceProgram) -> Result<(), DeviceProgramError> {

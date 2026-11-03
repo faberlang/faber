@@ -3,6 +3,32 @@
 use crate::test_support::emitted;
 
 #[test]
+fn optional_integer_elements_keep_their_presence_in_lists() {
+    let code = emitted(
+        "main {\n    let list<int ∪ none> xs ← [null, 3]\n    for from xs let x {\n        print x\n    }\n    print xs[1]\n}",
+    );
+    assert!(
+        code.contains("faber_list_opt_i64_of(faber_a, 2, (faber_opt_i64[])"),
+        "{code}"
+    );
+    assert!(code.contains("faber_opt_i64 l_x"), "{code}");
+    assert!(code.contains("faber_list_opt_i64_at(l_xs"), "{code}");
+    assert!(!code.contains("faber_list_opt_i64_show"), "{code}");
+}
+
+#[test]
+fn an_optional_integer_element_can_be_appended_and_spread() {
+    let code = emitted(
+        "main {\n    mut list<int ∪ none> xs ← [null]\n    xs.append(3)\n    let list<int ∪ none> ys ← [spread xs]\n    for from ys let x {\n        print x\n    }\n}",
+    );
+    assert!(code.contains("faber_list_opt_i64_push(faber_a"), "{code}");
+    assert!(
+        code.contains("faber_list_opt_i64_push_all(faber_a"),
+        "{code}"
+    );
+}
+
+#[test]
 fn an_end_read_is_an_optional() {
     let code = emitted(
         "main {\n    let list<int> xs ← [1, 2] ∷ list<int>\n    print xs.first(), xs.last()\n}",

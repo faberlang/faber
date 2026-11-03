@@ -2,13 +2,18 @@
 //! The fake dispatcher represents precompiled candidates and returns the exact
 //! host value, so the assertions observe permission without device hardware.
 use crate::codegen::Target;
-use crate::driver::{Config, Session};
-use crate::mir::{KernelEligibilityRejectionReason, MirLoweringOptions, lower_analyzed_unit};
+use crate::driver::{AnalyzedModule, Config, Session};
+use crate::mir::lower::lane_form::LANE_FORM_POST_LOOP_ISSUE;
+use crate::mir::{KernelEligibilityRejectionReason, MirError, MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
+use radix_hir::{
+    DefId, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral, HirStatement, HirStatementKind,
+};
 use radix_lexer::Span;
 use radix_mir::MirFunctionId;
 use radix_mir_runner::kernel_dispatch::{KernelDispatcher, ResidencyHook};
 use radix_mir_runner::{BufferHost, RunnerError, Value, run_function_with_kernel_dispatcher};
+use radix_types::Primitive;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -399,4 +404,153 @@ main {
         matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } if Some(*source) == original.source)
     }).count();
     assert_eq!(calls, 3, "host call identities are not rewritten inside or outside the scope");
+}
+
+struct TensorBodyFailureFixture {
+    unit: AnalyzedModule,
+    helper: DefId,
+    helper_span: Span,
+    region_span: Span,
+    postlude_span: Span,
+}
+
+/// Inject a device-only failure after analysis: inference normally rejects a
+/// lane-loop postlude before speculative body lowering can encounter it. Keep
+/// the positive proof to exercise lowering's defensive error-routing boundary,
+/// not to extend the source language's supported tensor subset.
+fn tensor_body_failure_fixture(required: bool) -> TensorBodyFailureFixture {
+    use crate::driver::DeviceMode;
+
+    let device = if required {
+        r"
+@ kernel
+@ public
+fn device(tf32[4] a, mut tf32[4] out) → void { tensor_copy(a, mut out) }
+"
+    } else {
+        ""
+    };
+    let source = format!(
+        r#"+++
+locale = "en"
++++
+fn tensor_copy(tf32[4] a, mut tf32[4] out) → void {{
+    for from a at [i] thread lane let cell {{ out[i] ← cell * 2.0 }}
+}}
+{device}
+main {{
+    let tf32[4] a ← tf32[4] {{}}.fill(1.5)
+    mut tf32[4] out ← tf32[4] {{}}
+    tensor_copy(a, mut out)
+    do eligible {{ tensor_copy(a, mut out) }}
+    tensor_copy(a, mut out)
+}}
+"#
+    );
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirTypeScript)
+            .with_device_mode(DeviceMode::Eligible),
+    );
+    let mut unit = analyze_prepared_program_name(&session, "eligible-tensor-body-failure.fab", &source)
+        .unwrap_or_else(|errors| panic!("tensor fixture must analyze before fault injection: {errors:?}"));
+    let item = unit
+        .hir
+        .items
+        .iter_mut()
+        .find(|item| {
+            matches!(&item.kind, HirItemKind::Function(function) if unit.interner.resolve(function.name) == "tensor_copy")
+        })
+        .expect("tensor helper HIR");
+    let helper = item.def_id;
+    let helper_span = item.span;
+    assert!(
+        unit.kernel_eligibility
+            .get(helper)
+            .expect("tensor helper proof")
+            .is_eligible()
+    );
+    let HirItemKind::Function(function) = &mut item.kind else {
+        unreachable!("selected the tensor helper")
+    };
+    let body = function.body.as_mut().expect("tensor helper body");
+    let HirStatementKind::Expr(region) = &body.statements[0].kind else {
+        panic!("tensor helper starts with a lane loop")
+    };
+    assert!(matches!(region.kind, HirExpressionKind::Itera { filum: Some(_), .. }));
+    let region_span = region.span;
+    let postlude_span = Span::new(body.span.end - 1, body.span.end);
+    body.statements.push(HirStatement {
+        // Disjoint from the small source fixture's analyzed node IDs.
+        id: HirId(10_000),
+        kind: HirStatementKind::Expr(HirExpression {
+            id: HirId(10_001),
+            kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
+            ty: Some(unit.types.primitive(Primitive::Bivalens)),
+            span: postlude_span,
+        }),
+        span: postlude_span,
+    });
+    TensorBodyFailureFixture { unit, helper, helper_span, region_span, postlude_span }
+}
+
+fn assert_tensor_body_failure(errors: &[MirError], fixture: &TensorBodyFailureFixture) {
+    let [error] = errors else {
+        panic!("expected exactly the injected tensor-body failure, got {errors:?}")
+    };
+    assert_eq!(error.issue, LANE_FORM_POST_LOOP_ISSUE);
+    assert_eq!(error.span, fixture.postlude_span);
+    assert_eq!(error.definition_span, Some(fixture.region_span));
+}
+
+#[test]
+fn optional_tensor_body_failure_retains_errors_and_preserves_host_mir() {
+    let fixture = tensor_body_failure_fixture(false);
+    let original_hir = fixture.unit.hir.clone();
+    let baseline = lower_analyzed_unit(fixture.unit.application_view(), MirLoweringOptions::default())
+        .expect("injected postlude is valid on the host without inference");
+    let parent = baseline
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| function.source == Some(fixture.helper))
+        .expect("original host tensor helper");
+    let lowered = lower_analyzed_unit(
+        fixture.unit.application_view(),
+        MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+    )
+    .expect("optional device-body errors must not fail host lowering");
+    assert_eq!(fixture.unit.hir, original_hir);
+    assert_eq!(lowered.validated.program(), baseline.validated.program());
+    assert!(
+        lowered.device_function_metadata.is_empty(),
+        "failed variant must not be registered"
+    );
+    let [rejection] = lowered.kernel_eligibility_rejections.as_slice() else {
+        panic!(
+            "expected one attributable rejection, got {:?}",
+            lowered.kernel_eligibility_rejections
+        )
+    };
+    assert_eq!(rejection.source, Some(fixture.helper));
+    assert_eq!(rejection.function, Some(parent.id));
+    assert_eq!(rejection.span, fixture.helper_span);
+    let KernelEligibilityRejectionReason::TensorLowering(errors) = &rejection.reason else {
+        panic!("body failure must retain lowering errors, got {:?}", rejection.reason)
+    };
+    assert_tensor_body_failure(errors, &fixture);
+}
+
+#[test]
+fn required_tensor_body_failure_remains_fatal() {
+    let fixture = tensor_body_failure_fixture(true);
+    let original_hir = fixture.unit.hir.clone();
+    let errors = lower_analyzed_unit(
+        fixture.unit.application_view(),
+        MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+    )
+    .expect_err("a device caller requires a valid tensor variant; host fallback cannot satisfy it");
+    assert_eq!(fixture.unit.hir, original_hir);
+    assert_tensor_body_failure(&errors, &fixture);
 }

@@ -1,18 +1,21 @@
 //! Portable declaration names and their mapping to analysis-local definitions.
 //!
-//! `LibraryRegistry` provenance supplies provider, package, module path, and original
-//! export spelling. This module copies those strings into target-neutral identities;
-//! it neither resolves imports nor checks export visibility. `DefId` keys belong to
-//! the registry's analysis, not to a portable identity or another module's arena.
+//! `build_qualified_identities` copies `LibraryRegistry` provenance into owned provider,
+//! package, module-path, export-name, and declaration-kind values. It reads no HIR, resolves
+//! no imports, and checks no visibility. Map keys are `DefId`s from the registry's analysis;
+//! the resulting names do not make those numeric IDs usable in another module's arena.
 //!
-//! `build_qualified_identities` feeds the analyzed application carrier and the
-//! resolved-use index in `resolved_use`. Missing provenance produces no entry, not
-//! a diagnostic. Construction is in memory only, with no file or process effects.
-//! Reverse lookups use display strings rather than full structural identities;
-//! callers must account for the collision and replacement rules on the table. Strings are
-//! copied verbatim: no path normalization, source authentication, or version/content identity
-//! is established. Locally declared definitions without library provenance have no automatic
-//! row; consumers such as `resolved_use` keep using their local IDs.
+//! `analyzed_application::AnalyzedApplication::build` constructs this table before the
+//! reference inventory in `resolved_use`. Definitions without library provenance have no
+//! automatic row and remain local in that inventory. Missing provenance is not a diagnostic;
+//! malformed or inconsistent provenance is copied rather than rejected. No files, processes,
+//! interner mutation, or other external effects are involved.
+//!
+//! Full identities include declaration kind, while reverse lookup uses an unescaped display
+//! string without kind. Aliases and display-key collisions therefore need not have unique
+//! reverse mappings. Strings are copied verbatim: path normalization, source authentication,
+//! and version/content identity are outside this module. An ID-based namespace fallback is
+//! only a local discriminator, not a persistent name.
 
 use handroll::FxHashMap;
 use radix_hir::{DefId, LibraryIdentity, LibraryItemKind, LibraryProvider, LibraryRegistry};
@@ -37,6 +40,9 @@ pub enum QualifiedDeclKind {
     /// An exported constant value.
     Const,
     /// An annotation contract identified independently of its local binding.
+    ///
+    /// Available to explicit producers; library-registry construction does not infer this
+    /// category from annotations or interface names.
     AnnotationContract,
 }
 
@@ -106,6 +112,10 @@ impl QualifiedIdentity {
 
     /// Join provider, optional package, module segments, and export with `::`.
     ///
+    /// A package item can read `package::demo::models::Persona`; a built-in item starts with
+    /// `builtin:<provider-name>` instead. `None` omits the package component entirely, whereas
+    /// `Some("")` contributes an empty component.
+    ///
     /// No interner is required. The kind is omitted and segments are not escaped,
     /// so this is a readable lookup key, not an injective encoding of the full
     /// identity. Distinct kinds or strings containing `::` can share a key. Empty segments
@@ -131,9 +141,10 @@ impl QualifiedIdentity {
 /// table is empty; cloning copies both maps, including any stale reverse entries from rebinding.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QualifiedIdentityTable {
-    // Keep full identities for consumers that need more than a printable name.
+    /// Full identity for each local; this is authoritative when reverse entries are ambiguous.
     by_local_def: FxHashMap<DefId, QualifiedIdentity>,
-    // A key can name several aliases; only the last inserted local is retained.
+    /// Display-key ordering is deterministic, but collision winners depend on insertion order.
+    /// Rebinding a local can leave an old key here; this is not an inverse of the forward map.
     by_identity: BTreeMap<String, DefId>,
 }
 
@@ -149,7 +160,9 @@ impl QualifiedIdentityTable {
     /// Replaces the forward entry for `local_def` and the reverse entry for the
     /// new display key without reporting collisions. If the local previously
     /// had a different key, its old reverse entry is not removed. Callers needing
-    /// coherent reverse lookup should not rebind a local to a different key.
+    /// coherent reverse lookup should not rebind a local to a different key. `DefId::INVALID`
+    /// is not special-cased, and neither the ID's namespace nor the identity's strings are
+    /// checked. Use a fresh table when rebuilding identities for remapped definitions.
     pub fn insert(&mut self, local_def: DefId, identity: QualifiedIdentity) {
         let key = identity.display_key();
         self.by_identity.insert(key, local_def);
@@ -195,8 +208,10 @@ impl QualifiedIdentityTable {
 ///
 /// Items use their provider's exported name and declaration kind. A binding
 /// without an item entry uses its last module segment, or `binding-<DefId>`
-/// when the path is empty, and is categorized as an interface. That fallback
-/// includes a local ID and is not a stable cross-analysis name.
+/// when the path is empty, and is categorized as an interface. The chosen export name is
+/// appended to the entire module path by `display_key`, so a namespace's final segment can
+/// appear twice. The ID-based fallback includes a local ID and is not a stable cross-analysis
+/// name. Neither fallback identifies a particular exported interface declaration.
 ///
 /// Items take precedence over bindings with the same local definition. Reverse
 /// key collisions follow `insert`; the source maps do not establish a stable

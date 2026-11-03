@@ -1,6 +1,6 @@
 //! Shift views inside device kernels.
 //!
-//! `src.shift([dy, dx]).limes<P>()` is a view: element `c` of the view is the
+//! `src.shift([dy, dx]).edge<P>()` is a view: element `c` of the view is the
 //! base element at `c + offset`, with the edge policy `P` deciding what a
 //! coordinate past the edge reads. A stencil states its neighbour radius this
 //! way. The view has its base tensor's shape, so on a device it needs no
@@ -13,16 +13,16 @@
 //! becomes `B[(n_0 · e_1 + n_1) · e_2 + …]` with, for offset `s` on an axis of
 //! extent `e`:
 //!
-//! - `limes<clamp>`: `n = min(c + s, e - 1)` for `s > 0`, and
+//! - `edge<clamp>`: `n = min(c + s, e - 1)` for `s > 0`, and
 //!   `n = max(c, -s) + s` for `s < 0` (both stay in `[0, e)` for every `s`);
-//! - `limes<wrap>`: `n = (c + s mod e) % e`, with `s mod e` built from
+//! - `edge<wrap>`: `n = (c + s mod e) % e`, with `s mod e` built from
 //!   non-negative terms only.
 //!
 //! The base read is then always in range, so the only index that can fault
 //! is the view index itself. The pass therefore requires that index to be
 //! proven in range of the view (the lane's own coordinate, as a stencil reads
 //! it); any other view index is refused by name rather than read without its
-//! check. Kernels allow less, never mean something different: `limes<reflect>`,
+//! check. Kernels allow less, never mean something different: `edge<reflect>`,
 //! a custom policy, a fill (`coalesce`) and any use of the view other than an
 //! element read or an extent are refused by name.
 //!
@@ -53,15 +53,15 @@ use radix_lexer::Span;
 use radix_types::{IndexExpr, Type};
 use std::collections::BTreeSet;
 
-/// `limes<P>` boundary that the device lowering cannot express faithfully:
-/// `limes<reflect>` and custom policies have no index-arithmetic form, so a
+/// `edge<P>` boundary that the device lowering cannot express faithfully:
+/// `edge<reflect>` and custom policies have no index-arithmetic form, so a
 /// view bounded by them is refused rather than approximated.
 pub const ERR_SHIFT_VIEW_POLICY: &str = "kernel shift view edge policy is not lowered on devices";
-/// A shift whose result is not bounded by a `limes` policy: an unbounded
-/// shift result is a new tensor, not a view of its base, and devices refuse
-/// to materialize it.
+/// A shift whose result is not bounded by a supported edge policy: an
+/// unbounded shift result is a new tensor, not a view of its base, and devices
+/// refuse to materialize it.
 pub const ERR_SHIFT_VIEW_UNBOUNDED: &str =
-    "kernel shift view must be bounded by `limes<clamp>` or `limes<wrap>` on devices";
+    "kernel shift view must have a supported edge policy on devices";
 /// A shift view used other than by element read or extent: only those two
 /// uses can be rewritten onto the base, so any other use (a whole-view read,
 /// a second binding) is refused.
@@ -105,9 +105,9 @@ struct ShiftView {
     offsets: Vec<i64>,
     /// Clamp or wrap — the two policies with an index-arithmetic form.
     edge: Edge,
-    /// Every local and temp naming the view (the limes result and its copies).
+    /// Every local and temp naming the view (the edge result and its copies).
     names: BTreeSet<Key>,
-    /// The shift result (read only by the limes call).
+    /// The shift result (read only by the edge call).
     shifted: Key,
     /// The offsets list and its element temps, each dropped with the view
     /// when nothing else reads it.
@@ -278,7 +278,7 @@ fn view_name(function: &MirFunction, view: &ShiftView) -> String {
     format!("shift {:?} of parameter {base}", view.offsets)
 }
 
-/// Every `tensor_shift` of the kernel, each with its `limes` view.
+/// Every `tensor_shift` of the kernel, each with its edge view.
 fn find_views(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -431,7 +431,7 @@ fn tensor_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Option<usi
     }
 }
 
-/// The edge policy and result of the one `limes` call that bounds `shifted`.
+/// The edge policy and result of the one edge call that bounds `shifted`.
 fn limes_of(
     function: &MirFunction,
     shifted: Key,
@@ -452,14 +452,14 @@ fn limes_of(
             MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp) => Edge::Clamp,
             MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Wrap) => Edge::Wrap,
             MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Reflect) => {
-                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "limes<reflect>"));
+                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "reflect policy"));
             }
             MirEdgePolicy::Custom { .. } => {
-                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "custom limes policy"));
+                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "custom edge policy"));
             }
         };
         let view = destination_key(statement)
-            .ok_or_else(|| refuse(ERR_SHIFT_VIEW_USE, "limes result is not stored"))?;
+            .ok_or_else(|| refuse(ERR_SHIFT_VIEW_USE, "edge result is not stored"))?;
         found = Some((edge, view));
     }
     let found =
@@ -509,7 +509,7 @@ fn retarget_extents(function: &mut MirFunction, view: &ShiftView) {
     }
 }
 
-/// Drop the shift, the limes, the view copies and (when nothing else reads
+/// Drop the shift, the edge resolution, the view copies and (when nothing else reads
 /// it) the offsets list.
 fn drop_construction(function: &mut MirFunction, view: &ShiftView) {
     // An offsets list (or one of its element temps) read only by this shift

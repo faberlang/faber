@@ -866,9 +866,10 @@ pub struct FunctionProvenanceTableWire {
 /// reflected structural changes, not a substitute for versioning or an artifact-content checksum.
 ///
 /// The current schema carries original typed-body eligibility facts for local named callables,
-/// imported authored device contracts with their body channels, and closed scalar-f32 source
-/// proof contracts for imported ordinary callables. These are distinct from target admission.
-pub const SCHEMA_VERSION: u32 = 66;
+/// imported authored device contracts with their body channels, closed scalar-f32 source proof
+/// contracts for imported ordinary callables, and test-hook presentation facts alongside their
+/// hook-expanded semantic test bodies.
+pub const SCHEMA_VERSION: u32 = 67;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

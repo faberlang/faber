@@ -17,12 +17,13 @@ where its backend is built:
                    crates/radix/examples/compat_measure.rs (compat_measure.py)
   the other ten    need backends this repository does not ship. A checkout
                    that builds them adds scripta/compat_extra.py, which
-                   measures every column; without it this script reports them
-                   as not measured here and leaves their committed JSON alone
+                   measures the requested lanes; without it this script reports
+                   them as not measured here and leaves their committed JSON alone
 
 Usage:
   ./scripta/emit-compat-json.py                    # every column measurable here
   ./scripta/emit-compat-json.py --targets faber    # a subset of those columns
+  ./scripta/emit-compat-json.py --targets rust     # HIR only, where Rust is built
   ./scripta/emit-compat-json.py --list             # print the measurable columns
 
 Env:
@@ -70,7 +71,7 @@ def measure(targets: list[str], extra) -> dict[str, dict[str, str]]:
     public = [t for t in targets if t in cm.PUBLIC_TARGETS]
     verdicts = cm.measure_public(public) if public else {}
     if extra and any(t not in cm.PUBLIC_TARGETS for t in targets):
-        harness = extra.measure()
+        harness = extra.measure(targets)
         if public:
             rows = cm.disagreements(harness, verdicts, public)
             if rows:

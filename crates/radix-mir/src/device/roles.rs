@@ -10,8 +10,10 @@
 //! kernels but retains fragment roles for survivor checks; a fragment is not a compute launch
 //! entry. Imported launch facts are checked against the merged program before their template
 //! sources are admitted. Annotation conflicts produce no role, while imported fact conflicts return
-//! structured errors. All operations are in memory, with no diagnostic emission, file access, or
-//! tool execution. Callers render errors and pass the resulting context to consumers.
+//! structured errors. No operation checks agreement among a metadata row's role, stage, visibility,
+//! origin, and the body's own stage field; the producer must supply coherent facts. All operations
+//! are in memory, with no diagnostic emission, file access, or tool execution. Callers render
+//! errors and pass the resulting context to consumers.
 
 use crate::{
     MirFunction, MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirKernelShaderStage,
@@ -28,7 +30,10 @@ use serde::{Deserialize, Serialize};
 /// Explicit device facts for a source-derived or source-less function.
 ///
 /// Consumers must use this carrier instead of inferring private status from a
-/// missing source definition, a generated name, or the compute stage alone.
+/// missing source definition, a generated name, or the compute stage alone. The parent ID in
+/// `identity` uses the program's function-ID namespace; `lane_domain_local`, when present, uses the
+/// local-ID namespace of the function keyed by this row. This plain carrier does not check parent
+/// body existence, agreement between its fields, or agreement with the body's shader-stage field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDeviceFunctionMetadata {
     /// Parent-function ID and ordinal distinguishing this function's lowering identity.
@@ -40,7 +45,8 @@ pub struct MirDeviceFunctionMetadata {
     pub shader_stage: MirKernelShaderStage,
     /// Public launch-surface marker or private helper posture.
     pub visibility: MirFunctionVisibility,
-    /// Whether the body comes from source or synthetic kernel-closure lowering.
+    /// Lowering provenance: a source body, synthetic kernel closure, or inferred helper/entry
+    /// variant. This records how the body was obtained, not whether it is launchable.
     pub origin: MirFunctionOrigin,
     /// The exact tensor local used as the source of a top-level lane-form region. `None` for
     /// functions without a lane-form source or when the source is not a local place that can
@@ -79,13 +85,23 @@ impl MirDeviceBackend {
     }
 }
 
-/// A set of [`MirDeviceBackend`]s that refuse a kernel by name.
+/// A set of [`MirDeviceBackend`]s with recorded semantic refusals for a kernel.
+///
+/// The default is empty. Serialization uses a byte with bits 0, 1, and 2 for AMD, Metal, and WGSL;
+/// decoding rejects any other bit. An absent refusal is not an admission or availability proof.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub struct MirRefusedBackends(u8);
 
 impl TryFrom<u8> for MirRefusedBackends {
+    /// Failure returned when decoding a byte with an unknown backend bit.
     type Error = &'static str;
+
+    /// Decode the portable bit set without discarding unknown bits.
+    ///
+    /// # Errors
+    ///
+    /// Returns `"unknown refused backend bits"` when any bit above bit 2 is set.
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         if value & !7 == 0 {
             Ok(Self(value))
@@ -96,6 +112,7 @@ impl TryFrom<u8> for MirRefusedBackends {
 }
 
 impl From<MirRefusedBackends> for u8 {
+    /// Encode exactly the known refusal bits, with no target-availability lookup.
     fn from(value: MirRefusedBackends) -> Self {
         value.0
     }
@@ -158,6 +175,10 @@ pub type MirDeviceFunctionMetadataMap = FxHashMap<MirFunctionId, MirDeviceFuncti
 /// The `@ publica`/`@ public` annotation family: the launch-surface gate.
 const PUBLICA_FAMILY: &str = "publica";
 
+/// Compute-composition posture, not a graphics stage or proof of launch admission.
+///
+/// Private kernels still have a role so composition and survivor checks see them. No role (`None`
+/// at lookup sites) means no fact was selected or carried, not proof that the body is host-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDeviceRole {
     /// Compute body, including private helpers; visibility determines launch admission.
@@ -211,7 +232,9 @@ impl MirDeviceContext {
     /// Cache source-derived roles, then override them with matching explicit metadata roles.
     ///
     /// Only functions in `program` are visited, but existing cache and metadata entries are not
-    /// cleared. Use a fresh context for a different program or after changing role tables.
+    /// cleared. Metadata supplies its full `role`, not its visibility-filtered `entry_role`: a
+    /// private kernel row overrides even a launch-only definition map. Use a fresh context for a
+    /// different program or after changing role tables.
     pub fn attach_program(&mut self, program: &MirProgram) {
         for function in &program.functions {
             if let Some(def_id) = function.source
@@ -498,7 +521,7 @@ pub enum MirImportedEntryError {
     RoleConflict {
         /// Merged template definition with incompatible roles.
         source: DefId,
-        /// Role already recorded by the caller's local table.
+        /// Role already recorded in the caller's local entry-role table.
         local: MirDeviceRole,
         /// Imported role that attempted admission; currently always `Kernel`.
         imported: MirDeviceRole,

@@ -2,19 +2,25 @@
 //!
 //! Source routes ask `driver` for one coherent prepared/lowered package; FMIR routes ask `image`
 //! to decode owned program/type/symbol data, then rebuild and validate the runtime context before
-//! execution. Build routes create directories and overwrite files through `manifest`; scena
-//! stores only source metadata and recompiles its saved entry when run. No target tools are
-//! launched here. Analysis/device-builder callbacks and the caller's `Host` own further effects.
+//! execution. Source inputs use the discovery convention of an absolute entry, directory, or
+//! manifest path; interpreted preparation resolves its effective target through `MirSeams`.
+//! Build routes create directories and overwrite files through `manifest`; scena stores only
+//! source metadata and recompiles its saved entry when run. These wrappers launch no target
+//! tools themselves; analysis/device-builder callbacks and the caller's `Host` own further effects.
 //!
 //! Explicit selection overrides stored selection, then missing stored selection means auto.
 //! Selection-aware source runs force host-form kernels for reference/CPU; files cannot re-lower.
 //! Runner admission permits those two explicit host requests even with a device section, permits
 //! auto only without one, and rejects GPU requests without fallback. Device execution needs the
 //! product's in-process session and the lowered-unit callback, not these image runner routes.
+//! The bound-program callback deliberately leaves execution/admission to its consumer; the
+//! reconstructed-FHIR route runs directly with kernels refused instead of selecting an image route.
 //!
-//! Errors before execution return diagnostics without invoking the entry. Runtime failures may
-//! follow visible host effects and are not rolled back. Metered routes retain started-run
+//! Errors before execution return diagnostics without invoking the entry, though preparation may
+//! already have queried host arguments or evaluated compile-time initializers. Runtime failures
+//! may follow visible host effects and are not rolled back. Metered routes retain started-run
 //! diagnostics beside statistics; build failures can leave directories or earlier output behind.
+//! Image-runner calls install neither a step budget nor a deadline or device dispatcher.
 //! Host panics or nonreturning exits are not caught by these wrappers. `FmirImageRouteDecision`
 //! is inspection metadata, not a validation token or execution promise.
 
@@ -38,7 +44,8 @@ use super::{
 ///
 /// Compilation, decoding, argument binding, validation, or route rejection uses the enclosing
 /// API's `Err` instead, without statistics. A runtime error is retained here so callers do not
-/// lose the collected summary when execution fails.
+/// lose the collected summary when execution fails. A host exit or panic bypasses this return
+/// entirely, even when the runner had already collected measurements.
 #[derive(Debug)]
 pub struct PackageRunStats {
     /// Collected function-level and aggregate runner measurements, including partial failed runs.
@@ -57,8 +64,10 @@ fn config_for_selection(config: &Config, selection: DeviceSelection) -> Cow<'_, 
     }
 }
 
-/// Read the host's program arguments, mapping a host failure onto the route's
-/// diagnostic vector.
+/// Read and copy forwarded arguments for concrete CLI planning before package preparation.
+/// The owned vector lets preparation use one snapshot without holding a host borrow. An empty
+/// host slice remains empty; an unsupported query or other host failure becomes a diagnostic
+/// at `input`.
 fn host_argumenta<H: Host + ?Sized>(
     input: &Path,
     host: &mut H,
@@ -79,6 +88,9 @@ fn host_argumenta<H: Host + ?Sized>(
 /// The callback receives the declared constant CLI exit status (`None` when absent) and the host.
 /// It owns execution, device admission, and any successful `host.exit(code)` handling. This is the
 /// source-backed seam for a product in-process device session, not the loaded-image runner route.
+/// It does not invoke the device-section builder or collect source hashes. The config is not
+/// changed for a device request here; consumers needing host-form kernels must set it beforehand.
+/// Callback/seam/host panics propagate, and no runtime limits are installed for the callback.
 ///
 /// # Errors
 /// Returns host-argument, preparation, type reconstruction, CLI-binding, revalidation, or callback
@@ -136,10 +148,15 @@ pub fn with_interpreted_bound_package_mir<R, H: Host + ?Sized>(
 /// when no device section exists). This is not an in-process GPU session; device-bearing images
 /// under non-host selections are rejected. Successful runs can call `host.exit` for an entry
 /// return or recorded CLI status; host effects before a runtime failure are not rolled back.
+/// No selection-specific lowering override is applied: use `run_package_mir_with_selection` for
+/// an explicit reference/CPU host-form request. A successful exit request never returns `Ok(())`.
 ///
 /// # Errors
-/// Returns host-argument, analysis/link/lower, image assembly, selection/admission, CLI-binding,
-/// validation, or runner diagnostics. The entry is not run if preparation or admission fails.
+/// Returns host-argument, analysis/link/lower, image assembly, selection/admission, requirements,
+/// CLI-binding, validation, or runner diagnostics. Preparation/admission failures do not run entry.
+///
+/// # Panics
+/// Host panics propagate; in particular, a buffered host panics on exit or abort.
 pub fn run_package_mir<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -170,6 +187,9 @@ pub fn run_package_mir<H: Host + ?Sized>(
 /// # Errors
 /// Returns argument-read, preparation, image assembly, admission, binding, validation, or runtime
 /// diagnostics. Effects from an entry that already started are not rolled back.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_mir_with_selection<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -194,15 +214,18 @@ pub fn run_package_mir_with_selection<H: Host + ?Sized>(
 /// Run a source package with an explicit selection and opt-in diagnostic meter.
 ///
 /// Uses the same selection, host-form lowering, and admission rules as
-/// `run_package_mir_with_selection`. A started run returns `PackageRunStats` even on runtime
-/// failure; its `result` must be checked independently of the outer result. Host effects and
-/// normal execution follow the unmetered route. On success the meter path prefers an integer
-/// entry return to the recorded CLI status; the unmetered image path applies a recorded status
-/// after reporting any integer return.
+/// `run_package_mir_with_selection`. A started run returns `PackageRunStats` even on recorded
+/// runtime failure; its `result` must be checked independently of the outer result. Host effects
+/// and exit handling follow the unmetered route: an integer entry return takes priority over a
+/// recorded CLI status, with truncation to `i32`. Neither exits nor host panics return a summary.
 ///
 /// # Errors
 /// Returns diagnostics without a summary for failures before the runner starts: argument reads,
-/// preparation, image assembly, admission, runtime binding, or validation.
+/// preparation, image assembly, admission, requirements, runtime binding, validation, or runner
+/// setup (such as missing explicit entry).
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_mir_with_selection_and_stats<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -235,6 +258,9 @@ pub fn run_package_mir_with_selection_and_stats<H: Host + ?Sized>(
 /// # Errors
 /// Returns host-argument, qualification, CLI/link/lower, image assembly, binding, validation, or
 /// runtime diagnostics. Does not execute an entry if an earlier step fails.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_mir_from_loaded<H: Host + ?Sized>(
     config: &Config,
     package: AnalyzedProgram,
@@ -410,7 +436,9 @@ pub fn check_package_scena_route(
 /// Uses image-style runtime CLI binding, not the caller's current argv during preparation.
 /// Unlike a file reload, the in-memory image retains merged aggregate/closure validation facts;
 /// this permits programs that cannot yet revalidate from the serialized image's empty side tables.
-/// Both in-memory and serialized image assembly invoke the device-section builder.
+/// Both in-memory and serialized image assembly invoke the device-section builder. The callback
+/// must tolerate repeated construction from the same preparation; this route does not cache the
+/// first section or compare the two results.
 ///
 /// `selection` overrides stored selection at runner admission; this function does not adjust
 /// lowering config for it. Callers needing host-form kernels must supply the appropriate config.
@@ -420,6 +448,9 @@ pub fn check_package_scena_route(
 /// # Errors
 /// Returns preparation, discovery, source/payload/encoding/write, admission, binding, validation,
 /// or runtime diagnostics. Files and host effects are not rolled back on a later failure.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_fmir_built_image<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -464,6 +495,9 @@ pub fn run_package_fmir_built_image<H: Host + ?Sized>(
 /// # Errors
 /// Returns manifest-read or required-marker diagnostics, then any `run_package_mir` diagnostics.
 /// A rejected manifest prevents recompilation/execution; later runtime effects are not rolled back.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_mir_artifact<H: Host + ?Sized>(
     config: &Config,
     artifact: &PackageMirArtifact,
@@ -480,8 +514,9 @@ pub fn run_package_mir_artifact<H: Host + ?Sized>(
     run_package_mir(config, &artifact.entry, seams, host)
 }
 
-/// Read and decode an FMIR text image file under the route's toolchain
-/// version.
+/// Read and production-decode an FMIR text file against the supplied toolchain version.
+/// Read errors are attributed to the image path. Success is still unvalidated MIR and does not
+/// check runtime requirements or resolve stored selection; the route performs those gates next.
 fn load_fmir_text_image_from_file(
     image: &PackageFmirTextImage,
     seams: &MirSeams,
@@ -505,6 +540,9 @@ fn load_fmir_text_image_from_file(
 /// # Errors
 /// Returns file/decode, stored-selection/admission, requirements, type/CLI/validation, or runtime
 /// diagnostics. Host effects already performed by a started entry are not rolled back.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_fmir_text_image<H: Host + ?Sized>(
     image: &PackageFmirTextImage,
     seams: &MirSeams,
@@ -522,6 +560,9 @@ pub fn run_package_fmir_text_image<H: Host + ?Sized>(
 ///
 /// # Errors
 /// Returns read/decode, admission, requirements, type/CLI/validation, or runtime diagnostics.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_fmir_text_image_with_selection<H: Host + ?Sized>(
     image: &PackageFmirTextImage,
     selection: DeviceSelection,
@@ -540,6 +581,9 @@ pub fn run_package_fmir_text_image_with_selection<H: Host + ?Sized>(
 /// # Errors
 /// Returns the binary path route's read/decode, selection/admission, binding/validation, or runtime
 /// diagnostics; execution effects are not rolled back on runtime failure.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_fmir_image<H: Host + ?Sized>(
     image: &PackageFmirImage,
     seams: &MirSeams,
@@ -555,6 +599,9 @@ pub fn run_package_fmir_image<H: Host + ?Sized>(
 ///
 /// # Errors
 /// Returns file/decode, admission, requirements, type/CLI/validation, or runtime diagnostics.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_package_fmir_image_with_selection<H: Host + ?Sized>(
     image: &PackageFmirImage,
     selection: DeviceSelection,
@@ -649,6 +696,9 @@ pub(super) fn run_loaded_fmir_image_route_with_selection_and_stats<H: Host + ?Si
 /// # Errors
 /// Returns read/decode, stored-selection/admission, requirements, type/CLI/validation, or runtime
 /// diagnostics. A started program's earlier host effects are not rolled back.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_fmir_image_path<H: Host + ?Sized>(
     image_path: &Path,
     seams: &MirSeams,
@@ -657,7 +707,9 @@ pub fn run_fmir_image_path<H: Host + ?Sized>(
     run_fmir_image_path_with_selection(image_path, None, seams, host)
 }
 
-/// Read and decode an FMIR image file under the route's toolchain version.
+/// Read and production-decode a binary FMIR file against the supplied toolchain version.
+/// Read errors use the supplied path. Success establishes codec admission, not type-arena
+/// reconstruction, declared-runtime compatibility, semantic MIR validity, or runner support.
 fn load_fmir_image_from_path(
     image_path: &Path,
     seams: &MirSeams,
@@ -685,6 +737,9 @@ fn load_fmir_image_from_path(
 /// # Errors
 /// Returns read/decode/toolchain, selection/admission, requirements, type reconstruction,
 /// CLI-binding, validation, or runner diagnostics. No entry starts after an admission failure.
+///
+/// # Panics
+/// Host panics propagate, including a buffered host's exit/abort requests.
 pub fn run_fmir_image_path_with_selection<H: Host + ?Sized>(
     image_path: &Path,
     selection_override: Option<DeviceSelection>,

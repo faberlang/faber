@@ -123,6 +123,48 @@ fn declared_forms_match_authored_spelling_and_canonical_witness() {
 }
 
 #[test]
+fn lista_bits_forms_share_witnesses_with_long_spellings() {
+    for (marker, width) in [
+        ("b8", radix_types::BitsWidth::B8),
+        ("b16", radix_types::BitsWidth::B16),
+        ("b32", radix_types::BitsWidth::B32),
+        ("b64", radix_types::BitsWidth::B64),
+    ] {
+        let fixture = crate::test_support::analyze_ok_la(&format!(
+            "functio probe() {{\n\
+                 sit lista<{marker}> long_form ← vacua\n\
+                 sit l{marker} fused ← vacua\n\
+             }}\n"
+        ));
+        let (long_form, long_ty) = first_declared_form(&fixture, "long_form");
+        let (short_form, short_ty) = first_declared_form(&fixture, "fused");
+        assert_eq!(
+            long_form.head,
+            HirTypeFormHead::Semantic(TypeFormLevel::LONG)
+        );
+        assert_eq!(
+            short_form.head,
+            HirTypeFormHead::Semantic(TypeFormLevel::SHORT)
+        );
+        assert_eq!(long_ty, short_ty);
+        assert_eq!(Some(long_form.ty), long_ty);
+        assert_eq!(Some(short_form.ty), short_ty);
+        let long_child = single_type_child(long_form);
+        let short_child = single_type_child(short_form);
+        assert_eq!(long_child.ty, short_child.ty);
+        assert_eq!(
+            short_child.head,
+            HirTypeFormHead::Semantic(TypeFormLevel::SHORT)
+        );
+        assert_eq!(fixture.result.types.get(short_child.ty), &Type::Bits(width));
+        assert_eq!(
+            fixture.result.types.get(short_form.ty),
+            &Type::Array(short_child.ty)
+        );
+    }
+}
+
+#[test]
 fn optional_union_preserves_authored_ranged_lista_form() {
     let fixture = analyze_ok(concat!(
         "functio show(lista<numerus, magnitudo 0…3> ∪ nihil xs) → vacuum {\n",

@@ -1,11 +1,11 @@
 //! Bit-list width regrouping and UTF code-unit codecs for runtime conversion.
 //!
-//! The parent dispatcher passes array carriers with source/target element types from the
-//! runner's matching type table. Alias chains must be acyclic and cells must be available for
-//! immutable borrowing; a conflicting mutable borrow panics through `RefCell`. Width regrouping
-//! requires different widths, at least one bits element type, and an interned Le/Be hint.
-//! Numeric-only and equal-width pairs remain with ordinary conversion. Supported cells are raw
-//! bits and bounded 8/16/32/64-bit integers or binary floats.
+//! The parent dispatcher supplies array or primitive-octeti carriers with source/target types
+//! from the runner's matching type table. Alias chains must be acyclic and cells must be available
+//! for immutable borrowing; a conflicting mutable borrow panics through `RefCell`. Width regrouping
+//! requires different widths, at least one bits list or primitive byte buffer, and an interned
+//! Le/Be hint. Numeric-only and equal-width pairs remain with ordinary conversion. Supported cells
+//! are raw bits and bounded 8/16/32/64-bit integers or binary floats.
 //!
 //! Regrouping writes each source pattern as bytes, then reads complete target-width groups in
 //! the same byte order. It does not convert numeric magnitudes. Text conversion instead reads
@@ -14,7 +14,7 @@
 //!
 //! Nondivisible byte counts and invalid Unicode recover through the parent runner or return
 //! conversion errors. Once a row is selected, element carriers incompatible with its codec return
-//! internal errors directly. A nonarray source instead leaves the width row unselected. `None`
+//! internal errors directly. An incompatible source carrier leaves the width row unselected. `None`
 //! from that dispatcher means the row does not apply, not that conversion succeeded. The codecs do
 //! not perform I/O; invoking a recovery operand may execute MIR with host effects. Scalar bit
 //! reinterpretation and half/bfloat pattern helpers live in the parent `conversio` module.
@@ -107,12 +107,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Regroup a bits/numeric list through bytes when widths differ and Le/Be is supplied.
+    /// Regroup bits/numeric lists or primitive byte buffers when widths differ and Le/Be is supplied.
     ///
     /// `target` must already be the resolved target type; source and element aliases are peeled
-    /// here. At least one side must contain raw bits. `None` leaves ordinary dispatch in charge
-    /// for all other type/carrier/hint combinations. `Some(Ok(_))` owns a new array, including
-    /// an empty array for empty input; it never changes the source cell. The first recognized
+    /// here. At least one side must contain raw bits or be primitive `octeti`. `None` leaves
+    /// ordinary dispatch in charge for all other type/carrier/hint combinations. `Some(Ok(_))`
+    /// owns a new array or byte buffer, including an empty result for empty input; it never changes
+    /// the source cell. The first recognized
     /// `Le`/`le` or `Be`/`be` parameter wins; absent hints leave the row unselected. Conflicting
     /// later hints are not diagnosed here.
     ///
@@ -134,23 +135,17 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Option<Result<Value, RunnerError>> {
-        let Type::Array(target_elem) = target else {
-            return None;
+        let to = match target {
+            Type::Array(element) => self.bits_list_cell(*element)?,
+            Type::Primitive(Primitive::Octeti) => Cell::Raw(8),
+            _ => return None,
         };
-        let Value::Array(cell) = value else {
-            return None;
+        let source = self.types.get(self.resolve_conversion_target(source_ty));
+        let from = match source {
+            Type::Array(element) => self.bits_list_cell(*element)?,
+            Type::Primitive(Primitive::Octeti) => Cell::Raw(8),
+            _ => return None,
         };
-        let mut source_ty = source_ty;
-        while let Type::Alias(_, inner) = self.types.get(source_ty) {
-            source_ty = *inner;
-        }
-        let Type::Array(source_elem) = self.types.get(source_ty) else {
-            return None;
-        };
-        let (from, to) = (
-            self.bits_list_cell(*source_elem)?,
-            self.bits_list_cell(*target_elem)?,
-        );
         let raw = |cell: Cell| matches!(cell, Cell::Raw(_));
         if from.bits() == to.bits() || !(raw(from) || raw(to)) {
             return None;
@@ -160,18 +155,34 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         })?;
         // Flatten once so a target group may straddle source cells without losing byte order.
         let (from_bytes, to_bytes) = ((from.bits() / 8) as usize, (to.bits() / 8) as usize);
-        let mut bytes = Vec::with_capacity(cell.borrow().len() * from_bytes);
-        for item in cell.borrow().iter() {
-            let Some(pattern) = encode_pattern(item, from) else {
-                return Some(Err(RunnerError::internal(
-                    span,
-                    "bits list conversio met an element that is not a bit pattern",
-                )));
-            };
-            match endian {
-                EndianHint::Le => bytes.extend_from_slice(&pattern.to_le_bytes()[..from_bytes]),
-                EndianHint::Be => bytes.extend_from_slice(&pattern.to_be_bytes()[8 - from_bytes..]),
+        let bytes = match value {
+            Value::Octeti(bytes) if matches!(source, Type::Primitive(Primitive::Octeti)) => {
+                bytes.clone()
             }
+            Value::Array(cell) => {
+                let mut bytes = Vec::with_capacity(cell.borrow().len() * from_bytes);
+                for item in cell.borrow().iter() {
+                    let Some(pattern) = encode_pattern(item, from) else {
+                        return Some(Err(RunnerError::internal(
+                            span,
+                            "bits list conversio met an element that is not a bit pattern",
+                        )));
+                    };
+                    match endian {
+                        EndianHint::Le => {
+                            bytes.extend_from_slice(&pattern.to_le_bytes()[..from_bytes]);
+                        }
+                        EndianHint::Be => {
+                            bytes.extend_from_slice(&pattern.to_be_bytes()[8 - from_bytes..]);
+                        }
+                    }
+                }
+                bytes
+            }
+            _ => return None,
+        };
+        if matches!(target, Type::Primitive(Primitive::Octeti)) {
+            return Some(Ok(Value::Octeti(bytes)));
         }
         // Require whole groups before decoding: otherwise chunks_exact would silently discard
         // a trailing partial element, violating the pattern-preserving conversion contract.

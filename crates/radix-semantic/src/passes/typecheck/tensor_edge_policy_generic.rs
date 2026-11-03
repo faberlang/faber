@@ -1,51 +1,34 @@
-//! Discharge of generic tensor edge-policy obligations after body checking.
+//! Generic tensor edge-policy requirements and concrete provider validation after body checking.
 //!
-//! A shifted tensor view selects a compile-time edge policy when it is
-//! resolved (canonical `limes<P>`, `en` surface `edge<P>`). When the written
-//! policy `P` is a generic type parameter of the enclosing function,
-//! expression checking cannot know it: the side table records a deferred
-//! resolution and the obligation stays open. This module runs once, after
-//! every body has been checked, and closes those obligations:
+//! Expression checking in `intrinsics.rs` admits shifted-view `limes<P>` calls (English
+//! `edge<P>`) and records builtin, custom, or deferred dispatch in `TensorEdgePolicyTable`.
+//! This module collects requirements from deferred calls, iteratively forwards them through
+//! recorded generic call bindings, then validates concrete bindings and catalogs their providers.
+//! Intrinsic admission, shifted-view provenance, and custom callback signature rules live
+//! elsewhere; this pass invokes `check_custom_tensor_edge_policy` rather than duplicating them.
 //!
-//! 1. Collect each resolution call whose policy is still a type parameter
-//!    into a requirement on the owning function; a call with a concrete
-//!    policy becomes a provider row directly.
-//! 2. Forward requirements through generic callers to a fixpoint: a caller
-//!    that binds its own type parameter to a callee's policy parameter
-//!    carries the same obligation, substituted through the call bindings.
-//! 3. Validate the concrete policy a call binds — a builtin marker
-//!    (`wrap`, `clamp`, `reflect`) directly, or a custom zero-field class
-//!    whose callbacks are checked against the required element type and
-//!    rank — and record a provider row for codegen.
+//! Entry requires the body-checked HIR and this checker's matching type arena, generic-call records
+//! from `generic.rs`, runtime parameter-use records, and namespace-imported requirements from
+//! `call.rs`. Imported types must already use the consumer's arena. Type and symbol handles are
+//! analysis-local; alias chains followed without cycle guards must be acyclic. The HIR is borrowed
+//! read-only. Only `function_requirements` and `provider_impls` grow in the policy table; per-call
+//! dispatch remains unchanged, including deferred entries in generic bodies. Type substitution can
+//! intern types or fresh inference holes and outer resolution can compress inference substitutions.
 //!
-//! A policy parameter that also appears in a runtime value type is refused:
-//! builtin edge-policy markers are compile-time selectors, never value
-//! types, so they may bind only parameters whose sole use is policy
-//! selection and forwarding.
+//! Direct and forwarded requirements identify a policy type, tensor element type, and static rank.
+//! Exact duplicate rows are suppressed, not merged by semantic type equality. A policy parameter
+//! observed in runtime value types is refused: builtin policy markers have no runtime value
+//! representation. Direct refused requirements are omitted, while refused forwarding retains the
+//! requirement so later checking still sees it. Concrete marker misuse and invalid custom policies
+//! append operand-type diagnostics and suppress the affected providers. Other calls continue;
+//! partial tables are not a certificate of successful analysis, and mutations are not rolled back.
+//! There is no file I/O, process execution, or runtime callback execution here.
 //!
-//! OWNERSHIP AND BOUNDARY
-//! ======================
-//! Recording the resolution calls, the shifted-view provenance and the
-//! deferred resolutions happens during expression checking (intrinsic
-//! method catalog, `intrinsics.rs`); the generic call bindings consumed here
-//! are recorded by generic call checking into `tensor_edge_generic_calls`;
-//! the table and its row types are defined in `radix-hir` because backends
-//! read them. This module only appends requirement and provider rows and
-//! reports diagnostics; the HIR it visits is read-only input.
-//!
-//! Input: the checked module, the edge-policy side table, the recorded
-//! generic calls, requirements imported with namespace functions, and the
-//! runtime type-parameter uses. Output: the same table with
-//! `function_requirements` and `provider_impls` completed, plus diagnostics.
-//! It runs between body checking and the hand-off of the side table to the
-//! module driver (see `typecheck_with_config` in `mod.rs`); requirements and
-//! runtime uses are both complete only then. Rows are deduplicated, which is
-//! what lets the forwarding loop terminate.
-//!
-//! FAILURE POLICY
-//! ==============
-//! Refusals are named issues appended to the checker's error list and the
-//! offending row is skipped; the pass never aborts its traversal.
+//! `typecheck_with_config` in `mod.rs` runs this after all bodies and nullable-field finalization,
+//! before exporting the table even on diagnostic paths. The neutral row types live in
+//! `radix_hir::tensor_edge_policy`. Downstream MIR specialization in
+//! `crates/radix-mir-lower/src/lower/monomorphize.rs` requires a unique checked provider for each
+//! concrete deferred call; this pass does not rewrite generic bodies or certify target support.
 
 use super::{
     DefId, FxHashMap, FxHashSet, GenericWitness, HirExpression, HirExpressionKind, HirFunction,
@@ -55,44 +38,53 @@ use super::{
 use radix_hir::visit::{HirVisitor, walk_expr, walk_function, walk_item, walk_method};
 use radix_hir::{TensorEdgePolicyProviderImpl, TensorEdgePolicyRequirement};
 
-// Named issues raised here. Diagnostics are identified by `code` + `issue`;
-// their message text lives in the locale packs.
+/// Diagnostic issue for builtin selectors bound as values or nested inside value types.
 const ISSUE_TENSOR_EDGE_POLICY_MARKER_NOT_RUNTIME: &str =
     "tensor_edge_policy_marker_not_runtime_value";
+/// Diagnostic issue for an invalid provider or a policy parameter observed in runtime types.
 const ISSUE_TENSOR_LIMES_POLICY_INVALID: &str = "tensor_limes_policy_invalid";
 
-/// One generic call whose resolved bindings were recorded during body
-/// checking, retained until every policy requirement is known.
+/// Generic-call witnesses retained until all local policy requirements are known.
 ///
-/// Generic call checking records these for every call that resolves at
-/// least one binding, policy-related or not; this pass filters. The
-/// authoritative witness representation remains the `ResolvedGenericBinding`
-/// / `GenericWitness` pair, which is also what lands in the type table's
-/// resolved-call facts.
+/// `generic.rs` records this alongside a `ResolvedGenericCall` whenever binding resolution
+/// succeeds with a nonempty vector, whether or not the call selects a policy. This is a snapshot
+/// of binding witnesses, not proof that the entire call passed typechecking. Definition IDs,
+/// symbols, and type witnesses must belong to the checker's coherent analysis; imported callee
+/// IDs must match the imported requirement map. Witnesses remain authoritative for substitution;
+/// this pass does not repeat inference or infer policy identities from source spellings.
 #[derive(Debug, Clone)]
 pub(super) struct GenericPolicyCall {
-    /// Function whose body contains the call. `None` when the call was
-    /// checked outside any function body; such a call cannot own a forwarded
-    /// requirement.
+    /// Enclosing function or method definition, used to own forwarded requirements.
+    ///
+    /// `None` means checking occurred outside a named function, for example in module entry.
+    /// Such calls can discharge concrete providers but cannot acquire forwarded requirements.
     pub caller: Option<DefId>,
-    /// The callee's definition identity. `None` when the checker retained
-    /// no definition for it, so no requirement can be looked up and a
-    /// policy argument bound at the call is refused as a marker misuse.
+    /// Definition used to look up local or imported callee requirements.
+    ///
+    /// `None` means no policy callee identity was retained, not an unknown provider to guess.
+    /// Requirement lookup is skipped, and any type binding containing a builtin marker is refused.
     pub callee: Option<DefId>,
-    /// Source span of the call, where a refused forwarding or discharge
-    /// reports.
+    /// Diagnostic location supplied by call checking, also used for imported calls.
+    ///
+    /// Every refused binding at this call reports here; the span is not a unique row key.
     pub span: radix_lexer::Span,
-    /// The callee's formal generic names with their resolved witnesses, in
-    /// declaration order.
+    /// Callee formal names and their resolved witnesses in declaration order.
+    ///
+    /// The producer records nonempty vectors; an empty vector contributes nothing in this pass.
+    /// Only type witnesses participate here. Size witnesses and binding-source metadata are
+    /// retained from call checking but do not drive policy forwarding or element substitution.
     pub bindings: Vec<ResolvedGenericBinding>,
 }
 
-/// One resolution call observed in the finished HIR: the policy written at
-/// it, and the tensor element type and rank that policy must serve.
+/// One usable policy call recovered from HIR and its preexisting dispatch entry.
+///
+/// The result type supplies the element type after `limes` removes the shift's optional layer.
+/// The collector does not recheck admission or callback signatures; concrete dispatch is trusted
+/// from expression checking, while deferred dispatch becomes a requirement if it has an owner.
 #[derive(Clone, Copy)]
 struct DirectPolicyFact {
-    /// Function owning the call; `None` outside any function body, in which
-    /// case a deferred policy has no owner to require it and is dropped.
+    /// Owning function or method installed by the visitor, including its defaults.
+    /// `None` means no named owner; a deferred policy then contributes no requirement.
     owner: Option<DefId>,
     /// Source span of the resolution call, where an invalid deferred policy
     /// reports.
@@ -103,41 +95,42 @@ struct DirectPolicyFact {
     policy_type: TypeId,
     /// Element type of the resolved tensor result the policy serves.
     element_type: TypeId,
-    /// Statically known rank of the resolved tensor result.
+    /// Number of dimensions recognized by `tensor_shape_rank_from_index`.
+    /// Zero is an empty dimension tuple, not an unknown-rank sentinel.
     rank: usize,
-    /// The resolution recorded during expression checking.
+    /// Previously checked dispatch, possibly still deferred to a generic type parameter.
     policy: crate::ResolvedTensorEdgePolicy,
 }
 
-/// Read-only sweep of the finished HIR gathering the direct facts above.
+/// Read-only HIR sweep collecting direct calls and forwarding-eligible parameter names.
 ///
-/// Tracks, while walking: the function whose body is being visited (the
-/// owner any requirement is attributed to), the enclosing struct's type
-/// parameters (a method of a generic struct may forward those exactly like
-/// its own), and per function the type parameters it may legally forward a
-/// policy to.
+/// Function items and methods install their own definition identity. Struct parameters augment
+/// each method's type-sorted parameters for forwarding; they are not inferred from value types.
+/// The standard HIR walkers determine expression coverage, including defaults and annotations
+/// they visit. This collector does not enter type-arena children or load imported function bodies.
 struct PolicyUsageCollector<'a> {
     /// The edge-policy side table; read for the resolution recorded at each
     /// call site.
     policies: &'a crate::TensorEdgePolicyTable,
     /// Type arena backing every `TypeId` read here.
     types: &'a TypeTable,
-    /// Function or method definition currently being visited.
+    /// Current function or method definition; `None` in module entry and other unowned contexts.
     owner: Option<DefId>,
     /// Type parameters of the enclosing struct, in scope for its methods.
     enclosing_type_params: Vec<Symbol>,
     /// Per function or method: the type parameters it may bind a forwarded
     /// policy to (its own type parameters plus any enclosing ones).
     function_type_params: FxHashMap<DefId, FxHashSet<Symbol>>,
-    /// One entry per resolution call found.
+    /// Usable calls in HIR encounter order; malformed or incomplete facts are omitted.
     direct_facts: Vec<DirectPolicyFact>,
 }
 
 impl PolicyUsageCollector<'_> {
-    /// Record the type parameters `function` may use to forward a policy:
-    /// the enclosing struct's parameters plus the function's own type
-    /// parameters. Size (`magnitudo`) parameters cannot name a policy and
-    /// are excluded.
+    /// Cache the enclosing and function-local type-sorted parameters under the installed owner.
+    ///
+    /// `visit_item` or `visit_method` must install the declaration ID before `walk_function`
+    /// reaches this hook. With no owner this is a no-op. Size (`magnitudo`) parameters cannot
+    /// name policies and are excluded; an empty set means the declaration cannot forward one.
     fn record_function_type_params(&mut self, function: &HirFunction) {
         // `owner` is the function item, or the method definition when
         // walking a method: `walk_method` visits the shared function
@@ -160,14 +153,13 @@ impl PolicyUsageCollector<'_> {
         self.function_type_params.insert(owner, params);
     }
 
-    /// Record a fact for `expression` when it is a resolution call the side
-    /// table knows about.
+    /// Collect a dispatch entry only when its expression still exposes the required HIR facts.
     ///
-    /// The side table keys resolutions by the resolution call's own node
-    /// id, so the expression must still be a call shape carrying its written
-    /// policy as the first type argument, and its result must be the tensor
-    /// the checker typed the resolved view as. Anything else is not a usable
-    /// fact and is ignored.
+    /// `expression.id` must key `policies.calls`, the expression must remain a call or method
+    /// call with a first policy type argument, and its analyzed result must peel to a tensor
+    /// with a rank recognized by `tensor_shape_rank_from_index`. Missing facts are silently
+    /// ignored without inventing requirements or diagnostics. Aliases are peeled but inference
+    /// is not solved; the caller must provide valid arena handles and acyclic result aliases.
     fn record_limes_call(&mut self, expression: &HirExpression) {
         let Some(policy) = self.policies.calls.get(&expression.id).copied() else {
             return;
@@ -183,8 +175,8 @@ impl PolicyUsageCollector<'_> {
         let Some(result_type) = expression.ty else {
             return;
         };
-        // Peel type aliases to reach the tensor result the checker handed
-        // the call.
+        // The outer result alias is irrelevant to rank and element requirements; using the
+        // result also avoids retaining the shifted receiver's extra optional element layer.
         let mut result_type = result_type;
         while let Type::Alias(_, inner) = self.types.get(result_type) {
             result_type = *inner;
@@ -213,9 +205,10 @@ impl PolicyUsageCollector<'_> {
 }
 
 impl HirVisitor for PolicyUsageCollector<'_> {
-    /// Track the owning function and the enclosing struct's parameters while
-    /// descending; both are restored on the way out so sibling items are not
-    /// contaminated.
+    /// Install and restore declaration context so siblings cannot inherit an unrelated owner.
+    ///
+    /// Only function items replace the owner; structs replace the enclosing type-parameter
+    /// list and their methods install their own owners. Other items use the standard walker.
     fn visit_item(&mut self, item: &HirItem) {
         match &item.kind {
             HirItemKind::Function(_) => {
@@ -259,7 +252,8 @@ impl HirVisitor for PolicyUsageCollector<'_> {
         walk_function(self, function);
     }
 
-    /// Facts are keyed by expression id, so every expression is probed.
+    /// Probe expression IDs before descending so an outer call and its nested calls each
+    /// contribute their own independently keyed fact.
     fn visit_expr(&mut self, expression: &HirExpression) {
         self.record_limes_call(expression);
         walk_expr(self, expression);
@@ -267,12 +261,21 @@ impl HirVisitor for PolicyUsageCollector<'_> {
 }
 
 impl TypeChecker<'_> {
-    /// Record active type parameters that flow into runtime value types.
+    /// Remember function-local type parameters observed in a runtime value type.
     ///
-    /// A builtin edge-policy marker may bind only a parameter whose uses are
-    /// compile-time policy selection and generic forwarding. The recursive
-    /// walk makes `Holder<P>` and nested callable/value shapes count as runtime
-    /// uses just like a direct `P` slot.
+    /// Expression checking and `reject_tensor_edge_policy_value_type` call this with a type from
+    /// this checker's arena. Only type-sorted names in `current_generic_param_kinds` are tested;
+    /// the separate enclosing-struct parameter list is not consulted. Nested structural shapes,
+    /// such as `Holder<P>` or a callable returning `P`, count as uses of `P`.
+    ///
+    /// The caller must resolve inference before recording when it needs solved types inspected:
+    /// `type_contains_param` follows type children and aliases, not inference substitutions or
+    /// nominal fields. No current function or no matching parameter means no change. Repeated
+    /// observations are harmless set insertions; this method does not itself emit diagnostics.
+    ///
+    /// # Panics
+    ///
+    /// A traversed type handle outside this checker's arena can panic in `TypeTable::get`.
     pub(super) fn record_tensor_edge_policy_runtime_type_use(&mut self, ty: TypeId) {
         let Some(owner) = self.current_function_def else {
             return;
@@ -293,12 +296,23 @@ impl TypeChecker<'_> {
         self.tensor_edge_policy_runtime_params.extend(used);
     }
 
-    /// Whether a formal type parameter is used only by a resolved `limes`
-    /// obligation and generic forwarding. Callers use this after body
-    /// checking, when requirements and runtime-position uses are both known.
-    /// When true, binding a builtin policy marker to the parameter is the
-    /// legal spelling of supplying its policy; a parameter with any runtime
-    /// use answers false.
+    /// Whether recorded facts allow a formal parameter to receive a builtin policy marker.
+    ///
+    /// `function` must identify a local or imported callee, and `symbol` its formal name in this
+    /// analysis's symbol namespace. Call only after requirement propagation and runtime-use
+    /// collection: this is a table query, not a body scan or a check of declared generic bounds.
+    /// It returns true when at least one requirement names the parameter through aliases and no
+    /// runtime use of `(function, symbol)` was recorded. A local requirement vector takes
+    /// precedence over the imported vector, even if the local vector is empty.
+    ///
+    /// False also covers absent or empty summaries and nonmatching names; it does not prove
+    /// runtime use. True permits a standalone builtin marker binding, not a compound type
+    /// containing one, and does not validate a custom provider's callbacks. No diagnostic or
+    /// mutation occurs. Imported runtime-use facts are not reconstructed here.
+    ///
+    /// # Panics
+    ///
+    /// Invalid type handles in a consulted requirement can panic in `TypeTable::get`.
     pub fn tensor_edge_policy_parameter_is_required(
         &self,
         function: DefId,
@@ -319,13 +333,23 @@ impl TypeChecker<'_> {
                 })
     }
 
-    /// Complete the edge-policy side table: requirements from direct calls,
-    /// forwarded requirements through callers, and provider rows from
-    /// concrete bindings.
+    /// Collect direct requirements, propagate them through generic calls, and catalog providers.
     ///
-    /// Must run after body checking; the HIR is visited read-only here, and
-    /// everything the three steps read — call sites, generic bindings,
-    /// runtime type uses — is complete only then.
+    /// `typecheck_with_config` calls this once after all bodies have been checked and types
+    /// finalized. `hir`, existing call dispatch, recorded generic witnesses, imported requirements,
+    /// and runtime-use facts must belong to that same run. Custom provider validation needs the
+    /// collected nominal fields, methods, signatures, and interned callback names.
+    ///
+    /// Leaves HIR and per-call dispatch untouched, including deferred calls with no concrete
+    /// instantiation. Adds exact-deduplicated requirement/provider rows and may intern substituted
+    /// types or inference holes. An empty module or no recorded calls needs no synthetic rows.
+    /// Refusals append operand-type errors without rollback or an early return; the enclosing
+    /// typecheck result decides whether the resulting partial facts may reach downstream phases.
+    ///
+    /// # Panics
+    ///
+    /// Invalid companion arena handles can panic in type/index lookups. Unguarded alias walks
+    /// require acyclic input; malformed cyclic metadata is not diagnosed by this entry point.
     pub(super) fn discharge_tensor_edge_policy_obligations(&mut self, hir: &HirModule) {
         let (direct_facts, function_type_params) = {
             let mut collector = PolicyUsageCollector {
@@ -388,26 +412,31 @@ impl TypeChecker<'_> {
         self.discharge_concrete_tensor_edge_policy_calls(&function_type_params);
     }
 
-    /// Forward callee requirements to generic callers until nothing changes.
+    /// Forward parameter-bound callee requirements until a round adds no new local row.
     ///
-    /// A call that binds one of the caller's own type parameters to a
-    /// callee's policy parameter makes the caller carry the same obligation,
-    /// with the element type substituted through the call's type bindings.
-    /// The loop repeats because a forwarded requirement can be forwarded
-    /// again (multi-hop chains); `push_requirement` deduplicates, so the
-    /// loop ends when a pass adds no new row. A caller that forwards a
-    /// parameter it also uses at runtime is refused once per
-    /// (caller, parameter); the requirement is still forwarded so the table
-    /// stays complete for consumers.
+    /// `function_type_params` comes from the HIR collector and limits eligible caller names to
+    /// function and enclosing-struct type parameters. Missing caller/callee IDs, summaries,
+    /// type witnesses, or eligible caller parameters contribute nothing. For each usable call,
+    /// substitutes type witnesses into the required element type, preserves rank, and makes the
+    /// actual caller parameter the new policy type. Size witnesses are not substituted here.
+    ///
+    /// Requirements are snapshotted per round; imported vectors replace local vectors with the
+    /// same definition ID in that snapshot. A runtime-using forwarder reports once per
+    /// `(caller, parameter)` during this invocation but still gains its requirement, so an error
+    /// does not erase the downstream obligation. Exact row equality drives the stop condition;
+    /// convergence for recursive calls that keep changing element types is not verified. There
+    /// is no separate iteration limit, and substitution can allocate types or inference holes.
     fn propagate_tensor_edge_policy_requirements(
         &mut self,
         function_type_params: &FxHashMap<DefId, FxHashSet<Symbol>>,
     ) {
         let mut diagnosed_runtime_forwarders = FxHashSet::default();
-        // The recorded calls are immutable inputs here; only the requirement
-        // rows grow below.
+        // Keep a stable call list while requirement insertion and substitution mutate checker
+        // state; newly forwarded rows become input only in the next round.
         let calls = self.tensor_edge_generic_calls.clone();
         loop {
+            // Snapshotting prevents a row found earlier in this round from being consumed only
+            // by later calls; every hop is reconsidered against the next shared snapshot.
             let mut requirements = self.tensor_edge_policies.function_requirements.clone();
             requirements.extend(self.tensor_edge_policy_imported_requirements.clone());
             let mut forwarded = Vec::new();
@@ -423,9 +452,8 @@ impl TypeChecker<'_> {
                     continue;
                 };
                 for requirement in callee_requirements {
-                    // Only a requirement still naming a formal parameter of
-                    // the callee can be forwarded; a concrete one terminates
-                    // at its owner.
+                    // Only a requirement naming a formal parameter has a call binding to
+                    // substitute; concrete policy rows are not forwarding obligations.
                     let Some(policy_param) = type_param_symbol(self.types, requirement.policy_type)
                     else {
                         continue;
@@ -477,7 +505,8 @@ impl TypeChecker<'_> {
             for span in runtime_forward_spans {
                 self.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, span);
             }
-            // One pass of forwards; stop when a pass added no new row.
+            // Compare complete rows, not just policy parameters: one policy can serve multiple
+            // element types or ranks, and each combination must propagate independently.
             let mut changed = false;
             for (function, requirement) in forwarded {
                 changed |= push_requirement(&mut self.tensor_edge_policies, function, requirement);
@@ -488,18 +517,25 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Validate the concrete policies bound at recorded calls.
+    /// Reject illegal builtin-marker bindings, then validate concrete requirement providers.
     ///
-    /// A builtin edge-policy marker appearing as a type argument is legal
-    /// only where it binds a parameter this pass proved policy-only, and
-    /// only as exactly a builtin marker; every other appearance is a
-    /// runtime-value misuse, refused and remembered so the provider step
-    /// does not discharge through it. For each remaining requirement whose
-    /// bound policy is now concrete, the policy is resolved — builtin kind,
-    /// or a custom class whose callbacks check against the required element
-    /// type and rank — and a provider row is recorded. Bindings that still
-    /// name a caller parameter are skipped: those are the forwarded
-    /// obligations handled by the previous step.
+    /// Requires the forwarding fixed point and the collector's caller-parameter map. First checks
+    /// all recorded type bindings, not only bindings of required parameters: a builtin marker
+    /// anywhere in a type is illegal unless the callee parameter passes
+    /// `tensor_edge_policy_parameter_is_required` and the actual type is itself a builtin marker
+    /// after outer inference/alias resolution. Compound marker-bearing types and calls with no
+    /// callee identity are refused. Invalid bindings are tracked by call ordinal and formal name
+    /// so they cannot later contribute a provider; another binding at that call can still do so.
+    ///
+    /// Then substitutes type witnesses into each requirement's element type, retaining rank and
+    /// leaving size witnesses unused. A policy still naming an eligible caller parameter remains
+    /// forwarded, not discharged. Builtins supply dispatch directly; other actual types must pass
+    /// `check_custom_tensor_edge_policy` for the substituted element type and rank. Missing IDs,
+    /// summaries, or policy type bindings are skipped, not assigned default providers.
+    ///
+    /// Appends named operand-type diagnostics for marker misuse or failed provider validation,
+    /// retains successful exact-deduplicated providers, and may extend type/inference state during
+    /// substitution. It neither resolves deferred per-call entries nor rechecks generic bounds.
     fn discharge_concrete_tensor_edge_policy_calls(
         &mut self,
         function_type_params: &FxHashMap<DefId, FxHashSet<Symbol>>,
@@ -509,7 +545,8 @@ impl TypeChecker<'_> {
         let mut invalid_marker_bindings = FxHashSet::default();
         let calls = self.tensor_edge_generic_calls.clone();
 
-        // Step 1: refuse marker types in value positions.
+        // Validate marker placement before provider lookup: a marker hidden in a container, or
+        // supplied to an unrelated generic parameter, is not a usable policy selector.
         for (call_index, call) in calls.iter().enumerate() {
             for binding in &call.bindings {
                 let GenericWitness::Typus(actual) = binding.witness else {
@@ -539,7 +576,8 @@ impl TypeChecker<'_> {
             }
         }
 
-        // Step 2: discharge the obligations whose policy is now concrete.
+        // Only recorded requirements may produce providers; an otherwise legal custom type
+        // argument to an unrelated generic parameter creates no policy obligation.
         for (call_index, call) in calls.iter().enumerate() {
             let Some(callee) = call.callee else {
                 continue;
@@ -612,9 +650,12 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Insert `requirement` under `function`, returning whether it is new. The
-/// boolean drives the forwarding fixpoint: a repeated row means the pass
-/// reached the same fact through another route and nothing changed.
+/// Add an exact requirement row under its owning definition; return whether the table grew.
+///
+/// Creates the owner's vector on first insertion. Equality includes policy and element `TypeId`
+/// values and rank, not alias-normalized type equality. Equal rows reached by different call
+/// paths share one entry; distinct element/rank obligations remain separate. Insertion order is
+/// retained but is not a priority. The returned flag controls the forwarding loop's stop condition.
 fn push_requirement(
     policies: &mut crate::TensorEdgePolicyTable,
     function: DefId,
@@ -629,8 +670,11 @@ fn push_requirement(
     }
 }
 
-/// Insert `provider` unless an equal row already exists. Provider rows carry
-/// no owner, so deduplication is by value.
+/// Append a provider unless the complete row is already present, retaining encounter order.
+///
+/// Rows have no call-site owner. Equality includes policy/element type handles, rank, and resolved
+/// dispatch (including custom callback IDs); this does not normalize aliases or resolve conflicting
+/// dispatches for the same type/rank key. Consumers must still require a unique matching provider.
 fn push_provider(
     policies: &mut crate::TensorEdgePolicyTable,
     provider: TensorEdgePolicyProviderImpl,
@@ -640,8 +684,12 @@ fn push_provider(
     }
 }
 
-/// The type bindings of a call as a symbol-to-type map. Size (`magnitudo`)
-/// witnesses cannot occur in a policy or element type and are dropped.
+/// Copy a call's type witnesses into a formal-symbol-to-type map without solving them.
+///
+/// Size (`magnitudo`) witnesses are omitted. Both consumers pass no size-substitution map to
+/// `substitute_type_params`, so size-dependent indices in element types remain unchanged here.
+/// Empty input yields an empty map; repeated formal names, if supplied, keep the last type witness.
+/// The caller must ensure that names and handles use the same analysis namespace as requirements.
 fn type_substitutions(bindings: &[ResolvedGenericBinding]) -> FxHashMap<Symbol, TypeId> {
     bindings
         .iter()
@@ -652,8 +700,11 @@ fn type_substitutions(bindings: &[ResolvedGenericBinding]) -> FxHashMap<Symbol, 
         .collect()
 }
 
-/// The formal type parameter a type names, peeling aliases first (the `seen`
-/// set guards a cyclic alias chain). `None` for any concrete type.
+/// Read a bare formal type-parameter name through aliases, without resolving inference.
+///
+/// Returns `None` for concrete types, unsolved holes, compound types that merely contain a
+/// parameter, or an alias cycle. The local visited set makes alias cycles terminate without a
+/// diagnostic. `ty` and every traversed alias target must be valid handles in `types`.
 fn type_param_symbol(types: &TypeTable, mut ty: TypeId) -> Option<Symbol> {
     let mut seen = FxHashSet::default();
     while let Type::Alias(_, inner) = types.get(ty) {
@@ -668,9 +719,17 @@ fn type_param_symbol(types: &TypeTable, mut ty: TypeId) -> Option<Symbol> {
     }
 }
 
-/// Whether `symbol` occurs anywhere in `ty`, through every type constructor
-/// that can carry a parameter into a value's runtime type. The `seen` set
-/// makes cyclic alias chains terminate.
+/// Test structural runtime-type children for a parameter name, without expanding nominal types.
+///
+/// Traverses aliases, collection elements, record fields, callable parameters/results/errors,
+/// applied type arguments, and union/intersection/tuple members. Size arguments and indices,
+/// function generic defaults, nominal declaration fields, and inference substitutions are not
+/// inspected. Callers needing solved inference must supply the resolved type themselves.
+///
+/// `seen` is scratch state for this symbol search and must initially be empty for a complete
+/// query. Each type is visited at most once, making cyclic child/alias graphs terminate; revisits
+/// and leaf types without the symbol return false without a diagnostic. All handles must belong
+/// to `types`. The helper mutates only `seen`, not the type arena.
 fn type_contains_param(
     types: &TypeTable,
     ty: TypeId,

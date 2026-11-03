@@ -14,10 +14,14 @@
 //!
 //! Arity is checked before indexing rows, and top-level alternatives expand into a Cartesian
 //! product of rows. Unsupported patterns produce `Unchecked`; upstream-owned missing types or wrong
-//! arity can produce `Skipped`. An all-catchall row short-circuits other pattern checks after arity
-//! checking. `exhaustive` owns diagnostic severity and witness spelling; return-path analysis
-//! accepts only `Covered` as proof. There is no file access, process execution, or persistent side
-//! table.
+//! arity can produce `Skipped`. Missing types do not force `Skipped` if wildcard heads suffice: an
+//! all-catchall row short-circuits other pattern checks after arity checking. Normalization does
+//! not establish pattern typing or binding validity independently; those belong to typecheck.
+//!
+//! `exhaustive` owns diagnostic severity and witness spelling. Its `discerne_definitely_covered`
+//! query exposes only `Covered` as proof to return-path analysis and HIR-to-MIR lowering. Neither
+//! diagnostic recovery nor an implicit open-space switch miss is converted into total coverage.
+//! There is no file access, process execution, or persistent side table.
 
 use crate::{Primitive, Type, TypeId, TypeTable};
 use handroll::FxHashMap;
@@ -65,9 +69,11 @@ pub(crate) enum Coverage {
     Covered,
     /// One uncovered scrutinee combination; this does not enumerate every missing case.
     Missing(Witness),
-    /// A pattern kind the space cannot be computed for.
+    /// A pattern/space pair the abstraction cannot account for, including a partial variant
+    /// payload or an alternative still nested beneath an alias. Not evidence of a missing case.
     Unchecked,
-    /// An upstream pass owns the problem (untyped scrutinee, pattern arity).
+    /// An upstream pass owns the problem (untyped scrutinee with a non-wildcard head, or pattern
+    /// arity). A wildcard can still cover an untyped column without enumerating its values.
     Skipped,
 }
 
@@ -95,8 +101,15 @@ enum Head {
 /// rather than an empty enum. Pattern arity mismatches return `Skipped`, unsupported normalized
 /// heads return `Unchecked`, and neither result is proof of coverage. Empty arms leave a nonempty
 /// value space uncovered. Missing witnesses follow input column and constructor order; they are not
-/// canonical source values. This query does not perform duplicate-pattern or reachability
-/// diagnostics.
+/// canonical source values. Closed columns with no constructors have no values to leave uncovered;
+/// at zero columns, a single empty row covers the empty product. This query does not perform
+/// duplicate-pattern or reachability diagnostics. A `Covered` result says nothing about whether
+/// arm bodies return, fail, or fall through.
+///
+/// # Panics
+///
+/// Referenced type IDs, including those in type-test heads, must belong to `types`. Arena lookup
+/// can panic for invalid handles; alias/reference/applied wrapper chains must terminate.
 pub(crate) fn coverage(
     scrutinees: &[HirExpression],
     arms: &[HirCasuArm],
@@ -114,7 +127,8 @@ pub(crate) fn coverage(
     if arms.iter().any(|arm| arm.patterns.len() != columns.len()) {
         return Coverage::Skipped;
     }
-    // An all-catchall row covers every value, whatever the other rows hold.
+    // An all-catchall row proves this query without interpreting other patterns. Arity must be
+    // checked first: a malformed row must not masquerade as coverage of fewer columns.
     if arms.iter().any(|arm| arm.patterns.iter().all(is_catchall)) {
         return Coverage::Covered;
     }
@@ -218,8 +232,9 @@ fn is_catchall(pattern: &HirPattern) -> bool {
 
 /// Reduce a pattern to a head, or return `None` for an unexpanded alternative or partial payload.
 ///
-/// Aliases recurse; enum type-test candidates become variants. A type test equal to the whole
-/// column type becomes a wildcard, so it can complete even an otherwise open space.
+/// Aliases recurse; enum type-test candidates become variants. A type test equal to the column type
+/// matches the whole column, so it can complete even an otherwise open space. A narrower type test
+/// in an open space is admitted but contributes no default row: its complement is not enumerable.
 fn normalize(
     pattern: &HirPattern,
     space: &Space,
@@ -297,7 +312,9 @@ fn covers(head: Head, ctor: Ctor, types: &TypeTable) -> bool {
 /// Each recursive call removes a column. When explicit heads name every constructor of a closed
 /// space, specialize for each constructor, retaining wildcard rows too. Otherwise the default
 /// matrix (wildcard rows only) decides, and a witness uses the first unnamed constructor. Open
-/// spaces have no finite constructor set and use an unnamed (`None`) witness component.
+/// spaces have no finite constructor set and use an unnamed (`None`) witness component. This is a
+/// witness in the column abstraction: a union-member head identifies a type, not a concrete value
+/// of that type, and enum payload values are not constructed.
 ///
 /// At zero columns, any remaining row covers the sole empty tuple. With no rows, that empty tuple
 /// is itself the witness; this distinction is the recursion's termination rule.
@@ -323,6 +340,8 @@ fn missing(rows: &[Vec<Head>], spaces: &[Space], types: &TypeTable) -> Option<Wi
         rows.iter()
             .any(|row| !is_wild(row[0]) && covers(row[0], ctor, types))
     };
+    // A missing constructor needs only wildcard rows from this column. Named rows for other
+    // constructors cannot rule out a witness in its remaining columns.
     if let Some(uncovered) = ctors.iter().copied().find(|ctor| !named(*ctor)) {
         let mut witness = missing(&default(), rest, types)?;
         witness.insert(0, Some(uncovered));
