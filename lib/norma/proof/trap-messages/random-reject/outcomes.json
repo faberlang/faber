@@ -45,10 +45,11 @@
       "reason": "The python target has no port of the entropy leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     },
     "go": {
-      "outcome": "known-fail",
-      "phase": "run",
-      "diagnostic_contains": "panic: map[kind:InvalidArgument path:]",
-      "reason": "The generated Go wrapper panics on a raw InvalidArgument frame map instead of returning the handled fault required by this proof."
+      "outcome": "pass",
+      "expect": {
+        "exit": 70,
+        "stderr_contains": "InvalidArgument"
+      }
     }
   }
 }
