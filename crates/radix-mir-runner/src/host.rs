@@ -31,7 +31,7 @@ use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::rc::Rc;
 
 /// The runner's opaque internal diagnostic for a failed host IO operation.
-fn io_error(error: io::Error) -> RunnerError {
+fn io_error(error: &io::Error) -> RunnerError {
     RunnerError::internal(Span::default(), error.to_string())
 }
 
@@ -581,24 +581,27 @@ impl Host for StdioHost {
             MirDiagnosticKind::Mone | MirDiagnosticKind::Vide => &mut io::stderr(),
             _ => &mut io::stdout(),
         };
-        writeln!(target, "{text}").map_err(io_error)
+        writeln!(target, "{text}").map_err(|error| io_error(&error))
     }
 
     fn write_stdout_raw(&mut self, text: &str) -> Result<(), RunnerError> {
         let mut out = io::stdout();
-        write!(out, "{text}").map_err(io_error)?;
-        out.flush().map_err(io_error)
+        write!(out, "{text}").map_err(|error| io_error(&error))?;
+        out.flush().map_err(|error| io_error(&error))
     }
 
     fn write_stdout_bytes(&mut self, bytes: &[u8]) -> Result<(), RunnerError> {
         let mut out = io::stdout();
-        out.write_all(bytes).map_err(io_error)?;
-        out.flush().map_err(io_error)
+        out.write_all(bytes).map_err(|error| io_error(&error))?;
+        out.flush().map_err(|error| io_error(&error))
     }
 
     fn read_line(&mut self) -> Result<Option<String>, RunnerError> {
         let mut line = String::new();
-        let read = io::stdin().lock().read_line(&mut line).map_err(io_error)?;
+        let read = io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .map_err(|error| io_error(&error))?;
         if read == 0 {
             return Ok(None);
         }
@@ -613,7 +616,7 @@ impl Host for StdioHost {
         io::stdin()
             .lock()
             .read_to_string(&mut buf)
-            .map_err(io_error)?;
+            .map_err(|error| io_error(&error))?;
         if buf.is_empty() {
             Ok(None)
         } else {
@@ -626,7 +629,10 @@ impl Host for StdioHost {
             return Ok(Vec::new());
         }
         let mut buffer = vec![0_u8; len];
-        let read = io::stdin().lock().read(&mut buffer).map_err(io_error)?;
+        let read = io::stdin()
+            .lock()
+            .read(&mut buffer)
+            .map_err(|error| io_error(&error))?;
         buffer.truncate(read);
         Ok(buffer)
     }
