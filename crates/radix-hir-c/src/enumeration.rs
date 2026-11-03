@@ -1,18 +1,24 @@
-//! Enumerations and tagged unions.
+//! Enumeration and tagged-union layout, construction, display, equality, and `ordo` conversions.
 //!
-//! Both are the genus representation with a tag: a pointer to an
-//! arena-allocated (or, for a variant with no payload, static) struct
-//! `{ int64_t tag; <every variant's fields> }`, so a bind aliases like any
-//! genus and the show, field and pointer machinery is shared.
+//! `items.rs` supplies analyzed `HirEnum` declarations before bodies are emitted. Collection fills
+//! the emitter's `genera` table and variant-to-parent/index map with module-local definition IDs;
+//! field types and names use the accompanying type table and name catalog. Type classification,
+//! general genus operations, expression dispatch, and pattern tag tests live in `ty.rs`,
+//! `genus.rs`, `expr.rs`, and `stmt.rs`, respectively.
 //!
-//! * A variant's tag is its position; an `ordo` discriminant is a conversion
-//!   fact carried by the `↦` route. A unit variant is one static object, so two values of a
-//!   payload-less enumeration are equal exactly when their pointers are.
-//! * A payload variant's fields are `m_<Variant>_<field>`; they are read only
-//!   by a variant pattern that has just tested the tag.
+//! Both enum forms use a genus pointer to a struct containing an `int64_t` tag and the flattened
+//! fields of every variant, not a C union. Tags are zero-based declaration positions, independent
+//! of numeric discriminants carried by HIR conversion routes. Unit variants have one static object
+//! each; payload constructors allocate in the arena and initialize only the selected payload.
+//! Consumers must test the tag before reading payload fields. Display and equality assume a
+//! non-null value with a declared tag; they do not validate arbitrary foreign pointers or tags.
 //!
-//! The runner shows a value as `Type.Variant` or `Type.Variant { f = v, … }`
-//! with text quoted, like a genus field.
+//! Methods return C fragments or update collection and deferred-helper tables. `lib.rs` assembles
+//! the resulting declarations and helper functions after body emission has discovered their use.
+//! Unsupported declarations, field classes, constructions, or conversion rows return structured
+//! errors; state changes are not rolled back, so failure abandons the enclosing emission. No
+//! source files or tools are accessed here. Allocations, traps, and recovery branches described
+//! below are effects of the generated program, not of running the emitter.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -27,8 +33,16 @@ use radix_lexer::Symbol;
 use std::fmt::Write as _;
 
 impl Emitter<'_> {
-    /// Record an enumeration: its C name, its variants with their tags, and
-    /// the flattened payload fields.
+    /// Collect one enum's target names, positional tags, and flattened payload layout.
+    ///
+    /// `def_id`, variant IDs, symbols, and field types must come from the analyzed module being
+    /// emitted. Success claims file-scope type/static names, inserts each variant's parent/index
+    /// mapping, and stores the `Shape::Enum` record. Fields have no defaults in this record.
+    /// Collection preserves declaration order and does not reject an empty variant list.
+    ///
+    /// # Errors
+    /// Rejects generic declarations, shared fields, unclassifiable field types, and a variant
+    /// position beyond `i64`. Failure may already have claimed names; it is not transactional.
     pub(crate) fn collect_enum(
         &mut self,
         def_id: DefId,
@@ -90,7 +104,10 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The enumeration a variant belongs to and the variant itself.
+    /// Look up a collected variant and borrow its record together with its parent enum ID.
+    ///
+    /// Returns `None` for an unknown ID, missing parent, non-enum parent, or out-of-range recorded
+    /// index. The input is a variant definition ID, not its parent ID or numeric discriminant.
     pub(crate) fn variant(&self, def_id: DefId) -> Option<(DefId, &Variant)> {
         let (enum_def, index) = *self.variants.get(&def_id)?;
         match &self.genera.get(&enum_def)?.shape {
@@ -99,7 +116,10 @@ impl Emitter<'_> {
         }
     }
 
-    /// A value of the variant with no payload: the static object, `&k_…`.
+    /// Return a payload-free variant as the address of its canonical file-scope static.
+    ///
+    /// The operand carries the parent enum's `Value::Genus` class and needs no arena allocation.
+    /// Returns `None` if lookup fails or the variant has fields; it does not construct defaults.
     pub(crate) fn unit_variant(&self, def_id: DefId) -> Option<Operand> {
         let (enum_def, variant) = self.variant(def_id)?;
         if !variant.fields.is_empty() {
@@ -111,8 +131,16 @@ impl Emitter<'_> {
         ))
     }
 
-    /// `variant Circ { r = 3 }`: the variant's static object, or one arena
-    /// allocation with the tag and the given fields set in literal order.
+    /// Construct a collected variant from field names interned in this module's name catalog.
+    ///
+    /// `given` is in source evaluation order and must contain one value for each declared field.
+    /// Empty input for a unit variant returns its static address; otherwise the generated code
+    /// allocates once, writes the tag, and stores fields in supplied order. Field storage checks
+    /// are delegated to `field_value`; the result carries the parent enum's value class.
+    ///
+    /// # Errors
+    /// Rejects unknown variants, a field-count mismatch, undeclared field names, or unsupported
+    /// field expressions/stores. The local checks establish count and membership, not uniqueness.
     pub(crate) fn construct_variant(
         &mut self,
         def_id: DefId,
@@ -125,6 +153,11 @@ impl Emitter<'_> {
         self.construct_variant_named(def_id, &named)
     }
 
+    /// Shared constructor after callers have resolved symbols or positional arguments to names.
+    ///
+    /// The caller supplies unique names covering the declared payload exactly. Arena support is
+    /// requested only after the unit-variant fast path, so canonical statics do not force arena
+    /// parameters into an otherwise allocation-free program.
     fn construct_variant_named(
         &mut self,
         def_id: DefId,
@@ -168,8 +201,15 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Genus(enum_def)).with_effect(effect))
     }
 
-    /// `variant Circ { r = 3 }` as the call it lowers to: named arguments
-    /// give the fields, positional ones follow the declaration.
+    /// Adapt a variant-constructor call to the named-field constructor.
+    ///
+    /// Explicit names are resolved through the module catalog. An unnamed argument uses its
+    /// argument position to select a declared field, even if earlier arguments were named;
+    /// this is not a search for the next unfilled field. Supplied order is retained for evaluation.
+    ///
+    /// # Errors
+    /// Rejects unknown variants, spread or marked arguments, and positional arguments beyond the
+    /// declaration, then propagates the named constructor's field and expression errors.
     pub(crate) fn construct_variant_call(
         &mut self,
         def_id: DefId,
@@ -198,7 +238,11 @@ impl Emitter<'_> {
         self.construct_variant_named(def_id, &given)
     }
 
-    /// The statics and the struct body of an enumeration.
+    /// Emit the tagged struct body and statics for its unit variants, but no forward typedef.
+    ///
+    /// `genus_declarations` in `genus.rs` supplies the typedef before calling this method.
+    /// `genus` must be a collected enum record; the flattened field order determines C layout.
+    /// Returns a rejection for a non-enum record or a field that cannot be declared in C.
     pub(crate) fn enum_body(&self, genus: &Genus) -> Result<String, CodegenError> {
         let Shape::Enum { variants } = &genus.shape else {
             return Err(unsupported("enumeration outside the program"));
@@ -222,9 +266,17 @@ impl Emitter<'_> {
         Ok(out)
     }
 
-    /// The show function of an enumeration: `Type.Variant`, or
-    /// `Type.Variant { f = v, … }` with the payload shown like genus fields.
-    /// Returns the prototype and the definition.
+    /// Return `(prototype, definition)` for a collected enum's display helper.
+    ///
+    /// Output is `Type.Variant` or `Type.Variant { f = v, ... }` in declaration order; field
+    /// display, including quoted text, is delegated to `show_field`. Any payload variant makes
+    /// the signature take an arena because joining field text allocates. A unit-only enum
+    /// returns static text without an arena. Requires at least one variant and valid runtime
+    /// tags; neither is checked here. Literal and helper requirements are registered during
+    /// emission.
+    ///
+    /// # Errors
+    /// Rejects missing or non-enum definitions and propagates literal or field-display failures.
     pub(crate) fn enum_show(&mut self, def_id: DefId) -> Result<(String, String), CodegenError> {
         let (c_name, name, variants) = {
             let genus = self
@@ -265,8 +317,8 @@ impl Emitter<'_> {
                     parts.join(", ")
                 )
             };
-            // The last variant is the fall-through: the tag is always one of
-            // the declared ones.
+            // Constructors supply valid tags, so the final variant needs no redundant test.
+            // A forged or corrupted tag is outside this display helper's input contract.
             if last {
                 writeln!(body, "    {line}").ok();
             } else {
@@ -277,9 +329,15 @@ impl Emitter<'_> {
         Ok((format!("{signature};\n"), definition))
     }
 
-    /// `a ≡ b` over two values of one enumeration. A payload-less
-    /// enumeration compares pointers (every value is one of its statics); a
-    /// payload variant compares tag and fields.
+    /// Build equality text for two already-sequenced pointers of the same collected enum type.
+    ///
+    /// Unit-only enums compare canonical static addresses. If any variant has a payload, request
+    /// one deferred structural helper and return a call to it. The input strings are C expressions,
+    /// not source names; this method does not arrange their evaluation order.
+    ///
+    /// # Errors
+    /// Rejects missing or non-enum definitions. Unsupported payload comparisons are diagnosed
+    /// later by `equal_functions`, even when the compared runtime variants would have no fields.
     pub(crate) fn enum_equal(
         &mut self,
         def_id: DefId,
@@ -306,8 +364,12 @@ impl Emitter<'_> {
         Ok(format!("{name}({left}, {right})"))
     }
 
-    /// `a ≡ b` / `a ≢ b` over two values of enumeration `def_id`, operands
-    /// sequenced like any binary expression.
+    /// Compare enum operands with the source language's operand sequencing.
+    ///
+    /// The caller must supply an equality/inequality operator and operands belonging to `def_id`.
+    /// `NotEq` and `StrictNotEq` negate the shared equality result; other operators are not
+    /// validated here. Returns a truth operand preserving both input effect flags and propagates
+    /// sequencing or enum-lookup errors.
     pub(crate) fn enum_comparison(
         &mut self,
         op: radix_hir::HirBinOp,
@@ -329,11 +391,22 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Truth).with_effect(effect))
     }
 
-    /// The prototypes and definitions of the equality functions asked for.
+    /// Emit `(prototypes, definitions)` for the requested structural equality helpers.
+    ///
+    /// The list can grow when a payload field is itself an enum. Each requested definition is
+    /// emitted once per traversal, in request order, with all prototypes returned separately for
+    /// forward calls. Empty input returns empty strings; the request list is retained, not drained.
+    /// Runtime helpers first compare tags, then only the active variant's fields.
+    ///
+    /// # Errors
+    /// Rejects stale/non-enum requests or any unsupported payload equality class, including
+    /// ordinary class fields. Helper requests and support flags are not rolled back on failure.
     pub(crate) fn equal_functions(&mut self) -> Result<(String, String), CodegenError> {
         let mut prototypes = String::new();
         let mut definitions = String::new();
         let mut done = 0;
+        // Nested enum fields can request further helpers. Walking the growing list reaches
+        // those dependencies; enum_equal deduplicates requests, including recursive references.
         while done < self.equals.len() {
             let def_id = self.equals[done];
             done += 1;
@@ -373,6 +446,11 @@ impl Emitter<'_> {
         Ok((prototypes, definitions))
     }
 
+    /// Compare corresponding payload fields named by the surrounding helper's `a` and `b`.
+    ///
+    /// Integer, sized integer, truth, and none fields compare directly; text uses `strcmp`;
+    /// genus fields request enum equality recursively. Other classes return a named refusal
+    /// rather than silently comparing storage addresses or inventing collection equality.
     fn field_equal(&mut self, field: &Field) -> Result<String, CodegenError> {
         let (a, b) = (
             format!("a->{}", field.c_name),
@@ -403,11 +481,23 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// `ordo ↦ int`, `ordo ↦ string` and `int ↦ ordo [⊥ default]`: the
-    /// `↦` route carries each member's resolved discriminant, in declaration
-    /// order, so a conversion is a chain over the tag or the value. A number
-    /// no member has ends the program with the runner's own text, unless a
-    /// recovery value stands in for it.
+    /// Emit a resolved `ordo` conversion, evaluating the source once in a temporary.
+    ///
+    /// `members` must be the semantic route for this source/target enum, in declaration order.
+    /// For outward rows, its positions must match collected variant tags: numeric output uses
+    /// each `value`, while text output uses the member name, not `Type.Variant`. A nonempty list
+    /// and valid source tag are required because the last member is the unchecked fall-through.
+    ///
+    /// For `FromNumerus`, `value == None` skips a member (for example a duplicate discriminant).
+    /// Matching members must be collected unit variants. `Some(recovery)` supplies a lazily
+    /// evaluated enum expression on no match; `None` emits `faber_abort`. Recovery is ignored on
+    /// the infallible outward rows. The semantic route must ensure a coherent parent enum and
+    /// recovery type; this method checks the recovery's genus value class, not its definition ID.
+    ///
+    /// # Errors
+    /// Rejects incompatible source/row classes, missing collected definitions, empty usable
+    /// routes, missing outward numeric discriminants, or non-unit inward members. Expression
+    /// emission errors propagate. The returned effect flag combines source and recovery effects.
     pub(crate) fn ordo_conversion(
         &mut self,
         source: &HirExpression,
@@ -457,11 +547,13 @@ impl Emitter<'_> {
                 Ok(Operand::new(body, form).with_effect(effect))
             }
             (HirOrdoRow::FromNumerus, Value::Int | Value::Exact) => {
+                let mut effect = effect;
                 let mut chain = if let Some(recovery) = recovery {
                     let fallback = self.expr(recovery)?;
                     let Value::Genus(_) = fallback.value else {
                         return Err(unsupported("recovery value of a different class"));
                     };
+                    effect |= fallback.effect;
                     fallback.text
                 } else {
                     self.support.need(Helper::Trap);

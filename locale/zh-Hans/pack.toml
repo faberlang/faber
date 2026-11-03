@@ -102,6 +102,7 @@ lege = "读取"
 lineam = "行"
 omnia = "全部"
 machina = "设备"
+idonea = "合格"
 scriptum = "格式化"
 sparge = "展开"
 ut = "作为"
@@ -1681,8 +1682,12 @@ message = "'{fac} {machina}' 区域暂不能分配 tensor ({construct})"
 help = "在区域之前分配 tensor，再在区域内使用"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' 区域中的 '{construct}' 读取了设备上计算的值；设备端循环控制尚未实现"
-help = "条件、边界和标量实参只用区域之前已知的值，并在区域之后读取设备结果"
+message = "'{construct}' 在 '{fac} {machina}' 区域中读取设备上计算的值；区域内的主机同步尚未实现"
+help = "使用区域前已知的值，并在区域之后读取设备结果"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "此目标尚未实现 '{fac} {machina}' 区域中的设备依赖循环控制"
+help = "使用区域前已知的循环条件，或选择支持设备端循环控制的目标"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} 超出 portable integer range"
@@ -2038,10 +2043,6 @@ help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp operand 类型不匹配"
-help = "使表达式类型与期望类型一致"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra 需要一个 intervallum range"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -3328,6 +3329,10 @@ help = "在 caller 与 callee 之间对齐 parameter modes"
 message = "不能把 `de` parameter 传给 `in` 或 `ex` position"
 help = "在 caller 与 callee 之间对齐 parameter modes"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "kernel argument {position}{?binding| (`|`)} 可写，且与 argument {overlap} 共享存储"
+help = "kernel 会写入它的 `{in}` 和 `{own}` argument，而每个 argument 在整个 launch 期间都保持存活，所以任何两个 argument 都不能指向同一存储；请传入互不重叠的 tensor，或先用 `← {copy}` / `materialize()` 绑定一份独立副本"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "不能把 `ref` 值传给 `mut` 或 `own` position"
 help = "传入 `mut` 或 `own` 值，或通过 `copy` 绑定"
@@ -4329,6 +4334,58 @@ help = "参数后用 ')' 闭合 `{scriptum}` 调用。"
 [diagnostics.PKG001]
 message = "包构建失败"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "集群配置无效：{detail}"
+help = "请检查工作节点身份、设备类别、分区数量和资源预算。"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "设备操作 {code} 失败：{detail}"
+help = "重试前请检查所述设备、工作节点、资源或预算信息。"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host 不支持主机 {arch}-{os}"
 help = "llvm-host 仅在 aarch64 或 x86_64 的 macOS 和 Linux 上原生构建；请换用受支持的主机或选择其他目标"
@@ -4360,6 +4417,32 @@ help = "请将 LLVM 的 opt 安装在 llvm-as 旁或 PATH 中，然后重新构�
 [diagnostics.PKG001.issues.llvm_host_link_failed]
 message = "clang 链接 {path} 失败：{detail}"
 help = "请确认 clang 可正常运行且运行时归档与本编译器匹配；详情为 clang 自身的输出"
+
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "这些内核相互依赖：`{writer}` 写入而 `{reader}` 读取{?buffer| 同一个 `|`}。"
+help = "{?writer_at|写入位于 |。}{?reader_at|读取位于 |。}在两次调用之间为该值分配独立的 tensor，或调整调用顺序，使读取先于其后的写入。"
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "内核在 `{buffer}` 存入任何值之前读取它"
+help = "传入一个值，或在读取之前先用更早的内核调用填充 tensor"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "内核 `{kernel}` 使用了 {device} 设备无法启动的形式"
+help = "对照所选设备支持的形式检查内核的参数和主体，或选择其他设备"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "内核 `{kernel}` 混合了 {device} 设备无法分开启动的操作"
+help = "拆分内核，使每次调用只覆盖一个操作，或在支持该组合的设备上运行包"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "{device} 设备拒绝此程序：{reason}"
+help = "原因指明了设备的限制；修改程序或选择其他设备"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "{device} 设备在运行此程序时失败：{reason}"
+help = "原因指明设备返回的内容；检查设备和内核的输入，然后重新运行"
 
 [diagnostics.PKG001.issues.c_compiler_unavailable]
 message = "构建 C 软件包需要 PATH 上有 C 编译器（`cc`、`gcc` 或 `clang`），但未找到任何一个"
@@ -4438,6 +4521,10 @@ help = "检查原因，并使用所选设备支持的内核形式。"
 message = "内核 `{kernel}`：其跨 {partitions} 个分区的 {kind} 是可以避免的：{avoidable}（{reason}）"
 help = "根据审计原因查找依赖。尽可能让分区读写保持在各自车道内，并使用匹配的缓冲区布局。"
 
+[diagnostics.INFO001.issues.device_eligibility]
+message = "函数 `{function}`（定义 {function_id}）：设备资格 {status}；原因 [{reasons}]；依赖 [{dependencies}]"
+help = "资格描述的是已存储的证明，与编译模式无关。只有当所选模式和活动作用域允许时，已证明的函数才会在设备上运行。"
+
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "尚不能为 '{construct}' 构建借用区域事实；借用检查器直接报错而不做近似"
 help = "该构造的借用判定需要区域推断；请报告以便区域引擎覆盖它"
@@ -4449,3 +4536,7 @@ help = "只使用有界的标量 evm_entry 子集；这个实验性目标没有�
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "此目标尚未实现原生资源租约"
 help = "用 runner 或生成的 Rust 执行资源作用域"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "无法证明同步遍历的张量源形状相等"
+help = "使用已知秩相同且每个轴的长度均已证明相等的张量源；仅元素总数相同并不足够。"

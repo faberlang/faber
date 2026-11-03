@@ -1,27 +1,29 @@
-//! Terminal renderer for the `faber explain` registry.
+//! Plain-text presentation for language-reference lookup and search results.
 //!
-//! The registry owns corpus parsing and validation; this module keeps the plain
-//! text presentation policy separate so CLI output can stay stable while the
-//! reference data model evolves. The format intentionally resembles a compact
-//! manual page: predictable headings, no terminal styling, and deterministic
-//! whitespace for tests and redirected output.
+//! Receives borrowed `Lookup`/`SearchHit` values, normally from the validated `explain::Registry`,
+//! and returns owned strings without printing, loading packs, or running source examples. Registry
+//! construction and JSON/list/category output live in `explain`; this file only owns page/search
+//! layout. It trusts supplied entries and does not revalidate redirects or reorder search hits.
 //!
-//! PRESENTATION POLICY
-//! ===================
-//! Lookup output is prose-oriented and explains one term; search output is dense
-//! and optimized for scanning candidates. Alias lookups render as the canonical
-//! entry because aliases are accepted current vocabulary. Legacy lookups render
-//! a redirect so old syntax remains explainable without being normalized into
-//! current source.
+//! Exact and alias lookups use a normal reference page; legacy lookups show an explicit redirect.
+//! Sections have fixed headings and indentation, no terminal styling, and deterministic separators.
+//! Description extraction strips triple-backtick blocks; only the first `fab` block is shown as an
+//! example. These are small textual heuristics, not Markdown parsing or Faber formatting. Missing
+//! prose falls back to the summary, missing examples are omitted, and malformed snippet braces do
+//! not become diagnostics. Unicode terminal-cell alignment and source validity are not established
+//! by this renderer; source parsing and re-emission belong to compiler services. Entry text is
+//! copied without escaping tabs, newlines, or terminal control characters: callers needing a
+//! machine-readable transport should use `explain::render_json` instead of parsing these pages.
 
 use crate::explain::{Entry, Lookup, SearchHit};
 use crate::io_buf::writeln_buf;
 
 /// Render one resolved lookup result for terminal output.
 ///
-/// The lookup provenance controls whether users see canonical documentation or
-/// an explicit legacy redirect. Alias hits render as the canonical entry because
-/// aliases are accepted current vocabulary rather than historical syntax.
+/// The lookup provenance controls whether users see a normal page or an explicit legacy redirect.
+/// Alias keys use the normal layout because they are alternate reference vocabulary. This formats
+/// supplied entries without checking their `canonical` flag or source validity and returns a
+/// newline-terminated page. It performs no terminal I/O.
 pub fn render_lookup_plain(lookup: &Lookup<'_>) -> String {
     match lookup {
         Lookup::Exact(entry) | Lookup::Alias { entry, .. } => render_canonical(entry),
@@ -33,8 +35,12 @@ pub fn render_lookup_plain(lookup: &Lookup<'_>) -> String {
 
 /// Render ranked search hits in a stable, tab-separated terminal format.
 ///
-/// Search output is deliberately denser than lookup output: it is meant for
-/// scanning candidate entries, not replacing the full reference page.
+/// Search output is deliberately denser than lookup output: it is meant for scanning candidate
+/// entries, not replacing the full reference page. Preserves supplied hit order without
+/// ranking/deduplication; an empty slice produces a `No matches.` message. The original query is
+/// displayed verbatim, as are entry fields (embedded tabs/newlines are not escaped). The returned
+/// string ends with a newline and no terminal I/O occurs. Scores are not printed; they matter only
+/// through the order chosen by the caller.
 pub fn render_search(query: &str, hits: &[SearchHit<'_>]) -> String {
     let mut out = String::new();
     writeln_buf(&mut out, format_args!("Search: {query}"));
@@ -63,6 +69,8 @@ pub fn render_search(query: &str, hits: &[SearchHit<'_>]) -> String {
     out
 }
 
+/// Lay out a normal page, falling back to summary text when the body has no visible prose. Only the
+/// first source example is shown so lookup output remains a compact reference page.
 fn render_canonical(entry: &Entry) -> String {
     let mut out = String::new();
     header(&mut out, &entry.term);
@@ -86,6 +94,8 @@ fn render_canonical(entry: &Entry) -> String {
     out
 }
 
+/// Keep historical prose/examples visible while making the supplied replacement explicit. The
+/// caller, normally registry lookup, is responsible for choosing the correct target.
 fn render_legacy(entry: &Entry, canonical: &Entry) -> String {
     let mut out = String::new();
     header(&mut out, &entry.term);
@@ -108,10 +118,13 @@ fn render_legacy(entry: &Entry, canonical: &Entry) -> String {
     out
 }
 
+/// Keep the taxonomy/category label identical on every normal page, independent of query spelling.
 fn descriptor(entry: &Entry) -> String {
     format!("{} / {}", entry.kind.as_str(), entry.category)
 }
 
+/// Center a byte-counted 78-column heading when possible; a long title uses a shorter fallback
+/// rather than subtracting a larger fixed width. This is not terminal-cell-aware Unicode layout.
 fn header(out: &mut String, term: &str) {
     let page = format!("{}(7)", term.to_uppercase());
     let center = "Faber Language Reference";
@@ -140,10 +153,13 @@ fn header(out: &mut String, term: &str) {
     out.push('\n');
 }
 
+/// Use a compact NAME synopsis rather than repeating the heading's uppercase manual-page title.
 fn name_line(term: &str, summary: &str) -> String {
     format!("{} - {}", term, sentence_fragment(summary))
 }
 
+/// Adapt sentence-style summaries to a manual NAME line without changing the remaining casing.
+/// Empty summaries yield an empty fragment; final periods and surrounding whitespace are removed.
 fn sentence_fragment(summary: &str) -> String {
     let summary = summary.trim().trim_end_matches('.');
     let mut chars = summary.chars();
@@ -153,6 +169,7 @@ fn sentence_fragment(summary: &str) -> String {
     first.to_lowercase().chain(chars).collect()
 }
 
+/// Prefer authored prose; a code-only body still needs a useful DESCRIPTION section.
 fn description_text(entry: &Entry) -> String {
     let prose = body_without_code_blocks(&entry.body);
     if prose.trim().is_empty() {
@@ -161,6 +178,9 @@ fn description_text(entry: &Entry) -> String {
     prose
 }
 
+/// Remove every triple-backtick-delimited block, irrespective of language tag. Leading indentation
+/// is allowed on fences; unmatched opening fences hide the remaining text. Inline markup is
+/// retained rather than interpreted as Markdown.
 fn body_without_code_blocks(body: &str) -> String {
     let mut out = String::new();
     let mut in_code = false;
@@ -182,6 +202,9 @@ fn body_without_code_blocks(body: &str) -> String {
     out.trim().to_owned()
 }
 
+/// Preserve logical line breaks inside sections without wrapping or interpreting markup.
+/// Empty input still produces the title and separator; empty individual strings add no content
+/// line because `str::lines` yields no rows for them.
 fn section<I, S>(out: &mut String, title: &str, lines: I)
 where
     I: IntoIterator<Item = S>,
@@ -196,6 +219,7 @@ where
     out.push('\n');
 }
 
+/// Use display-only snippet indentation before applying the manual section's outer indentation.
 fn block_section(out: &mut String, title: &str, block: &str) {
     writeln_buf(out, title);
     let block = normalize_faber_block(block);
@@ -205,6 +229,11 @@ fn block_section(out: &mut String, title: &str, block: &str) {
     out.push('\n');
 }
 
+/// Reconstruct snippet indentation with saturating brace counts, not a parser or formatter. Counts
+/// braces even inside strings/comments and never rejects unbalanced snippets. Trims authored line
+/// indentation; callers must not use this result as a semantics-preserving source rewrite. A
+/// leading closing brace reduces indentation before display; the whole line's brace counts then
+/// adjust depth for following lines.
 fn normalize_faber_block(block: &str) -> String {
     let mut out = String::new();
     let mut depth = 0usize;
@@ -224,8 +253,8 @@ fn normalize_faber_block(block: &str) -> String {
         out.push_str(line);
         out.push('\n');
 
-        // EDGE: Examples are documentation snippets, so indentation should be
-        // repaired for display without treating unmatched braces as fatal.
+        // Examples are display snippets, not compiler input: saturating arithmetic keeps stray
+        // closing braces from turning reference rendering into a source-validation failure.
         let opens = line.chars().filter(|ch| *ch == '{').count();
         let closes = line.chars().filter(|ch| *ch == '}').count();
         depth = depth.saturating_add(opens).saturating_sub(closes);
@@ -234,6 +263,8 @@ fn normalize_faber_block(block: &str) -> String {
     out.trim_end().to_owned()
 }
 
+/// Borrow the first block beginning with the literal `fab` fence prefix. `None` means no marker,
+/// following newline, or closing fence; no language-tag validation occurs.
 fn first_faber_example(body: &str) -> Option<&str> {
     let start = body.find("```fab")?;
     let code_start = body[start..].find('\n')? + start + 1;

@@ -1,77 +1,124 @@
+//! Error transport and message-to-issue classification for MIR ABI construction.
+//!
+//! Signature, resource, launch, and reflection checks return `MirAbiError` rather than emit
+//! diagnostics here. This module owns shared refusal messages and the classifier used
+//! by `MirAbiError::new`; callers with a specific issue and contextual value use `with_detail`.
+//! Only listed messages/prefixes receive specialized issues; all others use `mir_abi_error`.
+//!
+//! Construction allocates owned strings but performs no I/O, reporting, or recovery. Consumers
+//! decide how to surface errors. Keep classifier-sensitive message text synchronized with
+//! `abi_issue`; a wording change can change issue selection even when the check is unchanged.
+
 use crate::MirScalarLayout;
+
+/// Parameter/return type disagreement in the return-buffer signature form.
 pub(crate) const ERR_KERNEL_PARAM_RETURN_MISMATCH: &str =
     "kernel parameter and return types must match";
+/// An indexed-view signature requires a vacuum return; outputs are explicit resources.
 pub(crate) const ERR_INDEXED_VIEW_RETURNS_VACUUM: &str = "indexed view kernel must return vacuum";
+/// An indexed-view signature cannot be constructed without an input resource.
 pub(crate) const ERR_INDEXED_VIEW_REQUIRES_INPUT: &str =
     "indexed view kernel requires at least one input";
+/// A named builtin parameter has no recognized builtin spelling.
 pub(crate) const ERR_KERNEL_BUILTIN_UNKNOWN_NAME: &str =
     "kernel builtin parameter must use a known builtin name";
+/// Two parameters resolve to the same builtin, even if their spellings differ.
 pub(crate) const ERR_KERNEL_BUILTIN_DUPLICATE_NAME: &str =
     "kernel builtin parameter must not repeat a builtin name";
+/// A workgroup extent is zero, making dispatch division invalid.
 pub(crate) const ERR_KERNEL_WORKGROUP_NONZERO: &str = "kernel workgroup size must be nonzero";
+/// Resource reflection could not obtain an admissible scalar element layout.
 pub(crate) const ERR_KERNEL_REFLECTION_SCALAR_ELEMENT: &str =
     "kernel reflection resource element must be scalar";
+/// Builtin reflection requires a scalar input layout.
 pub(crate) const ERR_KERNEL_BUILTIN_SCALAR_INPUT: &str = "kernel builtin input must be scalar";
-// The return-buffer ABI is elementwise-only: every input and the return must
-// agree on element type AND element count. The count arm is what a matmul
-// author hits (input/return shapes differ), so the message names the equality
-// law and points to the indexed-view ABI that carries the matmul contract.
+/// Return-buffer resources disagree on element type or element count.
+///
+/// This form is elementwise-only. Naming the equality law and the indexed-view alternative
+/// makes shape-changing matmul/reduction refusals actionable, rather than suggesting a cast.
 pub(crate) const ERR_KERNEL_IO_ELEMENT_MISMATCH: &str = "kernel input and output resource element types and counts must match; the return-buffer ABI is elementwise-only — matmul and reduction kernels must use the indexed-view ABI";
+/// An index parameter does not have the required scalar `u32` layout.
 pub(crate) const ERR_KERNEL_INDEX_U32: &str = "kernel index parameter must be u32";
+/// A device-view element type could not be recovered from its layout.
 pub(crate) const ERR_KERNEL_DEVICE_VIEW_ELEMENT: &str = "kernel device view element type";
+/// A device-vector layout is not accepted by this buffer-parameter path.
 pub(crate) const ERR_KERNEL_VECTOR_PARAM: &str = "kernel vector param";
-/// Stable shape for rejected matrix kernel params/returns (Unit B ratchet).
+/// A device-matrix layout is not accepted as a kernel parameter or return.
 pub(crate) const ERR_KERNEL_MATRIX_PARAM: &str = "kernel matrix param";
+/// An aggregate layout is not accepted by this buffer-resource path.
 pub(crate) const ERR_KERNEL_AGGREGATE_LAYOUT: &str = "kernel aggregate layout";
+/// An opaque handle has no buffer element representation on this path.
 pub(crate) const ERR_KERNEL_OPAQUE_LAYOUT: &str = "kernel opaque layout";
-/// S3-A1: the result-tuple ABI requires a non-empty tuple return of device
-/// views (the multi-output contract).
+/// The multi-output form requires a non-empty tuple of device-view results.
 pub(crate) const ERR_KERNEL_RESULT_TUPLE_REQUIRED: &str =
     "result-tuple kernel requires a non-empty tuple return of device-view tensors";
-/// S3-A1: the result-tuple ABI requires at least one input param.
+/// The result-tuple signature form requires at least one input parameter.
 pub(crate) const ERR_KERNEL_RESULT_TUPLE_REQUIRES_INPUT: &str =
     "result-tuple kernel requires at least one input parameter";
+/// A tensor resource lacks the required device-handle storage/locus combination.
 pub(crate) const ERR_KERNEL_TENSOR_STORAGE_LOCUS: &str =
     "kernel tensor storage/locus requires device handle";
-/// MLC-4: fail-closed sparse admission row — layout facts exist, kernels do
-/// not admit them.
+/// Sparse layout facts do not imply kernel support; sparse resources are refused.
 pub(crate) const ERR_KERNEL_SPARSE_STORAGE: &str = "kernel sparse tensor storage is not admitted";
+/// A void layout cannot supply a stored kernel element.
 pub(crate) const ERR_KERNEL_VOID_SCALAR: &str = "void kernel scalar";
+/// A never layout cannot supply a stored kernel element.
 pub(crate) const ERR_KERNEL_NEVER_SCALAR: &str = "never kernel scalar";
+/// An indexed kernel resource is not represented by a device-view layout.
 pub(crate) const ERR_INDEXED_KERNEL_DEVICE_VIEW: &str =
     "indexed kernel resource must be device view";
+/// Resource binding allocation cannot represent its next index in `u32`.
 pub(crate) const ERR_KERNEL_RESOURCE_BINDING_OVERFLOW: &str =
     "kernel resource binding index exceeds u32";
+/// A tensor-extent or guard resource cannot be associated with a tensor parameter.
 pub(crate) const ERR_KERNEL_TENSOR_EXTENT_OPERAND: &str =
     "kernel TensorExtent operand must be a tensor parameter";
+/// The type arena lacks the scalar `u32` type needed for extent/guard metadata.
 pub(crate) const ERR_KERNEL_TENSOR_EXTENT_U32: &str =
     "kernel TensorExtent requires the u32 numeric type";
+/// A device-vector layout cannot supply a tensor-buffer element count here.
 pub(crate) const ERR_KERNEL_VECTOR_ELEMENT_COUNT: &str = "kernel vector element count";
+/// A device-view element count could not be resolved on this path.
 pub(crate) const ERR_KERNEL_DEVICE_VIEW_ELEMENT_COUNT: &str = "kernel device view element count";
+/// Resource byte width or total byte length cannot be represented for reflection.
 pub(crate) const ERR_KERNEL_REFLECTION_BYTE_OVERFLOW: &str =
     "kernel reflection resource byte length overflows u64";
+/// Vertex input reflection repeats an already occupied location.
 pub(crate) const ERR_VERTEX_INPUT_DUPLICATE_LOCATION: &str =
     "vertex input locations must be unique";
+/// A vertex input format code has no supported typed representation.
 pub(crate) const ERR_VERTEX_INPUT_UNSUPPORTED_FORMAT_CODE: &str =
     "unsupported Triga vertex input format code";
+/// A stage repeats a varying location.
 pub(crate) const ERR_VARYING_DUPLICATE_LOCATION: &str = "varying locations must be unique";
+/// Fragment outputs repeat a color-output location.
 pub(crate) const ERR_FRAGMENT_OUTPUT_DUPLICATE_LOCATION: &str =
     "fragment output locations must be unique";
+/// A fragment varying lacks a vertex output at the same location.
 pub(crate) const ERR_VARYING_FRAGMENT_WITHOUT_VERTEX: &str =
     "fragment varying has no matching vertex output";
+/// Matched vertex/fragment varyings disagree on format or interpolation.
 pub(crate) const ERR_VARYING_STAGE_MISMATCH: &str =
     "vertex and fragment varyings disagree on format or interpolation";
+/// Pipeline assembly did not receive vertex-stage reflection.
 pub(crate) const ERR_GRAPHICS_PIPELINE_REQUIRES_VERTEX: &str =
     "graphics pipeline reflection requires vertex-stage reflection";
+/// Pipeline assembly did not receive fragment-stage reflection.
 pub(crate) const ERR_GRAPHICS_PIPELINE_REQUIRES_FRAGMENT: &str =
     "graphics pipeline reflection requires fragment-stage reflection";
+/// Pipeline assembly received no vertex input declarations.
 pub(crate) const ERR_GRAPHICS_PIPELINE_REQUIRES_VERTEX_INPUTS: &str =
     "graphics pipeline reflection requires vertex inputs";
+/// Pipeline assembly found incompatible vertex and fragment varying interfaces.
 pub(crate) const ERR_GRAPHICS_PIPELINE_VARYING_MISMATCH: &str =
     "graphics pipeline reflection requires compatible vertex/fragment varyings";
+/// Pipeline assembly received no color-target declarations.
 pub(crate) const ERR_GRAPHICS_PIPELINE_REQUIRES_COLOR_TARGETS: &str =
     "graphics pipeline reflection requires at least one color target";
 
+/// Format an atomic-parameter refusal with the scalar element spelling.
+///
+/// The prefix is recognized by `abi_issue`; the element name is explanatory context.
 pub(crate) fn kernel_atomic_param_error(element: MirScalarLayout) -> String {
     format!(
         "kernel atomic parameters are not supported for {}",
@@ -79,6 +126,9 @@ pub(crate) fn kernel_atomic_param_error(element: MirScalarLayout) -> String {
     )
 }
 
+/// Format a refusal to count an atomic buffer element.
+///
+/// Unlike the parameter/reflection messages, this currently maps to `mir_abi_error`.
 pub(crate) fn kernel_atomic_element_count_error(element: MirScalarLayout) -> String {
     format!(
         "kernel atomic element counts are not supported for {}",
@@ -86,6 +136,9 @@ pub(crate) fn kernel_atomic_element_count_error(element: MirScalarLayout) -> Str
     )
 }
 
+/// Format an atomic reflection-resource refusal with the scalar element spelling.
+///
+/// The prefix is recognized by `abi_issue`; no reflection data is constructed.
 pub(crate) fn kernel_atomic_reflection_error(element: MirScalarLayout) -> String {
     format!(
         "kernel atomic reflection resources are not supported for {}",
@@ -93,14 +146,28 @@ pub(crate) fn kernel_atomic_reflection_error(element: MirScalarLayout) -> String
     )
 }
 
+/// An ABI admission or metadata-construction failure, without diagnostic rendering.
+///
+/// Returned by signature, launch, resource, and reflection APIs when their representation
+/// contracts cannot be met. `issue` is the machine-facing classification; `message` is
+/// explanatory text. Public field construction does not validate their consistency.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirAbiError {
+    /// Human-readable refusal reason; some constructors also use it to select `issue`.
     pub message: String,
+    /// Machine-facing issue key, or `mir_abi_error` for an unclassified message.
     pub issue: &'static str,
+    /// Optional caller-supplied context, such as a rejected scalar spelling or format code.
+    ///
+    /// `None` means no separate detail was supplied, not that the cause is unknown. `Some`
+    /// is stored verbatim, including an empty string; its interpretation depends on `issue`.
     pub detail: Option<String>,
 }
 
 impl MirAbiError {
+    /// Own a refusal message and classify it using `abi_issue`, with no separate detail.
+    ///
+    /// Unknown text is accepted with the generic issue; classification is not validation.
     pub(crate) fn new(message: impl Into<String>) -> Self {
         let message = message.into();
         let issue = abi_issue(&message);
@@ -111,6 +178,10 @@ impl MirAbiError {
         }
     }
 
+    /// Store an explicit issue and detail without consulting the message classifier.
+    ///
+    /// The caller must choose a matching issue/detail convention. No consistency checks or
+    /// normalization are performed, and `detail` is always `Some`, even for empty text.
     pub(crate) fn with_detail(
         message: impl Into<String>,
         issue: &'static str,
@@ -124,6 +195,11 @@ impl MirAbiError {
     }
 }
 
+/// Classify exact refusal messages and selected dynamic-message prefixes.
+///
+/// This intentionally covers only some refusals: adding a constant does not give it a distinct
+/// issue automatically. Unrecognized messages, including atomic element-count failures, retain
+/// `mir_abi_error`. Checks that need an explicit issue/detail pair bypass this table.
 fn abi_issue(message: &str) -> &'static str {
     if message == ERR_KERNEL_BUILTIN_DUPLICATE_NAME {
         "mir_kernel_builtin_duplicate_name"
@@ -131,6 +207,8 @@ fn abi_issue(message: &str) -> &'static str {
         "mir_kernel_tensor_zero_extent"
     } else if message == crate::tensor_type::DIM_PRODUCT_OVERFLOW_MESSAGE {
         "mir_kernel_tensor_element_count_overflow"
+    } else if message == crate::tensor_type::DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE {
+        "mir_kernel_tensor_element_count_runtime_marker_collision"
     } else if message == ERR_KERNEL_WORKGROUP_NONZERO {
         "mir_kernel_workgroup_nonzero"
     } else if message == ERR_KERNEL_TENSOR_STORAGE_LOCUS {

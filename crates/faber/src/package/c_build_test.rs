@@ -115,6 +115,32 @@ fn two_file_package_binary_output_matches_the_runner() {
 }
 
 #[test]
+fn same_width_list_conversion_evaluates_a_call_source_once() {
+    if host_c_compiler().is_none() {
+        return;
+    }
+    let dir = test_temp_dir("c-list-conversion-once");
+    let source = "class Alpha {\n    const list<int> FIRST = Alpha.SECOND\n    const list<int> SECOND = Beta.VALUE\n}\nclass Beta {\n    const list<int> VALUE = [7]\n}\nfn source() → list<b8> {\n    print \"source\"\n    return [1, 2]\n}\nmain {\n    print Alpha.FIRST\n    let list<u8> result ← source() ↦ list<u8>\n    print result\n}\n";
+    let entry = write_package(&dir, "", source);
+    let layout = discover_build_layout(&entry).expect("layout");
+    let config = Config::default().with_target(Target::HirC);
+    let program = build_c_program(&config, &entry, &layout, false, None, Default::default())
+        .expect("C package build");
+    let output = Command::new(&program.binary)
+        .output()
+        .expect("run C binary");
+    assert!(
+        output.status.success(),
+        "C binary failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[7]\nsource\n[1, 2]\n"
+    );
+}
+
+#[test]
 fn an_import_declaring_entry_file_is_package_shaped_for_a_c_build() {
     let dir = test_temp_dir("c-routing");
     let entry = write_package(&dir, C_UTIL, C_MAIN);
@@ -173,5 +199,127 @@ fn a_const_data_member_import_stays_a_named_refusal() {
         diagnostic.args.iter().any(|arg| arg.name == "construct"
             && arg.value == "member of an imported module that is not a plain function"),
         "the refusal names the construct: {diagnostic:#?}"
+    );
+}
+
+/// A1: the importer also defines a private `double` whose body differs from
+/// the export's. The built binary must match the package-MIR runner — the
+/// import call runs the imported body, the private call the local one.
+#[test]
+fn a_private_function_sharing_an_imported_name_runs_the_imported_body() {
+    if host_c_compiler().is_none() {
+        return; // no host C compiler: the build refuses by name instead
+    }
+    let dir = test_temp_dir("c-a1-private-replaces-import");
+    let entry = write_package(
+        &dir,
+        "@ public\nfn double(int n) → int {\n    return n * 2\n}\n",
+        "import from \"./util\" util as u\n\nfn double(int n) → int {\n    return n * 3\n}\n\nmain {\n    print u.double(21)\n    print double(5)\n}\n",
+    );
+
+    let layout = discover_build_layout(&entry).expect("layout");
+    let config = Config::default().with_target(Target::HirC);
+    let program = build_c_program(&config, &entry, &layout, false, None, Default::default())
+        .expect("C package build");
+    let output = Command::new(&program.binary)
+        .output()
+        .expect("run built binary");
+    assert!(
+        output.status.success(),
+        "built binary failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let binary_lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let oracle = vec!["42".to_owned(), "15".to_owned()];
+    assert_eq!(
+        binary_lines, oracle,
+        "the imported body runs, not the private one"
+    );
+    assert_eq!(
+        binary_lines,
+        runner_stdout(&entry),
+        "parity with the runner"
+    );
+}
+
+/// A5: the C package build answers the warn policy — a warning the policy
+/// denies refuses the build before any unit is compiled.
+#[test]
+fn a_denied_warning_refuses_the_c_package_build() {
+    if host_c_compiler().is_none() {
+        return; // no host C compiler: the build refuses by name instead
+    }
+    let dir = test_temp_dir("c-a5-deny-warnings");
+    let entry = write_package(
+        &dir,
+        "@ public\nfn double(int n) → int {\n    return n * 2\n}\n\nfn unused_helper(int n) → int {\n    return n + 1\n}\n",
+        "import from \"./util\" util as u\n\nmain {\n    print u.double(21)\n}\n",
+    );
+    let layout = discover_build_layout(&entry).expect("layout");
+    let config = Config::default()
+        .with_target(Target::HirC)
+        .with_warn_policy(radix::module::driver::WarnPolicy {
+            deny_all_warnings: true,
+            deny_codes: Vec::new(),
+        });
+    let failure = build_c_program(&config, &entry, &layout, false, None, Default::default())
+        .expect_err("a denied warning must refuse the C package build");
+    let CBuildFailure::Compilation(diagnostics) = failure else {
+        panic!("a denied warning refuses at compilation, not at a tool step");
+    };
+    assert!(
+        diagnostics.iter().any(
+            |diagnostic| diagnostic.code.as_deref() == Some("WARN003") && diagnostic.is_error()
+        ),
+        "the denied warning is promoted to an error: {diagnostics:#?}"
+    );
+}
+
+/// A PATH without a C compiler fails by name before any file is written.
+#[test]
+fn a_path_without_a_c_compiler_refuses_by_name() {
+    let empty_path = std::env::temp_dir().join("faber-no-cc-on-path");
+    std::fs::create_dir_all(&empty_path).expect("create empty PATH dir");
+    let failure = super::find_compiler_on_path(Some(empty_path.as_os_str()))
+        .expect_err("no compiler may be found on an empty PATH");
+    assert!(
+        failure
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "c_compiler_unavailable"),
+        "the refusal is named: {failure:#?}"
+    );
+}
+
+/// A successful compile step's warnings are returned, not discarded: the C
+/// compiler's stderr reaches the user.
+#[test]
+fn a_successful_compile_step_returns_its_warnings() {
+    let Some(compiler) = host_c_compiler() else {
+        return; // no host C compiler: nothing to capture warnings from
+    };
+    let dir = test_temp_dir("c-compile-warning-forwarded");
+    let source = dir.join("warns.c");
+    fs::write(
+        &source,
+        "int main(void) {\n    int unused_variable;\n    return 0;\n}\n",
+    )
+    .expect("write source");
+    let object = dir.join("warns.o");
+    let args: Vec<&std::ffi::OsStr> = vec![
+        std::ffi::OsStr::new("-Wall"),
+        std::ffi::OsStr::new("-c"),
+        source.as_os_str(),
+        std::ffi::OsStr::new("-o"),
+        object.as_os_str(),
+    ];
+    let warnings = super::run_compiler(&compiler, &args, "compiling", "c_compile_failed")
+        .expect("the warning-compiling unit still compiles");
+    assert!(
+        warnings.contains("unused_variable"),
+        "the compiler's warning survives the successful step: {warnings}"
     );
 }

@@ -1,6 +1,6 @@
 //! Shift views inside device kernels.
 //!
-//! `src.shift([dy, dx]).limes<P>()` is a view: element `c` of the view is the
+//! `src.shift([dy, dx]).edge<P>()` is a view: element `c` of the view is the
 //! base element at `c + offset`, with the edge policy `P` deciding what a
 //! coordinate past the edge reads. A stencil states its neighbour radius this
 //! way. The view has its base tensor's shape, so on a device it needs no
@@ -13,18 +13,32 @@
 //! becomes `B[(n_0 · e_1 + n_1) · e_2 + …]` with, for offset `s` on an axis of
 //! extent `e`:
 //!
-//! - `limes<clamp>`: `n = min(c + s, e - 1)` for `s > 0`, and
+//! - `edge<clamp>`: `n = min(c + s, e - 1)` for `s > 0`, and
 //!   `n = max(c, -s) + s` for `s < 0` (both stay in `[0, e)` for every `s`);
-//! - `limes<wrap>`: `n = (c + s mod e) % e`, with `s mod e` built from
+//! - `edge<wrap>`: `n = (c + s mod e) % e`, with `s mod e` built from
 //!   non-negative terms only.
 //!
 //! The base read is then always in range, so the only index that can fault
 //! is the view index itself. The pass therefore requires that index to be
 //! proven in range of the view (the lane's own coordinate, as a stencil reads
 //! it); any other view index is refused by name rather than read without its
-//! check. Kernels allow less, never mean something different: `limes<reflect>`,
+//! check. Kernels allow less, never mean something different: `edge<reflect>`,
 //! a custom policy, a fill (`coalesce`) and any use of the view other than an
 //! element read or an extent are refused by name.
+//!
+//! Boundary: the pass borrows one device-resident `MirFunction` plus the
+//! validation context (type table and index-guard facts) and returns a
+//! rewritten clone; the input function is never mutated, and a kernel with
+//! no `shift` comes back as `Ok(None)` so the caller keeps its input. Every
+//! refusal is a fail-closed `ShapeFoldError` of kind
+//! `NotDeviceMaterializable` naming the refused form — never a silent
+//! host-side fallback or a partial rewrite. The pass allocates memory and
+//! reads nothing else: no files, no diagnostics, no target probes.
+//!
+//! Navigation: `static_shape_fold::fold_static_shapes` runs this pass after
+//! expansion-witness folding and before shape-construction folding; the
+//! index-guard facts come from `abi::LaneIndexProof`, and the folded body
+//! then feeds device-plan construction.
 
 use crate::abi::{LaneIndexProof, ParameterAliases};
 use crate::static_shape_fold::{ShapeFoldError, ShapeFoldKind};
@@ -39,24 +53,36 @@ use radix_lexer::Span;
 use radix_types::{IndexExpr, Type};
 use std::collections::BTreeSet;
 
-/// `limes<P>` boundary that the device lowering cannot express faithfully.
+/// `edge<P>` boundary that the device lowering cannot express faithfully:
+/// `edge<reflect>` and custom policies have no index-arithmetic form, so a
+/// view bounded by them is refused rather than approximated.
 pub const ERR_SHIFT_VIEW_POLICY: &str = "kernel shift view edge policy is not lowered on devices";
-/// A shift whose result is not bounded by a `limes` policy.
+/// A shift whose result is not bounded by a supported edge policy: an
+/// unbounded shift result is a new tensor, not a view of its base, and devices
+/// refuse to materialize it.
 pub const ERR_SHIFT_VIEW_UNBOUNDED: &str =
-    "kernel shift view must be bounded by `limes<clamp>` or `limes<wrap>` on devices";
-/// A shift view used other than by element read or extent.
+    "kernel shift view must have a supported edge policy on devices";
+/// A shift view used other than by element read or extent: only those two
+/// uses can be rewritten onto the base, so any other use (a whole-view read,
+/// a second binding) is refused.
 pub const ERR_SHIFT_VIEW_USE: &str =
     "kernel shift view is lowered only for element reads and extents";
-/// A shift view read at an index not proven in range of the view.
+/// A shift view read at an index not proven in range of the view: the read
+/// moves onto an always-in-range base read, so the view index itself must
+/// carry its own in-range proof first.
 pub const ERR_SHIFT_VIEW_INDEX: &str =
     "kernel shift view read must be at an index proven in range of the view";
-/// A shift whose base or offsets are not a tensor parameter and constants.
+/// A shift whose base or offsets are not a tensor parameter and constants:
+/// the index arithmetic is built from constant offsets against a parameter
+/// base, so anything else cannot be resolved.
 pub const ERR_SHIFT_VIEW_SHAPE: &str =
     "kernel shift view needs a tensor parameter base and constant offsets of its rank";
 
 /// The largest offset magnitude a device index carries (32-bit signed).
 const DEVICE_INDEX_MAX: u64 = 0x7fff_ffff;
 
+/// A refusal: the `detail` message with the offending `what` (a view name or
+/// form) appended in parentheses.
 fn refuse(detail: &str, what: impl std::fmt::Display) -> ShapeFoldError {
     ShapeFoldError {
         kind: ShapeFoldKind::NotDeviceMaterializable,
@@ -77,10 +103,11 @@ struct ShiftView {
     base: MirLocalId,
     /// The constant offset of each axis.
     offsets: Vec<i64>,
+    /// Clamp or wrap — the two policies with an index-arithmetic form.
     edge: Edge,
-    /// Every local and temp naming the view (the limes result and its copies).
+    /// Every local and temp naming the view (the edge result and its copies).
     names: BTreeSet<Key>,
-    /// The shift result (read only by the limes call).
+    /// The shift result (read only by the edge call).
     shifted: Key,
     /// The offsets list and its element temps, each dropped with the view
     /// when nothing else reads it.
@@ -111,6 +138,11 @@ impl Key {
     }
 }
 
+/// The whole-value storage a statement writes, when it writes exactly one:
+/// the unprojected destination place of an assignment, a call with a
+/// destination, or a construct. `None` when the statement stores nowhere or
+/// writes through projections (a projected write is not a whole-value
+/// binding of the base).
 fn destination_key(statement: &MirStatement) -> Option<Key> {
     let place = match &statement.kind {
         MirStatementKind::Assign { place, .. }
@@ -128,7 +160,10 @@ fn destination_key(statement: &MirStatement) -> Option<Key> {
     place.projections.is_empty().then(|| Key::of(&place.base))
 }
 
-/// Counts every reference to a set of storage names, wherever it appears.
+/// Counts every reference to a set of storage names, wherever it appears:
+/// operands naming a temp or a bare place, and every place whose base is one
+/// of the names. Definitions are references too, so a local defined once and
+/// read once counts two.
 struct References<'a> {
     names: &'a BTreeSet<Key>,
     count: usize,
@@ -152,19 +187,22 @@ impl MirVisitor for References<'_> {
     }
 }
 
+/// Total references to any of `names` in `function`, definitions included.
 fn reference_count(function: &MirFunction, names: &BTreeSet<Key>) -> usize {
     let mut references = References { names, count: 0 };
     references.visit_function(function);
     references.count
 }
 
+/// Every statement of every block, in block order.
 fn statements(function: &MirFunction) -> impl Iterator<Item = &MirStatement> {
     function.blocks.iter().flat_map(|block| &block.statements)
 }
 
 /// Resolve the shift views of one device kernel onto their base parameters.
 ///
-/// A kernel without a `shift` is returned unchanged.
+/// A kernel without a `shift` is returned unchanged (`Ok(None)`); the input
+/// function is borrowed, never mutated.
 ///
 /// # Errors
 /// Returns a [`ShapeFoldError`] naming the refused form: an unsupported edge
@@ -228,6 +266,8 @@ pub(crate) fn resolve_kernel_shift_views(
     Ok(Some(resolved))
 }
 
+/// The view's name for refusal messages: its offsets and its base
+/// parameter's source name (or id when the local is unnamed).
 fn view_name(function: &MirFunction, view: &ShiftView) -> String {
     let base = function
         .locals
@@ -238,7 +278,7 @@ fn view_name(function: &MirFunction, view: &ShiftView) -> String {
     format!("shift {:?} of parameter {base}", view.offsets)
 }
 
-/// Every `tensor_shift` of the kernel, each with its `limes` view.
+/// Every `tensor_shift` of the kernel, each with its edge view.
 fn find_views(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -391,7 +431,7 @@ fn tensor_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Option<usi
     }
 }
 
-/// The edge policy and result of the one `limes` call that bounds `shifted`.
+/// The edge policy and result of the one edge call that bounds `shifted`.
 fn limes_of(
     function: &MirFunction,
     shifted: Key,
@@ -412,14 +452,14 @@ fn limes_of(
             MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp) => Edge::Clamp,
             MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Wrap) => Edge::Wrap,
             MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Reflect) => {
-                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "limes<reflect>"));
+                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "reflect policy"));
             }
             MirEdgePolicy::Custom { .. } => {
-                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "custom limes policy"));
+                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "custom edge policy"));
             }
         };
         let view = destination_key(statement)
-            .ok_or_else(|| refuse(ERR_SHIFT_VIEW_USE, "limes result is not stored"))?;
+            .ok_or_else(|| refuse(ERR_SHIFT_VIEW_USE, "edge result is not stored"))?;
         found = Some((edge, view));
     }
     let found =
@@ -469,7 +509,7 @@ fn retarget_extents(function: &mut MirFunction, view: &ShiftView) {
     }
 }
 
-/// Drop the shift, the limes, the view copies and (when nothing else reads
+/// Drop the shift, the edge resolution, the view copies and (when nothing else reads
 /// it) the offsets list.
 fn drop_construction(function: &mut MirFunction, view: &ShiftView) {
     // An offsets list (or one of its element temps) read only by this shift
@@ -523,6 +563,8 @@ struct Rewriter {
 }
 
 impl Rewriter {
+    /// Mint a fresh temp of `ty`; the temp is collected into `new_temps` for
+    /// the function's temp table.
     fn temp(&mut self, ty: MirType, span: Span) -> MirTempId {
         let id = MirTempId(self.next_temp);
         self.next_temp += 1;
@@ -530,6 +572,8 @@ impl Rewriter {
         id
     }
 
+    /// Append `kind` into a fresh temp of `ty` with a fresh value id and
+    /// return the temp as the operand naming the result.
     fn assign(
         &mut self,
         out: &mut Vec<MirStatement>,
@@ -550,6 +594,7 @@ impl Rewriter {
         MirOperand::Temp(temp)
     }
 
+    /// A binary computation into a fresh temp.
     fn binary(
         &mut self,
         out: &mut Vec<MirStatement>,
@@ -562,6 +607,8 @@ impl Rewriter {
         self.assign(out, ty, MirValueKind::Binary { op, lhs, rhs }, span)
     }
 
+    /// A `maximus`/`minimus` runtime call into a fresh temp: an extremum is
+    /// a collection op, not a `MirBinOp`.
     fn extremum(
         &mut self,
         out: &mut Vec<MirStatement>,
@@ -586,6 +633,8 @@ impl Rewriter {
         MirOperand::Temp(temp)
     }
 
+    /// An integer constant into a fresh temp of `ty` — the index arithmetic
+    /// combines operands, so constants must be operands like the rest.
     fn constant(
         &mut self,
         out: &mut Vec<MirStatement>,
@@ -759,6 +808,9 @@ impl Rewriter {
         Ok(())
     }
 
+    /// Rewrite `operand` when it is an element read of `view`: emit the base
+    /// index arithmetic into `out` and retarget the place onto the base
+    /// parameter. Every other operand passes through untouched.
     fn rewrite_operand(
         &mut self,
         out: &mut Vec<MirStatement>,
@@ -789,7 +841,8 @@ impl Rewriter {
     }
 }
 
-/// The declared type of a temp or local operand.
+/// The declared type of a temp or local operand, for typing the minted index
+/// arithmetic.
 struct OperandTypes {
     temps: std::collections::BTreeMap<u32, MirType>,
     locals: std::collections::BTreeMap<u32, MirType>,
@@ -847,6 +900,8 @@ fn statement_operands(statement: &mut MirStatement) -> Vec<&mut MirOperand> {
     }
 }
 
+/// The read operands of a terminator that can hold a view element read
+/// (branch condition, switch value, returns, try-call arguments).
 fn terminator_operands(kind: &mut MirTerminatorKind) -> Vec<&mut MirOperand> {
     match kind {
         MirTerminatorKind::Return(Some(operand))

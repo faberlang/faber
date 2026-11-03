@@ -544,6 +544,66 @@ fn mlp_loss_gelu_function(types: &mut TypeTable) -> MirFunction {
     function
 }
 
+/// Unbounded static control flow fails with a bounded-expansion refusal and a fix path.
+#[test]
+fn device_function_range_control_flow_unbounded_is_refused() {
+    let mut types = TypeTable::new();
+    let return_ty = f32_ty(&mut types);
+    let span = test_span();
+    let mut function = device_function(&[], Vec::new(), None, return_ty);
+    function.blocks = vec![
+        MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                span,
+            },
+            span,
+        },
+        MirBlock {
+            id: MirBlockId(1),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Branch {
+                    condition: MirOperand::Constant(MirConstant::Bool(true)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(3),
+                },
+                span,
+            },
+            span,
+        },
+        MirBlock {
+            id: MirBlockId(2),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                span,
+            },
+            span,
+        },
+        MirBlock {
+            id: MirBlockId(3),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        },
+    ];
+
+    let error = decompose_kernel_function(&function, &MirValidationContext::new(&types))
+        .expect_err("an infinite static loop must not expand forever");
+    assert!(error.message.contains("range loop"), "{}", error.message);
+    assert!(
+        error.message.contains("lane-form kernel"),
+        "{}",
+        error.message
+    );
+}
+
 // -----------------------------------------------------------------------
 // The staged MLP body decomposes into fork/join subchains — Gate and Up
 // are independent roots, the activation join is its own elementwise child,
@@ -3568,3 +3628,6 @@ fn a_returned_output_parameter_keeps_the_return_form_surface() {
     assert_eq!(decomposition.subchains[1].output_param, None);
     assert_eq!(decomposition.subchains[1].outputs, vec![MirLocalId(4)]);
 }
+
+#[path = "kernel_decomposition/range_test.rs"]
+mod range_tests;

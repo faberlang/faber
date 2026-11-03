@@ -1,9 +1,19 @@
-//! Focused admission for the KV-B executor-plan v2 payload.
+//! Structural admission of explicit executor-plan v2 runtime-binding facts.
 //!
-//! Version skew fails before field interpretation, runtime sources are closed,
-//! unknown dtypes reject, and allocation/view arithmetic fails closed. A5R
-//! consumes the v2 helper at the session-section boundary. Legacy v1 static
-//! sections remain a separate carrier and never carry runtime facts.
+//! Borrows a decoded payload and the companion program's kernel count; returns success or
+//! the first `ExecutorPlanAdmissionError`, without mutating either input. The version-aware
+//! entry point checks the outer section version before the payload ABI version. Selection
+//! count/order, allocation identities, view bounds, and launch ranges are then checked in
+//! that order. Arithmetic uses checked `u64` operations and fails closed on overflow.
+//!
+//! Success proves only these structural checks. It does not validate selection bodies,
+//! constant-source type strings, backend support, actual invocation values, or initialization.
+//! Dtype widths are resolved only for allocations referenced by views; launch ranges are
+//! bounded by allocation capacity but are not matched to declared views. The legacy static
+//! helper checks only its carrier version. Static selection-field admission is separate in
+//! `schema/admit.rs`; wire records and conversions live in `schema/executor_plan.rs`, and
+//! `schema/device.rs` owns the outer carriers. These helpers allocate local lookup tables,
+//! return errors rather than emit diagnostics, and perform no I/O or device execution.
 
 use super::executor_plan::{
     WireAllocationFact, WireExecutorPlanSource, WireExecutorPlanV2, WireRuntimeSource,
@@ -11,7 +21,12 @@ use super::executor_plan::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// The focused errors produced by executor-plan v2 admission.
+/// First structural failure found while admitting an executor-plan carrier or payload.
+///
+/// Version errors precede interpretation of payload fields. Otherwise the check order is
+/// selection shape, allocation facts, views, then launch bindings. `Display` renders a
+/// human-readable message; callers can match variants and fields for structured diagnostics.
+/// No error value represents a partially admitted payload or authorizes execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutorPlanAdmissionError {
     /// The producer payload version is not the v2 version understood here.
@@ -28,7 +43,8 @@ pub enum ExecutorPlanAdmissionError {
         /// Version this helper accepts.
         expected: u32,
     },
-    /// The number or order of selections contradicts the carried program.
+    /// Selection count/order or a launch binding's kernel index contradicts the supplied kernel
+    /// count.
     SelectionShape {
         /// Focused shape diagnostic.
         detail: String,
@@ -43,12 +59,17 @@ pub enum ExecutorPlanAdmissionError {
         /// The span component whose checked operation overflowed.
         field: &'static str,
     },
-    /// A v2 fact is structurally inconsistent without overflowing arithmetic.
+    /// A structurally inconsistent fact, such as a duplicate ID, unknown allocation, or
+    /// out-of-bounds span.
+    ///
+    /// Also used when no launch binding carries a tagged runtime source.
     InvalidFact {
         /// Focused fact diagnostic.
         detail: String,
     },
-    /// An allocation dtype is outside the closed scalar surface.
+    /// A view's allocation dtype has no supported scalar byte width.
+    ///
+    /// Dtypes of allocations not referenced by a view are not resolved by this check.
     UnknownDtype {
         /// The unknown dtype spelling carried by the payload.
         dtype: String,
@@ -90,16 +111,26 @@ impl fmt::Display for ExecutorPlanAdmissionError {
 
 impl std::error::Error for ExecutorPlanAdmissionError {}
 
-/// Admit a v2 executor-plan payload against its program kernel count.
+/// Check a v2 payload against the kernel count of its companion device program.
 ///
-/// The version check is intentionally the first operation. In particular, a
-/// v1 payload is never passed to the v2 field checks, and a v1 constant cannot
-/// be reinterpreted as a runtime cursor.
+/// The caller must supply the correct program's count; this helper has no program with
+/// which to verify identity, signatures, or binding-slot existence. The payload version is
+/// checked first, then exactly one ordered selection per kernel, unique nonzero allocation
+/// IDs, positive capacities, consistent lifetimes, bounded views, and unique bounded launch slots.
+/// At least one launch binding must carry a known runtime source, so a zero-kernel payload
+/// cannot pass. Empty views and unreferenced allocations are otherwise allowed.
+///
+/// View dtypes are case-sensitive `F16`/`BF16` (2 bytes) or `F32`/`U32`/`I32` (4 bytes).
+/// Only allocations used by views receive this dtype check. Launch ranges are checked
+/// against capacity, not against view declarations or dtype alignment. Selection contents
+/// beyond index/count, constant source types/bits, and runtime field values are not checked.
+/// Success is not a backend capability or semantic-validation token.
 ///
 /// # Errors
-/// Returns [`ExecutorPlanAdmissionError`] when the payload version is stale,
-/// the selection shape is inconsistent, a runtime source is unknown, or a
-/// view/allocation span calculation overflows.
+///
+/// Returns the first [`ExecutorPlanAdmissionError`] for payload-version skew, selection
+/// shape, malformed or duplicate facts, unknown view dtype or runtime source, overflow,
+/// out-of-capacity spans, or absence of a runtime source. No diagnostics or I/O are emitted.
 pub fn admit_executor_plan_v2(
     payload: &WireExecutorPlanV2,
     kernel_count: usize,
@@ -129,21 +160,25 @@ pub fn admit_executor_plan_v2(
         }
     }
 
+    // Establish the ID lookup before following any view or binding reference. This also fixes
+    // which failure is reported when malformed identities and out-of-range spans coexist.
     let allocations = admit_allocations(&payload.allocations)?;
     admit_views(payload, &allocations)?;
     admit_launch_bindings(payload, &allocations, kernel_count)?;
     Ok(())
 }
 
-/// Admit a v2 payload together with the outer FMIR section version.
+/// Check an outer runtime-binding section version before admitting its v2 payload.
 ///
-/// A4V/A5R can call this at the package boundary after the outer carrier has
-/// been ratcheted. The outer check runs before the payload check and before
-/// any selection, allocation, or view field is interpreted.
+/// Pass the version actually carried by the decoded section and its companion program's
+/// kernel count. A matching outer version does not excuse payload ABI skew. This wrapper
+/// borrows its inputs and has the same structural limits as [`admit_executor_plan_v2`].
 ///
 /// # Errors
-/// Returns `ExecutorPlanAdmissionError::UnsupportedSectionVersion` when the
-/// section version is not v2, or whatever `admit_executor_plan_v2` reports.
+///
+/// Returns `ExecutorPlanAdmissionError::UnsupportedSectionVersion` before inspecting the
+/// payload when the outer version differs from `EXECUTOR_PLAN_SECTION_V2_VERSION`.
+/// Otherwise returns the first failure from [`admit_executor_plan_v2`].
 pub fn admit_executor_plan_section_v2_with_version(
     section_version: u32,
     payload: &WireExecutorPlanV2,
@@ -158,10 +193,16 @@ pub fn admit_executor_plan_section_v2_with_version(
     admit_executor_plan_v2(payload, kernel_count)
 }
 
-/// Alias named for callers that refer to the package carrier as a section.
+/// Admit a payload assuming the caller already established the current outer section version.
+///
+/// This convenience wrapper supplies `EXECUTOR_PLAN_SECTION_V2_VERSION` itself; it cannot
+/// check a version from a delivered carrier. Use [`admit_executor_plan_section_v2_with_version`]
+/// when admitting a decoded section. Kernel count and all payload checks are unchanged.
 ///
 /// # Errors
-/// Delegates to `admit_executor_plan_section_v2_with_version`.
+///
+/// Returns the same payload errors as [`admit_executor_plan_v2`]. The outer-version error
+/// cannot occur through this wrapper because no delivered section version is supplied.
 pub fn admit_executor_plan_section_v2(
     payload: &WireExecutorPlanV2,
     kernel_count: usize,
@@ -173,15 +214,17 @@ pub fn admit_executor_plan_section_v2(
     )
 }
 
-/// Admit a previously serialized static executor-plan section.
+/// Check only the version of a previously serialized static executor-plan carrier.
 ///
-/// Version 1 remains valid only for the static selection carrier. Runtime
-/// facts belong on the v2 payload; this carrier has no field that could hold
-/// them, so a v1 section cannot smuggle a cursor through admission.
+/// Requires `LEGACY_EXECUTOR_PLAN_SECTION_VERSION`. It does not inspect `plans`, check their
+/// count/order, or run the static selection-field gate in `schema/admit.rs`. Its success
+/// therefore does not admit a full device section. Static records have no runtime-source
+/// fields, and their scalar bits are not reinterpreted as invocation cursors.
 ///
 /// # Errors
-/// Returns `ExecutorPlanAdmissionError::UnsupportedSectionVersion` when the
-/// legacy carrier version does not match, or the payload fails v1 admission.
+///
+/// Returns `ExecutorPlanAdmissionError::UnsupportedSectionVersion` for any other carrier
+/// version; matching-version contents are not otherwise examined.
 pub fn admit_legacy_static_executor_plan_section(
     section: &super::device::FmirExecutorPlanSection,
 ) -> Result<(), ExecutorPlanAdmissionError> {
@@ -194,6 +237,10 @@ pub fn admit_legacy_static_executor_plan_section(
     Ok(())
 }
 
+/// Build an allocation-ID lookup after identity, capacity, and repeated-lifetime checks.
+///
+/// The map borrows the payload and is discarded on error. The current implementation does not
+/// resolve dtypes here: only a nonempty spelling is required.
 fn admit_allocations(
     facts: &[WireAllocationFact],
 ) -> Result<BTreeMap<u32, &WireAllocationFact>, ExecutorPlanAdmissionError> {
@@ -222,6 +269,10 @@ fn admit_allocations(
     Ok(allocations)
 }
 
+/// Reject duplicate range keys and dangling allocation references before checking each view.
+///
+/// The duplicate key is exactly `(allocation, static_base, maximum_span)`; dimensions and
+/// strides are not part of it. Distinct ranges may overlap without being rejected.
 fn admit_views(
     payload: &WireExecutorPlanV2,
     allocations: &BTreeMap<u32, &WireAllocationFact>,
@@ -243,6 +294,11 @@ fn admit_views(
     Ok(())
 }
 
+/// Prove a positive-rank strided view fits its declared span and allocation capacity.
+///
+/// The base is in elements and the declared span is in bytes. Resolve dtype width before
+/// combining them so neither an element count nor a byte span can masquerade as capacity.
+/// All multiplication and addition that could overflow use checked operations.
 fn validate_view(
     view: &super::executor_plan::WireViewFact,
     allocation: &WireAllocationFact,
@@ -258,6 +314,8 @@ fn validate_view(
         });
     }
     let dtype_width = dtype_width(&allocation.dtype)?;
+    // A product of dimensions would undercount a gapped view. The highest addressed element,
+    // including its own width, determines the minimum span that the declaration must cover.
     let required_elements = checked_view_elements(&view.logical_dims, &view.strides)?;
     let required_span = required_elements.checked_mul(dtype_width).ok_or(
         ExecutorPlanAdmissionError::ArithmeticOverflow {
@@ -293,6 +351,10 @@ fn validate_view(
     Ok(())
 }
 
+/// Compute `1 + sum((dim - 1) * stride)`, the addressed span in elements, not the shape product.
+///
+/// The caller has already checked nonempty equal-rank vectors with positive entries. The
+/// formula allows strided gaps and overlapping axes; it does not require contiguity.
 fn checked_view_elements(dims: &[u64], strides: &[u64]) -> Result<u64, ExecutorPlanAdmissionError> {
     let max_element = dims
         .iter()
@@ -312,6 +374,9 @@ fn checked_view_elements(dims: &[u64], strides: &[u64]) -> Result<u64, ExecutorP
         })
 }
 
+/// Resolve case-sensitive scalar byte widths used for view range checks.
+///
+/// Packed or unknown spellings cannot be assigned a guessed width and return `UnknownDtype`.
 fn dtype_width(dtype: &str) -> Result<u64, ExecutorPlanAdmissionError> {
     match dtype {
         "F16" | "BF16" => Ok(2),
@@ -322,6 +387,10 @@ fn dtype_width(dtype: &str) -> Result<u64, ExecutorPlanAdmissionError> {
     }
 }
 
+/// Check unique kernel slots and allocation byte ranges, then require a known runtime source.
+///
+/// A binding need not correspond to a declared view, but its positive byte span must fit
+/// the referenced allocation. Duplicate slots are rejected regardless of allocation ID.
 fn admit_launch_bindings(
     payload: &WireExecutorPlanV2,
     allocations: &BTreeMap<u32, &WireAllocationFact>,
@@ -386,6 +455,8 @@ fn admit_launch_bindings(
             WireExecutorPlanSource::Runtime { .. }
         );
     }
+    // The v2 payload is specifically a runtime-binding declaration. Purely static selections
+    // must not acquire cursor semantics just by claiming the newer ABI version.
     if !has_runtime_source {
         return Err(ExecutorPlanAdmissionError::InvalidFact {
             detail: "v2 payload carries no tagged runtime source".to_owned(),
@@ -394,6 +465,7 @@ fn admit_launch_bindings(
     Ok(())
 }
 
+/// Validate only tagged runtime names; constant type strings and bit patterns pass unchanged.
 fn admit_source(source: &WireExecutorPlanSource) -> Result<(), ExecutorPlanAdmissionError> {
     if let WireExecutorPlanSource::Runtime { source } = source {
         admit_runtime_source(source)?;
@@ -401,6 +473,7 @@ fn admit_source(source: &WireExecutorPlanSource) -> Result<(), ExecutorPlanAdmis
     Ok(())
 }
 
+/// Refuse the explicitly unknown source variant rather than substituting a known cursor.
 fn admit_runtime_source(source: &WireRuntimeSource) -> Result<(), ExecutorPlanAdmissionError> {
     if let WireRuntimeSource::Unknown(source) = source {
         return Err(ExecutorPlanAdmissionError::UnknownRuntimeSource {

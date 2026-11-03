@@ -97,6 +97,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
             tuple_label_accesses: Vec::new(),
             template_holes: Vec::new(),
             insere_exprs: Vec::new(),
+            kernel_head_defs: Vec::new(),
             function_modifier_bindings: Vec::new(),
             region: None,
         },
@@ -124,6 +125,16 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
         shape_obligations: radix_hir_fhir::ShapeObligationTableWire::default(),
         contract_roles: radix_hir_fhir::ContractRolesWire::default(),
         kernel_requirements: Default::default(),
+        kernel_eligibility: radix_hir_fhir::KernelEligibilityWire {
+            functions: vec![(
+                DefId(0),
+                radix_hir_fhir::FunctionEligibilityWire {
+                    status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                    reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingBody],
+                    dependencies: Vec::new(),
+                },
+            )],
+        },
         tensor_edge_policies: Default::default(),
         display_tokens: radix_hir_fhir::DisplayTokensWire {
             true_: "true".to_string(),
@@ -314,6 +325,7 @@ fn hir_artifact_adversarial_dangling_attachment_anchor() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -373,6 +385,7 @@ fn hir_artifact_adversarial_duplicate_owner_anchor() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -427,6 +440,7 @@ fn hir_artifact_adversarial_duplicate_attachment_owner() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -481,6 +495,7 @@ fn hir_artifact_adversarial_dangling_comment_symbol() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -549,6 +564,7 @@ fn hir_artifact_adversarial_duplicate_block_end_anchor() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -599,6 +615,7 @@ fn hir_artifact_adversarial_program_end_collides_with_block_end() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -653,6 +670,7 @@ fn hir_artifact_adversarial_end_anchor_reused_as_owner() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -704,6 +722,7 @@ fn hir_artifact_adversarial_block_end_owner_without_end() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -755,6 +774,7 @@ fn hir_artifact_adversarial_program_end_owner_mismatch() {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };

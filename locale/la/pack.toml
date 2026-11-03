@@ -95,6 +95,7 @@ lege = "lege"
 lineam = "lineam"
 omnia = "omnia"
 machina = "machina"
+idonea = "idonea"
 praefixum = "praefixum"
 insere = "insere"
 scriptum = "scriptum"
@@ -918,8 +919,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "blocus '{fac}' unum modificatorem capit, non '{omnia}' et '{machina}' simul"
-help = "'{machina}' omnes errores semel in exitu blocui iam tradit; '{omnia}' omitte"
+message = "blocus '{fac}' unum modificatorem ad summum capit"
+help = "unum modificatorem retine; facultates et errores per blocos inclusos compone"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "comma iam non separat subiecta '{discerne}'"
@@ -1853,6 +1854,18 @@ help = "parametrum omitte et coordinatam iterationis per `{apud}` in ansa `{filu
 message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
 help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
 
+[diagnostics.SEM008.issues.nucleum_trapping_store]
+message = "conditio latitudinis {width} in nucleo deficere potest"
+help = "proba conditonem intra ambitum esse, aut cella volvente (`modulus`) aut saturata (`saturatus`) utere"
+
+[diagnostics.SEM008.issues.nucleum_wide_intermediate]
+message = "amplitudo intermedia nuclei {extent} ambitum intermedium integrum superat"
+help = "intermedia integra intra 64 bits serva et intermedia decimalia intra portatorem 128-bit eorum"
+
+[diagnostics.SEM008.issues.nucleum_extent_unproven]
+message = "amplitudo integra nuclei {extent} in ambitum portabilem cadere non probatur"
+help = "coërce amplitudinem ad valores intra ambitum integrum portabilem"
+
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "regio '{fac} {machina}' aliam '{fac} {machina}' continere non potest"
 help = "unam regionem machinae serva et nuclea ex ea directe voca"
@@ -1870,8 +1883,12 @@ message = "regio '{fac} {machina}' tensorem nondum assignare potest ({construct}
 help = "tensorem ante regionem assigna et intus utere"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' in regione '{fac} {machina}' valorem in machina computatum legit; imperium ansae in machina nondum efficitur"
-help = "condiciones, limites et argumenta scalaria ad valores ante regionem notos restringe, et eventus machinae post eam lege"
+message = "'{construct}' in regione '{fac} {machina}' valorem machina computatum legit; synchronizatio hospitis intra regionem nondum efficitur"
+help = "valores ante regionem notos utere et eventus machinae post eam lege"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "imperium ansae ex valore machina computato in regione '{fac} {machina}' nondum efficitur pro hoc scopo"
+help = "condicione ansae ante regionem nota utere aut scopum imperium ansae in machina sustinentem elige"
 
 [diagnostics.SEM008.issues.nucleum_saturating_float_not_built]
 message = "nucleum fractum saturatum nondum adhibere potest ({site}); nucleorum structio fractorum saturatorum nondum efficitur"
@@ -2503,10 +2520,6 @@ help = "make the expression type match the expected type"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp operand type mismatch"
-help = "make the expression type match the expected type"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra requires an intervallum range"
 help = "make the expression type match the expected type"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -5607,6 +5620,58 @@ help = "scribe numerum integrum aut chordam post '='"
 [diagnostics.PKG001]
 message = "pactum non aedificatum"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "configuratio gregis invalida est: {detail}"
+help = "Identitates operariorum, genera machinarum, partes et fines rerum inspice."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host hospitem {arch}-{os} non sustinet"
 help = "llvm-host nativum tantum in aarch64 vel x86_64 macOS et Linux aedificat; aedifica in hospite sustento aut alium scopum elige"
@@ -5639,6 +5704,35 @@ help = "opt LLVM iuxta llvm-as aut in PATH instrue, deinde iterum aedifica"
 message = "clang {path} nectere non potuit: {detail}"
 help = "vide ut clang operetur et archivum runtime cum hoc compilatore congruat; detail est exitus ipsius clang"
 
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote, no
+# compiler-internal vocabulary. `device_dependency_cycle` args: `writer`,
+# `reader`, optional `buffer`, optional `writer_at` / `reader_at`
+# (file:line of the two calls when they sit in the entry source file).
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "hi nuclei inter se dependent: `{writer}` scribit et `{reader}` legit{?buffer| eundem `|`}."
+help = "{?writer_at|Scriptura apud | est. }{?reader_at|Lectio apud | est. }Da valori tensorem proprium inter vocationes, aut vocationes ita ordina ut lectio ante scripturam quae sequitur fiat."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "nucleus `{buffer}` legit antequam ullus valor in eo conditur"
+help = "valorem trade, aut tensorem vocatione nuclei priore imple antequam legatur"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "nucleus `{kernel}` formam adhibet quam machina {device} mittere non potest"
+help = "parametra et corpus nuclei cum formis quas machina electa sustinet compara, aut aliam machinam elige"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "nucleus `{kernel}` operationes miscet quas machina {device} separata mittere non potest"
+help = "nucleum divide ut unaquaeque vocatio unam operationem complectatur, aut fasculum in machina quae coniunctionem sustinet exsecutare"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "machina {device} hoc programma recusat: {reason}"
+help = "causa nominat quid machina limitet; programma muta aut aliam machinam elige"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "machina {device} hoc programma exsequens defecit: {reason}"
+help = "causa nominat quid machina reddiderit; machinam et argumenta nuclei inspice, deinde iterum exsecutare"
+
 [diagnostics.PKG001.issues.c_compiler_unavailable]
 message = "aedificatio pacti C compilatorem C (`cc`, `gcc` aut `clang`) in PATH poscit, et nullus inventus est"
 help = "GCC aut Clang institue, aut cura ut `cc`, `gcc` aut `clang` in PATH sit, deinde iterum aedifica"
@@ -5661,6 +5755,10 @@ help = "compilator C binarium nectere non potuit; detail est exitus ipsius necte
 # The text is English, pending a Latin translation.
 [diagnostics.INFO001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
+
+[diagnostics.INFO001.issues.device_eligibility]
+message = "functio `{function}` (definitio {function_id}): idoneitas machinae {status}; rationes [{reasons}]; dependentiae [{dependencies}]"
+help = "Idoneitas probationem servatam describit, modo compilationis non mutatam. Functio probata in machina currit tantum cum modus electus et ambitus activus id permittunt."
 
 [diagnostics.INFO001.issues.single_lane]
 message = "kernel `{kernel}` runs on one lane"
@@ -5690,6 +5788,14 @@ help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scrip
 message = "Experimentum EVM recusat {shape} ({reason})"
 help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "initiatio constantium scopi C circulum dependentiae habet: {cycle}"
+help = "circulum solve, ut unumquodque constans post ea quae legit initietur"
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "formae fontium tensorum pari passu aequales non probantur"
+help = "Utere fontibus tensorum eiusdem ordinis noti et extensionis aequalis probatae in omni axe; numeri elementorum aequales non sufficiunt."

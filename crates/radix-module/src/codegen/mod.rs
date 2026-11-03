@@ -1,58 +1,80 @@
-//! Shared code generation boundary for `HIR`-backed target emitters.
+//! Analyzed-HIR source dispatch, shared rejection gates, and target adapters.
 //!
-//! Codegen is the last `HIR`-facing compiler phase. Semantic analysis has already
-//! produced a typed [`HirModule`] and [`TypeTable`]; this module selects a
-//! backend, rejects poisoned `HIR` that still contains recovery error nodes, and
-//! returns the target-specific source artifact consumed by callers in `radix`
-//! and the user-facing `faber` package builder.
+//! `input::CodegenAnalysis` supplies one coherent HIR snapshot with its interner,
+//! type arena, resolver, presentation, effects, import uses, shape/provenance facts,
+//! and carried provider analyses. The driver establishes successful analysis and
+//! target qualification before calling here; a bare HIR value is not that proof.
+//! This boundary checks recovery expressions and shared type/leaf restrictions,
+//! checks compiled-in target availability, and returns an owned `crate::Output`.
 //!
-//! The per-target backends own language mapping policy. The shared layer owns
-//! only contracts that every backend must obey: a common dispatch surface,
-//! a single codegen error type, access to semantic types, and fail-closed
-//! handling for `HIR` that semantic recovery could not make safe to emit.
+//! Leaf emitters own syntax and target representations. Declaration-only unavailable
+//! functions are removed for source targets, but retained with presentation data
+//! for Faber re-emission. Rust provider modules are emitted from carried analyses,
+//! never reloaded or reanalyzed here. CLI entry points take coherent explicit parts
+//! and an already analyzed CLI program, rather than the full analysis carrier.
 //!
-//! # Invariants
+//! Unsupported input, unavailable features, and provider failures return structured
+//! `CodegenError` values; the driver converts them to diagnostics and suppresses
+//! output. This module constructs text and local tables, not files or subprocesses.
+//! Returned source has not been checked by a target toolchain. Target identity,
+//! feature availability, and product build/run/package capability remain distinct.
 //!
-//! - Backends receive `HIR` only after [`reject_hir_errors`] proves that recovery
-//!   expressions are absent.
-//! - The shared [`Codegen`] trait does not prescribe formatting, naming, or
-//!   runtime strategy; those are backend policies.
-//! - [`CodegenError`] marks an emission boundary problem, not a replacement for
-//!   semantic diagnostics that should have been collected earlier.
-//! - Target dispatch is explicit so adding a backend must also choose its
-//!   public [`crate::Output`] variant.
+//! FHIR serialization and MIR-backed outputs are rejected here: their driver paths
+//! assemble analyzed artifacts or lower HIR to validated MIR instead. See
+//! `crate::driver` for routing and `crate::codegen::input` for the input contract.
 
+/// Semantic target-coverage vocabulary, shared rather than redefined by emitters.
 pub use radix_semantic::coverage;
 #[cfg(feature = "hir-c")]
+/// C source-emitter facade, compiled only with `hir-c`.
 pub mod c;
+/// Conversion from analyzed CLI programs to the neutral emitter-facing CLI model.
 pub mod cli_ir;
 #[cfg(feature = "hir-cobol")]
+/// COBOL source-emitter facade, compiled only with `hir-cobol`.
 pub mod cobol;
+/// Structural conversion-coverage classifier; separate from production target admission.
 pub mod conversio_coverage;
 #[cfg(feature = "hir-faber")]
+/// Faber re-emission facade, including locale and presentation adapters.
 pub mod faber;
 #[cfg(feature = "hir-fortran")]
+/// Fortran source-emitter facade, compiled only with `hir-fortran`.
 pub mod fortran;
 #[cfg(feature = "hir-go")]
+/// Go source-emitter facade and CLI-specific module adapters.
 pub mod go;
 #[cfg(feature = "hir-haskell")]
+/// Haskell source-emitter facade, compiled only with `hir-haskell`.
 pub mod haskell;
 pub(crate) mod hygiene;
+/// Read-only analyzed-fact and carried-provider contracts for HIR source emission.
 pub mod input;
 mod names;
+/// Feature-gated structural import/helper/runtime requirement collectors.
 pub mod needs;
 #[cfg(feature = "hir-odin")]
+/// Odin source-emitter facade, compiled only with `hir-odin`.
 pub mod odin;
 #[cfg(feature = "hir-pascal")]
+/// Free Pascal source-emitter facade, compiled only with `hir-pascal`.
 pub mod pascal;
 #[cfg(feature = "hir-python")]
+/// Python source-emitter facade and compiler integration tests.
 pub mod python;
 #[cfg(feature = "hir-rust")]
+/// Rust source-emitter facade and adapters for semantic facts and resolver metadata.
 pub mod rust;
 #[cfg(feature = "hir-swift")]
+/// Swift source-emitter facade and structural requirement collector.
 pub mod swift;
 #[cfg(feature = "hir-ts")]
+/// TypeScript source-emitter facade and reader-locale intrinsic adapter.
 pub mod ts;
+
+#[cfg(all(test, feature = "hir-go"))]
+#[path = "go_provider_traversal_test.rs"]
+mod go_provider_traversal_test;
 
 #[cfg(test)]
 mod coherence_test;
@@ -243,20 +265,25 @@ mod nondum_function_emit_test;
 mod optional_list_literal_emit_test;
 
 #[cfg(feature = "hir-go")]
+/// Go requirement carrier and collector, also exposed through `needs`.
 pub use needs::{GoNeeds, collect_go_needs};
 #[cfg(feature = "hir-rust")]
+/// Rust requirement carrier and collector, also exposed through `needs`.
 pub use needs::{RustNeeds, collect_rust_needs};
-/// Shared indentation-aware source writer (lives in `radix-codegen-shared`).
+/// Shared writer, HIR emitter trait, and structured error API from `radix-codegen-shared`.
+/// The trait constructs a target artifact; it does not build or execute it.
 pub use radix_codegen_shared::{CodeWriter, Codegen, CodegenError};
 #[cfg(feature = "hir-rust")]
+/// Rust leaf representation-planning API; semantic adaptation lives in `rust`.
 pub use radix_hir_rust::representation_plan;
 #[cfg(feature = "hir-rust")]
+/// Build the leaf's representation plan from analyzed semantic capability facts.
 pub use rust::build_representation_plan;
 
-/// Conversio (`↦`) emit-arm detection probe — measurement path only, inert in
-/// production. The exempla conversio matrix harness uses it to measure the
-/// dedicated-arm vs unspecialized-fallback tier per fixture.
+/// Conversion emit-arm instrumentation used by focused coverage measurements.
+/// This records dedicated versus fallback emission paths, not semantic correctness.
 pub use radix_codegen_shared::conversio_arm;
+/// Scoped probe controls and records from the shared conversion instrumentation API.
 pub use radix_codegen_shared::conversio_arm::{
     ConversioArm, ConversioArmGuard, ConversioArmRecord, conversio_arm_begin, conversio_arm_clear,
     conversio_arm_mark_fallback, conversio_arm_take,
@@ -271,12 +298,13 @@ use crate::semantic::TypeTable;
 #[cfg(feature = "hir-rust")]
 use crate::semantic::{NumericWidth, Primitive, Type, TypeId};
 
-/// Compilation-target identity lives in the neutral `radix-target` crate;
-/// re-exported here for path stability (`crate::codegen::Target`,
-/// `crate::codegen::OutputMode`, `radix::Target`,
-/// `radix_module::codegen::Target`).
+/// Neutral target identity, leaf support, output mode, and package MIR route vocabulary.
+/// Definitions live in `radix-target`; an identity alone does not imply a compiled-in
+/// backend or a supported product route.
 pub use radix_target::{Leaf, OutputMode, PackageMirArtifactRoute, Target};
 
+/// Name the missing target feature without treating absence as an emission fallback.
+/// Targets without a specific feature use `full-targets` in the rebuild hint.
 fn unavailable_target_error(target: Target) -> CodegenError {
     let feature = target.required_feature().unwrap_or("full-targets");
     CodegenError {
@@ -309,8 +337,9 @@ fn mir_backed_requires_driver() -> CodegenError {
 
 /// Convert analyzed function facts once at the dispatch boundary.
 ///
-/// All non-Rust HIR backends consume this neutral carrier, so target routing
-/// does not maintain one adapter and nominal wrapper per backend.
+/// Participating non-Rust backends consume this neutral carrier. Definition sets
+/// exclude entry facts; declared error types are copied only when present. Empty
+/// sets/maps mean no recorded rows of that kind, not a newly inferred effect.
 #[cfg(any(
     feature = "hir-go",
     feature = "hir-ts",
@@ -328,6 +357,8 @@ fn failable_facts(facts: &crate::semantic::FunctionFactTable) -> radix_hir::Fail
     radix_hir::FailableFacts { failable: facts.failable_defs(), err_tys, async_defs: facts.async_defs() }
 }
 
+/// Copy imported callback/owner identities and their qualified Rust lookup spellings.
+/// Symbols must resolve in this resolver's interner; no provider body is inspected.
 #[cfg(feature = "hir-rust")]
 fn imported_tensor_edge_policy_callback_identities(
     resolver: &crate::semantic::Resolver,
@@ -345,20 +376,19 @@ fn imported_tensor_edge_policy_callback_identities(
         .collect()
 }
 
-/// Dispatch the analyzed `HIR` program to the selected target backend.
+/// Emit an analyzed HIR module in application mode with no explicit module name.
 ///
-/// The shared entrypoint rejects `HIR` recovery artifacts before backend code can
-/// accidentally print placeholders into generated source. After that guard, all
-/// language-specific choices are delegated to the backend selected by
-/// [`Target`].
-///
-/// This is the backward-compatible entry; use [`generate_from_analyzed_with_options`]
-/// to specify output mode and module name for targets that support them.
+/// Equivalent to `generate_from_analyzed_with_options` with `OutputMode::Application`
+/// and `None`. `analysis` must contain successfully analyzed, target-qualified HIR
+/// and companion tables from the same snapshot. `surface` is the output keyword
+/// surface for Faber re-emission and the intrinsic spelling surface for TypeScript.
+/// Success returns owned source; it does not validate that source with host tools.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] if the `HIR` still contains error recovery expressions
-/// or if the target is `MIR`-backed and must be routed through the driver.
+/// Returns `CodegenError` for shared recovery/type/leaf rejections, an unavailable
+/// target, a serialization or MIR target requiring another driver path, provider
+/// carriage/analysis failures, or a leaf-specific unsupported construct.
 pub fn generate_from_analyzed(
     target: Target,
     analysis: &dyn CodegenAnalysis,
@@ -367,17 +397,29 @@ pub fn generate_from_analyzed(
     generate_from_analyzed_with_options(target, analysis, surface, OutputMode::Application, None)
 }
 
-/// Dispatch the analyzed `HIR` program with output-mode options.
+/// Emit analyzed HIR after shared guards, with target-specific output-mode options.
 ///
-/// When `output_mode` is [`OutputMode::Library`], Swift backends emit `public`
-/// declarations and suppress `@main` entry-point emission, and the TypeScript
-/// backend routes through its module entry path. `module_name` sets the emitted
-/// Swift module comment and the TypeScript module namespace.
+/// All accessors in `analysis` must describe the same successfully analyzed snapshot;
+/// this function does not rerun semantic analysis or inspect its root diagnostics.
+/// Recovery/type/leaf guards run before availability checking and target dispatch,
+/// so a shared rejection can take precedence over an unavailable-target error.
+///
+/// `OutputMode::Library` selects Swift library emission and TypeScript module emission.
+/// Other targets ignore the mode here. `module_name` is forwarded to Swift and names
+/// the TypeScript namespace; `None` selects `FaberModule` for TypeScript and leaves
+/// Swift's optional name absent. An empty name is forwarded as supplied, not defaulted
+/// or validated here. `surface` supplies Faber keywords and TypeScript intrinsic names.
+///
+/// Source targets omit declaration-only unavailable functions. Faber instead receives
+/// the original HIR and a normalized copy of its presentation sidecar, preserving
+/// authored declarations. The input arenas and side tables are not mutated.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] if the `HIR` still contains error recovery expressions
-/// or if the target is `MIR`-backed and must be routed through the driver.
+/// Returns `CodegenError` for recovery HIR; shared unsupported types or leaf routes;
+/// absent target features; FHIR/MIR targets requiring driver routing; inconsistent,
+/// failed, or error-bearing provider analyses; or errors from the selected leaf.
+/// No partial source artifact is returned on failure, and no files or tools are used.
 pub fn generate_from_analyzed_with_options(
     target: Target,
     analysis: &dyn CodegenAnalysis,
@@ -481,6 +523,9 @@ pub fn generate_from_analyzed_with_options(
     }
 }
 
+/// Install Rust-specific facts and emit the consumer plus carried provider modules.
+/// Policy implementations are deduplicated across consumer/providers before emission;
+/// provider-emitted failable signatures then widen the consumer's import effects.
 #[cfg(feature = "hir-rust")]
 fn generate_rust_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
     reject_rust_unsupported_types(analysis.types())?;
@@ -552,6 +597,7 @@ fn generate_rust_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) 
     Ok(crate::Output::Rust(crate::RustOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-rust"))]
 fn generate_rust_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -560,7 +606,8 @@ fn generate_rust_from_analyzed(
     Err(unavailable_target_error(Target::HirRust))
 }
 
-/// Output tokens used by literals emitted from this analyzed module.
+/// Clone the module's localized runtime display tokens for installation on an emitter.
+/// The clone decouples mutable emitter configuration from the borrowed analysis.
 #[cfg(any(
     feature = "hir-rust",
     feature = "hir-ts",
@@ -598,13 +645,12 @@ mod cross_locale_import_names_test;
 /// This mirrors the Rust backend's `build_file_import_namespaces` by reading
 /// the resolver's file interface exports and registering them as external defs.
 ///
-/// Transitive library leaves (no consumer HIR binding) are the rust DEFID001
-/// class: facade signatures name those types, so they must land in the emit
-/// table even when the consumer never wrote `import from "leaf"`.
+/// Transitive types may occur in facade signatures without a consumer HIR import
+/// binding. Register them too so emitted type references have a name.
 ///
 /// The interface's member is the consumer-locale surface spelling; the
 /// exporting unit declares the canonical spelling, so every registration maps
-/// through [`Resolver::imported_export_canonical_name`] exactly as the Rust
+/// through `Resolver::imported_export_canonical_name` exactly as the Rust
 /// backend does. Library items keep their library-registry spelling: the
 /// bindingless walk skips them so a file interface cannot shadow `libraries`.
 #[cfg(feature = "hir-ts")]
@@ -683,7 +729,7 @@ fn ts_gpu_builtins(
 ///
 /// The interface's member is the consumer-locale surface spelling; the
 /// exporting unit declares the canonical spelling, so every registration maps
-/// through [`Resolver::imported_export_canonical_name`] exactly as the Rust
+/// through `Resolver::imported_export_canonical_name` exactly as the Rust
 /// backend does. Library items keep their library-registry spelling: the
 /// bindingless walk skips them so a file interface cannot shadow `libraries`.
 #[cfg(feature = "hir-go")]
@@ -719,6 +765,9 @@ fn register_go_cross_file_defids(
     }
 }
 
+/// Install Go effect, ordering, library, import, and rebuilt struct-default facts.
+/// Imported metadata stays in the consumer's identity space; output is a single Go
+/// source carrier, with sibling-provider assembly left to the package layer.
 #[cfg(feature = "hir-go")]
 fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
     /// Imported functions that declare a `⇥` channel, keyed by (module path def,
@@ -776,6 +825,9 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
     r#gen.set_imported_constants(go_imported_constants(analysis, hir));
     r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
+    if hir.entry.is_some() {
+        r#gen.set_imported_ad_routes(go_imported_ad_routes(analysis)?);
+    }
     r#gen.set_imported_failable_members(go_imported_failable_members(analysis, hir));
     register_go_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
     let mut statics = handroll::FxHashMap::default();
@@ -805,6 +857,67 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
     r#gen.set_imported_structs(imported_structs);
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     Ok(crate::Output::Go(crate::GoOutput { code: output.code }))
+}
+
+/// Collect provider-owned route and handler names without interpreting their IDs
+/// in the consumer's arenas. Repeated import edges contribute one table entry;
+/// package analysis owns duplicate-route validation across distinct providers.
+#[cfg(feature = "hir-go")]
+fn go_imported_ad_routes(analysis: &dyn CodegenAnalysis) -> Result<Vec<(String, String)>, CodegenError> {
+    fn collect(
+        analysis: &dyn CodegenAnalysis,
+        routes: &mut std::collections::BTreeSet<(String, String)>,
+        visited: &mut std::collections::HashSet<*const crate::hir::HirModule>,
+    ) -> Result<(), CodegenError> {
+        if !mark_go_provider_seen(visited, analysis.hir()) {
+            return Ok(());
+        }
+        let mut keys = analysis.provider_keys();
+        keys.sort();
+        for key in keys {
+            match analysis.provider(&key) {
+                Some(CodegenProvider::Unit(provider)) => {
+                    for item in &provider.hir().items {
+                        let crate::hir::HirItemKind::Function(func) = &item.kind else {
+                            continue;
+                        };
+                        if let Some(route) = item
+                            .annotations
+                            .iter()
+                            .find_map(|a| a.ad_route(provider.interner()))
+                        {
+                            routes.insert((
+                                provider.interner().resolve(route).to_owned(),
+                                provider.interner().resolve(func.name).to_owned(),
+                            ));
+                        }
+                    }
+                    collect(&*provider, routes, visited)?;
+                }
+                Some(CodegenProvider::Failed { message }) => {
+                    return Err(CodegenError {
+                        message: format!("cannot collect Go routes from `{key}`: {message}"),
+                        args: vec![DiagnosticArg::new("issue", "go_route_provider_failed")],
+                    });
+                }
+                None => {}
+            }
+        }
+        Ok(())
+    }
+    let mut routes = std::collections::BTreeSet::new();
+    let mut visited = std::collections::HashSet::new();
+    collect(analysis, &mut routes, &mut visited)?;
+    Ok(routes.into_iter().collect())
+}
+
+/// Record a provider module once even when several import aliases point to it.
+#[cfg(feature = "hir-go")]
+fn mark_go_provider_seen(
+    visited: &mut std::collections::HashSet<*const crate::hir::HirModule>,
+    hir: &crate::hir::HirModule,
+) -> bool {
+    visited.insert(std::ptr::from_ref(hir))
 }
 
 /// Folded imported module constants read as `module.NAME` in `hir`.
@@ -984,8 +1097,9 @@ fn is_console_module(import_path: &str, identity: Option<&crate::file_interface:
 }
 
 /// Whether the interface signature of a console write member is the fixed
-/// shape its Go shim spells: one parameter (text, or a byte list), a void
-/// result, a declared alternate-exit channel, no generics or postures.
+/// shape checked here: one parameter (text, or a byte list), a void result,
+/// a declared alternate-exit channel, no generics, and neither async nor generator
+/// posture. Parameter access modes are not tested by this predicate.
 #[cfg(feature = "hir-go")]
 fn stdio_write_sig_matches(
     types: &radix_types::TypeTable,
@@ -1018,7 +1132,9 @@ fn stdio_write_sig_matches(
     }
 }
 
-/// Imported lazy generator callees called as `module.member(..)` in `hir`.
+/// Record synchronous imported generator calls with an array return as their yield type.
+/// Only `module.member(..)` calls with no declared error channel qualify. Missing,
+/// async, failable, or non-array signatures leave no entry for the leaf to consume.
 #[cfg(feature = "hir-go")]
 fn go_imported_generators(
     analysis: &dyn CodegenAnalysis,
@@ -1056,11 +1172,14 @@ fn go_imported_generators(
     reads.found
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-go"))]
 fn generate_go_from_analyzed(_analysis: &dyn CodegenAnalysis, _hir: &HirModule) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirGo))
 }
 
+/// Install Swift effect/ordering/display facts and translate the shared output mode.
+/// The optional module name is passed through unchanged; the leaf owns its rendering.
 #[cfg(feature = "hir-swift")]
 fn generate_swift_from_analyzed(
     analysis: &dyn CodegenAnalysis,
@@ -1083,6 +1202,7 @@ fn generate_swift_from_analyzed(
     Ok(crate::Output::Swift(crate::SwiftOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-swift"))]
 fn generate_swift_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -1093,6 +1213,7 @@ fn generate_swift_from_analyzed(
     Err(unavailable_target_error(Target::HirSwift))
 }
 
+/// Install Python effect, ordering, and display facts before wrapping the leaf source.
 #[cfg(feature = "hir-python")]
 fn generate_python_from_analyzed(
     analysis: &dyn CodegenAnalysis,
@@ -1106,6 +1227,7 @@ fn generate_python_from_analyzed(
     Ok(crate::Output::Python(crate::PythonOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-python"))]
 fn generate_python_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -1114,6 +1236,7 @@ fn generate_python_from_analyzed(
     Err(unavailable_target_error(Target::HirPython))
 }
 
+/// Supply module display tokens and wrap the COBOL leaf's source carrier.
 #[cfg(feature = "hir-cobol")]
 fn generate_cobol_from_analyzed(
     analysis: &dyn CodegenAnalysis,
@@ -1125,6 +1248,7 @@ fn generate_cobol_from_analyzed(
     Ok(crate::Output::Cobol(crate::CobolOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-cobol"))]
 fn generate_cobol_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -1133,6 +1257,7 @@ fn generate_cobol_from_analyzed(
     Err(unavailable_target_error(Target::HirCobol))
 }
 
+/// Supply analyzed function effects and display tokens to the Haskell leaf.
 #[cfg(feature = "hir-haskell")]
 fn generate_haskell_from_analyzed(
     analysis: &dyn CodegenAnalysis,
@@ -1145,6 +1270,7 @@ fn generate_haskell_from_analyzed(
     Ok(crate::Output::Haskell(crate::HaskellOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-haskell"))]
 fn generate_haskell_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -1153,6 +1279,7 @@ fn generate_haskell_from_analyzed(
     Err(unavailable_target_error(Target::HirHaskell))
 }
 
+/// Supply module display tokens and wrap the Free Pascal leaf's source carrier.
 #[cfg(feature = "hir-pascal")]
 fn generate_pascal_from_analyzed(
     analysis: &dyn CodegenAnalysis,
@@ -1164,6 +1291,7 @@ fn generate_pascal_from_analyzed(
     Ok(crate::Output::Pascal(crate::PascalOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-pascal"))]
 fn generate_pascal_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -1172,6 +1300,7 @@ fn generate_pascal_from_analyzed(
     Err(unavailable_target_error(Target::HirPascal))
 }
 
+/// Supply module display tokens and wrap the Fortran leaf's source carrier.
 #[cfg(feature = "hir-fortran")]
 fn generate_fortran_from_analyzed(
     analysis: &dyn CodegenAnalysis,
@@ -1183,6 +1312,7 @@ fn generate_fortran_from_analyzed(
     Ok(crate::Output::Fortran(crate::FortranOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-fortran"))]
 fn generate_fortran_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -1191,6 +1321,7 @@ fn generate_fortran_from_analyzed(
     Err(unavailable_target_error(Target::HirFortran))
 }
 
+/// Supply module display tokens and wrap the Odin leaf's source carrier.
 #[cfg(feature = "hir-odin")]
 fn generate_odin_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
     let mut r#gen = odin::OdinCodegen::new(hir, analysis.interner());
@@ -1199,6 +1330,7 @@ fn generate_odin_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) 
     Ok(crate::Output::Odin(crate::OdinOutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-odin"))]
 fn generate_odin_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
@@ -1207,6 +1339,7 @@ fn generate_odin_from_analyzed(
     Err(unavailable_target_error(Target::HirOdin))
 }
 
+/// Supply module display tokens and wrap the C leaf's translation-unit source.
 #[cfg(feature = "hir-c")]
 fn generate_c_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
     let mut r#gen = c::CCodegen::new(hir, analysis.interner());
@@ -1215,21 +1348,17 @@ fn generate_c_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> 
     Ok(crate::Output::C(crate::COutput { code: output.code }))
 }
 
+/// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-c"))]
 fn generate_c_from_analyzed(_analysis: &dyn CodegenAnalysis, _hir: &HirModule) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirC))
 }
 
-/// Emit each distinct file-namespace provider binding as a module, mapping
-/// over the analyzed provider units carried on the driver's output
-/// (ARCH-U4 / S01-3).
-///
-/// The units were analyzed once per driver run where the import-contract walk
-/// already parses each target, under the contract codegen needs (bodyless
-/// functions + library-registry defaults). This function no longer re-reads
-/// providers from disk, re-runs the front half, or resolves imports
-/// CWD-relatively: the codegen tree's last filesystem dependency is gone and
-/// the O(consumers × providers) re-analysis ends.
+/// Emit carried file-namespace providers in lexicographic module-name order.
+/// Each tuple contains the normalized binding name, source, and emitted failable
+/// export names. The mutable policy-key set is shared with consumer emission to
+/// avoid duplicate implementations. Missing/failed providers or emission errors
+/// abort the result; no filesystem resolution or semantic analysis occurs here.
 #[cfg(feature = "hir-rust")]
 fn emit_provider_modules(
     analysis: &dyn CodegenAnalysis,
@@ -1245,19 +1374,13 @@ fn emit_provider_modules(
         .collect())
 }
 
-/// Walk one analyzed unit's imports and emit every distinct file-namespace
-/// provider binding carried for it as a Rust module.
-///
-/// The same walk serves the consumer unit and each carried provider: the
-/// provider's own `nested` view supplies its nested namespace imports
-/// (`norma:valor` → `norma:chorda` emit as sibling modules), and the
-/// `modules` map skips providers already emitted (a module diamond; the
-/// insert follows the recursion, so it does not brake a cycle). A binding
-/// with a file interface but no
-/// carried unit fails closed — by construction the same contract walk
-/// installed the interface and the carriage, so this only fires for a mid-run
-/// inconsistency (or a cyclic import that interrupted carriage), where the
-/// previous disk-based path failed too.
+/// Recursively emit namespace providers using each provider's own analyzed view.
+/// Completed modules are keyed by the import binding with hyphens replaced by
+/// underscores, not by provider path. Repeated keys are skipped without comparing
+/// provider identities, including repeats reached through different import paths.
+/// The carried provider graph must be finite and acyclic: insertion follows recursion,
+/// so this map is not an in-progress cycle detector. Missing carriage, explicit failure,
+/// and provider error diagnostics each return a named `CodegenError`.
 #[cfg(feature = "hir-rust")]
 fn map_provider_modules(
     analysis: &dyn CodegenAnalysis,
@@ -1317,11 +1440,9 @@ fn map_provider_modules(
                     ],
                 });
             }
-            // Recurse first so nested namespace imports (norma:value →
-            // norma:text) emit their own sibling modules; the provider's own
-            // namespace calls then target `crate::<module>::…` paths that
-            // exist. The `contains_key` guard above only skips modules already
-            // emitted; a cyclic import ends at the missing-carriage error.
+            // Nested imports become sibling Rust modules, because provider calls use
+            // crate-qualified paths. Only completed keys are memoized; termination
+            // depends on finite, acyclic carriage rather than a cycle check in this walk.
             map_provider_modules(&*provider, emitted_tensor_policy_providers, modules)?;
             emit_provider_module_code(&*provider, &module_name, emitted_tensor_policy_providers, modules)?;
         }
@@ -1330,6 +1451,11 @@ fn map_provider_modules(
     Ok(())
 }
 
+/// Emit one provider in module mode with imported namespace and shape/policy facts.
+/// Only new policy keys are selected for emission; the set may grow even if later
+/// emission fails, so callers abort rather than retry this assembly with that state.
+/// This path supplies an empty library registry and no explicit effect/display
+/// override, leaving those aspects to the leaf's module-generation defaults.
 #[cfg(feature = "hir-rust")]
 fn emit_provider_module_code(
     provider: &dyn crate::codegen::input::CodegenAnalysis,
@@ -1395,13 +1521,19 @@ fn emit_provider_module_code(
     Ok(())
 }
 
-/// Emit Rust CLI product code from a CLI program.
+/// Emit Rust product source for an analyzed CLI program and its matching HIR.
+///
+/// `hir`, `types`, `interner`, and `cli_program` must come from the same successful
+/// analysis/CLI qualification. Display tokens are copied to the emitter. This path
+/// converts the CLI model and drops unavailable declarations, but does not assemble
+/// carried provider modules or install the full analyzed-dispatch side tables.
+/// Returns source only; building the CLI executable is a product-layer operation.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] if the `HIR` contains error recovery expressions,
-/// the types table contains Rust-unsupported types, or the Rust CLI backend
-/// emission fails.
+/// Returns `CodegenError` if `hir-rust` is disabled, HIR contains recovery nodes,
+/// shared bits/ledger/leaf or Rust-specific type checks reject the input, or the
+/// Rust CLI emitter cannot render its contract.
 pub fn generate_rust_cli(
     #[cfg_attr(not(feature = "hir-rust"), allow(unused_variables))] hir: &HirModule,
     #[cfg_attr(not(feature = "hir-rust"), allow(unused_variables))] types: &TypeTable,
@@ -1431,13 +1563,18 @@ pub fn generate_rust_cli(
     }
 }
 
-/// Emit Go CLI product code for a `SupportedNarrow` program.
+/// Emit Go product source for an analyzed CLI program.
+///
+/// The HIR, type arena, interner, and CLI model must belong to the same analysis.
+/// Display tokens are moved into the Go emitter. Unavailable declarations are
+/// removed; imported provider assembly and ordinary dispatch's wider side-table
+/// setup are not performed. Success returns source, not a compiled executable.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] if the HIR contains error recovery expressions,
-/// the types table contains Go-unsupported types, or the Go backend emission
-/// fails.
+/// Returns `CodegenError` when `hir-go` is disabled, shared unlowered-type or leaf
+/// checks fail, the Go adapter rejects recovery HIR or unbounded integers, or its
+/// CLI emitter rejects the program shape.
 pub fn generate_go_cli(
     #[cfg_attr(not(feature = "hir-go"), allow(unused_variables))] hir: &HirModule,
     #[cfg_attr(not(feature = "hir-go"), allow(unused_variables))] types: &TypeTable,
@@ -1459,14 +1596,20 @@ pub fn generate_go_cli(
     }
 }
 
-/// Emit TypeScript CLI product code for the narrow single-command slice.
+/// Emit TypeScript product source for an analyzed single-command or subcommand CLI.
+///
+/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// analyzed/qualified program. The CLI model is converted to the neutral emitter
+/// form and unavailable declarations are removed. Unlike analyzed dispatch, this
+/// entry does not install imported facts or an explicit display-token override.
+/// It returns source only and does not invoke the target runtime.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] if the HIR contains error recovery expressions, a
-/// target-unsupported type or leaf, or the CLI surface is beyond the narrow
-/// slice (options, subcommands, non-text operands, operand defaults, or a
-/// non-fixed exit).
+/// Returns `CodegenError` if `hir-ts` is disabled, recovery HIR or shared
+/// type/leaf checks reject the input, or emission rejects an unsupported construct.
+/// CLI support rejects unsupported option/operand types, expression-valued defaults,
+/// mounted commands, and exit expressions outside the fixed/binding/field forms.
 pub fn generate_ts_cli(
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] hir: &HirModule,
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] types: &TypeTable,
@@ -1489,14 +1632,20 @@ pub fn generate_ts_cli(
     }
 }
 
-/// Emit Python CLI product code for the narrow single-command slice.
+/// Emit Python product source for an analyzed single-command or subcommand CLI.
+///
+/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// analyzed/qualified program. The CLI model is converted to the neutral emitter
+/// form and unavailable declarations are removed. Unlike analyzed dispatch, this
+/// entry does not install imported facts or an explicit display-token override.
+/// It returns source only and does not invoke the target runtime.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] if the HIR contains error recovery expressions, a
-/// target-unsupported type or leaf, or the CLI surface is beyond the narrow
-/// slice (options, subcommands, non-text operands, operand defaults, or a
-/// non-fixed exit).
+/// Returns `CodegenError` if `hir-python` is disabled, recovery HIR or shared
+/// type/leaf checks reject the input, or emission rejects an unsupported construct.
+/// CLI support rejects unsupported option/operand types, expression-valued defaults,
+/// mounted commands, and exit expressions outside the fixed/binding/field forms.
 pub fn generate_python_cli(
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] hir: &HirModule,
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] types: &TypeTable,
@@ -1519,17 +1668,21 @@ pub fn generate_python_cli(
     }
 }
 
-/// Collect `ad` routes from this module, imported handlers, and carried
-/// provider units (Norma wrappers live there on single-file emit).
+/// Reject unsupported native leaf routes across an analyzed module and its providers.
 ///
-/// Also the whole-package `radix-program` build paths (`wasm.rs`, `llvm.rs`)
-/// call this through the unit's [`crate::codegen::input::CodegenAnalysis`]
-/// implementation (the analyzed-module carrier coerces).
+/// Collects local `ad` routes, imported handler routes from the resolver, and routes
+/// in recursively carried provider analyses. All symbols must use their own unit's
+/// interner; the provider graph must be finite and acyclic. Absent or failed provider
+/// entries are skipped by this check, not validated as successful analyses.
+///
+/// Success means every collected route passes the target's leaf policy, not that
+/// the target is available or emission will succeed. Empty input is accepted.
+/// No diagnostics are emitted and no input tables are mutated.
 ///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] (`leaf_unsupported_on_target`) when a collected
-/// route names a leaf the `target` does not support.
+/// Returns `CodegenError` with issue `leaf_unsupported_on_target` when a collected
+/// route names a leaf the target does not support.
 pub fn reject_unsupported_leaves(
     analysis: &dyn crate::codegen::input::CodegenAnalysis,
     target: Target,
@@ -1539,6 +1692,8 @@ pub fn reject_unsupported_leaves(
     radix_codegen_shared::reject_unsupported_leaf(&routes, target)
 }
 
+/// Traverse carried analyses without reopening imports; failed carriage is handled
+/// by emission rather than converted into a leaf-policy result here.
 fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, routes: &mut Vec<String>) {
     collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
     for key in analysis.provider_keys() {
@@ -1548,6 +1703,7 @@ fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, routes: &mut Vec<S
     }
 }
 
+/// Include resolver-owned imported handlers even when no local HIR body names them.
 fn collect_module_ad_routes(
     hir: &HirModule,
     interner: &Interner,
@@ -1563,12 +1719,16 @@ fn collect_module_ad_routes(
     }
 }
 
+/// CLI entry points have explicit parts, so this narrower guard sees local HIR only.
 fn reject_leaf_routes_in_hir(hir: &HirModule, interner: &Interner, target: Target) -> Result<(), CodegenError> {
     let mut routes = Vec::new();
     radix_codegen_shared::collect_ad_routes(hir, interner, &mut routes);
     radix_codegen_shared::reject_unsupported_leaf(&routes, target)
 }
 
+/// Reject Rust storage/representation gaps across the entire supplied type arena.
+/// This is deliberately not a reachability check: an unsupported interned type
+/// suffices even when a particular function does not use it.
 #[cfg(feature = "hir-rust")]
 fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> {
     // The binding-probe and CLI entries reach here without `generate_output`.
@@ -1579,8 +1739,8 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
             reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
         )]
         let ty = TypeId(index as u32);
-        // N7e: a float cell is the bare float of its width, so a half-width
-        // cell fails closed with the bare half float's named issue.
+        // Policy floats use the same width representation as bare floats, so both
+        // must fail with the same named half-width issue until storage exists.
         if let Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width) = types.get(ty)
             && matches!(width, NumericWidth::F16 | NumericWidth::BF16)
         {
@@ -1606,10 +1766,11 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
     Ok(())
 }
 
-/// Splice provider `modules` into entry code after its leading crate
-/// attributes (comments/blank lines/`#![...]`), mirroring the package crate
-/// assembler in `radix-program`. Prepending before the attributes would strand
-/// the entry's inner-attribute preamble mid-file, where Rust rejects it.
+/// Splice provider modules after the generated entry's inner-attribute preamble.
+/// Accepts the emitter's LF-separated text with single-line `#![...]` attributes,
+/// leading line comments, and blank lines; this is not a general Rust parser.
+/// Prepending modules would move inner attributes after items, which Rust rejects.
+/// The final offset is clamped because the last scanned line may lack a newline.
 fn insert_modules_after_leading_crate_attributes(entry: &str, modules: &str) -> String {
     let mut insert_at = 0usize;
     let mut scanned = 0usize;

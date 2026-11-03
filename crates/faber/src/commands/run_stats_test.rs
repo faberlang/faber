@@ -232,6 +232,7 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert!(fixture_value.get("device").is_none());
 
     artifact.device = Some(run_stats::DeviceMetadata {
+        cluster: None,
         admit_ns: 11,
         prepare_ns: 12,
         image_build_ns: 13,
@@ -698,10 +699,60 @@ device = "metal"
     );
 }
 
+/// CPU phase values retain measured zero separately from an absent sample.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn cpu_work_schema_distinguishes_measured_zero_from_no_sample() {
+    let work = run_stats::DeviceCpuWorkMetadata {
+        logical_calls: 0,
+        stage_launches: 0,
+        planned_chunks: 0,
+        started_chunks: 0,
+        completed_chunks: 0,
+        observed_chunks: 0,
+        unobserved_chunks: 0,
+        evaluator_invocations: 0,
+        idle_chunks: 0,
+        submissions: 0,
+        queue_residence_ns: None,
+        pool_wall_ns: Some(0),
+        runtime_binding_decode_ns: None,
+        binding_decode_ns: None,
+        workspace_setup_ns: None,
+        evaluation_ns: None,
+        write_encode_ns: None,
+        validation_writeback_ns: None,
+    };
+    let value = serde_json::to_value(&work).expect("CPU work JSON");
+    assert_eq!(value["pool_wall_ns"], 0);
+    assert!(value.get("evaluation_ns").is_none());
+    let decoded: run_stats::DeviceCpuWorkMetadata =
+        serde_json::from_value(value).expect("CPU work schema");
+    assert_eq!(decoded.pool_wall_ns, Some(0));
+    assert_eq!(decoded.evaluation_ns, None);
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn old_cpu_partition_receipts_decode_without_fabricating_phase_timings() {
+    let mut value = serde_json::json!({
+        "partitions": 1,
+        "workers": 1,
+        "memory_model": "shared-store",
+        "launch_log_bound": 64,
+        "logged_launches": 0,
+        "unlogged_launches": 0,
+        "entries": [],
+        "launches": []
+    });
+    let decoded: run_stats::DeviceCpuPartitionMetadata =
+        serde_json::from_value(value.take()).expect("legacy CPU partition schema");
+    assert_eq!(decoded.work, None);
+}
+
 /// The CPU runtime's partition coverage schema: scheduled and completed
 /// per-partition workgroup ranges, distinct, with the shared-store memory
-/// model and the worker total named; an artifact from before the block has
-/// no `cpu_partitions` key and decodes as `None`.
+/// model and CPU counters/timings as an optional extension.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
@@ -712,6 +763,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     let stats = CpuPartitionStats {
         partitions: 2,
         workers: 4,
+        worker_priorities: Vec::new(),
         memory_model: CpuMemoryModel::SharedStore,
         launch_log_bound: 64,
         logged_launches: 1,
@@ -744,10 +796,31 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
             complete: true,
             faulted: false,
         }],
+        work: radix_device_core::runtime::CpuWorkStats {
+            logical_calls: 2,
+            stage_launches: 3,
+            planned_chunks: 4,
+            started_chunks: 4,
+            completed_chunks: 4,
+            observed_chunks: 4,
+            unobserved_chunks: 0,
+            evaluator_invocations: 3,
+            idle_chunks: 1,
+            submissions: 1,
+            queue_residence_ns: Some(101),
+            pool_wall_ns: Some(202),
+            runtime_binding_decode_ns: Some(303),
+            binding_decode_ns: Some(404),
+            workspace_setup_ns: Some(505),
+            evaluation_ns: Some(606),
+            write_encode_ns: Some(707),
+            validation_writeback_ns: Some(808),
+        },
     };
     // The schema mapping itself is field access inside `from_receipt`; this
     // local twin pins the same field names the artifact prints.
     let runtime = run_stats::DeviceCpuPartitionMetadata {
+        worker_priorities: Vec::new(),
         partitions: stats.partitions,
         workers: stats.workers,
         memory_model: stats.memory_model.as_str().to_owned(),
@@ -787,6 +860,26 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
                 faulted: launch.faulted,
             })
             .collect(),
+        work: Some(run_stats::DeviceCpuWorkMetadata {
+            logical_calls: stats.work.logical_calls,
+            stage_launches: stats.work.stage_launches,
+            planned_chunks: stats.work.planned_chunks,
+            started_chunks: stats.work.started_chunks,
+            completed_chunks: stats.work.completed_chunks,
+            observed_chunks: stats.work.observed_chunks,
+            unobserved_chunks: stats.work.unobserved_chunks,
+            evaluator_invocations: stats.work.evaluator_invocations,
+            idle_chunks: stats.work.idle_chunks,
+            submissions: stats.work.submissions,
+            queue_residence_ns: stats.work.queue_residence_ns,
+            pool_wall_ns: stats.work.pool_wall_ns,
+            runtime_binding_decode_ns: stats.work.runtime_binding_decode_ns,
+            binding_decode_ns: stats.work.binding_decode_ns,
+            workspace_setup_ns: stats.work.workspace_setup_ns,
+            evaluation_ns: stats.work.evaluation_ns,
+            write_encode_ns: stats.work.write_encode_ns,
+            validation_writeback_ns: stats.work.validation_writeback_ns,
+        }),
     };
     let value = serde_json::to_value(&runtime).expect("cpu partitions JSON");
     assert_eq!(value["partitions"], 2);
@@ -796,6 +889,23 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     assert_eq!(value["unlogged_launches"], 0);
     assert_eq!(value["launches"][0]["launch"], 3);
     assert_eq!(value["launches"][0]["complete"], true);
+    assert_eq!(value["work"]["logical_calls"], 2);
+    assert_eq!(value["work"]["stage_launches"], 3);
+    assert_eq!(value["work"]["evaluator_invocations"], 3);
+    assert_eq!(value["work"]["observed_chunks"], 4);
+    assert_eq!(value["work"]["unobserved_chunks"], 0);
+    assert_eq!(value["work"]["submissions"], 1);
+    assert_eq!(value["work"]["evaluation_ns"], 606);
+    assert_eq!(value["work"]["validation_writeback_ns"], 808);
+    assert_eq!(value["work"]["runtime_binding_decode_ns"], 303);
+    let mut legacy = value.clone();
+    legacy
+        .as_object_mut()
+        .expect("CPU partition object")
+        .remove("work");
+    let old: run_stats::DeviceCpuPartitionMetadata =
+        serde_json::from_value(legacy).expect("legacy CPU partition schema");
+    assert_eq!(old.work, None, "old receipts have unavailable CPU timings");
     assert_eq!(
         value["launches"][0]["partitions"][0]["scheduled"],
         serde_json::json!([0, 50])
@@ -810,6 +920,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     assert_eq!(decoded, runtime);
     let mut artifact = fixture_artifact();
     artifact.device = Some(run_stats::DeviceMetadata {
+        cluster: None,
         admit_ns: 1,
         prepare_ns: 1,
         image_build_ns: 1,
@@ -1218,4 +1329,60 @@ fn device_span_stats_carry_the_capacity_and_placement_rows() {
     let decoded: run_stats::DeviceSpanMetadata =
         serde_json::from_value(old).expect("pre-slab artifact");
     assert!(decoded.capacity.is_none() && decoded.placement.is_empty());
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
+    use radix_device_core::runtime::{
+        ClusterLaunchStats, ClusterPartitionStats, ClusterStats, ClusterWorkerStats,
+    };
+    let stats = ClusterStats {
+        worker_image_sha256: [9; 32],
+        field_bytes: 960,
+        network_field_bytes: 384,
+        configured_workers: 3,
+        global_partitions: 6,
+        global_threads: 18,
+        completed_logical_calls: 49,
+        workers: vec![ClusterWorkerStats {
+            worker_id: 7,
+            incarnation: [3; 16],
+            process_id: 1234,
+            threads: 6,
+            configured_threads: 6,
+            partitions: vec![ClusterPartitionStats {
+                id: 2,
+                threads: 3,
+                configured_threads: 3,
+                allocated_bytes: 80,
+                completed_launches: 24,
+                ..Default::default()
+            }],
+            launches: vec![ClusterLaunchStats {
+                partition: 2,
+                entry: "advance".to_owned(),
+                logical_call: 11,
+                start: 344,
+                len: 172,
+                completion: 93,
+            }],
+            completed_launches: 24,
+            ..Default::default()
+        }],
+    };
+    let projected = run_stats::DeviceClusterMetadata::from_stats(&stats);
+    let value = serde_json::to_value(&projected).unwrap();
+    assert_eq!(value["workers"][0]["worker_id"], 7);
+    assert_eq!(value["workers"][0]["process_id"], 1234);
+    assert_eq!(value["workers"][0]["threads"], 6);
+    assert_eq!(value["workers"][0]["partitions"][0]["id"], 2);
+    assert_eq!(value["workers"][0]["launches"][0]["start"], 344);
+    assert_eq!(value["workers"][0]["launches"][0]["len"], 172);
+    assert_eq!(value["workers"][0]["launches"][0]["logical_call"], 11);
+    assert_eq!(value["field_bytes"], 960);
+    assert_eq!(value["network_field_bytes"], 384);
+    assert_eq!(value["worker_image_sha256"], "09".repeat(32));
+    let decoded: run_stats::DeviceClusterMetadata = serde_json::from_value(value).unwrap();
+    assert_eq!(decoded, projected);
 }

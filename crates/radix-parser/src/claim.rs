@@ -1,16 +1,27 @@
-//! Post-parse completeness check for `LineComment` tokens.
+//! Post-parse accounting for retained `#` line comments.
 //!
-//! Every `#` line-comment token must be claimed by a legal syntax trivia
-//! carrier (forward statement/member leading trivia, branch-link leading
-//! trivia, block-end trivia, or program-end trivia) or it is reported with one
-//! structured invalid-placement diagnostic. Comments are never silently
-//! discarded.
+//! Compares lexer `LineComment` tokens with trivia carried by the untyped
+//! `radix_syntax::Program`. The lexer owns line-start validation and comment
+//! payloads; `lib.rs`, `decl.rs`, and `stmt.rs` own attachment to syntax boundaries.
+//! This module neither attaches comments nor checks their contents or semantics.
 //!
-//! WHY: A cursor-embedded claim counter would need every legal position and
-//! every skip path (`peek`/`advance` inside expressions, annotation parsing,
-//! container close loops) to maintain shared state. One post-parse diff over
-//! the final `Program` is complete by construction and extensible additively:
-//! a future legal position adds a carrier and the check picks it up.
+//! `Parser::parse_program` invokes `check` after parsing and recovery, before
+//! moving the interner into `ParseResult`. It skips this check when the parse
+//! budget is exhausted, since the remaining source was deliberately not parsed.
+//! Tokens, tree spans, and the interner must belong to the same source: claims
+//! use source byte offsets, not syntax node IDs or comment text.
+//!
+//! A temporary set records retained comment starts. Each raw comment token absent
+//! from that set adds a structured `CommentPlacementInvalid` error, including
+//! comments skipped during recovery. Existing errors remain; the tree, cursor,
+//! tokens, and interner are unchanged. No diagnostics are rendered and no files
+//! or processes are accessed. The caller returns these errors in `ParseResult`
+//! for the driver to retain at the boundary with semantic analysis.
+//!
+//! An explicit carrier walk handles declaration and branch trivia; a companion
+//! syntax visitor reaches selected expression-owned blocks. Their coverage and
+//! limitations are described on `claimed_comment_spans`; extending syntax trivia
+//! requires reviewing both walks rather than relying on token navigation.
 
 use crate::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{Span, TokenKind};
@@ -21,16 +32,33 @@ use radix_syntax::{
 use radix_syntax::{Visitor, walk_stmt};
 use std::collections::HashSet;
 
-/// Stable `issue` sub-variant for the invalid-placement diagnostic identity.
+/// Stable `issue` argument paired with `ParseErrorKind::CommentPlacementInvalid`.
 ///
-/// The rendered identity is `PARSE060.invalid_comment_placement`; tests assert
-/// this value rather than rendered prose.
+/// The diagnostic catalog identifies this pair as `PARSE060.invalid_comment_placement`.
+/// Tests compare the issue and comment facts rather than localized prose.
 pub(crate) const INVALID_COMMENT_PLACEMENT_ISSUE: &str = "invalid_comment_placement";
 
-/// Run the completeness check for one parsed program, appending one structured
-/// diagnostic per unclaimed `LineComment` token to the parser error list.
+/// Append one placement error per raw comment token missing from the retained-trivia set.
+///
+/// The caller must supply the final tree for this parser's tokens and interner,
+/// and avoid calling this on a tree truncated by an exhausted parse budget.
+/// Existing syntax errors do not suppress this check: comments lost to recovery
+/// can also receive placement errors. New errors follow token-stream order and
+/// carry the full token span, the stable `issue`, and the resolved `comment`
+/// payload (without `#`, with trailing whitespace already trimmed by the lexer).
+/// An empty payload is still a comment and is checked normally.
+///
+/// Only `parser.errors` is mutated. Repeated calls append the same findings
+/// again; the routine does not deduplicate against existing diagnostics.
+///
+/// # Panics
+///
+/// Panics if an unclaimed comment's symbol is out of range for the parser's
+/// interner; matching lexer output supplies valid symbols.
 pub(super) fn check(parser: &mut Parser, program: &Program) {
     let claimed = claimed_comment_spans(program);
+    // Own the payloads before appending errors so token/interner borrows do not
+    // overlap diagnostic accumulation, and diagnostics need no later symbol lookup.
     let unclaimed: Vec<(Span, String)> = parser
         .tokens
         .iter()
@@ -50,18 +78,34 @@ pub(super) fn check(parser: &mut Parser, program: &Program) {
     }
 }
 
-/// Compute the source-offset set claimed by every legal syntax trivia carrier.
+/// Collect source byte offsets of comments in the trivia carriers reached by both walks.
 ///
-/// Comments are identified by their token start offset: each lexer `LineComment`
-/// token occupies distinct source bytes, so start offsets are unique. Exposed
-/// for tests so the completeness matrix can diff carriers against the token
-/// stream directly.
+/// Each lexer `LineComment` has a unique start within one source. Membership
+/// therefore needs neither the interner nor the comment text. The result is an
+/// unordered, owned set; it is empty when no reached carrier contains a comment.
+/// Duplicate visits or duplicate carriers collapse to one start, so membership
+/// proves retention somewhere, not unique ownership. Span ends and payloads are
+/// not validated against lexer tokens. Tests use this set to compare retention
+/// with the raw token stream.
+///
+/// Expression coverage depends on `radix_syntax`'s selected visitor children:
+/// object keys (including construction copy sources), nested-suite hooks, and
+/// tests below the first nested suite level are not traversed.
+/// The companion visitor collects statement-leading and block-end trivia, not
+/// branch-link or declaration-member trivia reached only through expressions.
+/// It also inherits the no-op depth-exceeded hook, so pruned subtrees are not
+/// reported here. Completeness for arbitrary constructed trees is not verified;
+/// this is accounting for parser-produced syntax, not a general AST validator.
 pub(crate) fn claimed_comment_spans(program: &Program) -> HashSet<u32> {
     let mut claimed = HashSet::new();
     claim_program(program, &mut claimed);
     claimed
 }
 
+/// Combine file-boundary and explicit statement carriers with the companion syntax walk.
+///
+/// An absent region contributes no trivia; an empty statement list can still
+/// contribute program-end comments, as in a comment-only file.
 fn claim_program(program: &Program, claimed: &mut HashSet<u32>) {
     claim_trivia(&program.end_trivia, claimed);
     if let Some(region) = &program.region {
@@ -71,26 +115,36 @@ fn claim_program(program: &Program, claimed: &mut HashSet<u32>) {
         claim_stmt(stmt, claimed);
     }
 
-    // The hand-written carrier walk above covers statement/declaration trivia.
-    // Reuse the syntax tree walker for blocks nested inside expressions too:
-    // closure, comptime, and trap bodies are expression-owned, not statement
-    // children of the surrounding block.
+    // The explicit walk handles carriers that the syntax visitor omits, but
+    // does not descend into expressions. Reuse that visitor to reach blocks in
+    // closures, compile-time expressions, traps, and other covered expressions.
+    // The walks overlap on ordinary blocks; set insertion makes that harmless.
     let mut expression_blocks = ExpressionBlockTrivia { claimed };
     for stmt in &program.statements {
         expression_blocks.visit_stmt(stmt);
     }
 }
 
+/// Supplement the explicit carrier walk with trivia at visited statements and blocks.
+///
+/// Default expression/type callbacks provide structural descent, not trivia
+/// inspection. Coverage remains limited to the syntax visitor's selected fields.
 struct ExpressionBlockTrivia<'a> {
+    /// Shared accumulator; claims made by the explicit walk must remain present.
     claimed: &'a mut HashSet<u32>,
 }
 
 impl Visitor for ExpressionBlockTrivia<'_> {
+    /// Include statement-leading comments, then retain the default child traversal.
     fn visit_stmt(&mut self, stmt: &Stmt) {
         claim_trivia(&stmt.leading_trivia, self.claimed);
         walk_stmt(self, stmt);
     }
 
+    /// Include closing-boundary comments that the default block walker ignores.
+    ///
+    /// Re-enter through `visit_stmt` so statements inside expression-owned blocks
+    /// contribute leading trivia as well as any further nested blocks.
     fn visit_block(&mut self, block: &BlockStmt) {
         claim_trivia(&block.end_trivia, self.claimed);
         for stmt in &block.statements {
@@ -99,6 +153,11 @@ impl Visitor for ExpressionBlockTrivia<'_> {
     }
 }
 
+/// Claim a statement's leading trivia and explicitly modeled declaration/body carriers.
+///
+/// Recurses through statement-owned bodies, but leaves expression children to
+/// `ExpressionBlockTrivia`. The exhaustive match makes new statement forms a
+/// review point for trivia ownership, including forms with no extra carriers.
 fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
     claim_trivia(&stmt.leading_trivia, claimed);
     match &stmt.kind {
@@ -128,6 +187,8 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
                 claim_trivia(&column.leading_trivia, claimed);
             }
         }
+        // These forms add no carriers to this explicit walk. Their expression
+        // children are considered separately where the syntax visitor covers them.
         StmtKind::Var(_)
         | StmtKind::SizeDecl(_)
         | StmtKind::TypeAlias(_)
@@ -196,6 +257,9 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
     }
 }
 
+/// Include class-end and member-leading trivia, plus bodies of methods only.
+///
+/// Field initializers are expressions and belong to the companion walk.
 fn claim_class_members(class: &ClassDecl, claimed: &mut HashSet<u32>) {
     claim_trivia(&class.end_trivia, claimed);
     for member in &class.members {
@@ -206,6 +270,10 @@ fn claim_class_members(class: &ClassDecl, claimed: &mut HashSet<u32>) {
     }
 }
 
+/// Include declaration-leading trivia and the body when a function has one.
+///
+/// `None` is a bodyless declaration, not a missing traversal result. Parameter
+/// defaults and other expression children are left to the companion walk.
 fn claim_func_decl(func: &FuncDecl, claimed: &mut HashSet<u32>) {
     claim_trivia(&func.leading_trivia, claimed);
     if let Some(body) = &func.body {
@@ -213,6 +281,10 @@ fn claim_func_decl(func: &FuncDecl, claimed: &mut HashSet<u32>) {
     }
 }
 
+/// Include a block's closing-boundary trivia and recurse through its statements.
+///
+/// End trivia remains meaningful for an empty block: it has no following
+/// statement to own those comments.
 fn claim_block(block: &BlockStmt, claimed: &mut HashSet<u32>) {
     claim_trivia(&block.end_trivia, claimed);
     for stmt in &block.statements {
@@ -220,6 +292,9 @@ fn claim_block(block: &BlockStmt, claimed: &mut HashSet<u32>) {
     }
 }
 
+/// Preserve the carrier distinction between a braced body and an `ergo` statement.
+///
+/// A single-statement body has statement-leading trivia, not a synthetic block end.
 fn claim_if_body(body: &IfBody, claimed: &mut HashSet<u32>) {
     match body {
         IfBody::Block(block) => claim_block(block, claimed),
@@ -227,12 +302,20 @@ fn claim_if_body(body: &IfBody, claimed: &mut HashSet<u32>) {
     }
 }
 
+/// Include an attached catch body; `None` means there is no catch to inspect.
+///
+/// `CapeClause` has no separate leading-trivia carrier, so only its block can
+/// claim comments here; the binding and clause span do not claim source ranges.
 fn claim_catch(catch: Option<&CapeClause>, claimed: &mut HashSet<u32>) {
     if let Some(catch) = catch {
         claim_block(&catch.body, claimed);
     }
 }
 
+/// Include branch-link trivia, each branch body/catch, and any further `sin` tail.
+///
+/// Inter-branch comments belong to the link itself rather than either body's
+/// statements. The generic syntax visitor skips these link trivia fields.
 fn claim_secus(secus: &SecusClause, claimed: &mut HashSet<u32>) {
     match secus {
         SecusClause::Sin {
@@ -267,6 +350,11 @@ fn claim_secus(secus: &SecusClause, claimed: &mut HashSet<u32>) {
     }
 }
 
+/// Recurse through hook/test blocks and nested suites at every stored suite level.
+///
+/// Suite wrappers have no trivia lists of their own. Role-partitioned vectors
+/// need not be merged into source order because claims are set membership only.
+/// Expression-owned blocks still depend on the companion visitor's coverage.
 fn claim_probandum(probandum: &ProbandumDecl, claimed: &mut HashSet<u32>) {
     for setup in &probandum.body.setup {
         claim_block(&setup.body, claimed);
@@ -279,6 +367,10 @@ fn claim_probandum(probandum: &ProbandumDecl, claimed: &mut HashSet<u32>) {
     }
 }
 
+/// Add comment starts without resolving text or changing existing claims.
+///
+/// Empty lists contribute nothing. Newlines preserve layout in the tree but
+/// are not comment tokens, so they cannot satisfy a comment claim.
 fn claim_trivia(trivia: &[Trivia], claimed: &mut HashSet<u32>) {
     for item in trivia {
         if let Trivia::CommentLine(comment) = item {

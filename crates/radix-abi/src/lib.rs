@@ -1,30 +1,58 @@
-//! Radix-owned host ABI contract table.
+//! Compiler-owned names and integer codes for the versioned host ABI.
 //!
-//! This crate is the single source of truth for the host ABI surface Radix
-//! emits: runtime symbol names, wire enum codes, LLVM layout spellings, status
-//! codes, and diagnostic symbol rows. A published compiler binary reports this
-//! table through `radix abi` without importing the runtime at compile time.
+//! Emitters use individual constants to name host calls and encode operation selectors. The paired
+//! row slices expose the same declarations to `radix_module::abi::AbiPayload` and its JSON/Rust
+//! renderers; see [payload assembly](../../radix-module/src/abi/mod.rs). This crate does not lower
+//! HIR or MIR, define call signatures or runtime struct layouts, implement host operations, or
+//! choose which targets are available. A symbol's presence is not proof that a particular host
+//! supports it.
 //!
-//! Authority model
-//! ---------------
-//! The authority is the Radix binary itself (`radix abi`). Constant values
-//! here match the runtime table so emitters and generated artifacts keep the
-//! `__faber_rt_v1_*` spellings. Drift is caught by dev-only coherence tests,
-//! not by the compiler reading the runtime back as an input.
+//! String and enum families generate constants and rows together, so their values cannot disagree.
+//! Rows retain declaration order, not numeric or alphabetical order. Payload assembly preserves
+//! that order, which contributes to its fingerprint: append rows rather than reorder existing ones.
+//! The symbol uniqueness checks live in the companion `lib_test.rs`; the macros do not enforce
+//! uniqueness themselves. Not every export is in the payload: type tags, valor classes, gradient
+//! discriminators, and [`TRAP_KIND_ROWS`] are not selected by `AbiPayload::current`.
 //!
-//! Individual `pub const` items are the import surface for the MIR LLVM and
-//! Wasm text emitters. The paired `*_ROWS` tables are the structured view
-//! consumed by the `radix abi` renderers. Both come from one declaration list
-//! per family so a constant and its row cannot drift apart. Declaration order
-//! is emitted order, and the payload fingerprint covers it: append rows, never
-//! reorder them.
+//! There are no arenas, semantic IDs, or side tables to pass to this crate. Consumers of integer
+//! aliases must supply the right code family and a representation supported by their chosen host;
+//! aliases are raw integers, not validated Rust enums. Tagged nominal identities must come from the
+//! same compiled program as their payloads, not from an unrelated module's definition numbering.
+//!
+//! Reading the tables and calling [`diagnostic_symbol_v1`] performs no I/O, allocation, runtime
+//! probing, or diagnostic emission. An unlisted diagnostic pair returns `None` without a fallback.
+//! Host argument checks, traps, and status handling belong to the caller and runtime, not this
+//! table. For the semantic distinction between status failures and terminating traps, see [the
+//! shared trap contract](../../radix-runtime-contract/src/trap.rs).
+//!
+//! # Wire code families
+//!
+//! - [`FaberRtGenusFieldPolicyV1`] (`u8`) selects mandatory versus defaultable fields during
+//!   named-field genus extraction. Missing defaultable fields retain caller-seeded outputs.
+//! - [`FaberRtValueKindV1`] (`u32`) describes scalar or pointer-carried cells for collection,
+//!   conversion, option, and gradient calls. It is not a semantic `TypeId`; support is per call.
+//! - [`FaberRtTrapKindV1`] (`i32`) classifies a terminating [`SYMBOL_TRAP`] call, not a returned
+//!   status. Zero is the program-logic class, not success.
+//! - [`FaberRtInstansPrecisionV1`] (`u32`) selects seconds through nanoseconds for instant
+//!   conversion or retagging. Zero means seconds, not unspecified precision.
+//! - [`FaberRtArrayRangeModeV1`] (`u32`) selects a copied array range; modes interpret the two
+//!   integer arguments as bounds or a count. None of its declared codes is zero.
+//! - [`FaberRtArrayOptionModeV1`] (`u32`) selects optional array access or removal. Missing
+//!   elements yield an absent option rather than a successful element; none of its declared codes
+//!   is zero.
 
-/// Host ABI version emitted by this Radix build.
+/// Version of the host contract named by [`ABI_SURFACE_NAME`], independent of the compiler version.
+///
+/// This is report metadata, not a runtime negotiation or compatibility check.
 pub const ABI_VERSION: u32 = 1;
 
-/// Compiler-facing name of the published ABI surface.
+/// Stable surface label reported alongside [`ABI_VERSION`] by the ABI payload renderer.
+///
+/// This is not a library filename, target name, or guarantee that a host is installed.
 pub const ABI_SURFACE_NAME: &str = "faber-rt-v1";
 
+// Emit both importable link names and their introspection rows from one list. Keeping both views
+// together prevents an emitter from using a spelling the corresponding row table does not report.
 macro_rules! abi_string_family {
     (
         $rows:ident {
@@ -32,45 +60,87 @@ macro_rules! abi_string_family {
         }
     ) => {
         $(
+            /// Exact, case-sensitive link name for the operation identified by this constant.
+            ///
+            /// Pass the spelling unchanged to the target's declaration or import machinery. It
+            /// specifies a name only: calling convention, argument validity, ownership, and failure
+            /// handling must agree with the chosen host. Reading it does not invoke the operation.
             pub const $name: &str = $value;
         )*
-        /// Structured `(const_name, value)` rows, derived from the same
-        /// declaration list as the individual constants above.
+        /// Ordered `(Rust constant name, exact link name)` rows for this symbol family.
+        ///
+        /// Derived from the same declaration list as the individual constants. Entries are borrowed
+        /// static strings with no sentinel or terminator row; the slice length is the row count.
+        /// Payload assembly selects these rows explicitly, so this is not a host capability list.
         pub const $rows: &[(&'static str, &'static str)] = &[
             $((stringify!($name), $value)),*
         ];
     };
 }
 
+// Keep narrow wire representations on constants while exposing a uniform u32 view to renderers. All
+// current codes are nonnegative and fit u32, including the i32 trap family; a future negative code
+// would require revisiting the row representation rather than silently treating it as unsigned.
 macro_rules! abi_enum_family {
     (
         $rows:ident : type $alias:ident = $repr:ty {
             $( $name:ident = $value:literal ),* $(,)?
         }
     ) => {
+        /// Raw integer representation of the wire-code family named by this alias.
+        ///
+        /// This is not a validated enum or a distinct Rust type: unrelated families with the same
+        /// representation can be mixed accidentally. Use this family's named constants and verify
+        /// that the receiving host supports the selected operation and payload representation.
+        /// Unknown values have no shared meaning; zero is valid only in families that declare it.
+        /// The crate-level wire code family guide identifies each alias's purpose.
         pub type $alias = $repr;
         $(
+            /// Wire code for the case identified by this constant within its integer family.
+            ///
+            /// Use it only with the matching operation and alias. The adjacent declaration comments
+            /// describe the case; the numeric value is neither a Rust enum ordinal nor a type ID.
+            /// See the crate-level wire code family guide for the consuming operations.
             pub const $name: $alias = $value;
         )*
-        /// Structured `(const_name, code)` rows, derived from the same
-        /// declaration list as the individual constants above. Rows widen
-        /// every code to `u32`; the constants keep the declared repr type.
+        /// Ordered `(Rust constant name, wire code)` rows for this integer family.
+        ///
+        /// The same declaration list produces the individual constants. Rows widen each nonnegative
+        /// code to `u32`; constants retain the declared representation (`u8`, `u32`, or `i32`).
+        /// There is no sentinel row, and order need not match numeric code order. A row's presence
+        /// neither validates caller input nor establishes support in every host operation.
         pub const $rows: &[(&'static str, u32)] = &[
             $((stringify!($name), $value)),*
         ];
     };
 }
 
+// The resolver must search the same rows that payload renderers publish; a second hand-maintained
+// match would risk accepting a carrier that introspection omits, or omitting a published carrier.
 macro_rules! abi_diagnostics {
     (
         $(( $kind:literal, $carrier:literal, $symbol:literal )),* $(,)?
     ) => {
-        /// Diagnostic carrier symbol rows: `(kind, carrier, runtime_symbol)`.
+        /// Ordered `(diagnostic kind, carrier spelling, runtime symbol)` triples for lookup.
+        ///
+        /// Kinds are the exact internal spellings `nota`, `mone`, `scribe`, and `vide`, not
+        /// localized source words. Carriers are ABI spellings: notably `float` selects the f32
+        /// symbol and `double` the f64 symbol. Not every kind/carrier combination is listed;
+        /// absence means no mapping here, not that a runtime has been probed. No sentinel or
+        /// wildcard rows exist.
         pub const DIAGNOSTIC_SYMBOLS_V1: &[(&str, &str, &str)] = &[
             $(($kind, $carrier, $symbol)),*
         ];
 
-        /// Resolve the runtime diagnostic symbol for a `(kind, carrier)` pair.
+        /// Look up a diagnostic link name by exact, case-sensitive `(kind, carrier)` spelling.
+        ///
+        /// Inputs use the internal names in [`DIAGNOSTIC_SYMBOLS_V1`], with no trimming, locale
+        /// translation, type widening, or carrier fallback. Empty strings and unlisted combinations
+        /// return `None`; this does not distinguish an unknown kind from an unsupported carrier.
+        /// `Some` borrows a static symbol string, independent of the input strings' lifetimes.
+        ///
+        /// The linear search returns the first matching row if duplicate pairs are declared. It
+        /// allocates nothing, performs no host lookup, emits no diagnostic, and has no panic path.
         pub fn diagnostic_symbol_v1(kind: &str, carrier: &str) -> Option<&'static str> {
             DIAGNOSTIC_SYMBOLS_V1
                 .iter()
@@ -82,60 +152,70 @@ macro_rules! abi_diagnostics {
     };
 }
 
-/// Reserved gradient handle type discriminator for multi-handle ABI.
+/// Reserved gradient-family discriminator for a multi-family opaque-handle namespace.
 ///
-/// Currently unused; reserved to distinguish gradient handles from other
-/// opaque handle families (tensor, array, etc.) in a future unified handle
-/// table.
+/// The zero value is reserved metadata, not a null gradient pointer or an allocated handle. No
+/// in-tree consumer uses this discriminator; gradient symbol calls do not gain validation from it.
 pub const GRADIENT_HANDLE_TYPE: u32 = 0;
 
-/// WGSL gradient handle type discriminator.
+/// Discriminator naming the WGSL gradient-index family, rather than a runtime-managed pointer.
 ///
-/// WGSL gradient handles are opaque u32 indices into a host-side
-/// gradient buffer registry. Unlike LLVM gradient handles (which are
-/// runtime-managed pointers), WGSL handles are mapped to `GPUBuffer`
-/// instances by the WebGPU host runtime.
+/// This value is not a buffer index and does not allocate or register a buffer. No in-tree consumer
+/// uses it to validate [`GradientWgslHandle`]; live host-registry integration is not verified.
 pub const GRADIENT_WGSL_HANDLE_TYPE: u32 = 1;
 
-/// Opaque WGSL gradient handle.
+/// Transparent `u32` wrapper intended to identify a gradient buffer in a WebGPU host registry.
 ///
-/// An index into the WebGPU host's gradient buffer registry. The host
-/// maps this index to a `GPUBuffer` used for host-side gradient
-/// accumulation. This is a JavaScript-host concept; no `extern "C"`
-/// symbols are associated with it.
+/// The public `.0` field is the raw registry index, not a pointer, byte offset, or ownership token.
+/// Construction accepts every `u32`, including zero, without checking registry membership. Copying
+/// the wrapper does not retain a buffer, and dropping it does not release one. This crate defines
+/// no invalid-index sentinel or index lifetime; live host-registry integration is not verified.
+/// There are no associated C ABI entry points for this wrapper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct GradientWgslHandle(pub u32);
 
+// Gradient storage has its own symbol rows, appended after SYMBOL_ROWS by payload assembly. These
+// names describe host-managed gradient storage; they do not operate on GradientWgslHandle indices.
 abi_string_family! {
     GRADIENT_SYMBOL_ROWS {
+        // Create zeroed, shape-tagged f32 storage; the returned handle is host-owned.
         SYMBOL_GRADIENT_CREATE = "__faber_rt_v1_gradient_create",
+        // Add incoming f32 cells after the host checks rank and shape equality.
         SYMBOL_GRADIENT_ACCUMULATE = "__faber_rt_v1_gradient_accumulate",
+        // Read a view of gradient cells and shape, not a by-value copy of the storage.
         SYMBOL_GRADIENT_READ = "__faber_rt_v1_gradient_read",
+        // Reset the existing storage in place without changing its shape.
         SYMBOL_GRADIENT_ZERO = "__faber_rt_v1_gradient_zero",
     }
 }
 
 abi_string_family! {
     SYMBOL_ROWS {
+        // Lifecycle entry points establish and release the runtime context used by host calls. The
+        // ABI table itself neither creates that context nor enforces call ordering.
         SYMBOL_INIT = "__faber_rt_v1_init",
         SYMBOL_SHUTDOWN = "__faber_rt_v1_shutdown",
+        // Output, assertion, and fatal paths name effects in the host; accessing these strings has
+        // no effect. A fatal/trap symbol is not an ordinary status-returning operation.
         SYMBOL_WRITE_NOTA_TEXT = "__faber_rt_v1_write_nota_text",
         SYMBOL_ASSERT = "__faber_rt_v1_assert",
         SYMBOL_ASSERT_MESSAGE = "__faber_rt_v1_assert_message",
         SYMBOL_FATAL = "__faber_rt_v1_fatal",
         SYMBOL_FATAL_OPAQUE = "__faber_rt_v1_fatal_opaque",
-        // `(ctx, message slice, kind: i32) -> !`: a Faber-raised failure. The
-        // host prints the trap line for `kind` and exits with its sysexits
-        // class (`TRAP_KIND_*`), like the runner.
+        // `(ctx, message slice, kind: i32) -> !`: a Faber-raised failure. The host prints the trap
+        // line for `kind` and exits with its sysexits class (`TRAP_KIND_*`), like the runner.
         SYMBOL_TRAP = "__faber_rt_v1_trap",
+        // Formatting is a fixed set of typed argument shapes, not a variadic host call. Suffixes
+        // describe value arguments in order; context/template/result carriers are not encoded
+        // there.
         SYMBOL_FORMAT_I64 = "__faber_rt_v1_format_i64",
         SYMBOL_FORMAT_I1 = "__faber_rt_v1_format_i1",
         SYMBOL_FORMAT_I64_I64 = "__faber_rt_v1_format_i64_i64",
         SYMBOL_FORMAT_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64",
         SYMBOL_FORMAT_F64 = "__faber_rt_v1_format_f64",
-        // `display_fractus` keeps f32 precision (`0.1f32` renders `0.1`, not
-        // the widened `0.10000000149011612` an f64 carrier would produce).
+        // `display_fractus` keeps f32 precision (`0.1f32` renders `0.1`, not the widened
+        // `0.10000000149011612` an f64 carrier would produce).
         SYMBOL_FORMAT_F32 = "__faber_rt_v1_format_f32",
         SYMBOL_FORMAT_TEXT = "__faber_rt_v1_format_text",
         SYMBOL_FORMAT_TEXT_TEXT = "__faber_rt_v1_format_text_text",
@@ -143,11 +223,15 @@ abi_string_family! {
         SYMBOL_FORMAT_I64_TEXT = "__faber_rt_v1_format_i64_text",
         SYMBOL_FORMAT_TEXT_TEXT_TEXT = "__faber_rt_v1_format_text_text_text",
         SYMBOL_FORMAT_TEXT_I64_I1 = "__faber_rt_v1_format_text_i64_i1",
+        // Opaque collection formatting needs host knowledge of the handle; the pointer spelling
+        // alone does not authorize dereferencing arbitrary memory.
         SYMBOL_FORMAT_1_PTR_TO_PTR = "__faber_rt_v1_format_1_ptr_to_ptr",
-        // One option (`T ∪ none`) argument plus its payload value kind: the
-        // null-encoded option carries no kind, so the call site supplies it
-        // (the format twin of `__faber_rt_v1_diagnostic_nota_option`).
+        // One option (`T ∪ none`) argument plus its payload value kind: the null-encoded option
+        // carries no kind, so the call site supplies it (the format twin of
+        // `__faber_rt_v1_diagnostic_nota_option`).
         SYMBOL_FORMAT_OPTION = "__faber_rt_v1_format_option",
+        // Text and ASCII have distinct carriers: text uses a byte-slice descriptor, ASCII a
+        // NUL-terminated payload. Equality symbols compare contents, not pointer identities.
         SYMBOL_TEXT_LENGTH = "__faber_rt_v1_text_length",
         SYMBOL_TEXT_CONCAT = "__faber_rt_v1_text_concat",
         SYMBOL_TEXT_EQ = "__faber_rt_v1_text_eq",
@@ -164,8 +248,11 @@ abi_string_family! {
         SYMBOL_TEXT_SLICE = "__faber_rt_v1_text_slice",
         SYMBOL_TEXT_SPLIT = "__faber_rt_v1_text_split",
         SYMBOL_TEXT_REPLACE = "__faber_rt_v1_text_replace",
+        // Parsing and its `_or` recovery rows are separate link names so fallback handling does not
+        // change the signature or error policy of an ordinary conversion.
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
+        SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
         SYMBOL_TEXT_PARSE_FLOAT_OR = "__faber_rt_v1_text_parse_float_or",
         SYMBOL_TEXT_TRUTHY = "__faber_rt_v1_text_truthy",
@@ -173,10 +260,14 @@ abi_string_family! {
         SYMBOL_TEXT_F64 = "__faber_rt_v1_text_f64",
         SYMBOL_TEXT_I1 = "__faber_rt_v1_text_i1",
         SYMBOL_ASCII_TRUTHY = "__faber_rt_v1_ascii_truthy",
+        // Filesystem effects belong to the host. Returned text, line arrays, and byte sequences are
+        // different carriers even when their source is the same file.
         SYMBOL_SOLUM_READ_TEXT = "__faber_rt_v1_solum_read_text",
         SYMBOL_SOLUM_READ_LINES = "__faber_rt_v1_solum_read_lines",
         SYMBOL_SOLUM_READ_BYTES = "__faber_rt_v1_solum_read_bytes",
         SYMBOL_SOLUM_WRITE_TEXT = "__faber_rt_v1_solum_write_text",
+        // Valor boxing/extraction refines dynamic data to a requested payload family. Getter
+        // failures must be handled through their host result contract, not guessed from the name.
         SYMBOL_VALOR_I64 = "__faber_rt_v1_valor_i64",
         SYMBOL_VALOR_F64 = "__faber_rt_v1_valor_f64",
         SYMBOL_VALOR_I1 = "__faber_rt_v1_valor_i1",
@@ -189,6 +280,8 @@ abi_string_family! {
         SYMBOL_VALOR_GET_TEXT = "__faber_rt_v1_valor_get_text",
         SYMBOL_VALOR_GET_ASCII = "__faber_rt_v1_valor_get_ascii",
         SYMBOL_VALOR_GET_NIHIL = "__faber_rt_v1_valor_get_nihil",
+        // Octeti byte sequences are opaque host values, not borrowed slices inferred from a ptr.
+        // Text/ASCII conversions therefore have explicit construction and extraction rows.
         SYMBOL_OCTETI_NEW = "__faber_rt_v1_octeti_new",
         SYMBOL_OCTETI_APPEND = "__faber_rt_v1_octeti_append",
         SYMBOL_OCTETI_GET = "__faber_rt_v1_octeti_get",
@@ -197,17 +290,17 @@ abi_string_family! {
         SYMBOL_OCTETI_FROM_ASCII = "__faber_rt_v1_octeti_from_ascii",
         SYMBOL_OCTETI_GET_TEXT = "__faber_rt_v1_octeti_get_text",
         SYMBOL_OCTETI_GET_ASCII = "__faber_rt_v1_octeti_get_ascii",
+        // Instant conversion and retagging use INSTANS_PRECISION_* selectors. Explicit text
+        // extraction is separate from the diagnostic display row below.
         SYMBOL_INSTANS_FROM_TEXT = "__faber_rt_v1_instans_from_text",
         SYMBOL_INSTANS_FROM_VALOR = "__faber_rt_v1_instans_from_valor",
         SYMBOL_INSTANS_RETAG = "__faber_rt_v1_instans_retag",
         SYMBOL_INSTANS_GET_TEXT = "__faber_rt_v1_instans_get_text",
-        // `⊥` default for aggregate/opaque payload extraction.
-        // `expr ↦ T ⊥ recovery` lowers to a fixed-signature
-        // `(payload + fallback → payload)` row per closed-set conversion, so
-        // the host substitutes the fallback on a missing or wrong-typed
-        // payload instead of aborting. Parse `_or` rows and `option_get_or`
-        // are the same closed-set mechanism; `valor_cape` is the fac/cape
-        // channel, not this inline `⊥` fallback.
+        // `⊥` default for aggregate/opaque payload extraction. `expr ↦ T ⊥ recovery` lowers to a
+        // fixed-signature `(payload + fallback → payload)` row per closed-set conversion, so the
+        // host substitutes the fallback on a missing or wrong-typed payload instead of aborting.
+        // Parse `_or` rows and `option_get_or` are the same closed-set mechanism; `valor_cape` is
+        // the fac/cape channel, not this inline `⊥` fallback.
         SYMBOL_VALOR_GET_I64_OR = "__faber_rt_v1_valor_get_i64_or",
         SYMBOL_VALOR_GET_F64_OR = "__faber_rt_v1_valor_get_f64_or",
         SYMBOL_VALOR_GET_I1_OR = "__faber_rt_v1_valor_get_i1_or",
@@ -223,6 +316,8 @@ abi_string_family! {
         SYMBOL_INSTANS_FROM_VALOR_OR = "__faber_rt_v1_instans_from_valor_or",
         SYMBOL_INSTANS_DISPLAY = "__faber_rt_v1_instans_display",
         SYMBOL_NUMERUS_OVERFLOW = "__faber_rt_v1_numerus_overflow",
+        // Pointer-carried comparison/conversion names do not declare generic pointer semantics; the
+        // emitter must select a supported payload family and matching host signature.
         SYMBOL_COMPARE_LT = "__faber_rt_v1_compare_lt_2_ptr_ptr_to_i1",
         SYMBOL_COMPARE_GT = "__faber_rt_v1_compare_gt_2_ptr_ptr_to_i1",
         SYMBOL_COMPARE_LTE = "__faber_rt_v1_compare_lte_2_ptr_ptr_to_i1",
@@ -231,12 +326,13 @@ abi_string_family! {
         SYMBOL_COMPARE_NE = "__faber_rt_v1_compare_ne_2_ptr_ptr_to_i1",
         SYMBOL_CONVERT_RUNTIME_PTR = "__faber_rt_v1_convert_runtime_1_ptr_to_ptr",
         SYMBOL_TEMPUS_NUNC = "__faber_rt_v1_tempus_nunc",
-        // Async tempus wait (`dormiet`/`expectet`). The LLVM lane inlines a
-        // `poll` sleep; the wasm module cannot syscall, so the wait is a
-        // closed-set host row taking the millisecond duration (`numerus` i64)
-        // and returning the vacuum payload. The wasm host sleeps; the stub
+        // Async tempus wait (`dormiet`/`expectet`). The LLVM lane inlines a `poll` sleep; the wasm
+        // module cannot syscall, so the wait is a closed-set host row taking the millisecond
+        // duration (`numerus` i64) and returning the vacuum payload. The wasm host sleeps; the stub
         // host default-values the import (instant wait).
         SYMBOL_TEMPUS_WAIT = "__faber_rt_v1_tempus_wait",
+        // Serialization/parsing providers exchange valor/text handles through named host calls; the
+        // grammar and provider implementation do not live in this crate.
         SYMBOL_TOML_SOLVE = "__faber_rt_v1_toml_solve",
         SYMBOL_VALOR_CAPE = "__faber_rt_v1_valor_cape",
         SYMBOL_JSON_PANGE = "__faber_rt_v1_json_pange",
@@ -251,6 +347,8 @@ abi_string_family! {
         // Closed genus field-layout contract; see `GENUS_FIELD_POLICY_*`.
         SYMBOL_VALOR_GENUS = "__faber_rt_v1_valor_genus",
         SYMBOL_VALOR_GET_GENUS = "__faber_rt_v1_valor_get_genus",
+        // Collections carry an element kind in their host representation. Range and optional access
+        // consolidate several operations under the selector families declared below.
         SYMBOL_ARRAY_NEW = "__faber_rt_v1_array_new",
         SYMBOL_ARRAY_PUSH = "__faber_rt_v1_array_push",
         SYMBOL_ARRAY_EXTEND = "__faber_rt_v1_array_extend",
@@ -265,17 +363,25 @@ abi_string_family! {
         SYMBOL_ARRAY_OPTION = "__faber_rt_v1_array_option",
         SYMBOL_ARRAY_SORT = "__faber_rt_v1_array_sort",
         SYMBOL_ARRAY_SORT_TEXT = "__faber_rt_v1_array_sort_text",
+        // Key-based sorting receives precomputed keys, keeping callback execution out of this fixed
+        // host-call boundary.
         SYMBOL_ARRAY_SORT_BY_KEYS = "__faber_rt_v1_array_sort_by_keys",
         SYMBOL_ARRAY_SUM = "__faber_rt_v1_array_sum",
-        // Process `argumenta`: captured argv excluding host argv[0], returned
-        // as a `lista<textus>` handle for `incipit argumenta`.
+        // Process `argumenta`: captured argv excluding host argv[0], returned as a `lista<textus>`
+        // handle for `incipit argumenta`.
         SYMBOL_ARGUMENTS = "__faber_rt_v1_arguments",
+        // Options can be host boxes or null-encoded values depending on the emitted path. A caller
+        // must retain the payload kind: these names do not make an option self-describing.
         SYMBOL_OPTION_NONE = "__faber_rt_v1_option_none",
         SYMBOL_OPTION_SOME = "__faber_rt_v1_option_some",
         SYMBOL_OPTION_IS_PRESENT = "__faber_rt_v1_option_is_present",
         SYMBOL_OPTION_GET = "__faber_rt_v1_option_get",
         SYMBOL_OPTION_GET_OR = "__faber_rt_v1_option_get_or",
+        // Boxed aggregate options preserve their payload pointer; the emitted program, not the
+        // symbol table, knows the aggregate layout required to read it.
         SYMBOL_OPTION_UNWRAP_PTR = "__faber_rt_v1_option_unwrap_ptr",
+        // Map keys and values have separate kinds. Optional lookup and required lookup use
+        // different rows; absence is not interchangeable with an invalid map handle.
         SYMBOL_MAP_NEW = "__faber_rt_v1_map_new",
         SYMBOL_MAP_PUT = "__faber_rt_v1_map_put",
         SYMBOL_MAP_OPTION = "__faber_rt_v1_map_option",
@@ -286,8 +392,12 @@ abi_string_family! {
         SYMBOL_MAP_IS_EMPTY = "__faber_rt_v1_map_is_empty",
         SYMBOL_MAP_KEYS = "__faber_rt_v1_map_keys",
         SYMBOL_MAP_VALUES = "__faber_rt_v1_map_values",
+        // Specialized indexed assignment for a text key and i64 value; ptr denotes the key carrier,
+        // not a promise of arbitrary aggregate layout support.
         SYMBOL_AGGREGATE_SET_INDEX_PTR_I64 = "__faber_rt_v1_aggregate_set_index_ptr_i64",
         SYMBOL_VALOR_TENSOR = "__faber_rt_v1_valor_tensor",
+        // Set/array conversion and set algebra use explicit rows so a host can enforce compatible
+        // element kinds rather than interpreting unrelated opaque handles as interchangeable.
         SYMBOL_SET_NEW = "__faber_rt_v1_set_new",
         SYMBOL_SET_ADD = "__faber_rt_v1_set_add",
         SYMBOL_SET_CONTAINS = "__faber_rt_v1_set_contains",
@@ -302,6 +412,8 @@ abi_string_family! {
         SYMBOL_SET_SYMMETRIC_DIFFERENCE = "__faber_rt_v1_set_symmetric_difference",
         SYMBOL_SET_IS_SUBSET = "__faber_rt_v1_set_is_subset",
         SYMBOL_SET_IS_SUPERSET = "__faber_rt_v1_set_is_superset",
+        // Tensor operations are shape-aware host calls. VALUE_KIND_* selects cells; the shape and
+        // rank travel separately and cannot be reconstructed from the kind code.
         SYMBOL_TENSOR_NEW = "__faber_rt_v1_tensor_new",
         SYMBOL_TENSOR_CREATE = "__faber_rt_v1_tensor_create",
         SYMBOL_TENSOR_FROM_FLAT = "__faber_rt_v1_tensor_from_flat",
@@ -323,30 +435,30 @@ abi_string_family! {
         SYMBOL_TENSOR_MAX = "__faber_rt_v1_tensor_max",
         SYMBOL_TENSOR_MIN = "__faber_rt_v1_tensor_min",
         SYMBOL_TENSOR_CONVERT = "__faber_rt_v1_tensor_convert",
+        SYMBOL_TENSOR_CONVERT_STORE = "__faber_rt_v1_tensor_convert_store",
         SYMBOL_SPARSE_NEW = "__faber_rt_v1_sparse_new",
+        // Sparse values have separate access/materialization rows rather than sharing dense tensor
+        // access signatures merely because both return cells.
         SYMBOL_SPARSE_GET = "__faber_rt_v1_sparse_get",
         SYMBOL_SPARSE_SET = "__faber_rt_v1_sparse_set",
         SYMBOL_SPARSE_NONZERO = "__faber_rt_v1_sparse_nonzero",
         SYMBOL_SPARSE_RANK = "__faber_rt_v1_sparse_rank",
         SYMBOL_SPARSE_DENSIFY = "__faber_rt_v1_sparse_densify",
         SYMBOL_SPARSE_FROM_TENSOR = "__faber_rt_v1_sparse_from_tensor",
+        // Regex construction accepts either text, ASCII, or a static literal descriptor. Those
+        // input carriers are distinct even though they produce the same opaque regex family.
         SYMBOL_REGEX_FROM_TEXT = "__faber_rt_v1_regex_from_text",
         SYMBOL_REGEX_FROM_ASCII = "__faber_rt_v1_regex_from_ascii",
         SYMBOL_REGEX_GET_TEXT = "__faber_rt_v1_regex_get_text",
         SYMBOL_REGEX_LITERAL_1_PTR_TO_PTR = "__faber_rt_v1_regex_literal_1_ptr_to_ptr",
-        // Regex operations (RX-10d). Every row takes the runtime context
-        // first. `matches` and the `match_start`/`match_end` accessors write
-        // their scalar through a trailing out pointer and return a status; the
-        // rest return a `%FaberRtPtrResultV1` whose value is a text handle, a
-        // match handle or an array handle, or null for `none` (a miss, a group
-        // that did not take part, an unknown name). Offsets are code points.
-        // The Wasm host (RX-10e) binds the same operations through its own
-        // import signatures: the regex carrier and the match value are opaque
-        // handles, a find or group result is an `option` handle, a bulk
-        // result is a `lista` handle. Every operation is one symbol shared by
-        // both targets, named for its receiver family: `regex_*` for the
-        // regex value, `text_escape` (a method on `textus`) and `match_*` for
-        // the match value.
+        // Regex and match operations share spellings, not physical signatures, across targets. The
+        // native host takes context first: matches/start/end write scalars through trailing output
+        // pointers and return status; the others return status plus a handle (text, match, or
+        // array). A successful null handle is none: no match, absent group, or unknown name.
+        // Start/end offsets count code points, with an exclusive end, not UTF-8 byte positions.
+        // Wasm imports use opaque handles with option handles for find/group results and list
+        // handles for bulk results. Receiver ownership determines the prefix: regex_*, match_*, or
+        // text_escape for the text receiver.
         SYMBOL_REGEX_MATCHES = "__faber_rt_v1_regex_matches",
         SYMBOL_REGEX_FIND = "__faber_rt_v1_regex_find",
         SYMBOL_REGEX_FIND_ALL = "__faber_rt_v1_regex_find_all",
@@ -359,13 +471,15 @@ abi_string_family! {
         SYMBOL_MATCH_END = "__faber_rt_v1_match_end",
         SYMBOL_MATCH_GROUP = "__faber_rt_v1_match_group",
         SYMBOL_MATCH_NAMED = "__faber_rt_v1_match_named",
+        // Input reads return a host text carrier; `0` counts value arguments, not the context.
         SYMBOL_READ_LINE_0_TO_PTR = "__faber_rt_v1_read_line_0_to_ptr",
-        // Shared cursor-stream materialization. One fixed symbol; the
-        // callee-encoded `cursor_stream_{callee}` LLVM dialect is retired.
-        // The host runs the generator to completion and collects `cede`
-        // yields into a `lista<T>` (`eval_cursor_stream` is the reference
-        // semantics).
+        // Shared cursor-stream materialization. One fixed symbol; the callee-encoded
+        // `cursor_stream_{callee}` LLVM dialect is retired. The host runs the generator to
+        // completion and collects `cede` yields into a `lista<T>` (`eval_cursor_stream` is the
+        // reference semantics).
         SYMBOL_CURSOR_STREAM = "__faber_rt_v1_cursor_stream",
+        // Interval construction retains bound inclusivity and optional step information;
+        // materialization explicitly chooses an array or tensor result carrier.
         SYMBOL_INTERVAL_NEW = "__faber_rt_v1_interval_new",
         SYMBOL_INTERVAL_NEW_STEPPED = "__faber_rt_v1_interval_new_stepped",
         SYMBOL_INTERVAL_INTERSECT = "__faber_rt_v1_interval_intersect",
@@ -376,6 +490,8 @@ abi_string_family! {
         SYMBOL_INTERVAL_CLAMP = "__faber_rt_v1_interval_clamp",
         SYMBOL_INTERVAL_MATERIALIZE_ARRAY = "__faber_rt_v1_interval_materialize_array",
         SYMBOL_INTERVAL_MATERIALIZE_TENSOR = "__faber_rt_v1_interval_materialize_tensor",
+        // CLI parsing populates a typed host-side table before its accessors run. Field getter
+        // suffixes select pointer/i64/f64/boolean carriers, not source-language field names.
         SYMBOL_CLI_PARSE = "__faber_rt_v1_cli_parse",
         SYMBOL_CLI_TABLE = "__faber_rt_v1_cli_table",
         SYMBOL_CLI_FIELD_PTR = "__faber_rt_v1_cli_field_ptr",
@@ -384,20 +500,21 @@ abi_string_family! {
         SYMBOL_CLI_FIELD_I1 = "__faber_rt_v1_cli_field_i1",
         SYMBOL_CLI_SELECTED_COMMAND = "__faber_rt_v1_cli_selected_command",
         SYMBOL_CLI_EXIT_CODE = "__faber_rt_v1_cli_exit_code",
-        // Shared failable error-carrier row. One fixed symbol for the
-        // `ReturnError` payload channel — the host reads the typed error
-        // payload from a failable `(status, payload)` result (`cape err`).
-        // The LLVM per-type `__faber_runtime_return_error_{ty}` dialect is
-        // retired.
+        // Pair an opaque error payload with STATUS_FALLIBLE for the ReturnError channel. The shared
+        // symbol avoids per-payload-type names; the caller retains the payload's type and
+        // interprets it only after testing the status, rather than treating it as a success value.
         SYMBOL_FALLIBLE_ERROR = "__faber_rt_v1_fallible_error",
+        // The generated program defines this entry symbol for the host to call, unlike the runtime
+        // symbols the program imports. It is not an extra runtime initialization call.
         SYMBOL_PROGRAM_ENTRY = "__faber_program_entry_v1",
+        // GPU transfer/synchronization hooks use a different prefix from CPU host operations. Their
+        // presence here does not establish a compiled-in device backend or an execution route.
         SYMBOL_GPU_COPY_IN = "__faber_gpu_v1_copy_in",
         SYMBOL_GPU_READBACK = "__faber_gpu_v1_readback",
         SYMBOL_GPU_SYNC = "__faber_gpu_v1_sync",
-        // Shared sermo materialization. `ad 'route'(payload)` opens a stream
-        // (route + valor → opaque handle); `SermoSetOpener` replaces the
-        // first request frame's payload before consume; `↦ textus` /
-        // `↦ valor` materialize inbound frames; the `_or` row is the `⊥`
+        // Shared sermo materialization. `ad 'route'(payload)` opens a stream (route + valor →
+        // opaque handle); `SermoSetOpener` replaces the first request frame's payload before
+        // consume; `↦ textus` / `↦ valor` materialize inbound frames; the `_or` row is the `⊥`
         // recovery for stream extraction.
         SYMBOL_SERMO_OPEN = "__faber_rt_v1_sermo_open",
         SYMBOL_SERMO_SET_OPENER = "__faber_rt_v1_sermo_set_opener",
@@ -407,143 +524,228 @@ abi_string_family! {
     }
 }
 
-// Genus field-layout contract for `valor_get_genus`.
-//
-// `valor ↦ genus` crosses the host through one named-field descriptor table
-// with parallel arrays in declaration order: UTF-8 names, `VALUE_KIND_*`
-// codes, these policy flags, and pre-seeded typed output slots.
-// `GENUS_FIELD_POLICY_MANDATORY` (`0`): the key must be present in the
-// `Valor::Tabula` payload — a missing key fails the whole extraction
-// (non-OK status, latched for `⊥` default).
-// `GENUS_FIELD_POLICY_DEFAULTABLE` (`1`): the host retains the pre-seeded
-// slot when the key is missing. The seed is the emitter-supplied
-// construction default (declared default, or the sponte zero/nihil seed
-// for optional fields). Keys outside the named-field table are ignored.
-// `__faber_rt_v1_valor_genus` boxes the same table shape.
+// Genus extraction needs named fields because the dynamic table has no physical struct offsets.
+// SYMBOL_VALOR_GET_GENUS receives parallel arrays in declaration order: UTF-8 names, VALUE_KIND_*
+// codes, one-byte FaberRtGenusFieldPolicyV1 flags, and pre-seeded typed output slots. A missing
+// mandatory key fails extraction; a missing defaultable key keeps the emitter's construction seed
+// (declared default or an implicit zero/nihil). Present but nonconvertible fields still fail, and
+// extra table keys are ignored. SYMBOL_VALOR_GENUS boxes fields using names, kinds, and input
+// slots; only extraction needs the policy flags and pre-seeded outputs.
 abi_enum_family! {
     GENUS_FIELD_POLICY_ROWS: type FaberRtGenusFieldPolicyV1 = u8 {
+        // Require the key; zero is a real policy, not an absent descriptor.
         GENUS_FIELD_POLICY_MANDATORY = 0,
+        // Keep the seeded output when the key is absent; do not mask a conversion failure.
         GENUS_FIELD_POLICY_DEFAULTABLE = 1,
     }
 }
 
+// FaberRtValueKindV1 selects how a cell is read or written. Pointer-carried kinds refine PTR for
+// operations that need semantic conversion; they do not change pointer width. Zero is not a kind.
+// I16 follows PTR despite its smaller width, so codes must not be regenerated from width order.
 abi_enum_family! {
     VALUE_KIND_ROWS: type FaberRtValueKindV1 = u32 {
+        // Logical boolean cell (stored as a byte by the host).
         VALUE_KIND_I1 = 1,
+        // Signed 8-bit integer cell.
         VALUE_KIND_I8 = 2,
+        // Signed 32-bit integer cell.
         VALUE_KIND_I32 = 3,
+        // Signed 64-bit integer cell, including default-width numerus.
         VALUE_KIND_I64 = 4,
+        // 32-bit floating-point cell; the supported gradient element kind.
         VALUE_KIND_F32 = 5,
+        // 64-bit floating-point cell, including default-width fractus.
         VALUE_KIND_F64 = 6,
+        // Opaque pointer cell; the kind alone does not identify the pointed-to payload.
         VALUE_KIND_PTR = 7,
+        // Signed 16-bit integer cell.
         VALUE_KIND_I16 = 8,
+        // Unsigned 8-bit integer cell.
         VALUE_KIND_U8 = 9,
+        // Unsigned 16-bit integer cell.
         VALUE_KIND_U16 = 10,
+        // Unsigned 32-bit integer cell.
         VALUE_KIND_U32 = 11,
+        // Unsigned 64-bit integer cell.
         VALUE_KIND_U64 = 12,
+        // 16-bit floating-point bit-pattern cell; availability depends on the operation.
         VALUE_KIND_F16 = 13,
+        // Pointer-carried text descriptor, distinguished from a generic opaque pointer.
         VALUE_KIND_TEXT = 14,
+        // Pointer-carried dynamic valor value.
         VALUE_KIND_VALOR = 15,
+        // Pointer-carried optional i64; genus conversion recognizes null as absent.
         VALUE_KIND_OPTION_I64 = 16,
+        // Pointer-carried precision-aware instant.
         VALUE_KIND_INSTANS = 17,
+        // Pointer to a NUL-terminated ASCII payload, not a text slice descriptor.
         VALUE_KIND_ASCII = 18,
     }
 }
 
-// Tagged interface / union carrier: the primitive type tags.
-//
-// The compiler (`radix-mir-llvm` `type_tag.rs`) owns the whole tag namespace;
-// the host only compares tags, except that it renders a boxed primitive for
-// `nota`/`scribe`, so the primitive tags are shared here. `0` is reserved and
-// never a valid tag; a tag with bit 63 set is a nominal struct (low 32 bits:
-// the struct `DefId`).
+// Type tags identify concrete members of boxed interface/non-nullable union carriers, not their
+// physical storage kinds. The compiler assigns tags; a host can compare them without reconstructing
+// semantic types. Zero is reserved and is not a member tag. Nominal low bits use the definition
+// numbering of the compiled program; these tags are not persistent cross-program identities.
+/// Member tag for a default-width `numerus` value (the i64 carrier).
 pub const TYPE_TAG_NUMERUS: u64 = 1;
+/// Member tag for `textus`; the boxed payload contains its text handle.
 pub const TYPE_TAG_TEXTUS: u64 = 2;
+/// Member tag for `bivalens`; distinct from its physical [`VALUE_KIND_I1`] code.
 pub const TYPE_TAG_BIVALENS: u64 = 3;
+/// Member tag for a default-width `fractus` value (the f64 carrier).
 pub const TYPE_TAG_FRACTUS: u64 = 4;
+/// High-bit marker `ORed` with a nominal `struct`'s compiled-program `DefId` in the low 32 bits.
+///
+/// This is a tag-construction mask, not a complete nominal identity or a pointer ownership bit.
 pub const TYPE_TAG_NOMINAL_FLAG: u64 = 1 << 63;
-// Need: `valor` and `ignotum` members, enum members (bit 62 plus the
-// enum `DefId`), and the sized numerics (`0x100..=0x1FF`, assigned by the
-// compiler: the host never reads them).
+/// Member tag for a boxed `valor` value, not one of the `VALOR_CLASS_*` predicate codes.
 pub const TYPE_TAG_VALOR: u64 = 5;
+/// Member tag for `ignotum`, distinct from the reserved invalid tag zero.
 pub const TYPE_TAG_IGNOTUM: u64 = 6;
+/// Start of the sized-numeric tag range `0x100..=0x1ff`.
+///
+/// The compiler adds twice its width index and a numeric-family bit (0 for integer, 1 for float).
+/// The plain i64 and f64 types keep [`TYPE_TAG_NUMERUS`] and [`TYPE_TAG_FRACTUS`] instead. The
+/// width index is not a bit width or a [`FaberRtValueKindV1`] code; callers must use the compiler's
+/// mapping.
 pub const TYPE_TAG_SIZED_BASE: u64 = 0x100;
+/// Marker `ORed` with an `enum` type's compiled-program `DefId` in the low 32 bits.
+///
+/// This identifies the enum type, not a variant ordinal. A struct-like variant uses its own nominal
+/// definition identity and [`TYPE_TAG_NOMINAL_FLAG`] instead.
 pub const TYPE_TAG_ENUM_FLAG: u64 = 1 << 62;
 
-// Type test over a `valor` handle (`__faber_rt_v1_valor_is`, need).
-// A class names the Valor variant a target type accepts. `LISTA` is a list
-// that did not come from a tensor and `TABULA` a table that did not come from a
-// genus; `GENUS` compares the origin tag recorded by `valor_set_origin`.
+// Valor classes select dynamic-value predicates for `__faber_rt_v1_valor_is`. Unlike type tags, a
+// class can accept several Valor variants. Origin metadata distinguishes a tensor from a plain list
+// and a nominal genus from a plain table after boxing has erased that distinction.
+/// Dynamic-value predicate class accepting only `Valor::Nihil`.
 pub const VALOR_CLASS_NIHIL: u32 = 1;
+/// Dynamic-value predicate class accepting only `Valor::Bivalens`.
 pub const VALOR_CLASS_BIVALENS: u32 = 2;
+/// Dynamic-value predicate class accepting both `Valor::Numerus` and `Valor::Magnus` integers.
 pub const VALOR_CLASS_NUMERUS: u32 = 3;
+/// Dynamic-value predicate class accepting only `Valor::Fractus`.
 pub const VALOR_CLASS_FRACTUS: u32 = 4;
+/// Dynamic-value predicate class accepting only `Valor::Textus`.
 pub const VALOR_CLASS_TEXTUS: u32 = 5;
+/// Dynamic-value predicate class accepting only `Valor::Octeti` byte sequences.
 pub const VALOR_CLASS_OCTETI: u32 = 6;
+/// Dynamic-value predicate class accepting `Valor::Lista` or `Valor::Octeti` without tensor origin.
+///
+/// A value whose recorded origin equals [`VALOR_ORIGIN_TENSOR`] is excluded.
 pub const VALOR_CLASS_LISTA: u32 = 7;
+/// Dynamic-value predicate class accepting `Valor::Tabula` without a nominal genus origin.
+///
+/// An absent origin is acceptable; an origin with [`TYPE_TAG_NOMINAL_FLAG`] set is not.
 pub const VALOR_CLASS_TABULA: u32 = 8;
+/// Dynamic-value predicate class accepting only `Valor::Instans`.
 pub const VALOR_CLASS_INSTANS: u32 = 9;
+/// Dynamic-value predicate class accepting a `Valor::Tabula` with exactly the requested origin tag.
+///
+/// The caller supplies the nominal tag separately. This code alone identifies no particular genus.
 pub const VALOR_CLASS_GENUS: u32 = 10;
-/// The origin tag a tensor's `valor` carries (the host records it itself).
+/// Origin marker recorded by the host when a tensor is boxed into a `valor` list.
+///
+/// This lives in the origin-metadata namespace, not the boxed-member tag namespace: its numeric
+/// equality with [`TYPE_TAG_NUMERUS`] does not make a tensor an integer. [`VALOR_CLASS_LISTA`]
+/// excludes values carrying this marker.
 pub const VALOR_ORIGIN_TENSOR: u64 = 1;
 
+// FaberRtTrapKindV1 is the signed selector passed to SYMBOL_TRAP. Unlike STATUS_CODES these
+// classify a call that does not return. Shared trap policy owns the exit classes and message
+// prefix; the host treats an unknown selector as a program-logic failure.
 abi_enum_family! {
     TRAP_KIND_ROWS: type FaberRtTrapKindV1 = i32 {
-        // `error: <message>`, exit 70 (a check the program broke: index, store).
+        // A broken program check (for example index/store): `error: <message>`, exit 70.
         TRAP_KIND_PROGRAM_LOGIC = 0,
-        // `error: <message>`, exit 65 (a value that could not be converted).
+        // A value could not be converted: `error: <message>`, exit 65.
         TRAP_KIND_CONVERSION = 1,
-        // `abort: <message>`, exit 70 (an explicit abort: a `nonnull` on none).
+        // Explicit abort: `abort: <message>`, normally exit 70. A registered fault-code prefix in
+        // the reason selects that fault's exit class instead (see the shared trap contract).
         TRAP_KIND_ABORT = 2,
     }
 }
 
+// FaberRtInstansPrecisionV1 selects the requested instant precision; the codes are ordinal
+// selectors, not duration multipliers. Conversion/retagging rejects an unknown precision code.
 abi_enum_family! {
     INSTANS_PRECISION_ROWS: type FaberRtInstansPrecisionV1 = u32 {
+        // Second precision (10^0 subdivisions per second); zero is a valid selector.
         INSTANS_PRECISION_SECONDS = 0,
+        // Millisecond precision (10^3 subdivisions per second).
         INSTANS_PRECISION_MILLIS = 1,
+        // Microsecond precision (10^6 subdivisions per second).
         INSTANS_PRECISION_MICROS = 2,
+        // Nanosecond precision (10^9 subdivisions per second).
         INSTANS_PRECISION_NANOS = 3,
     }
 }
 
+// FaberRtArrayRangeModeV1 selects the copied range for SYMBOL_ARRAY_RANGE; the source is unchanged.
+// Used bounds/counts clamp to length when nonnegative; negative ones or an unknown mode fail with
+// an invalid-argument status. Only SLICE uses the second integer argument.
 abi_enum_family! {
     ARRAY_RANGE_MODE_ROWS: type FaberRtArrayRangeModeV1 = u32 {
+        // Copy [first, second); reversed bounds produce an empty result at the end bound.
         ARRAY_RANGE_SLICE = 1,
+        // Copy the first `first` cells, or the whole array if the count exceeds length.
         ARRAY_RANGE_TAKE = 2,
+        // Copy the last `first` cells, or the whole array if the count exceeds length.
         ARRAY_RANGE_TAKE_LAST = 3,
+        // Copy the suffix after dropping up to `first` cells from the front.
         ARRAY_RANGE_DROP_FIRST = 4,
     }
 }
 
+// FaberRtArrayOptionModeV1 selects SYMBOL_ARRAY_OPTION. INDEX uses the supplied zero-based index;
+// other shared modes ignore it. Out-of-range indices and empty arrays yield an absent option, while
+// an unknown mode or invalid array handle is a status failure. REMOVE modes mutate the source.
 abi_enum_family! {
     ARRAY_OPTION_MODE_ROWS: type FaberRtArrayOptionModeV1 = u32 {
+        // Read at the supplied index without mutation; a negative index is absent.
         ARRAY_OPTION_INDEX = 1,
+        // Read the first element without removing it.
         ARRAY_OPTION_FIRST = 2,
+        // Read the last element without removing it.
         ARRAY_OPTION_LAST = 3,
+        // Remove and return the first element, shifting the remaining cells.
         ARRAY_OPTION_REMOVE_FIRST = 4,
+        // Remove and return the last element.
         ARRAY_OPTION_REMOVE_LAST = 5,
     }
 }
 
-/// Status code rows: `(const_name, code)`. The runtime wraps these codes in a
-/// `FaberRtStatusV1 { code }` struct; Radix owns the code values, the runtime
-/// owns the struct layout.
+/// Ordered `(status name, signed code)` rows for returned host-call outcomes.
+///
+/// Zero (`STATUS_OK`) denotes success; nonzero values distinguish failure classes, including the
+/// typed failable-result channel. These are not process exit codes or [`FaberRtTrapKindV1`]
+/// selectors. A caller must inspect the status before interpreting a result payload; a failable
+/// error payload is meaningful on `STATUS_FALLIBLE`, not on ordinary host failures.
+///
+/// The runtime owns its `FaberRtStatusV1 { code }` carrier layout; this table owns only the codes.
+/// There are no individual `STATUS_*` constants in this crate: the names are strings for payload
+/// rendering, which can generate such constants. No sentinel row exists, and unknown codes have no
+/// meaning assigned here.
 pub const STATUS_CODES: &[(&str, i32)] = &[
+    // The operation succeeded; any success payload follows its own carrier contract.
     ("STATUS_OK", 0),
+    // The caller supplied an invalid or malformed argument.
     ("STATUS_INVALID_ARGUMENT", 1),
+    // A host I/O operation failed.
     ("STATUS_IO_ERROR", 2),
+    // The host caught a panic rather than unwinding through the ABI.
     ("STATUS_PANIC", 3),
+    // The host does not implement this operation or payload representation.
     ("STATUS_UNSUPPORTED", 4),
-    // Failable error-channel discriminator. Status-first multi-value
-    // `(i32 status, payload…)`: `STATUS_OK` + success payload on the happy
-    // path, `STATUS_FALLIBLE` + typed `ReturnError` payload when the
-    // failable channel fires (`iace` throw / `⇥` propagation / `fac`/`cape`
+    // Failable error-channel discriminator. Status-first multi-value `(i32 status, payload…)`:
+    // `STATUS_OK` + success payload on the happy path, `STATUS_FALLIBLE` + typed `ReturnError`
+    // payload when the failable channel fires (`iace` throw / `⇥` propagation / `fac`/`cape`
     // recovery).
     ("STATUS_FALLIBLE", 5),
-    // A well-formed value that does not fit the target width (a text integer
-    // parse past the cell's range). `STATUS_INVALID_ARGUMENT` stays the
-    // malformed-input status.
+    // A well-formed numeric value past the cell's range is its own failure,
+    // worded separately from malformed text by the host's status code.
     ("STATUS_OUT_OF_RANGE", 6),
 ];
 
@@ -558,19 +760,23 @@ abi_diagnostics! {
     ("nota", "double", "__faber_rt_v1_diagnostic_nota_f64"),
     ("nota", "i8", "__faber_rt_v1_diagnostic_nota_i8"),
     ("nota", "i32", "__faber_rt_v1_diagnostic_nota_i32"),
+    ("nota", "d64", "__faber_rt_v1_diagnostic_nota_d64"),
     ("mone", "ptr", "__faber_rt_v1_diagnostic_mone_ptr"),
     ("mone", "text", "__faber_rt_v1_diagnostic_mone_text"),
     ("mone", "ascii", "__faber_rt_v1_diagnostic_mone_ascii"),
     ("mone", "i64", "__faber_rt_v1_diagnostic_mone_i64"),
+    ("mone", "d64", "__faber_rt_v1_diagnostic_mone_d64"),
     ("scribe", "ptr", "__faber_rt_v1_diagnostic_scribe_ptr"),
     ("scribe", "text", "__faber_rt_v1_diagnostic_scribe_text"),
     ("scribe", "i64", "__faber_rt_v1_diagnostic_scribe_i64"),
     ("scribe", "i32", "__faber_rt_v1_diagnostic_scribe_i32"),
     ("scribe", "double", "__faber_rt_v1_diagnostic_scribe_f64"),
+    ("scribe", "d64", "__faber_rt_v1_diagnostic_scribe_d64"),
     ("vide", "ptr", "__faber_rt_v1_diagnostic_vide_ptr"),
     ("vide", "text", "__faber_rt_v1_diagnostic_vide_text"),
     ("vide", "ascii", "__faber_rt_v1_diagnostic_vide_ascii"),
     ("vide", "i64", "__faber_rt_v1_diagnostic_vide_i64"),
+    ("vide", "d64", "__faber_rt_v1_diagnostic_vide_d64"),
 }
 
 #[cfg(test)]

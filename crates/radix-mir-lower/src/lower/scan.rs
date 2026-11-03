@@ -1,5 +1,31 @@
-//! Ordered reference scans. Device lowering keeps its own collective plan;
-//! this path uses exact accumulator temporaries and stores only emitted prefixes.
+//! Sequential host scan construction and pre-interning of grouped accumulator-map types.
+//!
+//! Expression dispatch in `expr.rs` reaches `lower_scan_expr` with analyzed HIR and an open
+//! `FunctionBuilder` frontier. Host-kernel routing expands tensor or matrix scans to MIR loops;
+//! all other routing delegates to `scan_device.rs`. `ensure_scan_types` runs from `lower.rs` before
+//! builders borrow the type table. It extends the lowering-owned arena, not the analyzed input.
+//!
+//! Coordinate arity, compatible term returns, and the tensor result type must already be checked
+//! by semantic analysis. Bounds come from literal shape axes or one runtime shape query. The
+//! source expression is lowered once and made addressable; existing source storage is reused,
+//! not snapshotted. Each visited cell contributes one prefix stored at its original coordinate,
+//! even for reverse traversal. A zero-sized source produces an allocated empty result without
+//! executing the term. Group-domain presence is checked, but host state stores only observed keys;
+//! the recorded domain's extents and minima are not used to lay out that state. A tuple key keeps
+//! group-axis order, whereas scan coordinates follow last-axis-fastest source order.
+//!
+//! Terms pass the structural totality gate below; semantic analysis separately owns their effect
+//! restrictions and return-type agreement. `stmt.rs` redirects valued returns into a local so the
+//! loop can combine and store them; `control.rs` owns the shared bucket combination. Coordinates
+//! and the element binder receive locals here, but the scan's `filum` binder is not installed.
+//! A term that reads that binder cannot resolve it as a scan-local value on this path. A completed
+//! host construction restores outer bindings and return contexts and selects the loop exit;
+//! returning an operand does not certify that the builder's error list is empty.
+//!
+//! Unsupported cases append `MirError` values. Missing types or failed child lowering can also
+//! return `None`; construction and temporary bindings are not rolled back on failure. Only MIR and
+//! builder state are produced here: collection calls do not execute during lowering, and there is
+//! no file I/O or process launch. `lower.rs` validates the assembled program before consumer access.
 use super::expr::HirExpressionLoweringVisitor;
 use super::{
     BreakableContext, FilumCapture, FunctionBuilder, HirBlock, HirExpression, HirExpressionKind, HirStatement,
@@ -11,11 +37,22 @@ use radix_hir::visit::HirVisitor;
 use radix_hir::{HirReductionOp, HirScanTotal, HirSortDirection};
 use radix_types::i64s_from_literal_index;
 
-/// Reference grouped state is sparse in observed keys, so a finite integer
-/// domain does not require allocating its full cardinality on the host.
+/// Intern the sparse accumulator-map types needed by grouped scans in `hir`.
+///
+/// Called before function construction with the lowering-owned copy of the analyzed type table.
+/// A single typed key keeps its type; zero or multiple typed keys use an ordered tuple. Only a
+/// directly recorded `Type::Tensor` result contributes a map type; result aliases are not peeled.
+/// Missing key types are omitted from the collected key list, not diagnosed, so this preparation
+/// does not establish that the scan can lower. It prepares maps for both routes and leaves HIR
+/// unchanged; coordinate-list and shape-query types are prepared separately in `lower.rs`.
+/// Repeated requests use type interning rather than creating distinct map identities. The later
+/// builder only looks up these rows because it borrows the arena immutably.
 pub(super) fn ensure_scan_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
+    // Separate immutable HIR traversal from the mutable type-table extension pass.
+    /// Pending key/result type IDs, all relative to the arena supplied to this pass.
     struct Collect(Vec<(Vec<TypeId>, TypeId)>);
     impl HirVisitor for Collect {
+        /// Include nested scans too; a containing scan does not own their accumulator maps.
         fn visit_expr(&mut self, expr: &HirExpression) {
             if let HirExpressionKind::Scan { group: Some(group), .. } = &expr.kind
                 && let Some(result) = expr.ty
@@ -46,6 +83,29 @@ pub(super) fn ensure_scan_types(hir: &radix_hir::HirModule, types: &mut TypeTabl
 }
 
 impl FunctionBuilder<'_> {
+    /// Lower a scan to a sequential host CFG, or delegate when the route requests device form.
+    ///
+    /// Requires an open frontier, analyzed source/result/term types, coordinate bindings consistent
+    /// with the source rank, and the grouped map types prepared by `ensure_scan_types`. The source
+    /// is made addressable once; the output has source-axis bounds and one stored prefix per visited
+    /// cell. Grouped state is sparse even though a finite `group_domain` is required for admission.
+    /// The term type and accumulator type are distinct: a count consumes booleans and stores integers.
+    /// The domain is an admission fact, not a host bucket-allocation recipe. Prefix state is keyed
+    /// by each evaluated key, so recurrent keys resume their own prefix even when visits interleave.
+    /// Terms and keys are not skipped for an already decisive `All`/`Any` prefix: every source
+    /// cell still needs its output. Inclusive/exclusive changes the store's position around the
+    /// fold, not whether the term runs. Descending traversal reverses the flattened visit order,
+    /// not the result tensor's shape or coordinate convention.
+    ///
+    /// # Errors
+    /// Returns `None` for non-scan input, absent required facts, child failure, or a rejected scan.
+    /// Unsupported operators, exclusive extrema, unbounded groups, non-total terms, and non-tensor
+    /// or non-matrix sources record errors. Emitted MIR is not rolled back; outer bindings are
+    /// restored only on the successful host path.
+    ///
+    /// # Panics
+    /// A coordinate list longer than the literal shape can index past the bounds vector during CFG
+    /// construction. Semantic coordinate-arity checking must exclude this malformed HIR.
     pub(super) fn lower_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         if !self.is_host_kernel_lowering() {
             return self.lower_device_scan_expr(expr);
@@ -107,6 +167,7 @@ impl FunctionBuilder<'_> {
             HirReductionOp::All => MirConstant::Bool(true),
             _ => zero.clone(),
         };
+        // Allocate by source shape, not traversal order: reverse scans still write to source cells.
         let seed = self.construct_temp(
             MirAggregateKind::Tensor,
             MirAggregateFields::Ordered(Vec::new()),
@@ -147,9 +208,13 @@ impl FunctionBuilder<'_> {
         });
         self.bindings
             .insert(binding.0, LocalBinding { local: element_local, ty: MirType::semantic(element) });
+        // Only redirected value returns in `stmt.rs` initialize the term-result local. The
+        // structural totality gate admits its later read without seeding a default term value.
         let term_local = self.next_local_id();
         self.locals
             .push(MirLocalDecl { id: term_local, name: None, ty: term_ty, mutable: true, span });
+        // Extrema have no neutral prefix here. `seen` lets the shared fold take the first term
+        // instead of treating the initialized zero score as an observed value.
         let bucket = ReductionBucket {
             accumulator: self.push_temp(accumulator_ty, span),
             score: self.push_temp(term_ty, span),
@@ -175,6 +240,7 @@ impl FunctionBuilder<'_> {
             boolean,
             span,
         );
+        // Only observed keys consume host state; a wide finite key domain need not be allocated.
         let state = if let Some(group) = group {
             let key_types: Vec<_> = radix_hir::reduction_group_keys(group)
                 .iter()
@@ -220,6 +286,8 @@ impl FunctionBuilder<'_> {
         let after = self.fresh_block(span);
         self.terminate_current(MirTerminatorKind::Goto(condition), span);
         self.switch_to(condition);
+        // Test before decomposing the flat index: a zero extent must skip the body rather than
+        // reach the coordinate division/modulo operations with a zero divisor.
         let in_range = if descending {
             self.binary_temp(
                 MirBinOp::GtEq,
@@ -236,6 +304,8 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(step);
+        // The last axis varies fastest. Reversing the flat index reverses the traversal without
+        // reversing axis storage or changing where each prefix is written.
         let mut remainder = MirOperand::Temp(index);
         for axis in (0..locals.len()).rev() {
             let coordinate =
@@ -257,6 +327,7 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.assign(MirPlace::local(element_local), loaded, MirType::semantic(element), span);
+        // A term's `redde` must rejoin this loop, never return from the enclosing function.
         let old_capture = self
             .filum_capture
             .replace(FilumCapture { term_result: term_local, ty: term_ty });
@@ -274,6 +345,8 @@ impl FunctionBuilder<'_> {
         self.reduction_fold = old_fold;
         self.terminate_open_current(MirTerminatorKind::Goto(yielded), span);
         self.switch_to(yielded);
+        // Evaluate the key after the term, with its coordinate and element bindings still live.
+        // A new key resets the bucket; an existing key reloads its own previous prefix state.
         let key = if let (Some(group), Some((state, key_ty))) = (group, &state) {
             let keys = radix_hir::reduction_group_keys(group)
                 .iter()
@@ -289,6 +362,8 @@ impl FunctionBuilder<'_> {
                     span,
                 )
             };
+            // Membership is the grouped bucket's `seen` bit. Only the accumulator persists in
+            // the map; extrema recover their comparison score from that same stored prefix.
             let already_present = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Contains),
                 vec![state.clone(), key.clone()],
@@ -330,6 +405,8 @@ impl FunctionBuilder<'_> {
         } else {
             None
         };
+        // Exclusive scans publish the previous prefix; inclusive scans publish after the fold.
+        // Keep both stores at this source coordinate, including during descending traversal.
         if *total == HirScanTotal::Exclusive {
             self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::TensorSet),
@@ -381,6 +458,10 @@ impl FunctionBuilder<'_> {
         Some(output)
     }
 
+    /// Construct the ordered integer array consumed by tensor shape/index runtime calls.
+    ///
+    /// Empty input produces an empty array, not an absent operand. `None` means the required array
+    /// type was unavailable and `require_array` recorded an error; this does not intern new types.
     fn scan_index_list(&mut self, values: Vec<MirOperand>, span: Span) -> Option<MirOperand> {
         let integer = self.types.primitive(Primitive::Numerus);
         let ty = MirType::semantic(self.require_array(integer, span, "scan tensor coordinates")?);
@@ -392,6 +473,11 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Choose a zero initializer by normalized semantic type, not a universal fold identity.
+    ///
+    /// Booleans use false, primitive/sized floating types use floating zero, and all other types
+    /// use integer zero. This is not aggregate or policy-float default construction. The caller
+    /// substitutes identities for product/all and handles extrema through `seen`.
     fn scan_zero(&self, ty: MirType) -> MirConstant {
         match self.normalized_type(ty.semantic_id()) {
             Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
@@ -401,9 +487,16 @@ impl FunctionBuilder<'_> {
     }
 }
 
+/// Take the type of the last value-bearing return visited in the term subtree.
+///
+/// This walk includes nested bodies and is not a return-type join or totality proof. The analyzed
+/// body must already have consistent term returns. `None` means no such return supplied a type,
+/// including when the last visited return expression has no recorded type; no error is added here.
 fn scan_term_type(body: &HirBlock) -> Option<MirType> {
+    /// Last valued return observed, rather than a type inferred for the whole block.
     struct Term(Option<TypeId>);
     impl HirVisitor for Term {
+        /// Keep walking the returned expression, whose nested bodies can overwrite this type.
         fn visit_stmt(&mut self, statement: &HirStatement) {
             if let HirStatementKind::Redde(Some(value)) = &statement.kind {
                 self.0 = value.ty;
@@ -416,17 +509,28 @@ fn scan_term_type(body: &HirBlock) -> Option<MirType> {
     term.0.map(MirType::semantic)
 }
 
-// A scan emits one value for every visited source cell. A loop-control escape
-// or a term with a fall-through path cannot supply that value.
+/// Apply the structural admission check for a term that must emit a prefix for every source cell.
+///
+/// Refuses break/continue anywhere in the walked term, including nested loops, but skips nested
+/// scans, reductions, and closures for that escape check. A value return is recognized directly,
+/// through a statement block, or through an if statement whose two blocks both return. This is
+/// deliberately not general CFG reachability analysis; tail expressions alone do not qualify.
+/// The escape walk and return recognition inspect different scopes: skipping a nested callable
+/// for escapes does not make a return inside it count as the enclosing term's required return.
+/// This gate is also independent of `scan_term_type`, whose visitor does enter nested bodies.
 fn scan_term_is_total(body: &HirBlock) -> bool {
+    /// Record explicit loop escapes, excluding the nested callable/collective return scopes below.
     struct Escapes(bool);
     impl HirVisitor for Escapes {
+        /// Reject explicit loop escapes even when an inner loop could consume them.
         fn visit_stmt(&mut self, statement: &HirStatement) {
             if matches!(statement.kind, HirStatementKind::Perge | HirStatementKind::Rumpe) {
                 self.0 = true;
             }
             radix_hir::visit::walk_stmt(self, statement);
         }
+
+        /// Nested callable/collective bodies own their escapes, so do not inspect them here.
         fn visit_expr(&mut self, expr: &HirExpression) {
             if matches!(
                 expr.kind,
@@ -437,6 +541,10 @@ fn scan_term_is_total(body: &HirBlock) -> bool {
             radix_hir::visit::walk_expr(self, expr);
         }
     }
+    /// Recognize a structurally unconditional valued return, without evaluating conditions.
+    ///
+    /// A recognized return makes later statements irrelevant, but this does not check whether an
+    /// earlier unrecognized statement diverges. The escape walk is a separate whole-subtree gate.
     fn returns(body: &HirBlock) -> bool {
         body.statements
             .iter()

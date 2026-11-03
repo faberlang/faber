@@ -1,4 +1,13 @@
-//! `+++` frontmatter validation and test-selection merge for package sources.
+//! Package policy checks on already parsed `+++` frontmatter and Rust test selectors.
+//!
+//! Source peeling and TOML parsing belong to `radix_module::driver`; manifest parsing belongs
+//! to `crate::manifest`. The source loader uses this module to reject the first string-valued
+//! frontmatter setting that conflicts with package identity, build settings, or source paths.
+//! Validation compares spellings without normalization and does not mutate either input.
+//!
+//! Manifest lookup probes only the source root and its parent, silently treating failed existence
+//! checks as misses. The other helpers perform no I/O: they return a diagnostic or merge selectors
+//! for `crate::rust_target`. Any explicit CLI selector suppresses all entry-file selector defaults.
 
 use std::path::{Path, PathBuf};
 
@@ -9,13 +18,27 @@ use crate::MANIFEST_FILE;
 use crate::discovery::PackageSpec;
 use crate::manifest::FaberManifest;
 
+/// Optional selectors forwarded to Rust package test generation.
+///
+/// Each `None` leaves that dimension unset. `Default` sets all three to `None`; a `Some` value,
+/// even an empty string, counts as explicit when merging entry-file defaults. This carrier does
+/// not validate selector strings or implement matching.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RustTestSelection {
+    /// Test-name selector, supplied by the caller rather than entry frontmatter.
     pub name: Option<String>,
+    /// Suite selector; the entry file's `sectio` supplies a default when no CLI field is set.
     pub suite: Option<String>,
+    /// Tag selector; only the first usable entry `probanda` tag supplies a default.
     pub tag: Option<String>,
 }
 
+/// Locate an existing `faber.toml` at the source root or, failing that, its immediate parent.
+///
+/// Paths come from `spec`; this is not an ancestor search and does not consult `manifest_backed`.
+/// The source-root candidate wins when both exist. `None` means neither existence probe succeeded,
+/// including inaccessible candidates. A returned path has not been checked for regular-file status,
+/// readability, or valid TOML; callers requiring a manifest must read and validate it separately.
 #[must_use]
 pub fn manifest_path_for_spec(spec: &PackageSpec) -> Option<PathBuf> {
     let direct = spec.source_root.join(MANIFEST_FILE);
@@ -29,6 +52,9 @@ pub fn manifest_path_for_spec(spec: &PackageSpec) -> Option<PathBuf> {
         .filter(|path| path.exists())
 }
 
+/// Compare exact string values, returning a package diagnostic only for a mismatch.
+/// Labels become named arguments so callers can identify the conflicting fields without parsing
+/// the human-readable message; equality is not target-alias or filesystem-path equivalence.
 fn frontmatter_manifest_conflict(
     file: &str,
     frontmatter_label: &str,
@@ -52,6 +78,18 @@ fn frontmatter_manifest_conflict(
     )
 }
 
+/// Check parsed file settings against the package manifest, returning only the first conflict.
+///
+/// Checks run in this order: build target, build kind, package name, package version, source path,
+/// entry path. Only values exposed by the frontmatter's string accessors participate; this is not
+/// frontmatter schema validation. Target and entry are compared only when the manifest supplies
+/// them. An absent manifest target or entry allows the file setting without establishing a new
+/// manifest value. Other compared fields include defaults already installed by manifest parsing.
+///
+/// `None` means no checked conflict, including absent frontmatter; it does not establish that all
+/// frontmatter fields are valid. A mismatch yields `PKG001` with issue
+/// `frontmatter_manifest_override`, field/value arguments, and `path` as the file label. The path
+/// is not opened, and neither input is changed.
 #[must_use]
 pub fn validate_frontmatter_against_manifest(
     path: &Path,
@@ -133,6 +171,12 @@ pub fn validate_frontmatter_against_manifest(
     None
 }
 
+/// Choose explicit CLI selectors as a group, or use entry-file suite and first-tag defaults.
+///
+/// If any CLI field is `Some`, the entire CLI value is cloned without filling its other fields.
+/// Otherwise an entry's `sectio` and first usable `probanda` tag provide suite/tag; frontmatter
+/// never supplies a name. `None` is returned only when all resulting fields are unset. Empty
+/// strings are not discarded. This operation does not read files or validate selector syntax.
 #[allow(dead_code)] // used by the optional Rust package target; no-rust builds still parse the type
 pub fn merge_entry_test_selection(
     cli: Option<&RustTestSelection>,

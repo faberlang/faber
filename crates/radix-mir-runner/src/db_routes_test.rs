@@ -31,10 +31,7 @@ fn db_arguments_keep_numeric_lists_as_lists_and_preserve_null() {
 #[test]
 fn db_arguments_accept_only_explicit_blob_tag_for_raw_faber_byte_lists() {
     let mut fields = handroll::FxHashMap::default();
-    fields.insert(
-        MapKey::Str("kind".to_owned()),
-        Value::Str("Blob".to_owned()),
-    );
+    fields.insert(MapKey::Str("kind".to_owned()), Value::Str("Blob".into()));
     fields.insert(
         MapKey::Str("value".to_owned()),
         list(vec![Value::Int(1), Value::Int(255)]),
@@ -49,13 +46,10 @@ fn db_arguments_accept_only_explicit_blob_tag_for_raw_faber_byte_lists() {
 #[test]
 fn db_arguments_reject_unrecognized_nested_maps_without_dropping_fields() {
     let mut fields = handroll::FxHashMap::default();
-    fields.insert(
-        MapKey::Str("kind".to_owned()),
-        Value::Str("Other".to_owned()),
-    );
+    fields.insert(MapKey::Str("kind".to_owned()), Value::Str("Other".into()));
     fields.insert(
         MapKey::Str("value".to_owned()),
-        list(vec![Value::Int(1), Value::Str("bad".to_owned())]),
+        list(vec![Value::Int(1), Value::Str("bad".into())]),
     );
     assert!(db_opener_args(&Value::Map(Rc::new(RefCell::new(fields)))).is_err());
 }
@@ -66,7 +60,7 @@ fn db_runner_route_reuses_a_session_for_execute_query_and_next() {
     let open = serve_route(
         &mut host,
         "db:open",
-        &Value::Str(":memory:".to_owned()),
+        &Value::Str(":memory:".into()),
         radix_lexer::Span::default(),
     )
     .expect("db open route")
@@ -77,7 +71,7 @@ fn db_runner_route_reuses_a_session_for_execute_query_and_next() {
     let mut execute = |sql: &str| {
         let args = list(vec![
             Value::Int(*handle),
-            Value::Str(sql.to_owned()),
+            Value::Str(sql.to_owned().into()),
             list(Vec::new()),
         ]);
         serve_route(&mut host, "db:execute", &args, radix_lexer::Span::default())
@@ -88,7 +82,7 @@ fn db_runner_route_reuses_a_session_for_execute_query_and_next() {
     execute("INSERT INTO item(note, amount, raw) VALUES (NULL, 1.25, x'0102')");
     let query = list(vec![
         Value::Int(*handle),
-        Value::Str("SELECT note, amount, raw FROM item".to_owned()),
+        Value::Str("SELECT note, amount, raw FROM item".into()),
         list(Vec::new()),
     ]);
     let metadata = serve_route(&mut host, "db:query", &query, radix_lexer::Span::default())

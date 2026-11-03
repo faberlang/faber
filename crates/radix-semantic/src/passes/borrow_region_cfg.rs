@@ -1,16 +1,29 @@
-//! HIR-hosted control-flow graph construction for borrow-region inference.
+//! HIR control-flow construction for borrow-region inference, independent of MIR lowering.
 //!
-//! The graph is deliberately independent of MIR.  It retains HIR identities
-//! on every source node and makes loop transfers explicit so later region
-//! analysis can use an ordinary finite fixpoint.
+//! `build_cfg` reads a resolved HIR module without changing it. Functions, methods, the optional
+//! module entry, module/field initializers, closures, compile-time expressions, and lane bodies get
+//! synthetic entry/exit pairs. Nested bodies get their own components rather than call edges;
+//! their operands still sequence through the enclosing flow. `borrow_region.rs` adds captured-use
+//! anchors and solves liveness over this graph. This adapter owns neither typechecking nor borrow
+//! diagnostics, and it does not establish that every source path or expression is valid.
 //!
-//! The adapter is total over the HIR statement and expression grammar: every
-//! statement-bearing construct (functions, the entry block, closure bodies,
-//! reduction/scan/sort lane bodies) becomes explicit nodes and edges, and no
-//! shape collapses silently into a single node.  Adding an edge can only
-//! lengthen inferred regions (the solver grows live sets with edges), so the
-//! conservative rule throughout is: when the exact transfer points of a
-//! construct cannot be named cheaply, model it with more edges, never fewer.
+//! Node IDs are append-only, dense indices local to the returned graph. Edges reference those
+//! indices, and parallel entry/exit lists identify components in creation order, including empty
+//! bodies. HIR IDs must be unique for the input tree, but one expression may label several graph
+//! nodes; lookup deliberately selects the first. Synthetic nodes need not have a HIR identity. This
+//! is not a MIR CFG: plain value expressions can share one location, and error edges intentionally
+//! overapproximate transfer points, including transfers from nested-component nodes allocated
+//! within a protected body. Component entry/exit pairs therefore describe construction boundaries,
+//! not a guarantee that no edge crosses between them. Extending these edges can lengthen the
+//! downstream backward may-live sets. Conditional value operands can also be sequenced
+//! conservatively without a dedicated short-circuit branch.
+//!
+//! Invalid break/continue contexts and explicit unsupported cases return `CfgError` and discard the
+//! graph. The builder performs no exhaustive grammar-coverage validation: control constructs and
+//! traversed value operands must be maintained in the dedicated matches below. There are no emitted
+//! diagnostics, shared-state mutations, file operations, or external tools; the semantic
+//! coordinator maps failures through `borrow_region::fail_closed_diagnostic` before borrow checking
+//! continues.
 
 use radix_hir::{
     DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirId, HirItemKind, HirModule,
@@ -18,11 +31,18 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
-/// Stable index of a node in a [`HirCfg`].
+/// Dense zero-based index of a node in one `HirCfg`, stable only for that graph's lifetime.
+///
+/// The public tuple field `.0` is the zero-based index into `nodes()`, not a HIR ID or portable
+/// identity. Callers can construct arbitrary values; query methods do not validate their graph of
+/// origin. Zero names the first node when present and is not a missing-node sentinel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CfgNodeId(pub usize);
 
-/// The semantic edge vocabulary used by the region solver.
+/// The edge vocabulary retained for graph inspection and control-flow assertions.
+///
+/// Region solving treats every variant as a possible transfer; these labels do not independently
+/// constrain propagation or prove that a branch or error is reachable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CfgEdgeKind {
     /// Ordinary fall-through or expression sequencing.
@@ -31,72 +51,96 @@ pub enum CfgEdgeKind {
     BranchTrue,
     /// False branch of a condition or loop header.
     BranchFalse,
-    /// Back-edge to a loop header.
+    /// Back-edge to the next loop test or header, including an empty-body cycle.
     LoopBack,
-    /// Edge leaving a loop through `rumpe` or an iterator exhaustion path.
+    /// Iterator exhaustion edge from its header to the loop join; explicit breaks use `Break`.
     LoopExit,
     /// Explicit `perge` transfer to the active loop's continue point: the
     /// condition for `dum` and `fac … dum`, the next iteration for `itera`.
     Continue,
-    /// Explicit `rumpe` transfer to the active loop exit.
+    /// Explicit `rumpe` transfer to the innermost loop or breakable-block exit.
     Break,
     /// Transfer from a protected body to its error handler (a `cape` catch
     /// or the `⊥` default of `call ⊥ default`).
     ///
-    /// WHY: any failable point inside the body may take this edge, and the
-    /// adapter does not name failable points individually; an edge from every
-    /// body node keeps every region at least as long as the truth, while a
-    /// missing edge could shorten a region below its true liveness.
+    /// The adapter does not classify individual failable operations. Edges from every allocated
+    /// body node avoid shortening liveness merely because a possible error transfer was omitted.
     Error,
 }
 
 /// The kind of executable point represented by a graph node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CfgNodeKind {
+    /// Synthetic component entry, with no associated HIR or definition ID.
     Entry,
+    /// Synthetic normal-completion endpoint; return statements need not connect to it.
     Exit,
+    /// Statement site, including bindings and explicit control transfers.
     Statement,
+    /// Coalesced value-evaluation site; inner uses may share its location.
     Expression,
+    /// Conditional dispatch, including loop tests and pattern dispatch.
     Condition,
+    /// Repetition point for unconditional or source-driven loops.
     LoopHeader,
+    /// Merge or break target after a branch, handled body, loop, or breakable block.
     Join,
 }
 
-/// HIR identity retained by one graph node.
+/// Source context retained by a graph node, including nodes with no direct HIR counterpart.
+///
+/// IDs belong to the input HIR and its definition namespace. A location is diagnostic context, not
+/// a unique graph key: a loop header and its join may carry the same expression identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CfgLocation {
+    /// Source statement/expression identity, or `None` for synthetic entry, exit, and scope joins.
     pub hir_id: Option<HirId>,
+    /// Definition introduced at a local binding statement; `None` at other graph points.
     pub def_id: Option<DefId>,
+    /// Source byte range of the construct, also retained on synthetic nodes for context.
     pub span: Span,
 }
 
-/// One deterministic graph node.
+/// One graph point in deterministic builder insertion order, not necessarily execution order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CfgNode {
+    /// Dense index equal to this node's position in the owning graph's node slice.
     pub id: CfgNodeId,
+    /// Control-flow role used to describe this point, independent of its source syntax.
     pub kind: CfgNodeKind,
+    /// HIR and source context; synthetic nodes may lack both identity fields.
     pub location: CfgLocation,
 }
 
 /// One directed graph edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CfgEdge {
+    /// Predecessor index in the owning graph.
     pub from: CfgNodeId,
+    /// Successor index in the same graph; slice adjacency alone never implies this transfer.
     pub to: CfgNodeId,
+    /// Transfer reason; the region solver traverses all kinds as possible control flow.
     pub kind: CfgEdgeKind,
 }
 
 /// Fail-closed CFG construction error.
 ///
-/// The builder covers every HIR shape; this error remains as the tripwire for
-/// malformed HIR (a loop transfer outside any loop) and for future HIR kinds
-/// that have not been given a lowering yet, so a gap is loud instead of an
-/// approximation.
+/// Explicit failure cases prevent returning partial facts for an invalid transfer or an
+/// unrepresentable post-test loop. Unmatched expression kinds otherwise use the value-expression
+/// path; this error type does not itself guarantee exhaustive coverage of future HIR additions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CfgError {
-    /// A control-flow shape has no conservative lowering in this adapter.
+    /// A required control-flow fragment could not be represented.
+    ///
+    /// `construct` is a static description of the gap, not a source spelling or diagnostic code.
+    /// `span` is the source byte range to blame. Currently used when a post-test loop lacks a test
+    /// entry; additional unhandled value kinds do not automatically produce this error.
     UnsupportedShape { construct: &'static str, span: Span },
-    /// A loop transfer appeared outside a loop context.
+    /// An explicit transfer has no applicable active target in its current component.
+    ///
+    /// `transfer` is the static spelling `rumpe` or `perge`, not the reader-localized spelling.
+    /// `span` is the transfer statement's source byte range. Despite the variant's name, a break
+    /// can target a non-loop breakable scope, and a continue there can target an outer loop.
     TransferOutsideLoop { transfer: &'static str, span: Span },
 }
 
@@ -118,14 +162,21 @@ impl std::fmt::Display for CfgError {
 
 impl std::error::Error for CfgError {}
 
-/// A complete HIR CFG.  Functions, the module entry, closure bodies and
-/// reduction lane bodies are represented as disconnected components, each
-/// with an explicit synthetic entry and exit.
+/// Borrow-analysis graph with independently built executable components and entry/exit pairs.
+///
+/// `Default` is an empty graph with no components. Successful construction gives every body a pair,
+/// even when empty; synthetic exits represent normal completion, not a universal return sink.
+/// Nodes and edges retain builder insertion order, which is not source order for post-test loops.
+/// Components have no call edges; conservative handler ranges can include nested-component nodes.
 #[derive(Debug, Clone, Default)]
 pub struct HirCfg {
+    /// Append-only node arena; each stored ID equals its vector index.
     nodes: Vec<CfgNode>,
+    /// Explicit transfers, including duplicates and conservative handler edges.
     edges: Vec<CfgEdge>,
+    /// Synthetic starts in component creation order, paired with `exits`.
     entries: Vec<CfgNodeId>,
+    /// Synthetic normal endpoints, including unreachable ones, paired with `entries`.
     exits: Vec<CfgNodeId>,
 }
 
@@ -133,27 +184,38 @@ pub struct HirCfg {
 pub type Cfg = HirCfg;
 
 impl HirCfg {
+    /// Borrow nodes in dense index order; an empty module or default graph can have none.
     #[must_use]
     pub fn nodes(&self) -> &[CfgNode] {
         &self.nodes
     }
 
+    /// Borrow edges in insertion order, retaining duplicate and conservative transfer edges.
+    ///
+    /// There is no implicit edge between consecutive nodes, nor a sorted adjacency index.
     #[must_use]
     pub fn edges(&self) -> &[CfgEdge] {
         &self.edges
     }
 
+    /// Borrow component entries in creation order, paired by position with `exits()`.
+    ///
+    /// Nested components appear independently; this list does not imply calls from their parents.
     #[must_use]
     pub fn entries(&self) -> &[CfgNodeId] {
         &self.entries
     }
 
+    /// Borrow synthetic component exits, paired by position with `entries()`; may be unreachable.
     #[must_use]
     pub fn exits(&self) -> &[CfgNodeId] {
         &self.exits
     }
 
-    /// Find the first node carrying a HIR identity.
+    /// Find the first inserted node carrying `hir_id`, or `None` when no node carries it.
+    ///
+    /// Multiple nodes can share an expression ID; coalesced child expressions may have no node.
+    /// Callers needing an ambient location must supply that fallback themselves.
     #[must_use]
     pub fn node_for_hir_id(&self, hir_id: HirId) -> Option<CfgNodeId> {
         self.nodes
@@ -162,7 +224,10 @@ impl HirCfg {
             .map(|node| node.id)
     }
 
-    /// Return all outgoing edges in deterministic insertion order.
+    /// Scan all edges for outgoing transfers in insertion order.
+    ///
+    /// An unused index yields an empty iterator. The caller must use this graph's node namespace;
+    /// a numerically matching index from another graph cannot be distinguished.
     pub fn successors(&self, node: CfgNodeId) -> impl Iterator<Item = CfgEdge> + '_ {
         self.edges
             .iter()
@@ -170,7 +235,9 @@ impl HirCfg {
             .filter(move |edge| edge.from == node)
     }
 
-    /// Return all incoming edges in deterministic insertion order.
+    /// Scan all edges for incoming transfers in insertion order, without deduplicating them.
+    ///
+    /// An unused index yields none rather than panicking. Supply IDs from this graph only.
     pub fn predecessors(&self, node: CfgNodeId) -> impl Iterator<Item = CfgEdge> + '_ {
         self.edges
             .iter()
@@ -178,27 +245,41 @@ impl HirCfg {
             .filter(move |edge| edge.to == node)
     }
 
+    /// Allocate the next dense graph index without requiring a source HIR identity.
     fn add_node(&mut self, kind: CfgNodeKind, location: CfgLocation) -> CfgNodeId {
         let id = CfgNodeId(self.nodes.len());
         self.nodes.push(CfgNode { id, kind, location });
         id
     }
 
+    /// Append a transfer between builder-owned nodes; endpoints are trusted and not revalidated.
+    /// Keeping duplicate edges is harmless to the set-based liveness worklist.
     fn add_edge(&mut self, from: CfgNodeId, to: CfgNodeId, kind: CfgEdgeKind) {
         self.edges.push(CfgEdge { from, to, kind });
     }
 }
 
-/// Build a deterministic HIR CFG for functions, the optional module entry,
-/// every closure or lane body nested inside them, and module constants.
+/// Build a borrow-analysis CFG for the executable bodies and initializers in `hir`.
 ///
-/// Malformed HIR (a loop transfer outside a loop) returns [`CfgError`] rather
-/// than being approximated.  This keeps the semantic region consumer fail
-/// closed: its caller may reject loudly instead of silently keeping the old
-/// block-scope approximation.
+/// The caller supplies resolved HIR with coherent, unique node identities; types are not consulted.
+/// Traversal covers function/method bodies, struct field initializers, module constants, the
+/// optional entry block, and nested separate-component bodies encountered within those roots.
+/// Declarations without bodies add no components. Empty executable bodies still receive entry/exit
+/// pairs.
+///
+/// The graph and its identities are owned by the result; the input is unchanged. This is a
+/// conservative analysis adapter, not a replacement for MIR's execution-shaped lowering. Other
+/// consumers must not infer interprocedural call edges or type correctness from successful return.
+/// HIR spans provide diagnostic context but are not used to order nodes or validate source ranges.
+/// `IncDec` targets are currently represented only by their statement node; nested executable
+/// constructs inside such a target are not traversed by this builder. Region collection can detect
+/// an unlocatable borrow in that position, but graph construction alone does not reject it.
 ///
 /// # Errors
-/// Returns `CfgError` when a control-flow shape is unsupported.
+///
+/// Returns `CfgError::TransferOutsideLoop` when a break or continue lacks a target in its
+/// component, or `CfgError::UnsupportedShape` when the post-test loop adapter cannot find a test
+/// entry. No partial graph or diagnostic is returned alongside the error.
 pub fn build_cfg(hir: &HirModule) -> Result<HirCfg, CfgError> {
     let mut builder = Builder {
         cfg: HirCfg::default(),
@@ -242,25 +323,32 @@ pub fn build_cfg(hir: &HirModule) -> Result<HirCfg, CfgError> {
     Ok(builder.cfg)
 }
 
-/// One entry of the active break/continue scope stack.
+/// Innermost break/continue targets, following the corresponding MIR control-flow shape.
 ///
-/// Mirrors the MIR `BreakableContext`: a loop owns both its break exit and
-/// its continue point; a breakable `fac` block (ruling R3: "a breakable
-/// block is not a loop") owns only its exit and passes `perge` through to
-/// the enclosing loop. `rumpe` targets the innermost scope; `perge` targets
-/// the innermost scope that still carries a continue point.
+/// Loops supply both targets. A breakable block supplies its own exit and copies the surrounding
+/// continue point so `perge` still reaches the enclosing loop. A post-test loop temporarily leaves
+/// `continue_to` absent while constructing its synthesized test, then installs the test entry.
 #[derive(Clone, Copy)]
 struct Scope {
+    /// Target for `rumpe` in this scope, whether the scope is a loop or only breakable.
     break_to: CfgNodeId,
+    /// Applicable loop continuation, or `None` when no such target has been established.
     continue_to: Option<CfgNodeId>,
 }
 
+/// Composable control-flow subgraph: an optional entry and the points still able to fall through.
+///
+/// `entry == None` represents an empty identity fragment. A present entry with no normal points
+/// represents terminated flow. Builders can allocate unreachable nodes without attaching them here.
 struct Fragment {
+    /// First executable point, absent for an empty fragment.
     entry: Option<CfgNodeId>,
+    /// Open normal exits to connect when sequencing; empty after explicit transfers.
     normal: Vec<CfgNodeId>,
 }
 
 impl Fragment {
+    /// Identity for sequencing: no executable point and no termination of preceding flow.
     fn empty() -> Self {
         Self {
             entry: None,
@@ -268,6 +356,7 @@ impl Fragment {
         }
     }
 
+    /// A single normal-completing point, not a control-flow terminator despite the helper name.
     fn terminal(entry: CfgNodeId) -> Self {
         Self {
             entry: Some(entry),
@@ -275,6 +364,7 @@ impl Fragment {
         }
     }
 
+    /// A fragment with a distinct first point and one normal-completion endpoint.
     fn terminal_with_entry(entry: CfgNodeId, exit: CfgNodeId) -> Self {
         Self {
             entry: Some(entry),
@@ -283,6 +373,7 @@ impl Fragment {
     }
 }
 
+/// Append-only graph construction with component-local transfer targets.
 struct Builder {
     cfg: HirCfg,
     /// Active break/continue scopes; empty inside a fresh component (a
@@ -299,15 +390,16 @@ impl Builder {
     }
 
     /// One disconnected component whose body is a single expression (a
-    /// closure body, a reduction lane body that is not a block, a module
-    /// constant initializer).
+    /// closure body, compile-time expression, field initializer, or module constant initializer).
     fn add_expr_component(&mut self, body: &HirExpression) -> Result<(), CfgError> {
         let span = body.span;
         self.isolated_component(span, |builder| builder.build_expression(body))
     }
 
     /// Build a fresh entry/exit pair around `build`, wire the fragment in,
-    /// and build with no ambient break/continue scopes.
+    /// and build with no ambient break/continue scopes. Restore the caller's scopes on either
+    /// outcome; allocated nodes are not rolled back on error because the public builder discards
+    /// the whole graph when construction fails.
     fn isolated_component(
         &mut self,
         span: Span,
@@ -340,13 +432,12 @@ impl Builder {
         Ok(())
     }
 
+    /// Wrap breakable scopes in one shared fall-through/break join without intercepting continue.
     fn build_block(&mut self, block: &HirBlock) -> Result<Fragment, CfgError> {
-        // Ruling R3: a breakable block (`fac { … }`, the try body of
-        // `fac … cape`) is not a loop. Body fall-through and every `rumpe`
-        // land on one after-join; `perge` passes through to the enclosing
-        // loop. Both exits share the node, exactly as the MIR lowering gives
-        // them the same exit block, so a `rumpe` skips the rest of the body
-        // without entering a `cape` handler.
+        // A breakable block (`fac { … }`, the try body of `fac … cape`) is not a loop.
+        // Body fall-through and every `rumpe` land on one after-join; `perge` passes through
+        // to the enclosing loop. Both exits share the node, as in MIR lowering, so a `rumpe`
+        // skips the rest of the body without entering a `cape` handler.
         if block
             .breakable
             .is_some_and(radix_hir::HirBreakableKind::is_scope)
@@ -370,6 +461,7 @@ impl Builder {
         self.build_block_inner(block)
     }
 
+    /// Sequence statements and the optional tail; a preceding terminated fragment stays terminated.
     fn build_block_inner(&mut self, block: &HirBlock) -> Result<Fragment, CfgError> {
         let mut result = Fragment::empty();
         for statement in &block.statements {
@@ -383,6 +475,10 @@ impl Builder {
         Ok(result)
     }
 
+    /// Preserve statement identities for borrow sites even when their values have separate nodes.
+    /// Explicit returns have no normal endpoint; break/continue connect directly to the active
+    /// scope. Normal endpoints allocated after a terminated initializer or expression can be
+    /// unreachable; their existence does not prove that execution reaches the statement's end.
     fn build_statement(&mut self, statement: &HirStatement) -> Result<Fragment, CfgError> {
         match &statement.kind {
             HirStatementKind::Local(local) => {
@@ -477,6 +573,9 @@ impl Builder {
                 })
             }
             HirStatementKind::Tacet | HirStatementKind::IncDec(_) => {
+                // IncDec's target is coalesced into this statement without recursively building
+                // its value children. The event collector still walks that target and may refuse
+                // a nested borrow whose binding therefore has no graph location.
                 Ok(Fragment::terminal(self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
@@ -530,6 +629,8 @@ impl Builder {
         Ok(Fragment::terminal_with_entry(entry, join))
     }
 
+    /// Select structural control-flow lowering or coalesce a plain value expression into one site.
+    /// Deferred/lane bodies get independent components rather than invented call-site transfers.
     fn build_expression(&mut self, expression: &HirExpression) -> Result<Fragment, CfgError> {
         match &expression.kind {
             HirExpressionKind::Block(block) => self.build_block(block),
@@ -628,16 +729,12 @@ impl Builder {
                 fragment.normal = vec![node];
                 Ok(fragment)
             }
-            // VALUE EXPRESSIONS (named domain invariant): none of these kinds
-            // hosts control-flow edges of its own, so one node carries the
-            // whole expression and inner uses key to it through the ambient
-            // location. But a value expression may still *contain* a
-            // statement-bearing construct (a closure or lane body nested in
-            // a call argument, a conversion, an initializer): those become
-            // their own components and their operand chains join this flow,
-            // in evaluation order, before the value's own node. A new
-            // expression kind with interior control flow must be matched
-            // above — folding it here would silently approximate.
+            // The fallback treats the expression itself as one value-evaluation site;
+            // control flow recognized in its value children is built separately below.
+            // Inner uses without their own nodes key to the ambient location. A closure or
+            // lane body nested in a call argument, conversion, or initializer still gets its
+            // own component, with its operands evaluated before this value site. New kinds
+            // with internal control flow need a dedicated arm rather than this fallback.
             _ => {
                 let mut fragment = Fragment::empty();
                 self.build_nested_components(expression, &mut fragment)?;
@@ -651,12 +748,12 @@ impl Builder {
     }
 
     /// Walk a value expression and give every statement-bearing construct
-    /// in it its components: the expression itself when it is one (a local
-    /// initializer may be a whole closure or reduction value), otherwise its
-    /// value children in evaluation order. Plain value children recurse
+    /// in it graph locations and, where appropriate, separate components: the expression itself
+    /// when it is one (a local initializer may be a whole closure or reduction value), otherwise
+    /// its value children in structural operand order. Plain value children recurse
     /// without nodes (their uses key to the ambient location); component
     /// constructs and nested control expressions are built through
-    /// [`Self::build_expression`] so their operand chains, bodies, conditions
+    /// `build_expression` so their operand chains, bodies, conditions
     /// and site nodes all exist and sequence into `fragment` — folding a
     /// control expression here would leave its branches without locations.
     fn build_nested_components(
@@ -680,6 +777,8 @@ impl Builder {
         Ok(())
     }
 
+    /// Build both branch alternatives and route protected then-arm nodes into the optional catch.
+    /// Condition operand nodes are constructed before the protected allocation interval.
     fn build_si(
         &mut self,
         expression: &HirExpression,
@@ -712,7 +811,7 @@ impl Builder {
             // then-arm transfer to the catch from any point; the false edge
             // runs the else arm when present (leaving the handled region —
             // it never enters the catch) and otherwise skips straight to the
-            // join, mirroring MIR `lower_handled_si_stmt`.
+            // join. The catch interval below covers the then arm, not the condition operands.
             self.connect_branch(condition, &then_fragment, join, CfgEdgeKind::BranchTrue);
             self.connect_normals(&then_fragment, join, CfgEdgeKind::Next);
             let catch_fragment = self.build_block(&catch.body)?;
@@ -743,6 +842,7 @@ impl Builder {
         Ok(Fragment::terminal_with_entry(cond_entry, join))
     }
 
+    /// Keep condition operands on the repeated cycle, including explicit continue edges.
     fn build_dum(
         &mut self,
         expression: &HirExpression,
@@ -784,6 +884,8 @@ impl Builder {
         Ok(Fragment::terminal_with_entry(cond_entry, exit))
     }
 
+    /// Build an unconditional cycle, or recognize the lowered post-test-loop body shape.
+    /// The exit is an explicit break target, not an exhaustion edge from the header.
     fn build_loop(
         &mut self,
         expression: &HirExpression,
@@ -903,9 +1005,9 @@ impl Builder {
         ))
     }
 
-    /// A `cape`-handled body: the body runs; any failable point inside it may
-    /// transfer to the catch; both the body's normal completion and the
-    /// catch's completion join at the expression value.
+    /// A `cape`-handled body: the body runs; any allocated point inside it may conservatively
+    /// transfer to the catch, without checking whether that point is failable. Both the body's
+    /// normal completion and the catch's completion join at the expression value.
     fn build_handled(
         &mut self,
         expression: &HirExpression,
@@ -929,11 +1031,10 @@ impl Builder {
         ))
     }
 
-    /// A `capta` capture boundary: the body's trailing expression is the
-    /// success value and every internal error path wraps into the same
-    /// value.  Error paths only skip later body statements, and skipping
-    /// code never lengthens a region, so the sequential body plus one join is
-    /// the conservative lowering.
+    /// Model a `capta` capture boundary as its sequential body followed by one value join.
+    ///
+    /// Unlike catch/default forms, this construct has no separate handler expression to visit.
+    /// Internal failure-to-join paths are not represented by additional error edges here.
     fn build_trap(
         &mut self,
         expression: &HirExpression,
@@ -951,9 +1052,9 @@ impl Builder {
         ))
     }
 
-    /// `call ⊥ default`: the default is evaluated only on failure, and
-    /// failure is reachable from any point of the body, so every body node
-    /// carries an error edge into the default.
+    /// Model `call ⊥ default` with the default on error edges rather than the normal body path.
+    /// Every allocated body node gets such an edge, whether or not it can fail, to avoid dropping
+    /// possible handler liveness. Normal body completion bypasses the default and reaches the join.
     fn build_call_default(
         &mut self,
         expression: &HirExpression,
@@ -990,7 +1091,7 @@ impl Builder {
         Ok(fragment)
     }
 
-    /// Ruling R3: `perge` lands at the end of a `fac … dum` body, so the
+    /// `perge` lands at the end of a `fac … dum` body, so the
     /// synthesized `si non c { rumpe }` test runs next. The test is built
     /// first so a user `perge` in the body can name its entry; body
     /// fallthrough and every `perge` edge into the test; the test's own
@@ -1012,6 +1113,7 @@ impl Builder {
         built
     }
 
+    /// Install the test entry as continue target before constructing the user body.
     fn build_fac_dum_inner(
         &mut self,
         header: CfgNodeId,
@@ -1040,6 +1142,7 @@ impl Builder {
         Ok(Fragment::terminal_with_entry(header, exit))
     }
 
+    /// Give a coalesced value expression a source-keyed location in the current component.
     fn leaf_node(&mut self, expression: &HirExpression) -> CfgNodeId {
         self.cfg.add_node(
             CfgNodeKind::Expression,
@@ -1047,11 +1150,16 @@ impl Builder {
         )
     }
 
+    /// Treat the value site as normal-completing for sequencing, with no extra transfer edges.
     fn leaf_fragment(&mut self, expression: &HirExpression) -> Fragment {
         Fragment::terminal(self.leaf_node(expression))
     }
 
-    /// Error edges from nodes in `start..end` (see [`CfgEdgeKind::Error`]).
+    /// Conservatively attach handler transfers to every node allocated in `start..end`.
+    /// This allocation interval is used instead of testing each node for a failable operation.
+    /// It includes nested-component nodes allocated with the body; there is no component filter.
+    /// Callers capture `end` before constructing the handler so these edges cannot accidentally
+    /// protect the handler itself or a subsequently allocated else/default branch.
     fn connect_error_edges(&mut self, start: usize, end: usize, handler: CfgNodeId) {
         for index in start..end {
             self.cfg
@@ -1059,6 +1167,8 @@ impl Builder {
         }
     }
 
+    /// Compose fragments through normal exits, keeping empty fragments as identities.
+    /// A terminated prefix admits no later normal flow even if the later nodes were already built.
     fn sequence(&mut self, previous: &mut Fragment, next: Fragment) {
         if previous.entry.is_none() {
             *previous = next;
@@ -1067,7 +1177,7 @@ impl Builder {
         if previous.normal.is_empty() {
             return;
         }
-        // WHY: an empty fragment (an empty block) has no node to enter and
+        // An empty fragment (an empty block) has no node to enter and
         // nothing to fall out of; it is the identity, not a terminator.
         let Some(next_entry) = next.entry else {
             return;
@@ -1076,6 +1186,7 @@ impl Builder {
         previous.normal = next.normal;
     }
 
+    /// Attach only open normal exits; explicit transfer nodes have none to reconnect.
     fn connect_normals(&mut self, fragment: &Fragment, target: CfgNodeId, kind: CfgEdgeKind) {
         for from in &fragment.normal {
             self.cfg.add_edge(*from, target, kind);
@@ -1097,9 +1208,10 @@ impl Builder {
     }
 }
 
-/// Whether an expression kind is a statement-bearing construct that runs as
-/// its own CFG component (its body in a disconnected part of the graph, its
-/// operand expressions in the enclosing flow).
+/// Whether an expression kind has a body built as its own CFG component, with operand expressions
+/// in the enclosing flow. Handler-range edges can still leave the separate body conservatively.
+/// Keep this classification in step with `build_expression` and the region collector's
+/// `separate_component`; disagreement can leave nested borrows unlocated or omit capture anchors.
 fn is_separate_component(kind: &HirExpressionKind) -> bool {
     matches!(
         kind,
@@ -1111,11 +1223,14 @@ fn is_separate_component(kind: &HirExpressionKind) -> bool {
     )
 }
 
-/// The direct value-position children of a value expression, in evaluation
-/// order. Control-flow and component kinds return only the operands that
-/// still evaluate in the enclosing flow (a body-less reduction or sort names
-/// its source, group and identity); their statement-bearing parts are owned
-/// by the dedicated builder arms.
+/// The direct value-position children of a value expression, in structural operand order.
+///
+/// This list drives discovery of nested control flow and separate components; it is not a complete
+/// execution model. Both binary operands and optional-suffix payloads can be visited without a
+/// short-circuit branch, conservatively keeping their nested uses in the graph. Component kinds
+/// with bodies are intercepted before this helper; body-less reductions and sorts expose their
+/// operands here. A kind not matched below has no traversed value children, so new HIR operand
+/// shapes must be added explicitly rather than relying on the generic HIR visitor.
 fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
     use HirExpressionKind as K;
     let mut children: Vec<&HirExpression> = Vec::new();
@@ -1133,7 +1248,9 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         } => {
             children.extend([left.as_ref(), right.as_ref()]);
         }
-        K::Unary(_, operand) => children.push(operand),
+        K::Unary(_, child) | K::Field(child, _) | K::Marked { expr: child, .. } => {
+            children.push(child);
+        }
         K::Call(callee, _, args, _) | K::MethodCall(callee, _, _, args, _) => {
             children.push(callee);
             children.extend(args.iter().map(|arg| &arg.expr));
@@ -1145,7 +1262,6 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
             children.push(call);
             children.extend(selected_arguments.iter());
         }
-        K::Field(object, _) => children.push(object),
         K::Index(object, index) => children.extend([object.as_ref(), index.as_ref()]),
         K::OptionalChain(object, kind) => {
             children.push(object);
@@ -1163,7 +1279,6 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
                 children.push(step);
             }
         }
-        K::Marked { expr, .. } => children.push(expr),
         K::ConversioAssign {
             target,
             source,
@@ -1199,10 +1314,12 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
                 children.push(message);
             }
         }
-        K::Panic(value) | K::Throw(value) => children.push(value),
-        K::Cede(value) | K::Reddet(value) | K::Tacebit(value) | K::Yield(value) => {
-            children.push(value);
-        }
+        K::Panic(value)
+        | K::Throw(value)
+        | K::Cede(value)
+        | K::Reddet(value)
+        | K::Tacebit(value)
+        | K::Yield(value) => children.push(value),
         K::Verte {
             source, entries, ..
         } => {
@@ -1242,9 +1359,9 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
     children
 }
 
-/// The value-position payload of a null-safe suffix: its index operand and
-/// its call arguments all evaluate in the enclosing flow, so a component or
-/// control expression written in them must reach the CFG builder.
+/// The value-position payload of a null-safe suffix: its index operand or call arguments belong
+/// to the enclosing component, not a separate deferred body. Nested control expressions and
+/// components must therefore reach the builder even though this adapter does not branch on null.
 fn optional_payload<'a>(
     kind: &'a radix_hir::HirOptionalChainKind,
     children: &mut Vec<&'a HirExpression>,
@@ -1259,7 +1376,7 @@ fn optional_payload<'a>(
 }
 
 /// The value-position payload of a non-null suffix, same rule as
-/// [`optional_payload`].
+/// `optional_payload`.
 fn non_null_payload<'a>(
     kind: &'a radix_hir::HirNonNullKind,
     children: &mut Vec<&'a HirExpression>,
@@ -1273,8 +1390,10 @@ fn non_null_payload<'a>(
     }
 }
 
-/// Whether a local binding's initializer determines control flow and so must
-/// be built before the binding's own statement node.
+/// Whether an initializer needs structural control-flow construction before its binding node.
+///
+/// Other value expressions still pass through nested-component discovery; false does not mean the
+/// entire subtree has no executable statements. Keep this aligned with the structural builder arms.
 fn is_control_expression(expression: &HirExpression) -> bool {
     matches!(
         expression.kind,
@@ -1292,6 +1411,7 @@ fn is_control_expression(expression: &HirExpression) -> bool {
     )
 }
 
+/// Assemble optional source identities without allocating or synthesizing a HIR ID.
 fn location(hir_id: Option<HirId>, def_id: Option<DefId>, span: Span) -> CfgLocation {
     CfgLocation {
         hir_id,

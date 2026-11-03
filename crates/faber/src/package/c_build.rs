@@ -1,42 +1,66 @@
-//! Native C package build.
+//! Native C toolchain orchestration for a complete package module set.
 //!
-//! The compiler emits one C translation unit per package module
-//! ([`radix::program::c::build_package_c`]); this module compiles the unit
-//! set with the host C compiler and links the binary. The runtime is
-//! header-only (`runtime/c/faber.h`, embedded in the faber binary), so the
-//! compile needs only the include path and the link needs `-lm`.
+//! `radix::program::c::build_package_c` owns package analysis, warning policy,
+//! cross-module C naming/arena agreement, and translation-unit emission. This
+//! module supplies its output directory, compiles every returned unit separately,
+//! and links their objects into one host executable. It does not lower HIR/MIR,
+//! resolve imports, or implement the C runtime, which is header-only in
+//! `runtime/c/faber.h` and extracted from the sources embedded in Faber.
 //!
-//! The C compiler is probed from PATH as `cc`, then `gcc`, then `clang`; a
-//! host with none of them fails closed with a named issue before any file is
-//! written.
+//! The caller supplies a C configuration and a layout for the same package.
+//! Output goes under the layout's Cargo target directory in `faber/c`: sources,
+//! `obj/` objects, and a `bin/` executable. Compiler lookup precedes extraction
+//! and emission; a missing runtime may still leave extracted cache files. There
+//! is no per-package lock or transactional publication here, so callers must
+//! coordinate concurrent builds that share these paths. No rollback or cleanup
+//! restores overwritten outputs; failures can leave partial files or stale
+//! artifacts, and a previous executable is not guaranteed to survive linking.
+//!
+//! Compilation diagnostics are printed before returning their failure; tool
+//! diagnostics are returned unprinted. Successful analysis diagnostics and C
+//! compiler stderr are forwarded to the user. Child stdout is discarded; tools
+//! have no deadline. `cmd` chooses the route and layout, prints a successful
+//! artifact path, and uses `CBuildFailure::exit` for process-level failure policy.
 
 use radix::module::diagnostics::Diagnostic;
 use radix::program::discovery::BuildLayout;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The C compilers a package build accepts, in probe order. `cc` is the
-/// platform's mandated driver (clang on macOS, often gcc on Linux); naming
-/// `gcc` and `clang` keeps the need's promise on hosts without a `cc`
-/// alias.
+/// Host compiler drivers in preference order, not three retry attempts.
+/// `gcc` and `clang` permit hosts without a `cc` alias; after a file is selected,
+/// a launch or compilation failure does not try the next driver.
 const COMPILERS: [&str; 3] = ["cc", "gcc", "clang"];
 
-/// A built C program: its binary path.
+/// Native executable produced by a successful compile-and-link sequence.
+///
+/// Success records the chosen path, not an execution or portability proof.
 #[derive(Debug)]
 pub(crate) struct CProgram {
+    /// Executable under the layout's `faber/c/bin/`, named by `binary_name()`.
+    /// The file is not opened or run after the linker reports success.
     pub(crate) binary: PathBuf,
 }
 
-/// Why a C program did not build.
+/// A failed build, preserving whether diagnostics have already reached stderr.
+/// Neither variant promises cleanup or removal of a previous executable.
 #[derive(Debug)]
 pub(crate) enum CBuildFailure {
-    /// The package did not compile; its diagnostics were already collected.
+    /// Analysis, planning, or C emission failed. `build_c_program` has already
+    /// printed this diagnostic batch; retain it for compile-failure exit policy.
     Compilation(Vec<Diagnostic>),
-    /// Emission succeeded but a tool step failed; one named diagnostic.
+    /// Compiler/runtime discovery, output-directory creation, or a C tool step
+    /// failed. The boxed diagnostic has not yet been printed by this builder.
     Tool(Box<Diagnostic>),
 }
 
 impl CBuildFailure {
+    /// Report any still-unprinted failure and terminate without unwinding.
+    ///
+    /// Compilation failures print only the summary and derive status from their
+    /// retained diagnostics. Tool failures render with `diagnostic_mode` and the
+    /// optional locale pack, then use the shared diagnostic-status policy.
+    /// `None` means no pack is available, not that reporting is suppressed.
     pub(crate) fn exit(
         self,
         locale_pack: Option<&radix::module::locale::LocalePack>,
@@ -56,15 +80,23 @@ impl CBuildFailure {
     }
 }
 
+/// Construct an unprinted package diagnostic carrying the caller's stable issue.
 fn issue(message: impl Into<String>, issue: &str) -> Box<Diagnostic> {
     Box::new(crate::package_diagnostic_error(message).with_arg("issue", issue))
 }
 
-/// The first C compiler on PATH, or the named refusal.
+/// Select the first driver file on process `PATH`, or `c_compiler_unavailable`.
+/// No process is launched and executable permissions are not tested here.
 fn find_compiler() -> Result<PathBuf, Box<Diagnostic>> {
-    let path = std::env::var_os("PATH");
+    find_compiler_on_path(std::env::var_os("PATH").as_deref())
+}
+
+/// Use an explicit `PATH`-shaped value without mutating process environment.
+/// `None` searches nowhere; driver preference takes priority over directory order
+/// across different driver names. File-only lookup delegates to `build_recipe`.
+fn find_compiler_on_path(path: Option<&std::ffi::OsStr>) -> Result<PathBuf, Box<Diagnostic>> {
     for compiler in COMPILERS {
-        if let Some(found) = crate::package::build_recipe::find_tool(compiler, path.as_deref()) {
+        if let Some(found) = crate::package::build_recipe::find_tool(compiler, path) {
             return Ok(found);
         }
     }
@@ -74,8 +106,10 @@ fn find_compiler() -> Result<PathBuf, Box<Diagnostic>> {
     ))
 }
 
-/// The embedded `runtime/c` include directory, materialized from the binary's
-/// embedded runtime sources.
+/// Materialize embedded support sources and select their `runtime/c` directory.
+/// Returns `c_runtime_unavailable` if extraction yields no root or the include
+/// directory is absent. This checks the directory, not `faber.h` itself: a missing
+/// header inside an existing directory is diagnosed later by the C compiler.
 fn runtime_include_dir() -> Result<PathBuf, Box<Diagnostic>> {
     let root = crate::package::embedded_runtime::embedded_runtime_root().ok_or_else(|| {
         Box::new(
@@ -104,13 +138,18 @@ fn runtime_include_dir() -> Result<PathBuf, Box<Diagnostic>> {
     }
 }
 
-/// Run the C compiler for one step, failing with its stderr on rejection.
+/// Run one compile/link step with captured output and no timeout or shell.
+///
+/// Spawn/wait or nonzero status failures carry `step_issue`, `step`, `compiler`,
+/// and `detail`; rejection includes stderr, not stdout. On success, return stderr
+/// decoded with UTF-8 replacement and trimmed at the end. The caller forwards it
+/// so warnings are not silently lost; stdout is discarded on either outcome.
 fn run_compiler(
     compiler: &Path,
     args: &[&std::ffi::OsStr],
     step: &str,
     step_issue: &str,
-) -> Result<(), Box<Diagnostic>> {
+) -> Result<String, Box<Diagnostic>> {
     let output = Command::new(compiler)
         .args(args)
         .output()
@@ -144,13 +183,32 @@ fn run_compiler(
             ),
         ));
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stderr)
+        .trim_end()
+        .to_string())
 }
 
-/// Build the package at `input` to a native binary: emit the per-module C
-/// translation units under `target/faber/c`, compile each, and link the
-/// binary. A missing compiler or runtime fails by name before any file is
-/// written; compile warnings go to stderr.
+/// Emit a package's C translation units, compile each, and link a host binary.
+///
+/// `config` must select the C target with the desired reader and warning policy;
+/// `input` identifies a discoverable package and `layout` must describe that same
+/// package. The caller coordinates access to shared output paths. `release`
+/// chooses `-O2` instead of `-O0`; it does not change the artifact directory or add
+/// a cross-compilation target. The link always uses the selected compiler driver
+/// and `-lm`, with no manifest build/run recipe or extra user flags applied here.
+///
+/// Source output is rooted at `layout.cargo_target_dir/faber/c`. Existing outputs
+/// may be overwritten; neither failure nor success removes old object files.
+/// Successful analysis diagnostics use `diagnostic_mode` and `locale_pack`
+/// (`None` means no rendering pack); C tool stderr is forwarded separately.
+/// Returning `CProgram` proves only that every invoked tool exited successfully.
+///
+/// # Errors
+///
+/// Returns `Compilation` for analysis/planning/emission diagnostics, already
+/// printed. Returns an unprinted `Tool` diagnostic for `c_compiler_unavailable`,
+/// `c_runtime_unavailable`, `c_compile_failed`, or `c_link_failed`. The first
+/// failure stops the sequence; no tool is retried and no rollback is attempted.
 pub(crate) fn build_c_program(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -176,6 +234,9 @@ pub(crate) fn build_c_program(
             return Err(CBuildFailure::Compilation(diagnostics));
         }
     };
+    // The compiler has applied warning policy already. Only surviving warnings
+    // reach this path; printing them here preserves diagnostics on successful builds.
+    crate::postprocess::print_diagnostics(&build.diagnostics, diagnostic_mode, locale_pack);
 
     let optimize = if release { "-O2" } else { "-O0" };
     let obj_dir = c_root.join("obj");
@@ -202,7 +263,9 @@ pub(crate) fn build_c_program(
             std::ffi::OsStr::new("-o"),
             object.as_os_str(),
         ];
-        run_compiler(&compiler, &args, "compiling", "c_compile_failed").map_err(tool)?;
+        let warnings =
+            run_compiler(&compiler, &args, "compiling", "c_compile_failed").map_err(tool)?;
+        forward_compiler_warnings(&warnings);
         objects.push(object);
     }
 
@@ -214,12 +277,24 @@ pub(crate) fn build_c_program(
         ))
     })?;
     let binary = bin_dir.join(layout.binary_name());
+    // Use the builder's exact unit set, not a directory glob: stale objects from
+    // renamed or removed modules must never contribute symbols to this link.
     let mut args: Vec<&std::ffi::OsStr> = objects.iter().map(|object| object.as_os_str()).collect();
     args.push(std::ffi::OsStr::new("-lm"));
     args.push(std::ffi::OsStr::new("-o"));
     args.push(binary.as_os_str());
-    run_compiler(&compiler, &args, "linking", "c_link_failed").map_err(tool)?;
+    let warnings = run_compiler(&compiler, &args, "linking", "c_link_failed").map_err(tool)?;
+    forward_compiler_warnings(&warnings);
     Ok(CProgram { binary })
+}
+
+/// Forward nonempty, already-decoded tool stderr with one trailing newline.
+/// This bypasses diagnostic localization/modes because it is the host compiler's
+/// own report; `run_compiler` has already removed its trailing whitespace.
+fn forward_compiler_warnings(stderr: &str) {
+    if !stderr.is_empty() {
+        eprintln!("{stderr}");
+    }
 }
 
 #[cfg(test)]

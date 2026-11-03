@@ -213,10 +213,8 @@ fn a_private_function_stays_static_in_a_module_unit() {
 
 #[test]
 fn an_export_annotation_is_ignorable_in_package_emission() {
-    // The package assembly marks every unit (entry or not) as package
-    // emission, so an `@ public` marker refuses nothing there: the export
-    // surface travels as the assembly's facts, not as generated C. Standalone
-    // emission keeps the marker's named refusal (`item_test.rs`).
+    // Export markers need no C representation in either emission route. Package linkage
+    // still depends on the assembly's resolved export facts, not on these annotations.
     let session = Session::new(
         DriverConfig::default()
             .with_target(Target::HirC)
@@ -238,6 +236,88 @@ fn an_export_annotation_is_ignorable_in_package_emission() {
         unit.code.contains("int64_t f_double_it(int64_t p_n) {"),
         "{}",
         unit.code
+    );
+}
+
+#[test]
+fn a_private_function_sharing_an_imports_symbol_takes_a_distinct_name() {
+    // A1: the importer's private `double_it` sanitizes to the same C symbol
+    // the import declares (`f_double_it`). The import's symbol is reserved
+    // file-scope, so the private function must take a suffixed C name —
+    // otherwise its `static` definition owns the identifier and the import
+    // call would run the local body.
+    let session = Session::new(
+        DriverConfig::default()
+            .with_target(Target::HirC)
+            .with_dev_locale_root(),
+    );
+    let mut analyzed = analyze_source(
+        &session,
+        "unit.fab",
+        "fn double_it(int n) → int {\n    return n * 3\n}\n\nmain {\n    print double_it(7)\n}\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("analysis");
+    let mut interner = radix_lexer::Interner::new();
+    let member = member_symbol(&mut interner);
+    let mut emitter = CCodegen::new(&analyzed.hir, &analyzed.interner);
+    let mut facts = FxHashMap::default();
+    let numerus = analyzed.types.intern(radix_types::Type::Primitive(
+        radix_types::Primitive::Numerus,
+    ));
+    facts.insert((BINDING, member), plain_function_fact(numerus));
+    emitter.set_imported_functions(facts);
+    let code = emitter
+        .generate_package_unit(&analyzed.hir, &analyzed.types, false)
+        .expect("package unit")
+        .code;
+    assert!(
+        code.contains("static int64_t f_double_it_1(int64_t);"),
+        "the private function takes a distinct C name: {code}"
+    );
+    assert!(
+        code.contains("f_double_it_1(INT64_C(7))"),
+        "its calls follow the distinct name: {code}"
+    );
+    assert!(
+        !code.contains(" f_double_it(") && !code.contains(" f_double_it;"),
+        "no definition or prototype may claim the import's symbol: {code}"
+    );
+}
+
+#[test]
+fn a_package_wide_arena_forces_the_runtime_include() {
+    // A3: the package-wide arena decision re-emits a unit that uses nothing
+    // from the runtime with `faber_arena` in every signature; the type lives
+    // in `faber.h`, so the arena forces the include.
+    let session = Session::new(
+        DriverConfig::default()
+            .with_target(Target::HirC)
+            .with_dev_locale_root(),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "unit.fab",
+        "main {\n}\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("analysis");
+    let mut emitter = CCodegen::new(&analyzed.hir, &analyzed.interner);
+    let without_arena = emitter
+        .generate_package_unit(&analyzed.hir, &analyzed.types, false)
+        .expect("package unit without the arena")
+        .code;
+    assert!(
+        !without_arena.contains("#include \"faber.h\""),
+        "a unit that uses nothing includes nothing: {without_arena}"
+    );
+    let with_arena = emitter
+        .generate_package_unit(&analyzed.hir, &analyzed.types, true)
+        .expect("package unit with the arena")
+        .code;
+    assert!(
+        with_arena.contains("#include \"faber.h\""),
+        "the forced arena threads `faber_arena` through the unit: {with_arena}"
     );
 }
 

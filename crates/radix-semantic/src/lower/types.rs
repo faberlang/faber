@@ -1,31 +1,31 @@
-//! Type syntax lowering for the HIR boundary.
+//! Parsed type syntax to semantic types during AST-to-HIR lowering.
 //!
-//! Parser type expressions carry surface spelling, spans, modifiers, and generic
-//! argument syntax. This module turns that syntax into interned semantic
-//! [`TypeId`] values that the resolver, typechecker, and code generators can
-//! compare cheaply and share consistently.
+//! These `Lowerer` methods consume `TypeExpr`/`GenericArgExpr`/`FiguraExpr` nodes using the
+//! current resolver, lexical generic/local scopes, locale pack, interner, and type/index arenas.
+//! Syntax symbols and resolver metadata must describe the same lowering run; callers establish
+//! those scopes before entering these methods. Returned `TypeId`s and `IndexId`s belong to that
+//! same table; declaration and expression lowerers store them in HIR. Optional authored-form capture
+//! also records source spellings and child witnesses in the presentation sidecar. Resolution's own
+//! syntax-to-type path lives in `passes::resolve`; type compatibility, inference solving, and
+//! operation legality live in `passes::typecheck`, not here.
 //!
-//! INVARIANTS
-//! ==========
-//! - Primitive and collection names are recognized by spelling before ordinary
-//!   symbol lookup so `textus`, `lista<T>`, and friends remain language types,
-//!   not user definitions.
-//! - Named user types must resolve to type-bearing symbols: structs, enums,
-//!   interfaces, aliases, or type parameters.
-//! - Nullable unions use the canonical `T ∪ nihil` boundary: `nihil` members
-//!   are stripped, the remaining members are deduplicated, and presence of
-//!   `nihil` wraps the result in `Option`.
-//! - `ignotum` is treated as an ordinary primitive/top type spelling here, not
-//!   as nullability sugar.
-//! - Syntax errors in type positions lower to `Type::Error` after recording a
-//!   diagnostic so later phases can continue without guessing.
+//! Builtin and locale-bound names are tried before user type lookup. User heads resolve to
+//! type-bearing definitions, with generic declaration metadata directing type versus size
+//! arguments and local defaults. Nullable unions remove `nihil`, sort/deduplicate the remaining
+//! members by semantic equality, and wrap the result in `Option`. Access markers wrap the base
+//! before the parser nullable flag is applied. Generic argument order and matrix row/column order
+//! remain positional; tensor shape terms share the index arena rather than becoming type arguments.
 //!
-//! MODIFIER ORDER
-//! ==============
-//! References (`de`/`in`) are applied to the lowered base type before the
-//! parser-level nullable flag is applied. That preserves the AST contract
-//! exactly; newer source should prefer explicit union nullability where the
-//! grammar allows it.
+//! Callers establish the active lexical and signature contexts before lowering. Authored capture
+//! is non-nesting and records a witness for each supplied site; it does not make those sites unique
+//! or prove types are solved. A returned carrier can still contain inference holes or error children:
+//! consumers must retain diagnostics, not interpret an arena ID as proof of successful analysis.
+//! This module mutates arenas, inference/synthetic counters, presentation, and the lowerer's
+//! diagnostic buffer, not files or processes. Invalid forms generally record diagnostics and
+//! recover with error types, unspecified indices, or partial carriers; helper `Result`/`Option`
+//! failures follow the local caller's policy and are not transactional. The outer lowering
+//! coordinator returns HIR and diagnostics together; the semantic coordinator in `lib.rs` stops
+//! a run with recorded lowering errors before typechecking.
 
 use super::Lowerer;
 use crate::{
@@ -43,14 +43,20 @@ use radix_types::{
     evaluate_index_dimension,
 };
 
+/// Recovery message for an unsupported primary expression inside a spelled size lift.
 const FIGURA_LIFT_PRIMARY_MSG: &str =
     "size lift extent expects a natural literal, a name, or a parenthesized expression";
 
-/// Size-type Z3: a bare value name in an annotation extent position is the
-/// invisible int→size crossing; the spelled `size <name>` lift is the
-/// did-you-mean. Locale rows live under SEM008 beside the slot refusal.
+/// Diagnostic identity for an unlifted value binding used as an annotation extent.
+///
+/// A spelled `size <name>` lift is the suggested explicit crossing. Signature positions leave
+/// their own crossing diagnostic to the signature checker instead of reporting this issue.
 const ISSUE_ANNOTATION_EXTENT_BARE_VALUE_NAME: &str = "annotation_extent_bare_value_name";
 
+/// Adapt parser-ambiguous bare names to type syntax; size/range arguments cannot be adapted.
+///
+/// The synthesized name has long form and no modifiers or positional label. This helper does
+/// not resolve the name, so width-marker consumers can still recognize reserved spellings.
 fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
     match arg {
         GenericArgExpr::Type(ty) => Some(ty.clone()),
@@ -66,41 +72,63 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
     }
 }
 
+/// Adapt a whole argument list or return `None` at the first size/range argument.
+///
+/// Empty input succeeds with an empty vector; no diagnostics or interning occur here.
 fn generic_type_exprs(params: &[GenericArgExpr]) -> Option<Vec<TypeExpr>> {
     params.iter().map(generic_type_expr).collect()
 }
 
 impl Lowerer<'_> {
-    /// Lower a parser type expression into the interned semantic type table.
+    /// Lower an ordinary type occurrence into this lowerer's semantic type table.
     ///
-    /// This is the only HIR-lowering entry point that may turn type syntax into
-    /// reusable `TypeId`s. It preserves source span context for diagnostics,
-    /// normalizes nullable unions, and applies AST modifiers in parser order
-    /// without resolving type compatibility. Bind declarations and other
-    /// ordinary type positions keep the scalar-marker rejection; parameter
-    /// positions use [`Self::lower_parameter_type`] so scalar `ref`/`mut`
-    /// markers can describe the parameter ABI.
+    /// Supply syntax whose symbols belong to this lowerer's interner; its active lexical and
+    /// resolver scopes determine name lookup. Returns an ID in its borrowed type table, possibly
+    /// containing inference holes or error children; diagnostics accumulate in the lowerer rather
+    /// than a `Result`. The current diagnostic span is updated during traversal, not restored.
+    /// Nullable unions and access wrappers are normalized without checking type compatibility.
+    ///
+    /// Ordinary bindings retain scalar access-marker rejection. Parameter positions use
+    /// `lower_parameter_type` so scalar `ref`/`mut` markers can describe the parameter ABI;
+    /// authored source sites use `lower_authored_type` to retain presentation. This entry does not
+    /// start authored capture, but contributes child forms if a capture is already active.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an accessed resolved type/index ID or symbol is out of bounds in the lowerer's
+    /// companion arenas. Arena ownership is a caller invariant, not checked by this entry point.
     pub fn lower_type(&mut self, ty: &TypeExpr) -> TypeId {
         self.lower_type_with_context(ty, false, false)
     }
 
-    /// Lower a type written in a parameter slot.
+    /// Lower a parameter-slot type with scalar `ref`/`mut` ABI markers admitted.
     ///
-    /// `ref`/`mut` on scalar parameters are intentional ABI markers, while
-    /// `own`/`copy` remain rejected on scalars and all markers remain rejected
-    /// in ordinary binding/type positions.
+    /// `own`/`copy` are still rejected on scalars. This helper does not increment signature
+    /// nesting or forbid inference holes; the carrying declaration establishes that context.
+    /// Recovery and arena effects match `lower_type`.
     pub(super) fn lower_parameter_type(&mut self, ty: &TypeExpr) -> TypeId {
         self.lower_type_with_context(ty, true, false)
     }
 
-    /// Lower an authored type occurrence and record its form tree.
+    /// Lower an authored type occurrence and append its presentation witness at `site`.
     ///
-    /// Performs exactly one recursive lowering with the same positional
-    /// context as the presentation-free entries (parameter slots allow scalar
-    /// `ref`/`mut`; signature slots reject holes), returns the same `TypeId`
-    /// the caller stores today, and pushes the completed [`HirTypeForm`] onto
-    /// the presentation sidecar keyed by `site`. Internal and synthesized
-    /// types keep using the presentation-free lowering entries.
+    /// `site` identifies the owner and slot in the same HIR run; it is recorded without checking
+    /// uniqueness. `allow_scalar_ref_mut` selects parameter-style scalar markers, while
+    /// `signature_position` rejects a root `_`, standalone `∪`, or field-list hole. These flags
+    /// do not set `signature_type_nesting`; declaration callers establish that extent context.
+    ///
+    /// Returns the same table-local type ID as ordinary lowering in that context, and appends one
+    /// `radix_hir::HirAuthoredTypeUse`. Named heads retain spelled paths; semantic wrappers keep
+    /// access/nullability separate from the authored base. Early failure still records a fallback
+    /// semantic witness, possibly error-typed. Diagnostics, arenas, and counters change as for
+    /// `lower_type`; synthesized occurrences need not use this presentation-recording entry.
+    ///
+    /// # Panics
+    ///
+    /// With debug assertions enabled, panics if an authored capture is already active. Nested
+    /// source nodes use the existing frame stack rather than recursively opening another authored
+    /// site. The caller must also supply valid table-local IDs and symbols through the lowerer's
+    /// companion state; invalid arena/interner accesses can panic as in presentation-free lowering.
     pub fn lower_authored_type(
         &mut self,
         site: radix_hir::HirTypeSite,
@@ -135,11 +163,11 @@ impl Lowerer<'_> {
         ty_id
     }
 
-    /// Lower a type written in a signature clause (return or error channel).
+    /// Lower a return/error signature slot while suppressing annotation-extent diagnostics.
     ///
-    /// Ruling (g): signature slots stay explicit — `_` and a standalone `∪`
-    /// are inference holes and are rejected here. Holes stay legal in local
-    /// bindings (`const _ v`, `const ∪ v`).
+    /// Root `_`, standalone `∪`, and field-list holes are rejected; this positional flag is not
+    /// recursively propagated to every child type. Local binding holes remain legal. The nesting
+    /// counter is restored after the call, while diagnostics and arena additions are retained.
     pub(super) fn lower_signature_type(&mut self, ty: &TypeExpr) -> TypeId {
         self.signature_type_nesting += 1;
         let lowered = self.lower_type_with_context(ty, false, true);
@@ -160,6 +188,11 @@ impl Lowerer<'_> {
         self.lower_type(ty)
     }
 
+    /// Central dispatch with independent root-hole, scalar-marker, and presentation contexts.
+    ///
+    /// Root-hole rejection must precede the frame push so an early return cannot leave a child
+    /// frame on the authored-form stack. Base, marked, and final IDs are kept separately to retain
+    /// the source carrier beneath access/nullability wrappers in presentation.
     fn lower_type_with_context(
         &mut self,
         ty: &TypeExpr,
@@ -354,12 +387,11 @@ impl Lowerer<'_> {
 
     /// Complete one authored form node from its frame.
     ///
-    /// The witness is the base carrier before access and nullable wrappers;
-    /// the head records how the author spelled that fact. Function types,
-    /// unions, and intersections are
-    /// witness-only: their canonical shapes have no 1:1 authored-child
-    /// correspondence (param modes, `∪ nihil` stripping, sort/dedup), so they
-    /// keep no child forms and re-emit canonically.
+    /// The witness is the base carrier before access and nullable wrappers; the head records
+    /// how the author spelled that fact. `union_form_children: None` means no unambiguous nullable
+    /// child list survived normalization. Function types and intersections retain no child forms.
+    /// Unions keep only the single non-`nihil` child of a nullable union when available; other
+    /// union shapes re-emit canonically because sorting/deduplication loses positional matching.
     fn complete_type_form(
         expr: &TypeExpr,
         ty: TypeId,
@@ -399,10 +431,13 @@ impl Lowerer<'_> {
                             negative: *negative,
                         }
                     }
-                    RangeBoundExpr::Name { name, lifted, .. } => radix_hir::HirRangeBound::Name {
-                        name: name.name,
-                        lifted: *lifted,
-                    },
+                    RangeBoundExpr::Name { name, lifted, .. }
+                    | RangeBoundExpr::Affine { name, lifted, .. } => {
+                        radix_hir::HirRangeBound::Name {
+                            name: name.name,
+                            lifted: *lifted,
+                        }
+                    }
                 };
                 Some(radix_hir::HirTypeFormArg::Range(
                     radix_hir::HirRangeArgument {
@@ -425,14 +460,13 @@ impl Lowerer<'_> {
 
     /// Normalize a source union into the canonical semantic union/option shape.
     ///
-    /// `T ∪ nihil` is the source spelling for nullable value types. HIR stores
-    /// that as `Option<T>` so typecheck and codegen have one nullability shape
-    /// to reason about, while non-null unions remain explicit `Type::Union`
-    /// values after duplicate members are removed.
-    /// Lower a source union. Returns the union's type id and, when a
-    /// `de`/`in` marker hoists onto an optional union (Option A), the hoisted
-    /// mode: the caller applies it through the ordinary marker path so the
-    /// authored-form capture records the wrapper (`de Node ∪ none`).
+    /// Normalization maps `T ∪ nihil` to `Option<T>` and collapses a singleton non-null union to
+    /// that member. Larger non-null unions remain `Type::Union` after duplicate removal.
+    ///
+    /// Non-null members are sorted and deduplicated with semantic equality. Empty input or a
+    /// union containing only `nihil` records an error. The second result is an access mode to
+    /// apply around the completed optional union, not around its member; `None` means no mode
+    /// was eligible to hoist. Authored-form capture records that outer wrapper at the caller.
     fn lower_union_type(
         &mut self,
         members: &[TypeExpr],
@@ -442,16 +476,9 @@ impl Lowerer<'_> {
             return (self.types.intern(Type::Error), None);
         }
 
-        // Option A (operator ruling 2026-10-15): a `de`/`in` access marker
-        // written before the first member of an optional union — `ref Node ∪
-        // none`, `mut Node ∪ none` — applies to the whole optional cell, so
-        // the marker wraps the option (`Ref(Option(Node))`). Only the two
-        // re-pointable markers hoist, only when exactly one member carries a
-        // top-level mode, and only when the union is optional (a `nihil`
-        // member is present); any other shape keeps the
-        // `nested_access_marker` refusal. An optional scalar is still
-        // `scalar_access_marker`: the ruling refuses `ref` over plain scalars
-        // and over optional scalars alike.
+        // A single de/in marker on any member can wrap the completed optional cell rather
+        // than a stored element. Multiple markers and nonoptional unions do not receive that
+        // wrapper. Scalar rejection still applies to the marked member itself before wrapping.
         let mut marked_member: Option<usize> = None;
         let mut seen_modes = 0;
         for (index, member) in members.iter().enumerate() {
@@ -482,18 +509,10 @@ impl Lowerer<'_> {
             cleaned.push(lowered);
         }
 
-        // BO-S-4: collect → sort → adjacent dedup (O(n log n + n·equals))
-        // instead of O(n²) pairwise is_distinct_union_member scans.
-        //
-        // Repair (fbe894af): the sort key must cluster `equals`-true members.
-        // `Vec::dedup_by(equals)` only removes *adjacent* equals-equal
-        // members, and the raw `TypeId` ordinal does not guarantee that a
-        // `Type::Alias` and the type it resolves to land next to each other
-        // (aliases are interned at resolve time, so an unrelated member can
-        // sort between them). `union_member_sort_key` resolves that: it peels
-        // top-level alias chains and normalizes the numerus/fractus coercion
-        // pairs, so `equals(a, b)` implies `key(a) == key(b)` and every
-        // equals-true pair is adjacent before the dedup.
+        // Sorting replaces quadratic pairwise scans, but raw TypeId order alone would split
+        // alias/equivalent primitive members around unrelated types. The semantic sort key
+        // clusters aliases and numeric equivalences before adjacent deduplication; the raw ID
+        // is only a tie-breaker for deterministic representative order.
         cleaned.sort_by_key(|id| (self.types.union_member_sort_key(*id).0, id.0));
         cleaned.dedup_by(|a, b| self.types.equals(*a, *b));
 
@@ -526,8 +545,8 @@ impl Lowerer<'_> {
 
     /// Lower the mode-carrying member of a hoisted optional union: the
     /// marker moves to the union, so the member lowers bare. The scalar
-    /// refusal (`ref int ∪ none`) fires on the member itself — the ruling
-    /// refuses `ref` over plain scalars and over optional scalars alike.
+    /// refusal (`ref int ∪ none`) fires on the member itself, because wrapping a scalar in
+    /// an option does not make a scalar access marker valid.
     fn lower_hoisted_union_member(&mut self, member: &TypeExpr) -> TypeId {
         let bare = TypeExpr {
             mode: None,
@@ -543,10 +562,10 @@ impl Lowerer<'_> {
 
     /// Normalize a source intersection into the canonical semantic shape.
     ///
-    /// BO-S-4-identical to union lowering: collect → sort → adjacent dedup,
-    /// single-member collapse to the member. R2: operands are nominal-only
-    /// (interface/struct/alias-of-nominal); primitive operands are rejected —
-    /// the widening-lattice meet is deferred semantics, not sugar.
+    /// Sort and deduplicate as for unions, collapsing a single remaining member. The explicit
+    /// operand check rejects direct `Type::Primitive` values; it does not peel aliases or enforce
+    /// a complete nominal-only predicate. Later type rules must not infer such a proof from
+    /// construction here. Empty input records an error and returns `Type::Error`.
     fn lower_intersection_type(&mut self, members: &[TypeExpr]) -> TypeId {
         if members.is_empty() {
             self.error("empty_intersection_type");
@@ -574,6 +593,9 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower an argument required to be a type, recovering size/range mismatches as error types.
+    ///
+    /// Explicit type nodes reject nested access markers; bare names take ordinary named lookup.
     fn lower_generic_type_arg(&mut self, arg: &GenericArgExpr) -> TypeId {
         match arg {
             GenericArgExpr::Type(ty) => self.lower_nested_type(ty),
@@ -589,6 +611,12 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Interpret size syntax, `_`, natural spellings, or declared size parameters as index terms.
+    ///
+    /// `None` means no index was produced. Wrong sorts/ranges emit diagnostics, but errors from
+    /// an explicit `Size(figura)` are currently discarded by `.ok()` rather than reported here.
+    /// Successful nested interning is retained on failure; callers choose an error type or an
+    /// `IndexExpr::Unspecified` recovery term.
     fn lower_generic_index_arg(&mut self, arg: &GenericArgExpr) -> Option<IndexId> {
         match arg {
             GenericArgExpr::Size(figura) => self.lower_figura_expr(figura).ok(),
@@ -630,6 +658,9 @@ impl Lowerer<'_> {
             .is_some_and(|symbol| symbol.kind == crate::SymbolKind::IndexParam)
     }
 
+    /// Admit only declared lexical/resolver size parameters, diagnosing other bare names.
+    ///
+    /// Unlike figura extent lowering, this path does not admit runtime local value bindings.
     fn lower_named_index_arg(&mut self, ident: &Ident) -> Option<IndexId> {
         match self.lexical_generic_param_kind(ident.name) {
             Some(GenericParamKind::Magnitudo) => {
@@ -650,6 +681,12 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower a generic argument without declaration-sort guidance.
+    ///
+    /// Explicit size syntax and recognized size-parameter names produce `AppliedArg::Size`;
+    /// `_` remains a type hole. A failed size conversion yields `IndexExpr::Unspecified` so the
+    /// argument remains positional; that sentinel is recovery, not a fresh inference variable.
+    /// Ranges are invalid here and recover as a type error.
     pub(super) fn lower_applied_arg(&mut self, arg: &GenericArgExpr) -> AppliedArg {
         match arg {
             GenericArgExpr::Size(_) => self
@@ -705,10 +742,10 @@ impl Lowerer<'_> {
     }
 
     /// Lower a named declaration's explicit prefix and append its declared
-    /// trailing defaults. This is the type-application counterpart of the
-    /// GPD-3 callable binder: positional explicit arguments are sort-checked,
-    /// only a defaulted suffix may be omitted, and a required omission fails
-    /// before an incomplete `Type::Applied` can escape lowering.
+    /// trailing defaults. Positional explicit arguments are sort-checked, only a defaulted suffix
+    /// may be omitted, and a required omission returns `None` after an arity diagnostic. Argument
+    /// kind errors can instead produce recovery arguments in `Some`. Without descriptors, the
+    /// declaration-kind list (if present) directs lowering but supplies no defaults.
     fn lower_declared_applied_args(
         &mut self,
         def_id: crate::DefId,
@@ -758,8 +795,10 @@ impl Lowerer<'_> {
 
     /// Lower applied arguments under an ordered declaration-kind list.
     ///
-    /// `None` keeps the undirected legacy path for callees whose declaration
-    /// kinds are unknown (builtins, identity-less legacy interfaces).
+    /// `None` uses syntax-directed lowering for heads with unknown declaration kinds. A known
+    /// list dictates each argument's sort; mismatches produce positional recovery values. If
+    /// lengths differ, an arity diagnostic is recorded and `zip` processes only the shared
+    /// prefix, so the returned vector is not a proof of a complete application.
     fn lower_applied_args_directed(
         &mut self,
         kinds: Option<&[GenericParamKind]>,
@@ -842,6 +881,11 @@ impl Lowerer<'_> {
     /// arity rules. User names must resolve to symbols that actually denote
     /// types; values, functions, and unresolved names become `Type::Error`
     /// rather than leaking expression-level definitions into type syntax.
+    ///
+    /// Local declaration descriptors supply trailing defaults. Imported heads reuse their imported
+    /// identity and available kind metadata, rather than synthesizing a nominal definition here.
+    /// A bare selective import returns that type directly; unlike the qualified import path, this
+    /// branch does not independently require explicit generic arguments.
     fn lower_named_type(&mut self, name: &Ident, params: &[GenericArgExpr]) -> TypeId {
         self.current_span = name.span;
 
@@ -868,8 +912,8 @@ impl Lowerer<'_> {
         }
 
         let Some(def_id) = self.resolver.lookup_type(name.name) else {
-            // A selectively imported type (D22.5) is the imported `TypeId`
-            // itself, exactly as its qualified `module.Type` path lowers.
+            // Selective and qualified imports must share the imported TypeId, rather than
+            // manufacturing a new local nominal identity from the authored spelling.
             if let Some(type_id) = self.resolver.lookup_selective_import_type(name.name) {
                 self.record_imported_named_head(type_id, vec![name.name], !params.is_empty());
                 if params.is_empty() {
@@ -929,6 +973,8 @@ impl Lowerer<'_> {
         if args.is_empty() {
             return base;
         }
+        // Preserve the alias identity while substituting a type-only body. Size witnesses must
+        // stay in Applied arguments for index-aware substitution, not enter the type-only map.
         if symbol_kind == crate::SymbolKind::TypeAlias && has_declared_params && !params.is_empty()
         {
             let descriptors = self
@@ -961,8 +1007,10 @@ impl Lowerer<'_> {
 
     /// Lower the builtin primitive, word-policy, width, and SQL-row names.
     ///
-    /// Returns `None` when `name_str` is not one of these builtins, so the
-    /// caller can continue with the frame, shape, and user-type paths.
+    /// Returns `None` when `name_str` is not one of these builtins, so the caller can continue
+    /// with frame and user-type lookup. A recognized name returns `Some` even when its arguments
+    /// are invalid and the ID denotes `Type::Error`; that failure must not fall through to a
+    /// user declaration of the same name.
     fn lower_primitive_named_type(
         &mut self,
         name_str: &str,
@@ -1023,7 +1071,7 @@ impl Lowerer<'_> {
             return Some(ty);
         }
 
-        // SQL row: dynamic column map (faber::Valor per column).
+        // The dynamic SQL-row carrier is a text-keyed map with valor cells.
         if name_str == "series" {
             if !params.is_empty() {
                 self.error("series_params");
@@ -1074,8 +1122,8 @@ impl Lowerer<'_> {
         params: &[GenericArgExpr],
     ) -> Option<TypeId> {
         if name_str == "sermo" && !params.is_empty() {
-            // `sermo<O, R>` (D6.11); bare `sermo` is `sermo<valor, valor>`
-            // and resolves through the ordinary builtin symbol.
+            // Bare `sermo` resolves through the ordinary builtin symbol; only an explicit
+            // opener/reply pair needs the typed conversation carrier here.
             let Some(def_id) = crate::builtins::frame_types::sermo_def_id(self.resolver) else {
                 self.error("sermo_missing_builtin");
                 return Some(self.types.intern(Type::Error));
@@ -1086,11 +1134,9 @@ impl Lowerer<'_> {
             };
             let opener = self.lower_generic_type_arg(opener);
             let reply = self.lower_generic_type_arg(reply);
-            // Authored-form capture: the conversation word names the builtin
-            // definition and keeps both authored child forms. Finalize erases
-            // `sermo<O, R>` to the bare carrier (D6.11), which canonicalizes
-            // the children's witnesses without dropping the authored
-            // arguments, so re-emission can print `sermo<numerus, numerus>`.
+            // Record the builtin identity beside both authored child forms. Finalization
+            // erases the typed conversation carrier, but re-emission still needs its spelled
+            // opener/reply arguments rather than just the bare semantic frame.
             if let Some(frame) = self.form_frames.last_mut() {
                 frame.named = Some((def_id, vec![name.name]));
             }
@@ -1174,7 +1220,10 @@ impl Lowerer<'_> {
         None
     }
 
-    /// Lower `iuncta<...>` into a monomorphic tuple of element types.
+    /// Lower `iuncta<...>` into a monomorphic tuple, including the empty tuple.
+    ///
+    /// Each slot must be an explicit type node; malformed or union-hole slots become error
+    /// children rather than deleting positions. Ordinary `_` holes are left for inference.
     fn lower_iuncta_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         let elements: Vec<TypeId> = params
             .iter()
@@ -1201,11 +1250,11 @@ impl Lowerer<'_> {
 
     /// Lower `ratio<label: T, …>` into interned `Type::Record`.
     ///
-    /// Labels become the record field keys and never enter any other type's
-    /// identity. Parser already requires a label on every ratio slot.
-    /// `_` lowers as a monomorphic hole (solved later from the field witness);
-    /// a standalone `∪` is not a valid ratio element and is rejected here so
-    /// the issue points at the slot instead of leaking WARN017.
+    /// Labels supply the semantic field-map keys; source order is not part of that map. The
+    /// parser is expected to supply a label on every slot: this helper silently skips unlabeled
+    /// slots and diagnoses/skips non-type arguments. `_` remains an inference hole; a standalone
+    /// `∪` becomes an error field type with a slot-specific diagnostic rather than a later
+    /// unsolved-union warning.
     fn lower_ratio_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         let mut fields = Vec::with_capacity(params.len());
         for arg in params {
@@ -1228,6 +1277,10 @@ impl Lowerer<'_> {
         self.types.record(fields)
     }
 
+    /// Dispatch locale-pack bindings that have direct semantic constructors here.
+    ///
+    /// `None` means no pack, no binding, or a family deliberately handled by canonical-name or
+    /// dedicated syntax paths. `Some(Type::Error)` instead means a recognized binding failed.
     fn lower_locale_pack_type(&mut self, name: &str, params: &[GenericArgExpr]) -> Option<TypeId> {
         let binding = self.locale_pack?.type_binding_kind(name)?;
         match binding {
@@ -1250,20 +1303,10 @@ impl Lowerer<'_> {
                 Some(self.lower_tensor_edge_policy_type(policy, params))
             }
             crate::locale::TypeBindingKind::Ratio => Some(self.lower_ratio_type(params)),
-            // The tensor family lower through dedicated shape/width syntax
-            // (`TypeExprKind::Tensor(elem, figura)` etc.), never through a flat
-            // type-argument list. Fall through to the hardcoded name paths in
-            // `lower_named_type`, which report `tensor_incomplete` etc. for
-            // bare (incomplete) family spellings.
-            // Census relational type names are reader-surface rows only in S2
-            // (no HIR/MIR type yet; the real surface is S3/S4). Fall through to
-            // the hardcoded name paths in `lower_named_type` (bare `series`
-            // keeps its dynamic row-map special case).
-            // `erratum<T>` identity lowering lands in the follow-up unit.
-            // `trapped<R, T>` lowers by its canonical registry name until the
-            // trap unit wires the localized spelling through.
-            // Conversation-family names lower through the builtin frame
-            // structs by their canonical Latin name in `lower_named_type`.
+            // Shape families require dedicated TypeExprKind nodes, not a flat argument list.
+            // Other rows have no direct constructor in this locale dispatcher and continue
+            // through canonical-name lookup. In particular, bare series keeps its dynamic
+            // row-map special case and frame names use registered builtin definitions.
             crate::locale::TypeBindingKind::TensorFamily(_)
             | crate::locale::TypeBindingKind::Relational(_)
             | crate::locale::TypeBindingKind::Erratum
@@ -1272,6 +1315,7 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Intern a policy marker with no arguments; any supplied argument is a primitive-arity error.
     fn lower_tensor_edge_policy_type(
         &mut self,
         policy: crate::BuiltinTensorEdgePolicy,
@@ -1284,10 +1328,13 @@ impl Lowerer<'_> {
         self.types.tensor_edge_policy(policy)
     }
 
+    /// Route capacity-bearing text and precision-bearing instants before rejecting primitive args.
+    ///
+    /// Width spellings and integer-policy wrappers use their separate named-type paths; this
+    /// constructor otherwise accepts only a bare primitive and records an error on parameters.
     fn lower_primitive_type(&mut self, prim: Primitive, params: &[GenericArgExpr]) -> TypeId {
-        // Bounded textus/ascii/octeti capacities are index arguments, not type
-        // arguments. Lower this family before the width/type-only helper so a
-        // literal capacity reaches the shared IndexExpr arena.
+        // Textus/ascii capacities are index arguments, not types. Handle them before the
+        // type-only adapter so literal and symbolic capacities enter the shared index arena.
         if matches!(prim, Primitive::Ascii | Primitive::Textus) {
             return self.lower_bounded_primitive(prim, params);
         }
@@ -1317,6 +1364,11 @@ impl Lowerer<'_> {
         self.types.primitive(prim)
     }
 
+    /// Lower bare or single-capacity ascii/textus, retaining holes or parameters as index terms.
+    ///
+    /// The caller selects only `Ascii` or `Textus`. Ascii formatting hints are refused as
+    /// capacities; wrong arity and failed index conversion recover with `Type::Error`.
+    /// Capacity solving and store checks are later responsibilities.
     fn lower_bounded_primitive(&mut self, prim: Primitive, params: &[GenericArgExpr]) -> TypeId {
         match params {
             [] => self.types.primitive(prim),
@@ -1348,6 +1400,7 @@ impl Lowerer<'_> {
     }
 }
 
+/// Distinguish bare ascii format hints from capacity names in either parser argument shape.
 fn generic_arg_is_ascii_format_hint(
     param: &GenericArgExpr,
     interner: &radix_lexer::Interner,
@@ -1366,8 +1419,10 @@ fn generic_arg_is_ascii_format_hint(
     }
 }
 
-/// Signature of one sized-word lowering entry ([`crate::numeric_width`]'s
-/// `lower_modular_word`/`lower_trapping_word`/`lower_saturating_word`).
+/// Signature shared by the non-ranged integer-policy constructors in `crate::numeric_width`.
+///
+/// The helper interns a type and reports typed issues through the callback. The lowerer converts
+/// only the first issue to its source-located diagnostic, independently of the returned type.
 type WordLowering = fn(
     &[TypeExpr],
     &radix_lexer::Interner,
@@ -1376,6 +1431,7 @@ type WordLowering = fn(
 ) -> TypeId;
 
 impl Lowerer<'_> {
+    /// Select wrapping integer semantics while sharing ranged and width-marker validation.
     fn lower_modular_word_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         self.lower_word_type(
             params,
@@ -1384,6 +1440,7 @@ impl Lowerer<'_> {
         )
     }
 
+    /// Select trapping integer semantics while sharing ranged and width-marker validation.
     fn lower_trapping_word_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         self.lower_word_type(
             params,
@@ -1392,6 +1449,7 @@ impl Lowerer<'_> {
         )
     }
 
+    /// Select saturating integer semantics while sharing ranged and width-marker validation.
     fn lower_saturating_word_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         self.lower_word_type(
             params,
@@ -1409,6 +1467,8 @@ impl Lowerer<'_> {
         policy: radix_types::IntPolicy,
         lower: WordLowering,
     ) -> TypeId {
+        // The ranged path needs the original syntax, including endpoint inclusivity. Converting
+        // to a type-only list first would reject the range before its policy can be checked.
         let mut ranged_issue = None;
         if let Some(ty) = crate::numeric_width::lower_ranged_word(
             policy,
@@ -1438,6 +1498,11 @@ impl Lowerer<'_> {
         ty
     }
 
+    /// Check collection arity and lower type arguments, except for index-bearing sequence forms.
+    ///
+    /// Lista, queue, and stack must be dispatched first because their capacity/range slots are
+    /// index syntax that a type-only adapter would reject. Other collections use their declared
+    /// `CollectionKind` arity and constructor; invalid arity yields an error type.
     fn lower_collection_type(
         &mut self,
         collection: CollectionKind,
@@ -1460,6 +1525,10 @@ impl Lowerer<'_> {
         collection.lower(self.types, &lowered)
     }
 
+    /// Lower an unbounded list, a capacity-index list, or a list with a trapping length range.
+    ///
+    /// Element errors remain in the carrier; a failed capacity index or wrong arity returns an
+    /// error type. The shared range helper reports only its first issue through this boundary.
     fn lower_lista_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         match params {
             [elem] => {
@@ -1492,6 +1561,10 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower queue/stack element types and an optional capacity index, preserving family identity.
+    ///
+    /// Called only for those two collection kinds; wrong arity or a different kind fails with
+    /// the collection arity diagnostic and an error type rather than defaulting to a list.
     fn lower_queue_stack_type(
         &mut self,
         collection: CollectionKind,
@@ -1537,10 +1610,8 @@ impl Lowerer<'_> {
     /// `type_id` is the imported base type; its definition identity is the
     /// struct, enum, interface or alias it names. A base that names no
     /// definition is an imported alias carried as its resolved body: with no
-    /// applied arguments it is recorded as an [`ImportedAlias`] head, and an
+    /// applied arguments it is recorded as an `ImportedAlias` head, and an
     /// applied one keeps the semantic head.
-    ///
-    /// [`ImportedAlias`]: radix_hir::HirTypeFormHead::ImportedAlias
     fn record_imported_named_head(
         &mut self,
         type_id: TypeId,
@@ -1568,6 +1639,12 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Resolve a namespace-qualified type using the first and last path segments.
+    ///
+    /// File-interface types already carry imported identity; exported local members fall back
+    /// to resolver declaration lookup. Middle path segments are retained in presentation but
+    /// are not traversed for namespace lookup here. Empty paths, non-module prefixes, unknown
+    /// members, and missing required arguments diagnose and return an error type.
     fn lower_qualified_type(&mut self, path: &[Ident], params: &[GenericArgExpr]) -> TypeId {
         let Some((namespace, type_name)) = path.first().zip(path.last()) else {
             self.error("empty_qualified_type_path");
@@ -1595,9 +1672,8 @@ impl Lowerer<'_> {
                 path.iter().map(|segment| segment.name).collect(),
                 !params.is_empty(),
             );
-            // Imported declarations carry their ordered declaration kinds on
-            // the file interface (S0-R1); kind mismatches fail closed instead
-            // of silently accepting any argument spelling.
+            // Imported declaration kinds preserve type/size argument distinctions across the
+            // file boundary; unknown metadata retains the undirected compatibility path.
             let decl_kinds = self
                 .resolver
                 .namespace_file_decl_param_kinds(namespace.name, type_name.name);
@@ -1648,8 +1724,10 @@ impl Lowerer<'_> {
         self.types.intern(Type::Error)
     }
 
-    /// Ruling 39(a): `inf` is never a tensor-family element; it has no device
-    /// layout. Reports `tensor_element_unbounded` and returns `true` on a hit.
+    /// Reject unbounded integer elements, which have no tensor-family device layout.
+    ///
+    /// Reports `tensor_element_unbounded` and returns `true` on a hit; it does not otherwise
+    /// establish that the element has a supported layout or is numeric.
     fn reject_unbounded_element(&mut self, elem_ty: TypeId) -> bool {
         if !crate::numeric_width::is_unbounded_integer_type(self.types, elem_ty) {
             return false;
@@ -1658,6 +1736,10 @@ impl Lowerer<'_> {
         true
     }
 
+    /// Construct a tensor with an interned shape, recording that shape in an active form frame.
+    ///
+    /// Unbounded integers and shape-lowering failures return an error type. Other element and
+    /// shape constraints remain for typechecking; successful shapes may still contain holes.
     fn lower_tensor_type(&mut self, elem: &TypeExpr, figura: &FiguraExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
@@ -1677,6 +1759,9 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Construct a vector from an element and scalar-width syntax, without target-width checking.
+    ///
+    /// Width errors and unbounded integer elements diagnose and return an error type.
     fn lower_vector_type(&mut self, elem: &TypeExpr, width: &FiguraExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
@@ -1691,6 +1776,9 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Construct a matrix with a row/column index pair, leaving target dimensions to typechecking.
+    ///
+    /// Rejects unbounded integer elements and failed outer-shape/index lowering.
     fn lower_matrix_type(&mut self, elem: &TypeExpr, shape: &FiguraExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
@@ -1705,6 +1793,10 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Construct a sparse tensor only after numeric-element admission and shape lowering.
+    ///
+    /// Unlike the dense constructors, this path explicitly checks `is_tensor_numeric_element`;
+    /// nonnumeric/unbounded elements and shape errors diagnose and return an error type.
     fn lower_sparsa_type(&mut self, elem: &TypeExpr, figura: &FiguraExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
@@ -1723,6 +1815,10 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Construct an atomic carrier only for an element accepted by `is_atomic_element_type`.
+    ///
+    /// Invalid elements record `atomic_element` and return `Type::Error`; no target-specific
+    /// atomic-operation support is established by constructing the carrier.
     fn lower_atomic_type(&mut self, elem: &TypeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if !crate::is_atomic_element_type(self.types, elem_ty) {
@@ -1732,6 +1828,10 @@ impl Lowerer<'_> {
         self.types.atomic(elem_ty)
     }
 
+    /// Unwrap a single width tuple and lower its term in extent context.
+    ///
+    /// Other tuple arities fail before lowering. The extent-nesting counter is restored even
+    /// when lowering returns an error.
     fn lower_vector_width_expr(&mut self, width: &FiguraExpr) -> Result<IndexId, &'static str> {
         let extent = match width {
             // The unwrapped single dim is still an extent position.
@@ -1745,6 +1845,10 @@ impl Lowerer<'_> {
         lowered
     }
 
+    /// Lower exactly two outer axes in extent context, restoring the counter on either axis error.
+    ///
+    /// This context-aware counterpart to `crate::lower_matrix_shape_expr` can use the lowerer's
+    /// local runtime bindings. It proves outer arity only; nested tuple axes are not refused here.
     fn lower_matrix_shape_expr(&mut self, shape: &FiguraExpr) -> Result<IndexId, &'static str> {
         let FiguraExpr::Tuple(dims) = shape else {
             return Err(crate::MATRIX_SHAPE_TWO_DIM_MSG);
@@ -1764,6 +1868,14 @@ impl Lowerer<'_> {
         lowered
     }
 
+    /// Intern shape terms using lexical size parameters before local runtime bindings or resolver
+    /// index parameters. Local parameter references use ordinals for portability; other locals
+    /// retain their definition ID. Root runtime names may represent whole shapes, whereas tuple
+    /// elements and vector/matrix axes enter the stricter extent context.
+    ///
+    /// Returns static messages for invalid terms/arithmetic. A bare runtime annotation extent can
+    /// also append a diagnostic and still return its runtime index term; success is not an absence
+    /// of diagnostics. No partially interned terms are rolled back.
     fn lower_figura_expr(&mut self, figura: &FiguraExpr) -> Result<IndexId, &'static str> {
         match figura {
             FiguraExpr::Infer => {
@@ -1788,13 +1900,10 @@ impl Lowerer<'_> {
                         .rev()
                         .find_map(|scope| scope.get(&ident.name).copied());
                     if let Some(binding) = local {
-                        // Size-type Z3: a bare value name in an extent
-                        // position is the invisible int→size crossing the
-                        // same-page test refuses. A declared size stays a
-                        // size term, a declared integer list keeps the
-                        // whole-shape value reading, a spelled `size` lift is
-                        // the spelled store, and a signature clause stands
-                        // down for the signature law's own refusal.
+                        // Bare ordinary values require an explicit size lift in annotation
+                        // extents. Declared size/list bindings already have admissible index
+                        // meaning. Signatures defer to their own crossing diagnostic instead
+                        // of issuing the annotation-specific suggestion here.
                         if self.figura_extent_nesting > 0
                             && self.figura_lift_nesting == 0
                             && self.signature_type_nesting == 0
@@ -1835,9 +1944,8 @@ impl Lowerer<'_> {
                 let lowered = dims
                     .iter()
                     .map(|dim| {
-                        // Tuple elements are the true extent positions the Z3
-                        // refusal guards; the root figura keeps the
-                        // whole-shape list reading.
+                        // Tuple children are extent positions; a root name retains its
+                        // distinct whole-shape value interpretation.
                         self.figura_extent_nesting += 1;
                         let lowered = self.lower_figura_expr(dim);
                         self.figura_extent_nesting -= 1;
@@ -1849,14 +1957,16 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower an explicit size lift with annotation-extent admission enabled for its payload.
+    ///
+    /// Negative primaries and bracketed shapes fail here; accepted forms reuse ordinary figura
+    /// terms rather than introducing a runtime conversion node. Lift nesting is always restored.
     fn lower_figura_lift(
         &mut self,
         extent: &radix_syntax::LiftExtent,
     ) -> Result<IndexId, &'static str> {
-        // The spelled lift lowers to the same index term as its payload; the
-        // negative-literal refusal already ran at resolve. The payload is the
-        // spelled store the same-page test requires, so it keeps its figura
-        // admission even where a bare value name is refused (Z3).
+        // Resolve already checks negative literal lifts. Keep a defensive refusal here and
+        // admit explicit scalar crossings without also issuing the bare-value suggestion.
         let figura = match extent {
             radix_syntax::LiftExtent::Literal(value) => FiguraExpr::Literal(*value),
             radix_syntax::LiftExtent::Name(ident) => FiguraExpr::Var(ident.clone()),
@@ -1870,6 +1980,12 @@ impl Lowerer<'_> {
         lowered
     }
 
+    /// Flatten constant offsets around one base and fold a dimension only when evaluation is known.
+    ///
+    /// Unknown bases retain an affine term. Checked composition/evaluation maps negative,
+    /// overflowing, or nonscalar arithmetic to the shared figura error messages. Adjacent offsets
+    /// are combined before evaluation so a temporarily negative subtraction can cancel with a
+    /// later addition; division remains a separate exact-arithmetic boundary.
     fn lower_figura_affine_expr(&mut self, figura: &FiguraExpr) -> Result<IndexId, &'static str> {
         let mut offset = 0i128;
         let base_expr = crate::figura::flatten_figura_affine(figura, &mut offset)

@@ -1,10 +1,15 @@
-//! Phase-error → [`Diagnostic`] conversion (monolith-owned; catalog specs come from `radix-semantic`).
+//! Convert phase-owned errors and lexer advisories into diagnostic transport values.
 //!
-//! These converters depend on lexer/parser/semantic error enums and therefore
-//! cannot live in `radix-diagnostics` without creating a Cargo cycle. Call sites
-//! keep the historical inherent-method names via the inherent impl block below
-//! once those types are co-located; until then free functions are used through
-//! the façade re-exports.
+//! The driver supplies a display filename, the exact source body used by the phase, and its
+//! byte-relative error spans. Conversion copies typed identities and named arguments, assigns a
+//! catalog code and phase, and attaches a containing source line. It does not localize messages,
+//! print, read files, or apply warning promotion; rendering and driver warning policy own those
+//! steps. Frontmatter line adjustment remains the driver's responsibility.
+//!
+//! These adapters live above `radix-diagnostics` because that transport crate must not depend on
+//! lexer, parser, or semantic phase implementations. Catalog lookup lives in `radix-semantic`;
+//! `super::render` consumes the resulting diagnostics. Locale suggestions are candidates until
+//! the shared filter has seen the file's parse and name-lookup errors.
 
 use crate::lexer::{LexError, LocaleSuggestion, MixedScriptAdvisory};
 use crate::parser::ParseError;
@@ -16,8 +21,10 @@ use radix_semantic::catalog_syntax;
 
 /// Normalize a lexer error using the diagnostic code catalog.
 ///
-/// Preserves the typed [`LexErrorKind`] on the diagnostic so programmatic
-/// consumers do not reconstruct identity from catalog codes or arg strings.
+/// Preserves the typed `LexErrorKind`, named arguments, and original byte span; the result is
+/// always an error in the lex phase. `source` must be the text against which the span was made,
+/// and `file` is a display identity, not a path to open. Source-line lookup clamps offsets, but
+/// the stored span is not repaired. No localization or I/O occurs.
 #[must_use]
 pub fn convert_from_lex_error(file: &str, source: &str, err: &LexError) -> Diagnostic {
     let spec = catalog_syntax::lex_spec(err.kind);
@@ -29,7 +36,11 @@ pub fn convert_from_lex_error(file: &str, source: &str, err: &LexError) -> Diagn
         .with_source_context(file, source, err.span)
 }
 
-/// Normalize a reader-locale spelling suggestion into a non-fatal warning.
+/// Normalize a reader-locale spelling suggestion into a non-fatal tool-phase warning.
+///
+/// Carries pack, spelling, and replacement facts under `LOCALE002`, with context from `source`
+/// at the suggestion's byte span. Supply the same source body used by the lexer. This does not
+/// decide whether a guess is appropriate; pass candidates through the shared suggestion filter.
 #[must_use]
 pub fn convert_from_locale_suggestion(file: &str, source: &str, suggestion: &LocaleSuggestion) -> Diagnostic {
     let spec = catalog::locale_suggestion_spec();
@@ -56,8 +67,15 @@ pub fn convert_from_locale_suggestion(file: &str, source: &str, suggestion: &Loc
 ///   overlaps its span: a parse error, or a name-lookup failure
 ///   (`SEM001:unknown_identifier`, `SEM008:undefined_name`).
 ///
-/// A valid identifier that is merely near a keyword therefore never draws a
-/// guess; a misspelled keyword or name that the compiler already rejected does.
+/// Supply only locale-suggestion candidates with their spelling arguments. The function does
+/// not check candidate codes: any candidate whose two spellings fold equally passes. Other
+/// candidates need spans on both sides and exact equality of the file strings, including
+/// matching empty filenames.
+/// Identical spans match, including identical empty spans; otherwise overlap is half-open.
+/// Candidate order and duplicates are preserved; empty input returns an empty vector.
+///
+/// This suppresses edit-distance guesses on accepted identifiers while retaining suggestions
+/// at rejected syntax or unknown names. It does not mutate the supporting diagnostics.
 #[must_use]
 pub fn convert_filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
     candidates
@@ -66,6 +84,7 @@ pub fn convert_filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostic
         .collect()
 }
 
+/// Compare normalized spelling keys, not edit distance, to recognize variant keyword forms.
 fn is_accent_match(candidate: &Diagnostic) -> bool {
     match (
         radix_semantic::arg_value(&candidate.args, "spelling"),
@@ -78,6 +97,7 @@ fn is_accent_match(candidate: &Diagnostic) -> bool {
     }
 }
 
+/// Require matching file identities so an unrelated module cannot authorize a spelling guess.
 fn is_at_error_span(candidate: &Diagnostic, diagnostics: &[Diagnostic]) -> bool {
     let Some(span) = candidate.span else {
         return false;
@@ -91,6 +111,8 @@ fn is_at_error_span(candidate: &Diagnostic, diagnostics: &[Diagnostic]) -> bool 
     })
 }
 
+/// Allow syntax failures and unknown-name errors only; arbitrary type errors are not evidence
+/// that the candidate was intended as a keyword.
 fn is_suggestion_error(diagnostic: &Diagnostic) -> bool {
     if !diagnostic.is_error() {
         return false;
@@ -107,11 +129,16 @@ fn is_suggestion_error(diagnostic: &Diagnostic) -> bool {
     }
 }
 
+/// Treat equal spans as a match even for zero-width parser errors; otherwise use half-open overlap.
 fn spans_overlap(left: radix_diagnostics::Span, right: radix_diagnostics::Span) -> bool {
     left == right || (left.start < right.end && right.start < left.end)
 }
 
-/// Normalize a mixed-script identifier advisory into a non-fatal warning.
+/// Normalize a mixed-script identifier advisory into a non-fatal tool-phase warning.
+///
+/// Carries the identifier and comma-separated script names under `LOCALE004`. Supply the lexer's
+/// source body for byte-span context; no script detection is repeated and no suggestion filter
+/// is applied here. Later warning policy may still promote the warning to an error.
 #[must_use]
 pub fn convert_from_mixed_script_advisory(file: &str, source: &str, advisory: &MixedScriptAdvisory) -> Diagnostic {
     let spec = radix_diagnostics::mixed_script_identifier_spec();
@@ -129,9 +156,13 @@ pub fn convert_from_mixed_script_advisory(file: &str, source: &str, advisory: &M
 /// Normalize a parser error using the diagnostic code catalog.
 ///
 /// When the parser bridges a lexer failure (`ParseErrorKind::LexError`), the
-/// typed [`LexErrorKind`] is carried on [`ParseError::error_kind`] and
-/// preserved on the output diagnostic. Direct lexer conversion
-/// ([`convert_from_lex_error`]) is the preferred path for new code.
+/// typed `LexErrorKind` is carried on `ParseError::error_kind` and preserved on the output
+/// diagnostic, which then has lex rather than parse phase. Otherwise the parser kind selects
+/// the catalog row. Both paths copy arguments and retain the original byte span.
+///
+/// `file` is a display name and `source` must match the parser's span coordinate system.
+/// Conversion returns an error diagnostic without printing or localizing it; direct lexer
+/// conversion through `convert_from_lex_error` avoids the parser bridge when possible.
 #[must_use]
 pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> Diagnostic {
     if let Some(PhaseErrorKind::Lex(kind)) = err.error_kind {
@@ -152,7 +183,12 @@ pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> D
         .with_source_context(file, source, err.span)
 }
 
-/// Normalize a semantic error while preserving semantic warning policy.
+/// Normalize a semantic error while preserving its error-versus-warning classification.
+///
+/// The semantic kind selects the catalog code and remains available as typed identity; all
+/// named arguments and the byte span are copied into an analysis-phase diagnostic. Supply the
+/// phase's exact source body for line context. This does not apply the session's deny policy,
+/// synthesize help text, or perform I/O.
 #[must_use]
 pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError) -> Diagnostic {
     let severity = if err.is_error() {
@@ -171,24 +207,31 @@ pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError
         .with_source_context(file, source, err.span)
 }
 
-/// Associated converters with historical `Diagnostic::from_*` names.
+/// Associated conversion API implemented for `Diagnostic`.
+///
+/// Import this trait to call `Diagnostic::from_lex_error` and its siblings. The implementation
+/// delegates to the free converters without additional policy. In each source-taking method,
+/// spans belong to the supplied source body and filenames are display identities, not reads.
 pub trait DiagnosticConvert {
-    /// Normalize a lexer error using the diagnostic code catalog.
+    /// Produce the catalog-coded lex error described by `convert_from_lex_error`.
     fn from_lex_error(file: &str, source: &str, err: &LexError) -> Diagnostic;
 
-    /// Normalize a reader-locale spelling suggestion into a non-fatal warning.
+    /// Produce a `LOCALE002` warning candidate; filtering remains a separate operation.
     fn from_locale_suggestion(file: &str, source: &str, suggestion: &LocaleSuggestion) -> Diagnostic;
 
-    /// Normalize a mixed-script identifier advisory into a non-fatal warning.
+    /// Produce a `LOCALE004` warning carrying spelling and scripts without repeating detection.
     fn from_mixed_script_advisory(file: &str, source: &str, advisory: &MixedScriptAdvisory) -> Diagnostic;
 
-    /// Keep the LOCALE002 candidates allowed by the shared suggestion filter.
+    /// Keep variant-spelling candidates or guesses overlapping eligible errors in the same file.
+    ///
+    /// Preserves order and duplicates; absent spans cannot authorize an edit-distance guess.
+    /// Supply only locale-suggestion candidates, as their codes are not checked.
     fn filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic>;
 
-    /// Normalize a parser error using the diagnostic code catalog.
+    /// Produce a parse error, or a lex error when the parser retained a typed lexer failure.
     fn from_parse_error(file: &str, source: &str, err: &ParseError) -> Diagnostic;
 
-    /// Normalize a semantic error while preserving semantic warning policy.
+    /// Produce an analysis-phase diagnostic with the semantic error or warning severity intact.
     fn from_semantic_error(file: &str, source: &str, err: &SemanticError) -> Diagnostic;
 }
 

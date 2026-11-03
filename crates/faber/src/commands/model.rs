@@ -1,37 +1,47 @@
-//! `faber model` — model file inspection and metadata display.
+//! Safetensors header inspection for `faber model`, independent of the compiler pipeline.
 //!
-//! # Policy
+//! Parsed arguments from `crate::cli` enter through `cmd_model`; successful inspection writes a
+//! human-readable summary to stdout, not a compiler artifact or a loaded model. A regular file with
+//! a case-insensitive `.safetensors` extension is read wholly into memory. No compiler session,
+//! semantic side tables, tensor allocation, or execution engine is involved.
 //!
-//! - **No tensor materialization.** This module parses only the safetensors
-//!   JSON header. It never decodes tensor payload bytes, runs tokenizers,
-//!   executes inference, or claims GPU/runtime support.
-//! - **Safetensors only.** GGUF, ONNX, and other model formats are out of
-//!   scope. Non-safetensors files produce a clear diagnostic.
+//! The reader consumes an eight-byte little-endian JSON-header byte count, that header, and an
+//! uninterpreted payload. Success establishes required JSON field shapes only: dtype names,
+//! offset pairs, payload coverage, and alignment are not validated. Arithmetic is unchecked; see
+//! `parse_safetensors_metadata` for panic conditions. Inspection does not certify a loadable model.
 //!
-//! The safetensors wire format is:
-//! ```text
-//! [8 bytes: little-endian u64 header length N]
-//! [N bytes: UTF-8 JSON header, padded with 0x20 to 8-byte boundary]
-//! [tensor payload bytes]
-//! ```
-//! See <https://huggingface.co/docs/safetensors/en/spec>.
+//! Unsupported extensions, input I/O, and malformed headers report to stderr and terminate with
+//! usage, input, and data-error statuses respectively. Files are never modified; stdout failures
+//! and arithmetic panics are not caught. Argument definitions live in `crate::cli`; header parsing
+//! and display fixtures live in `model_test.rs`. The wire specification is at
+//! <https://huggingface.co/docs/safetensors/en/spec>.
 
 use crate::cli::{ModelCommand, ModelInspectArgs};
 use serde_json::Value;
 use std::fmt;
 use std::fs;
 
-/// Describes one tensor entry from a safetensors header.
+/// Display-only tensor declaration, with no owned or borrowed tensor payload.
+///
+/// Fields preserve header values rather than certifying a valid storage layout.
 #[derive(Debug)]
 struct TensorInfo {
+    /// Header object key identifying the tensor; no name syntax is imposed here.
     name: String,
+    /// Authored dtype string, not checked against a supported-dtype catalog.
     dtype: String,
+    /// Unsigned dimensions in header order; empty means a scalar, with one element.
     shape: Vec<u64>,
+    /// Authored payload-relative byte offsets; length, ordering, and bounds are not checked.
     data_offsets: Vec<u64>,
+    /// Unchecked product of dimensions; empty gives one. Overflow follows the build's check policy.
     element_count: u64,
 }
 
 impl fmt::Display for TensorInfo {
+    /// Format one human-readable row without interpreting dtype widths or dereferencing offsets.
+    /// Column widths are minima, not truncation limits; header strings are printed unescaped.
+    /// Formatter write failures propagate as `fmt::Error`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let shape_str = self
             .shape
@@ -53,21 +63,42 @@ impl fmt::Display for TensorInfo {
     }
 }
 
-/// Parsed safetensors header metadata.
+/// Header-only inspection result; an empty object is accepted and produces two empty vectors.
+///
+/// Both vectors follow `serde_json` object iteration order, not a promised file insertion order.
 #[derive(Debug)]
 struct SafetensorsHeader {
+    /// Stringified `__metadata__` values; empty when that key is absent or is not an object.
     metadata: Vec<(String, String)>,
+    /// Every root entry except `__metadata__`, parsed as a tensor declaration.
     tensors: Vec<TensorInfo>,
 }
 
-/// Main dispatch for `faber model`.
+/// Dispatch a model subcommand without constructing a compiler session or execution engine.
+///
+/// The caller supplies parsed arguments; paths remain relative to the process working directory
+/// when not absolute. Inspection reads the file, prints a summary, and returns on success. Input,
+/// extension, and header errors print diagnostics and exit rather than returning a reusable error.
+///
+/// # Panics
+///
+/// Propagates header arithmetic/slicing panics and stdout write panics from inspection.
 pub(crate) fn cmd_model(command: ModelCommand) {
     match command {
         ModelCommand::Inspect(args) => cmd_model_inspect(args),
     }
 }
 
-/// `faber model inspect <path>`
+/// Inspect a regular safetensors file and print its name, metadata, and numbered tensor rows.
+///
+/// Reads the complete file before parsing the header. Non-files and read failures exit with
+/// `NO_INPUT`, unsupported extensions with `USAGE`, and parser errors with `DATA_ERROR`. Output
+/// starts only after the header parses; row numbering follows JSON-map iteration, not tensor IDs.
+/// A non-UTF-8 filename displays as `<unknown>`. No model data is written back to disk.
+///
+/// # Panics
+///
+/// Propagates parser arithmetic/slicing panics; printing can panic if stdout cannot be written.
 fn cmd_model_inspect(args: ModelInspectArgs) {
     let path = &args.path;
 
@@ -122,11 +153,29 @@ fn cmd_model_inspect(args: ModelInspectArgs) {
     }
 }
 
-/// Parse safetensors header bytes into structured metadata.
+/// Parse the header prefix of `data`, leaving all payload bytes uninterpreted.
 ///
-/// Reads the 8-byte little-endian header length, extracts the JSON header
-/// section, and deserializes tensor metadata entries. Returns an error
-/// message string on failure — never panics.
+/// Accepts any string dtype, unsigned dimension vector, and unsigned offset vector, including an
+/// empty offset vector. Unknown tensor fields are ignored. `__metadata__` is optional: a non-object
+/// value is ignored, and object values of any JSON type are rendered to strings. An empty root
+/// object is accepted. The returned declarations own their strings/vectors and do not borrow
+/// `data`; they need not describe a valid tensor file, and no payload bytes need be present.
+///
+/// This is a display parser, not the safetensors storage validator. Offsets remain authored byte
+/// values relative to the payload, even when their count, ordering, or bounds are invalid. The
+/// function neither reads files nor prints diagnostics; it stops at the first parsing error.
+///
+/// # Errors
+///
+/// Returns a message for a short length prefix, zero or truncated header, invalid UTF-8/JSON,
+/// non-object root/tensor entry, missing required fields, or non-unsigned dimensions/offsets.
+///
+/// # Panics
+///
+/// Header-end addition and dimension multiplication can panic when overflow checks are enabled.
+/// A wrapped header end can also make slicing panic even with overflow checks disabled. The length
+/// is cast to `usize` without a checked conversion. Callers cannot rely on malformed lengths or
+/// oversized shapes being reported as `Err`; arithmetic and payload validity are not verified here.
 fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> {
     if data.len() < 8 {
         return Err(format!(
@@ -135,7 +184,8 @@ fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> 
         ));
     }
 
-    // Read 8-byte little-endian header length.
+    // The prefix is the on-disk byte count, not a JSON character count; UTF-8 decoding must wait
+    // until the header byte range has been selected.
     let mut header_len_bytes = [0_u8; 8];
     header_len_bytes.copy_from_slice(&data[..8]);
     let header_len = u64::from_le_bytes(header_len_bytes) as usize;
@@ -151,7 +201,8 @@ fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> 
         ));
     }
 
-    // Extract the JSON header (trim trailing padding spaces, 0x20).
+    // Space padding belongs to the header length but not to the metadata text. No alignment or
+    // payload-size check is made by this inspection-only reader.
     let header_bytes = &data[8..header_end];
     let header_str =
         std::str::from_utf8(header_bytes).map_err(|_| "header is not valid UTF-8".to_string())?;
@@ -164,7 +215,8 @@ fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> 
         .as_object()
         .ok_or("header JSON root is not an object")?;
 
-    // Extract __metadata__.
+    // Metadata is displayed, not consumed as a typed model configuration. Preserve non-string
+    // JSON values as text instead of requiring the safetensors string-only metadata convention.
     let mut metadata: Vec<(String, String)> = Vec::new();
     if let Some(meta_val) = obj.get("__metadata__")
         && let Some(meta_obj) = meta_val.as_object()
@@ -180,7 +232,8 @@ fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> 
         }
     }
 
-    // Collect tensor entries (everything except __metadata__).
+    // The reserved metadata object must not be interpreted as a tensor; all other root keys must
+    // supply tensor-shaped fields even though payload/layout validation is outside this reader.
     let mut tensors: Vec<TensorInfo> = Vec::new();
     for (name, value) in obj {
         if name == "__metadata__" {
@@ -218,6 +271,8 @@ fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> 
             })
             .collect::<Result<Vec<_>, String>>()?;
 
+        // Counts are for display only: no dtype-width or payload-length relationship is checked.
+        // Multiplication is unchecked, so oversized shapes can panic or wrap with the build policy.
         let element_count: u64 = shape.iter().product();
 
         tensors.push(TensorInfo {

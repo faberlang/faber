@@ -274,41 +274,60 @@ fn write_failures_exit_73() {
     let dir = tempfile::tempdir().expect("scratch");
     let good = source(dir.path(), "good.fab", GOOD);
     let blocker = source(dir.path(), "blocker", "not a directory");
-    // A parent that is a file cannot become a directory.
-    // The rust- and ts-target legs need those private leaves: a build without
-    // them (the public cut) refuses with PKG001 before any output is written.
-    #[cfg(feature = "hir-rust")]
+    // Cranelift is available in the public build; the Rust, TypeScript and Go
+    // backends are not. Use its object emitter to exercise the output failures.
+    #[cfg(feature = "mir-clif")]
     {
-        let under_file = format!("{blocker}/out.rs");
-        // A directory cannot be written as a file.
+        let under_file = format!("{blocker}/out.o");
         let as_dir = dir.path().display().to_string();
         for output in [&under_file, &as_dir] {
-            let (code, stderr) = faber(&["emit", "-t", "rust", "-o", output, &good]);
+            let (code, stderr) = faber(&["emit", "-t", "clif", "-o", output, &good]);
             assert_eq!(code, Some(CANT_CREATE), "emit -o {output}:\n{stderr}");
         }
+        // The build route takes an out-dir, not -o; an out-dir under a file
+        // fails the same class before any link step runs.
+        let under_file_dir = format!("{blocker}/build");
+        let (code, stderr) = faber(&[
+            "build",
+            "--target",
+            "clif",
+            "--out-dir",
+            &under_file_dir,
+            &good,
+        ]);
+        assert_eq!(
+            code,
+            Some(CANT_CREATE),
+            "build --out-dir {under_file_dir}:\n{stderr}"
+        );
     }
-    #[cfg(feature = "hir-ts")]
+    // The default rust build leg needs the private rust leaf: a build without
+    // it (the public cut) refuses `build` with PKG001 before writing anything.
+    #[cfg(feature = "hir-rust")]
     {
-        let under_file = format!("{blocker}/out.rs");
-        let (code, stderr) = faber(&["build", "-t", "ts", "-o", &under_file, &good]);
-        assert_eq!(code, Some(CANT_CREATE), "build -o:\n{stderr}");
+        let under_file_dir = format!("{blocker}/build");
+        let (code, stderr) = faber(&["build", "--out-dir", &under_file_dir, &good]);
+        assert_eq!(
+            code,
+            Some(CANT_CREATE),
+            "build --out-dir {under_file_dir}:\n{stderr}"
+        );
     }
     let (code, stderr) = faber(&["init", &format!("{blocker}/pkg")]);
     assert_eq!(code, Some(CANT_CREATE), "init:\n{stderr}");
 }
 
-// The probe succeeds through `emit -t rust`, so like the other rust-target
-// probes it compiles out of builds without the rust leaf (the public cut).
-#[cfg(feature = "hir-rust")]
+// Cranelift is a public target, unlike the Rust backend used by this probe.
+#[cfg(feature = "mir-clif")]
 #[test]
 fn successful_output_file_is_unchanged() {
     let dir = tempfile::tempdir().expect("scratch");
     let good = source(dir.path(), "good.fab", GOOD);
-    let out = dir.path().join("nested/out.rs");
+    let out = dir.path().join("nested/out.o");
     let (code, stderr) = faber(&[
         "emit",
         "-t",
-        "rust",
+        "clif",
         "-o",
         out.to_str().expect("utf8"),
         &good,

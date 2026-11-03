@@ -1,7 +1,9 @@
 //! C2 proof: hand-built MIR fixtures drive the capability classifier
 //! (goal `radix-mir-clif`, unit C2).
 
-use crate::capability::{SLUG_CLIF_POLICY, SLUG_CLIF_SUBSET, classify_with_types};
+use crate::capability::{
+    SLUG_CLIF_POLICY, SLUG_CLIF_SUBSET, classify_with_interner, classify_with_types,
+};
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::*;
 use radix_types::Type;
@@ -365,6 +367,78 @@ fn runtime_call_names_gap() {
     let verdict = classify_with_types(&program, &types);
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(verdict.gaps()[0].shape(), "runtime call ReadLine");
+}
+
+#[test]
+fn provider_call_decline_names_the_package_route() {
+    let mut interner = Interner::new();
+    let module = interner.intern("norma:text");
+    let name = interner.intern("reverse");
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Provider(MirProvider {
+                kind: MirProviderKind::Package,
+                module: vec![module],
+                name,
+            }),
+            Vec::new(),
+            ty(&types, Primitive::Vacuum),
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_interner(&program, &types, &interner);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "provider call package:norma:text::reverse"
+    );
+    // Without the interner the same call keeps the generic family decline.
+    let fallback = classify_with_types(&program, &types);
+    assert_eq!(fallback.gaps().len(), 1);
+    assert_eq!(fallback.gaps()[0].shape(), "runtime call Provider");
+}
+
+#[test]
+fn provider_call_decline_names_the_kernel_route() {
+    let mut interner = Interner::new();
+    let module = interner.intern("processus");
+    let name = interner.intern("argv");
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Provider(MirProvider {
+                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Processus),
+                module: vec![module],
+                name,
+            }),
+            Vec::new(),
+            ty(&types, Primitive::Vacuum),
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_interner(&program, &types, &interner);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "provider call kernel:processus:processus::argv"
+    );
 }
 
 #[test]
@@ -879,43 +953,55 @@ fn sermo_ops_still_name_the_gap_in_storage_order() {
 }
 
 #[test]
-fn sermo_text_materialization_is_still_declined() {
+fn sermo_scalar_and_open_data_materializations_are_capable() {
     let mut types = TypeTable::new();
     let handle = sermo_handle(&mut types);
-    let textus = ty(&types, Primitive::Textus);
     let vacuum = ty(&types, Primitive::Vacuum);
-    let program = single_function(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, handle), local(1, textus)],
-        temps: Vec::new(),
-        statements: vec![
-            runtime_call(
-                MirIntrinsic::SermoOpen,
-                vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
-                handle,
-            ),
-            runtime_call(
-                explicit_conversion(handle, textus),
-                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                textus,
-            ),
-        ],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: vacuum,
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
+    let textus = ty(&types, Primitive::Textus);
+    let bivalens = ty(&types, Primitive::Bivalens);
+    let fractus = ty(&types, Primitive::Fractus);
+    let valor = ty(&types, Primitive::Valor);
+    let byte_element = types.intern(Type::Bits(radix_types::BitsWidth::B8));
+    let bytes = MirType::semantic(types.intern(Type::Array(byte_element)));
+    let texts = MirType::semantic(types.intern(Type::Array(types.primitive(Primitive::Textus))));
+    for (name, target) in [
+        ("textus", textus),
+        ("bivalens", bivalens),
+        ("fractus", fractus),
+        ("valor", valor),
+        ("lista<b8>", bytes),
+        ("lista<textus>", texts),
+    ] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, handle), local(1, target)],
+            temps: Vec::new(),
+            statements: vec![
+                runtime_call(
+                    MirIntrinsic::SermoOpen,
+                    vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
+                    handle,
+                ),
+                runtime_call(
+                    explicit_conversion(handle, target),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    target,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
 
-    let verdict = classify_with_types(&program, &types);
-    let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
-    assert!(
-        gaps[0]
-            .shape()
-            .contains("Convert Runtime explicit Struct->Textus"),
-        "a text materialization has no CLIF symbol yet: {gaps:?}"
-    );
+        let verdict = classify_with_types(&program, &types);
+        assert!(
+            verdict.gaps().is_empty(),
+            "a {name} materialization is inside the CLIF subset: {:?}",
+            verdict.gaps()
+        );
+    }
 }
 
 #[test]

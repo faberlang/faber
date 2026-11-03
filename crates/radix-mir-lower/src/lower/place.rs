@@ -1,25 +1,47 @@
-//! Place and projection lowering for addressable MIR operands.
+//! Addressable HIR expressions, bracket reads, and nullable access within one MIR function.
 //!
-//! This module decides when a HIR expression can be represented as a `MirPlace`
-//! and when a value must first be materialized into a temporary. Field and index
-//! access preserve addressability whenever the base resolves to a local, temp,
-//! or nested projection; constants and value operands are assigned into temps so
-//! later projections still have a stable MIR base.
+//! The expression visitor in `expr.rs` delegates field/index reads and reference operations here;
+//! assignment and method-call lowering also use these place builders. Callers supply analyzed HIR
+//! and an open emission frontier. Local and captured `DefId`s, expression `TypeId`s, field symbols,
+//! and proven-index `HirId`s must belong to the builder's matching bindings, type arena, interner,
+//! and analysis tables; aliases must be acyclic. This module does not establish borrow legality,
+//! infer nullability, or prove bounds. Assignment-target acceptance lives in `lower.rs`, union
+//! dispatch in `union_dispatch.rs`, and collection-call construction in `runtime.rs`.
 //!
-//! NULLABILITY
-//! ===========
-//! Optional chaining and non-null access are lowered as MIR option operations.
-//! This file does not infer nullability: it consumes the expression type
-//! assigned by semantic typechecking and reports missing type information
-//! through the shared lowering error path.
+//! Results are function-local `MirPlace`s or readable `MirOperand`s, not validated MIR on their
+//! own. A place describes storage, not necessarily a write-through view of the source: rvalues,
+//! narrowed payloads, and decoded tensor records may occupy fresh temporaries. Host tensor/matrix
+//! coordinates use collection operations; device tensor coordinates can become flat row-major
+//! projections. Optional chains use the guarded option helper in `lower.rs`. Record tensor targets
+//! and asserted method receivers can append deferred write-back records; assignment lowering must
+//! flush the former, and method lowering must restore or discard the latter after the call.
+//!
+//! These helpers mutate the builder's temporaries, statements, and sometimes control-flow blocks,
+//! and append `MirError`s for unsupported cases or missing required metadata. `None` stops the
+//! current lowering path; it does not roll back emitted MIR or always imply a new diagnostic.
+//! A probe distinguishes an inapplicable specialization from one that failed after selection;
+//! callers may fall back only in the former case. The enclosing lowerer in `lower.rs` collects
+//! errors and validates the completed MIR before returning it to a consumer. No helper here reads
+//! files, launches processes, renders diagnostics, or executes the runtime operations it emits.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
 
 impl FunctionBuilder<'_> {
-    /// Lower field access into a projected place when the receiver can be made
-    /// addressable.
+    /// Lower a field read, preserving a projected place for ordinary record fields.
+    ///
+    /// `name` uses the builder's interner and `expr` is the complete access, supplying its result
+    /// type and span when union dispatch needs them. String-backed handler-message access is an
+    /// identity read; nominal unions dispatch through `lower_union_field_read` before ordinary
+    /// projection. The field projection itself emits no load: consumers read the returned place
+    /// later. Neither this path nor the handler-message shortcut checks field writability.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` if receiver, union dispatch, or place lowering fails, retaining builder
+    /// errors and any statements already emitted. Field validity is left to analyzed HIR and MIR
+    /// validation.
     pub(super) fn lower_field(
         &mut self,
         object: &HirExpression,
@@ -30,14 +52,17 @@ impl FunctionBuilder<'_> {
             return self.lower_expr_value(object);
         }
         if let Some(result) = self.lower_union_field_read(object, name, expr) {
-            return result;
+            return result.ok();
         }
         let mut place = self.lower_projectable_place(object)?;
         place.projections.push(MirProjection::Field(name));
         Some(MirOperand::Place(place))
     }
 
-    /// String-backed handler errors expose `.nuntius` as an identity projection.
+    /// Recognize `.nuntius` on alias-normalized `textus` or `ignotum` as an identity read.
+    ///
+    /// No handler-origin check is made here. Missing interner/type metadata returns `false` without
+    /// a diagnostic, leaving the ordinary field path to handle the access.
     fn is_handler_error_nuntius_projection(&self, object: &HirExpression, field: radix_lexer::Symbol) -> bool {
         let Some(interner) = self.context.interner else {
             return false;
@@ -54,8 +79,20 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Lower index access into a projected place, keeping the index as a MIR
-    /// operand because it may itself require computation.
+    /// Lower a bracket read using the receiver family and the complete access `expr`.
+    ///
+    /// Host coordinate receivers use tensor collection operations, list ranges use a window read,
+    /// and register slices construct new aggregates. Other reads append an index projection to an
+    /// addressable base. The ordinary projection path lowers the base before the index; device
+    /// tensor coordinate lists may be linearized by `lower_index_projection`. A successful slice
+    /// returns newly constructed storage or a collection-call result, not an assignment target.
+    /// The complete access supplies the result type, source span, and identity for any index proof.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on operand/type lowering failure or an unsupported slice. In particular,
+    /// device coordinate-receiver ranges are diagnosed rather than emitted as scalar projections.
+    /// Slice helpers diagnose malformed slots and nonconstant register coordinates.
     pub(super) fn lower_index(
         &mut self,
         object: &HirExpression,
@@ -65,9 +102,8 @@ impl FunctionBuilder<'_> {
         let object_is_coordinate = object
             .ty
             .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
-        // WHY: kernel slice lowering is deliberately not in need, so a
-        // range bracket on the device path fails loudly instead of lowering a
-        // range value as a projection.
+        // Device coordinate access needs a scalar storage index. A range denotes a slice, for which
+        // this path has no lowering; treating it as an index would change the operation.
         if self.is_device_lowering() && object_is_coordinate && tensor_bracket_index_has_range(index) {
             self.errors.push(MirError::unsupported(
                 index.span,
@@ -75,13 +111,11 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        // WHY: tensor bracket read (`grid[idx]`) is sugar for `accipe`. Desugar
-        // to the `TensorGet` collection op so MIR reuses the existing tensor
-        // runtime path instead of a second `MirProjection::Index` protocol,
-        // which validate rejects for tensors (DEFER-063).
+        // Host coordinate brackets share the `TensorGet` runtime route with `accipe`. Tensor bases
+        // cannot use ordinary `Index` projections in host MIR, so dispatch before building a place.
         if !self.is_device_lowering() && object_is_coordinate {
-            // WHY: a range index (`t[1 ‥ 4]`) is the trapping slice view of
-            // need, not a coordinate read.
+            // A bare range keeps its axis and uses the trapping slice operation, not a coordinate
+            // read returning an optional element.
             if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
                 return self.lower_tensor_bracket_slice(object, index, expr);
             }
@@ -100,10 +134,8 @@ impl FunctionBuilder<'_> {
             }
             return self.lower_tensor_bracket_get(object, index, expr);
         }
-        // WHY: `xs[lo‥hi]` over a list is a window (ruling B10 of need
-        // 6a13d711): a copied `lista<T>` read through the `Index` collection
-        // op, whose declared return type tells the runner it is a window and
-        // not an octeti carrier read.
+        // A list window is a copied list rather than an addressable element. Its declared result
+        // type distinguishes the `Index` collection call from a byte-carrier read in the runner.
         if self.is_list_window(object, index) {
             let receiver = self.lower_expr_value(object)?;
             let range = self.lower_expr_value(index)?;
@@ -115,10 +147,8 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
-        // WHY: a register vector is not a lane base for a range: `v[1 ‥ 3]`
-        // stays in the vector family at the width the checker computes, so it
-        // builds a fresh vector from the kept lanes instead of reading a lane
-        //.
+        // A register range must preserve the vector family and checker-computed result width.
+        // Construct the kept lanes instead of trying to use a range value as one lane index.
         if object.ty.is_some_and(|ty| self.is_vector_lane_base(ty))
             && matches!(index.kind, HirExpressionKind::Intervallum { .. })
         {
@@ -130,14 +160,12 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(place))
     }
 
-    /// Lower a vector bracket range (`v[1 ‥ 3]`, `v[0 ‥ 4 per 2]`) as a fresh
-    /// vector of its kept lanes.
+    /// Construct a vector slice from statically enumerated `VectorLane` reads of one base place.
     ///
-    /// The checker only accepts a range whose start, end and step are static
-    /// literals (a register vector carries a literal width), so the kept lanes
-    /// are enumerated here and each one read through the `VectorLane`
-    /// projection. A non-literal bound cannot reach this path; if it does, it
-    /// fails loudly instead of lowering a range value as a lane index.
+    /// Analyzed HIR must supply constant integer bounds, a positive constant step (default `1`),
+    /// a valid source-lane selection, and the resulting vector type. This helper diagnoses failed
+    /// enumeration and coordinates outside `u8`, but does not compare them with the source width.
+    /// The receiver is lowered only after coordinates have been enumerated.
     fn lower_vector_bracket_slice(
         &mut self,
         object: &HirExpression,
@@ -162,9 +190,8 @@ impl FunctionBuilder<'_> {
         let items = lanes
             .into_iter()
             .map(|lane| {
-                // WHY: the lane read is the same `VectorLane` projection a
-                // swizzle uses (`vector_lane_operand` is private to the runtime
-                // module; the projection is identical).
+                // Reuse the swizzle projection representation so validation and consumers need no
+                // separate register-slice lane-read operation.
                 let mut lane_place = place.clone();
                 lane_place.projections.push(MirProjection::VectorLane(lane));
                 MirAggregateItem::Operand(MirOperand::Place(lane_place))
@@ -174,8 +201,11 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Vector, MirAggregateFields::Ordered(items), ty, expr.span))
     }
 
-    /// Whether `object[index]` is a list window: a list receiver and a range
-    /// index.
+    /// Recognize an array-family receiver and an interval-typed index after peeling receiver
+    /// access.
+    ///
+    /// Missing either expression type returns `false` without diagnosing it. Unlike the tensor and
+    /// vector slice dispatch, this test uses the index type rather than requiring interval syntax.
     fn is_list_window(&self, object: &HirExpression, index: &HirExpression) -> bool {
         let (Some(object_ty), Some(index_ty)) = (object.ty, index.ty) else {
             return false;
@@ -187,13 +217,20 @@ impl FunctionBuilder<'_> {
         ) && matches!(self.normalized_type(index_ty), Type::Intervallum(..))
     }
 
-    /// The projection of `base[index]`.
+    /// Build, but do not append, the projection for a checked HIR bracket access.
     ///
-    /// A vector is a register value, never a storage buffer. A constant lane
-    /// is the `VectorLane` projection swizzle uses; a run-time index stays an
-    /// `Index` projection on the vector base, which MIR defines as the checked
-    /// lane select (the checked-index law: `0 <= i < N`, else the same failure
-    /// as an out-of-range `lista` index).
+    /// `base` is storage in this function; `base_ty` is the HIR receiver type, with `None`
+    /// disabling type-specific cases. A vector index constant that fits `u8` becomes `VectorLane`;
+    /// other indices become `Index` or `ProvenIndex`, selected solely by the matching access
+    /// `HirId` in `context.proven_indexes`. Device tensor lists may first become row-major scalar
+    /// indices. `access` must identify this complete bracket access, not the index expression or
+    /// another access with a similar base. This helper does not prove bounds or check a constant
+    /// lane against the vector width. The caller appends the returned projection exactly once.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` if index lowering or applicable device linearization fails. A failed
+    /// specialized linearization does not fall back to lowering the original list as an index.
     pub(super) fn lower_index_projection(
         &mut self,
         base: &MirPlace,
@@ -201,6 +238,8 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         access: radix_hir::HirId,
     ) -> Option<MirProjection> {
+        // Static lane projections carry the coordinate directly, so no runtime index operand or
+        // proven-index marker is needed for this case. Source-width validity still comes from HIR.
         if base_ty.is_some_and(|ty| self.is_vector_lane_base(ty))
             && let Some(lane) = radix_semantic::passes::const_int_value(index).and_then(|lane| u8::try_from(lane).ok())
         {
@@ -217,25 +256,27 @@ impl FunctionBuilder<'_> {
             }
         };
         if let Some(linear) = self.lower_device_tensor_linear_index(base, base_ty, index) {
-            return Some(index_projection(linear?));
+            return Some(index_projection(linear.ok()?));
         }
         Some(index_projection(self.lower_expr_value(index)?))
     }
 
-    /// Under device lowering, an N-element (N >= 1) bracket index list into a rank-N
-    /// tensor is ONE row-major linear integer index into the device view's
-    /// flat storage: `((i0 * e1 + i1) * e2 + i2) ...`, where `e_k` is the
-    /// extent of axis `k`. The outer `Option` is `None` when this lowering
-    /// does not apply (host lowering, non-tensor base, non-literal index list).
+    /// Recognize device tensor coordinate-list syntax and lower its row-major scalar index.
     ///
-    /// A literal axis extent folds to a constant; any other axis reads its
-    /// extent at run time through `TensorExtent { tensor: base, axis }`.
+    /// Applies only to a nonempty HIR array of plain expressions on a tensor after access/reference
+    /// peeling. Known shape rank must equal the coordinate count; a symbolic non-tuple shape uses
+    /// that count as its rank. Literal extents that fit `i64` fold; others require `TensorExtent`.
+    ///
+    /// Outer `None` means not applicable, including an empty list, spread/inferred slot, missing
+    /// base type, or rank mismatch, and permits ordinary index lowering. `Some(Err(_))` means the
+    /// applicable arithmetic lowering failed; `Some(Ok(index))` supplies its emitted operand.
+    /// Bounds and coordinate types must already be valid; no checks are derived here.
     fn lower_device_tensor_linear_index(
         &mut self,
         base: &MirPlace,
         base_ty: Option<TypeId>,
         index: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         if !self.is_device_lowering() {
             return None;
         }
@@ -280,12 +321,31 @@ impl FunctionBuilder<'_> {
         if extents.len() != elements.len() {
             return None;
         }
-        Some(self.lower_row_major_linear_index(base, &elements, &extents, index.span))
+        Some(
+            self.lower_row_major_linear_index(base, &elements, &extents, index.span)
+                .ok_or(LoweringFailure),
+        )
     }
 
-    /// Emit `((i0 * e1 + i1) * e2 + i2) ...` over the lowered index elements.
-    /// A rank-1 list `v[[i]]` is the linear index `i` itself, the same device
-    /// form as the scalar spelling `v[i]`.
+    /// Emit a row-major tensor index, `((i0 * e1 + i1) * e2 + i2) ...`.
+    ///
+    /// Callers must provide nonempty coordinates and an equally long extent slice in axis order.
+    /// The axis-0 extent is unused; subsequent `Some(n)` entries are literals and `None` entries
+    /// emit `TensorExtent` reads from `base`, which must denote the corresponding tensor in this
+    /// function. No extent read occurs for axis 0, even when its entry is `None`. Coordinates lower
+    /// left to right; a single coordinate is returned unchanged. Arithmetic uses the first
+    /// coordinate's semantic type, falling back to `numerus` if its HIR type is absent. No rank,
+    /// bounds, or overflow checks are added here. Device brackets and the guarded tensor read in
+    /// `control.rs` share this formula.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on coordinate lowering failure or an axis number not representable as `u32`.
+    /// Unequal slice lengths are not diagnosed: iteration stops at the shorter slice.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `elements` is empty.
     pub(super) fn lower_row_major_linear_index(
         &mut self,
         base: &MirPlace,
@@ -318,8 +378,10 @@ impl FunctionBuilder<'_> {
         Some(linear)
     }
 
-    /// Whether `ty`, under access markers, aliases, and one optional layer
-    /// (the base of `v![k]`), is a `vector<T, size N>`.
+    /// Test for a vector after peeling aliases/access and then at most one nullable carrier.
+    ///
+    /// This recognizes the optional receiver type used by a non-null lane access such as `v![k]`;
+    /// it does not validate the access or unwrap a runtime operand.
     fn is_vector_lane_base(&self, ty: TypeId) -> bool {
         let mut ty = self.types.peel_access_marker(ty).1;
         if let Some(inner) = self.types.nullable_inner(ty) {
@@ -328,8 +390,11 @@ impl FunctionBuilder<'_> {
         matches!(self.normalized_type(ty), Type::Vector(..))
     }
 
-    /// Lower a tensor bracket read (`tensor[`idx`]`) as a `TensorGet` collection
-    /// op (sugar for `accipe`). The result type is `Option<T>` (`T ∪ nihil`).
+    /// Lower a host tensor or matrix coordinate read through `TensorGet`.
+    ///
+    /// The receiver lowers before the index list. `expr` supplies the result type; when
+    /// `checked_read_result_type` selects a nonnullable call result for a declared literal shape,
+    /// it is wrapped back into `Some` if the HIR result still requires the optional carrier.
     fn lower_tensor_bracket_get(
         &mut self,
         object: &HirExpression,
@@ -354,10 +419,12 @@ impl FunctionBuilder<'_> {
         Some(value)
     }
 
-    /// Lower a rank-1 tensor bracket range (`t[1 ‥ 4]`, `t[0 ‥ 6 step 2]`,
-    /// `t[1 … 3]`) as the `TensorSliceNd` collection op: one axis entry per
-    /// list, `keep = true` (the range keeps its axis), inclusive flag from the
-    /// range kind. Need; the per-slot rank-N form is a later unit.
+    /// Lower a bare range as a one-axis `TensorSliceNd`, retaining the axis.
+    ///
+    /// Lowers receiver, start, end, and optional step in that order; absent step means `1`. The
+    /// runtime receives one-element starts/ends/steps/keeps/inclusives lists and the HIR result
+    /// type. Required integer/bool array types must already be interned; `require_array` diagnoses
+    /// their absence. A non-range index delegates to the coordinate-read helper.
     fn lower_tensor_bracket_slice(
         &mut self,
         object: &HirExpression,
@@ -402,10 +469,14 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Lower a rank-N tensor bracket slot list (`g[[1, 0 ‥ 3]]`) as the
-    /// `TensorSliceNd` collection op: one axis entry per slot, in receiver
-    /// axis order. A range slot keeps its axis; an integer slot selects one
-    /// coordinate and drops its axis.
+    /// Lower a mixed coordinate/range slot list through `TensorSliceNd` in receiver-axis order.
+    ///
+    /// Range slots retain axes; scalar slots drop them. The receiver lowers first, then slots and
+    /// range bounds in source order. Spread/inferred slots are diagnosed and return `None`; rank,
+    /// bound, and result-shape validity come from analysis and the runtime, not this loop.
+    /// A non-array index delegates to the bare-range helper. All five metadata lists have one
+    /// entry per supplied axis: starts/ends/steps are integer lists, keeps/inclusives are boolean
+    /// lists. Their array types must have been interned by lowering context preparation.
     fn lower_tensor_bracket_slot_slice(
         &mut self,
         object: &HirExpression,
@@ -473,15 +544,13 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Lower a matrix slot list with a range slot (`m[[1, 0 ‥ 3]]`) as a fresh
-    /// register aggregate of cell reads.
+    /// Construct a matrix slot slice from statically enumerated `MatrixCell` reads.
     ///
-    /// A matrix is rank 2 and its cells are addressed by the `MatrixCell`
-    /// projection, so the kept row and column coordinates are enumerated here
-    /// from the literal slots. One range slot keeps a row or a column as a
-    /// `vector`; two range slots keep a block as a `matrix`, in row-major
-    /// order. The checker only accepts literal bounds on this path; a
-    /// non-literal bound fails loudly instead of guessing a shape.
+    /// Requires exactly two plain slots. One range produces a vector; two produce a row-major
+    /// matrix. An all-scalar pair delegates to the coordinate-read helper. Invalid slot structure,
+    /// nonconstant coordinates, nonpositive steps, and coordinates outside `u8` return `None` with
+    /// an unsupported diagnostic. Source bounds and result shape are assumed checked upstream;
+    /// this helper only checks coordinate representation, then lowers the receiver once.
     fn lower_matrix_bracket_slot_slice(
         &mut self,
         object: &HirExpression,
@@ -533,8 +602,10 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(kind, MirAggregateFields::Ordered(cells(&rows, &columns)), ty, expr.span))
     }
 
-    /// Enumerate the literal coordinates a matrix bracket slot keeps: a range
-    /// slot expands start to end by step, an integer slot is one coordinate.
+    /// Enumerate constant coordinates for one matrix slot, or diagnose an invalid representation.
+    ///
+    /// A scalar gives one `u8` coordinate; a range delegates to `literal_range_coordinates`.
+    /// Neither path compares coordinates with the source axis extent.
     fn matrix_slot_indices(&mut self, slot: &HirExpression, span: Span) -> Option<Vec<u8>> {
         if let HirExpressionKind::Intervallum { start, end, step, kind } = &slot.kind {
             return self.literal_range_coordinates(
@@ -560,8 +631,12 @@ impl FunctionBuilder<'_> {
         Some(vec![value])
     }
 
-    /// Lower a statically bounded range to the vector lanes or matrix
-    /// coordinates it selects.
+    /// Enumerate constant integer range coordinates and require each to fit `u8`.
+    ///
+    /// `step == None` means `1`; `inclusive` retains an exactly reached endpoint. Nonconstant
+    /// bounds/step or a nonpositive step use `bounds_error`; an unrepresentable coordinate uses
+    /// `coordinate_error`. Empty ascending ranges succeed with an empty vector. This checks the
+    /// coordinate representation, not the source vector width or matrix extent.
     fn literal_range_coordinates(
         &mut self,
         start: &HirExpression,
@@ -597,12 +672,16 @@ impl FunctionBuilder<'_> {
         Some(indices)
     }
 
-    /// A one-element `lista` aggregate operand (one `TensorSliceNd` axis entry).
+    /// Construct one slice-axis entry using the caller-supplied array type.
     fn one_element_list(&mut self, operand: MirOperand, list_ty: MirType, span: Span) -> MirOperand {
         self.element_list(vec![operand], list_ty, span)
     }
 
-    /// An N-element `lista` aggregate operand (one entry per `TensorSliceNd` axis).
+    /// Construct an ordered array temporary for slice metadata, including an empty array.
+    ///
+    /// `list_ty` must already be an array type compatible with every operand; this helper emits the
+    /// aggregate without rechecking element types. `one_element_list` and this helper use ordered
+    /// fields because position, rather than a symbol name, identifies a slice axis.
     fn element_list(&mut self, operands: Vec<MirOperand>, list_ty: MirType, span: Span) -> MirOperand {
         self.construct_temp(
             MirAggregateKind::Array,
@@ -617,14 +696,24 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Lower a tensor bracket index to the list operand `TensorGet` / `TensorSet`
-    /// expect. A scalar integer index is wrapped into a one-element array; a
-    /// list-shaped index is lowered as-is.
+    /// Produce the coordinate-list operand expected by host `TensorGet` and `TensorSet` calls.
+    ///
+    /// Array syntax or a list-shaped analyzed type lowers unchanged, including an empty list.
+    /// List recognition alone does not establish integer elements or valid rank. A scalar lowers
+    /// once, then is wrapped in a one-element array of its exact HIR type; that array type must
+    /// already be interned. The caller establishes that coordinates are integers and their count
+    /// matches the receiver. This helper does not insert coordinate conversions or bounds checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on index lowering failure or a missing scalar type. A missing interned
+    /// wrapper type also returns `None` and records `MirError::missing_type`.
     pub(super) fn lower_tensor_index_list_operand(&mut self, index: &HirExpression) -> Option<MirOperand> {
         if radix_semantic::tensor_bracket::is_bracket_index_list_expr(index, self.types) {
             return self.lower_expr_value(index);
         }
-        // Scalar → wrap into a one-element `lista` aggregate at the MIR boundary.
+        // Scalar coordinates must use the same list-shaped call interface as rank-N coordinates.
+        // Preserve the analyzed element type instead of silently coercing it to `numerus`.
         let scalar = self.lower_expr_value(index)?;
         let elem_ty = index.ty.map(MirType::semantic)?;
         let Some(list_ty) = self.types.find_array(elem_ty.semantic_id()) else {
@@ -641,14 +730,31 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Shallow `de`/`in` reference: preserve the addressable place of the inner
-    /// expression without re-running borrow analysis.
+    /// Lower a shallow `de`/`in` reference as the inner expression's projectable place.
+    ///
+    /// Borrow/access legality must already be established. No reference allocation or borrow
+    /// analysis is performed, and the outer expression is unused. An rvalue can acquire temporary
+    /// storage. Existing projections on that storage are preserved, so this is not a promise of
+    /// a fresh or unprojected local. Access-marker representation is handled by analyzed types and
+    /// MIR storage rather than by constructing a runtime pointer here.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` if `lower_projectable_place` cannot lower the inner expression.
     pub(super) fn lower_ref(&mut self, inner: &HirExpression, _expr: &HirExpression) -> Option<MirOperand> {
         let place = self.lower_projectable_place(inner)?;
         Some(MirOperand::Place(place))
     }
 
-    /// Shallow dereference: load the referent value from an addressable place.
+    /// Lower a shallow dereference using the complete expression's analyzed result type.
+    ///
+    /// A place operand is read into a new temporary of that type; every other operand passes
+    /// through unchanged. This does not append a pointer-dereference projection or repeat borrow
+    /// analysis.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` if the result type is missing or the inner value cannot be lowered.
     pub(super) fn lower_deref(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         match self.lower_expr_value(inner)? {
@@ -659,19 +765,25 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// The place of a record tensor element read with a coordinate bracket
-    /// (`t[[i]]` over `tensor<Genus, …>`), as the decoded copy a `TensorGet`
-    /// returns: the host tensor bracket is the `TensorGet` op, never an
-    /// `Index` projection (validate refuses that for tensors). While an
-    /// assignment target is lowered, the element is recorded so the caller
-    /// stores it back after the field store (see `element_writebacks`).
-    /// `None` is "not this case"; `Some(None)` is a lowering failure.
+    /// Read a host record-tensor element into projection-ready storage, optionally tracking
+    /// write-back.
+    ///
+    /// Applies to coordinate brackets with a struct result and no ranges, never device accesses.
+    /// `TensorGet` returns a decoded copy rather than a write-through element place. While an
+    /// assignment target is collecting `element_writebacks`, record its receiver, coordinate list,
+    /// and materialized element so `flush_element_writebacks` can emit `TensorSet` after mutation.
+    /// An inactive collection still returns a readable copy, but records no route back to the
+    /// tensor. Receiver/coordinate lowering temporarily suspends collection, restoring it even on
+    /// failure; reads within those expressions are not part of the containing target's mutation.
+    ///
+    /// Outer `None` means not this case or a missing result type; `Some(Err(_))` is an applicable
+    /// operand-lowering failure. `Some(Ok(place))` returns the decoded copy's storage.
     fn lower_record_tensor_element_place(
         &mut self,
         object: &HirExpression,
         index: &HirExpression,
         expr: &HirExpression,
-    ) -> Option<Option<MirPlace>> {
+    ) -> LoweringProbe<MirPlace> {
         if self.is_device_lowering()
             || !object
                 .ty
@@ -685,15 +797,16 @@ impl FunctionBuilder<'_> {
         if !matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Struct(..)) {
             return None;
         }
-        // The receiver and the coordinates are evaluated once, outside any
-        // enclosing target's write-back collection.
+        // Receiver/index reads are inputs to this target, not targets themselves. Suspending
+        // collection prevents their decoded records from being written back after an unrelated
+        // field mutation. Restore the outer collection before propagating an operand failure.
         let collecting = self.element_writebacks.take();
         let operands = self
             .lower_expr_value(object)
             .and_then(|receiver| Some((receiver, self.lower_tensor_index_list_operand(index)?)));
         self.element_writebacks = collecting;
         let Some((receiver, index_list)) = operands else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let ty = MirType::semantic(ty);
         let value = self.runtime_call_value(
@@ -706,9 +819,28 @@ impl FunctionBuilder<'_> {
         if let Some(writebacks) = self.element_writebacks.as_mut() {
             writebacks.push(ElementWriteback { receiver, index: index_list, element: element.clone() });
         }
-        Some(Some(element))
+        Some(Ok(element))
     }
 
+    /// Recover addressable storage for a HIR use, materializing rvalues where necessary.
+    ///
+    /// Paths must resolve to captured or lexical bindings in this function and are adapted to any
+    /// flow-narrowed use type. Imported constants and union-field results are materialized before
+    /// further projection. A host record-tensor element is a decoded copy, registered for later
+    /// `TensorSet` only while `element_writebacks` collection is active. Other field/index cases
+    /// append projections; other expression kinds lower as values and acquire a temp if needed.
+    /// Existing places retain their projections, and a bare temp becomes a temp-based place.
+    /// The helper does not uniformly snapshot reads: locals and captures can remain live storage.
+    ///
+    /// Success guarantees a local/temp-based place, not that mutating it updates the original
+    /// source: copies and narrowed payloads may require caller-managed write-back. This is not a
+    /// general assignment-target legality check; `lower_assignment_place_writeback` owns that
+    /// boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on expression/projection failure. Unbound paths are diagnosed as unsupported;
+    /// value materialization requires an analyzed result type.
     pub(super) fn lower_projectable_place(&mut self, expr: &HirExpression) -> Option<MirPlace> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
@@ -743,7 +875,7 @@ impl FunctionBuilder<'_> {
                 }
                 if let Some(result) = self.lower_union_field_read(object, *name, expr) {
                     let ty = self.expr_ty(expr)?;
-                    let operand = result?;
+                    let operand = result.ok()?;
                     return Some(self.materialize_operand_place(operand, ty, expr.span));
                 }
                 let mut place = self.lower_projectable_place(object)?;
@@ -752,7 +884,7 @@ impl FunctionBuilder<'_> {
             }
             HirExpressionKind::Index(object, index) => {
                 if let Some(result) = self.lower_record_tensor_element_place(object, index, expr) {
-                    return result;
+                    return result.ok();
                 }
                 let mut place = self.lower_projectable_place(object)?;
                 let projection = self.lower_index_projection(&place, object.ty, index, expr.id)?;
@@ -773,10 +905,19 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower an optional-chain expression into an option runtime value.
+    /// Lower an optional-chain access using the shared guarded-option builder in `lower.rs`.
     ///
-    /// The base and chain link remain explicit so later codegen can preserve
-    /// short-circuit semantics instead of seeing a plain field or call.
+    /// The base lowers first and is captured by that helper before link operands. For a nullable
+    /// base, effectful index/call operands are emitted only on the present branch. Members and
+    /// links whose operands satisfy `is_effect_free_operand` can use a single option-chain
+    /// operation. `expr` must supply the complete chain's analyzed result type. The effect-free
+    /// predicate authorizes eager operand construction, not removal of the chain's absence check;
+    /// the emitted option operation still represents that check.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on missing required types or failed base/link lowering. Emitted statements
+    /// and control-flow changes remain in the builder for the enclosing error path to discard.
     pub(super) fn lower_optional_chain(
         &mut self,
         object: &HirExpression,
@@ -795,6 +936,11 @@ impl FunctionBuilder<'_> {
         })
     }
 
+    /// Build a chain link at the evaluation point chosen by the optional-chain guard.
+    ///
+    /// `base` is the captured receiver, also used as the callee for a call link. Call arguments
+    /// lower left to right; this helper itself neither tests absence nor decides whether operands
+    /// may run.
     fn lower_optional_chain_link(
         &mut self,
         base: MirOperand,
@@ -813,9 +959,21 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower a non-null assertion (alone as a method receiver, or followed by
-    /// a member/index/call) by asserting the base option into a temp-backed
-    /// place before applying the requested projection.
+    /// Lower a non-null assertion and its optional field, index, or call suffix.
+    ///
+    /// A nullable storage place is asserted into a payload temp unless its known storage type is
+    /// already nonnullable. A bare value assertion records the storage/payload pair in
+    /// `asserted_receivers`; method lowering later writes it back only for a mutating receiver
+    /// call. Other suffixes use the payload directly, and calls lower positional arguments after
+    /// assertion. A member/index result remains a projection of the payload place; these suffixes
+    /// do not themselves add an asserted-receiver record. Access legality and the relationship
+    /// between the source option and the result type must already be established by analysis.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on base, projection, argument, or required result-type failure. A failed
+    /// runtime assertion is represented by `MirOptionUnwrapMode::Assert`, not evaluated during
+    /// lowering.
     pub(super) fn lower_non_null(
         &mut self,
         object: &HirExpression,
@@ -848,9 +1006,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// The asserted payload place of `object`, plus the option storage and its
-    /// type when the payload is a temp unwrapped from that storage (a write to
-    /// the payload then needs storing back; see `store_back_asserted_receivers`).
+    /// Return the asserted payload place and, when copied out, its original option storage/type.
+    ///
+    /// The inner `None` means no write-back is needed: the HIR type is not recognized as nullable,
+    /// or a known nonnullable storage type already holds the payload. An unknown storage type does
+    /// not suppress unwrapping. The outer `None` means place/type lowering failed.
     fn lower_non_null_base(&mut self, object: &HirExpression) -> Option<(MirPlace, Option<(MirPlace, MirType)>)> {
         let place = self.lower_projectable_place(object)?;
         if let Some(inner_ty) = self.nullable_inner_ty(object) {
@@ -877,10 +1037,20 @@ impl FunctionBuilder<'_> {
         Some((place, None))
     }
 
-    /// Store each asserted receiver recorded since `mark` back into its option
-    /// storage. A mutating method writes the unwrapped payload temp; MIR
-    /// targets with value semantics (immutable lists) would otherwise lose the
-    /// write, so the storage is re-wrapped from the payload.
+    /// Drain asserted receivers recorded since `mark` and rewrap their current payloads into
+    /// storage.
+    ///
+    /// Method lowering saves the vector length before evaluating a receiver and calls this only for
+    /// receiver-writing methods; nonmutating methods discard their records instead. Rewrapping is
+    /// necessary when mutation replaces a payload value rather than updating shared backing
+    /// storage. Records are stored in insertion order and removed from the builder even when the
+    /// suffix is empty. `mark` must be a saved length from this builder and must not exceed the
+    /// current length. Earlier records stay intact. `span` labels generated wraps and stores,
+    /// not the original assertion. No new unwrap or assertion is emitted.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `mark` exceeds the current `asserted_receivers` length.
     pub(super) fn store_back_asserted_receivers(&mut self, mark: usize, span: Span) {
         let recorded = self.asserted_receivers.split_off(mark);
         for (storage, payload, storage_ty) in recorded {
@@ -893,6 +1063,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Look up declared storage type for local/temp bases and struct-field-only projection chains.
+    ///
+    /// `None` means unknown storage or an unsupported projection, not necessarily an invalid place.
+    /// Non-null lowering uses a known nonnullable result to avoid unwrapping raw optional-field
+    /// slots.
     fn place_ty(&self, place: &MirPlace) -> Option<MirType> {
         let mut ty = match place.base {
             MirPlaceBase::Local(id) => self
@@ -915,6 +1090,10 @@ impl FunctionBuilder<'_> {
         Some(ty)
     }
 
+    /// Read field storage metadata through aliases, references, and an applied struct base.
+    ///
+    /// Returns `None` for a non-struct base or absent field metadata. Applied type arguments are
+    /// not substituted here; the context's stored field type is returned as recorded.
     fn struct_field_storage_ty(&self, base: MirType, name: radix_lexer::Symbol) -> Option<MirType> {
         let def_id = match self.normalized_type(base.semantic_id()) {
             Type::Struct(def_id) => *def_id,
@@ -932,13 +1111,19 @@ impl FunctionBuilder<'_> {
             .copied()
     }
 
-    /// Adapt a storage place to a narrowed HIR use-site type.
+    /// Adapt storage to a flow-narrowed HIR use type without changing the original slot.
     ///
-    /// Flow checks narrow the HIR expression inside a guarded branch or after
-    /// an assertion, but the backing MIR local keeps its declared carrier.
-    /// Materialize the narrowed union member before adding a field/index
-    /// projection or passing the path to a member call; otherwise validation
-    /// quite correctly sees the original carrier instead of the member type.
+    /// The caller supplies this function's place and its declared storage type, not the narrowed
+    /// type from `expr`. Missing `storage_ty` or `expr.ty` leaves the place unchanged without a
+    /// diagnostic. A matching union member is copied to a typed temp. Otherwise a nullable carrier
+    /// is unwrapped with `Assume` only when its payload is assignable to the nonnullable use type
+    /// after peeling access markers; unrecognized or incompatible types also leave the place
+    /// unchanged.
+    ///
+    /// Analysis must justify narrowing: this does not insert a new branch or runtime assertion.
+    /// The returned temporary is a readable narrowed view, not an automatic write-through alias.
+    /// In the union-member case the temporary uses `expr.ty`; in the nullable case it uses the
+    /// carrier's actual inner type after access peeling, which can differ from that use type.
     pub(super) fn adapt_narrowed_place(
         &mut self,
         place: MirPlace,
@@ -959,10 +1144,8 @@ impl FunctionBuilder<'_> {
                 return self.assign_temp_place(MirValueKind::Operand(MirOperand::Place(place)), use_ty, expr.span);
             }
         }
-        // An access marker on the use type (`ref Node ∪ none cur` narrows to
-        // `Ref(Node)`, Option A) is a compile-time fact: the MIR storage may
-        // already have it peeled (`Option(Node)`). Compare payloads and
-        // unwrap to the payload type; the marker is enforced in the checker.
+        // Access markers are enforced by analysis, while MIR storage can already have them peeled.
+        // Compare carrier payloads so a narrowed reference view can unwrap the same optional slot.
         let (_, storage_payload) = self.types.peel_access_marker(storage_ty.semantic_id());
         let (_, use_payload) = self.types.peel_access_marker(use_ty.semantic_id());
         let Some(inner_ty) = self
@@ -992,18 +1175,27 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Emit a fresh typed temporary assignment and return its projection-ready storage place.
     fn assign_temp_place(&mut self, kind: MirValueKind, ty: MirType, span: Span) -> MirPlace {
         MirPlace::temp(self.assign_new_temp(kind, ty, span))
     }
 
+    /// Get the semantic payload type of an analyzed nullable expression.
+    ///
+    /// `None` covers both a missing expression type and a carrier not recognized by
+    /// `nullable_inner`; access markers are not peeled here and no diagnostic is emitted.
     fn nullable_inner_ty(&self, expr: &HirExpression) -> Option<MirType> {
         let ty = expr.ty?;
         self.types.nullable_inner(ty).map(MirType::semantic)
     }
 }
 
-/// Enumerate an ascending literal range, stopping safely when its next step
-/// would exceed the representable coordinate range.
+/// Enumerate an ascending integer range with a strictly positive step.
+///
+/// A nonpositive step returns `None`. A start beyond the endpoint returns an empty vector; equality
+/// contributes one coordinate only when inclusive. Checked addition stops at `i128` overflow after
+/// retaining the current coordinate, because every further ascending coordinate is unrepresentable.
+/// There is no allocation cap here; callers are expected to supply small analyzed register ranges.
 fn enumerate_literal_range(start: i128, end: i128, step: i128, inclusive: bool) -> Option<Vec<i128>> {
     if step <= 0 {
         return None;
@@ -1024,8 +1216,10 @@ fn enumerate_literal_range(start: i128, end: i128, step: i128, inclusive: bool) 
 #[path = "place_test.rs"]
 mod place_test;
 
-/// Whether a tensor bracket index is a range or a slot list containing one:
-/// the forms that lower to `TensorSliceNd` rather than a coordinate read.
+/// Detect range syntax at the bracket boundary, including direct range slots in an array.
+///
+/// This does not consult types or recurse into nested slot expressions. Host slice dispatch and
+/// device range rejection share it so a range-bearing slot list cannot become a coordinate read.
 fn tensor_bracket_index_has_range(index: &HirExpression) -> bool {
     match &index.kind {
         HirExpressionKind::Intervallum { .. } => true,
