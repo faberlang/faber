@@ -1420,6 +1420,9 @@ impl Emitter<'_> {
         if matches!(list_elem, Elem::Genus(_)) {
             return Err(unsupported("membership on a list of genus"));
         }
+        if list_elem == Elem::OptionalInt {
+            return Err(unsupported("membership on a list of optional integers"));
+        }
         self.need_class(Ty::List(list_elem));
         let call = format!(
             "(faber_list_{}_contains({}, {}))",
