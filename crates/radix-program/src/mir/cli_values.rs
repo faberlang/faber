@@ -23,6 +23,17 @@ use super::{
     planned_cli_operands, planned_cli_options,
 };
 
+/// Result of planning one command's argument record.
+///
+/// A command may require no record when it has no args binding or fields; a present record can
+/// itself have an empty field list. Refusal remains the enclosing `Option`'s `None`.
+pub(super) enum CliCommandRecordPlan {
+    /// No argument record is needed for this command.
+    NoRecord,
+    /// The command requires this analysis-local argument record.
+    Record(CliRecordFieldsByType),
+}
+
 /// Assemble a selected command's args record from parsed options and post-route positionals.
 ///
 /// The caller provides supported declarations, destination-owned `global_fields`, and global
@@ -30,9 +41,8 @@ use super::{
 /// operands; command options are parsed here, after global options were handled by `cli_plan`.
 /// Values and field names are interned/typed in `unit`.
 ///
-/// The outer `None` means refusal: conversion/arity failures or fields without an args binding/type
-/// append diagnostics. `Some(None)` means no args binding and no fields, so no record is needed;
-/// `Some(Some(map))` holds exactly one command-local record type, even when its field list is
+/// Returns `None` on refusal, `Some(NoRecord)` when no args binding and no fields require a record,
+/// or `Some(Record(map))` with exactly one command-local record type, even when its field list is
 /// empty. The command function symbol must belong to this unit's interner. Mutations are not rolled
 /// back.
 pub(super) fn plan_cli_command_records(
@@ -42,7 +52,7 @@ pub(super) fn plan_cli_command_records(
     global_fields: Vec<MirRuntimeRecordField>,
     global_operands: &[PlannedCliOperand<'_>],
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Option<CliRecordFieldsByType>> {
+) -> Option<CliCommandRecordPlan> {
     let mut operands = global_operands.to_vec();
     operands.extend(planned_cli_operands(
         &unit.analysis.interner,
@@ -67,7 +77,7 @@ pub(super) fn plan_cli_command_records(
             ));
             return None;
         }
-        return Some(None);
+        return Some(CliCommandRecordPlan::NoRecord);
     };
     let Some(record_ty) = command_cli_args_type(unit, command) else {
         diagnostics.push(unsupported_cli_diagnostic(
@@ -76,7 +86,9 @@ pub(super) fn plan_cli_command_records(
         ));
         return None;
     };
-    Some(Some(HashMap::from([(record_ty, fields)])))
+    Some(CliCommandRecordPlan::Record(HashMap::from([(
+        record_ty, fields,
+    )])))
 }
 
 /// Build a command record for check-only lowering without consuming or validating argv.
@@ -85,16 +97,16 @@ pub(super) fn plan_cli_command_records(
 /// or typed placeholders. Names are re-interned in `unit`, which must own the command's function
 /// symbol and HIR args type. The caller supplies already-supported declarations.
 ///
-/// Returns outer `None` on conversion/record refusal (normally with diagnostics), `Some(None)` when
-/// no binding and no fields require a record, or a singleton analysis-local record map otherwise.
-/// No command dispatch is chosen, and type/interner extensions are not rolled back on failure.
+/// Returns `None` on conversion/record refusal (normally with diagnostics), `Some(NoRecord)` when
+/// no binding and no fields require a record, or `Some(Record(map))` otherwise. No command
+/// dispatch is chosen, and type/interner extensions are not rolled back on failure.
 pub(super) fn plan_cli_command_records_check(
     unit: &mut AnalyzedProgramNode,
     command: &CliCommand,
     global_options: &[PlannedCliOption<'_>],
     global_operands: &[PlannedCliOperand<'_>],
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Option<CliRecordFieldsByType>> {
+) -> Option<CliCommandRecordPlan> {
     let mut operands = global_operands.to_vec();
     operands.extend(planned_cli_operands(
         &unit.analysis.interner,
@@ -125,7 +137,7 @@ pub(super) fn plan_cli_command_records_check(
             ));
             return None;
         }
-        return Some(None);
+        return Some(CliCommandRecordPlan::NoRecord);
     };
     let Some(record_ty) = command_cli_args_type(unit, command) else {
         diagnostics.push(unsupported_cli_diagnostic(
@@ -134,7 +146,9 @@ pub(super) fn plan_cli_command_records_check(
         ));
         return None;
     };
-    Some(Some(HashMap::from([(record_ty, fields)])))
+    Some(CliCommandRecordPlan::Record(HashMap::from([(
+        record_ty, fields,
+    )])))
 }
 
 /// Policy for a scalar positional operand with neither an argument nor a declared default.
