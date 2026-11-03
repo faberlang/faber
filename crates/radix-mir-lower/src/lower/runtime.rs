@@ -1254,8 +1254,10 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if !args.is_empty() {
-            self.errors
-                .push(MirError::validation(expr.span, "tensor limes does not accept value arguments"));
+            self.errors.push(MirError::validation(
+                expr.span,
+                "tensor edge resolution does not accept value arguments",
+            ));
             return None;
         }
         let Some(policy) = self
@@ -1267,7 +1269,7 @@ impl FunctionBuilder<'_> {
         else {
             self.errors.push(MirError::unsupported(
                 expr.span,
-                "tensor limes policy resolution is missing from semantic analysis",
+                "tensor edge resolution policy resolution is missing from semantic analysis",
             ));
             return None;
         };
@@ -1303,7 +1305,7 @@ impl FunctionBuilder<'_> {
             let MirOperand::Temp(destination) = value else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
-                    "custom tensor limes did not lower to a value temporary",
+                    "custom tensor edge resolution did not lower to a value temporary",
                 ));
                 return None;
             };
@@ -1317,7 +1319,7 @@ impl FunctionBuilder<'_> {
             } else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
-                    "tensor limes callback queue was poisoned during lowering",
+                    "tensor edge resolution callback queue was poisoned during lowering",
                 ));
                 return None;
             }
