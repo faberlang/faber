@@ -226,6 +226,10 @@ fn tensor_shape_preflight_preserves_the_closed_carrier_gate() {
             let element = checker.numerus_type();
             let first = checker.types.tensor_with_shape(element, first);
             let second = checker.types.tensor_with_shape(element, second);
+            // `insert_binding` installs into the innermost scope and records
+            // nothing without one, so the paths resolve to the error type and
+            // never reach the tensor preflight under test.
+            checker.push_scope();
             let mut sources = [first, second]
                 .into_iter()
                 .enumerate()
