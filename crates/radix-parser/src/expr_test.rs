@@ -42,6 +42,50 @@ fn conversio_with_up_tack_default_parses() {
 }
 
 #[test]
+fn conversio_to_lista_bits_sugar_parses_as_explicit_type() {
+    for marker in ["b8", "b16", "b32", "b64"] {
+        let result = parse_ok_la(&format!("sit _ bytes ← source ↦ l{marker} via Le"));
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Var(var) = &program.statements[0].kind else {
+            panic!("expected variable declaration");
+        };
+        let ExprKind::Conversio(conversio) = &var.init.as_deref().expect("initializer").kind else {
+            panic!("expected conversio");
+        };
+        let ConversioTarget::Explicit(target) = &conversio.target else {
+            panic!("expected explicit type target");
+        };
+        let TypeExprKind::Named(list, params) = &target.kind else {
+            panic!("expected list type");
+        };
+        assert_eq!(result.interner.resolve(list.name), "lista");
+        assert_eq!(target.form, TypeFormLevel::SHORT);
+        let TypeExprKind::Named(element, _) = &generic_arg_type(&params[0]).kind else {
+            panic!("expected bits element");
+        };
+        assert_eq!(result.interner.resolve(element.name), marker);
+    }
+}
+
+#[test]
+fn lista_bits_names_remain_value_index_receivers() {
+    for name in ["lb8", "lb16", "lb32", "lb64"] {
+        let result = parse_ok_la(&format!("sit _ value ← {name}[0]"));
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Var(var) = &program.statements[0].kind else {
+            panic!("expected variable declaration");
+        };
+        let ExprKind::Index(index) = &var.init.as_deref().expect("initializer").kind else {
+            panic!("expected value indexing");
+        };
+        let ExprKind::Ident(receiver) = &index.object.kind else {
+            panic!("expected value identifier");
+        };
+        assert_eq!(result.interner.resolve(receiver.name), name);
+    }
+}
+
+#[test]
 fn expression_array_keeps_shape_inference_holes_structural() {
     let result = parse_ok_la(r"sit _ shape ← [_, 4]");
     let program = result.program.as_ref().expect("program");

@@ -274,6 +274,8 @@ pub(crate) enum Elem {
     Modular(IntWidth),
     /// Raw bits use a distinct `bN` family, separate from same-width words.
     Bits(BitsWidth),
+    /// A nullable signed 64-bit integer stored in `faber_opt_i64`.
+    OptionalInt,
     /// A concrete genus is stored as a pointer to its existing arena object.
     Genus(DefId),
 }
@@ -300,7 +302,8 @@ impl Ord for Elem {
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
             Self::Bits(_) => 7,
-            Self::Genus(_) => 8,
+            Self::OptionalInt => 8,
+            Self::Genus(_) => 9,
         };
         match tag(self).cmp(&tag(other)) {
             Ordering::Equal => match (self, other) {
@@ -327,6 +330,7 @@ impl Elem {
             Elem::Sized(width) => Ty::Sized(width),
             Elem::Modular(width) => Ty::Modular(width),
             Elem::Bits(width) => Ty::Bits(width),
+            Elem::OptionalInt => Ty::Opt(Inner::Int),
             Elem::Genus(def_id) => Ty::Genus(def_id),
         }
     }
@@ -515,6 +519,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
+                Ty::Opt(Inner::Int) => Ok(Ty::List(Elem::OptionalInt)),
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),

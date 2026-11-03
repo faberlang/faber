@@ -1125,12 +1125,16 @@ only. A bare width marker (no prefix) sugars the scalar
 numeric type; a family prefix sugars a collection of that width. In the grammar,
 `WIDTH_MARKER` is a bare marker; `LISTA_WIDTH_SUGAR`, `TENSOR_WIDTH_SUGAR`,
 `SPARSA_WIDTH_SUGAR`, `VECTOR_WIDTH_SUGAR`, and `MATRIX_WIDTH_SUGAR` are that
-marker prefixed with `l`, `t`, `s`, `v`, and `m`, respectively.
+marker prefixed with `l`, `t`, `s`, `v`, and `m`, respectively. The list prefix
+alone also accepts the raw-bits widths `b8`, `b16`, `b32`, and `b64`:
+`lb8`, `lb16`, `lb32`, and `lb64` denote lists of those types. The bare
+`bN` types and their nonnumeric domain rules are unchanged.
 
 | Sugar | Long form | Bracket rule |
 | ----- | --------- | ------------ |
 | `i8` … `u64`, `f16`/`f32`/`f64`, `d64`, `inf` | none: the bare marker is the type (the wrapped `numerus<W>` / `fractus<W>` long form is rejected, `numeric_wrapper_retired`) | none (bare marker) |
 | `lf32`, `lu32`, `li64`, … | `lista<f32>`, `lista<u32>`, `lista<i64>`, … | none |
+| `lb8`, `lb16`, `lb32`, `lb64` | `lista<b8>`, `lista<b16>`, `lista<b32>`, `lista<b64>` | none |
 | `tf32`, `tf32[2, 3]`, `ti64[N]` | `tensor<f32, _>`, `tensor<f32, [2, 3]>`, `tensor<i64, [N]>` | optional `Figura` |
 | `sf32`, `sf32[2, 3]`, `si64[N]` | `sparsa<f32, _>`, `sparsa<f32, [2, 3]>`, `sparsa<i64, [N]>` | optional `Figura` |
 | `vf32`, `vf32[4]`, `vu32[3]` | `vector<f32, _>`, `vector<f32, magnitudo 4>`, `vector<u32, magnitudo 3>` | optional single width |
@@ -1141,7 +1145,9 @@ the shape (`_`). Matrix requires exactly two dimensions. Sugar never uses `<>`.
 For non-width element types (e.g. `tensor<textus, [3]>`), use the full form.
 
 Sugar is reserved in type syntax only — value identifiers named `tf32`, `lf32`,
-etc. are unchanged. `inf` takes no prefix: `linf`, `tinf`, `sinf`, `vinf` and
+`lb8`, `lb16`, `lb32`, `lb64`, etc. are unchanged. Bits widths take only the
+list prefix: `tb8`, `sb8`, `vb8`, `mb8` (and their other bits-width spellings)
+remain unknown type names. `inf` takes no prefix: `linf`, `tinf`, `sinf`, `vinf` and
 `minf` are not sugar and stay ordinary identifiers (`sinf` and `linf` are
 common names, and a tensor, sparsa, vector or matrix element may not be `inf`).
 
