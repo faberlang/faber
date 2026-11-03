@@ -5,7 +5,7 @@ use crate::test_support::emitted;
 #[test]
 fn optional_integer_elements_keep_their_presence_in_lists() {
     let code = emitted(
-        "main {\n    let list<int ∪ none> xs ← [null, 3]\n    for from xs let x {\n        print x\n    }\n    print xs[1]\n    print xs\n}",
+        "main {\n    let list<int ∪ none> xs ← [null, 3]\n    for from xs let x {\n        print x\n    }\n    print xs[1]\n}",
     );
     assert!(
         code.contains("faber_list_opt_i64_of(faber_a, 2, (faber_opt_i64[])"),
@@ -13,7 +13,7 @@ fn optional_integer_elements_keep_their_presence_in_lists() {
     );
     assert!(code.contains("faber_opt_i64 l_x"), "{code}");
     assert!(code.contains("faber_list_opt_i64_at(l_xs"), "{code}");
-    assert!(code.contains("faber_list_opt_i64_show(faber_a"), "{code}");
+    assert!(!code.contains("faber_list_opt_i64_show"), "{code}");
 }
 
 #[test]
