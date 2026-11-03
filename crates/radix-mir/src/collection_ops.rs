@@ -8,8 +8,11 @@
 //! The dead-result filter delegates to `crate::read_analysis`. When scanning a
 //! decomposed slice, callers must provide the original function as read context so a
 //! later slice's reads keep earlier results live. Slot IDs must retain the same
-//! meaning in both functions. ABI contract resolution in `abi/contract.rs` and
-//! planning in `crate::device_program_plans` consume the resulting operation set.
+//! meaning in both functions. Parameter writes are considered observable according
+//! to the read context's parameter list. ABI contract resolution in `abi/contract.rs`
+//! and planning in `crate::device_program_plans` consume the resulting operation set;
+//! those consumers, not this scan, decide
+//! whether the operations have compatible recipes and supported typed shapes.
 
 use crate::{
     MirCollectionOp, MirFunction, MirIntrinsic, MirRuntimeCall, MirStatement, MirStatementKind,
@@ -39,12 +42,20 @@ pub(crate) fn statement_collection_op(statement: &MirStatement) -> Option<MirCol
 /// Reads are resolved in `read_context`, which must share `function`'s slot IDs.
 /// Use the original function for a decomposition slice: a result may be consumed
 /// by a later slice that is absent from `function` itself. Reads are conservative
-/// whole-function base-local reads, not CFG liveness or dead-store analysis.
+/// whole-function base-local reads, not CFG liveness or dead-store analysis. An
+/// overwritten result can remain live because any read of its base local suffices.
+/// The shared walkers exclude `TensorFill`'s shape-only receiver from value reads.
 ///
 /// Unread local destinations are omitted, except parameter destinations, which
-/// are observable writes. Temp destinations and calls without a destination are
-/// retained. An empty vector means no operations survive this filter, not that
-/// the function is effect-free or device-safe.
+/// are observable writes. Projected local destinations use the same base-local
+/// predicate, not projection-level alias analysis. Temp destinations and calls
+/// without a destination are retained. This filter does not inspect operation
+/// effects and must not be used as a general dead-call elimination pass.
+///
+/// Deduplication occurs after filtering, so the returned order is first surviving
+/// use, not necessarily first syntactic use. Repeated uses carry no multiplicity,
+/// operands, or dependency edges in this result. An empty vector means no operations
+/// survive this filter, not that the function is effect-free or device-safe.
 pub(crate) fn collection_ops_with_read_context(
     function: &MirFunction,
     read_context: &MirFunction,
@@ -66,6 +77,8 @@ pub(crate) fn collection_ops_with_read_context(
             {
                 continue;
             }
+            // Filter before deduplication: a dead first use must not hide a later
+            // live use of the same operation or claim its earlier position.
             if !ops.contains(&op) {
                 ops.push(op);
             }

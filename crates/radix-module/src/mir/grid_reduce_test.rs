@@ -149,9 +149,7 @@ fn host_form_keeps_the_sequential_fold() {
     assert!(!dump.contains("filum_reduce"), "{dump}");
 }
 
-#[test]
-fn a_reduce_nested_in_a_lane_loop_lowers_to_nested_form() {
-    let source = r"
+const NESTED_LOOP_SOURCE: &str = r"
 @ kernel
 @ public
 fn k(tensor<f32, [_, _]> state, mut tensor<f32, [_, _]> out) → void {
@@ -161,6 +159,10 @@ fn k(tensor<f32, [_, _]> state, mut tensor<f32, [_, _]> out) → void {
 }
 main {}
 ";
+
+#[test]
+fn a_reduce_nested_in_a_lane_loop_lowers_to_nested_form() {
+    let source = NESTED_LOOP_SOURCE;
     let (dump, modes) = lower(source, KernelLowering::Device)
         .unwrap_or_else(|errors| panic!("nested reduction lowers and validates: {errors:?}"));
     assert_eq!(modes, [MirParamMode::Owned, MirParamMode::MutRef, MirParamMode::Lane]);
@@ -246,7 +248,25 @@ fn a_loop_kernel_still_plans_a_lane_grid() {
     let (program, _) = device_program(LOOP_KERNEL);
     assert_eq!(
         program.kernels[0].plan,
-        CollectionKernelPlan::LaneGrid { source_resource: 0, rank: 2 }
+        CollectionKernelPlan::LaneGrid { source_resource: 0, rank: 2, nested_workgroup: None }
+    );
+}
+
+#[test]
+fn a_nested_reduce_plans_one_cooperative_workgroup_per_outer_coordinate() {
+    use radix_mir::CollectionKernelPlan;
+    let (program, _) = device_program(NESTED_LOOP_SOURCE);
+    assert_eq!(program.kernels.len(), 1);
+    // The outer loop keeps the lane domain (the loop's own tensor), and the
+    // nested node's lane width becomes the cooperative workgroup: one
+    // workgroup per outer coordinate instead of one thread per element.
+    assert_eq!(
+        program.kernels[0].plan,
+        CollectionKernelPlan::LaneGrid {
+            source_resource: 0,
+            rank: 2,
+            nested_workgroup: Some(radix_mir::kernel_plan::GRID_REDUCE_WORKGROUP),
+        }
     );
 }
 

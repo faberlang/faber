@@ -1,6 +1,7 @@
 use super::{Arg, Reply, is_route, serve};
 use crate::FsErrorKind;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -115,6 +116,41 @@ fn missing_file_is_not_found() {
     .expect("fs route")
     .expect_err("missing file");
     assert_eq!(error.kind(), FsErrorKind::NotFound);
+}
+
+#[test]
+fn digest_file_streams_large_file() {
+    const FILE_BYTES: usize = 64 * 1024 * 1024 + 1;
+    const WRITE_BLOCK: [u8; 64 * 1024] = [0; 64 * 1024];
+    let (_temp, path) = temp_path("digest-large");
+    let mut file = fs::File::create(&path).expect("create digest fixture");
+    let mut remaining = FILE_BYTES;
+    while remaining > 0 {
+        let count = remaining.min(WRITE_BLOCK.len());
+        file.write_all(&WRITE_BLOCK[..count])
+            .expect("write digest fixture block");
+        remaining -= count;
+    }
+    drop(file);
+
+    assert_eq!(
+        serve_ok(
+            "solum:digere",
+            &[Arg::Str(path.to_string_lossy().into_owned())],
+        ),
+        Reply::Str("91990977345985aaf03af1358f4f989d7eaf985b58529efb72f613c588f6599a".to_owned())
+    );
+}
+
+#[test]
+fn digest_file_missing_path_retains_io_fault_facts() {
+    let (_temp, path) = temp_path("digest-missing");
+    let path_text = path.to_string_lossy().into_owned();
+    let error = serve("solum:digere", &[Arg::Str(path_text.clone())])
+        .expect("fs route")
+        .expect_err("missing file");
+    assert_eq!(error.kind(), FsErrorKind::NotFound);
+    assert_eq!(error.path(), path_text);
 }
 
 #[test]

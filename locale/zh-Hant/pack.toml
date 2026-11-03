@@ -2045,6 +2045,10 @@ help = "使運算式型別符合預期型別"
 message = "索引形狀不相容"
 help = "使運算式型別符合預期型別"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "執行期 tensor extent 無法符合呼叫參數的固定 extent"
+help = "將被呼叫函式宣告為帶有 `<size N>` 泛型參數並使用 `tf32[N]`，或傳入具有字面 extent 的 tensor，例如 `tf32[4]`"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "無效轉型"
 help = "使運算式型別符合預期型別"
@@ -4533,3 +4537,7 @@ help = "只使用有界的純量 evm_entry 子集；這個實驗性目標沒有�
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "此目標尚未實作原生資源租約"
 help = "用 runner 或產生的 Rust 執行資源作用域"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "無法證明同步遍歷的張量來源形狀相等"
+help = "使用已知秩相同且每個軸的長度均已證明相等的張量來源；僅元素總數相同並不足夠。"

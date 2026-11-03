@@ -9,17 +9,23 @@
 //! Input is a [`ValidatedMir`] program with its matching type/context tables and an interner.
 //! The caller supplies device-form builtin metadata from that same function and correctly typed
 //! argument values; this module checks function existence and argument count, not those semantic
-//! relationships. Prepared entry points additionally require [`RunnerPrepared`] indexes from the
-//! exact same program/context snapshot. Builtin entries are matched by parameter local ID: the
-//! first match wins, and entries naming no parameter are ignored.
+//! relationships or a compute-stage annotation. Parameter seeds bypass ordinary store conversion.
+//! Global axes are widened from `u32` to `Value::Int` without grid-bound or declared-width checks.
+//! Prepared entry points additionally require [`RunnerPrepared`] indexes from the exact same
+//! program/context snapshot. Builtin entries are matched by parameter local ID: the first match
+//! wins, and entries naming no parameter are ignored.
 //!
-//! Each lane starts with fresh frames at block zero. Tensor handles remain shared, so writes and
-//! [`Host`] effects survive both lane boundaries and failure; no rollback is attempted. The first
-//! runtime error or alternate-exit value stops iteration and identifies the failing lane. Setup
-//! errors have no lane. The helpers impose no step limit or deadline and use
+//! Each lane starts with fresh invocation frames at block zero; empty local/temp slot allocations
+//! are recycled between lanes. Tensor handles remain shared, so writes and [`Host`] effects survive
+//! both lane boundaries and failure; no rollback is attempted. The first runtime error or alternate-
+//! exit value stops iteration and identifies the failing lane. Setup errors have no lane. The helpers
+//! impose no step limit or deadline and use
 //! [`RunnerKernelPolicy::Execute`] for nested kernels; callers must admit suitable synchronous
 //! bodies. `run_device_form_call_prepared` returns one call's value and mutable rebindings,
 //! whereas the lane-sequence wrappers discard returns and keep rebindings in a local argument copy.
+//! Setup/execution diagnostics are returned rather than rendered here, but non-returning host
+//! methods and host panics are not intercepted. This module creates no files/processes itself;
+//! invoked MIR reaches the same host, intrinsic and tensor-access effects as ordinary calls.
 
 use crate::host::Host;
 use crate::{Runner, RunnerError, RunnerKernelPolicy, RunnerPrepared, Value};
@@ -54,6 +60,9 @@ pub struct LaneRunFailure {
 /// `GlobalInvocationY` or `GlobalInvocationZ`); `args` supplies all remaining parameters in
 /// declaration order. Values must match those parameters' types, and the validation context
 /// must include an interner. These caller obligations are shared by all entry points below.
+/// Builtin entries must designate the intended parameter locals, and lane coordinates must be in
+/// the domain expected by the body: supplying coordinates is not a bounds check. Function-stage,
+/// synchronous-body and builtin/type correspondence are not verified by this API.
 ///
 /// Ordinary returns and `mut` argument rebindings are discarded. Mutations through shared
 /// handles, including tensor elements, and host effects are retained even on failure. This
@@ -63,7 +72,8 @@ pub struct LaneRunFailure {
 ///
 /// Returns runner errors for missing interner context, an unknown function, an argument-count
 /// mismatch, an unsupported builtin matched to a parameter, or body failure (including an
-/// alternate exit). An unused builtin metadata entry is not checked.
+/// alternate exit). An unused builtin metadata entry is not checked. Host panics propagate;
+/// non-returning host operations may terminate or unwind instead of producing this `Result`.
 pub fn run_device_form_lane<H: Host + ?Sized>(
     validated: &ValidatedMir<'_>,
     function_id: MirFunctionId,
@@ -93,6 +103,8 @@ pub fn run_device_form_lane<H: Host + ?Sized>(
 ///
 /// Return values are discarded. An empty iterator succeeds after setup validation without
 /// executing a body; no grid bounds, coordinate uniqueness or lane ordering are inferred.
+/// Iterator order is observable when lanes write the same shared storage or rebind a mutable
+/// argument. This serial execution is not evidence of race freedom on a parallel device.
 ///
 /// # Errors
 ///
@@ -207,8 +219,11 @@ pub fn run_device_form_call_prepared<H: Host + ?Sized>(
 /// Each lane runs as a call from a host frame: frame 0 is a frame of the same
 /// function holding the `mut` arguments, and every `mut` parameter of the lane
 /// frame aliases its cell there, as an ordinary call aliases the caller's
-/// place. After the lane, the host cells hold the final `mut` values; they are
-/// copied back into `args`, so a later lane and the caller see them.
+/// place. After the lane, the host cells hold the final `mut` values. These are copied into `args`
+/// before frames are closed, so a later lane and the caller see them even on failure.
+/// On success `on_return` receives an owned carrier after cleanup; containers may still
+/// share backing storage with arguments or host state. The callback is not called for a failed
+/// lane. No result or per-frame locals are carried into the next lane.
 #[allow(clippy::too_many_arguments)]
 fn run_lanes<H: Host + ?Sized>(
     prepared: &RunnerPrepared,
@@ -280,73 +295,96 @@ fn run_lanes<H: Host + ?Sized>(
     );
     runner.kernel_policy = RunnerKernelPolicy::Execute;
     for lane in lanes {
-        // Frame zero only supplies addressable MutRef cells; run_until_depth(1) keeps its body
-        // from executing. A fresh pair prevents locals/temporaries from leaking across lanes.
-        let mut caller = runner.new_frame(function_id, MirBlockId(0));
-        let mut frame = runner.new_frame(function_id, MirBlockId(0));
-        for &(slot, index, place) in &arg_seeds {
-            let value = args[index].clone();
-            let cell = if place {
-                let local = MirLocalId(u32::try_from(slot).unwrap_or(u32::MAX));
-                frame.aliases.insert(
-                    local,
-                    crate::PlaceAlias {
-                        frame: 0,
-                        base: MirPlaceBase::Local(local),
-                    },
-                );
-                caller.locals.get_mut(slot)
-            } else {
-                frame.locals.get_mut(slot)
-            };
-            if let Some(cell) = cell {
-                *cell = Some(value);
-            }
-        }
-        for &(slot, axis) in &lane_seeds {
-            if let Some(cell) = frame.locals.get_mut(slot) {
-                *cell = Some(Value::Int(i64::from(lane[axis])));
-            }
-        }
-        runner.resume_frame(caller);
-        runner.resume_frame(frame);
-        runner.run_until_depth(1);
-        // Copy alias cells before cleanup or error inspection: a throw does not undo a prior
-        // rebind, just as it does not undo element writes through shared tensor handles.
-        if let Some(caller) = runner.frames.first_mut() {
-            for &(slot, index, place) in &arg_seeds {
-                if place && let Some(Some(value)) = caller.locals.get_mut(slot).map(Option::take) {
-                    args[index] = value;
-                }
-            }
-        }
-        // Return/error slots belong to the whole runner, so drain them between independent lanes.
-        runner.close_all_frames();
-        let returned = runner.return_value.take();
-        let raised = runner.return_error.take();
-        runner.yielded = None;
-        if !runner.errors.is_empty() {
-            return Err(LaneRunFailure {
-                lane: Some(lane),
-                errors: std::mem::take(&mut runner.errors),
-                raised: None,
-            });
-        }
-        // A lane that exits through the error channel failed: dropping the
-        // raised value would let a partial write pass as a result. The lanes
-        // before it, and this lane's writes before the throw, stay written,
-        // as the sequential meaning leaves them.
-        if let Some(raised) = raised {
-            return Err(LaneRunFailure {
-                lane: Some(lane),
-                errors: vec![RunnerError::internal(
-                    Span::default(),
-                    format!("the kernel raised an error value: {raised:?}"),
-                )],
-                raised: Some(raised),
-            });
-        }
-        on_return(returned);
+        run_one_lane(
+            &mut runner,
+            function_id,
+            args,
+            &arg_seeds,
+            &lane_seeds,
+            lane,
+            &mut on_return,
+        )?;
     }
+    Ok(())
+}
+
+/// Execute one isolated lane on a runner, recycling both frame slot buffers after cleanup.
+/// The synthetic caller frame preserves direct mutable-reference rebinding semantics.
+pub(super) fn run_one_lane<H: Host + ?Sized>(
+    runner: &mut Runner<'_, H>,
+    function_id: MirFunctionId,
+    args: &mut [Value],
+    arg_seeds: &[(usize, usize, bool)],
+    lane_seeds: &[(usize, usize)],
+    lane: [u32; 3],
+    on_return: &mut impl FnMut(Option<Value>),
+) -> Result<(), LaneRunFailure> {
+    // Frame zero only supplies addressable MutRef cells; run_until_depth(1) keeps its body
+    // from executing. Slot allocations are cleared and recycled after each lane.
+    let mut caller = runner.new_frame_from_pool(function_id, MirBlockId(0));
+    let mut frame = runner.new_frame_from_pool(function_id, MirBlockId(0));
+    for &(slot, index, place) in arg_seeds {
+        let value = args[index].clone();
+        let cell = if place {
+            let local = MirLocalId(u32::try_from(slot).unwrap_or(u32::MAX));
+            frame.aliases.insert(
+                local,
+                crate::PlaceAlias {
+                    frame: 0,
+                    base: MirPlaceBase::Local(local),
+                },
+            );
+            caller.locals.get_mut(slot)
+        } else {
+            frame.locals.get_mut(slot)
+        };
+        if let Some(cell) = cell {
+            *cell = Some(value);
+        }
+    }
+    for &(slot, axis) in lane_seeds {
+        if let Some(cell) = frame.locals.get_mut(slot) {
+            *cell = Some(Value::Int(i64::from(lane[axis])));
+        }
+    }
+    runner.resume_frame(caller);
+    runner.resume_frame(frame);
+    runner.run_until_depth(1);
+    // Copy alias cells before cleanup or error inspection: a throw does not undo a prior
+    // rebind, just as it does not undo element writes through shared tensor handles.
+    if let Some(caller) = runner.frames.first_mut() {
+        for &(slot, index, place) in arg_seeds {
+            if place && let Some(Some(value)) = caller.locals.get_mut(slot).map(Option::take) {
+                args[index] = value;
+            }
+        }
+    }
+    // Return/error slots belong to the whole runner, so drain them between independent lanes.
+    runner.close_all_frames_and_recycle();
+    let returned = runner.return_value.take();
+    let raised = runner.return_error.take();
+    runner.yielded = None;
+    if !runner.errors.is_empty() {
+        return Err(LaneRunFailure {
+            lane: Some(lane),
+            errors: std::mem::take(&mut runner.errors),
+            raised: None,
+        });
+    }
+    // A lane that exits through the error channel failed: dropping the
+    // raised value would let a partial write pass as a result. The lanes
+    // before it, and this lane's writes before the throw, stay written,
+    // as the sequential meaning leaves them.
+    if let Some(raised) = raised {
+        return Err(LaneRunFailure {
+            lane: Some(lane),
+            errors: vec![RunnerError::internal(
+                Span::default(),
+                format!("the kernel raised an error value: {raised:?}"),
+            )],
+            raised: Some(raised),
+        });
+    }
+    on_return(returned);
     Ok(())
 }

@@ -15,8 +15,16 @@
 //! `crate::device_program`, not in this facade.
 //!
 //! These APIs inspect or construct in-memory facts; they do not launch kernels, invoke toolchains,
-//! or write files. Rejection is returned as gap/error data except for the explicitly panicking
-//! companion insertion convenience method. Each re-export retains its owning module's contract.
+//! or write files. Rejection is returned as gap/error data. Annotation lookups require the matching
+//! interner and can panic on invalid symbols; companion insertion also has an explicitly panicking
+//! convenience method. Each re-export retains its owning module's contract.
+//!
+//! A consumer normally collects composition or entry roles, attaches explicit function metadata,
+//! then applies the relevant checks to the same program snapshot. Those role maps are not
+//! interchangeable: composition must see private helpers, while launch selection must not promote
+//! them. Attaching metadata restores its full composition role without a visibility filter; use
+//! the metadata's `entry_role` when selecting entries. The target-entry lowerability classifier
+//! relaxes host-owned tensor layouts; it neither selects entries nor transfers storage.
 
 /// Lossless relation rows and derivative selections owned by `crate::device_semantics`.
 pub use crate::device_semantics::{

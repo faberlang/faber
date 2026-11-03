@@ -166,10 +166,10 @@ fn host_wiring_chain_value_is_one_set_for_output_and_next_input() {
     assert!(!wiring.same_host_values(produced, Slot::param(RECOLLIGE, 1)));
 }
 
-#[test]
-fn host_wiring_does_not_order_mutually_exclusive_branch_calls() {
-    let mut interner = Interner::new();
-    let mut branch_host = host(HOST, Vec::new());
+/// Two kernels on exclusive branch arms. DFS successor order puts RECOLLIGE before COLLIGE
+/// in RPO, but there is no execution path from either call to the other.
+fn exclusive_host(id: MirFunctionId) -> MirFunction {
+    let mut branch_host = host(id, Vec::new());
     let block = |id, statements, kind| MirBlock {
         id: MirBlockId(id),
         statements,
@@ -200,6 +200,13 @@ fn host_wiring_does_not_order_mutually_exclusive_branch_calls() {
             MirTerminatorKind::Return(None),
         ),
     ];
+    branch_host
+}
+
+#[test]
+fn host_wiring_does_not_order_mutually_exclusive_branch_calls() {
+    let mut interner = Interner::new();
+    let branch_host = exclusive_host(HOST);
     let program = MirProgram {
         functions: vec![
             kernel(COLLIGE, &["src"], &mut interner),
@@ -213,6 +220,89 @@ fn host_wiring_does_not_order_mutually_exclusive_branch_calls() {
     assert!(!wiring.is_opaque(RECOLLIGE));
     assert!(!wiring.is_before(COLLIGE, RECOLLIGE));
     assert!(!wiring.is_before(RECOLLIGE, COLLIGE));
+}
+
+/// A branch caller supplies only RPO; a loop caller supplies the reverse RPO and both
+/// reachability directions. Neither can lend facts to the other caller's ordering witness.
+#[test]
+fn caller_order_witnesses_remain_scoped() {
+    let mut interner = Interner::new();
+    let mut loop_host = host(
+        HOST_B,
+        vec![
+            call(COLLIGE, None, vec![arg(1)]),
+            call(RECOLLIGE, None, vec![arg(1)]),
+        ],
+    );
+    loop_host.blocks[0].terminator.kind = MirTerminatorKind::Goto(MirBlockId(0));
+    let mut program = MirProgram {
+        functions: vec![
+            kernel(COLLIGE, &["src"], &mut interner),
+            kernel(RECOLLIGE, &["src"], &mut interner),
+            exclusive_host(HOST),
+            loop_host,
+        ],
+    };
+    let wiring = collect_host_wiring(&program, &selected());
+
+    let reverse = (RECOLLIGE, COLLIGE);
+    assert!(wiring.orders[&HOST].before.contains(&reverse));
+    assert!(!wiring.orders[&HOST].reaches.contains(&reverse));
+    assert!(!wiring.orders[&HOST_B].before.contains(&reverse));
+    assert!(wiring.orders[&HOST_B].reaches.contains(&reverse));
+    assert!(!wiring.is_before_in(HOST, RECOLLIGE, COLLIGE));
+    assert!(!wiring.is_before_in(HOST_B, RECOLLIGE, COLLIGE));
+    assert!(!wiring.is_before(RECOLLIGE, COLLIGE));
+    assert!(wiring.is_before_in(HOST_B, COLLIGE, RECOLLIGE));
+    assert!(wiring.is_before(COLLIGE, RECOLLIGE));
+    assert!(!wiring.is_loop_carried_in(HOST, RECOLLIGE, COLLIGE));
+    assert!(wiring.is_loop_carried_in(HOST_B, RECOLLIGE, COLLIGE));
+    assert!(
+        wiring.is_loop_carried(RECOLLIGE, COLLIGE),
+        "unreachable branch ordering in another caller cannot veto a loop carry"
+    );
+    assert!(!wiring.is_loop_carried(COLLIGE, RECOLLIGE));
+    assert!(!wiring.is_loop_carried(COLLIGE, COLLIGE));
+    assert!(!wiring.is_loop_carried(MirFunctionId(99), COLLIGE));
+    assert!(!wiring.is_before_in(MirFunctionId(99), COLLIGE, RECOLLIGE));
+    assert_eq!(
+        collect_host_wiring(&program, &BTreeSet::new()),
+        HostWiring::default(),
+        "empty selection still yields no facts"
+    );
+
+    // A real within-step producer in another caller must still prevent dropping the edge.
+    program.functions.push(host(
+        MirFunctionId(5),
+        vec![
+            call(RECOLLIGE, None, vec![arg(1)]),
+            call(COLLIGE, None, vec![arg(1)]),
+        ],
+    ));
+    let wiring = collect_host_wiring(&program, &selected());
+    assert!(wiring.is_before(RECOLLIGE, COLLIGE));
+    assert!(!wiring.is_loop_carried(RECOLLIGE, COLLIGE));
+}
+
+#[test]
+fn opposite_callers_do_not_cancel_each_others_unopposed_order_witnesses() {
+    let forward = CallOrder {
+        before: BTreeSet::from([(COLLIGE, RECOLLIGE)]),
+        reaches: BTreeSet::from([(COLLIGE, RECOLLIGE)]),
+    };
+    let reverse = CallOrder {
+        before: BTreeSet::from([(RECOLLIGE, COLLIGE)]),
+        reaches: BTreeSet::from([(RECOLLIGE, COLLIGE)]),
+    };
+    let wiring = HostWiring {
+        orders: BTreeMap::from([(HOST, forward), (HOST_B, reverse)]),
+        ..HostWiring::default()
+    };
+
+    assert!(wiring.is_before_unopposed_in(HOST, COLLIGE, RECOLLIGE));
+    assert!(wiring.is_before_unopposed_in(HOST_B, RECOLLIGE, COLLIGE));
+    assert!(wiring.is_before_unopposed(COLLIGE, RECOLLIGE));
+    assert!(wiring.is_before_unopposed(RECOLLIGE, COLLIGE));
 }
 
 #[test]

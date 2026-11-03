@@ -1,14 +1,19 @@
 //! Linked MIR evaluation for deferred `comptime` initializers that reach imports.
 //!
 //! Package analysis supplies an analyzed module, its local import graph, and already evaluated
-//! dependency nodes. `evaluate_deferred_module` asks the module driver to check imported effects,
-//! build each scratch evaluation function, and install successful values back into the analysis.
-//! This module clones and links the local closure per requested site, then delegates execution
-//! to `radix_module::driver::run_linked_function` under its step budget and buffered host.
+//! dependency nodes. Analysis and target qualification call `evaluate_deferred_module` only for
+//! modules still holding deferred sites, after semantic admission. It asks the module driver to
+//! check imported effects, build each scratch evaluation function, and install successful values
+//! back into the analysis. This module clones and links the local closure per requested site,
+//! then delegates execution to `radix_module::driver::run_linked_function` under its basic-block
+//! visit budget and buffered host. Literal reconstruction and dependent-constant refolding remain
+//! module-driver responsibilities, not package-linker rewrites.
 //!
 //! Original package nodes remain unchanged; the supplied analysis and library cache may change.
 //! Library lookup/linking can load analysis through that cache. The shared evaluator temporarily
-//! replaces the process panic hook while trapping aborts. Link failures become semantic errors at
+//! replaces the process panic hook while trapping unwinds; callers must coordinate concurrent
+//! hook users. The budget is not a time limit, and buffered output is not a purity sandbox:
+//! imported-effect admission must precede execution. Link failures become semantic errors at
 //! the site span; module-level failures return diagnostics and must stop code generation.
 //! Per-site cloning avoids work for modules with no deferred sites; sharing a link across sites
 //! would require evidence that repeated closure construction is a significant cost.
@@ -25,8 +30,11 @@ use radix_module::file_interface::FileInterface;
 use radix_module::lexer::Span;
 use radix_module::semantic::{SemanticError, SemanticErrorKind};
 
-/// The package facts a deferred evaluation links against: the analyzed nodes
-/// of the module's import closure and the build configuration.
+/// The package facts a deferred evaluation links against: analyzed nodes, local import edges,
+/// and the build configuration from the same analysis run.
+///
+/// This borrowed view does not own evaluation order. The package caller must finish dependencies
+/// before exposing them here; the module driver orders sites within the current module.
 pub(crate) struct DeferredLink<'a> {
     /// Package identity/layout retained when constructing a scratch analyzed program.
     pub(crate) spec: &'a PackageSpec,
@@ -49,10 +57,15 @@ pub(crate) struct DeferredLink<'a> {
 /// none and passes an empty string. `anchor_path` labels diagnostics and names the scratch unit
 /// for linking. Successful sites may already be installed when another site fails; this is not
 /// a transactional update. The caller must discard error-bearing analysis before code generation.
+/// Semantic admission, including cycle diagnostics, is a precondition: the module driver skips
+/// evaluation when it cannot obtain an acyclic site order, without returning that existing error.
+/// Successful evaluation refolds dependent constants; it does not republish package interfaces.
+/// The analysis caller performs that publication for subsequent importers.
 ///
 /// # Errors
-/// Returns driver diagnostics for forbidden/unavailable imports, failed evaluation, or refolding
-/// failures. The module driver owns evaluation order, cycle handling, and literal installation.
+/// Returns driver diagnostics for forbidden/unavailable imports, failed evaluation, unsupported
+/// literal reconstruction, or refolding failures. Runtime results must be reconstructible at the
+/// original initializer's type; a linked value alone is not proof that it can be installed.
 pub(crate) fn evaluate_deferred_module(
     link: &DeferredLink<'_>,
     module: &ModuleId,
@@ -95,9 +108,14 @@ pub(crate) fn evaluate_deferred_module(
 /// holds the synthetic evaluation function under `synthetic` and no entry.
 /// The closure's nodes are cloned from the package's `nodes`; `module`'s own
 /// metadata (segments, exports) comes from its node when present, and its
-/// node is rebuilt around the scratch with the default file interface.
-/// Linking failures map to `praefixum_unsupported` with the first diagnostic
-/// as `detail`, exactly as the local lowering path reports them.
+/// node is rebuilt around the scratch with the default file interface. This is an internal link
+/// path: it does not rerun the public test wrapper's existing-diagnostic or execution-contract
+/// gates. Callers must have admitted the site and its imported effects first.
+///
+/// Linking failures map to `praefixum_unsupported` with the first diagnostic as `detail`, matching
+/// the local lowering path. Returned values are not translated back into original nominal or
+/// symbol namespaces here; the module driver's literal builder must accept or reject them.
+/// Primitive text values own their contents, unlike nominal identities and field-symbol keys.
 ///
 /// # Errors
 ///
@@ -150,6 +168,9 @@ pub(crate) fn run_deferred_site(
         },
     );
 
+    // Use this module as the sole root and remapping anchor. Keeping the graph's edges while
+    // cloning only its local closure preserves import identities without pulling unrelated
+    // package modules or the original entry's planning state into compile-time execution.
     let program = AnalyzedProgram {
         spec: spec.clone(),
         entry: Some(module.clone()),
@@ -178,8 +199,9 @@ pub(crate) fn run_deferred_site(
     .map_err(|diagnostics| link_failure(&diagnostics, span))?
 }
 
-/// The local path's mapping for a failure before the body runs: one
-/// `praefixum_unsupported` issue with the underlying detail.
+/// Preserve the local evaluator's unsupported-operation category for failures before execution.
+/// Only the first diagnostic's message survives as detail; an empty vector uses a generic
+/// message. The site span, not the underlying linked unit's span, owns this semantic error.
 fn link_failure(diagnostics: &[Diagnostic], span: Span) -> SemanticError {
     let detail = diagnostics.first().map_or_else(
         || "package link failed".to_owned(),

@@ -2,20 +2,24 @@
 //!
 //! `check` first delegates higher-order callback rewriting to `air_closure_lift`, then checks
 //! top-level, non-generic functions selected by the `DefId`-keyed `RadixLaneMetadata`. HIR,
-//! the type table, and the interner must come from the same analysis. On selected MIR-backed
-//! routes `air_specialize` precedes `air_unroll` and this gate. The semantic coordinator skips
-//! this gate after earlier errors; symbolic templates are excluded from the subset walk.
+//! the type table, and the interner must come from the same analysis, with valid handles and
+//! acyclic type/index references. On selected MIR-backed routes `air_specialize` precedes
+//! `air_unroll` and this gate. The semantic coordinator skips this gate after earlier errors;
+//! symbolic templates are excluded from the subset walk.
 //!
-//! This module owns effect/subset refusals, local recovery-region checks, and integer range
+//! This module owns effect/subset refusals, lexical recovery-region checks, and integer range
 //! and unbounded-type checks. Typechecking owns call signatures and type consistency;
 //! `air_tensor_intrinsics` owns the shared method-name set. Success is not a general HIR
-//! validity proof: missing optional type facts and existing `Error` nodes are not rejected here.
+//! validity, termination, or differentiability proof: missing optional type facts and existing
+//! `Error` nodes are not rejected here, and calls are not followed into their definitions.
 //!
 //! Failures accumulate structured `SemanticError` values rather than stopping at the first
 //! violation. Callback lifting may append functions, update lanes, intern names, or leave
-//! recovery nodes even on failure; the subsequent checker is read-only. There is no file or
-//! process I/O. The coordinator in `crate::analyze_with_cli` retains these diagnostics before
-//! later semantic analyses and eventual HIR consumption; this module does not construct AIR.
+//! recovery nodes even on failure; the subsequent checker is read-only. No resolver or
+//! presentation rows are created here. There is no file or process I/O. The coordinator in
+//! `crate::analyze_with_cli` retains these diagnostics before access/region analysis and later
+//! HIR consumption; for Faber re-emission it checks disposable clones instead of retaining
+//! the rewrite. This module does not construct the AIR representation.
 
 use super::air_tensor_intrinsics::is_allowed_tensor_intrinsic;
 use super::typecheck::integer_range::const_int_value;
@@ -31,9 +35,10 @@ use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
 /// Lift eligible callbacks and check concrete AIR-lane functions against the pure subset.
 ///
-/// Supply typechecked HIR after AIR specialization/unrolling, with its matching lane metadata,
-/// type table, and interner. Only top-level AIR functions without generic parameters receive
-/// the subset walk; callback lifting can also inspect AIR templates. Non-AIR items are ignored.
+/// Supply typechecked HIR after any applicable AIR specialization and unrolling, with its
+/// matching lane metadata, type table, and interner. Only top-level AIR functions without
+/// generic parameters receive the subset walk; callback lifting can also inspect AIR templates.
+/// Non-AIR items do not receive the subset walk, and the module entry is not an AIR function.
 /// `Ok(())` means neither lifting nor this walk reported a violation, not that every HIR node
 /// or missing type was validated.
 ///
@@ -47,6 +52,12 @@ use radix_types::{NumericWidth, Primitive, Type, TypeId};
 /// Checker diagnostics carry `issue` and `lane = air`, with method names or refusal details
 /// where relevant. Mutation, unsupported effects/control flow, non-AIR calls, invalid recovery
 /// shapes, and unsupported integer ranges/types are refused. No source files or tools are used.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or resolved symbol is out of bounds in its supplied arena.
+/// Type/index references must be acyclic. Callback lifting also assumes available synthetic
+/// definition and HIR node identities; exhaustion is not converted into a semantic diagnostic.
 pub fn check(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
@@ -77,9 +88,13 @@ pub fn check(
 
 /// Read-only subset walk after callback lifting; diagnostics are accumulated in traversal order.
 struct AirPurityChecker<'a> {
+    /// Explicit lane rows, including any functions just introduced by callback lifting.
     lanes: &'a RadixLaneMetadata,
+    /// The module's canonical method spellings; source-locale aliases are not matched here.
     interner: &'a Interner,
+    /// Read-only semantic types; this walk does not resolve inference or populate missing types.
     types: &'a TypeTable,
+    /// Subset refusals only; lifting errors are prepended by `check` after this walk finishes.
     errors: Vec<SemanticError>,
     /// Nearest enclosing handler determines whether a throw is caught locally (`Try`),
     /// refused as a rethrow (`Catch`), or refused as unhandled (empty stack).
@@ -124,8 +139,10 @@ impl AirPurityChecker<'_> {
         }
     }
 
-    /// Check callable posture and interface types before walking the required body.
+    /// Check callable posture and selected interface types before walking the required body.
     /// Missing bodies are diagnosed once; default values are refused rather than evaluated.
+    /// Unbounded-type checks cover parameter and normal return types, not `err_ty`; they do
+    /// not replace typechecking or recursively expand nominal aggregate definitions.
     fn check_air_function(&mut self, function: &HirFunction, def_id: DefId, span: Span) {
         if function.is_async {
             self.reject(span, "async_function");
@@ -591,7 +608,9 @@ impl AirPurityChecker<'_> {
     }
 
     /// Require a direct AIR-lane definition; argument typing/arity belongs to typechecking.
-    /// A refused indirect callee is not recursively inspected here, but its arguments are.
+    /// Lane membership is sufficient here: no body lookup, specialization-completeness check,
+    /// or recursion analysis occurs. A refused indirect callee is not recursively inspected,
+    /// but its arguments are, so this helper is not a general callee-expression visitor.
     fn check_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: Span) {
         if !matches!(&callee.kind, HirExpressionKind::Path(def_id) if self.lanes.lane_for(*def_id) == Some(RadixLane::Air))
         {
@@ -622,10 +641,12 @@ impl AirPurityChecker<'_> {
         self.check_call_args(args);
     }
 
-    /// Higher-order AIR methods may receive a named AIR function as their
-    /// combine/mapper. Keep the callback as a `DefId` path so the existing AIR
-    /// call graph can discover its companion; closure literals are still
-    /// rejected by `check_expr` with the stable `closure` issue.
+    /// Check lane membership when the first higher-order operand is a direct definition path.
+    ///
+    /// Named AIR functions keep the `DefId` edge needed to discover a companion. Missing
+    /// operands are left to typechecking's arity rules; non-path operands receive only the
+    /// ordinary expression checks afterward. In particular, a remaining closure literal is
+    /// rejected by `check_expr` with `closure`, not by this path-only helper.
     fn check_higher_order_combine(&mut self, args: &[HirCallArg]) {
         let Some(combine) = args.first() else {
             return;
@@ -736,10 +757,11 @@ impl AirPurityChecker<'_> {
         binary_range(op, a, b).is_some_and(|result| !range::fits_container(result))
     }
 
-    /// Constant singleton or declared integer range, refined by covered binary arithmetic.
-    /// Derived intervals are intersected with the declared type when nonempty; if disjoint,
-    /// the derived interval is retained so an out-of-envelope intermediate stays visible.
-    /// `None` means no supported integer range was obtained. These are interval bounds,
+    /// Constant singleton or supported declared integer-width range, refined by binary arithmetic.
+    /// Named bindings are not followed to their initializers, and no branch facts are consulted.
+    /// Derived intervals require a declared range and are intersected with it when nonempty;
+    /// if disjoint, the derived interval is retained so an out-of-envelope intermediate stays
+    /// visible. `None` means no supported integer range was obtained. These are interval bounds,
     /// not necessarily exact value sets; arithmetic saturates at the helper's i128 limits.
     fn operand_range(&self, expr: &HirExpression) -> Option<range::IntRange> {
         if let Some(value) = const_int_value(expr) {
@@ -764,7 +786,8 @@ impl AirPurityChecker<'_> {
     }
 
     /// Recover ranges for default, sized, or saturating integers after access/alias peeling.
-    /// Missing types and other numeric representations have no range in this helper.
+    /// Missing types and other representations, including `RangedInt`, have no range here.
+    /// The default `Numerus` contributes its full i64 range, not its initializer's value.
     fn declared_range(&self, expr: &HirExpression) -> Option<range::IntRange> {
         let mut ty = self.types.peel_access_marker(expr.ty?).1;
         while let Type::Alias(_, inner) = self.types.get(ty) {
@@ -861,7 +884,8 @@ impl AirPurityChecker<'_> {
     }
 
     /// Require a present tensor type; aliases/access markers are normalized by the type helper.
-    /// Static dimensions and intrinsic-specific shape constraints are not checked here.
+    /// Missing types return `false`, unlike the optional unbounded-type check. Static dimensions,
+    /// element types, and intrinsic-specific shape constraints are not checked here.
     fn is_typed_tensor_receiver(&self, receiver: &HirExpression) -> bool {
         receiver
             .ty
@@ -894,7 +918,8 @@ fn is_control_expr_statement(expr: &HirExpression) -> bool {
 }
 
 /// Interval result for the covered integer operators; `None` means the operator is not covered.
-/// Division/remainder use conservative helper bounds; this is not a divide-by-zero check.
+/// This list is narrower than typechecking's arithmetic support. Division/remainder use helper
+/// estimates rather than divisor validation; negative shift counts are not rejected here either.
 fn binary_range(op: HirBinOp, a: range::IntRange, b: range::IntRange) -> Option<range::IntRange> {
     Some(match op {
         HirBinOp::Add => range::add(a, b),

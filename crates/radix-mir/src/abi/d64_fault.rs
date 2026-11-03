@@ -1,12 +1,16 @@
 //! Detection of the shared decimal-arithmetic fault site in a MIR kernel.
 //!
 //! Reads statements and the matching semantic type arena to decide whether the signature needs
-//! one `d64` fault slot, regardless of how many decimal operations appear. `abi::signature`
-//! appends that slot after the other fault sites; `abi::reflection` supplies its display text.
-//! Actual decimal evaluation, range checks, and fault-record writes belong to execution backends.
+//! one `d64` fault slot, regardless of how many decimal operations appear. Signature assembly and
+//! reflection must use the same MIR snapshot so the predicate reserves and labels the same final
+//! slot. The boolean contributes one site after index/throw sites, not one site per arithmetic
+//! instruction. `abi::signature` owns resource allocation; `MirKernelReflection::apply_fault_sites`
+//! supplies the final slot's text. Decimal evaluation, range checks, and fault-record writes belong
+//! to execution backends.
 //!
-//! These queries do not emit diagnostics or mutate MIR. Type IDs must belong to the supplied
-//! arena and alias chains must terminate; this is classification, not type-graph validation.
+//! These queries do not emit diagnostics, perform I/O, or mutate MIR or side tables. Type IDs must
+//! belong to the supplied arena and alias chains must terminate; classification does not validate
+//! the type graph or prove that a target implements the selected operation.
 
 use radix_types::{NumericWidth, Type, TypeTable};
 
@@ -18,13 +22,15 @@ use crate::{
 /// Display text attached by reflection to the function's single decimal fault site.
 ///
 /// This generic decimal-failure label does not identify an individual MIR operation. It is not
-/// an issue identifier or a source span.
+/// an issue identifier or a source span. Reflection applies it only when its recomputed total
+/// fault-site count agrees with the signature's allocated slots; a mismatch leaves text unchanged.
 pub const D64_FAULT_TEXT: &str = "d64 value out of range";
 
 /// Return whether `ty` resolves through aliases to a sized numeric type of width `D64`.
 ///
-/// Only semantic identity is inspected; a MIR layout handle is ignored. `false` means the
-/// terminal type is not `D64`, including tensors or other containers with decimal elements.
+/// Only semantic identity is inspected; a MIR layout handle is ignored. The numeric width is
+/// decisive, without a separate primitive-family check. `false` means the terminal type is not
+/// `D64`, including tensors or other containers with decimal elements.
 /// The caller must supply the owning type arena and an acyclic alias chain; cycles are not
 /// detected and do not terminate.
 ///
@@ -50,6 +56,9 @@ pub fn is_d64_type(ty: MirType, types: &TypeTable) -> bool {
 /// Conversion matching tests endpoint types, not whether the other endpoint is an integer.
 /// Copies, comparisons, decimal-to-decimal conversions, and decimal parameters alone do not
 /// match. All stored blocks are scanned, even if unreachable; callees and terminators are not.
+/// Assignment classification uses the value's result type, not the operand types or destination
+/// layout. Conversion classification uses the declared source/target types even if its result
+/// has no destination. The caller must establish that these type annotations are valid.
 ///
 /// `validation.types` must be the arena for the function's types, with terminating alias
 /// chains. The result reserves a site; it neither proves that an operation will fault nor

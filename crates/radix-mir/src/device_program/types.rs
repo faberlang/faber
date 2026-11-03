@@ -1,28 +1,21 @@
-//! The data model of the target-neutral device program.
+//! Device-program records and pure adapters from kernel ABI facts to static launch geometry.
 //!
-//! This file owns the schema records and their pure adapters over ABI
-//! facts: buffer identity, role, lifetime, and content versions
-//! ([`BufferIdentity`], [`BufferVersion`]); typed kernel slots
-//! ([`DeviceResource`]); the workgroup/dispatch/launch plan and the generic
-//! one-dimensional workgroup policy ([`KernelLaunchPlan`],
-//! [`generic_1d_workgroup`]); and the program record itself ([`DeviceProgram`])
-//! with its launch enumeration, prepared regions, and result buffers.
+//! Buffer identity is separate from content version, per-kernel binding, and semantic write
+//! generation. Launches refer to kernel-vector indices; dependencies, initialization, and logical
+//! value/companion relations travel separately in `crate::device_semantics::DeviceSemantics`.
+//! MIR function and type handles need their matching program and type/layout tables.
 //!
-//! Everything behavioral deliberately lives elsewhere: `constructor.rs` is
-//! the single typed materializer that builds a program from validated MIR,
-//! `registry.rs` derives the buffer/version/data-flow view,
-//! `launch_geometry.rs` derives launch geometry for runtime-shaped calls, and
-//! `program.rs` owns every consistency rule ([`DeviceProgram::validate`]).
-//! The records here are inert data: this file reads no files, emits no text,
-//! launches nothing, and produces no diagnostics — malformed combinations
-//! are data until a validator rejects them.
+//! Records and fields are publicly constructible without checks. `program.rs` checks repeated
+//! buffer identity facts, nonzero content versions, element type/count/projection agreement,
+//! resource roles, launch references, and result declarations. It does not compare literal axis
+//! vectors, enforce version monotonicity, or reject zero buffer/launch IDs. The constructor in
+//! `constructor.rs` reconciles present axis vectors and projections before emitting resources;
+//! its current buffers all carry content version 1, with logical writes tracked as generations.
 //!
-//! Invariants the records carry but the type system cannot enforce (all
-//! checked by [`DeviceProgram::validate`]): buffer ids are program-unique
-//! (the constructor mints them sequentially from 1); content versions are
-//! per-buffer and start at 1, with 0 reserved as the unset sentinel; and a
-//! new shape is a new version — no slot rebinds an existing version to a
-//! different shape.
+//! The adapters here copy typed facts or derive workgroup counts; they do not validate MIR bodies,
+//! allocate device storage, emit diagnostics, or perform I/O. Callers must keep signatures, plans,
+//! and function bodies coherent and apply target limits separately. `launch_geometry.rs` handles
+//! supported runtime-shaped calls; `crate::device_program_plans` derives host-facing descriptors.
 
 use crate::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
@@ -34,45 +27,42 @@ use crate::kernel_plan::CollectionKernelPlan;
 use crate::layout::MirTensorStorageLayout;
 use crate::{MirFunction, MirFunctionId, MirType};
 
-/// Program-unique identity of one device-resident buffer.
+/// Program-local identity key of one buffer, independent of its binding or current contents.
 ///
-/// Buffers are the unit of data flow between kernels: a kernel writes a buffer
-/// version and a later kernel reads it. The numeric id is the identity key;
-/// the constructor mints ids sequentially from 1, so 0 is never a live buffer
-/// id. [`DeviceProgram::buffer_registry`] derives the program-level registry
-/// from every resource and result that references an id.
+/// The public `.0` field is the numeric key, not a device pointer, allocation index, or persistent
+/// source identity. The constructor starts at 1; zero is not minted there, but public construction
+/// and `DeviceProgram::validate` do not reject it. Repeated references to a key must carry
+/// identical [`BufferIdentity`] facts. [`DeviceProgram::buffer_registry`] collects launched
+/// accesses and results under this key; it omits unlaunched declarations with no result reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BufferId(pub u32);
 
-/// Logical role of a buffer across the whole program.
+/// A buffer's program-wide data-flow role, separate from each slot's access mode.
 ///
-/// - [`Input`](BufferRole::Input): copied in from the host, read-only on the
-///   device (weights, constants, inputs).
-/// - [`Output`](BufferRole::Output): written by a device kernel and read back
-///   as a program result.
-/// - [`InOut`](BufferRole::InOut): device-resident intermediate, written by
-///   one kernel and read by another (activations, gradients, optimizer state).
+/// An input permits only read access; an output permits write or read-write access; an in-out
+/// buffer permits any access. [`DeviceProgram::validate`] enforces these combinations. In-out
+/// allows a producer's write-only slot and a consumer's read-only slot to share one identity.
 ///
-/// The role is program-level; the per-slot read/write usage at a kernel is the
-/// resource's [`MirKernelResourceAccess`]. [`BufferRole::from_abi_role`] maps
-/// the ABI role/access pair onto the program role.
+/// The role alone establishes neither initialization policy nor observation: writable buffers are
+/// not automatically results. Initialization and logical generations live in the semantic sidecar;
+/// readback requires an explicit [`ResultBuffer`]. [`Self::from_abi_role`] derives an initial role
+/// from one ABI slot, before any program-wide unification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BufferRole {
-    /// Host-provided input; every slot accesses it read-only.
+    /// Read-only program input; upload or initialization policy is declared separately.
     Input,
-    /// Device-produced result; read back at an observation point.
+    /// Device-produced output; only an explicit result declaration requests readback.
     Output,
-    /// Device-resident intermediate shared across kernels.
+    /// Mutable or shared intermediate, including persistent state and observed in-place results.
     InOut,
 }
 
 impl BufferRole {
-    /// Map an ABI kernel-resource role/access pair onto a program buffer role.
+    /// Map one ABI role/access pair to an initial program buffer role.
     ///
-    /// The ABI surface ([`MirKernelResourceRole`], [`MirKernelResourceAccess`])
-    /// has no `in-out` role; an in-out buffer is expressed as a read-write
-    /// access (on either role). Pairs that cannot express a coherent program
-    /// role — writing an input, reading an output — yield `None`.
+    /// `(Input, Read)` becomes input, `(Output, Write)` becomes output, and read-write access on
+    /// either ABI role becomes in-out. Write-only input and read-only output pairs return `None`.
+    /// This does not infer cross-kernel sharing, lifetime, initialization, or observation.
     #[must_use]
     pub fn from_abi_role(
         role: MirKernelResourceRole,
@@ -86,8 +76,11 @@ impl BufferRole {
         }
     }
 
-    /// The ABI resource role this program role maps back to
-    /// (in-out maps to the input role with read-write access).
+    /// Return a canonical ABI role for this program role.
+    ///
+    /// Input and in-out map to ABI input; output maps to ABI output. Pair with [`Self::abi_access`]
+    /// when synthesizing a representative ABI slot. This is not an inverse for every accepted
+    /// `from_abi_role` pair: a read-write ABI output becomes an in-out ABI input on round-trip.
     #[must_use]
     pub fn abi_role(self) -> MirKernelResourceRole {
         match self {
@@ -96,7 +89,10 @@ impl BufferRole {
         }
     }
 
-    /// The ABI resource access this program role maps back to.
+    /// Return canonical ABI access: read for input, write for output, read-write for in-out.
+    ///
+    /// Individual slots of a unified in-out buffer may still be read-only or write-only; this
+    /// method does not recover a particular slot's original access.
     #[must_use]
     pub fn abi_access(self) -> MirKernelResourceAccess {
         match self {
@@ -106,7 +102,7 @@ impl BufferRole {
         }
     }
 
-    /// Short diagnostic spelling.
+    /// Return the fixed lowercase diagnostic spelling, without localization or allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -117,16 +113,12 @@ impl BufferRole {
     }
 }
 
-/// How long a buffer's storage lives in the device program.
+/// Declared storage-retention class used by host allocation and teardown policy.
 ///
-/// The contract names three lifetimes: **per-program** buffers are allocated
-/// once and persist for the whole program duration (weights, persistent
-/// optimizer state); **per-step** buffers are recycled between training-step
-/// iterations (activations, gradients); an **observation point** buffer is
-/// read back at a declared point (a program result). These classifications
-/// feed the host's allocation and teardown policy: per-program storage must
-/// survive across steps, per-step storage may be recycled between
-/// iterations, and an observation-point buffer is held until its readback.
+/// Per-program state survives step boundaries; per-step storage may be recycled between iterations;
+/// observation-point storage is retained through its declared readback. These are metadata, not
+/// allocations or automatic cleanup actions. Result cadence must agree with this class under
+/// [`DeviceProgram::validate`]; initialization and access remain independent facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BufferLifetime {
     /// Allocated once for the whole program; persists across steps.
@@ -138,7 +130,7 @@ pub enum BufferLifetime {
 }
 
 impl BufferLifetime {
-    /// Short diagnostic spelling.
+    /// Return the fixed lowercase diagnostic spelling, without localization or allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -149,66 +141,71 @@ impl BufferLifetime {
     }
 }
 
-/// Stable identity facts of one device buffer.
+/// Repeated program-level identity facts for one buffer key.
 ///
-/// Every resource and result that references a buffer repeats these facts; the
-/// program registry verifies they agree. Storage layout is the live MIR
-/// [`MirTensorStorageLayout`] — a device-program buffer is
-/// [`DeviceHandle`](MirTensorStorageLayout::DeviceHandle) for device-resident
-/// storage or [`HostOwned`](MirTensorStorageLayout::HostOwned) for host-side
-/// storage that the host copies in/out.
+/// Every resource and result referencing the key must agree on name, role, storage, and lifetime;
+/// [`DeviceProgram::validate`] checks agreement, whereas registry construction merely retains the
+/// first snapshot. The constructor currently emits device-handle storage. Public fields can also
+/// represent other [`MirTensorStorageLayout`] values; equality here is not storage admission or
+/// proof that a host can allocate the declared layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BufferIdentity {
     /// Program-unique identity key.
     pub id: BufferId,
-    /// Logical name (diagnostics; target-neutral — never a backend binding).
+    /// Logical diagnostic name, not a backend binding or identity key; may be empty.
+    ///
+    /// Validation nevertheless requires all references to this buffer ID to repeat the same name.
     pub name: String,
     /// Program-level role (input / output / in-out).
     pub role: BufferRole,
-    /// Where the storage lives (`DeviceHandle` / `HostOwned`).
+    /// Declared storage representation; program validation compares it but does not admit layouts.
     pub storage: MirTensorStorageLayout,
     /// How long the storage lives.
     pub lifetime: BufferLifetime,
 }
 
-/// One content version of a buffer: a shape snapshot.
+/// One buffer's content-version key and typed shape snapshot, not a logical write generation.
 ///
-/// Shape-changing operations are explicit: a new shape is a **new version**,
-/// and no slot may rebind an existing version to a different shape (no
-/// in-place reinterpretation — [`DeviceProgram::validate`] enforces this).
-/// Version numbers are program-unique per buffer and start at 1 (0 is
-/// reserved as the unset sentinel).
+/// References to the same `(BufferId, version)` must agree on the full [`MirType`], flattened
+/// count, and reduced projection; [`DeviceProgram::validate`] checks those fields, not the `shape`
+/// vector. A change to the checked fields requires a different version. Zero is an unset sentinel
+/// rejected on resources and results; gaps and nonmonotonic encounter order are allowed by the
+/// validator. Logical writes may share this snapshot while advancing generations in the semantic
+/// sidecar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BufferVersion {
-    /// Monotonic version number within the buffer (≥ 1).
+    /// Nonzero version key within one buffer; not a program-wide ID or semantic generation number.
     pub version: u32,
-    /// Element type of this version's shape.
+    /// Element type and optional layout handle in the matching MIR type/layout tables.
     pub element_ty: MirType,
-    /// Element count of this version's shape.
+    /// Flattened element count, or [`crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT`] for a launch-time
+    /// extent.
+    ///
+    /// The marker is not an allocation size. Program validation compares counts but does not reject
+    /// zero or prove that a concrete count matches the axis product.
     pub element_count: u64,
-    /// The declaring kernel parameter's concrete shape vector
-    /// (declaration-order literal dims) when the buffer binds one; `None`
-    /// otherwise. Carried beside `element_count` because the flattened
-    /// count cannot distinguish `[4,4]` from `[16]`; the constructor
-    /// reconciles one shape fact per buffer and fails closed on
-    /// contradictions.
+    /// Literal parameter axes in declaration order, when carried; `None` means no vector is
+    /// supplied.
+    ///
+    /// The flattened count cannot distinguish `[4, 4]` from `[16]`. The constructor reconciles all
+    /// present vectors per buffer and propagates the result, rejecting conflicting vectors. Absence
+    /// is not a rank claim; `Some` is not independently checked against count here, and base
+    /// program validation does not compare axis vectors. Runtime geometry checks declared rank
+    /// separately.
     pub shape: Option<Vec<u64>>,
-    /// The producer-defined reduced-buffer projection: present only when
-    /// this version is the reduced output of an axis
-    /// reduction — the mapping a keep-dims consumer uses to address the
-    /// reduced buffer (see [`crate::abi::ReducedProjection`]). Carried here
-    /// and on the wire so consumers never reconstruct the projection from
-    /// element count.
+    /// Producer-defined indexing map for a reduced output, or `None` when no map is carried.
+    ///
+    /// Keep-dimensions consumers must use this fact rather than reconstructing it from flattened
+    /// count. The constructor propagates a present producer map to consumers; program validation
+    /// requires exact projection agreement for repeated references to this buffer/version.
     pub reduced_projection: Option<crate::abi::ReducedProjection>,
 }
 
-/// Target-neutral binding indices for a kernel slot.
+/// Target-neutral two-level binding key within a kernel's resource list.
 ///
-/// `group`/`binding` are the two-level binding indices used by the kernel ABI
-/// (`MirKernelResource.group`/`.binding`); backends map them to their own
-/// binding syntax. The values are program facts, never inferred from emitted
-/// text: connectivity is keyed on declared identities, not on what a backend
-/// happens to print for them.
+/// Backends map `group` and `binding` to their own binding surface. Both are zero-based indices;
+/// [`DeviceProgram::validate`] rejects repeated pairs within one kernel, not across kernels.
+/// Connectivity is carried by buffer IDs and versions, never inferred from equal binding indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Binding {
     /// First-level binding index.
@@ -217,10 +214,11 @@ pub struct Binding {
     pub binding: u32,
 }
 
-/// A typed buffer slot bound to a kernel.
+/// One kernel slot binding a buffer/version to a binding key and access mode.
 ///
-/// This is the typed resource list entry of a [`KernelUnit`]: one buffer
-/// version bound at one binding, with the slot's read/write access.
+/// A [`KernelUnit`] may repeat a buffer under distinct bindings. Program validation checks binding
+/// uniqueness, version/identity consistency, and compatibility of access with the program role;
+/// this record does not validate its own construction or consult the semantic sidecar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceResource {
     /// The buffer's program-level identity facts.
@@ -234,12 +232,12 @@ pub struct DeviceResource {
 }
 
 impl DeviceResource {
-    /// Adapt a live ABI kernel resource into a device-program slot.
+    /// Copy the binding and access of a storage-buffer ABI slot into a program resource.
     ///
-    /// Maps the resource's group/binding and access; the caller supplies the
-    /// program-level buffer identity and the content version to bind.
-    /// Non-data resources — the runtime-extent count channel — are not device
-    /// buffers and yield `None` (the extent stays a kernel-signature concern).
+    /// The caller supplies the buffer identity and content version, and must ensure their role,
+    /// element type/count, shape, and projection match the intended ABI slot. These facts are not
+    /// compared or replaced here. All non-storage kinds, including extent channels and by-value
+    /// parameters, return `None`: they remain signature facts rather than program buffers.
     #[must_use]
     pub fn from_kernel_resource(
         buffer: BufferIdentity,
@@ -261,94 +259,68 @@ impl DeviceResource {
     }
 }
 
-/// The workgroup / dispatch / launch plan of one kernel.
+/// Static workgroup dimensions, logical dispatch extent, and derived host grid for a kernel.
 ///
-/// Carries the per-kernel thread-shape facts hosts need to launch: the
-/// workgroup size, the dispatch size, and the derived workgroup (grid) count.
-/// The count is derived by the live ABI helper
-/// [`collection_op_workgroup_count`] (matmul launches the tile grid verbatim;
-/// everything else dispatches `ceil(dispatch / workgroup)` per axis), then
-/// corrected by the kernel plan's typed launch facts via
-/// [`KernelLaunchPlan::from_signature_plan_and_function`] (decode M=1
-/// batched-attention projections launch `ceil(dispatch / outputs)`).
+/// [`Self::from_signature_and_function`] applies the ABI's body-dependent dispatch convention:
+/// matrix multiplication uses a tile grid verbatim, while other bodies ceiling-divide invocation
+/// coverage by workgroup size. [`Self::from_signature_plan_and_function`] additionally applies
+/// plan-specific output partitioning and the generic one-dimensional workgroup policy.
+///
+/// Fields are unchecked and must describe the same body the consumer emits. Runtime-shaped calls
+/// need call-site geometry instead; neither constructor checks target hardware limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KernelLaunchPlan {
     /// Threads per workgroup.
     pub workgroup: MirWorkgroupSize,
-    /// Dispatch extent in workgroups for each axis.
+    /// Logical coverage per axis: invocations for ordinary bodies, output tiles for matmul. This is
+    /// not uniformly a workgroup count; `workgroup_count` is the host grid.
     pub dispatch_size: MirKernelDispatchSize,
     /// Derived workgroup count the host launches.
     pub workgroup_count: MirKernelWorkgroupCount,
 }
 
-/// Threads per workgroup for a generic one-dimensional kernel.
+/// Threads per workgroup selected for admitted generic one-dimensional bodies.
 ///
-/// The ABI synthesizes every kernel without a collection-op contract with a
-/// `1×1×1` workgroup and `dispatch = element count`, which a host launches as
-/// one thread per block. Measured on an RTX 5070 (`sm_120`, driver 13.3) with
-/// the emitter's own PTX for `a + b` over 16,777,216 `f32` elements, that runs
-/// at 17.5 GB/s against ≈596 GB/s at any block from 64 to 512, with
-/// bitwise-identical output: a block holds one lane of a warp and an SM keeps
-/// only a couple of dozen blocks resident, so occupancy is a few percent.
-///
-/// The same kernel at other block sizes, bitwise-identical output in every row
-/// (`radix-device-cuda/tests/emitter_geometry.rs`):
-///
-/// | geometry | ms/launch | GB/s |
-/// | --- | --- | --- |
-/// | 1 thread/block | 11.492 | 17.5 |
-/// | 32 threads/block | 0.394 | 510.8 |
-/// | 64–512 threads/block | 0.338 | ≈596 |
-/// | 1024 threads/block | 0.345 | 583.0 |
-///
-/// 128 is a portable middle: inside WebGPU's 256-invocation limit, four Apple
-/// simdgroups, four NVIDIA warps. Bodies are index-guarded (`index < N`), so
-/// the over-dispatched tail of the last workgroup exits at once.
+/// A one-thread workgroup leaves most lanes idle on parallel devices. A width of 128 groups useful
+/// work while staying below common workgroup-size limits; the body's global-index guard handles the
+/// rounded-up tail. Admission remains bounded by [`is_generic_1d_plan`] and
+/// [`GENERIC_1D_MAX_ELEMENTS`]. This policy is not a performance guarantee or target-capability
+/// check; cooperative and tiled recipes retain their own workgroup contracts.
 pub const GENERIC_1D_WORKGROUP_X: u32 = 128;
 
-/// The largest element count a generic one-dimensional kernel spreads over
-/// [`GENERIC_1D_WORKGROUP_X`]-thread workgroups.
+/// Largest dispatch extent eligible for the widened generic one-dimensional workgroup.
 ///
-/// Every generated body derives its element index in 32 bits and addresses with
-/// it as a signed offset, so the index of the last launched thread, rounded up
-/// to a whole workgroup, must stay below `i32::MAX`. One thread per block
-/// capped a launch at the grid limit (2³¹−1 blocks), where a host rejected a
-/// larger grid loudly; 128 threads per block lifts that to about 2.7×10¹¹
-/// threads, past the point where the index wraps and re-passes the bounds
-/// guard. A kernel above this keeps its signature workgroup, and with it the
-/// loud failure.
+/// The rounded-up thread domain must remain within the signed 32-bit indexing range assumed by
+/// these bodies. Subtracting `workgroup - 1` from `i32::MAX` conservatively reserves room for tail
+/// lanes. Above this bound [`generic_1d_workgroup`] retains the signature's geometry; it does not
+/// reject the kernel or establish that the original geometry is valid.
 pub const GENERIC_1D_MAX_ELEMENTS: u64 = i32::MAX as u64 - (GENERIC_1D_WORKGROUP_X as u64 - 1);
 
-/// Whether a plan is a plain thread-per-output recipe whose body derives its
-/// index from the global invocation id and guards it, so any workgroup size
-/// computes the same bits.
+/// Whether a recipe is admitted to workgroup-size-independent one-thread-per-output execution.
 ///
-/// Admission is by evidence, not by shape: a recipe joins this list once a
-/// differential test on hardware has shown identical output at a wide block.
-/// Elementwise (add, mul, silu, gelu, relu, hadamard) and the per-element
-/// rank-1/2 row-softmax body are measured; the other thread-per-output
-/// recipes keep the conservative `1×1×1` until their kernels are.
+/// Only elementwise and unbatched row-softmax plans currently return `true`. Batched softmax and
+/// all other recipes keep their own geometry; having a one-dimensional output is not sufficient
+/// admission. This is a closed policy check, not inspection of the emitted body or plan validation.
 #[must_use]
 pub fn is_generic_1d_plan(plan: &CollectionKernelPlan) -> bool {
     match plan {
         CollectionKernelPlan::Elementwise => true,
-        // The head-axis batched variant has its own body, which the
-        // measurements do not cover.
+        // Batched softmax has a separate body; admission of the unbatched global-index body
+        // is not evidence that the batched algorithm is independent of workgroup size.
         CollectionKernelPlan::RowSoftmax(softmax) => softmax.batched.is_none(),
         _ => false,
     }
 }
 
-/// The workgroup a kernel launches with: the signature's, except that a
-/// generic one-dimensional kernel (see [`is_generic_1d_plan`]; no resolved
-/// plan means elementwise) whose signature carries the ABI default `1×1×1`
-/// launches [`GENERIC_1D_WORKGROUP_X`] threads per workgroup.
+/// Choose a widened workgroup only for an admitted generic one-dimensional signature.
 ///
-/// The one place the policy lives: the device program's [`KernelLaunchPlan`]
-/// and the NVVM kernel descriptor both derive their geometry from it, so the
-/// two cannot drift. A kernel with a single work item, a multi-dimensional
-/// dispatch, a contract-sized workgroup, or more than
-/// [`GENERIC_1D_MAX_ELEMENTS`] elements keeps its signature workgroup.
+/// `plan == None` requests the elementwise/no-recipe policy; it does not mean plan derivation
+/// failed. With an admitted plan, an exact `1×1×1` workgroup, dispatch `y == z == 1`, and `1 <
+/// dispatch.x <= GENERIC_1D_MAX_ELEMENTS`, return `128×1×1`. Otherwise return the signature's
+/// workgroup unchanged, including any invalid zero dimensions.
+///
+/// The body must use guarded global indexing independent of workgroup size. This function neither
+/// updates dispatch/counts nor validates that precondition, the signature, or target limits.
 #[must_use]
 pub fn generic_1d_workgroup(
     signature: &MirKernelSignature,
@@ -373,12 +345,17 @@ pub fn generic_1d_workgroup(
 }
 
 impl KernelLaunchPlan {
-    /// The thread coverage along `x` the launch provides, in work items.
+    /// Return logical x coverage for generic plans, or the rounded physical x-lane count otherwise.
     ///
-    /// For a generic one-dimensional plan this is the dispatch extent (the
-    /// element count), not `workgroup_count × workgroup`, which the last
-    /// workgroup rounds up. Every other plan keeps the product, which is the
-    /// established meaning for tile grids and reduction partials.
+    /// For [`is_generic_1d_plan`] recipes, return `dispatch_size.x` so tail lanes do not inflate
+    /// the logical element domain. Other recipes use `workgroup_count.x * workgroup.x`; this is not
+    /// a product over all axes. The caller supplies the plan corresponding to these launch fields.
+    ///
+    /// # Panics
+    ///
+    /// The non-generic product can panic on `u64` overflow when overflow checks are enabled.
+    /// Callers must supply representable geometry; this helper does not return a checked-geometry
+    /// error.
     #[must_use]
     pub fn work_items_x(&self, plan: &CollectionKernelPlan) -> u64 {
         if is_generic_1d_plan(plan) {
@@ -388,8 +365,14 @@ impl KernelLaunchPlan {
         }
     }
 
-    /// Build the launch plan from a live kernel signature and its MIR
-    /// function, deriving the workgroup count via the shared ABI rule.
+    /// Copy signature dimensions and derive host workgroup counts from the matching MIR body.
+    ///
+    /// The ABI helper [`collection_op_workgroup_count`] recognizes dense, quantized, and grouped
+    /// matmul bodies as tile grids; other bodies ceiling-divide each dispatch axis. Zero workgroup
+    /// components are treated as one for that division without changing the stored workgroup.
+    ///
+    /// Supply a coherent signature/body pair. This constructor does not check either input, inspect
+    /// runtime arguments, widen generic workgroups, or apply plan-specific output partitioning.
     #[must_use]
     pub fn from_signature_and_function(
         signature: &MirKernelSignature,
@@ -405,18 +388,18 @@ impl KernelLaunchPlan {
         }
     }
 
-    /// Plan-aware launch derivation: the shared rule above, then the kernel
-    /// plan's typed launch facts override the grid.
+    /// Derive static geometry with the same recipe facts used to emit the body.
     ///
-    /// A decode (M=1) batched-attention projection computes
-    /// [`crate::kernel_plan::BatchedAttentionPlan::decode_outputs_per_workgroup`]
-    /// outputs per workgroup, so its grid is `ceil(dispatch / outputs)`
-    /// workgroups — the generic `ceil(dispatch / workgroup)` law
-    /// under-dispatches by the partition ratio (15 workgroups published 120
-    /// of 960 logical Q). A generic one-dimensional plan (see
-    /// [`is_generic_1d_plan`]) launches [`GENERIC_1D_WORKGROUP_X`] threads per
-    /// workgroup instead of one. Emitters and launches must be built from the
-    /// same plan; prefer this constructor whenever the plan is at hand.
+    /// Start with [`Self::from_signature_and_function`]. A batched-attention plan carrying a
+    /// positive `decode_outputs_per_workgroup` overrides grid x with `ceil(dispatch.x / outputs)`;
+    /// absent or zero output partitioning takes the ordinary path. Otherwise
+    /// [`generic_1d_workgroup`] may widen the workgroup and recompute all grid axes with the shared
+    /// ABI helper. Logical dispatch extents are never changed.
+    ///
+    /// Output partitioning must not be confused with threads per workgroup: dividing by the latter
+    /// can under-dispatch a body that computes several outputs per group. Prefer this constructor
+    /// when the plan is available; callers still establish plan/signature/body agreement and target
+    /// admission. No runtime geometry is derived.
     #[must_use]
     pub fn from_signature_plan_and_function(
         signature: &MirKernelSignature,
@@ -442,102 +425,103 @@ impl KernelLaunchPlan {
     }
 }
 
-/// One ordered kernel declaration in the device program.
+/// One kernel declaration: a MIR origin, logical entry, recipe, resources, and static geometry.
 ///
-/// `function` identifies the MIR function this kernel lowers from; `entry` is
-/// the target-neutral logical entry name (backends map it to their syntax);
-/// `plan` is the shared algorithmic recipe ([`CollectionKernelPlan`], with the
-/// `Elementwise` variant covering the no-recipe fallback); `resources` is the
-/// typed resource list; `launch` is the workgroup/dispatch/launch plan.
+/// Vector order gives declaration order, not dependency order. Launches select a declaration by
+/// index and may reuse it. A declaration is inert: it contains neither emitted source nor a loaded
+/// pipeline, and its MIR function ID needs the matching MIR program. A logical entry need only
+/// contain non-whitespace text for base validation; target identifier admission is separate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelUnit {
-    /// MIR function id this kernel is lowered from.
+    /// Originating MIR function ID in the matching program. Multiple decomposed declarations can
+    /// share an origin; base schema validation does not look it up.
     pub function: MirFunctionId,
-    /// Target-neutral logical entry name.
+    /// Target-neutral logical entry name, required to be nonblank by program validation. It is
+    /// neither emitted source nor proof that a target symbol or library body exists.
     pub entry: String,
-    /// Compiler-owned library operation, when a typed producer admitted one.
+    /// Compiler-selected library-operation fact, or `LibraryOperation::Generated` for no selection.
     ///
-    /// This is deliberately carried beside the recipe rather than in the
-    /// recipe payload: fusion owns the latter, while dispatch selection owns
-    /// this bounded bridge fact. It is compiler-internal and is not serialized.
+    /// Carried beside the recipe because dispatch selection and recipe fusion have separate owners.
+    /// This field is not serialized; a selection alone does not resolve or load a target library.
     pub library_operation: LibraryOperation,
-    /// Shared algorithmic recipe (elementwise, matmul, reduction).
+    /// Algorithmic recipe, including structural lane/scan plans and the elementwise no-recipe case.
+    /// The program validator checks the recipe itself, not its agreement with the MIR body.
     pub plan: CollectionKernelPlan,
-    /// Typed buffer slots bound by this kernel.
+    /// Typed buffer slots; empty lists are allowed by base validation. Extent channels and other
+    /// non-buffer ABI parameters are not represented here.
     pub resources: Vec<DeviceResource>,
-    /// Workgroup / dispatch / launch plan.
+    /// Static geometry shared by every launch of this declaration. Runtime-shaped calls derive
+    /// their geometry separately from actual argument shapes.
     pub launch: KernelLaunchPlan,
 }
 
-/// Program-unique identity of one launch in the ordered sequence.
+/// Identity key for one launch in a device program, not a kernel index or vector position.
+///
+/// The public `.0` field holds the numeric key. Construction starts at 1 and preserves IDs when
+/// reordering launches; base validation requires uniqueness but does not reject zero. Repeated
+/// launches of the same kernel must have distinct IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LaunchId(pub u32);
 
-/// One entry in the deterministic launch enumeration.
+/// One launch occurrence selecting a kernel declaration by index.
 ///
-/// `launches` is a stable topological enumeration over the carried dependency
-/// edges, not the dependency graph itself — the generalized form of the
-/// WGSL chain descriptor's `chain`. Adjacency in the vector imposes no
-/// semantic order between launches: only the carried producer-consumer edges
-/// (`BufferRegistry` data-flow pairs, `DeviceSemantics` dependencies)
-/// decide what must wait for what, and independent launches may execute in
-/// any order or concurrently. A kernel may be launched multiple times
-/// (a repeated per-step launch or a re-launch after a shape change); the
-/// launch plan is the launched kernel's [`KernelUnit`]`::launch`, so the host
-/// needs no per-launch override — the geometry follows the kernel, not the
-/// launch site.
+/// The constructor orders launch rows topologically over carried dependencies. That enumeration is
+/// not the graph: adjacency does not create an edge, and independent launches need no relative
+/// execution order. Dependencies live in `crate::device_semantics::DeviceSemantics`; registry
+/// writer/reader pairs are only candidates. Base program validation checks indices and unique IDs,
+/// not graph ordering. Each occurrence uses the selected [`KernelUnit`]'s static geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchUnit {
     /// Program-unique launch id.
     pub id: LaunchId,
-    /// Index into [`DeviceProgram`]`::kernels`.
+    /// Zero-based index into `DeviceProgram::kernels`, checked to be in range by program
+    /// validation.
     pub kernel_index: usize,
 }
 
-/// Program-unique identity of one prepared submission region.
+/// Compiler-owned identity key for one prepared submission region within a program.
 ///
-/// Region identity is compiler-owned and static at compile time: the id is
-/// minted deterministically by
-/// [`DeviceSemantics::derive_prepared_regions`](crate::device_semantics::DeviceSemantics::derive_prepared_regions)
-/// from the carried dependency graph — never recovered from names, bindings,
-/// or launch positions.
+/// The public `.0` field holds the key, not a runtime command-buffer handle.
+/// [`crate::device_semantics::DeviceSemantics::derive_prepared_regions`] assigns IDs starting at
+/// zero after deterministic dependency-component and observation splitting. Zero is a valid region
+/// ID. Regions are derived alongside the program, not stored in [`DeviceProgram`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RegionId(pub u32);
 
-/// A prepared submission region.
+/// An ordered group of launches prepared for submission without interior CPU observation.
 ///
-/// One compiler-visible ordered group of member launches that can be encoded
-/// and enqueued as a single host call — one host call maps to exactly one
-/// prepared region — without CPU observation between its members.
-/// Boundaries arise only from real sources — real dependencies, host
-/// control, cancellation, effects, or declared observations — never from a
-/// generic runtime wrapper and never to "match" a runtime interface.
-/// `launches` is the member enqueue order (topological on the carried
-/// dependency graph); the minimal region is the one-kernel case, not a
-/// separate ABI shape.
+/// The semantic sidecar derives connected dependency groups, topologically orders members, and
+/// splits them at declared observations. An observed launch can be the final member, not an
+/// interior member. A single launch is the minimal derived region; public construction does not
+/// prevent empty groups. `DeviceSemantics::validate_regions` checks total launch coverage,
+/// non-crossing of observations, and member connectivity. Effect legality is a separate gate.
+///
+/// This record describes a submission boundary; it does not encode, enqueue, synchronize, or
+/// allocate a runtime command buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedRegion {
     /// Compiler-owned, static region identity.
     pub id: RegionId,
-    /// Member launches in enqueue order.
+    /// Members in enqueue order, using the containing program's launch IDs. Derived groups are
+    /// nonempty and topological; arbitrary field construction establishes neither.
     pub launches: Vec<LaunchId>,
 }
 
-/// The observation cadence of a result row: WHEN a declared
-/// observation is read back. The cadence is an explicit carried fact of the
-/// observation — never derived from the buffer's shape, role, or lifetime.
+/// When the host is asked to read a declared result during a repeating execution.
+///
+/// Cadence is an explicit observation fact, not inferred from shape or access mode. Base validation
+/// checks its compatibility with buffer lifetime but does not require the program's lifetime to be
+/// `RepeatingStep`; execution policy belongs to the consumer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ObservationCadence {
-    /// Read back at the producing launch's completion boundary within EVERY
-    /// step of a `RepeatingStep` program (e.g. the loss trace).
+    /// Read at the producer's completion boundary each step; requires observation-point storage.
     PerStep,
-    /// Read back ONCE after the step loop at the final step's completion
-    /// boundary (e.g. the final forward, final gradients, final params).
+    /// Read once after the final step; requires per-step or per-program storage.
     EndOfRun,
 }
 
 impl ObservationCadence {
-    /// Short diagnostic spelling.
+    /// Return the fixed lowercase diagnostic spelling, without localization or allocation.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -547,19 +531,17 @@ impl ObservationCadence {
     }
 }
 
-/// An explicit result buffer (multi-output readback).
+/// An explicit observation of a buffer/version produced by a named launch.
 ///
-/// Multi-output results are declared explicitly: each result names the buffer
-/// identity and version to observe, the launch that produced it, its role
-/// (output or in-out — an in-place-updated buffer read back at an observation
-/// point is a result too), and the **observation cadence**: whether
-/// the declared observation is read back every step (`PerStep` — e.g. the loss)
-/// or once after the step loop (`EndOfRun` — e.g. the final forward, gradients,
-/// params). The observation role must agree with the buffer's identity role
-/// ([`DeviceProgram::validate`] enforces the cross-check), and the cadence
-/// must be consistent with the buffer's lifetime class: a `PerStep` result
-/// names an `ObservationPoint` buffer; an `EndOfRun` result names a `PerStep` or
-/// `PerProgram` buffer — never read-only input state.
+/// Readback is never inferred from writable resources. The observation role must equal the identity
+/// role and be output or in-out; cadence constrains lifetime: per-step observations use
+/// observation-point storage, while end-of-run observations use per-step or per-program storage.
+/// [`DeviceProgram::validate`] checks these rules and requires a matching writable slot on the
+/// named launch. It does not prove the launch is the last writer.
+///
+/// [`DeviceProgram::validate_with_semantics`] additionally requires a matching observation fact for
+/// the same buffer, version, and producing launch. Duplicate result rows are not rejected by base
+/// validation. This is a readback declaration, not a host buffer or completed transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultBuffer {
     /// Identity of the observed buffer.
@@ -568,19 +550,20 @@ pub struct ResultBuffer {
     pub version: BufferVersion,
     /// Role of the observation (output or in-out).
     pub role: BufferRole,
-    /// The launch that produced the observed version.
+    /// Launch required to have a write or read-write slot for this buffer/version. This identifies
+    /// an observation boundary, not necessarily the final writer in execution.
     pub produced_by: LaunchId,
-    /// The declared observation cadence: `PerStep` (read back every
-    /// step) or `EndOfRun` (read back once after the step loop).
+    /// The declared observation cadence: `PerStep` (read back every step) or `EndOfRun` (read back
+    /// once after the step loop).
     pub cadence: ObservationCadence,
 }
 
-/// The execution-lifetime regime of the whole program.
+/// Execution regime declared for the whole program, independent of individual buffer lifetimes.
 ///
-/// Buffer lifetimes (per-program / per-step / observation point) live on each
-/// [`BufferIdentity`]; this is the program-level counterpart: whether the
-/// program runs once or repeats as a training step (which is when per-step
-/// buffers recycle between iterations while per-program buffers persist).
+/// This metadata distinguishes a one-shot payload from a repeating step whose per-program state
+/// persists between iterations. It contains no step count and does not execute a loop. The default
+/// is [`Self::SingleRun`]; base program validation does not reconcile this field with every buffer
+/// lifetime or result cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeviceProgramLifetime {
     /// One-shot program run.
@@ -590,33 +573,31 @@ pub enum DeviceProgramLifetime {
     RepeatingStep,
 }
 
-/// A target-neutral MIR device program.
+/// Target-neutral device declarations, launch occurrences, execution regime, and explicit results.
 ///
-/// ```text
-/// DeviceProgram { kernels: Vec<KernelUnit>, launches, lifetime, results }
-/// ```
+/// The matching `crate::device_semantics::DeviceSemantics` sidecar carries logical values,
+/// generations, dependencies, initialization, and observation facts. MIR function/type references
+/// also require the corresponding program and arenas; this record alone is not executable MIR or a
+/// validation token.
 ///
-/// - `kernels`: the ordered kernel declarations (function id, entry, plan,
-///   typed resource list, launch plan).
-/// - `launches`: the deterministic launch enumeration over the kernels (a
-///   stable topological order; the dependency graph is carried separately).
-/// - `lifetime`: the program execution-lifetime regime.
-/// - `results`: the explicit multi-output result buffers.
-///
-/// Buffer identities, versions, and the producer/consumer data-flow edges are
-/// derived as a `BufferRegistry` (see [`DeviceProgram::buffer_registry`]);
-/// [`DeviceProgram::validate`] enforces the consistency rules, including the
-/// shape-changing contract (a new shape is a new version; no in-place
-/// reinterpretation).
+/// [`Self::buffer_registry`] derives buffer/version access rows from launched kernels and results.
+/// [`Self::validate`] checks the base schema; [`Self::validate_with_semantics`] checks the
+/// additional cross-table obligations. Public mutation invalidates any previous check and requires
+/// validation again. The default and [`Self::new`] are empty assembly containers, rejected by base
+/// validation until a kernel and launch exist; constructor selection can use empty output for no
+/// device work.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DeviceProgram {
-    /// Ordered kernel declarations.
+    /// Kernel declarations in stable declaration order; must be nonempty for base validation.
+    /// Unlaunched declarations are permitted and still checked for resource consistency.
     pub kernels: Vec<KernelUnit>,
-    /// Deterministic launch enumeration (stable topological order, not the
-    /// dependency graph).
+    /// Launch occurrences; the constructor provides a stable topological enumeration. Base
+    /// validation requires a nonempty list with unique IDs and in-range kernel indices. The
+    /// semantic dependency graph is separate; row adjacency never implies a dependency.
     pub launches: Vec<LaunchUnit>,
     /// Program execution-lifetime regime.
     pub lifetime: DeviceProgramLifetime,
-    /// Explicit multi-output result buffers.
+    /// Explicit buffer/version observations in declaration order; may be empty. Writable
+    /// intermediates and persistent state are not implicitly results.
     pub results: Vec<ResultBuffer>,
 }

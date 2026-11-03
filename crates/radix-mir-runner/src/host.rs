@@ -6,10 +6,12 @@
 //! `sermo.rs` owns framing and terminal delivery, not this module.
 //!
 //! Optional trait capabilities default to explicit refusal. Required methods let an embedder
-//! decide how diagnostics, input, aborts, providers, and exit behave. [`StdioHost`] uses real
-//! streams/process state and can terminate the process. [`BufferHost`] buffers direct console
-//! methods and virtualizes direct environment/cwd access, but is not a sandbox: raw routes still
-//! delegate to shared native capabilities, and its argument constructor installs shared argv.
+//! decide how diagnostics, input, aborts, providers, and exit behave. These calls receive evaluated
+//! values, not HIR or a validation token; the runner owns evaluation and error propagation.
+//! [`StdioHost`] uses real streams/process state and can terminate the process. [`BufferHost`]
+//! buffers direct console methods and virtualizes direct environment/cwd access, but is not a
+//! sandbox: raw routes still delegate to shared native capabilities, and its argument constructor
+//! installs shared argv. Direct fields and shared route state are not automatically kept in sync.
 //!
 //! I/O failures become `RunnerError` with a default span; the caller supplies source context where
 //! appropriate. Raw route failures instead return conversation error data. Neither supplied host
@@ -29,7 +31,7 @@ use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::rc::Rc;
 
 /// The runner's opaque internal diagnostic for a failed host IO operation.
-fn io_error(error: io::Error) -> RunnerError {
+fn io_error(error: &io::Error) -> RunnerError {
     RunnerError::internal(Span::default(), error.to_string())
 }
 
@@ -84,6 +86,8 @@ impl RunnerError {
 /// unserved. Overriding a method opts into its effects; in particular, serving raw native routes
 /// can expose capabilities independently of the direct process methods. Errors propagate to the
 /// runner; implementations may already have performed partial external effects before failing.
+/// The interpreter does not catch host panics, and a custom non-returning method may unwind or
+/// terminate according to embedder policy. Built-in buffering is for observation, not isolation.
 pub trait Host {
     /// Emit one diagnostic line, with `kind` selecting the host's output channel.
     /// Supplied hosts send `Mone`/`Vide` to stderr and other kinds to stdout. Buffer stdout scribes
@@ -150,9 +154,9 @@ pub trait Host {
     /// Write text to stdout **without** appending a newline (`consolum.write_partial`).
     ///
     /// Default hosts reject the surface so callers fail closed until a real
-    /// console-capable host opts in. `StdioHost` writes immediately;
-    /// `BufferHost` accumulates into `pending_stdout` until a line scribe
-    /// flushes it.
+    /// console-capable host opts in. `StdioHost` writes immediately and flushes;
+    /// `BufferHost` accumulates into `pending_stdout` until a stdout scribe closes it. Embedded
+    /// newline characters do not themselves close buffered entries.
     ///
     /// # Errors
     ///
@@ -165,6 +169,9 @@ pub trait Host {
     }
 
     /// Write bytes to stdout **without** appending a newline (`consolum.write_bytes`).
+    ///
+    /// Stdio preserves bytes and flushes. Buffer mode converts with lossy UTF-8 and appends to
+    /// pending text; it does not preserve invalid byte sequences. The default refuses the call.
     ///
     /// # Errors
     ///
@@ -179,8 +186,10 @@ pub trait Host {
 
     /// Read up to `len` bytes from stdin (`consolum.read_bytes`).
     ///
-    /// Short reads (including EOF) return the bytes obtained. `len == 0`
-    /// returns an empty buffer.
+    /// Short reads (including EOF) return the bytes obtained. Both supplied hosts return an
+    /// empty buffer for `len == 0`; the default still refuses the capability even for zero.
+    /// Stdio performs one stream read, which may block and need not fill the requested length;
+    /// buffer mode drains at most `len` entries from its separate byte queue.
     ///
     /// # Errors
     ///
@@ -300,7 +309,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns an error when the host does not expose a filesystem.
+    /// Returns an error when directory changes are unavailable or fail. `StdioHost` reports
+    /// real directory-change failures; `BufferHost` accepts any path string.
     fn set_cwd(&mut self, _path: &str) -> Result<(), RunnerError> {
         Err(RunnerError::unsupported(Span::default(), "host set_cwd"))
     }
@@ -309,7 +319,8 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// Returns an error when the host does not expose a real process id.
+    /// Returns an error when the host refuses process-ID access. The synthetic buffered ID is
+    /// a successful result, not an error or a claim that a real process has ID zero.
     fn pid(&self) -> Result<i64, RunnerError> {
         Err(RunnerError::unsupported(Span::default(), "host pid"))
     }
@@ -337,6 +348,7 @@ pub struct BufferHost {
     /// FIFO byte input for direct `read_bytes`, independent of text input and raw native routes.
     pub stdin_bytes: VecDeque<u8>,
     /// Forwarded script arguments returned by the direct host API, excluding an executable name.
+    /// Direct field edits do not update the shared native argv installed by `with_argumenta`.
     pub argumenta: Vec<String>,
     /// Virtual direct environment; seeded entries also override raw `processus:lege` replies.
     pub env: FxHashMap<String, String>,
@@ -358,14 +370,16 @@ impl BufferHost {
         }
     }
 
-    /// Seed an environment variable for `processus.read_env` assertions.
+    /// Seed or replace a virtual environment entry, including the raw route's seeded-name override.
+    /// Names and values are stored verbatim, with no validation or real environment mutation.
     #[must_use]
     pub fn with_env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.insert(name.into(), value.into());
         self
     }
 
-    /// Seed the virtual working directory returned by `processus.cwd`.
+    /// Replace the virtual cwd used by both direct lookup and the raw cwd route.
+    /// An empty string is accepted; no normalization, directory change or existence check runs.
     #[must_use]
     pub fn with_cwd(mut self, cwd: impl Into<String>) -> Self {
         self.cwd = cwd.into();
@@ -409,18 +423,15 @@ impl Host for BufferHost {
         opener: &Value,
         span: Span,
     ) -> Option<Result<Vec<Value>, Value>> {
-        // WHY: `with_cwd` is the sandbox's virtual process state; the shared
-        // leaf answers `processus:sedes` from the ambient process directory,
-        // which would leak the test runner's cwd into the host contract.
+        // The raw cwd route must observe the same virtual state as the direct API, rather than
+        // leaking the ambient process directory into buffered-host observations.
         if route == "processus:sedes" {
             return Some(Ok(vec![Value::Str(self.cwd.clone().into())]));
         }
-        // WHY: `with_env` is the sandbox's virtual environment; a seeded name
-        // answers from the host map so a test never has to mutate the real
-        // process env. The reply keeps the shared leaf's `{present, value}`
-        // record so `norma:process.read_env` sees one carrier shape. An
-        // unseeded read falls through to the shared leaf, which is the
-        // product `read_env` route.
+        // A seeded environment name must agree between direct and raw access without changing
+        // the real process environment. Preserve the leaf's {present, value} reply shape for
+        // library consumers. Unseeded reads deliberately fall through to the native leaf, so
+        // this override does not isolate the host from the ambient environment.
         if route == "processus:lege"
             && let Some(name) = process_env_name(opener)
             && let Some(value) = self.env.get(&name)
@@ -570,24 +581,27 @@ impl Host for StdioHost {
             MirDiagnosticKind::Mone | MirDiagnosticKind::Vide => &mut io::stderr(),
             _ => &mut io::stdout(),
         };
-        writeln!(target, "{text}").map_err(io_error)
+        writeln!(target, "{text}").map_err(|error| io_error(&error))
     }
 
     fn write_stdout_raw(&mut self, text: &str) -> Result<(), RunnerError> {
         let mut out = io::stdout();
-        write!(out, "{text}").map_err(io_error)?;
-        out.flush().map_err(io_error)
+        write!(out, "{text}").map_err(|error| io_error(&error))?;
+        out.flush().map_err(|error| io_error(&error))
     }
 
     fn write_stdout_bytes(&mut self, bytes: &[u8]) -> Result<(), RunnerError> {
         let mut out = io::stdout();
-        out.write_all(bytes).map_err(io_error)?;
-        out.flush().map_err(io_error)
+        out.write_all(bytes).map_err(|error| io_error(&error))?;
+        out.flush().map_err(|error| io_error(&error))
     }
 
     fn read_line(&mut self) -> Result<Option<String>, RunnerError> {
         let mut line = String::new();
-        let read = io::stdin().lock().read_line(&mut line).map_err(io_error)?;
+        let read = io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .map_err(|error| io_error(&error))?;
         if read == 0 {
             return Ok(None);
         }
@@ -602,7 +616,7 @@ impl Host for StdioHost {
         io::stdin()
             .lock()
             .read_to_string(&mut buf)
-            .map_err(io_error)?;
+            .map_err(|error| io_error(&error))?;
         if buf.is_empty() {
             Ok(None)
         } else {
@@ -615,7 +629,10 @@ impl Host for StdioHost {
             return Ok(Vec::new());
         }
         let mut buffer = vec![0_u8; len];
-        let read = io::stdin().lock().read(&mut buffer).map_err(io_error)?;
+        let read = io::stdin()
+            .lock()
+            .read(&mut buffer)
+            .map_err(|error| io_error(&error))?;
         buffer.truncate(read);
         Ok(buffer)
     }

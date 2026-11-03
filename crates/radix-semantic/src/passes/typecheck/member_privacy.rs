@@ -14,8 +14,10 @@
 //! or copying private fields during construction is not an access checked here.
 //!
 //! Denials append `MemberInaccessible` diagnostics without rewriting HIR or
-//! declarations. Union expansion may intern variant types, and type resolution
-//! may compress substitutions. No files, processes, or runtime checks are involved.
+//! declarations. The checks return no admission token: access/call checking keeps
+//! its computed type for recovery, and the accumulated errors prevent success.
+//! Union expansion may intern variant types, and type resolution may compress
+//! substitutions. No files, processes, or runtime checks are involved.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -32,7 +34,7 @@ pub(crate) enum MemberAccess {
     Read,
     /// Store through a field after construction.
     Write,
-    /// Invoke a declared method.
+    /// Invoke a declared method, not a function-valued field (which uses `Read`).
     Call,
 }
 
@@ -72,7 +74,9 @@ impl TypeChecker<'_> {
     ///
     /// `current_member_owner == None` grants no private access. An owner absent
     /// from `cross_package_structs` is treated as same-package, so imported
-    /// provenance must be collected before access checks.
+    /// provenance must be collected before access checks. Same-owner comparison
+    /// uses the nominal declaration ID, not the receiver expression or its generic
+    /// arguments; another instance of the same genus has the same private boundary.
     fn member_reachable(&self, owner: DefId, visibility: MemberVisibility) -> bool {
         match visibility {
             MemberVisibility::Publica => true,
@@ -97,7 +101,9 @@ impl TypeChecker<'_> {
     /// The caller must provide the actual declaring `owner` and its visibility;
     /// this helper does not look up or validate the member. Successful access has
     /// no effect. A denial names the member and owner and uses `access` to select
-    /// the issue, while traversal continues.
+    /// the issue, while traversal continues. It neither tests nor grants write
+    /// permission: field modifiers and receiver access markers are checked by
+    /// the access/call paths independently of visibility.
     pub(super) fn check_member_visibility(
         &mut self,
         owner: DefId,
@@ -200,6 +206,8 @@ impl TypeChecker<'_> {
         name: Symbol,
         span: radix_lexer::Span,
     ) {
+        // Retain every declaring arm for a complete diagnostic. Reachability of
+        // one arm cannot choose a visibility tier for a write through the overlap.
         let declared: Vec<(TypeId, MemberVisibility)> = members
             .iter()
             .filter_map(|member| {

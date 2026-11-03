@@ -6,8 +6,8 @@
 //! the fault, is therefore the one the leaf produced once.
 //!
 //! The C surface is the `__faber_clif_v1_sermo_*` family. A handle is a
-//! one-based index into the process-global conversation table; 0 is the
-//! fail-closed "no conversation" value. The ABI table in
+//! run-scoped value containing a generation and a one-based table index; 0 is
+//! the fail-closed "no conversation" value. The ABI table in
 //! `crates/radix-mir-clif` owns the signatures and export identity, and its
 //! `tests/abi_symbols.rs` keeps table and export in agreement.
 //!
@@ -19,6 +19,10 @@ use crate::arena::ArenaPointer;
 use std::sync::Mutex;
 
 use faber_leaf::{self as leaf, Arg, LeafError, LeafErrorKind, Reply};
+use radix_runtime_contract::clif_shapes::{
+    FaberClifRawSlice, FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord,
+    FaberClifReplyValue, FaberClifTextHandle,
+};
 
 /// The terminal builtin exit route. The shared `faber_leaf` registry does not
 /// claim it (`leaf::is_route` returns false), so the conversation serves it
@@ -383,28 +387,82 @@ struct Slot {
     fault: Option<Fault>,
 }
 
-/// The process-global conversation table, indexed by its one-based handle.
-//
-// The table records arena-owned slot addresses, never runtime objects. It is
-// cleared when a new program starts so stale handles cannot cross root arenas.
-static CONVERSATIONS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// The process-global conversation table. Handles combine a run generation
+/// with a one-based slot index, so a reset cannot make an old handle resolve
+/// to a slot installed by a later run.
+struct ConversationTable {
+    generation: u32,
+    slots: Vec<usize>,
+}
+
+const HANDLE_INDEX_MASK: u64 = u32::MAX as u64;
+const MAX_HANDLE_GENERATION: u32 = (i64::MAX as u64 >> 32) as u32;
+
+impl ConversationTable {
+    const fn new() -> Self {
+        Self {
+            generation: 1,
+            slots: Vec::new(),
+        }
+    }
+
+    /// Invalidate all handles before the arena their slots reference is freed.
+    /// Generation exhaustion permanently disables new handles rather than
+    /// allowing an old generation to be reused.
+    fn reset(&mut self) {
+        self.slots.clear();
+        self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
+            0
+        } else {
+            self.generation + 1
+        };
+    }
+
+    /// Register an arena-owned slot and return its run-scoped handle, or 0 if
+    /// the generation or slot index cannot be represented by the ABI handle.
+    fn register(&mut self, slot: *mut Slot) -> i64 {
+        if self.generation == 0 {
+            return 0;
+        }
+        let Some(index) = u32::try_from(self.slots.len())
+            .ok()
+            .and_then(|length| length.checked_add(1))
+        else {
+            return 0;
+        };
+        let encoded = (u64::from(self.generation) << 32) | u64::from(index);
+        let Ok(handle) = i64::try_from(encoded) else {
+            return 0;
+        };
+        self.slots.push(slot as usize);
+        handle
+    }
+}
+
+static CONVERSATIONS: Mutex<ConversationTable> = Mutex::new(ConversationTable::new());
 
 pub(crate) fn reset_conversations() {
     CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
+        .reset();
 }
 
-/// The slot a one-based handle names.
+/// The slot a run-scoped handle names.
 ///
-/// `None` for handle 0, a negative handle, or a handle past the table end.
-// Read by the accessor exports of the next unit; the tests use it today. The
-// table stays a `Vec` so the open export can append to it.
-#[allow(dead_code, clippy::ptr_arg, clippy::vec_box)]
-fn slot(table: &mut Vec<usize>, handle: i64) -> Option<&mut Slot> {
-    let index = usize::try_from(handle).ok()?.checked_sub(1)?;
-    let slot = *table.get(index)? as *mut Slot;
+/// `None` for handle 0, a negative handle, a handle from another generation,
+/// or a handle past the table end.
+#[allow(dead_code)]
+fn slot(table: &mut ConversationTable, handle: i64) -> Option<&mut Slot> {
+    let encoded = u64::try_from(handle).ok()?;
+    let generation = u32::try_from(encoded >> 32).ok()?;
+    if generation == 0 || generation != table.generation {
+        return None;
+    }
+    let index = usize::try_from(encoded & HANDLE_INDEX_MASK)
+        .ok()?
+        .checked_sub(1)?;
+    let slot = *table.slots.get(index)? as *mut Slot;
     // SAFETY: every entry is installed from a `Slot` allocated by the arena.
     Some(unsafe { &mut *slot })
 }
@@ -562,8 +620,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
         conversation: Conversation::open(route),
         fault: None,
     });
-    table.push(slot as usize);
-    i64::try_from(table.len()).unwrap_or(0)
+    table.register(slot)
 }
 
 /// Reopen conversation `handle` with `nihil` as its only opener value.
@@ -832,71 +889,131 @@ fn reply_element(arena: *const super::Arena, reply: &Reply) -> Option<(i32, i64)
         Reply::Bytes(bytes) => Some((super::TAG_LIST, byte_list(arena, bytes) as i64)),
         Reply::Strs(texts) => Some((super::TAG_LIST, text_list(arena, texts) as i64)),
         Reply::Map(fields) => Some((super::TAG_MAP, reply_map(arena, fields) as i64)),
-        Reply::List(items) => {
-            let elements = items
-                .iter()
-                .filter_map(|item| {
-                    Some(match reply_element(arena, item)? {
-                        // The nihil element already is the none box; boxing
-                        // it again would cross a present wrapper the
-                        // runner's `Value::Nil` item never carries.
-                        none @ (super::TAG_OPT, 0) => none,
-                        (tag, bits) => (
-                            super::TAG_OPT,
-                            arena.put(super::Present { tag, bits }) as i64,
-                        ),
-                    })
-                })
-                .collect::<Vec<(i32, i64)>>();
-            Some((
-                super::TAG_LIST,
-                super::list_new_from(arena, &elements) as i64,
-            ))
-        }
+        Reply::List(items) => Some((super::TAG_LIST, reply_list(arena, items) as i64)),
     }
+}
+
+/// Materialize a recursive reply list through the shared headered aggregate
+/// descriptor before copying it into the runtime's native list representation.
+fn reply_list(arena: *const super::Arena, items: &[Reply]) -> *mut super::List {
+    let values = items
+        .iter()
+        .filter_map(|item| {
+            let (tag, bits) = reply_element(arena, item)?;
+            // List items are optional-boxed values in the runtime list ABI;
+            // SQL NULL is already the none box and must not be boxed twice.
+            let (tag, bits) = if (tag, bits) == (super::TAG_OPT, 0) {
+                (tag, bits)
+            } else {
+                (
+                    super::TAG_OPT,
+                    arena.put(super::Present { tag, bits }) as i64,
+                )
+            };
+            Some(FaberClifReplyValue { tag, bits })
+        })
+        .collect::<Vec<_>>();
+    materialize_reply_aggregate(arena, &values)
+}
+
+/// Present a sequence of tagged values through the shared aggregate header
+/// and copy it into the CLIF runtime's native list representation.
+fn materialize_reply_aggregate(
+    arena: *const super::Arena,
+    values: &[FaberClifReplyValue],
+) -> *mut super::List {
+    let shape = FaberClifReplyAggregate {
+        len: i64::try_from(values.len()).unwrap_or(i64::MAX),
+        values: values.as_ptr(),
+    };
+    let items = reply_aggregate_values(&shape)
+        .iter()
+        .map(|value| (value.tag, value.bits))
+        .collect::<Vec<_>>();
+    super::list_new_from(arena, &items)
+}
+
+/// Read the contiguous values described by a shared aggregate header.
+fn reply_aggregate_values(shape: &FaberClifReplyAggregate) -> &[FaberClifReplyValue] {
+    let length = usize::try_from(shape.len).unwrap_or(0);
+    if length == 0 {
+        return &[];
+    }
+    assert!(!shape.values.is_null(), "nonempty aggregate has a payload");
+    // SAFETY: the materializer constructs this descriptor from its live
+    // value slice and consumes it before that slice is dropped.
+    unsafe { std::slice::from_raw_parts(shape.values, length) }
 }
 
 fn byte_list(arena: *const super::Arena, bytes: &[u8]) -> *mut super::List {
-    super::list_new_from(
-        arena,
-        &bytes
-            .iter()
-            .map(|byte| (super::TAG_BITS, i64::from(*byte)))
-            .collect::<Vec<(i32, i64)>>(),
-    )
+    let values = bytes
+        .iter()
+        .map(|byte| FaberClifReplyValue {
+            tag: super::TAG_BITS,
+            bits: i64::from(*byte),
+        })
+        .collect::<Vec<_>>();
+    materialize_reply_aggregate(arena, &values)
 }
 
 fn text_list(arena: *const super::Arena, texts: &[String]) -> *mut super::List {
-    super::list_new_from(
-        arena,
-        &texts
-            .iter()
-            .map(|text| {
-                (
-                    super::TAG_TEXT,
-                    super::text_new(arena, text.as_bytes()) as i64,
-                )
-            })
-            .collect::<Vec<(i32, i64)>>(),
-    )
+    let values = texts
+        .iter()
+        .map(|text| FaberClifReplyValue {
+            tag: super::TAG_TEXT,
+            bits: super::text_new(arena, text.as_bytes()) as i64,
+        })
+        .collect::<Vec<_>>();
+    materialize_reply_aggregate(arena, &values)
 }
 
 fn reply_map(arena: *const super::Arena, fields: &[(String, Reply)]) -> *mut super::Map {
+    let fields = fields
+        .iter()
+        .filter_map(|(key, value)| {
+            // Unit has no map entry; Nil is an explicit none-valued entry.
+            let (tag, bits) = reply_element(arena, value)?;
+            Some(FaberClifReplyField {
+                key: FaberClifTextHandle {
+                    ptr: super::text_new(arena, key.as_bytes()),
+                },
+                value: FaberClifReplyValue { tag, bits },
+            })
+        })
+        .collect::<Vec<_>>();
+    let len = i64::try_from(fields.len()).unwrap_or(i64::MAX);
+    let shape = FaberClifReplyRecord {
+        len,
+        fields: fields.as_ptr(),
+    };
+    let fields = reply_record_fields(&shape);
     let map = super::__faber_clif_v1_map_new(arena, 0);
-    for (key, value) in fields {
-        // A `Unit` value has no element and keeps no entry, matching the
-        // runner's map materialization; a `Nil` value (SQL NULL) keeps its
-        // entry as the nihil element.
-        let Some((tag, bits)) = reply_element(arena, value) else {
-            continue;
-        };
-        let key_text = super::text_new(arena, key.as_bytes());
+    for field in fields {
         // SAFETY: `map` is a live map this module just created.
         unsafe {
-            super::__faber_clif_v1_map_set(arena, map, super::TAG_TEXT, key_text as i64, tag, bits);
+            super::__faber_clif_v1_map_set(
+                arena,
+                map,
+                super::TAG_TEXT,
+                field.key.ptr as i64,
+                field.value.tag,
+                field.value.bits,
+            );
         }
     }
     map
+}
+
+/// Read the contiguous fields described by a shared record header.
+fn reply_record_fields(shape: &FaberClifReplyRecord) -> &[FaberClifReplyField] {
+    let length = usize::try_from(shape.len).unwrap_or(0);
+    if length == 0 {
+        return &[];
+    }
+    assert!(!shape.fields.is_null(), "nonempty record has a payload");
+    // SAFETY: `reply_map` constructs this descriptor from its live field
+    // slice and consumes it before that slice is dropped.
+    unsafe { std::slice::from_raw_parts(shape.fields, length) }
 }
 
 /// Materialize conversation `handle` as a `valor` (open data).
@@ -935,23 +1052,11 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
 
 /// A runtime map of `text -> text` entries, the fault record's carrier.
 fn text_map(arena: *const super::Arena, entries: &[(&str, &str)]) -> *mut super::Map {
-    let map = super::__faber_clif_v1_map_new(arena, 0);
-    for (key, value) in entries {
-        let key_text = super::text_new(arena, key.as_bytes());
-        let value_text = super::text_new(arena, value.as_bytes());
-        // SAFETY: `map` is a live map this module just created.
-        unsafe {
-            super::__faber_clif_v1_map_set(
-                arena,
-                map,
-                super::TAG_TEXT,
-                key_text as i64,
-                super::TAG_TEXT,
-                value_text as i64,
-            );
-        }
-    }
-    map
+    let fields = entries
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), Reply::Str((*value).to_owned())))
+        .collect::<Vec<_>>();
+    reply_map(arena, &fields)
 }
 
 /// The recorded fault of conversation `handle` as the two-entry `kind`/`path`
@@ -1038,10 +1143,14 @@ pub extern "C" fn __faber_clif_v1_sermo_failed(_arena: *const super::Arena, hand
 /// string exports use: the byte count is written through `out_len` when the
 /// caller wants one, and the pointer addresses the slot's own bytes.
 fn raw(bytes: &[u8], out_len: Option<&mut i64>) -> *const u8 {
+    let shape = FaberClifRawSlice {
+        ptr: bytes.as_ptr(),
+        len: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+    };
     if let Some(out_len) = out_len {
-        *out_len = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+        *out_len = shape.len;
     }
-    bytes.as_ptr()
+    shape.ptr
 }
 
 /// The recorded fault kind of conversation `handle`, as raw bytes.

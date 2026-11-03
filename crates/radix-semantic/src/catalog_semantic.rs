@@ -353,12 +353,28 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
 /// locale pack, change severity, or emit a diagnostic. Message rendering is a separate concern.
 #[must_use]
 pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<String> {
-    // TypeMismatch spans several independent checks. Advice about ordinary type compatibility
-    // would obscure the loop-independence and nominal-ascription restrictions named here.
+    // TypeMismatch spans independent rules; issue-specific advice keeps ordinary
+    // compatibility help from obscuring the remedy for a named restriction.
+    if kind == SemanticErrorKind::TypeMismatch
+        && arg_value(args, "issue") == Some("runtime_extent_fixed_call_unsupported")
+    {
+        return Some(
+            "declare the callee with a `<size N>` generic parameter and use `tf32[N]`, or pass a tensor with a literal extent such as `tf32[4]`"
+                .to_owned(),
+        );
+    }
     if kind == SemanticErrorKind::TypeMismatch
         && arg_value(args, "issue") == Some("filum_independence_unproven")
     {
         return Some("use an ordinary loop, or prove own-coordinate writes and same-coordinate reads of written storage without loop-carried locals or hidden effects".to_owned());
+    }
+    if kind == SemanticErrorKind::TypeMismatch
+        && arg_value(args, "issue") == Some("itera_lockstep_tensor_shape_unproven")
+    {
+        return Some(
+            "use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough"
+                .to_owned(),
+        );
     }
     if kind == SemanticErrorKind::TypeMismatch
         && arg_value(args, "issue") == Some("break_in_thread_body")

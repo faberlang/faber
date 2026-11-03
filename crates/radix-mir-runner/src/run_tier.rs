@@ -6,13 +6,20 @@
 //! requires an interner and an explicit entry function; MIR validation alone does not establish
 //! those runner-specific prerequisites.
 //!
-//! A fresh [`BufferHost`] captures diagnostics and supplies default input and process state.
-//! A wrapper traps host exit/abort as typed unwind payloads; output is discarded, not verified.
+//! A fresh [`BufferHost`] captures diagnostic scribes and supplies default input and direct process
+//! state. A wrapper traps host exit/abort as typed unwind payloads; captured output and normal
+//! return values are discarded, not verified. Direct optional host methods not overridden by the
+//! wrapper remain unavailable, even where `BufferHost` implements them. The result is an observed
+//! [`Lowerability`] verdict, not a rewritten program or a full capability inventory.
+//!
 //! Limits bound basic-block visits and cooperatively check elapsed time, not time spent inside
-//! one operation. Native routes in `routes.rs` can perform real I/O or launch processes, and
-//! blocking leaves cannot be interrupted by the interpreter's deadline. This is not a sandbox
-//! or a hard wall-clock limit. Returned verdicts distinguish imposed limits, policy outcomes,
-//! and unexpected panics; they prove nothing about unexecuted paths or output equivalence.
+//! one operation. Native routes in `routes.rs` bypass the buffer's route overrides and can perform
+//! real I/O or launch processes; blocking leaves cannot be interrupted by the interpreter's
+//! deadline. Shared native-leaf state is not reset before or after classification. This is not a
+//! sandbox, a rollback boundary, or a hard wall-clock limit. Returned verdicts distinguish imposed
+//! limits, policy outcomes, and unexpected panics; they prove nothing about unexecuted paths or
+//! output equivalence. Structural classification remains in `capability.rs`, and `lib.rs` owns
+//! ordinary execution with a caller-supplied host.
 
 use crate::{
     BufferHost, Host, RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED, RUNNER_ISSUE_WALL_CLOCK_TIMEOUT,
@@ -38,7 +45,8 @@ const RUN_TIER_STEP_BUDGET: u64 = 10_000_000;
 
 /// Elapsed-time allowance checked at the first block and then every 1024 block visits.
 ///
-/// The deadline includes interpreter setup but cannot preempt native work or a long block.
+/// The deadline starts after entry discovery and includes interpreter construction. It cannot
+/// preempt native work, a long block, or cleanup after the execution loop stops.
 const RUN_TIER_WALL_CLOCK: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Private unwind payload separating deliberate script termination from a Rust panic.
@@ -52,9 +60,11 @@ enum RunTierHostTrap {
 
 /// Delegate selected host operations to a fresh buffer while trapping non-returning outcomes.
 ///
-/// This is not a transparent forwarding host: unoverridden trait methods keep their defaults.
-/// Raw routes dispatch through `serve_route` with this wrapper so process exit cannot bypass
-/// its typed trap. Other leaves still reach native resources rather than the buffer's state.
+/// This is not a transparent forwarding host: unoverridden trait methods keep their defaults,
+/// including refusal of raw byte I/O, partial stdout writes, and TTY probes. Diagnostic scribes,
+/// text reads, providers, and direct process-state access delegate to the buffer. Raw routes
+/// dispatch through `serve_route` with this wrapper so process exit cannot bypass its typed trap;
+/// they do not use the buffer's cwd/environment route overrides or its input/output queues.
 struct RunTierTrapHost<'a> {
     /// Captured diagnostic and default input/process state for this single observation.
     inner: &'a mut BufferHost,
@@ -126,19 +136,24 @@ impl Host for RunTierTrapHost<'_> {
 /// `validated` carries both the MIR program and its matching validation context. An absent
 /// interner or explicit entry becomes a runner-error rejection; the function does not lower HIR
 /// or perform a separate structural-capability preflight. It uses the entry runner's default
-/// kernel-refusal policy, a fresh default [`BufferHost`], ten million basic-block visits, and a
-/// ten-second cooperative deadline. No script arguments or stdin are seeded.
+/// kernel-refusal policy, a fresh default [`BufferHost`], ten million basic-block visits shared
+/// across calls, and a ten-second cooperative deadline starting after entry discovery. No script
+/// arguments or stdin are seeded for direct host access. Raw routes instead see native process
+/// state and can observe state left by earlier executions; this function installs no reset.
 ///
-/// Normal completion and host `exit(0)` return [`Lowerability::Capable`]. Nonzero host exits and
-/// aborts yield target-policy gaps. Runner errors yield unsupported-shape gaps, with distinct
-/// slugs for the classifier's own step/deadline stops; unexpected unwind payloads yield
-/// [`CapabilityGap::RuntimePanic`]. Every rejected outcome here contains one gap, not a full
-/// inventory of everything the program might do.
+/// Normal completion and host `exit(0)` return [`Lowerability::Capable`]. The ordinary function
+/// runner discards normal return values, so even an integer entry return is not interpreted as
+/// a process exit status here. Nonzero host exits and aborts yield target-policy gaps. Runner
+/// errors yield unsupported-shape gaps, with distinct slugs for the classifier's own step/deadline
+/// stops; unexpected unwind payloads yield [`CapabilityGap::RuntimePanic`]. Every rejected outcome
+/// here contains one gap, not a full inventory of everything the program might do.
 ///
 /// Diagnostic output is discarded, not compared with expected text. Raw native routes may
 /// perform real effects and block beyond the cooperative deadline. Only unwinding panics are
-/// caught: process termination or an aborting panic cannot become a returned verdict. A capable
-/// result describes this execution only, not all inputs, paths, or hosts.
+/// caught: process termination or an aborting panic cannot become a returned verdict. Deliberate
+/// host traps bypass the panic hook; unexpected panics can still invoke the installed hook before
+/// being caught. Neither kind of unwind rolls back external effects. A capable result describes
+/// this execution only, not all inputs, paths, or hosts.
 #[must_use]
 pub fn classify_run_tier(validated: &ValidatedMir<'_>) -> Lowerability {
     classify_run_tier_with_policy(validated, RunnerKernelPolicy::Refuse)
@@ -146,19 +161,29 @@ pub fn classify_run_tier(validated: &ValidatedMir<'_>) -> Lowerability {
 
 /// Observe one entry execution while allowing compute-stage bodies to run sequentially.
 ///
-/// This measures the runner backend's actual kernel interpreter capability; it does not install a
-/// device dispatcher. The limits and host-effect caveats are those of [`classify_run_tier`].
+/// This selects [`RunnerKernelPolicy::Execute`], removing the default compute-stage refusal and
+/// interpreting those bodies like ordinary functions. It does not install a device dispatcher,
+/// seed device invocation coordinates, or prove parallel/device behavior. All other entry
+/// prerequisites, one-gap outcome mapping, limits, and host-effect caveats are those of
+/// [`classify_run_tier`]. A successful observation covers only the bodies and paths reached.
 #[must_use]
 pub fn classify_run_tier_with_kernel_execution(validated: &ValidatedMir<'_>) -> Lowerability {
     classify_run_tier_with_policy(validated, RunnerKernelPolicy::Execute)
 }
 
+/// Run both public classifier modes through the same entry, host, and reporting boundary.
+///
+/// The validation token is borrowed unchanged. No host or runner state escapes for resumption;
+/// only the verdict survives. Kernel policy changes admission of compute-stage bodies, not the
+/// host's available effects or the limits, and there is no retry under a different policy.
 fn classify_run_tier_with_policy(
     validated: &ValidatedMir<'_>,
     kernel_policy: crate::RunnerKernelPolicy,
 ) -> Lowerability {
     // The host and interpreter are created inside the unwind boundary and are never reused
     // afterward; catching a script trap must not turn it into a crash or resume partial state.
+    // AssertUnwindSafe is not an assertion that effects roll back: shared leaves remain external
+    // to this fresh interpreter, and the returned verdict makes no transactional guarantee.
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut host = BufferHost::default();
         let mut trap_host = RunTierTrapHost { inner: &mut host };
@@ -188,6 +213,8 @@ fn classify_run_tier_with_policy(
 /// shape, with `runner_failed` as the defensive fallback for an empty error slice.
 fn classify_run_errors(errors: &[RunnerError]) -> Lowerability {
     for error in errors {
+        // Match stable issues rather than diagnostic prose, and give an imposed stop priority
+        // over an earlier ordinary error so the report does not overstate a capability refusal.
         let slug = match error.issue.as_str() {
             RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED => Some(SLUG_STEP_BUDGET),
             RUNNER_ISSUE_WALL_CLOCK_TIMEOUT => Some(SLUG_WALL_CLOCK),
