@@ -1551,7 +1551,7 @@ impl KernelLaunchDescriptor {
             dispatch: kernel.launch.dispatch_size,
             workgroup_count: kernel.launch.workgroup_count,
             slots: kernel.resources.iter().map(launch_buffer_slot).collect(),
-            shared_memory_bytes: plan_shared_memory_bytes(&kernel.plan, kernel.launch.workgroup),
+            shared_memory_bytes: plan_shared_memory_bytes(&kernel.plan),
             output_domains: per_output_domains(kernel),
         }
     }
@@ -2018,16 +2018,14 @@ pub fn validate_per_output_domains(program: &DeviceProgram) -> Result<(), Device
     Ok(())
 }
 
-/// The output coverage of the shared dispatch: workgroup count ×
-/// workgroup size across all three axes — one lane per element for the
-/// per-element launches. The row-reduction family is the one collective 1D
-/// exception: one `ROW_REDUCTION_WORKGROUP_X`-lane workgroup owns one FULL
-/// row (the row-reduction contract's law), so the write coverage is
-/// workgroups × row width, not lanes — the per-thread under-coverage
-/// oracle does not apply (a workgroup writes a whole row, not one element;
-/// the tiled-matmul over-cover class is the precedent). Keyed on the
-/// contract-minted launch shape for the three row-reduction plans; an
-/// under-rowed launch still under-fills and fails closed.
+/// The output coverage of the shared dispatch is workgroup count × workgroup
+/// size across all three axes — one lane per element for per-element launches.
+/// Cooperative row reductions are the exception: one
+/// `ROW_REDUCTION_WORKGROUP_X`-lane workgroup owns one full row, so the write
+/// coverage is workgroups × row width, not lanes. Keyed on the plans whose
+/// bodies have that cooperative contract; LayerNormalization is deliberately
+/// excluded because its per-element/row-mapped body does not use a workgroup
+/// reduction. An under-rowed cooperative launch still under-fills and fails closed.
 fn dispatched_lanes(kernel: &KernelUnit) -> u64 {
     let launch = &kernel.launch;
     let lanes = launch.workgroup_count.x
@@ -2048,9 +2046,10 @@ fn dispatched_lanes(kernel: &KernelUnit) -> u64 {
             CollectionKernelPlan::CausalMaskedSoftmax(plan) => {
                 return workgroups.saturating_mul(plan.cols);
             }
-            // The transformer row recipes write the full output row per workgroup; coverage is
-            // the row partition itself (an indivisible extent keeps the lane law and fails closed).
-            CollectionKernelPlan::LayerNormalization(_) | CollectionKernelPlan::RowSoftmax(_) => {
+            // LayerNormalization's Metal body has no cooperative row reduction and writes from
+            // each flat dispatch lane (or serially maps that lane to a row), so it must go through
+            // the ordinary per-lane output-coverage check.
+            CollectionKernelPlan::RowSoftmax(_) => {
                 if let Some(output) = kernel.resources.iter().rev().find(|resource| {
                     matches!(
                         resource.access,
@@ -2071,20 +2070,7 @@ fn dispatched_lanes(kernel: &KernelUnit) -> u64 {
 
 /// The recipe's shared-memory footprint in bytes (the host sizes the
 /// workgroup-memory budget from this; 0 for elementwise kernels).
-pub(super) fn plan_shared_memory_bytes(
-    plan: &CollectionKernelPlan,
-    workgroup: MirWorkgroupSize,
-) -> u64 {
-    if matches!(plan, CollectionKernelPlan::LayerNormalization(_))
-        && workgroup
-            == (MirWorkgroupSize {
-                x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
-                y: 1,
-                z: 1,
-            })
-    {
-        return u64::from(crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X) * 4;
-    }
+pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
     match plan {
         CollectionKernelPlan::Elementwise
         | CollectionKernelPlan::Transpose(_)
