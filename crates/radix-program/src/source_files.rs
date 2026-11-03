@@ -347,7 +347,8 @@ pub fn load_package_source(
         locale_loader,
         peeled.frontmatter.as_ref(),
         diagnostics,
-    )?;
+    )
+    .ok()?;
     // A locale is declared by the caller (`--locale`), the manifest, or the
     // source frontmatter; the product default is not a declaration.
     let locale_declared = config.locale_pack_explicit
@@ -485,8 +486,8 @@ pub fn load_package_source(
 
 /// Resolve declared/configured reader selection before applying the default.
 ///
-/// The outer `None` means a diagnostic was appended and loading must stop;
-/// `Some(None)` means no pack was supplied and the caller must load the default.
+/// The outer `Err` means a diagnostic was appended and loading must stop;
+/// `Ok(None)` means no pack was supplied and the caller must load the default.
 /// An explicit config selection bypasses frontmatter locale validation, even
 /// when that explicit selection contains no pack. This selection step does not
 /// perform the caller's default-pack lookup. Otherwise a frontmatter declaration
@@ -497,9 +498,9 @@ fn resolve_locale_pack(
     locale_loader: LocaleLoader,
     frontmatter: Option<&FileFrontmatter>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Option<radix_module::locale::LocalePack>> {
+) -> Result<Option<radix_module::locale::LocalePack>, ()> {
     if config.locale_pack_explicit {
-        return Some(config.locale_pack.clone());
+        return Ok(config.locale_pack.clone());
     }
 
     match frontmatter.and_then(FileFrontmatter::locale_result) {
@@ -509,10 +510,10 @@ fn resolve_locale_pack(
                     .with_file(path.display().to_string())
                     .with_arg("issue", "frontmatter_locale_type"),
             );
-            None
+            Err(())
         }
         Some(Ok(locale)) => match locale_loader(path, Some(locale)) {
-            Ok(Some(pack)) => Some(Some(pack)),
+            Ok(Some(pack)) => Ok(Some(pack)),
             Ok(None) => {
                 diagnostics.push(
                     crate::package_diagnostic_error(format!(
@@ -521,20 +522,20 @@ fn resolve_locale_pack(
                     .with_file(path.display().to_string())
                     .with_arg("issue", "locale_pack_missing"),
                 );
-                None
+                Err(())
             }
             Err(diagnostic) => {
                 diagnostics.push(*diagnostic);
-                None
+                Err(())
             }
         },
         None => match config.locale_pack.clone() {
-            Some(pack) => Some(Some(pack)),
+            Some(pack) => Ok(Some(pack)),
             None => match locale_loader(path, None) {
-                Ok(pack) => Some(pack),
+                Ok(pack) => Ok(pack),
                 Err(diagnostic) => {
                     diagnostics.push(*diagnostic);
-                    None
+                    Err(())
                 }
             },
         },

@@ -285,7 +285,7 @@ fn digest_file(args: &[Arg]) -> Result<Reply, FsError> {
     let path = expect_str(ROUTE, args, 0, "path")?;
     let mut file = File::open(path).map_err(|err| FsError::from_io(ROUTE, path, &err))?;
     let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; BLOCK_BYTES];
+    let mut buffer = vec![0_u8; BLOCK_BYTES];
     loop {
         let count = match file.read(&mut buffer) {
             Ok(count) => count,

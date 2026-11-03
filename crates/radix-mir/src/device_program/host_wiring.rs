@@ -213,9 +213,9 @@ impl HostWiring {
         }
         let pair = (producer, consumer);
         let mut witnessed = false;
-        for order in self.orders.values() {
+        for (&host, order) in &self.orders {
             if order.reaches.contains(&pair) {
-                if order.before.contains(&pair) {
+                if !self.is_loop_carried_in(host, producer, consumer) {
                     return false;
                 }
                 witnessed = true;
@@ -224,10 +224,48 @@ impl HostWiring {
         witnessed
     }
 
+    /// Whether `producer` reaches `consumer` after it in this caller, without a within-step RPO
+    /// witness. This is one caller's carry evidence; [`Self::is_loop_carried`] also checks every
+    /// other caller that has a reachable producer-to-consumer path.
+    #[must_use]
+    pub(super) fn is_loop_carried_in(
+        &self,
+        host: MirFunctionId,
+        producer: MirFunctionId,
+        consumer: MirFunctionId,
+    ) -> bool {
+        if !self.direct_pair(producer, consumer) {
+            return false;
+        }
+        self.orders.get(&host).is_some_and(|order| {
+            order.reaches.contains(&(producer, consumer))
+                && !order.before.contains(&(producer, consumer))
+        })
+    }
+
+    /// Whether one caller's CFG supports `first` before `second` and has no opposing reachable
+    /// order. RPO alone can order mutually exclusive branch sites; its reachable-after witness
+    /// must come from the same host function.
+    #[must_use]
+    pub(super) fn is_before_unopposed_in(
+        &self,
+        host: MirFunctionId,
+        first: MirFunctionId,
+        second: MirFunctionId,
+    ) -> bool {
+        self.is_before_in(host, first, second) && !self.is_before_in(host, second, first)
+    }
+
+    /// Whether any single caller supports `first` before `second` without an opposing reachable
+    /// order in that same caller. Facts from other callers cannot cancel this witness.
+    #[must_use]
+    pub(super) fn is_before_unopposed(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
+        self.orders
+            .keys()
+            .any(|&host| self.is_before_unopposed_in(host, first, second))
+    }
+
     /// Whether one caller's CFG supports `first` before `second`.
-    ///
-    /// RPO alone can order mutually exclusive branch sites. Its reachable-after witness must
-    /// come from the same host function, and both kernels must be distinct and nonopaque.
     #[must_use]
     pub(super) fn is_before_in(
         &self,
@@ -243,9 +281,9 @@ impl HostWiring {
 
     /// Whether any single caller supports `first` before `second`.
     ///
-    /// This is an existential query, not a common schedule across callers. Callers that require
-    /// an unopposed order must still check the reverse direction; context-specific scheduling
-    /// can query [`Self::is_before_in`] without discarding the witness's host identity.
+    /// RPO alone can order mutually exclusive branch sites. Its reachable-after witness must
+    /// come from the same host function, and both kernels must be distinct and nonopaque.
+    #[cfg(test)]
     #[must_use]
     pub(super) fn is_before(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
         self.orders
