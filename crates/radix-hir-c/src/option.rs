@@ -287,6 +287,43 @@ impl Emitter<'_> {
         }
     }
 
+    /// Emit a payload type test (`subject is T`, or its negation) for any target
+    /// other than `none`, which `none_test` handles separately. C uses static
+    /// storage classes: when an optional carries exactly the requested payload,
+    /// the test is presence. Scalar optionals use their `has` flag and pointer
+    /// optionals compare with `NULL`.
+    ///
+    /// The optional carrier is read directly so guard narrowing cannot erase its
+    /// presence bit. Member access on an expression such as a call evaluates the
+    /// subject once. Plain subjects and targets outside the payload class reject
+    /// rather than emitting a constant result for a possibly effectful subject.
+    ///
+    /// # Errors
+    /// Rejects nonoptional subjects and targets that differ from the payload class;
+    /// classification and expression-emission errors propagate.
+    pub(crate) fn payload_type_test(
+        &mut self,
+        positive: bool,
+        subject: &HirExpression,
+        ty: radix_types::TypeId,
+    ) -> Result<Operand, CodegenError> {
+        let target = classify(self.types, ty)?;
+        let value = self.optional_subject(subject)?;
+        let Value::Opt(inner) = value.value else {
+            return Err(unsupported("type test"));
+        };
+        if target != inner.ty() {
+            return Err(unsupported("type test"));
+        }
+        let text = match (inner.is_pointer(), positive) {
+            (true, true) => format!("({} != NULL)", value.text),
+            (true, false) => format!("({} == NULL)", value.text),
+            (false, true) => format!("(({}).has)", value.text),
+            (false, false) => format!("(!({}).has)", value.text),
+        };
+        Ok(Operand::new(text, Value::Truth).with_effect(value.effect))
+    }
+
     /// Emit a presence test, yielding true for absence when `is_none` is true.
     /// Reads the original carrier through `optional_subject` so guard narrowing cannot remove
     /// the flag being tested. Requires an optional operand (bare none also rejects). Pointer

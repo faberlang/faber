@@ -101,6 +101,8 @@ mod octeti_test;
 #[cfg(test)]
 mod option_test;
 #[cfg(test)]
+mod optional_list_test;
+#[cfg(test)]
 mod package_test;
 #[cfg(test)]
 mod range_test;

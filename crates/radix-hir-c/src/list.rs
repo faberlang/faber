@@ -301,6 +301,9 @@ impl Emitter<'_> {
             // as a scalar store does; a value that already carries the class
             // is left alone.
             Elem::Modular(width) => self.settle(operand, Ty::Modular(width))?,
+            // Optional integer elements store the optional struct, wrapping plain
+            // payloads and preserving already-optional values.
+            Elem::OptionalInt => self.settle(operand, Ty::Opt(Inner::Int))?,
             // A raw-bits literal may still be exact; settle it into the
             // unsigned carrier at its declared width before the list store.
             Elem::Bits(width) => self.settle(operand, Ty::Bits(width))?,
@@ -516,7 +519,7 @@ impl Emitter<'_> {
             // the catalog marks codegen-only (it has no MIR kind).
             _ if name == "ordina" && args.is_empty() => {
                 if elem == Elem::OptionalInt {
-                    return Err(unsupported("sorting a list of optional integers"));
+                    return Err(unsupported("sorting a list of optionals"));
                 }
                 self.support.need(Helper::List(elem, ListOp::At));
                 Ok(Operand::new(
@@ -722,7 +725,7 @@ impl Emitter<'_> {
             return Err(unsupported("sorting a list of genus"));
         }
         if elem == Elem::OptionalInt {
-            return Err(unsupported("sorting a list of optional integers"));
+            return Err(unsupported("sorting a list of optionals"));
         }
         self.support.need(Helper::List(elem, ListOp::New));
         let sorted = format!(
@@ -759,7 +762,7 @@ impl Emitter<'_> {
             return Err(unsupported("optional query on a list of genus"));
         }
         if elem == Elem::OptionalInt {
-            return Err(unsupported("query on a list of optional integers"));
+            return Err(unsupported("list method outside the subset"));
         }
         // Only the optional reads (an end, an indexed element, a removed
         // end) need the element's optional form; a query that returns the
@@ -1059,16 +1062,15 @@ impl Emitter<'_> {
     /// display string at runtime; it does not print itself.
     ///
     /// # Errors
-    /// Rejects genus lists and propagates element-spelling or display-token literal errors.
+    /// Rejects genus or optional-element lists and propagates element-spelling or display-token literal errors.
     pub(crate) fn show_list(&mut self, text: &str, elem: Elem) -> Result<String, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("display of a list of genus"));
         }
-        self.support.need(Helper::List(elem, ListOp::Show));
         if elem == Elem::OptionalInt {
-            let none = self.text_literal(&self.names.display_tokens().none.clone())?;
-            return Ok(format!("faber_list_opt_i64_show(faber_a, {text}, {none})"));
+            return Err(unsupported("display of a list of optionals"));
         }
+        self.support.need(Helper::List(elem, ListOp::Show));
         if elem != Elem::Bool {
             return Ok(format!(
                 "faber_list_{}_show(faber_a, {text})",
