@@ -28,6 +28,8 @@
 //! There is no filesystem access, process launch, diagnostic emission, or transactional rollback.
 //!
 //! With `hir-fhir`, snapshots preserve an emission-facing subset, not a resumable resolution walk.
+//! Imported device and eligibility contracts survive, including opaque body bytes and their
+//! compilation mode; lexical frames, canonical nominal indexes, and enum payload tables do not.
 //! Restored resolvers require the artifact's matching arenas and cannot safely allocate new source
 //! identities or resolve new imports. [`crate::analyze_with_cli`] owns phase sequencing; callers
 //! must check [`crate::SemanticResult::success`] before treating returned HIR and companion facts
@@ -161,7 +163,10 @@ fn interface_member_kind_name(kind: InterfaceMemberKind) -> &'static str {
     }
 }
 
-/// Copy an availability gate without applying target policy.
+/// Encode an ordinary callable's eligibility assertion without rechecking its producer proof.
+///
+/// Body-channel distinctions and compilation modes are preserved. Canonical bytes are copied as
+/// opaque data; their derived digest is not stored on the wire and is recomputed on restoration.
 #[cfg(feature = "hir-fhir")]
 fn interface_eligibility_to_wire(
     contract: &InterfaceEligibilityContract,
@@ -185,6 +190,10 @@ fn interface_eligibility_to_wire(
     }
 }
 
+/// Restore the eligibility assertion and rebuild a canonical body's digest from its bytes.
+///
+/// This neither decodes the body nor checks whether its channel is valid for the proof domain;
+/// snapshot integrity and callable eligibility admission are separate boundaries.
 #[cfg(feature = "hir-fhir")]
 fn interface_eligibility_from_wire(
     contract: radix_hir_fhir::EligibilityContractWire,
@@ -208,6 +217,10 @@ fn interface_eligibility_from_wire(
     }
 }
 
+/// Encode device role, launch visibility, and body availability as independent facts.
+///
+/// `Source` is only an availability marker, not an embedded source body. Canonical bytes retain
+/// their producer mode so target qualification can refuse incompatible compiled bodies later.
 #[cfg(feature = "hir-fhir")]
 fn interface_device_to_wire(
     contract: &InterfaceDeviceContract,
@@ -235,6 +248,10 @@ fn interface_device_to_wire(
     }
 }
 
+/// Restore device metadata without interpreting body bytes or granting launch permission.
+///
+/// Canonical bodies regain a digest computed from the stored bytes, not a separately trusted
+/// hash. The consumer must still check the compilation mode and decode/validate the body.
 #[cfg(feature = "hir-fhir")]
 fn interface_device_from_wire(
     contract: radix_hir_fhir::DeviceContractWire,
@@ -262,6 +279,7 @@ fn interface_device_from_wire(
     }
 }
 
+/// Preserve target and reason options for an availability gate without evaluating the gate.
 #[cfg(feature = "hir-fhir")]
 fn interface_unavailable_to_wire(gate: &InterfaceUnavailable) -> radix_hir_fhir::UnavailableWire {
     radix_hir_fhir::UnavailableWire {
@@ -486,8 +504,13 @@ pub struct ImportedSpellings {
 
 /// One imported file namespace after its portable interface has been remapped
 /// into this analysis unit's symbol and type tables.
+///
+/// This is an opaque metadata carrier: use `Resolver::namespace_file_*` queries to distinguish
+/// source-surface admission from post-HIR canonical lookup. Presence does not imply a lexical
+/// module binding, a complete import, target availability, or completed typechecking.
 #[derive(Debug, Clone)]
 pub struct ImportedFileInterface {
+    /// Consumer surface keys, including locale aliases. Multiple keys may share a nominal ID.
     exports: FxHashMap<LexSymbol, ImportedFileExport>,
     /// Generic edge-policy contracts exported with callables, keyed by their
     /// consumer-visible member spelling. The synthetic `DefId` is local to this
@@ -517,6 +540,8 @@ pub struct ImportedFileInterface {
     /// Device (`@ nucleum`) contracts of exported functions, keyed like
     /// `exports`. Persisted by resolver snapshots with compiled-body policy.
     device_contracts: FxHashMap<LexSymbol, InterfaceDeviceContract>,
+    /// Ordinary-callable eligibility assertions, keyed by the same consumer surfaces as exports.
+    /// Kept separate from device roles: an eligible helper is not thereby a kernel or fragment.
     eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
 }
 
@@ -537,8 +562,11 @@ enum ImportedFileExport {
 /// Shared type payload; `def_id` is absent for aliases and consts installed from live interfaces.
 #[derive(Debug, Clone)]
 struct ImportedFileType {
+    /// Consumer type payload, also used for consts whose membership is tracked separately.
     ty: TypeId,
+    /// Nominal definition when present; live aliases and consts have no independent nominal ID.
     def_id: Option<DefId>,
+    /// Remapped interface methods; enum/alias/const rows normally leave this empty.
     methods: Vec<ImportedFileInterfaceMethod>,
     /// Ordered declaration parameter kinds for the exported alias/nominal.
     /// Drives kind-directed application checking on `namespace.Type<…>` uses;
@@ -589,14 +617,19 @@ pub struct ImportedFileInterfaceMethod {
 /// Struct shell filled after all imported nominal identities have been installed.
 #[derive(Debug, Clone)]
 struct ImportedFileStruct {
+    /// Exporter's opt-in to JSON construction, independent of ordinary struct construction.
     is_json: bool,
     /// Contracts the exporting genus names in `implet`, remapped into this
     /// file's type table. Phase 2 of file import fills it (every nominal is
     /// installed by then); typecheck reads it as the declared conformance.
     implements: Vec<radix_types::ContractRef>,
+    /// Consumer nominal identity, shared by identity-bearing duplicate imports.
     def_id: DefId,
+    /// `Type::Struct(def_id)` interned in the consumer table.
     ty: TypeId,
+    /// Successfully remapped members in declaration order, not a complete producer inventory.
     fields: Vec<ImportedFileStructField>,
+    /// Installed method descriptors; their callback IDs need no lexical binding.
     methods: Vec<ImportedFileInterfaceMethod>,
     /// Ordered generic-declaration parameter names, interned at import so the
     /// MIR lowering context can register `struct_type_params` for imported
@@ -645,13 +678,11 @@ pub struct ImportedFileTypeExport {
     pub def_id: DefId,
 }
 
-/// Canonical module-qualified nominal-identity key.
-///
-/// Shape: nominal kind + home-module `InterfaceLibraryIdentity` (provider,
-/// package, module path) + export name. Two references to the same nominal
-/// (library analysis + consumer analysis) carry the same key and unify to one
-/// semantic type; distinct nominals with the same short name from different
-/// module identities carry different keys and stay distinct.
+/// Nominal kind, optional home-module identity (provider/package/module path), and export name.
+/// Identity-bearing imports with the same key reuse one semantic type, even under different
+/// namespace aliases; different module identities remain distinct despite equal short names.
+/// Without provenance, installers allocate independent shells rather than treating equal names as
+/// proof of shared ownership. The `None` key is retained for lookup, not duplicate reuse.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ImportedNominalKey {
     kind: InterfaceNominalKind,
@@ -666,8 +697,9 @@ pub struct ImportedEnumVariant {
     pub def_id: DefId,
     /// Canonical variant spelling in the consumer interner.
     pub name: LexSymbol,
-    /// Payload fields in declaration order (consumer type table); empty for
-    /// unit variants.
+    /// Variant-specific payload fields in declaration order, using consumer types. Shared
+    /// `commune` fields live separately. Empty means a unit payload or that all fields were
+    /// omitted; inspect `payload_unresolved` before treating it as a constructible unit variant.
     pub fields: Vec<ImportedFileStructField>,
     /// True when at least one payload field's type or default failed consumer-side remap and
     /// that field is omitted from `fields`. The row stays visible so the commune projection
@@ -1078,22 +1110,34 @@ pub struct Resolver {
     next_def_id: u32,
     /// Separate low-band counter keeps builtin registration from shifting user identities.
     next_builtin_def_id: u32,
+    /// Builtin identities and field spellings recorded by registration, not looked up by text.
+    /// Options remain absent until that builtin is installed in this analysis.
     builtin_forma_def_id: Option<DefId>,
+    /// Canonical field name in the analysis interner, registered together with the genus identity.
     builtin_forma_template_field: Option<LexSymbol>,
+    /// Canonical `params` field spelling for captured-template argument payloads.
     builtin_forma_params_field: Option<LexSymbol>,
+    /// Optional frame nominal; frame support is installed only when analysis setup requires it.
     builtin_scrinium_def_id: Option<DefId>,
+    /// The checker zips these symbols with builtin field types; order must match the field catalog.
     builtin_scrinium_field_symbols: Vec<LexSymbol>,
+    /// Parent identity for the builtin status variants, separate from their names and order.
     builtin_status_def_id: Option<DefId>,
+    /// Optional conversation nominal used when importing portable builtin type references.
     builtin_sermo_def_id: Option<DefId>,
+    /// Optional outgoing-frame nominal used by the same portable builtin remapper.
     builtin_meus_def_id: Option<DefId>,
+    /// Optional incoming-frame nominal used by the same portable builtin remapper.
     builtin_tuus_def_id: Option<DefId>,
     /// Builtin generic genus `trapped<R, T>`: definition id, plus
     /// whether the program applied it (a `trapped<...>` type position or a
     /// `capta` boundary, which applies it implicitly).
     builtin_trapped_def_id: Option<DefId>,
+    /// Monotonic use mark: registration alone must not inject an unused builtin HIR declaration.
     builtin_trapped_applied: bool,
     /// Conversation types of `@ ad` routes served by imported files.
     imported_ad_routes: Vec<ImportedAdRoute>,
+    /// Declaration-ordered status constructors for injection and non-local exhaustiveness checks.
     builtin_status_variants: Vec<(DefId, LexSymbol)>,
     /// Parent links include imported variants whose payloads failed to remap.
     variant_parents: FxHashMap<DefId, DefId>,
@@ -1221,7 +1265,9 @@ impl Resolver {
     ///
     /// No builtin definitions, import contracts, or auxiliary analysis facts are installed.
     /// Semantic setup registers builtins before collecting user definitions; an empty resolver
-    /// alone is not sufficient input to HIR lowering or typechecking.
+    /// alone is not sufficient input to HIR lowering or typechecking. Setup normally then loads
+    /// locale type aliases and namespace policy, collects declarations, installs typed interfaces,
+    /// and resolves bodies. Collection and import installation share this resolver's ID counters.
     #[must_use]
     pub fn new() -> Self {
         let global = Scope::new(ScopeId(0), None, ScopeKind::Global);
@@ -1302,7 +1348,10 @@ impl Resolver {
         }
     }
 
-    /// Return whether `spelling` is a scribe-family surface in the active pack.
+    /// Return whether `spelling` is a scribe-family surface in the loaded pack.
+    ///
+    /// An empty surface set falls back to the lexer's direct keyword registry. This is diagnostic
+    /// hint classification, not lexical binding or permission to call a compiler builtin.
     #[must_use]
     pub(crate) fn is_scribe_family_surface(&self, spelling: &str) -> bool {
         if !self.scribe_family_surfaces.is_empty() {
@@ -1417,7 +1466,9 @@ impl Resolver {
     /// symbol, and other side tables; this is analysis setup, not a transactional refresh API.
     /// Unsupported exports, fields/defaults, and methods become skipped records without blocking
     /// siblings. Enum payload failures instead flag retained variant rows; unsupported shared
-    /// fields, implemented contracts, and route types can be silently omitted.
+    /// fields, implemented contracts, and route types can be silently omitted. A failed remap may
+    /// already have interned names/types; skipped records do not imply that all related arena
+    /// allocations were undone.
     ///
     /// With no pack, Latin, or an identity the pack does not define, canonical surfaces remain
     /// usable. A non-Latin pack that defines the identity admits only listed top-level surfaces.
@@ -2475,8 +2526,11 @@ impl Resolver {
         self.namespace_file_type(*path, *member)
     }
 
-    /// The imported type the visible name `name` binds through a selective
-    /// import, if the nearest binding of `name` is one.
+    /// Return the type reached through the nearest name binding's recorded selective-import route.
+    ///
+    /// `None` covers an unbound name, shadowing by a binding without such a route, and all failures
+    /// of `selective_import_type`. An outer selective import is not retried when a nearer binding
+    /// lacks a route. This query is separate from type-kind lookup in lexical frames.
     #[must_use]
     pub fn lookup_selective_import_type(&self, name: LexSymbol) -> Option<TypeId> {
         self.selective_import_type(self.lookup(name)?)
@@ -2665,8 +2719,10 @@ impl Resolver {
     /// canonical member name resolves to; `None` for an ordinary function or
     /// a member that is not a function.
     ///
-    /// Missing namespaces/members, known visibility rejections, and artifact-restored interfaces
-    /// also return `None`. Presence is an imported contract, not target qualification.
+    /// Missing namespaces/members, known visibility rejections, and absent contract rows return
+    /// `None`. Snapshot restoration preserves these rows, including role, launch visibility,
+    /// body-channel distinctions, and producer compilation mode. Presence is an imported contract,
+    /// not proof of a usable body, permitted call site, or target qualification.
     #[must_use]
     pub fn namespace_file_device_contract_canonical(
         &self,
@@ -2684,7 +2740,13 @@ impl Resolver {
         interface.device_contracts.get(&key)
     }
 
-    /// Closed ordinary-callable proof for a canonical imported member.
+    /// Ordinary-callable eligibility assertion for a post-HIR canonical imported member.
+    ///
+    /// Returns `None` for an unknown namespace/member, known declaration-tier rejection, or no
+    /// installed eligibility row. Live imports and snapshots both retain these assertions.
+    /// This reads producer metadata without rerunning its body proof or checking callable shape;
+    /// it does not confer a device role, launchability, or target-specific permission. Availability
+    /// gates and body-channel compatibility remain separate checks.
     #[must_use]
     pub fn namespace_file_eligibility_contract_canonical(
         &self,
@@ -2702,8 +2764,14 @@ impl Resolver {
         interface.eligibility_contracts.get(&key)
     }
 
-    /// Imported compiled bodies whose producer mode differs from the consumer.
-    /// Source bodies are portable and impose no compilation-profile restriction.
+    /// List imported device bodies whose producer compilation mode differs from `expected`.
+    ///
+    /// Each tuple is `(namespace_surface, member_surface, producer_mode)`, using the consumer's
+    /// interner. Results are sorted by numeric namespace/member symbols; aliases are separate
+    /// entries. All installed device contracts are scanned, regardless of usage or visibility.
+    /// Source and missing-body channels are ignored, as are ordinary eligibility contracts.
+    /// An empty result proves only that no stored canonical device body has a mode mismatch, not
+    /// that every imported callable has a usable body. No payload bytes are decoded here.
     #[must_use]
     pub fn incompatible_device_body_modes(
         &self,
@@ -4775,7 +4843,8 @@ impl Resolver {
     /// Return visible value-namespace names from the current lexical scope.
     ///
     /// Served from the nearest-name shadow: one entry per visible spelling,
-    /// filtered to value kinds (type bindings that win a name are excluded).
+    /// filtered to value kinds (type bindings that win a name are excluded). Missing symbol
+    /// metadata also excludes a binding. Order is unspecified; variant-only names are not added.
     pub(crate) fn visible_value_names(&self) -> Vec<LexSymbol> {
         self.lookup_shadow
             .iter()
@@ -4794,10 +4863,11 @@ impl Resolver {
     /// shadow a value lookup without making `name { ... }` or `fixum name ...`
     /// stop referring to an outer genus, implendum, or alias in type position.
     ///
-    /// Non-type entries do not stop the search. A saved reader-pack alias in the current frame
-    /// takes precedence over types in parents. `None` means neither current nor ancestor frames
-    /// supply a type-kind entry; this does not consult imported selective-type or builtin fallback
-    /// registries. Cached `ScopeEntry.kind` avoids fetching full symbol metadata per candidate.
+    /// Non-type entries do not stop the search. At each frame, a saved reader-pack alias is
+    /// considered after the primary entry and before parent frames. `None` means no active frame
+    /// supplies either kind of type entry; this does not consult imported selective-type or
+    /// builtin fallback registries. Cached `ScopeEntry.kind` avoids fetching full symbol metadata
+    /// per candidate.
     #[must_use]
     pub fn lookup_type(&self, name: LexSymbol) -> Option<DefId> {
         let mut scope_id = Some(self.current_scope);
@@ -5022,10 +5092,14 @@ impl Resolver {
     /// module bindings receive unbound symbol records.
     ///
     /// Conversion rows are restored at global scope without checking coherence. Export tiers
-    /// become public; package seams, strict locale admission, method axis flags, canonical
-    /// nominal indexes, enum payload tables, shared fields, routes, device/edge-policy contracts,
-    /// and generic declaration metadata are not restored. Callers must not allocate against
-    /// these reset counters or perform new import resolution with the degraded state.
+    /// become public. File-interface identities, canonical/surface projections, const membership
+    /// and folded values, availability gates, and device/eligibility contracts survive; canonical
+    /// body digests are recomputed from their bytes, with no body decoding or mode qualification.
+    ///
+    /// Package seams, strict locale admission, function/method axis flags, canonical nominal
+    /// indexes, enum payload tables, shared fields, routes, tensor-edge-policy requirements, and
+    /// generic declaration metadata are not restored. Callers must not allocate against these
+    /// reset counters or perform new import resolution with the degraded state.
     /// Duplicate snapshot map keys are collected with last-entry-wins behavior, not rejected.
     /// The artifact decoder, not this constructor, owns wire/reference integrity validation.
     #[cfg(feature = "hir-fhir")]
@@ -5256,12 +5330,17 @@ impl Resolver {
     /// Referenced IDs remain local to the matching artifact arenas.
     ///
     /// This is a lossy emission-facing snapshot: it omits lexical frames, most symbol metadata,
-    /// builtin registrations, package/visibility policy, method axis flags, semantic side tables,
-    /// and canonical nominal unification indexes. [`Self::from_snapshot`] does not rebuild those
-    /// analysis facts. Conversion scope IDs are omitted, so all restored rows become global.
+    /// builtin registrations, package/visibility policy, function/method axis flags, semantic side
+    /// tables, and canonical nominal unification indexes. [`Self::from_snapshot`] does not rebuild
+    /// those analysis facts. Conversion scope IDs are omitted, so all restored rows become global.
     /// Struct exports retain remapped fields/defaults, methods, and implemented contracts. Other
     /// type exports retain only a type and optional definition ID: interface methods, enum
     /// variants, and shared union fields do not survive through those payloads.
+    ///
+    /// File-interface availability gates, const membership/folded values, library identities, and
+    /// device/eligibility contracts are carried alongside exports. Canonical body bytes and their
+    /// compilation mode are copied, not decoded or qualified; source availability remains only a
+    /// marker. Serialization neither embeds source bodies nor verifies their reachability.
     #[cfg(feature = "hir-fhir")]
     #[must_use]
     pub fn to_snapshot(&self) -> radix_hir_fhir::ResolverSnapshot {
@@ -5425,6 +5504,9 @@ impl Resolver {
             .conversion_rows
             .values()
             .flat_map(|rows| {
+                // Preserve every enrollment, not just rows visible at the current frame. The
+                // emission snapshot has no scope identity; restoring it cannot reproduce lexical
+                // selection among user rows from different frames.
                 rows.iter()
                     .map(|row| radix_hir_fhir::ConversionRowSnapshot {
                         source: row.pair.source,
