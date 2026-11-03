@@ -1,21 +1,30 @@
-//! Normalize parsed annotation syntax into HIR metadata and callable constraints.
+//! Normalize parsed annotations into HIR metadata and callable generic constraints.
 //!
-//! `lower/decl.rs` and the other lowering callers supply syntax from the same program,
-//! interner, resolver, and type table as the enclosing `Lowerer`. Resolved contract
-//! applications, when supplied, are looked up by source span and copied without revalidation;
-//! contract discovery, attachment checks, and payload validation live in `annotation_contract`.
-//! Built-in syntax views otherwise normalize sugar and braced forms into `HirAnnotation` fields.
-//! Unpromoted statement annotations retain raw tokens rather than executable HIR expressions.
+//! Declaration and entry lowering supply syntax from the enclosing `Lowerer`'s program, with
+//! the same interner, resolver, and type table. Optional `AnnotationContractMetadata` is keyed
+//! by application span: a matching resolved application takes precedence over syntax lowering.
+//! Contract discovery, attachment checks, and constant-payload validation belong to
+//! `annotation_contract`; a missing metadata entry is not a successful validation result.
 //!
-//! Symbols and type IDs in the result remain local to those companion arenas. Item-owned type
-//! fields can also record authored forms in `HirPresentation`; annotation and type-field ordinals
-//! identify their sites. This file applies closed type domains to callable generic parameters and
-//! extracts availability and device-role metadata, but does not typecheck annotation expressions
-//! or establish target legality. Declaration lowering consumes these facts before typechecking.
+//! Built-in syntax views normalize sugar and braced forms into `HirAnnotation` fields. Generic
+//! braced expression fields become HIR expressions, whereas unpromoted statement annotations
+//! retain raw tokens. Only the resolved-contract path sets `contract_id`; `None` covers both
+//! compiler-owned and unresolved families. The returned records still need their owning
+//! interner and type table. Built-in builders often use the whole annotation's span rather
+//! than the individual payload token's span.
 //!
-//! Helpers mutate lowering state and may accumulate diagnostics while retaining recovery HIR.
-//! The semantic coordinator in `lib.rs` stops before typechecking on lowering errors; a returned
-//! annotation alone is not evidence of successful analysis. No files are read or processes run.
+//! Item-owned type fields can record authored forms in `HirPresentation`, keyed by owner,
+//! annotation ordinal, and type-field ordinal. `brace_authored` distinguishes selected authored
+//! forms, but some sugar deliberately normalizes to braced records; it is not a universal
+//! record of source syntax. This file also applies closed domains to callable generic rows and
+//! projects availability and device-role metadata. It does not typecheck payload expressions,
+//! prove contract conformance, or establish target legality.
+//!
+//! Helpers intern names and types, allocate expression IDs, update capture counters and the
+//! presentation sidecar, and accumulate diagnostics while retaining recovery HIR. The semantic
+//! coordinator in `lib.rs` stops before typechecking on lowering errors; a returned annotation
+//! alone is not evidence of successful analysis. Declaration lowering in `lower/decl.rs` and
+//! typechecking in `passes/typecheck` consume these records. No files are read or processes run.
 
 use super::Lowerer;
 use crate::{ContractPayloadValue, Primitive, ResolvedContractApplication, Type, TypeId};
@@ -49,12 +58,15 @@ fn lower_contract_payload(value: &ContractPayloadValue) -> HirAnnotationValue {
 ///
 /// `interner` must own the annotation's family, field-name, and payload symbols. Returns `None`
 /// only for another family. A matching family always yields `HirAvailability::Nondum`: absent
-/// or wrongly tagged `target` and `ratio` fields leave the corresponding options `None`,
-/// meaning no target restriction and no supplied reason. Unknown fields are ignored, and the
-/// last correctly tagged occurrence of each recognized field wins.
+/// or wrongly tagged `target` and `ratio` fields leave the corresponding options `None`.
+/// A target-less gate means unavailable on every target, not available by default; a missing
+/// reason means no explanatory text was supplied. Unknown fields are ignored, and the last
+/// correctly tagged occurrence of each recognized field wins. A later wrongly tagged field
+/// does not clear an earlier recognized value.
 ///
 /// This is a read-only projection, not a validity check: it emits no diagnostics and neither
-/// resolves target names nor checks raw token arguments.
+/// resolves target names nor checks raw token arguments. Target and reason symbols are copied
+/// without resolving their text; their consumers still need the same interner.
 ///
 /// # Panics
 ///
@@ -94,7 +106,9 @@ impl Lowerer<'_> {
     ///
     /// The caller supplies the carrying item's ID and must not nest an existing capture: this
     /// clears the owner afterward instead of restoring an outer owner. Empty input returns an
-    /// empty list; the owner and all captured sites belong to this lowering run.
+    /// empty list; the owner and all captured sites belong to this lowering run. Only type
+    /// fields lower through this capture; resolved constant contract payloads need no type site.
+    /// Diagnostics and arena additions are retained even when an annotation recovers.
     pub(super) fn lower_item_annotations(
         &mut self,
         def_id: DefId,
@@ -109,7 +123,12 @@ impl Lowerer<'_> {
     /// Preserve annotation order, resetting the type-field counter for each annotation.
     ///
     /// Uses any active carrying owner but does not create one. Annotation ordinals beyond
-    /// `u32` saturate at `u32::MAX`; the final ordinal/counter remain in lowering state.
+    /// `u32` saturate at `u32::MAX`; the final ordinal/counter remain in lowering state. Empty
+    /// input leaves both counters unchanged. Each annotation keeps its position even on
+    /// recovery, so later presentation sites use the original list ordinals.
+    ///
+    /// Type and expression lowering may append diagnostics; the returned list is not filtered
+    /// to validated annotations.
     pub(super) fn lower_annotations(&mut self, annotations: &[Annotation]) -> Vec<HirAnnotation> {
         annotations
             .iter()
@@ -127,8 +146,9 @@ impl Lowerer<'_> {
     /// owner and an annotation ordinal are in scope; otherwise return only its semantic type.
     ///
     /// The field counter counts type-valued fields, not every field in the record. All paths
-    /// advance it once. Type diagnostics and error types follow `lower/types.rs`; this entry
-    /// uses ordinary type-position rules, not parameter or signature rules.
+    /// advance it once, including a recovered type error. Captured sites must not nest another
+    /// authored-type capture. Type diagnostics and error types follow `lower/types.rs`; this
+    /// entry uses ordinary type-position rules, not parameter or signature rules.
     pub(super) fn lower_annotation_type(&mut self, ty: &TypeExpr) -> TypeId {
         let field_ordinal = self.annotation_field_ordinal;
         self.annotation_field_ordinal += 1;
@@ -154,8 +174,11 @@ impl Lowerer<'_> {
     /// Without a resolved application, built-in variants use canonical fields and unknown
     /// families retain generic fields or raw tokens. No contract validity is inferred from
     /// that fallback. Call through `lower_annotations` when ordinal-based type capture matters;
-    /// this method alone does not initialize that context.
+    /// this method alone does not initialize that context. The result retains the application
+    /// span; generic expression fields may emit lowering errors and contain recovery nodes.
     pub(super) fn lower_annotation(&mut self, annotation: &Annotation) -> HirAnnotation {
+        // Contract payloads have already been checked as constants. Prefer that identity and
+        // value representation to lowering their syntax again as executable expressions.
         if let Some(resolved) = self
             .annotation_contracts
             .and_then(|meta| meta.application_at(annotation.span))
@@ -247,8 +270,11 @@ impl Lowerer<'_> {
 
     /// Recognize built-in braced views before falling back to a generic field record.
     ///
-    /// The `contract` marker copies only string literal fields, relying on earlier validation;
-    /// other unrecognized records lower expression/type fields without schema checks here.
+    /// These syntax views are permissive projections, not schema validation: a recognized
+    /// optional property can be dropped or defaulted when malformed. If a required view shape
+    /// is absent, the generic fallback retains fields as expressions/types instead. The
+    /// `contract` marker is special: only literal string fields survive, relying on earlier
+    /// validation to have rejected other payloads. No fallback creates a resolved contract ID.
     fn lower_braced_annotation(&mut self, braced: &BracedAnnotation, span: Span) -> HirAnnotation {
         let family_owned = self.interner.resolve(braced.name.name).to_owned();
 
@@ -505,7 +531,8 @@ impl Lowerer<'_> {
     /// Promote recognized token-based families into fields without reparsing arbitrary ones.
     ///
     /// Known empty markers stay bare. The fallback preserves tokens verbatim, leaves fields
-    /// empty, and uses braced presentation; this flag is not a universal syntax witness.
+    /// empty, and uses braced presentation; this flag is not a universal syntax witness. The
+    /// syntax views decide which token shapes match; this path adds no payload validation.
     fn lower_statement_annotation(&mut self, stmt: &AnnotationStmt, span: Span) -> HirAnnotation {
         let family = stmt.name.name;
         let family_name = self.interner.resolve(family);
@@ -538,6 +565,8 @@ impl Lowerer<'_> {
             return annotation;
         }
 
+        // Unknown token syntax must remain available to its eventual consumer. Guessing an
+        // expression here would both lose the original tokens and impose unrelated scope rules.
         HirAnnotation {
             family,
             fields: Vec::new(),
@@ -860,8 +889,14 @@ impl Lowerer<'_> {
     /// an empty result is `OneOf([])`, not an unconstrained `Any` parameter. Annotations lacking
     /// a symbol-valued `param`, and fields with unrecognized names/value tags, are ignored.
     ///
-    /// Repeated domains extend an existing `OneOf`; semantic equality removes aliases and
-    /// duplicates after sorting. Diagnostics do not roll back earlier changes to the row.
+    /// Repeated domains extend an existing `OneOf`; sorting followed by adjacent semantic
+    /// equality deduplication collapses alias-equal duplicates. Retained entries remain type
+    /// IDs, not expanded type trees, and their order is the sorted order rather than source
+    /// order. Diagnostics do not roll back earlier changes to the row.
+    ///
+    /// Callers must already have installed callable bounds so an `Implet` constraint can be
+    /// rejected rather than overwritten. On error, `current_span` remains at the last rejected
+    /// field; callers needing a different default diagnostic location must establish it again.
     pub(super) fn apply_type_param_constraints_from_annotations(
         &mut self,
         type_params: &mut [HirTypeParam],
@@ -996,8 +1031,11 @@ impl Lowerer<'_> {
     /// Reject unknown/error types, generic type parameters, inference variables, and marker
     /// holes through every traversed type component. Function types must also have no generic
     /// row. Nominal definitions are accepted without inspecting their declarations; dimensions,
-    /// bounds, and applied size arguments are not checked for concreteness here. The exhaustive
-    /// match requires each new type carrier to make an explicit admission decision.
+    /// bounds, and applied size arguments are not checked for concreteness here.
+    ///
+    /// Rejection concerns type structure, not whether a type is inhabited or usable on a
+    /// target. Empty structural rows pass vacuously. The exhaustive match requires each new
+    /// type carrier to make an explicit admission decision.
     fn type_param_domain_member_is_concrete(&self, ty: TypeId) -> bool {
         match self.types.get(ty) {
             Type::Primitive(Primitive::Ignotum)

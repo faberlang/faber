@@ -1130,7 +1130,7 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                         ..
                     },
             } if self.literal_indexed_access.is_some() => {
-                classify_literal_indexed_access(self, destination, args);
+                classify_literal_indexed_access(self, destination.as_ref(), args);
             }
             MirStatementKind::RuntimeCall {
                 call:
@@ -1468,7 +1468,7 @@ fn classify_construct_statement(
 /// carriers.
 fn classify_literal_indexed_access(
     classifier: &mut DeviceSafeClassifier<'_>,
-    destination: &Option<MirPlace>,
+    destination: Option<&MirPlace>,
     args: &[MirOperand],
 ) {
     if let Some(destination) = destination {

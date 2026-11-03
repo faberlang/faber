@@ -207,6 +207,9 @@ pub mod json_genus;
 pub mod littera_conversio;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
+mod lockstep_shape;
+#[cfg(test)]
+mod lockstep_shape_test;
 /// Lexical binding lookup, diagnostic construction, and semantic type predicates.
 pub mod lookup;
 mod loop_shape;
@@ -947,6 +950,10 @@ pub(crate) fn typecheck_with_config(
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
+    // LLVM field layout consumes concrete nullable carriers even when no
+    // expression reads the optional field. Finalize after checking so local and
+    // imported generic applications are both present in the type arena.
+    checker.finalize_applied_nullable_fields();
     // Generic policy forwarding can depend on bodies declared later in the module.
     checker.discharge_tensor_edge_policy_obligations(hir);
     if let Some(presentation) = presentation {

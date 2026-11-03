@@ -223,7 +223,7 @@ impl FunctionBuilder<'_> {
         nested.switch_to(entry);
         let callee = MirCallee::definition(def_id);
         let result = match error_ty {
-            Some(error_ty) => nested.lower_failable_call(callee, args, return_ty, error_ty, None, span)?,
+            Some(error_ty) => nested.lower_failable_call(callee, args, return_ty, error_ty, None, span),
             None => nested.emit_call(callee, args, return_ty, span),
         };
         let returned = if nested.is_vacuum(return_ty) {

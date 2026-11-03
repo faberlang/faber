@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "direct failable Go call requires",
-      "reason": "The Go emitter reaches a failable call in a position that is neither a failable function body nor a fac/cape handler (a carried Norma module such as `time`, `http/server` or `net/connection`), so it fails closed at compile time; hoisting that call shape is a separate emitter unit."
+      "diagnostic_contains": "Accept_async returns 2 values",
+      "reason": "The go build now reaches the generated code, which is invalid: Accept_async returns two values where one is assigned, and the async connection/listener shims use no-value closures as values. Re-measure when the async ad lowering for go lands."
     },
     "ts": {
       "outcome": "known-fail",

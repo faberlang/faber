@@ -9,14 +9,19 @@
 //!
 //! Every top-level function and struct method gets a row, even without a body.
 //! Function failure propagates along unsuppressed calls; host materialization
-//! is added afterward rather than seeding function-to-function propagation. Closure bodies
-//! are traversed for effects as part of the enclosing body, not analyzed as
-//! independently invoked call-graph nodes. Capture demands are collected in a
-//! separate walk and sorted by definition ID; the entry row has no captures.
+//! is added afterward rather than seeding function-to-function propagation.
+//! Async posture is not propagated through call edges. Closure bodies contribute
+//! syntactic effects to the enclosing body, not independently invoked call-graph
+//! nodes. Both branches and unreachable statements are walked: these are not
+//! control-flow-sensitive execution summaries. Capture demands are collected in
+//! a separate walk and sorted by definition ID; the entry row has no captures.
 //!
 //! This analysis does not mutate HIR, emit diagnostics, access files, or launch
 //! processes. Missing method types or definitions leave an edge unrecorded, not
-//! an error; callers must supply coherent analyzed HIR and arena-local IDs.
+//! an error; callers must supply coherent analyzed HIR, arena-local IDs, and
+//! terminating receiver-type wrappers. `analyzed_application.rs` packages the
+//! results with the HIR; closure-environment construction remains a consumer's
+//! responsibility.
 
 use crate::{Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
@@ -71,7 +76,9 @@ pub struct FunctionFact {
     /// transitively failable callee, or direct host materialization. The entry
     /// row uses only its direct throws and failable callees.
     pub may_fail: bool,
-    /// Declared async posture or an analyzed await requirement.
+    /// Declared async posture or an analyzed await requirement. Calling an async
+    /// function does not alone set this flag; declared generators do not acquire
+    /// it from body awaits.
     pub is_async: bool,
     /// Declared generator posture; always false for the synthetic entry row.
     pub is_generator: bool,
@@ -80,8 +87,9 @@ pub struct FunctionFact {
     pub requires_await: bool,
     /// Unsuppressed direct path calls and resolvable local struct-method calls.
     /// Calls inside handled bodies are excluded; non-path callees and
-    /// unresolved methods do not yield edges. An empty set is not proof that
-    /// the body calls nothing.
+    /// unresolved methods do not yield edges. A path can name a callable binding
+    /// rather than an indexed function, so edge targets need not have table rows.
+    /// An empty set is not proof that the body calls nothing.
     pub call_edges: FxHashSet<DefId>,
     /// Captures demanded by the closures nested in this body, derived from
     /// the closure bodies only (empty for functions without closures and for
@@ -183,6 +191,9 @@ impl FunctionFactTable {
 ///
 /// Supply HIR and the `TypeTable` used to type its expressions. Function and
 /// method rows include bodyless declarations; other item kinds are not indexed.
+/// Definition IDs must uniquely identify declarations in this module: duplicate
+/// IDs overwrite rows rather than producing a diagnostic. Call edges to IDs with
+/// no local row are retained, but do not seed transitive failure propagation.
 /// Missing receiver types or nonlocal methods silently omit method call edges.
 /// Failure containment suppresses throws, host materialization, and call edges,
 /// but does not suppress await requirements. No diagnostics are returned.
@@ -225,6 +236,8 @@ pub fn analyze_function_facts(hir: &HirModule, types: &TypeTable) -> FunctionFac
         raw.insert(def_id, visitor.deps);
     });
 
+    // Compute the least failure closure before adding per-body host effects.
+    // Cycles without a throw or declared alternate exit do not seed failure.
     let failable = propagate_failable(&raw, &declared_err);
 
     let mut table = FunctionFactTable::default();
@@ -326,6 +339,8 @@ pub(crate) struct RawFnDeps {
 ///
 /// Only definitions in `raw` seed the worklist. Host materialization is added
 /// afterward and therefore cannot make its callers transitively failable.
+/// Unknown callees contribute no seed; an empty result means no local row was
+/// marked, not that arbitrary indirect or imported calls are infallible.
 #[must_use]
 pub(crate) fn propagate_failable(
     raw: &FxHashMap<DefId, RawFnDeps>,
@@ -431,10 +446,15 @@ fn resolve_method_call_def(
 /// Syntactic effect walk with dynamically scoped failure containment.
 /// Nested closures contribute to the enclosing body's effects in this walk.
 struct BodyVisitor<'a> {
+    /// Same-run arena used only to recover nominal receiver identities.
     types: &'a TypeTable,
+    /// Local struct methods; imported and non-struct methods are not resolved here.
     method_index: &'a MethodDefIndex,
+    /// Accumulated body effects, independent of branch reachability.
     deps: RawFnDeps,
+    /// Whether local containment suppresses this region's failure contributions.
     suppressed: bool,
+    /// Traversal bookkeeping for parameters and locals; not a call-target filter.
     bound_locals: FxHashSet<DefId>,
 }
 
@@ -496,6 +516,8 @@ impl HirVisitor for BodyVisitor<'_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Handled { body, catch } => {
+                // A handler is outside its own containment boundary but still
+                // inside any enclosing one; preserve the previous flag there.
                 self.with_suppressed(true, |visitor| visitor.visit_block(body));
                 self.visit_block(&catch.body);
             }
@@ -558,7 +580,9 @@ impl HirVisitor for BodyVisitor<'_> {
 /// call arguments. Both are keyed by the root binding definition.
 #[derive(Default)]
 pub(crate) struct CaptureMutations {
+    /// Root bindings written through any supported place projection.
     written: FxHashSet<DefId>,
+    /// Direct path arguments with an explicit ownership marker.
     moved: FxHashSet<DefId>,
 }
 
@@ -641,10 +665,15 @@ impl CaptureMutations {
 /// the name — never writes sitting elsewhere in the enclosing function.
 #[derive(Default)]
 struct ClosureCaptureCollector {
+    /// Number of enclosing closure expressions; the function body is depth zero.
     depth: u32,
+    /// Declaration depth; absent definitions are treated as module-level names.
     declared: FxHashMap<DefId, u32>,
+    /// Greatest depth of a path reference, used to identify names crossing a boundary.
     deepest_use: FxHashMap<DefId, u32>,
+    /// Greatest write depth, compared with declaration depth when choosing a mode.
     deepest_write: FxHashMap<DefId, u32>,
+    /// Greatest depth of a marked move, with precedence over writes at finalization.
     deepest_move: FxHashMap<DefId, u32>,
 }
 
@@ -736,6 +765,8 @@ impl HirVisitor for ClosureCaptureCollector {
             }
             HirExpressionKind::Call(_, _, args, _) => self.note_moves(args),
             HirExpressionKind::Clausura(params, _, _, body) => {
+                // The shared walker would revisit this body at the restored
+                // depth; handle parameters and children here and return instead.
                 self.depth += 1;
                 for param in params {
                     self.declared.insert(param.def_id, self.depth);
