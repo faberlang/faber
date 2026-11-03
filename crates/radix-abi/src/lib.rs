@@ -435,6 +435,7 @@ abi_string_family! {
         SYMBOL_TENSOR_MAX = "__faber_rt_v1_tensor_max",
         SYMBOL_TENSOR_MIN = "__faber_rt_v1_tensor_min",
         SYMBOL_TENSOR_CONVERT = "__faber_rt_v1_tensor_convert",
+        SYMBOL_TENSOR_CONVERT_STORE = "__faber_rt_v1_tensor_convert_store",
         SYMBOL_SPARSE_NEW = "__faber_rt_v1_sparse_new",
         // Sparse values have separate access/materialization rows rather than sharing dense tensor
         // access signatures merely because both return cells.
