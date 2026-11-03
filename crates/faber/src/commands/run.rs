@@ -68,6 +68,12 @@ use super::run_stats::{self, RunStatsArtifact};
 /// with a reporting failure. Denial-code names are validated, but neither those codes nor
 /// `deny_warnings` are installed as an interpreter warning policy here.
 pub(super) fn cmd_run(args: RunArgs) {
+    if matches!(args.target, Some(crate::cli::RunTarget::Runner)) {
+        eprintln!(
+            "error: `runner` is no longer a `faber run` target; use `--device reference` to select the MIR runner"
+        );
+        exit_status::exit_usage();
+    }
     crate::commands::validate_deny_codes(&args.deny);
     let diagnostic_mode = if args.no_diagnostics {
         radix::services::DiagnosticMode::Normal
@@ -173,10 +179,10 @@ pub(super) fn cmd_run(args: RunArgs) {
             exit_status::exit_usage();
         }
         None => {
-            // The default engine: try the clif-jit lane first and fall back to
-            // the runner on any compile-time decline. `run_default_engine_or_decline`
-            // only returns when the input must be interpreted, so everything
-            // below stays exactly the `--target runner` route.
+            // The default engine tries clif-jit first and falls back to the
+            // MIR runner on any compile-time decline. Explicit reference runs
+            // stay on the runner; another explicit device may use JIT when
+            // package probing confirms there are no kernels.
             #[cfg(feature = "mir-clif")]
             if default_engine_takes_clif_jit(&args, &input_path) {
                 match package::run_default_engine_or_decline(
@@ -245,14 +251,11 @@ pub(super) fn cmd_run(args: RunArgs) {
 /// probe reads package/source information and may prepare a package to detect kernels; it does not
 /// execute the entry. It does not govern explicit `--target clif-jit` requests.
 ///
-/// The following inputs keep the runner as the host engine:
-///
-/// * explicit device, worker, or partition options, or any resolved manifest device other than
-///   `auto`; when `device-runtime` is enabled, a successful kernel probe also prevents JIT;
-/// * statistics and shuffle-seed requests, whose artifacts/iteration policy belong to the runner;
-/// * ZIP archives, which need extraction before package execution;
-/// * recognized CLI entries, whose operand/option binding belongs to the interpreted package path;
-/// * manifestless files with imports that the single-file JIT compiler does not link.
+/// Device, worker, or partition requests normally stay on the interpreter/device path. A resolved
+/// non-reference device is the exception for kernel-free inputs: those run on the ordinary host
+/// engine, and the probe below ensures a device session is never used for them. Reference always
+/// selects the MIR runner. Statistics, shuffle-seed requests, ZIP archives, recognized CLI entries,
+/// and manifestless files with imports also keep the interpreted package path.
 ///
 /// Route-resolution and enabled device-config failures stay on the interpreter path so its normal
 /// reporting owns the diagnostic. Best-effort declaration probes are not semantic admission;
@@ -260,7 +263,7 @@ pub(super) fn cmd_run(args: RunArgs) {
 /// Cluster placement is handled before this helper is called.
 #[cfg(feature = "mir-clif")]
 fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
-    if args.device.is_some()
+    if args.device == Some(DeviceChoice::Auto)
         || args.threads.is_some()
         || args.partitions.is_some()
         || args.stats
@@ -270,9 +273,12 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
     {
         return false;
     }
-    match resolve_route_options(args, input_path) {
-        Ok((DeviceSelection::Auto, _)) => {}
-        _ => return false,
+    let selection = match resolve_route_options(args, input_path) {
+        Ok((selection, _)) => selection,
+        Err(_) => return false,
+    };
+    if selection == DeviceSelection::Reference {
+        return false;
     }
     // The interpreter's package CLI route binds authored operands and options. The JIT route does
     // not bind those option values, so running there could silently use defaults.
@@ -285,6 +291,24 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
     // those files keep the runner rather than silently unlink them.
     if package::manifestless_file_declares_non_kernel_import(input_path) {
         return false;
+    }
+    if selection != DeviceSelection::Auto {
+        let Ok((config, _)) = script_package_config(
+            input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            args.safe,
+        ) else {
+            return false;
+        };
+        // A non-reference device is only a request to use device execution when this program
+        // actually declares kernels. Kernel-free inputs use the default host engine instead,
+        // without opening the selected device.
+        return matches!(
+            package::mir::package_declares_kernels(&config, input_path),
+            Ok(false)
+        );
     }
     #[cfg(feature = "device-runtime")]
     {
@@ -331,7 +355,7 @@ pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
 /// Run an absolute source/package path through explicit CPU cluster placement.
 ///
 /// The caller has checked input shape and supplied `args.cluster`; this handler also refuses its
-/// absence. Only an absent target or `runner` is accepted. Device selection must resolve to CPU
+/// absence. No explicit run target is accepted. Device selection must resolve to CPU
 /// (from CLI or manifest), with validated workers/partitions. The cluster service reads topology,
 /// checks requested counts against it, opens worker endpoints, and owns package MIR preparation
 /// and execution. This path does not extract ZIP inputs or attempt ordinary JIT/device fallback.
@@ -361,10 +385,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         );
         exit_status::exit_for_run_diagnostic(&diagnostic);
     };
-    if args
-        .target
-        .is_some_and(|target| !matches!(target, crate::cli::RunTarget::Runner))
-    {
+    if args.target.is_some() {
         fail("cluster placement requires the device-session execution route".into());
     }
     let (selection, workers) =
@@ -720,20 +741,6 @@ fn interpret_path(
         );
         exit_status::exit_usage();
     }
-    // Without device-runtime support this branch cannot honor an explicit GPU. `reference` and
-    // `cpu` can still lower kernels as host functions; do not silently reinterpret a GPU request.
-    #[cfg(not(feature = "device-runtime"))]
-    if !matches!(
-        selection,
-        DeviceSelection::Auto | DeviceSelection::Reference | DeviceSelection::Cpu
-    ) {
-        eprintln!(
-            "error: explicit device selection `{}` cannot be served: a single `.fab` file carries no package device program; device execution requires a package with a `[device]` section",
-            selection.spelling()
-        );
-        exit_status::exit_usage();
-    }
-
     let source = match fs::read_to_string(path) {
         Ok(source) => source,
         Err(err) => super::eprint_io_error(path, &err),
@@ -752,6 +759,21 @@ fn interpret_path(
                 exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
             }
         };
+    // Without device-runtime support this branch cannot honor an explicit GPU for a program
+    // that actually declares kernels. Kernel-free source is still ordinary host code and may use
+    // any device spelling without opening a device.
+    #[cfg(not(feature = "device-runtime"))]
+    if !matches!(
+        selection,
+        DeviceSelection::Auto | DeviceSelection::Reference | DeviceSelection::Cpu
+    ) && package::mir::package_declares_kernels(&config, path).unwrap_or(true)
+    {
+        eprintln!(
+            "error: explicit device selection `{}` cannot be served for a kernel program without device-runtime support",
+            selection.spelling()
+        );
+        exit_status::exit_usage();
+    }
     // A manifestless file can declare kernels too. Give the enabled device session the same
     // opportunity as a package before selecting the script runner's host-kernel lowering.
     #[cfg(feature = "device-runtime")]
@@ -919,13 +941,15 @@ pub(super) fn is_single_fab_file(path: &Path) -> bool {
     path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("fab")
 }
 
-/// Probe device-session eligibility without executing: explicit GPUs always select a session;
-/// `reference` never does; `auto`/`cpu` do only when package preparation finds kernels.
+/// Probe device-session eligibility without executing: GPUs select a session only when host-form
+/// package preparation finds kernels; `reference` never does; `auto`/`cpu` likewise require kernels.
 ///
-/// Preparation errors are treated as no kernels here; execution paths own their diagnostics.
-/// Automatic device admission never selects the CPU device. Normal `auto`/`cpu` execution uses its
-/// prepared unit to decide and execute together; this separate probe is for engine gating or error
-/// fallback, not a reusable proof that admission will succeed.
+/// Preparation errors leave automatic/CPU ownership to their existing fallback. For explicit
+/// GPUs, an error retains the device route so it can report its diagnostics; a confirmed absence
+/// of kernels lets the caller use ordinary host execution without opening hardware. Automatic
+/// device admission never selects the CPU device. Normal `auto`/`cpu` execution uses its prepared
+/// unit to decide and execute together; this separate probe is for engine gating or error fallback,
+/// not a reusable proof that admission will succeed.
 #[cfg(feature = "device-runtime")]
 fn device_session_selected(
     config: &radix::module::driver::Config,
@@ -933,7 +957,9 @@ fn device_session_selected(
     selection: DeviceSelection,
 ) -> bool {
     match selection {
-        DeviceSelection::Metal | DeviceSelection::Cuda => true,
+        DeviceSelection::Metal | DeviceSelection::Cuda => {
+            package::mir::package_declares_kernels(config, input).unwrap_or(true)
+        }
         DeviceSelection::Reference => false,
         DeviceSelection::Auto | DeviceSelection::Cpu => {
             package::mir::package_declares_kernels(config, input).unwrap_or(false)
@@ -943,12 +969,13 @@ fn device_session_selected(
 
 /// Attempt an in-process device session, preserving the distinction between no route and failure.
 ///
-/// `None` permits reference interpretation because nothing ran. `Some(Ok(()))` means execution and
+/// `None` permits host interpretation because nothing ran. `Some(Ok(()))` means execution and
 /// requested reporting finished; `Some(Err(diagnostics))` is final and must not be retried.
-/// `reference` declines immediately; GPUs always attempt a session. Normal `auto`/`cpu` preparation
-/// uses the same lowered unit for kernel detection and execution; preparation-error fallback is
-/// owned by the package service. The `cpu` shape supplies CPU workers and CPU/GPU partitions;
-/// GPU helpers clear the worker count, while automatic GPU execution uses its default shape.
+/// `reference` declines immediately; a GPU session is opened only if a kernel probe claims the
+/// program. Normal `auto`/`cpu` preparation uses the same lowered unit for kernel detection and
+/// execution; preparation-error fallback is owned by the package service. The `cpu` shape supplies
+/// CPU workers and CPU/GPU partitions; GPU helpers clear the worker count, while automatic GPU
+/// execution uses its default shape.
 ///
 /// Program output goes through `host`; statistics may write stdout/files and artifact-write failure
 /// exits. Other preparation, admission, image-build, and execution failures are returned.
@@ -974,9 +1001,15 @@ fn try_device_session(
             stats_file,
             &mut io::stdout(),
         ),
-        DeviceSelection::Metal | DeviceSelection::Cuda => Some(run_on_device_session(
-            config, input, selection, cpu, host, stats, stats_file,
-        )),
+        DeviceSelection::Metal | DeviceSelection::Cuda => {
+            if device_session_selected(config, input, selection) {
+                Some(run_on_device_session(
+                    config, input, selection, cpu, host, stats, stats_file,
+                ))
+            } else {
+                None
+            }
+        }
         DeviceSelection::Auto => {
             let mut registry = package::mir::system_device_registry();
             run_auto_on_device_session_with(

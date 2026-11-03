@@ -188,9 +188,8 @@ pub enum FaberCliTarget {
     #[value(name = "clif-jit", hide = true)]
     ClifJit,
 
-    /// The MIR interpreter: `faber run --target runner` selects it explicitly, and ordinary
-    /// `run` can fall back to it when its default JIT route declines before execution.
-    /// Present here so artifact commands can refuse the engine name; it emits nothing.
+    /// The MIR interpreter's legacy artifact spelling, retained so `build` and `emit` can refuse it
+    /// by name. Source `run` selects interpretation with `--device reference` instead.
     #[value(name = "runner", hide = true)]
     Runner,
 
@@ -216,10 +215,10 @@ impl FaberCliTarget {
         matches!(self, Self::HirFaber)
     }
 
-    /// Whether this spelling names an engine that runs in memory and has no
-    /// build or emit output: `clif-jit` (Cranelift, in this process) and
-    /// `runner` (the MIR interpreter). `build` and `emit` refuse both by
-    /// name; `run` is their only consumer.
+    /// Whether this spelling names an engine that runs in memory and has no build or emit output:
+    /// `clif-jit` (Cranelift, in this process) and the legacy `runner` spelling (the MIR
+    /// interpreter). `build` and `emit` refuse both by name; source `run` selects the interpreter
+    /// with `--device reference`.
     pub fn is_in_memory_engine(self) -> bool {
         matches!(self, Self::ClifJit | Self::Runner)
     }

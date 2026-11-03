@@ -1,12 +1,11 @@
-//! `faber run --target runner`: the named interpreted route. A plain
-//! `faber run` defaults to the clif-jit lane now (falling back to the runner
-//! on a compile-time decline — see `run_default_engine_test.rs`), so this
-//! file pins that the explicit spelling still interprets, and that
-//! `faber build`/`emit` refuse the spelling by name, as they do for
-//! `clif-jit`.
+//! `faber run --device reference` selects the MIR runner. A plain
+//! `faber run` uses the default host engine (clif-jit first, then the runner
+//! on a compile-time decline). The retired runner-target spelling is
+//! rejected with guidance to use `--device reference`; build and emit still
+//! reject their hidden legacy artifact spelling by name.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn faber() -> Command {
@@ -30,80 +29,42 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
-fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
+fn write(dir: &std::path::Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(format!("{name}.fab"));
     fs::write(&path, text).expect("write source");
     path
 }
 
-/// `(name, source, expected exit status)`: stdout, an `main exit` status, and
-/// a trap that ends the run mid-program. The status is pinned so a source
-/// that fails to compile on both routes cannot pass by agreeing on emptiness.
-fn cases() -> Vec<(&'static str, &'static str, i32)> {
-    vec![
-        (
-            "stdout",
-            "main {\n    print \"hello\"\n    print 1 + 2\n}\n",
-            0,
-        ),
-        ("exit_status", "main exit 3 {\n    print \"before\"\n}\n", 3),
-        (
-            "trap_index",
-            "main {\n    let list<int> xs ← [10, 20, 30]\n    mut int n ← 9\n    print \"before\"\n    print xs[n]\n}\n",
-            70,
-        ),
-    ]
-}
-
-/// The explicit runner target interprets: these programs run with the
-/// interpreter's own stream shape — no compile-lane diagnostics ride along
-/// (the clif lanes print analysis warnings the interpreter does not), and the
-/// trap ends the run with the shared trap line.
+/// The retired target spelling is rejected with migration guidance to the reference device.
 #[test]
-fn runner_target_interprets_the_program() {
+fn retired_runner_target_suggests_reference_device() {
     let dir = tempfile::tempdir().expect("scratch");
-    for (name, text, status) in cases() {
-        let source = write(dir.path(), name, text);
-        let runner = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
-        assert_eq!(runner.status, Some(status), "{name}: runner status");
-        assert!(
-            !runner.stdout.is_empty() || status != 0,
-            "{name}: the runner printed nothing"
-        );
-        assert!(
-            !runner
-                .stderr
-                .lines()
-                .any(|line| line.starts_with("warning[")),
-            "{name}: the interpreter prints no compile-lane warnings: {}",
-            runner.stderr
-        );
-        if name == "trap_index" {
-            assert_eq!(
-                runner.stderr.trim_end(),
-                "error: array index out of bounds",
-                "{name}: trap line"
-            );
-        }
-    }
+    let source = write(dir.path(), "hello", "main {\n    print \"hello\"\n}\n");
+    let result = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
+    assert_eq!(result.status, Some(64), "usage status");
+    assert!(
+        result.stderr.contains("--device reference"),
+        "migration guidance: {}",
+        result.stderr
+    );
 }
 
-/// `--target runner` is the interpreter by name, not an alias of the default
-/// engine: an AIR exemplar the clif lanes accept is refused by the runner's
-/// MIR-backed lane restriction, exactly as before the clif-jit default.
 #[test]
-fn runner_target_still_refuses_an_air_exemplar_the_jit_runs() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/genus/air-struct-literal.fab")
-        .canonicalize()
-        .expect("corpus exemplar");
-    let runner = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
-    assert_eq!(runner.status, Some(65), "{:?}", runner.stderr);
-    assert!(
-        runner.stderr.contains("TARGETLANE001"),
-        "the runner's own lane restriction: {}",
-        runner.stderr
-    );
+fn runner_is_not_a_run_target_help_value() {
+    let result = outcome(faber().args(["run", "--help"]));
+    assert_eq!(result.status, Some(0));
+    let lines = result.stdout.lines().collect::<Vec<_>>();
+    let target_start = lines
+        .iter()
+        .position(|line| line.contains("--target"))
+        .expect("target help line");
+    let target_help = lines[target_start..]
+        .iter()
+        .take_while(|line| !line.contains("--locale"))
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\\n");
+    assert!(!target_help.contains("runner"), "{target_help}");
 }
 
 #[test]

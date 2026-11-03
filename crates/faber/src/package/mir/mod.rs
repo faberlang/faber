@@ -1436,7 +1436,7 @@ impl DeviceSessionRun {
 /// # Errors
 /// Returns host-form target/preparation/CLI/link/lowering/validation or device-configuration
 /// diagnostics. Front-end acceptance alone does not guarantee this probe can lower the package.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(feature = "runner")]
 pub fn package_declares_kernels(config: &Config, input: &Path) -> Result<bool, Vec<Diagnostic>> {
     let host_form = config.clone().with_host_kernels();
     with_interpreted_lowered_package_mir(&host_form, input, lowered_declares_kernels)
@@ -1445,7 +1445,7 @@ pub fn package_declares_kernels(config: &Config, input: &Path) -> Result<bool, V
 /// Whether a lowered unit contains a compute-shader function. The lowered
 /// `shader_stage` is the one authority for "declares a kernel"; no attribute
 /// scan answers it.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(feature = "runner")]
 fn lowered_declares_kernels(lowered: &radix::module::mir::LoweredMirUnit<'_>) -> bool {
     lowered
         .validated
