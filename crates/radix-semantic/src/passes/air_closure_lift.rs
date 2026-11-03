@@ -19,6 +19,11 @@
 //! lifts are retained even when another callback fails; there is no rollback. No files or
 //! processes are used. The named call edge is the shape later automatic-differentiation consumers
 //! expect, but lifting alone proves neither AIR purity nor differentiability.
+//!
+//! `passes::air_purity::check` is the immediate caller: it runs this rewrite before its read-only
+//! subset walk. The semantic coordinator runs those checks only after error-free earlier analysis
+//! and AIR unrolling; the Faber re-emission route probes a cloned tree instead of retaining the
+//! executable rewrite.
 
 use crate::function_facts::{CaptureFact, CaptureMode, CaptureMutations};
 use crate::{RadixLane, RadixLaneMetadata, SemanticError, SemanticErrorKind, Type, TypeTable};
@@ -45,14 +50,20 @@ pub(crate) fn is_higher_order_method(name: &str) -> bool {
 /// Supply HIR after typechecking, lane metadata for its definitions, and its own interner and
 /// type table. The pass walks original items before the entry block and appends generated items
 /// after traversal; nested callbacks are processed while their enclosing callback is still AIR.
-/// Parameters and body nodes move without renumbering. Generated functions have no generic
-/// parameters, are synchronous and finite, and derive return/error types from explicit closure
-/// annotations, then the closure signature (with body type as a final return fallback).
+/// This pass does not exclude generic AIR templates, even though the following purity walk does.
+/// The entry block starts outside AIR context. Parameters and body nodes move without renumbering.
+/// Generated functions have no generic parameters, are synchronous and finite, and derive
+/// return/error types from explicit closure annotations, then the closure signature (with body
+/// type as a final return fallback). If none of those sources supplies a type, the generated slot
+/// remains `None`; lifting does not infer or validate it.
 ///
 /// Only `lanes`, `interner`, and `hir` are mutated. No resolver or presentation records are
 /// created for the synthetic declarations. `Ok(())` means capture admission found no errors,
-/// not that every closure was lifted or that purity was established. ID allocation assumes the
-/// reserved definition range and the HIR ID counter are not exhausted; exhaustion is not checked.
+/// not that every closure was lifted or that purity was established. Definition allocation starts
+/// at `radix_types::CLOSURE_LIFT_DEF_ID_BASE` and skips definitions reported by the HIR walker;
+/// it does not enforce the upper boundary of that reserved band. The saturating counters assume
+/// ID space remains available: definition exhaustion can fail to terminate, while node-ID
+/// exhaustion can reuse an ID.
 ///
 /// # Errors
 ///
@@ -61,6 +72,11 @@ pub(crate) fn is_higher_order_method(name: &str) -> bool {
 /// debug-formatted first-use spans in traversal order. Each rejected callback remains an error
 /// node with its original ID/type/span. Successful rewrites and lane/interner additions are not
 /// rolled back on error.
+///
+/// # Panics
+///
+/// Panics if a type or symbol accessed by the pass is out of bounds in its supplied arena.
+/// Closure-signature alias chains must terminate; this pass does not detect cycles.
 pub fn lift(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
@@ -90,7 +106,7 @@ struct DefinitionIndex {
     names: FxHashMap<DefId, Symbol>,
     /// Definitions encountered by the walker, used to avoid allocating over an existing binding.
     used_defs: FxHashSet<DefId>,
-    /// Largest visited item, expression, or statement ID; block spans have no separate HIR ID.
+    /// Largest visited item, expression, or statement ID; blocks have no separate HIR ID.
     max_hir_id: u32,
 }
 
@@ -142,19 +158,25 @@ impl HirVisitor for IndexCollector<'_> {
 struct LiftVisitor<'a> {
     module_defs: FxHashSet<DefId>,
     names: FxHashMap<DefId, Symbol>,
+    /// Reported definitions, not arbitrary `Path` references into other namespaces.
     used_defs: FxHashSet<DefId>,
+    /// Candidate starting in the lift band; collisions advance the same saturating counter.
     next_def_id: u32,
+    /// Item/statement IDs are new; moved parameters and body expressions keep their old IDs.
     next_hir_id: u32,
     lanes: &'a mut RadixLaneMetadata,
     interner: &'a mut Interner,
     types: &'a TypeTable,
+    /// Selected by the carrying item's lane; no separate entry-block lane is installed.
     in_air_function: bool,
+    /// Nested lifts enter this list before their enclosing lift, preserving discovery order.
     pending: Vec<HirItem>,
     errors: Vec<SemanticError>,
 }
 
 impl<'a> LiftVisitor<'a> {
     /// Start in non-AIR context; each item selects its own lane rather than inheriting the last.
+    /// Counters are based on the pre-edit tree so deferred items cannot invalidate the next ID.
     fn new(
         index: DefinitionIndex,
         lanes: &'a mut RadixLaneMetadata,
@@ -176,9 +198,10 @@ impl<'a> LiftVisitor<'a> {
         }
     }
 
-    /// Allocate from the closure-lift range, skipping occupied, invalid, and companion IDs.
+    /// Allocate starting at the closure-lift base, skipping occupied, invalid, and companion IDs.
     ///
-    /// The saturating counter has no exhaustion diagnostic; callers must stay within its range.
+    /// There is no upper-band check. Once all remaining candidates are companion IDs or invalid,
+    /// the saturating counter cannot reach another admissible ID and the loop does not terminate.
     fn fresh_def_id(&mut self) -> DefId {
         loop {
             let candidate = DefId(self.next_def_id);
@@ -201,8 +224,11 @@ impl<'a> LiftVisitor<'a> {
 
     /// Move one literal closure into a queued function and return its path replacement.
     ///
-    /// `Err(())` means either the operand was not a closure, or captures were diagnosed. Capture
+    /// `Err(())` means either the operand was not a closure, or captures were diagnosed. The
+    /// caller has already installed an error placeholder and only replaces it on `Ok`. Capture
     /// rejection happens before recursive lifting so a refused body does not create orphan items.
+    /// Accepted bodies can still contain a failed nested callback; that diagnostic is retained
+    /// and does not prevent construction of the enclosing function.
     fn lift_callback(&mut self, closure: HirExpression) -> Result<HirExpression, ()> {
         let HirExpression {
             id,
@@ -310,6 +336,8 @@ impl HirVisitorMut for LiftVisitor<'_> {
         let previous = self.in_air_function;
         self.in_air_function = self.lanes.lane_for(item.def_id) == Some(RadixLane::Air);
         match &mut item.kind {
+            // Use a function-only walk: the carrying item's annotations are not callback bodies
+            // and must not be rewritten merely because the function itself belongs to AIR.
             HirItemKind::Function(function) => self.visit_function_mut(function),
             _ => radix_hir::visit::walk_item_mut(self, item),
         }
@@ -347,18 +375,25 @@ impl HirVisitorMut for LiftVisitor<'_> {
 ///
 /// `bound` is a traversal set, not a full resolver scope stack: ordinary local statements add
 /// bindings for subsequent traversal, while a nested closure saves and restores the entire set.
-/// Other binding forms are not added here merely because the walker visits their definitions.
+/// Other binding forms, including loop, pattern, and catch bindings, are not added here merely
+/// because the walker visits their definitions. Paths to such binders can therefore be reported
+/// as captures even when the binders occur inside the callback.
 struct CaptureCollector<'a> {
     module_defs: &'a FxHashSet<DefId>,
+    /// Callback parameters and local declarations admitted by this collector, keyed by identity.
     bound: FxHashSet<DefId>,
+    /// Distinct external paths in first-use order, not hash-map or definition-ID order.
     captures: Vec<CaptureUse>,
+    /// Access demands are accumulated separately so a later write can strengthen an earlier read.
     mutations: CaptureMutations,
 }
 
 /// One distinct external definition and its first observed path-use span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CaptureUse {
+    /// Referenced definition and access demand across all observed uses.
     fact: CaptureFact,
+    /// First path use, not the captured binding's declaration span.
     span: Span,
 }
 

@@ -439,7 +439,7 @@ impl Validator<'_, '_> {
                 }
                 Some(MirType::semantic(value))
             }
-            Type::Primitive(Primitive::Textus) => self.project_textus_index(index, span),
+            Type::Primitive(Primitive::Textus) => Some(self.project_textus_index(index, span)),
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 self.project_octeti_index(base_ty, index, span)
             }
@@ -481,7 +481,7 @@ impl Validator<'_, '_> {
         &mut self,
         index: Option<(&MirOperand, MirType)>,
         span: Span,
-    ) -> Option<MirType> {
+    ) -> MirType {
         if let Some((_, index_ty)) = index {
             // Ranges are substring windows rather than scalar integer keys;
             // their bound type must still be integer-assignable.
@@ -492,7 +492,7 @@ impl Validator<'_, '_> {
                     span,
                     "textus index range bounds are not numerus",
                 );
-                return Some(self.primitive(Primitive::Textus));
+                return self.primitive(Primitive::Textus);
             }
             self.require_assignable(
                 index_ty,
@@ -501,7 +501,7 @@ impl Validator<'_, '_> {
                 "textus index is not numerus",
             );
         }
-        Some(self.primitive(Primitive::Textus))
+        self.primitive(Primitive::Textus)
     }
 
     /// Preserve the byte-buffer carrier for a range, or derive a scalar byte type.

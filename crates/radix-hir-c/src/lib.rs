@@ -52,6 +52,8 @@ mod textops;
 mod ty;
 
 #[cfg(test)]
+mod annotation_test;
+#[cfg(test)]
 mod bits_test;
 #[cfg(test)]
 mod bounded_test;
@@ -287,8 +289,8 @@ impl<'a> CCodegen<'a> {
 
     /// Enable package admission rules without installing imports or exports.
     ///
-    /// This also admits export-surface annotations on an entry module with no package facts of
-    /// its own. It does not enable module-only mode, resolve imports, or choose an arena ABI.
+    /// This admits relative imports on an entry module with no package facts of its own.
+    /// It does not enable module-only mode, resolve imports, or choose an arena ABI.
     pub fn set_package_emission(&mut self) {
         self.package_mode = true;
     }

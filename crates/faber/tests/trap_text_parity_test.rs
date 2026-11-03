@@ -18,6 +18,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,10 @@ const TOTAL_BUDGET: Duration = Duration::from_secs(540);
 
 /// Poll interval while a child runs.
 const POLL: Duration = Duration::from_millis(50);
+
+/// Grace period for output readers to observe EOF after their process group
+/// has been killed.
+const READER_KILL_GRACE: Duration = Duration::from_secs(1);
 
 /// Wall-clock budget shared by every phase of this executable.
 struct Budget {
@@ -164,14 +169,23 @@ fn first_stderr_line(stderr: &[u8]) -> String {
         .to_owned()
 }
 
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    // The child called setsid-like process_group(0) at spawn, so its pid is
+    // its process group id. This is also useful after the direct child exits:
+    // descendants may still own its output pipes.
+    unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_pid: u32) {}
+
 /// Kill the child's whole process group: a grandchild (the runtime archive's
 /// cargo, the linker) must not outlive the budget and keep holding shared
 /// resources.
 #[cfg(unix)]
 fn kill_child(child: &mut std::process::Child) -> io::Result<()> {
-    // The child called setsid-like process_group(0) at spawn, so its pid is
-    // its process group id and the kill takes the cargo/linker descendants.
-    unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
+    kill_process_group(child.id());
     child.wait().map(|_| ())
 }
 
@@ -181,12 +195,61 @@ fn kill_child(child: &mut std::process::Child) -> io::Result<()> {
     child.wait().map(|_| ())
 }
 
+/// A reader result that could not be collected before its deadline.
+enum ReaderWaitError {
+    Deadline,
+    Disconnected,
+    Read(io::Error),
+}
+
+fn collect_reader(
+    reader: &Receiver<io::Result<Vec<u8>>>,
+    deadline: Instant,
+) -> Result<Vec<u8>, ReaderWaitError> {
+    match reader.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(error)) => Err(ReaderWaitError::Read(error)),
+        Err(RecvTimeoutError::Timeout) => Err(ReaderWaitError::Deadline),
+        Err(RecvTimeoutError::Disconnected) => Err(ReaderWaitError::Disconnected),
+    }
+}
+
+/// Give both readers a bounded opportunity to finish after a process-group
+/// kill. Receivers are intentionally used instead of joining reader threads:
+/// a descendant can keep a pipe open even after its direct child has exited.
+fn drain_readers_briefly(
+    stdout: &Receiver<io::Result<Vec<u8>>>,
+    stderr: &Receiver<io::Result<Vec<u8>>>,
+    deadline: Instant,
+) {
+    let _ = stdout.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let _ = stderr.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+}
+
+fn reader_wait_description(error: ReaderWaitError) -> String {
+    match error {
+        ReaderWaitError::Deadline => "did not finish before the deadline".to_owned(),
+        ReaderWaitError::Disconnected => "stopped without returning output".to_owned(),
+        ReaderWaitError::Read(error) => format!("failed while reading output: {error}"),
+    }
+}
+
 /// Run `command` to completion under the per-child budget.
 ///
 /// The child gets its own process group, so the budget kill takes its
 /// descendants too. Output drains on reader threads, so a chatty child can
 /// neither deadlock on a full pipe nor starve the poll loop.
 fn run_bounded(command: &mut Command, case: &str, phase: &str, budget: &Budget) -> Output {
+    run_bounded_with_limit(command, case, phase, budget, CHILD_BUDGET)
+}
+
+fn run_bounded_with_limit(
+    command: &mut Command,
+    case: &str,
+    phase: &str,
+    budget: &Budget,
+    child_budget: Duration,
+) -> Output {
     budget.check(case, phase);
     let started = Instant::now();
     note(budget, case, &format!("{phase}: start"));
@@ -205,24 +268,47 @@ fn run_bounded(command: &mut Command, case: &str, phase: &str, budget: &Budget) 
         pipe.read_to_end(&mut bytes)?;
         Ok(bytes)
     };
-    let stdout_reader = thread::spawn(move || drain(&mut stdout));
-    let stderr_reader = thread::spawn(move || drain(&mut stderr));
-    // A child never gets more than `CHILD_BUDGET`, and never runs past the
+    let (stdout_sender, stdout_reader) = mpsc::channel();
+    let (stderr_sender, stderr_reader) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = stdout_sender.send(drain(&mut stdout));
+    });
+    thread::spawn(move || {
+        let _ = stderr_sender.send(drain(&mut stderr));
+    });
+    // A child never gets more than `child_budget`, and never runs past the
     // shared self-budget: whichever comes first is the kill deadline.
-    let deadline = Ord::min(Instant::now() + CHILD_BUDGET, budget.started + TOTAL_BUDGET);
+    let deadline = Ord::min(Instant::now() + child_budget, budget.started + TOTAL_BUDGET);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                let stdout = collect_reader(&stdout_reader, deadline);
+                let stderr = collect_reader(&stderr_reader, deadline);
+                let (stdout, stderr) = match (stdout, stderr) {
+                    (Ok(stdout), Ok(stderr)) => (stdout, stderr),
+                    (stdout, stderr) => {
+                        kill_process_group(child.id());
+                        drain_readers_briefly(
+                            &stdout_reader,
+                            &stderr_reader,
+                            Instant::now() + READER_KILL_GRACE,
+                        );
+                        let reason = stdout
+                            .err()
+                            .or_else(|| stderr.err())
+                            .expect("at least one reader failed");
+                        panic!(
+                            "{case}: {phase}: output reader {} after its {:.0}s child budget; \
+                             killed the process group because a descendant may still hold an output pipe",
+                            reader_wait_description(reason),
+                            child_budget.as_secs_f64(),
+                        );
+                    }
+                };
                 let output = Output {
                     status,
-                    stdout: stdout_reader
-                        .join()
-                        .expect("stdout reader")
-                        .expect("read stdout"),
-                    stderr: stderr_reader
-                        .join()
-                        .expect("stderr reader")
-                        .expect("read stderr"),
+                    stdout,
+                    stderr,
                 };
                 note(
                     budget,
@@ -239,14 +325,20 @@ fn run_bounded(command: &mut Command, case: &str, phase: &str, budget: &Budget) 
         }
         if Instant::now() >= deadline {
             kill_child(&mut child).expect("kill timed-out child");
-            // Reap the pipes so the reader threads exit before the panic.
-            let _ = stdout_reader.join();
-            let _ = stderr_reader.join();
+            // Reap the pipes only for a bounded grace period. A descendant
+            // outside the process group must not keep this test blocked.
+            drain_readers_briefly(
+                &stdout_reader,
+                &stderr_reader,
+                Instant::now() + READER_KILL_GRACE,
+            );
             panic!(
                 "{case}: {phase} exceeded its {:.0}s budget after {:.1}s and was killed; \
+                 output readers were given a {:.0}s grace period because a descendant may hold a pipe; \
                  later phases are in {}",
-                CHILD_BUDGET.as_secs_f64(),
+                child_budget.as_secs_f64(),
                 started.elapsed().as_secs_f64(),
+                READER_KILL_GRACE.as_secs_f64(),
                 progress_log().display(),
             );
         }
@@ -296,6 +388,47 @@ fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Optio
     let binary = out_dir.join(source.file_stem().expect("source stem"));
     let output = run_bounded(&mut Command::new(&binary), name, "native run", budget);
     (output.status.code(), first_stderr_line(&output.stderr))
+}
+
+#[cfg(unix)]
+#[test]
+fn reader_wait_is_bounded_when_a_descendant_holds_the_output_pipe() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let budget = Budget::start();
+    let started = Instant::now();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        run_bounded_with_limit(
+            Command::new("sh").args(["-c", "sleep 10 & exit 0"]),
+            "pipe_holder",
+            "reader regression",
+            &budget,
+            Duration::from_secs(2),
+        )
+    }));
+
+    let message = match result {
+        Ok(_) => panic!("a descendant holding the output pipe should exceed the reader deadline"),
+        Err(payload) => payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| {
+                payload
+                    .downcast_ref::<&str>()
+                    .map(|message| (*message).to_owned())
+            })
+            .expect("reader timeout panic message"),
+    };
+    assert!(message.contains("output reader"), "{message}");
+    assert!(
+        message.contains("descendant may still hold an output pipe"),
+        "{message}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "reader wait exceeded its bound: {:.2}s",
+        started.elapsed().as_secs_f64(),
+    );
 }
 
 #[test]

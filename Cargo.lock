@@ -623,6 +623,7 @@ dependencies = [
  "radix-mir",
  "radix-mir-fmir",
  "radix-mir-runner",
+ "radix-semantic",
  "radix-types",
  "semver",
  "serde",
@@ -1380,6 +1381,7 @@ dependencies = [
  "radix-lexer",
  "radix-mir",
  "radix-runtime-contract",
+ "radix-syntax",
  "radix-types",
  "regex",
  "regex-syntax",
@@ -1468,6 +1470,7 @@ name = "radix-semantic"
 version = "0.84.0"
 dependencies = [
  "handroll",
+ "postcard",
  "radix",
  "radix-diagnostics",
  "radix-hir",
