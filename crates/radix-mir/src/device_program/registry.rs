@@ -7,13 +7,18 @@
 //!
 //! This module only performs lookups and expands access lists into candidate data-flow pairs.
 //! It neither validates the source program nor proves a schedule: loop-carried and persistent-state
-//! edges are filtered by the constructor. Empty lists are legitimate for host inputs or
-//! result-only references. No device storage allocation, submission, diagnostics, or I/O occurs.
+//! edges are filtered by the constructor. Unlaunched kernel declarations do not contribute
+//! accesses. Empty lists are legitimate for host inputs or result-only references. No device
+//! storage allocation, submission, diagnostics, or I/O occurs.
 
 use super::types::{BufferId, BufferIdentity, BufferVersion, LaunchId};
 
-/// The derived registry of every buffer, version, and data-flow edge in a
-/// device program (see `DeviceProgram::buffer_registry`).
+/// Owned buffer/version access records derived by
+/// [`crate::device_program::DeviceProgram::buffer_registry`].
+///
+/// These records describe declared accesses, not allocations or semantic value generations.
+/// Public construction and mutation are unchecked; consistency comes from validating the source
+/// program. An empty registry means no launched resource or result supplied a buffer reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BufferRegistry {
     /// Buffer rows in first-reference order when derived from a program.
@@ -39,12 +44,9 @@ impl BufferRegistry {
     /// writer can pair with an earlier reader, and repeated accesses can produce repeated pairs.
     /// The constructor filters these candidates before creating semantic dependencies.
     ///
-    /// This is the generalized `InterKernelBufferIdentity` concept: the WGSL
-    /// descriptor maps positional output (kernel, binding) pairs to input
-    /// pairs; here an edge is a declared buffer identity + content version,
-    /// attributed to the launching that produce and consume it. Self-edges
-    /// (a launch that both writes and reads the same version) are excluded —
-    /// they are intra-kernel access, not inter-kernel flow.
+    /// Output order follows buffer rows, version rows, writers, then readers. Empty access lists
+    /// contribute no pairs. Cost and output size grow with the product of writer and reader
+    /// occurrences per version, not merely the number of launches.
     #[must_use]
     pub fn data_flow_pairs(&self) -> Vec<DataFlowPair> {
         let mut pairs = Vec::new();

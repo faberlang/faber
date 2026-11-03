@@ -5,7 +5,8 @@
 //! expression types may still be absent. The resolver, type arena, interner, and optional
 //! presentation and lane metadata must belong to the same analysis. `TypeId` and `Symbol` values
 //! are arena-local, and `DefId`/`HirId` values identify definitions/nodes in that analysis, not
-//! persistent source locations.
+//! persistent source locations. Existing IDs must leave room for fresh `u32` identities during
+//! normalization; `check_program` seeds the allocators from the complete HIR before traversal.
 //!
 //! This file owns pass setup, imported declaration registration, shared checker state, and the
 //! module-level traversal order. `collect` gathers local contracts before `item`, `stmt`, and
@@ -17,19 +18,20 @@
 //! Checking mutates HIR and the shared type arena, including rewriting eligible source forms to
 //! ordinary operators, stores, or other normalized expressions. `InferVar` substitutions belong
 //! only to one checker; inspecting a raw inference entry without resolving it is not a final type
-//! decision. Finalization reports missing annotations for unresolved holes instead of treating
-//! them as unchecked values. The presentation sidecar receives canonicalized authored type
-//! witnesses and rewrite identities; shape obligations and tensor edge policies are copied to
-//! caller-owned tables even when diagnostics were produced.
+//! decision. Finalization diagnoses unresolved holes at its checked type slots, but does not fill
+//! every absent optional annotation. The presentation sidecar receives canonicalized authored type
+//! witnesses and rewrite identities; shape obligations and tensor edge policies replace the
+//! caller-owned output tables even when diagnostics were produced. These outputs must stay with
+//! the mutated HIR and arenas: none independently proves successful analysis.
 //!
 //! Failures normally append structured diagnostics and recover with the table-local `Type::Error`
 //! sentinel so traversal can continue. The entry point returns `Err` for any nonempty diagnostic
 //! list, including warning-only lists; the semantic coordinator decides admission by severity.
 //! Mutations are not rolled back on that path, and recovered HIR is not a certificate for codegen.
 //! This phase performs no file I/O or process execution. Build-time embeds are only typed here;
-//! `passes::insere_fold` reads their supplied contents and folds them after a diagnostic-free
-//! typecheck result. Later semantic analyses establish flow, ownership, and legality facts before
-//! the driver assembles analyzed HIR for source emission or HIR-to-MIR lowering.
+//! `passes::insere_fold` consumes supplied contents after a diagnostic-free typecheck result.
+//! Later semantic analyses establish flow, ownership, and legality facts before the driver
+//! assembles analyzed HIR for source emission or HIR-to-MIR lowering.
 
 use crate::locale::LocalePack;
 use crate::{
@@ -77,6 +79,7 @@ pub mod collect;
 #[cfg(test)]
 #[path = "const_share_into_var_test.rs"]
 mod const_share_into_var_test;
+/// Declared contract validation, bounded member lookup, and generic witness conformance.
 mod contract_bound;
 #[cfg(test)]
 #[path = "contract_bound_test.rs"]
@@ -88,6 +91,7 @@ pub mod convert;
 #[cfg(test)]
 #[path = "copy_marked_operand_test.rs"]
 mod copy_marked_operand_test;
+/// Expected-type normalization of dense `empty` values to their typed zero construction.
 mod empty_dense;
 #[cfg(test)]
 #[path = "enum_access_honesty_test.rs"]
@@ -103,17 +107,21 @@ mod field_modifier_write_test;
 #[cfg(test)]
 #[path = "fieldless_type_access_test.rs"]
 mod fieldless_type_access_test;
+/// Integer interval algebra, branch snapshots, and mutation-versioned length facts.
 mod flow_range;
+/// Interval evidence that discharges list/text intrinsic error-sink requirements.
 mod flow_range_access;
 #[cfg(test)]
 #[path = "flow_range_access_test.rs"]
 mod flow_range_access_test;
+/// Whole-access interval proofs retained for bracket projection lowering.
 mod flow_range_index;
 #[cfg(test)]
 #[path = "flow_range_index_test.rs"]
 mod flow_range_index_test;
 #[cfg(test)]
 mod flow_range_probe;
+/// Interval facts derived from typed expressions, guards, and loop binders.
 mod flow_range_produce;
 #[cfg(test)]
 #[path = "flow_range_produce_test.rs"]
@@ -163,16 +171,20 @@ mod target_import_structural_test;
 #[cfg(test)]
 #[path = "target_import_test.rs"]
 mod target_import_test;
+/// Deferred tensor edge-policy requirements and forwarding through generic calls.
 mod tensor_edge_policy_generic;
 #[cfg(test)]
 #[path = "text_get_test.rs"]
 mod text_get_test;
 
+/// Raw-bit literal, operator, and conversion rules, distinct from numeric arithmetic.
 mod bits;
+/// Closing-contract recognition, conversation methods, and possible retention-cycle warnings.
 mod closing;
 #[cfg(test)]
 #[path = "construction_source_test.rs"]
 mod construction_source_test;
+/// Deep eligibility checks when acquiring a value through a `copy` marker.
 mod duplicability;
 #[cfg(test)]
 #[path = "duplicability_test.rs"]
@@ -187,9 +199,11 @@ pub mod generic;
 pub mod hashable;
 /// Integration of shape constraints with checker-local index inference.
 pub mod index_infer;
+/// Bounded-to-unbounded integer widening at expression and store boundaries.
 mod inf;
 /// Type compatibility, inference substitutions, and occurs checks.
 pub mod infer;
+/// Expected-type admission for embeds; consuming supplied file contents belongs to `insere_fold`.
 mod insere;
 /// Integer constant evaluation and range-based arithmetic typing.
 pub mod integer_range;
@@ -207,14 +221,19 @@ pub mod json_genus;
 pub mod littera_conversio;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
+/// Evidence-only shape comparison for tensor lockstep heads, without solving new equalities.
 mod lockstep_shape;
 #[cfg(test)]
 mod lockstep_shape_test;
 /// Lexical binding lookup, diagnostic construction, and semantic type predicates.
 pub mod lookup;
+/// Local refusals of shape/order-changing methods on actively iterated collection bindings.
 mod loop_shape;
+/// Owner- and package-sensitive member visibility for reads, writes, and calls.
 mod member_privacy;
+/// Scalar numeric method normalization and canonical method names for presentation consumers.
 mod numeric_twin;
+/// Source-family admission and key/result typing for sort expressions.
 mod sort_expr;
 #[cfg(test)]
 #[path = "sort_expr_test.rs"]
@@ -222,13 +241,17 @@ mod sort_expr_test;
 /// Pre-intern rewrite-local names while semantic analysis still owns the mutable interner.
 pub(crate) use numeric_twin::intern_place_temporaries;
 /// Canonical numeric-twin names for presentation consumers; see each function's contract.
+/// These table lookups do not validate receivers, recover source spellings, or select a locale.
 pub use numeric_twin::{
     binary_twin_name, in_place_binary_twin_name, in_place_unary_twin_name, unary_twin_name,
 };
 /// Unary/binary operator typing and assignment compatibility.
 pub mod ops;
+/// Ordering-contract recognition, built-in conformance, and comparison-glyph normalization.
 mod ordering;
+/// Sinking-contract recognition; operand checking belongs to `call`.
 mod sinking;
+/// Typed landing positions and their implicit numeric conversion/trap policies.
 mod store;
 
 #[cfg(test)]
@@ -303,6 +326,9 @@ mod union_member_refinement_test;
 mod union_overlap_access_test;
 
 /// Type information for a value currently visible in lexical scope.
+///
+/// Keyed by the binding's `DefId`, not by spelling. Inner scopes can temporarily replace the
+/// same definition's facts for flow refinement; popping them restores the nearest outer row.
 #[derive(Clone, Copy)]
 pub(crate) struct BindingInfo {
     /// Current table-local type, possibly narrowed from the declaration by flow checking.
@@ -414,11 +440,13 @@ pub(crate) struct TypeChecker<'a> {
     /// A nonempty list makes the wrapper return `Err`; admission still depends on severity.
     pub errors: Vec<SemanticError>,
 
-    /// Lexical binding stack keyed by resolver `DefId`, innermost scope last.
+    /// Lexical binding stack keyed by resolver or lowering-created `DefId`, innermost scope last.
+    /// Empty outside a checked scope; binding insertion with no active scope is a no-op.
     pub scopes: Vec<FxHashMap<DefId, BindingInfo>>,
 
     /// Nearest visible binding per `DefId` across the scope stack (O(1) lookup).
-    /// Updated on insert; restored or removed on pop.
+    /// Keep synchronized through binding/scope helpers: insert updates both representations,
+    /// while pop restores the nearest outer row or removes the index entry entirely.
     pub binding_shadow: FxHashMap<DefId, BindingInfo>,
 
     /// Source spelling for HIR-local bindings (parameters/locals) that need not appear in the
@@ -505,10 +533,12 @@ pub(crate) struct TypeChecker<'a> {
     /// bounded `T` satisfies the same bound at a nested call.
     pub current_generic_bounds: FxHashMap<Symbol, Vec<radix_types::ContractRef>>,
     /// Next synthesized HIR identity, seeded above the module maximum by `check_program`.
-    /// The constructor's provisional value is not a scan of the input module.
+    /// The constructor's provisional value is not a scan of the input module. Allocation uses
+    /// ordinary `u32` increments without diagnostic overflow handling; callers must leave enough
+    /// identity space for rewrites.
     next_hir_id: u32,
     /// Next synthesized local definition, seeded above the HIR maximum and no lower than
-    /// `HIR_SYNTHETIC_DEF_ID_BASE` by `check_program`.
+    /// `HIR_SYNTHETIC_DEF_ID_BASE` by `check_program`. Shares the no-overflow requirement above.
     next_synthetic_def: u32,
 
     /// Store position of the expression about to be checked;
@@ -597,9 +627,10 @@ pub(crate) struct TypeChecker<'a> {
     /// `compile_time_locals`, the bindings whose value is a compile-time
     /// fact, so an index naming one is proven like the literal it holds.
     pub(crate) module_const_ints: FxHashSet<radix_hir::DefId>,
-    /// Node ids of expressions desugared from numeric twin methods (operator,
-    /// assignment, or effect-hoisted block), handed to the presentation
-    /// sidecar when the check finishes.
+    /// Node IDs of expressions normalized from numeric twin methods: the outer operator,
+    /// assignment, or effect-hoisted block retains the authored call's identity. Appended to
+    /// presentation when supplied, even after diagnostics; empty means no rewrite was recorded,
+    /// not that the module has no numeric operators. This is provenance, not a validity proof.
     numeric_twin_ids: Vec<HirId>,
     /// Result type of each `t.sum(axis n)` expansion, read as the expected
     /// bucket shape when the synthesized reduction node is checked.
@@ -644,13 +675,15 @@ pub(crate) struct TypeChecker<'a> {
     /// Whether backend-specific refusals apply, independently of rewrite policy.
     pub check_backend: bool,
 
-    /// Enum variant payload types keyed by variant definition.
+    /// Enum constructor payload types, including shared `commune` fields before variant fields.
+    /// Parallel to `variant_field_names` in constructor order; empty means a payload-free variant.
     pub variant_fields: FxHashMap<DefId, Vec<TypeId>>,
 
-    /// Enum variant payload names keyed by variant definition.
+    /// Payload names in the same order and with the same length as `variant_fields`.
     pub variant_field_names: FxHashMap<DefId, Vec<Symbol>>,
 
-    /// Parent enum for each variant constructor.
+    /// Parent enum for each known variant constructor, mirrored in `TypeTable::variant_parent`.
+    /// Missing entries mean no registered constructor relationship, not a root-level enum.
     pub variant_parent: FxHashMap<DefId, DefId>,
 
     /// Local `ordo` members in declaration order, keyed by enum definition for conversion lookup.
@@ -903,12 +936,20 @@ pub(crate) fn typecheck_with_interner(
 ///
 /// `Ok(())` means no typecheck diagnostics were collected, not that later semantic passes or a
 /// backend will accept the module. HIR/type mutations and side-table updates are never rolled back.
+/// This is a single-run operation over lowered HIR, not a validator for arbitrary rewritten HIR:
+/// some checks canonicalize method symbols in place and cannot be repeated as source-name lookup.
 ///
 /// # Errors
 ///
 /// Returns all collected `SemanticError` values when the list is nonempty: mismatches, invalid
 /// operands/calls/stores, unresolved annotations, availability refusals, and warnings. A caller
 /// must inspect severity rather than treating every `Err` as a hard source failure.
+///
+/// # Panics
+///
+/// Invalid arena-local handles can panic in table access. In builds with integer overflow checks,
+/// exhausted HIR/definition ID space panics during allocator seeding or a subsequent rewrite;
+/// exhaustion is not converted to a semantic diagnostic.
 pub(crate) fn typecheck_with_config(
     hir: &mut HirModule,
     resolver: &Resolver,
@@ -950,9 +991,9 @@ pub(crate) fn typecheck_with_config(
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
-    // LLVM field layout consumes concrete nullable carriers even when no
-    // expression reads the optional field. Finalize after checking so local and
-    // imported generic applications are both present in the type arena.
+    // Layout consumers need concrete nullable carriers even when no expression reads an
+    // optional field. Wait until checking has discovered local and imported applications,
+    // rather than finalizing only the generic declaration's `Option<T>` carrier.
     checker.finalize_applied_nullable_fields();
     // Generic policy forwarding can depend on bodies declared later in the module.
     checker.discharge_tensor_edge_policy_obligations(hir);
@@ -989,6 +1030,11 @@ impl<'a> TypeChecker<'a> {
     /// not a backend invocation. `None` for the interner supports reduced test contexts only.
     /// Use the collection methods before `check_program`, which seeds synthetic ID allocation
     /// from the actual HIR rather than relying on this constructor's provisional counters.
+    ///
+    /// # Panics
+    ///
+    /// Panics during index-inference bootstrapping if an existing index arena position cannot
+    /// be represented by `u32`. This is an arena-capacity failure, not a source diagnostic.
     pub fn new(
         resolver: &'a Resolver,
         types: &'a mut TypeTable,
@@ -1123,7 +1169,9 @@ impl<'a> TypeChecker<'a> {
     /// but the function signature must be available during typecheck so call
     /// sites can validate argument counts and types. Definition and type identities must already
     /// be in this analysis's namespaces. Existing rows with the same definition are replaced;
-    /// an empty table is a no-op. This method neither generates bodies nor reports diagnostics.
+    /// an empty table is a no-op. Register before checking bodies; subsequent local collection
+    /// can replace a colliding function row. This method neither generates bodies nor reports
+    /// diagnostics.
     pub fn register_companion_signatures(
         &mut self,
         companions: &crate::passes::companion_signature::CompanionSignatures,
@@ -1277,7 +1325,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    /// Check all local items, the optional entry block, and finally every HIR type annotation.
+    /// Check local items and the optional entry block, then finalize visited HIR type slots.
     ///
     /// Requires imported/local declaration tables to be populated first and all HIR identities
     /// to belong to this module. Seeds synthetic node/definition counters above HIR maxima;
@@ -1288,8 +1336,15 @@ impl<'a> TypeChecker<'a> {
     ///
     /// Appends diagnostics and mutates HIR/types in place, continuing through recoverable errors.
     /// Finalization still runs after diagnostics to resolve available constraints and report
-    /// unresolved holes. This method does not discharge deferred tensor-policy obligations or
-    /// export presentation/output tables; the configured wrapper owns those later steps.
+    /// unresolved holes; absent optional slots are not universally filled. This method does not
+    /// discharge deferred tensor-policy obligations or export presentation/output tables; the
+    /// configured wrapper owns those later steps.
+    ///
+    /// # Panics
+    ///
+    /// Invalid arena handles can panic in delegated checks. With integer overflow checks enabled,
+    /// a maximal existing ID or exhausted synthetic ID counter panics rather than diagnosing
+    /// identity exhaustion.
     pub fn check_program(&mut self, hir: &mut HirModule) {
         // Rewrites allocate identities during traversal, so reserve space beyond the whole
         // module before entering its first body rather than growing from a traversal prefix.

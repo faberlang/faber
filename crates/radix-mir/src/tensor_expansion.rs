@@ -14,9 +14,10 @@
 //! a single-block function, rewrites recognized shape operands, and removes only consumed
 //! shape producers that become unread. Multi-block functions are returned unchanged; an
 //! incompatible recognized witness returns `ShapeFoldError`. Unrecognized or escaping lists
-//! are left for later device admission to judge. Semantic inputs are unchanged, although
-//! element-type comparison can populate the type table's equality memo. No diagnostics or I/O
-//! occur here.
+//! are left for later device admission to judge. The fold returns a bare function, not a
+//! validation token; callers retain responsibility for validating transformed MIR. Semantic
+//! inputs are unchanged, although element-type comparison can populate the type table's
+//! equality memo. No diagnostics or I/O occur here.
 
 use crate::literal_indexed_access::MirSlot;
 use crate::static_shape_fold::{ShapeFoldError, ShapeFoldKind};
@@ -29,16 +30,24 @@ use handroll::{FxHashMap, FxHashSet};
 /// Owned source-to-result axis mapping for a concrete explicit expansion.
 ///
 /// Use `new` to establish positive extents, increasing target-axis assignments, and `u32`
-/// flat-index bounds. The public fields permit manual construction but do not enforce these
-/// invariants; `index_terms` relies on them.
+/// flat-index bounds for both shapes. The public fields permit manual construction but do
+/// not enforce these invariants; `index_terms` relies on them. This mapping establishes an
+/// indexing relationship, not buffer ownership, strides of an arbitrary view, or a transfer.
+///
+/// For example, source `[2, 3]` can expand to `[2, 5, 3]` with `source_axes == [0, 2]`.
+/// The inserted middle axis repeats each source row; it does not permute either source axis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TensorExpansion {
     /// Source extents in axis order; an empty shape is a rank-zero, one-element value.
+    /// Constructor results have positive extents and an element count fitting `u32`.
     pub source_shape: Vec<u64>,
-    /// Expanded extents in axis order; their product fits `u32` for constructor results.
+    /// Expanded extents in axis order; constructor results are positive with product fitting
+    /// `u32`, and an empty result shape then requires an empty source shape.
     pub result_shape: Vec<u64>,
     /// One target-axis index per source axis, strictly increasing in constructor results.
-    /// Non-singleton extents match exactly; singleton source coordinates always read zero.
+    /// Every index is in range for `result_shape`. Non-singleton extents match exactly;
+    /// singleton source coordinates always read zero. Target axes not listed here repeat
+    /// source values without contributing a source coordinate.
     pub source_axes: Vec<usize>,
 }
 
@@ -60,7 +69,10 @@ impl TensorExpansion {
     ///
     /// Equal-cost embeddings choose the rightmost feasible target axis for each source axis
     /// in order. Extra target axes require no source axis. Empty source/target slices are
-    /// allowed when an embedding exists; each empty shape has element count one.
+    /// allowed when an embedding exists; each empty shape has element count one. This is not
+    /// right-aligned implicit broadcasting: unmatched target axes can occur in the middle.
+    /// The suffix-cost grid has `(source rank + 1) * (target rank + 1)` entries; each source
+    /// suffix can scan the remaining target axes for every possible target-suffix start.
     ///
     /// Returns `None` for a source rank larger than the target rank, zero extents, no compatible
     /// embedding, or any dimension/product that cannot fit the device's `u32` flat index.
@@ -127,7 +139,8 @@ impl TensorExpansion {
     /// Both operands must name unprojected locals or temporaries declared in `function`.
     /// Ordinary shape lists must first be proven and folded: equal element counts are not
     /// shape proof. Returns `None` for another intrinsic, wrong arity, unsupported operands,
-    /// missing slot types, or any failure of `for_types`. No diagnostic is emitted.
+    /// missing slot types, or any failure of `for_types`. No diagnostic is emitted. The result
+    /// shape comes from `call.return_ty`, not from inspecting its destination or runtime data.
     ///
     /// # Panics
     /// Panics if a resolved type or shape index ID is outside `validation`'s arenas.
@@ -197,7 +210,9 @@ impl TensorExpansion {
     /// Each tuple is `(target axis, target stride, target extent, source stride)`. For a flat
     /// target index `i`, its source-index contribution is
     /// `(i / target_stride % target_extent) * source_stride`. Summing terms gives the source
-    /// flat index; an empty term list always selects source element zero.
+    /// flat index; an empty term list always selects source element zero. Both shapes are
+    /// interpreted as contiguous row-major arrays. The caller must keep `i` within the result
+    /// element count; these terms neither bounds-check an index nor access a buffer.
     ///
     /// # Panics
     /// May panic on malformed manually constructed mappings, including out-of-range axis
@@ -227,12 +242,16 @@ impl TensorExpansion {
 /// recognized slot. This is a straight-line syntactic proof, not general alias/dominance
 /// analysis. The input must already be well-formed MIR with coherent type facts.
 /// Only consumed shape producers/copies rendered unread by replacement are removed;
-/// shared/escaping shape lists stay live for later device admission.
+/// shared/escaping shape lists stay live for later device admission. Local/temp declarations
+/// and the terminator are retained even when their shape-list producers become dead.
 ///
 /// # Errors
 /// Returns `ShapeFoldError` with `NotDeviceMaterializable` if a recognized expansion's tensor
 /// witness does not prove an exact, static, compatible target shape. Unsupported producers
 /// and multi-block functions are left unchanged rather than diagnosed here.
+///
+/// # Panics
+/// Panics for invalid type/index IDs when checking a recognized witness, as `for_call` does.
 pub(crate) fn fold_expansion_witnesses(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -287,6 +306,8 @@ pub(crate) fn fold_expansion_witnesses(
             witnesses.insert(slot, source);
         }
     }
+    // The witness replaces only the shape operand. Reading its tensor values or comparing
+    // element counts would be insufficient: distinct axis shapes can have the same product.
     let mut folded = function.clone();
     let mut consumed_shapes = FxHashSet::default();
     for statement in &mut folded.blocks[0].statements {

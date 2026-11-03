@@ -5,6 +5,8 @@
 //! records, and checks a decomposed function's layout against its carried recipe. Shape/type
 //! resolution and launch-signature checks belong to `build.rs` and `device_program_plans`;
 //! these admission constructors copy dimensions without validating them or block alignment.
+//! Admission takes logical dimensions, while decoding takes exactly one stored byte block.
+//! Neither path computes model-wide storage or performs automatic whole-tensor expansion.
 //!
 //! Layout admission is broader than reference decoding: [`dequant_packed_block`] implements
 //! only `Q8_0`, `Q4_K`, `Q5_K`, and `Q6_K`, with the latter two formulas in `packed_dequant.rs`.
@@ -13,9 +15,12 @@
 //!
 //! Unknown IDs and malformed direct const operands return [`PackedAdmissionError`]; reference
 //! decoding returns [`PackedDequantError`] for wrong lengths or unavailable formulas. All byte
-//! decoding is explicit and independent of host endianness. Operations are in-memory only:
-//! no model files, diagnostic emission, device allocation/launches, or external processes are
-//! owned here. Consumers must validate plans and establish backend support separately.
+//! decoding is explicit and independent of host endianness. Decoders and the dense arithmetic
+//! probe require no MIR arenas or side tables; only the admission cross-check reads a function.
+//! Operations are in-memory only: no model files, diagnostic emission, device allocation/launches,
+//! or external processes are owned here. Consumers must validate plans and establish backend
+//! support separately. Continue at `packed_dequant.rs` for the remaining formulas or at
+//! `device_program_plans` for recipe classification and downstream launch descriptors.
 
 use super::build::matmul_barrier_schedule;
 use super::plan::{
@@ -37,13 +42,13 @@ use std::fmt;
 pub enum PackedDequantKind {
     /// Plain f32 storage; uses dense matmul/gather without dequantization.
     PassthroughF32,
-    /// Native 2-byte IEEE-754 binary16; in-kernel f32 convert.
+    /// Native two-byte IEEE-754 binary16 storage, requiring conversion to f32 on load.
     NativeF16Convert,
-    /// Native 2-byte bfloat16; in-kernel f32 convert.
+    /// Native two-byte bfloat16 storage, requiring conversion to f32 on load.
     NativeBf16Convert,
-    /// `Q8_0/Q5_0` blocks: an f16 scale and packed integers for 32 logical elements.
+    /// `Q8_0`/`Q5_0` blocks: an f16 scale and packed integers for 32 logical elements.
     Block,
-    /// Superblock dequant (`Q4_K`, `Q5_K`, `Q6_K`): 256 elements.
+    /// `Q4_K`/`Q5_K`/`Q6_K` superblocks: 256 logical elements with subgroup scale metadata.
     Superblock,
     /// MXFP4 groups: one E8M0 scale over 32 packed 4-bit values.
     ///
@@ -63,9 +68,12 @@ pub struct PackedDequantResolution {
     pub layout: PackedStorageLayout,
     /// Algorithm class corresponding to `layout`, not a backend capability flag.
     pub class: PackedDequantKind,
-    /// Logical f32 values per stored block; one for native scalar layouts.
+    /// Logical f32 values per stored block; always positive, one for native scalar layouts.
     pub block_elements: u32,
     /// Stored bytes per block, including scales and other quantization metadata.
+    ///
+    /// Always positive in records built by `for_layout`. This is not a per-logical-value
+    /// byte width: quantized formats share metadata across an entire block.
     pub block_bytes: u32,
 }
 
@@ -89,7 +97,8 @@ pub enum PackedAdmissionError {
 ///
 /// `table_rows`, `table_cols`, and `id_count` are logical element-axis extents, not byte counts.
 /// The admission constructor copies them unchecked, so zero extents and non-block-aligned
-/// widths are not refused here. `layout` must be non-F32 and `dequant` must agree with it.
+/// widths are not refused here. `layout` must be non-F32 and `dequant` must agree with it;
+/// "quantized" here includes native F16/BF16 conversion, not just integer block formats.
 ///
 /// This record is not a [`CollectionKernelPlan`] variant and does not itself prove shape,
 /// resource, id-range, or backend compatibility. The carried gather recipe has no layout.
@@ -98,8 +107,12 @@ pub struct QuantizedGatherPlan {
     /// Logical table row count `V`, copied without a positive-extent check.
     pub table_rows: u64,
     /// Logical values per table row `D`, not packed bytes per row.
+    ///
+    /// The caller must separately establish that complete storage blocks represent each row.
     pub table_cols: u64,
     /// Id-vector length `T`, hence output row count; ids themselves are not carried.
+    ///
+    /// No check proves that any selected id is below `table_rows`.
     pub id_count: u64,
     /// Stored table layout; the admission constructor excludes F32 from this record.
     pub layout: PackedStorageLayout,
@@ -114,8 +127,12 @@ pub struct QuantizedGatherPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdmittedGather {
     /// Dense f32 table with literal shape facts in the existing [`GatherPlan`].
+    ///
+    /// The payload can be wrapped in `CollectionKernelPlan::Gather` for static validation.
     Dense(GatherPlan),
     /// Non-F32 table with layout and dequantization facts for a packed gather consumer.
+    ///
+    /// This payload has no collection-plan variant or validation method of its own.
     Quantized(QuantizedGatherPlan),
 }
 
@@ -160,8 +177,8 @@ impl PackedDequantResolution {
 
 /// Map a GGML type ID to the closed layout set defined by the ABI.
 ///
-/// Admits F32, F16, BF16, `Q8_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q5_0`, and MXFP4. No file-name inference or
-/// substitution occurs; [`PackedStorageLayout::from_ggml_type_id`] owns the numeric mapping.
+/// Admits F32, F16, BF16, `Q8_0`, `Q4_K`, `Q5_K`, `Q6_K`, `Q5_0`, and MXFP4. No file-name
+/// inference or substitution occurs; [`PackedStorageLayout::from_ggml_type_id`] owns the mapping.
 ///
 /// # Errors
 /// Returns [`PackedAdmissionError::UnrepresentableLayout`] for every other ID.
@@ -175,7 +192,8 @@ pub fn packed_layout_from_ggml_type_id(
 /// Read a direct signed/unsigned integer constant as a GGML type ID.
 ///
 /// The integer must fit `u32`; negative/out-of-range integers, other constant kinds, temps,
-/// and places are refused. This does not follow constant materializations through MIR.
+/// and places are refused. This does not follow constant materializations through MIR, unlike
+/// `literal_const_operand`; a temp with a unique integer assignment is still refused here.
 ///
 /// # Errors
 /// Returns [`PackedAdmissionError::NonConstLayout`] when the operand is not a direct integer
@@ -199,7 +217,9 @@ pub fn packed_layout_from_operand(
 ///
 /// `shapes` provides logical `(M, K, N)` and dense operand scalar layouts. The F32 alternative
 /// retains those layouts and initializes one batch with the shared-memory tile/barrier facts.
-/// Other layouts carry dimensions and the layout enum with the canonical tile/workgroup.
+/// Other layouts carry dimensions and the layout enum with the canonical tile/workgroup;
+/// their dense scalar-layout fields are not retained. F16 and BF16 use that non-F32 recipe
+/// too, even though they require conversion rather than integer-block dequantization.
 ///
 /// Dimensions, packed-block alignment, and signature resource counts are not checked here;
 /// zero dimensions can be represented. The caller must supply compatible shapes, run
@@ -246,7 +266,8 @@ pub fn admit_quantized_matmul_from_ggml_type_id(
 ///
 /// No positive-extent, block-alignment, id-range, signature, or backend check is performed.
 /// Callers must establish these independently before execution; the packed record is not
-/// converted into a carried collection-plan variant here.
+/// converted into a carried collection-plan variant here. In particular, the returned layout
+/// does not by itself prove that a gather emitter or the host reference decoder supports it.
 #[must_use]
 pub fn admit_quantized_gather(
     layout: PackedStorageLayout,
@@ -292,13 +313,16 @@ pub fn admit_quantized_gather_from_ggml_type_id(
 /// Check a subchain's first matching layout operands against its carried recipe.
 ///
 /// Quantized matmul with F32 must already have become `TiledMatMul`; other admitted layouts
-/// must match the layout of a `QuantizedMatMul` plan. A gather layout, when present, must be
-/// admitted and the plan must be `Gather`, which has no layout field to compare.
+/// must match the layout of a `QuantizedMatMul` plan. This does not compare dense operand
+/// scalar layouts or shapes. A gather layout, when present, must be admitted and the plan must
+/// be `Gather`, which has no layout field to compare.
 ///
 /// The scan is in stored block/statement order. Missing trailing operands or absent matching
 /// calls are skipped, so success does not establish valid arity, unique recipe statements,
-/// shape agreement, or dequantization support. The caller must already have classified and
-/// resolved the function/subchain; this check neither mutates nor validates the plan.
+/// shape agreement, or dequantization support. With neither layout operand, any plan passes
+/// this check. The caller must already have classified and resolved the function/subchain;
+/// this check neither mutates nor validates the plan. If both operations are present, matmul
+/// is checked first, regardless of their relative statement order.
 ///
 /// # Errors
 /// Returns [`PackedAdmissionError::NonConstLayout`] for a malformed direct layout operand.
@@ -431,7 +455,8 @@ impl std::error::Error for PackedAdmissionError {}
 ///
 /// Length errors identify the expected bytes for one complete layout block; unsupported
 /// layout errors are distinct from layout admission, since admitted layouts need not have a
-/// formula in [`dequant_packed_block`]. Neither variant emits a diagnostic.
+/// formula in [`dequant_packed_block`]. Neither variant emits a diagnostic. For an unsupported
+/// layout, dispatch returns `UnrepresentableLayout` without first testing the byte count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackedDequantError {
     /// A supported decoder received the wrong number of bytes for one block.
@@ -465,7 +490,9 @@ impl std::error::Error for PackedDequantError {}
 ///
 /// Preserves signed zero, normalizes half subnormals, and maps infinities and NaNs by shifting
 /// their sign/exponent/payload bits. No NaN canonicalization or explicit quieting is applied.
-/// Every `u16` bit pattern is accepted; this function performs no byte-order conversion.
+/// Every `u16` bit pattern is accepted; this function performs no byte-order conversion and
+/// cannot report a malformed block. Byte-oriented decoders first read their half in little-endian
+/// order. This is the same bit expansion used by `half_to_f32` in `packed_dequant.rs`.
 #[must_use]
 pub fn ggml_half_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits >> 15) & 0x1;
@@ -492,7 +519,8 @@ pub fn ggml_half_to_f32(bits: u16) -> f32 {
 ///
 /// The first two bytes hold an f16 scale `d`; the remaining bytes are signed i8 quants.
 /// Output `j` is `f32(qs[j]) * d` in logical element order. The scale is not required to be
-/// finite, so IEEE special values propagate through multiplication.
+/// finite, so IEEE special values propagate through multiplication. The slice must contain
+/// only this block, not a longer buffer with a block prefix; trailing bytes are an error too.
 ///
 /// # Errors
 /// Returns [`PackedDequantError::BlockBytesMismatch`] unless `block` is exactly 34 bytes.
@@ -575,7 +603,8 @@ pub fn dequant_q4_k_block(block: &[u8]) -> Result<[f32; 256], PackedDequantError
 ///
 /// The result has the layout's logical block length (32 or 256), in element order. `Q5_K` and
 /// `Q6_K` delegate to `packed_dequant.rs`. The layout selects the formula; bytes are not
-/// self-describing, so a same-sized block of another format cannot be detected here.
+/// self-describing, so a same-sized block of another format cannot be detected here. Exactly
+/// one block is expanded; streaming multiple blocks and assembling tensor rows are caller work.
 ///
 /// # Errors
 /// Returns [`PackedDequantError::BlockBytesMismatch`] for a wrong-sized supported block.
@@ -603,7 +632,9 @@ pub fn dequant_packed_block(
 /// the caller materialized its weights.
 ///
 /// Zero rows/columns produce an empty result; zero `k` yields zero-valued output elements.
-/// No shape error is returned and nonfinite arithmetic follows ordinary f32 behavior.
+/// No shape error is returned and nonfinite arithmetic follows ordinary f32 behavior. Builds
+/// without debug assertions ignore excess input values, but callers must still provide the
+/// exact lengths for consistent behavior across build profiles.
 ///
 /// # Panics
 /// Debug assertions reject nonexact input lengths. In any build, undersized buffers can

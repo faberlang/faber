@@ -8,12 +8,16 @@
 //! Widening preserves the original expression ID, span, and bounded type on the operand;
 //! the new outer `Widen` gets a fresh module-local ID and the `inf` type. This makes the
 //! source and target types explicit for later HIR consumers and MIR lowering, without a
-//! conversion side table. Foldable integer constants instead take their slot's type by
-//! exact value, and an existing `Widen` is never wrapped again here.
+//! conversion side table. Expressions that `const_int_exact` can fold instead follow
+//! the exact-value slot path in expression/store checking; this module does not fold
+//! or retag them. An existing `Widen` is never wrapped again here.
 //!
-//! These helpers assume coherent HIR and checker-local types. They mutate HIR and may
-//! intern `inf` or advance the HIR ID allocator, but emit no diagnostics and do no I/O.
-//! A non-applicable widening returns `None`; assignment checking remains the caller's job.
+//! These helpers assume coherent HIR and checker-local types, terminating alias and
+//! substitution chains, and an initialized, non-exhausted HIR ID allocator. They mutate
+//! HIR and may intern `inf` or advance that allocator, but emit no diagnostics and do
+//! no I/O. A non-applicable widening returns `None`; assignment checking remains the
+//! caller's responsibility. `expr.rs` invokes widening after expected-type checking,
+//! whereas `store.rs` also uses it for stores checked without an expected type.
 
 use super::TypeChecker;
 use super::integer_range::const_int_exact;
@@ -22,10 +26,16 @@ use radix_hir::{HirExpression, HirExpressionKind};
 use radix_types::{Type, TypeId};
 
 impl TypeChecker<'_> {
-    /// Recognize `inf` after resolving substitutions, aliases, and outer access markers.
+    /// Recognize `inf` after resolving outer substitutions/aliases and one access marker.
     ///
     /// `ty` must belong to this checker's arena. An unresolved hole or any other type
-    /// returns `false`; this query does not solve holes or report an error.
+    /// returns `false`; this query does not solve holes or report an error. Resolution
+    /// can path-compress substitutions through `&self`. Holes beneath an access marker
+    /// are not separately resolved by this query.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a visited type ID is outside this checker's type arena.
     pub(super) fn is_inf_type(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         let (_, resolved) = self.types.peel_access_marker(resolved);
@@ -34,8 +44,10 @@ impl TypeChecker<'_> {
 
     /// Recognize a direct `inf` slot or one outer `Option` whose payload is `inf`.
     ///
-    /// Aliases, substitutions, and outer access markers are peeled as for `is_inf_type`.
-    /// Arbitrary unions containing `inf` and nested optionals are not accepted here.
+    /// Aliases, substitutions, and an outer access marker are peeled as for `is_inf_type`.
+    /// The optional payload is checked with that same query. Arbitrary unions containing
+    /// `inf` and nested optionals are not accepted here; `false` does not itself diagnose
+    /// an invalid slot.
     fn is_inf_slot(&self, slot_ty: TypeId) -> bool {
         if self.is_inf_type(slot_ty) {
             return true;
@@ -51,7 +63,12 @@ impl TypeChecker<'_> {
     ///
     /// `store_int_slot` supplies the bounded-source test and excludes `inf` itself.
     /// Policy words, foldable integer constants, and existing widening nodes return
-    /// `None`. A successful query interns the target type but does not change `expr`.
+    /// `None`. Constant recognition is syntactic exact evaluation, not a lookup of named
+    /// constant bindings: a typed path still needs its own source type preserved. A
+    /// declined exact fold also takes the ordinary typed-source path.
+    ///
+    /// A successful query interns the target type but does not change `expr`; a rejected
+    /// query may still path-compress type substitutions while inspecting the source/slot.
     fn inf_widening_target(
         &mut self,
         expr: &HirExpression,
@@ -78,6 +95,13 @@ impl TypeChecker<'_> {
     ///
     /// `None` leaves `expr` unchanged and emits no diagnostic. Neither outcome proves
     /// that the surrounding store or access mode is legal; callers check those separately.
+    /// `from` resolves the supplied type's outer aliases/substitutions, without peeling
+    /// an access marker. No source expression is cloned or evaluated a second time.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an out-of-arena visited type ID. Debug builds also panic if allocating
+    /// the wrapper overflows the `u32` HIR ID counter; the caller must avoid exhaustion.
     pub(super) fn widen_into_inf(
         &mut self,
         expr: &mut HirExpression,

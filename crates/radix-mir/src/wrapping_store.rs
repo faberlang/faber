@@ -21,6 +21,8 @@
 //! - Every admitted chain edge has one counted read and one write across the entire
 //!   function, including unreachable blocks. Its defining assignment must precede its
 //!   consumer in the store's block. Cross-block chains and projected reads are refused.
+//!   Value-ID operands count as observations of known temp definitions, but the chain
+//!   walker follows only direct temps and unprojected temp places, not value-ID edges.
 //! - Only exact-integer result types and the reduction-preserving operations above are
 //!   claimed. Copies are traversed but not claimed. Other computations are leaves: a
 //!   refusal stops that branch, not arithmetic already admitted nearer the store.
@@ -30,15 +32,19 @@
 //!
 //! Callers supply coherent MIR declarations and semantic types, function-wide unique
 //! assignment value IDs, and terminating alias chains. These assumptions are not checked
-//! here. The returned IDs and statement indices belong to that function snapshot; rerun
-//! the analysis after changing it. Unsupported shapes receive no reduction claim rather
-//! than a diagnostic. The pass only allocates in-memory tables and results: it does not
-//! mutate the input, access files, or launch processes. An invalid inspected type ID can
-//! panic in `TypeTable::get`; this is not an error-recovery or validation entry point.
+//! here; in particular, alias resolution has no cycle detector. The returned IDs and
+//! statement indices belong to that function snapshot; rerun the analysis after changing
+//! it. Unsupported shapes receive no reduction claim rather than a diagnostic. The pass
+//! only allocates in-memory tables and results: it does not mutate the input, access
+//! files, or launch processes. An invalid inspected type ID can panic in `TypeTable::get`;
+//! this is not an error-recovery or validation entry point.
 //!
 //! [`wrapping_store_regions`] builds the facts; [`wrapping_reduce_width`] looks up a
 //! temporary's claim. Consumers retain their normal arithmetic path for unclaimed
 //! temporaries and remain responsible for actual reduction and the final store policy.
+//! A claim establishes a stored-value reduction opportunity, not permission to reorder
+//! effects, remove runtime checks, or treat an unchanged shift count as a machine-width
+//! masked count. The analysis does not choose a backend carrier or rewrite copies.
 
 use crate::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirBlock, MirBlockId, MirCallee,
@@ -54,7 +60,10 @@ use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 /// Results from [`wrapping_store_regions`] contain at least one arithmetic temporary.
 /// All IDs refer to the analyzed function, and all statement indices refer to its
 /// unchanged block contents. This is a data record, not a MIR validation token; a
-/// caller constructing or modifying one must preserve the analysis invariants.
+/// caller constructing or modifying one must preserve the analysis invariants. In
+/// particular, `width` must be a fixed integer width and `temps` must contain only
+/// admitted arithmetic definitions, not the root store's destination or transparent
+/// copies. Deriving or cloning this record does not validate its contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrappingStoreRegion {
     /// Function-local block ID holding the store and every accepted chain definition;
@@ -74,6 +83,9 @@ pub struct WrappingStoreRegion {
     /// Copies may connect members but are not listed, so this is neither a complete
     /// list of traversed temporaries nor a forward evaluation schedule. Every member
     /// is defined before its sole consumer in [`Self::block`].
+    ///
+    /// Excludes shift-count-only inputs and value-ID-only edges, even when those
+    /// operands identify temporaries elsewhere in the same block.
     pub temps: Vec<MirTempId>,
 }
 
@@ -112,6 +124,14 @@ pub enum WrappingStoreSite {
 /// function-wide even though MIR value operands are usable only within their block.
 /// These requirements are not validated here. A missing destination declaration
 /// prevents plain-slot recognition; conversion recognition instead trusts `target_ty`.
+/// Chain membership checks the defining value's result type rather than rechecking
+/// its operands or its destination declaration against that type.
+///
+/// Read/write counts are syntactic and conservative: they include unreachable code,
+/// conversion recovery/default operands, projected accesses, and `TryCall` edge writes.
+/// No feasibility or cross-block dataflow analysis permits sharing a temporary between
+/// regions. Value-ID reads can disqualify a temp, but value-ID edges are never followed
+/// to admit arithmetic; such a store can legitimately yield no region.
 ///
 /// This only reads the function and types, produces no diagnostics, and does no I/O.
 /// Results must be discarded after changing the function's statements or type facts.
@@ -157,7 +177,8 @@ pub fn wrapping_store_regions(
 /// Generated claims are disjoint. For caller-constructed or modified records with
 /// overlapping claims, this returns the first matching region's width without checking
 /// agreement. The lookup scans regions and their member vectors; it neither reanalyzes
-/// MIR nor mutates the records.
+/// MIR nor mutates the records. An empty member vector in a caller-supplied record
+/// contributes no match, even though the analysis never emits such a record.
 #[must_use]
 pub fn wrapping_reduce_width(
     regions: &[WrappingStoreRegion],
@@ -280,7 +301,7 @@ fn walk_chain(
             continue;
         }
         // Multiple consumers or a redefinition: the temporary's value is
-        // observed or replaced elsewhere, so reduction is not equivalent.
+        // observed or replaced elsewhere, so this analysis cannot justify reduction.
         if uses.read_count(temp) != 1 || uses.write_count(temp) != 1 {
             continue;
         }
@@ -385,12 +406,14 @@ fn is_exact_integer_ty(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// Whether a binary operation commutes with reduction mod 2^W.
-/// `+ - *` are the ring operations; the bitwise pair operations act on the
-/// low W bits of the two's-complement representation; `⇐` is multiplication
-/// by 2ⁿ. `/` and `%` floor and `⇒` is `⌊x/2ⁿ⌋` on the exact value — none
-/// of them commute, and the comparisons and boolean connectives are not
-/// integer ring operations at all.
+/// Whether a binary operation preserves the low `W` bits under reduction modulo 2^W.
+///
+/// Addition, subtraction, and multiplication are ring operations; bitwise operations
+/// depend only on the low bits of the infinite two's-complement representation. Left
+/// shift multiplies by a power of two only while its count stays exact and unchanged.
+/// Floor division, remainder, and right shift can expose information from higher bits,
+/// so their inputs cannot be reduced by this rule. Comparisons and boolean connectives
+/// do not produce an integer ring result.
 fn bin_op_reduces(op: MirBinOp) -> bool {
     matches!(
         op,
@@ -404,9 +427,11 @@ fn bin_op_reduces(op: MirBinOp) -> bool {
     )
 }
 
-/// Whether a unary operation commutes with reduction mod 2^W: `-x` and
-/// `¬x = -x - 1` are ring expressions. Every other unary operation is a
-/// different domain (boolean, float).
+/// Whether a unary operation preserves reduction modulo 2^W.
+///
+/// Negation and bitwise complement (`-x - 1`) are ring expressions. Other operations
+/// are not admitted, regardless of their operand type; the caller separately checks
+/// that the defining value has an exact-integer result type.
 fn un_op_reduces(op: MirUnOp) -> bool {
     matches!(op, MirUnOp::Neg | MirUnOp::BitNot)
 }
@@ -415,7 +440,9 @@ fn un_op_reduces(op: MirUnOp) -> bool {
 ///
 /// Counts cover all blocks rather than feasible execution paths; only a count of one
 /// can admit an edge. Shared read-analysis predicates answer presence, not the read and
-/// write multiplicity or value-ID aliasing needed for this proof.
+/// write multiplicity or value-ID aliasing needed for this proof. Even syntactic read
+/// counts can be overestimates: statement destination indices are visited in both the
+/// destination-write pass and the statement-read pass.
 struct TempUses {
     /// Counted operand observations, including aliases and projection indices;
     /// absent entries mean zero, not an unperformed scan.
@@ -438,6 +465,8 @@ impl TempUses {
     /// Terminator reads are counted as each block finishes: valid MIR only refers to
     /// value IDs already defined in that block, so their aliases are available then.
     /// This relies on function-wide value-ID uniqueness; no block scope is kept here.
+    /// Using the generic visitor alone would not supply definition locations, write
+    /// context for places, or the value-ID-to-temp aliases required by the chain walk.
     fn collect(function: &MirFunction) -> Self {
         let mut uses = Self {
             reads: FxHashMap::default(),
@@ -631,8 +660,9 @@ impl TempUses {
     }
 
     /// Count direct reads, projected-place reads, and known value-ID aliases uniformly.
-    /// An unmapped value ID contributes nothing: only assignments to whole temps enter
-    /// `value_temp`, and unresolved IDs are for MIR validation to reject.
+    /// An unmapped value ID contributes nothing. A valid assignment result stored in a
+    /// local, for example, has no entry in the temp-only alias map. This does not prove
+    /// an unknown ID valid: unresolved IDs remain for MIR validation to reject.
     fn count_operand_reads(&mut self, operand: &MirOperand) {
         match operand {
             MirOperand::Temp(temp) => {

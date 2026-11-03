@@ -8,7 +8,9 @@
 //! interprocedural unit residual through the public source runner, and the
 //! batched `·` contraction receipt below runs a rank-3 matmul primal plus its
 //! companion on the same runner, checking the forward and both operand
-//! gradients against an independent f64 oracle.
+//! gradients against an independent f64 oracle. The reshape/transpose receipt
+//! likewise checks the chained view gradients against an explicit permutation
+//! oracle.
 //!
 //! # Front-end admission gap: indexed gather/scatter gradients
 //!
@@ -387,6 +389,68 @@ incipit {
     for (observed, expected) in grad_b.iter().zip([1.0, 2.0]) {
         assert!((observed - expected).abs() < 1e-6, "grad_b: {grad_b:?}");
     }
+}
+
+// ── Reshape + transpose: the source-runner value receipt ────────────────
+//
+// Forma changes the view from [6] to [2, 3], transpose changes it to [3, 2],
+// and a nonuniform weight tensor makes the backward permutation observable.
+// The expected gradient is built by explicitly undoing those two layout maps,
+// rather than by evaluating compiler-generated AIR or MIR.
+#[test]
+fn gt19_reshape_transpose_backward_runs_on_runner_path() {
+    const X: [f64; 6] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    const WEIGHTS: [f64; 6] = [1.0, -2.0, 0.5, 3.0, -1.0, 2.0];
+    const SEED: f64 = 1.5;
+
+    // Row-major reshape [2,3] followed by transpose [3,2] gives this order.
+    let transposed = [X[0], X[3], X[1], X[4], X[2], X[5]];
+    let expected_loss = transposed
+        .iter()
+        .zip(WEIGHTS)
+        .map(|(x, w)| *x * w)
+        .sum::<f64>()
+        / 6.0;
+    // The VJP first transposes the cotangent back to [2,3], then Forma
+    // flattens that row-major cotangent to the original [6] input.
+    let expected_dx: Vec<f64> = [WEIGHTS[0], WEIGHTS[2], WEIGHTS[4], WEIGHTS[1], WEIGHTS[3], WEIGHTS[5]]
+        .into_iter()
+        .map(|weight| SEED * weight / 6.0)
+        .collect();
+    let expected_dw: Vec<f64> = transposed.iter().map(|value| SEED * value / 6.0).collect();
+
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "reshape_transpose_backward"
+functio reshape_transpose(tf32[6] x, tf32[3, 2] weights) → fractus {
+    sit tf32[2, 3] reshaped ← x.forma([2, 3])
+    sit tf32[3, 2] transposed ← reshaped.transpone()
+    sit tf32[3, 2] weighted ← transposed ⊙ weights
+    redde weighted.media()
+}
+
+incipit {
+    sit lista<f32> x_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    sit lista<f32> weights_flat ← [1.0, -2.0, 0.5, 3.0, -1.0, 2.0]
+    sit tf32[6] x ← x_flat ↦ tf32[6]
+    sit tf32[3, 2] weights ← weights_flat ↦ tf32[3, 2]
+    nota reshape_transpose(x, weights)
+    sit iuncta<tf32[6], tf32[3, 2]> gradients ← reshape_transpose_backward(x, weights, unitas(), 1.5)
+    nota gradients[0] ↦ lista<f32>
+    nota gradients[1] ↦ lista<f32>
+}
+"#;
+
+    let stdout = run_gt19_la("gt19_reshape_transpose_backward.fab", source);
+    assert_eq!(stdout.len(), 3, "primal and both gradients should print");
+    let loss = stdout[0]
+        .parse::<f64>()
+        .expect("reshape/transpose loss should be numeric");
+    gt19_check_close("reshape/transpose loss", &[loss], &[expected_loss]);
+    gt19_check_close("reshape/transpose grad_x", &parse_fractus_list(&stdout[1]), &expected_dx);
+    gt19_check_close("reshape/transpose grad_weights", &parse_fractus_list(&stdout[2]), &expected_dw);
 }
 
 // ── Batched matmul: the source-runner value receipt ───────────────────────

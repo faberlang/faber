@@ -2,14 +2,17 @@
 //!
 //! This module connects execution-shaped MIR to target-neutral signatures, resource reflection,
 //! host launch descriptions, and fault metadata. It does not lower HIR, validate an entire MIR
-//! program, choose target syntax, or launch tools/devices. A target identity or reflected
-//! descriptor alone does not establish backend availability or executable device support.
+//! program, choose target syntax, or launch tools/devices. A signature describes admitted calling
+//! shapes; reflection describes their layout and launch facts; a launch plan orders the resources
+//! for a host. None of these records is a `ValidatedMir` proof token or a device-support guarantee.
 //!
 //! Inputs are MIR functions and the matching validation type/index/layout/field tables, with an
 //! interner where source names or throw text are needed. Local IDs belong to a function; semantic
 //! and index IDs belong to those arenas. Signatures and reflection must stay attached to the same
-//! snapshot. Unsupported ABI shapes and layout/count failures return `MirAbiError`; optional
-//! analyses also use `None` or empty collections for inapplicable forms, as their APIs document.
+//! snapshot, including after package identity remapping. Callers must supply valid arena IDs and
+//! terminating type aliases; these analyses are not a recovery boundary for malformed tables.
+//! Unsupported ABI shapes and layout/count failures return `MirAbiError`; optional analyses also
+//! use `None` or empty collections for inapplicable or unrecognized forms, as their APIs document.
 //! These routines construct in-memory facts without emitting diagnostics or performing I/O.
 //!
 //! `types.rs` owns callable/runtime vocabulary; `signature.rs` recognizes kernel forms and assigns
@@ -17,8 +20,8 @@
 //! `broadcast.rs` derive collection shape/dispatch obligations. `reflection.rs` assembles those
 //! facts for consumers; `launch.rs` projects host descriptors and checks graphics-stage agreement.
 //! `lane_index.rs`, `throw_sites.rs`, and `d64_fault.rs` identify checks/faults that signature and
-//! reflection must enumerate consistently. MIR validation lives in `crate::validate`; emitters and
-//! product hosts consume these facts after establishing their own supported forms and limits.
+//! reflection must enumerate consistently. MIR validation lives in [`crate::validate`]; emitters
+//! and product hosts consume these facts after establishing their own supported forms and limits.
 
 mod broadcast;
 mod contract;
@@ -51,7 +54,8 @@ pub use lane_index::{
 };
 /// Host launch/graphics descriptions and descriptor projections; owned by `launch.rs`.
 pub use launch::*;
-/// Kernel resource, layout, count, and grid facts; owned by `resource.rs`.
+/// Kernel resource, layout, count, and grid facts, including the runtime-count sentinel;
+/// owned by `resource.rs`.
 pub use resource::*;
 /// Kernel form recognition and parameter-copy alias analysis; owned by `signature.rs`.
 pub use signature::{ParameterAliases, grid_reduce_helper_tensors};

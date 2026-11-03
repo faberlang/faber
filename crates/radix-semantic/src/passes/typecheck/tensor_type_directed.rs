@@ -1,24 +1,30 @@
 //! Type-directed tensor construction and early tensor API rejection during typecheck.
 //!
-//! `call` delegates here before general intrinsic lookup. Inputs are resolved
-//! receiver or namespace identities, explicit type arguments, and mutable HIR call
-//! arguments from the same resolver/type table/interner. Type and index handles must be valid,
-//! and alias/inference chains must be acyclic; these helpers do not validate arena integrity.
-//! Handled calls return a result `TypeId`; `None` leaves dispatch to the ordinary method path.
-//! Argument checking annotates HIR and may extend inference state or append diagnostics;
-//! resolving a receiver can also path-compress existing inference substitutions.
+//! `call` delegates here before ordinary receiver-intrinsic lookup or after namespace export
+//! admission. Inputs are the checked receiver or namespace definition, method spelling,
+//! explicit type arguments, and mutable HIR arguments. All identities must share this
+//! checker's resolver, type/index arenas, and interner, with valid handles and acyclic
+//! alias/inference chains. Catalog generic names must already be interned by analysis setup.
+//! Namespace recognition tests the resolver name `tensor`, not library provenance.
 //!
-//! A synthesized `Vacua.crea(fill, extents)` call retains the claimed tensor type;
-//! namespace `creata` and `structa` calls instead require a complete static tensor
-//! type argument. Recognized invalid forms usually return the checker's error type
-//! after checking their arguments for additional diagnostics. Per-argument type
-//! mismatches can still return the claimed result type for recovery: a returned
-//! type is not a certificate that checking succeeded.
+//! `None` declines dispatch without checking value arguments; `Some(TypeId)` consumes the
+//! recognized case. Synthesized `Vacua.crea(fill, extents)` retains its claimed tensor type,
+//! while namespace `creata` and `structa` first require a statically complete tensor target.
+//! Argument checking annotates HIR, extends inference/call facts, and appends diagnostics;
+//! accepted synthesized calls may also rewrite the method symbol to canonical `crea`.
+//! Receiver resolution can path-compress substitutions even through shared checker access.
 //!
-//! Catalog signatures and arity policy live in `radix-intrinsics`; static type
-//! extraction lives in `crate::tensor_type_directed`, and general shape constraints
-//! in the sibling `tensor_index` module. Runtime count validation and allocation
-//! belong to downstream consumers. This file performs no I/O or program execution.
+//! Recognized rejection usually returns `error_type` after checking values for recovery.
+//! Fill/data mismatches can instead retain the requested tensor type: callers must consult
+//! diagnostics, not infer success from `Some` or a non-error result. These checks establish
+//! neither extent-list equality with a constructor's claim nor flat-data length equality
+//! with the target shape product. Runtime construction validation belongs downstream.
+//!
+//! `radix-intrinsics` owns catalog signatures; `crate::tensor_type_directed` extracts complete
+//! static tensor types; sibling `tensor_index` owns general shape constraints. Receiver
+//! reshape checking stays in `intrinsics`. Enclosing expression typing and finalization
+//! retain the result for subsequent semantic analyses and HIR consumers. No files are read,
+//! no target tools are launched, and no tensor values are allocated or executed here.
 
 use super::TypeChecker;
 use super::intrinsics::ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS;
@@ -38,9 +44,10 @@ impl TypeChecker<'_> {
     /// Recognize a namespace by its resolver symbol's canonical name `tensor`.
     ///
     /// The definition must belong to this resolver. Returns `false` when it has
-    /// no symbol or the checker has no interner. This is a spelling check only,
-    /// not provider authentication or an export-visibility check; `call` performs
-    /// namespace export admission before dispatching namespace methods here.
+    /// no symbol or the checker has no interner. Aliased import spellings are not
+    /// normalized here. This is a spelling check only, not provider authentication or
+    /// an export-visibility check; `call` performs namespace export admission before
+    /// dispatching namespace methods here. No diagnostic is emitted on a miss.
     ///
     /// # Panics
     ///
@@ -58,15 +65,23 @@ impl TypeChecker<'_> {
     /// `receiver_ty` must be the already-checked receiver's type in this checker;
     /// `name` is its HIR method symbol and `method_name` the dispatch spelling.
     /// Only a `Type::Tensor` exposed by alias/inference resolution enters this path;
-    /// this function does not itself peel access markers. `None` means no special case matched
-    /// and leaves arguments for the ordinary checker. `Some(error_type)` means a
-    /// recognized rejection, with diagnostics appended and arguments checked.
+    /// this function does not itself peel access markers. `None` means no special case
+    /// matched and leaves arguments for the ordinary checker, though receiver resolution
+    /// may already have compressed substitutions.
     ///
     /// Synthesized construction requires a `Vacua` receiver, a recognized `crea`
     /// spelling, and two arguments (fill, extents). It checks both arguments and
     /// may canonicalize `name`; `Some(claimed_type)` can accompany fill diagnostics.
-    /// The constructor and retirement checks precede the ordinary intrinsic catalog so that
+    /// Explicit type arguments are not inspected for that synthesized form. The
+    /// constructor and retirement checks precede ordinary intrinsic lookup so that
     /// an internal lowering form is accepted without restoring the retired source API.
+    ///
+    /// # Errors
+    ///
+    /// Recognized retired receiver forms, or type arguments on receiver `creata`,
+    /// append a named issue and check all value expressions before returning
+    /// `Some(error_type)`. A synthesized constructor with a non-integer extent list
+    /// also returns that sentinel; a fill mismatch instead retains the claim.
     ///
     /// # Panics
     ///
@@ -142,8 +157,12 @@ impl TypeChecker<'_> {
     /// The caller has recognized a synthesized call and guarantees exactly two
     /// arguments. Return `error_type` for a non-tensor claim or non-integer extent
     /// list; a fill mismatch emits a diagnostic but preserves `claimed` for recovery.
-    /// Shape/count equality is not established here. Rewrite the method symbol to
-    /// canonical `crea` only if the current interner already contains that spelling.
+    /// Shape/count equality is not established here. Extents must pass the structural
+    /// integer-list predicate, which admits ordinary, bounded, or ranged lists with
+    /// supported integer elements; it does not inspect their length or individual values.
+    /// The fill is checked first with the claimed element type as its expectation.
+    /// Rewrite the method symbol to canonical `crea` only if the current interner
+    /// already contains that spelling; absence leaves `name` unchanged without an error.
     ///
     /// # Panics
     ///
@@ -183,10 +202,17 @@ impl TypeChecker<'_> {
     /// The definition and type arguments must belong to this checker's resolver
     /// and type arena; `call` is responsible for admitting the namespace export.
     /// Returns `None` without checking arguments for a different namespace or an
-    /// unknown catalog name. Recognized calls return `Some(type)` and check or
-    /// reject their arguments, appending structured diagnostics on failure.
-    /// The removed `structa_forma` form has its own early rejection. Recognition of the
-    /// namespace itself depends on a symbol named `tensor`, not on library provenance.
+    /// unknown catalog name. `method_name` must already be the catalog spelling;
+    /// this helper does not translate locale surfaces. Recognized calls return
+    /// `Some(type)` and check or reject their arguments. Recognition of the namespace
+    /// itself depends on a symbol named `tensor`, not on library provenance.
+    ///
+    /// # Errors
+    ///
+    /// Removed `structa_forma`, invalid generic arity, an incomplete/non-tensor
+    /// target, or wrong value arity produces diagnostics and `Some(error_type)`,
+    /// checking value expressions for recovery. Fill/data type mismatches append an
+    /// argument diagnostic but retain `Some(target)` rather than returning the sentinel.
     ///
     /// # Panics
     ///
@@ -219,8 +245,10 @@ impl TypeChecker<'_> {
     /// fill/data helpers after target validation. The generic signature has no value parameters
     /// because its purpose is only to instantiate the target type. A complete tensor target is
     /// required before either supported value checker runs; unsupported entries recover by
-    /// checking values and returning `error_type`. The catalog must supply at least one type
-    /// parameter; an empty generic list returns `error_type` without a new diagnostic here.
+    /// checking values and returning `error_type`. Generic names must already exist in the
+    /// checker's interner: `interned_catalog_generics` otherwise uses `Symbol(0)`, not a new
+    /// name or a diagnostic. The catalog must supply at least one type parameter; an empty
+    /// generic list returns `error_type` without a new diagnostic or value checking here.
     fn check_tensor_namespace_catalog_call(
         &mut self,
         entry: &radix_intrinsics::NamespaceIntrinsic,
@@ -256,8 +284,8 @@ impl TypeChecker<'_> {
             is_generator: false,
         };
         let mut bind_args = Vec::new();
-        // The empty signature binds the target without pretending to check value arity. Fill
-        // and data expressions are checked later with that target's element as an expectation.
+        // The empty signature binds the target before values are inspected. This avoids
+        // using a default fill/data type to infer a target that must be explicitly supplied.
         let bound =
             self.check_instantiated_call(&sig, explicit_type_args, &mut bind_args, span, None);
         let dummy_receiver = self.vacuum_type();
@@ -282,9 +310,10 @@ impl TypeChecker<'_> {
     /// Type one fill expression with the complete target's element as expectation.
     ///
     /// A failed complete-type extraction returns `error_type` without a new
-    /// diagnostic; the catalog path validates it first. Wrong value arity checks
-    /// all arguments for recovery. A fill mismatch reports an error but still
-    /// returns the target's element/shape tensor, so later inference can continue.
+    /// diagnostic or argument checking; the catalog path validates it first. Wrong value
+    /// arity diagnoses and checks all arguments for recovery. A fill mismatch reports
+    /// an error but still returns the target's element/shape tensor, so later inference
+    /// can continue. The fill is checked once, not once per target element.
     fn check_tensor_module_creata_fill(
         &mut self,
         target: TypeId,
@@ -312,10 +341,12 @@ impl TypeChecker<'_> {
 
     /// Type one flat data expression as a list of the complete target's element.
     ///
-    /// As for fill construction, completeness is prevalidated by the catalog path
-    /// and wrong arity checks arguments before returning `error_type`. The target
-    /// tensor shape is retained even on list-type mismatch. This establishes the
-    /// list element contract, not equality of the data length and shape product.
+    /// As for fill construction, completeness is prevalidated by the catalog path;
+    /// an incomplete target returns `error_type` without checking values again. Wrong
+    /// arity checks arguments before returning `error_type`. The data expression is
+    /// checked against `array(complete.elem)`, not an index-vector predicate. The target
+    /// tensor shape is retained even on list-type mismatch. This establishes the list
+    /// element contract, not equality of the data length and shape product.
     fn check_tensor_module_structa_data(
         &mut self,
         target: TypeId,

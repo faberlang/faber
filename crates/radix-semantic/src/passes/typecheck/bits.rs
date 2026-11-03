@@ -1,25 +1,30 @@
-//! Type-checking rules for raw-bit scalars (`b8`, `b16`, `b32`, `b64`) and conversions.
+//! Raw-bit scalar admission and explicit conversion rules during HIR typechecking.
 //!
-//! `lookup` delegates contextual integer literals here, `ops` delegates operator cases, and
-//! `convert` delegates bits/number and bits-list/text conversions. Types must belong to the
-//! checker's table; conversion hint symbols use its interner. Source conversion operands and
-//! binary operands are already checked, except that written peer literals can be retyped with
-//! bits context. These rules distinguish bit patterns from numeric values; they do not perform
-//! conversions, decode text, or implement runtime bit operations. Unary complement stays in `ops`.
+//! These rules distinguish `b8`, `b16`, `b32`, and `b64` bit patterns from numeric values.
+//! `lookup::literal_type` supplies literal magnitudes and expected slots; `ops` and
+//! `scalar_text` supply typed operands and peer context; `convert::check_conversio` supplies
+//! typed sources, declared targets, hint symbols, and optional recovery expressions. Unary
+//! complement remains in `ops`; this module neither executes bit operations nor converts data.
 //!
-//! Dispatch helpers return `None` when ordinary typing should continue and `Some(TypeId)` when
-//! they own a result or refusal. `Some` is not proof of validity: errors append diagnostics,
-//! usually return `error_type`, but retain a slot type for refused literals and a boolean for
-//! invalid comparisons to limit cascades. Inference constraints and expression types may change
-//! through delegated checks; returned handles remain local to this checker's type table.
+//! Every `TypeId` must be valid in the checker's type table, with acyclic alias/substitution
+//! chains. Hint symbols must belong to its interner when one is present. Binary operands and
+//! conversion sources have already been checked; a written peer literal may be checked again
+//! under bits context. Dynamic `Type::Array` carriers alone enter the list rows here. Other
+//! carrier shapes and conversion rows remain the responsibility of `convert`.
 //!
-//! Only dynamic `Type::Array` carriers enter the list conversion rows here; bounded and ranged
-//! lists are not unwrapped by these helpers. General conversion dispatch and failure-channel
-//! policy live in `convert`; semantic finalization and later HIR consumers must still reject
-//! error-bearing analysis. This module performs no file I/O and launches no processes.
+//! Dispatch helpers return `None` to continue ordinary typing and `Some(TypeId)` for a handled
+//! case, including refusal. Diagnostics, not a returned type, determine acceptance: refused
+//! literals retain their slot type, invalid comparisons retain boolean, and other refusals
+//! normally return `error_type`. Diagnostics and delegated HIR/inference mutations are not
+//! rolled back. Even read-only type queries may path-compress existing inference substitutions.
+//!
+//! `expr` records operator results on HIR after `ops` dispatch; `convert` coordinates
+//! conversion recovery and failure-channel policy. `finalize` later resolves collected type
+//! facts into HIR, and subsequent semantic analyses must still succeed before source emission
+//! or HIR-to-MIR lowering. This module performs no file I/O, launches no processes, and provides
+//! no runtime validation of shift counts, encoded text, or list regrouping.
 
 #[allow(clippy::wildcard_imports)]
-// parent module provides shared imports for typechecking
 use super::*;
 use radix_types::BitsWidth;
 
@@ -27,11 +32,11 @@ use radix_types::BitsWidth;
 const BITS_ARITHMETIC_REFUSED: &str = "bits_arithmetic_refused";
 /// Diagnostic issue for mixed bits widths or a bits/non-bits operand pairing.
 const BITS_OPERAND_MISMATCH: &str = "bits_operand_mismatch";
-/// Diagnostic issue for a written integer outside a contextual bits slot's unsigned range.
+/// Diagnostic issue for an oversized magnitude or written negation in a contextual bits slot.
 pub(super) const BITS_LITERAL_OUT_OF_RANGE: &str = "bits_literal_out_of_range";
-/// Diagnostic issue for a shift count that is not an integer.
+/// Diagnostic issue for a shift count outside the shared `Numerus`-family shape check.
 const INTEGER_OPERANDS_REQUIRED: &str = "integer_operands_required";
-/// Diagnostic issue for a conversion without a supported bits-width pairing.
+/// Diagnostic issue for incompatible scalar/numeric widths or a 64-bit bits-list/text row.
 const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
 /// Diagnostic issue for a hint on a bits conversion row that accepts no `via` clause.
 pub(super) const BITS_VIA_CLAUSE_NOT_ALLOWED: &str = "bits_via_clause_not_allowed";
@@ -43,7 +48,9 @@ const CONVERSIO_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no_
 /// Classification of the scalar or list element opposite a bits type in a conversion.
 ///
 /// Width matching selects bit-pattern reinterpretation rather than numeric value conversion.
-/// Unsupported nonnumeric representations are excluded by `bits_conversio_peer` with `None`.
+/// This classifies representations only, not list lengths or runtime payload validity.
+/// Unsupported peers, such as text and policy-wrapped numbers, are excluded by
+/// `bits_conversio_peer` with `None` so that other conversion rules can consider them.
 enum BitsConversioPeer {
     /// A bits, integer, or binary floating-point representation of the same width.
     /// The conversion keeps the pattern and interprets it as the target representation.
@@ -57,10 +64,11 @@ enum BitsConversioPeer {
 }
 
 impl TypeChecker<'_> {
-    /// Returns the raw-bits width after resolving inference and peeling access markers/aliases.
+    /// Returns a raw-bits width through outer inference, aliases, and an access marker.
     ///
     /// `ty` must belong to this checker's table. `None` means the normalized type is not
-    /// `Type::Bits`, including an unresolved inference variable; this does not bind it.
+    /// `Type::Bits`, including an unresolved inference variable. Does not bind an unknown
+    /// variable or emit diagnostics, but resolution may path-compress existing substitutions.
     pub(super) fn bits_width_of(&self, ty: TypeId) -> Option<BitsWidth> {
         match self.types.get(self.bits_type_of(ty)) {
             Type::Bits(width) => Some(*width),
@@ -70,8 +78,10 @@ impl TypeChecker<'_> {
 
     /// Normalizes a type for bits dispatch without requiring that it actually be a bits type.
     ///
-    /// Resolves inference first, then uses the numeric slot normalizer to peel access markers
-    /// and aliases. The same helper supplies an unaliased result type after width recognition.
+    /// Resolves outer inference and aliases first, then uses `numeric_expected_type` to peel
+    /// aliases and at most one access marker. This is not recursive structural normalization:
+    /// applied alias bodies and optional/union members are not searched. The result need not
+    /// be bits; callers establish that separately before using it as a bits result type.
     fn bits_type_of(&self, ty: TypeId) -> TypeId {
         self.numeric_expected_type(self.resolve_inferred_type(ty))
     }
@@ -79,7 +89,8 @@ impl TypeChecker<'_> {
     /// Returns the bits width requested by an optional expected slot.
     ///
     /// `None` means either no context was supplied or the slot does not normalize to bits;
-    /// optional/union carriers are not searched for a bits member.
+    /// optional/union carriers are not searched for a bits member. Like `bits_width_of`, this
+    /// consults existing substitutions without solving unknowns or reporting a missing context.
     pub(super) fn expected_bits_width(&self, expected: Option<TypeId>) -> Option<BitsWidth> {
         self.bits_width_of(expected?)
     }
@@ -87,7 +98,8 @@ impl TypeChecker<'_> {
     /// Recognizes an integer literal node, including any chain of unary negations.
     ///
     /// This is a syntax test, not constant evaluation: arithmetic expressions and named
-    /// constants do not qualify even if they could evaluate to integers.
+    /// constants do not qualify even if they could evaluate to integers. Recognizing nested
+    /// negations does not cancel their signs or establish that the expression fits a bits slot.
     fn is_written_integer(expr: &HirExpression) -> bool {
         match &expr.kind {
             HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => true,
@@ -101,8 +113,12 @@ impl TypeChecker<'_> {
     /// Checks a written integer using the normalized bits type of its already-typed peer.
     ///
     /// Returns `None` without changing `expr` when the peer is not bits or the syntax is not
-    /// a written integer. Otherwise returns `Some` of the contextual expression check, which
-    /// may mutate HIR and emit a literal-range diagnostic; the result is not a success flag.
+    /// a written integer. Otherwise checks under the peer's unaliased, access-free value type
+    /// and returns `Some` of the contextual result. The delegated check records expression
+    /// types and may rewrite HIR, constrain inference, or emit diagnostics; this is not merely
+    /// a range predicate, and `Some` is not a success flag. The operand may already have been
+    /// checked without bits context, as in `scalar_text`'s comparison dispatch.
+    ///
     /// Shift counts must not use this helper: they remain integer values, not bit patterns.
     pub(super) fn bits_peer_literal(
         &mut self,
@@ -119,14 +135,16 @@ impl TypeChecker<'_> {
 
     /// Validates an integer literal's magnitude for a bits slot, returning its normalized type.
     ///
-    /// `slot` must normalize to a bits type of `width`. `Some(magnitude)` is a nonnegative
+    /// `slot` must normalize to a bits type of `width`; this relationship is supplied by
+    /// `lookup::literal_type`, not checked again here. `Some(magnitude)` is a nonnegative
     /// value carried by the lexer; `None` denotes an integer beyond `u64`, which fits no
-    /// supported width. Values must fit the unsigned N-bit range. The 64-bit case is handled
-    /// separately so the check never shifts a `u64` by its entire width.
+    /// supported width. Values must fit the unsigned N-bit range, including zero.
     ///
-    /// An out-of-range magnitude appends `bits_literal_out_of_range` but still returns the
-    /// slot type to suppress secondary store mismatches. Negative syntax is handled by
-    /// `bits_negation`, not by passing a signed value or truncating its magnitude here.
+    /// An out-of-range magnitude appends a `TypeMismatch` with issue `bits_literal_out_of_range`
+    /// at `span` but still returns the normalized slot type to suppress secondary store
+    /// mismatches. It does not truncate the literal or annotate its HIR node; the expression
+    /// checker records the result. Negative syntax is handled by `bits_negation`, not by
+    /// passing a signed value or truncating its magnitude here.
     pub(super) fn bits_literal_type(
         &mut self,
         magnitude: Option<u64>,
@@ -134,6 +152,7 @@ impl TypeChecker<'_> {
         slot: TypeId,
         span: radix_lexer::Span,
     ) -> TypeId {
+        // Short-circuit the full-width case: shifting a u64 by 64 is invalid.
         let fits = magnitude.is_some_and(|value| width.bits() == 64 || value >> width.bits() == 0);
         if !fits {
             self.error_issue(
@@ -149,11 +168,15 @@ impl TypeChecker<'_> {
 
     /// Handles unary negation's bits-specific refusals before or after operand checking.
     ///
-    /// `operand_ty == None` selects the pre-check: written integer syntax in an expected
-    /// bits slot emits `bits_literal_out_of_range` and returns that slot type. This path does
-    /// not visit the operand; the caller must still check it for its own diagnostics.
+    /// `operand_ty == None` selects the pre-check, not an unknown operand type: written
+    /// integer syntax in an expected bits slot emits `bits_literal_out_of_range` at the
+    /// operand span and returns that normalized slot type. This is a syntactic refusal even
+    /// for zero or nested negations. It does not visit the operand; `ops::check_unary` still
+    /// checks the operand without that expectation to retain its own diagnostics.
+    ///
     /// `Some(ty)` selects the post-check: a bits operand emits `bits_arithmetic_refused` and
-    /// returns `Some(error_type)`. Other cases return `None` for ordinary numeric negation.
+    /// returns `Some(error_type)`, regardless of `expected`. Other cases return `None` for
+    /// ordinary numeric negation. Neither path annotates HIR or computes a negated value.
     pub(super) fn bits_negation(
         &mut self,
         operand: &HirExpression,
@@ -162,7 +185,8 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         match operand_ty {
             None => {
-                // `-1` into a b8: a negative written integer fits no bN.
+                // Test syntax before numeric typing, so even `-0` is refused as a written
+                // negation rather than admitted by evaluating its magnitude.
                 if self.expected_bits_width(expected).is_some() && Self::is_written_integer(operand)
                 {
                     self.error_issue(
@@ -184,16 +208,24 @@ impl TypeChecker<'_> {
 
     /// Checks an already-typed binary operand pair using the raw-bits operator rules.
     ///
-    /// Equal-width bits compare to boolean or combine bitwise to that bits type. Arithmetic
-    /// is refused. Shifts require bits on the left and an integer count on the right; an open
-    /// count variable is constrained to `numerus`, not to the left operand's bits width.
-    /// `span` identifies the enclosing operand/operator site used for diagnostics.
+    /// Equal-width bits compare to boolean or combine bitwise to the normalized left bits
+    /// type. Arithmetic is refused even at equal widths. Shifts require bits on the left;
+    /// a bits count is a pairing mismatch. Other counts use `ops::integer_shape`, whose
+    /// current `Numerus` classification includes decimal carriers as well as integers.
+    /// A monomorphic count inference variable is constrained to `numerus`, not to the bits width.
+    /// `span` is the diagnostic site chosen by the caller (normally the left operand).
     ///
-    /// Returns `None` when neither operand is bits, or the operator has no rule in this
-    /// helper, so callers must continue ordinary dispatch. A handled mismatch appends a named
-    /// diagnostic: comparisons keep a boolean result for recovery, while arithmetic, bitwise,
-    /// and invalid-shift cases return `Some(error_type)`. Existing error operands suppress
-    /// secondary bits diagnostics. This helper binds count inference but does not visit HIR.
+    /// Returns `None` when neither operand is bits, or the operator has no rule here, so
+    /// callers must continue ordinary dispatch. A handled mismatch appends an
+    /// `OperandTypesInvalid` diagnostic: comparisons keep a boolean result for recovery,
+    /// while arithmetic, bitwise, and invalid-shift cases return `Some(error_type)`.
+    /// Existing error operands suppress secondary bits diagnostics; they do not change a
+    /// comparison's boolean result. Apart from shift-count inference, unknown peers are not
+    /// unified to a bits type.
+    ///
+    /// This helper does not visit HIR or validate the count's value. `ops` rejects foldable
+    /// negative counts before dispatching here; this type result alone proves neither
+    /// nonnegativity nor that the count is smaller than the bits width.
     pub(super) fn bits_binary(
         &mut self,
         op: HirBinOp,
@@ -234,6 +266,8 @@ impl TypeChecker<'_> {
                 if !either_error && lhs_width != rhs_width {
                     self.invalid_operand_types(BITS_OPERAND_MISMATCH, span);
                 }
+                // Keep the predicate's type after a mismatch so enclosing conditions do not
+                // add a boolean-store error to the operand diagnostic.
                 Some(self.bool_type())
             }
             HirBinOp::BitAnd | HirBinOp::BitOr | HirBinOp::BitXor => {
@@ -250,8 +284,8 @@ impl TypeChecker<'_> {
                 if either_error {
                     return Some(self.error_type);
                 }
-                // The count is an integer of any width; a `bN` count or a
-                // `bN` shifted by a non-integer is a mix.
+                // A bits pattern is not a count. Keep pairing errors separate from an
+                // otherwise shaped count that fails the numeric-family check below.
                 if lhs_width.is_none() || rhs_width.is_some() {
                     self.invalid_operand_types(BITS_OPERAND_MISMATCH, span);
                     return Some(self.error_type);
@@ -272,9 +306,11 @@ impl TypeChecker<'_> {
 
     /// Selects the scalar representation compared in a bits conversion.
     ///
-    /// If `listed` is true, peels exactly one dynamic `Type::Array` after resolving inference;
-    /// otherwise returns the resolved type itself. A non-array is also returned unchanged,
-    /// so callers must establish list-to-list shape before using the element result.
+    /// If `listed` is true, peels exactly one dynamic `Type::Array` after resolving outer
+    /// inference and aliases; otherwise returns the resolved type itself. The extracted
+    /// element is not further resolved here. A non-array is also returned unchanged, so
+    /// callers must establish list-to-list shape before using the element result. Access
+    /// markers on the carrier and bounded/ranged lists are not peeled.
     fn bits_conversio_cell(&self, ty: TypeId, listed: bool) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
         if listed && let Type::Array(elem) = self.types.get(resolved) {
@@ -289,8 +325,10 @@ impl TypeChecker<'_> {
     /// floats, including both 16-bit float formats, have fixed widths; primitive `fractus`
     /// is treated as 64-bit. Decimal and arbitrary-precision representations use `Unsized`
     /// even when their names contain a storage width. `None` means this peer is outside these
-    /// rows and must be left to general conversion dispatch. Does not bind inference variables
-    /// or emit diagnostics.
+    /// rows and must be left to general conversion dispatch; this includes policy-wrapped
+    /// and ranged numeric types, which are not reduced to storage widths by this match.
+    /// Does not bind inference variables or emit diagnostics, though resolving existing
+    /// substitutions may path-compress them.
     fn bits_conversio_peer(&self, width: BitsWidth, other: TypeId) -> Option<BitsConversioPeer> {
         use radix_types::NumericWidth as W;
         let other = self.numeric_expected_type(self.resolve_inferred_type(other));
@@ -319,19 +357,25 @@ impl TypeChecker<'_> {
 
     /// Checks dynamic bits-list/text conversions and their recovery or failure-channel context.
     ///
-    /// The source is already typed. `Type::Array` with bits elements of width 8, 16, or 32
-    /// decodes UTF-8, UTF-16, or UTF-32 to `textus`; the reverse direction encodes infallibly.
-    /// Other list elements, scalar bits, and bounded/ranged lists return `None` for general
-    /// conversion dispatch. This helper checks types only, not the validity of encoded data.
+    /// The source is already typed. Admits `Type::Array` with bits elements of width 8, 16,
+    /// or 32 as UTF-8, UTF-16, or UTF-32 decoding rows to `textus`; the reverse direction is
+    /// an infallible encoding row. This is type admission, not a check of encoded contents.
+    /// Outer inference and aliases are resolved, but access markers on text/list carriers
+    /// are not peeled. Non-bits elements, scalar bits, and bounded/ranged lists return
+    /// `None` so general conversion dispatch can consider them.
     ///
-    /// A recognized row returns `Some` of the resolved target. A supplied recovery expression
-    /// is checked in place as a target-typed store in either direction; absent recovery on a
-    /// decode delegates to `convert` for propagation-channel validation. Any diagnostics from
-    /// these delegated checks do not replace the returned target type.
+    /// A recognized row returns `Some` of the resolved target. `Some(recovery)` supplies an
+    /// inline default, checked in place as a target-typed store in either direction. Without
+    /// recovery, only decode requests `check_conversio_propagation_channel` in `convert`.
+    /// Its current failure classifier recognizes `b8` lists as octets, but not `b16`/`b32`
+    /// lists, so that delegation does not validate channels for the latter decodes.
+    /// Diagnostics from recovery/channel checks do not replace the returned target type.
     ///
-    /// Width 64 or any nonempty `params` emits a named conversion refusal and returns
-    /// `Some(error_type)` before checking recovery. An empty hint list is required here;
-    /// text encoding selects its code-unit width from the list element, not an endian hint.
+    /// Width 64 emits `bits_conversion_width_mismatch`; otherwise any nonempty `params`
+    /// emits `bits_via_clause_not_allowed`. Both are `ConversionInvalid` diagnostics at
+    /// `span` and return `Some(error_type)` before checking recovery. Width is checked first
+    /// so an unsupported text representation is not reported merely as a misplaced hint.
+    /// An empty hint list is required: the element width selects the encoding, not byte order.
     pub(super) fn check_bits_text_conversio(
         &mut self,
         source_ty: TypeId,
@@ -340,6 +384,9 @@ impl TypeChecker<'_> {
         recovery: Option<&mut HirExpression>,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
+        // Carrier recognition is deliberately narrower than scalar width lookup: resolve
+        // outer aliases/inference here, but leave non-array and access-marked carriers to
+        // the general conversion dispatcher.
         let is_text = |this: &Self, ty: TypeId| {
             matches!(
                 this.types.get(this.resolve_inferred_type(ty)),
@@ -378,22 +425,33 @@ impl TypeChecker<'_> {
     /// Checks bits/numeric conversion rows for scalars and dynamic list elements.
     ///
     /// Both type handles must belong to this checker and the source must already be typed.
+    /// `convert::check_conversio` tries the direct octet/numeric-list rows first, then calls
+    /// this helper before bits-list/text decoding and the general identity fast path.
+    /// Scalar bits take precedence over list recognition; mixed scalar/list shapes are not
+    /// flattened into element conversions.
+    ///
     /// Scalars or list elements at the same supported binary width reinterpret the pattern
     /// without hints. Scalar width changes and unsized/decimal peers emit a width mismatch.
     /// A width-changing list-to-list row instead requires a recognized endian hint in
-    /// `params`, resolved with the checker's interner. This helper tests for the presence of
-    /// such a hint; syntax and hint-name validation belong to parsing and lowering, not this
-    /// width check. Without an interner, no endian hint is recognized.
+    /// `params`, resolved with the checker's interner. `conversio_has_endian_hint` recognizes
+    /// `be`, `Be`, `le`, or `Le`; this helper tests presence, not hint uniqueness or validity
+    /// of every parameter. Parsing owns clause syntax; lowering checks known hint names and
+    /// target-family eligibility. Without an interner, no endian hint is recognized, even
+    /// when `params` is nonempty.
     ///
-    /// `Some(resolved_target)` means a row was accepted, and `Some(error_type)` means a named
-    /// refusal was appended. `None` delegates unsupported peer shapes to ordinary conversion
-    /// rules and also delegates an identity conversion with no hints. Identity and same-width
-    /// bits conversions refuse any hint. As an additional guard, a hinted numeric-list target
+    /// `Some(resolved_target)` means this pairing was admitted, while `Some(error_type)`
+    /// means a `ConversionInvalid` diagnostic was appended at `span`. Neither erases earlier
+    /// source diagnostics. `None` delegates unsupported peer shapes to ordinary rules and
+    /// also delegates an identity conversion with no hints. Identity and same-width bits
+    /// conversions refuse any hint. As an additional guard, a hinted numeric-list target
     /// without a bits-list source is refused here even when neither side contains bits.
     ///
-    /// Only `Type::Array` is unwrapped for list rows; bounded/ranged carriers are not treated
-    /// as dynamic lists. No expressions are visited or rewritten here. The caller in `convert`
-    /// checks a recovery expression after an accepted result and owns subsequent dispatch.
+    /// Only an outer-alias/inference-resolved `Type::Array` is unwrapped for list rows;
+    /// access-marked, bounded, and ranged carriers are not treated as dynamic lists.
+    /// This checks representation widths, not list length/divisibility or runtime data.
+    /// No expressions are visited or rewritten and no propagation channel is requested.
+    /// After an admitted result, `convert` checks any supplied recovery expression; on a
+    /// local refusal it returns immediately without that check.
     pub(super) fn check_bits_conversio(
         &mut self,
         source_ty: TypeId,
@@ -414,6 +472,8 @@ impl TypeChecker<'_> {
                 Type::Array(_)
             )
         };
+        // An endian clause describes regrouping list storage, not a scalar width change.
+        // Decide the outer shape before inspecting a single element from each list.
         let lists = if scalar.0.is_some() || scalar.1.is_some() {
             false
         } else if (listed(self, source_ty) && is_list(self, target))
@@ -421,9 +481,8 @@ impl TypeChecker<'_> {
         {
             true
         } else {
-            // A numeric list target takes a `via` clause only from a bits
-            // list (the lowering lets the clause through on any numeric list,
-            // since only the checker sees the source).
+            // Lowering admits the clause based on a numeric-list target alone. Only this
+            // phase also knows whether the source is a bits list, which the row requires.
             if has_hint
                 && let Type::Array(elem) = self.types.get(self.resolve_inferred_type(target))
                 && matches!(
@@ -459,6 +518,8 @@ impl TypeChecker<'_> {
             }
             return None;
         }
+        // Unrecognized representations belong to general conversion dispatch, not the
+        // width-mismatch diagnostic shared by the fixed binary representations below.
         let issue = match self.bits_conversio_peer(width, other)? {
             BitsConversioPeer::SameWidth if has_hint => BITS_VIA_CLAUSE_NOT_ALLOWED,
             BitsConversioPeer::SameWidth => return Some(self.resolve_inferred_type(target)),

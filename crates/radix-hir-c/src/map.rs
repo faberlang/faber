@@ -6,15 +6,19 @@
 //! runtime requirements. Optional chaining belongs to `option.rs`; projection sorting belongs
 //! to `list.rs`, and iteration to `stmt.rs`.
 //!
-//! A map is an arena pointer, so ordinary binding aliases it. `runtime/c/faber.h` owns parallel
-//! key/value lists and an open-addressing key index; replacing a key updates its value rather
-//! than adding a duplicate. Storage currently retains insertion order, but callers must not
-//! rely on a map traversal order. Even an empty map allocates an object and its index.
+//! A map is an arena pointer, so ordinary binding aliases it; null denotes optional absence, not
+//! an empty map. `runtime/c/faber.h` owns parallel key/value lists and an open-addressing index.
+//! The lists have equal live lengths and corresponding positions: deletion compacts both, while
+//! replacing a key updates its value rather than adding a duplicate. Storage currently retains
+//! insertion order, but callers must not rely on a map traversal order. Even an empty map allocates
+//! an object, two list objects, and its index.
 //!
 //! Unsupported types, literal forms, and methods return `CodegenError`. Missing bracket keys
 //! trap in generated code; optional reads return none instead. Emission mutates only local
 //! emitter state and builds strings: no files are read or written and no tools are launched.
-//! `lib.rs` assembles the translation unit and threads an arena when recorded helpers allocate.
+//! Partial helper requests and temporary claims survive an error inside the pass, so the caller
+//! discards that pass. `lib.rs` assembles the translation unit and threads an arena when recorded
+//! helpers allocate.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -68,8 +72,8 @@ impl Emitter<'_> {
     /// Emit a fresh map populated by one put statement per object entry, in entry order.
     /// Duplicate keys replace earlier values. Each entry needs an explicit value accepted by
     /// `element`. A computed key and its value are emitted directly as arguments of the same
-    /// C call, without a sequencing prelude between them. The resulting GNU statement expression
-    /// is marked effectful.
+    /// C call, without a sequencing prelude between them; their evaluation order is not established
+    /// by entry ordering. The resulting GNU statement expression is marked effectful.
     ///
     /// # Errors
     /// Rejects shorthand values, spread keys, and class mismatches; key/value emission and
@@ -167,7 +171,9 @@ impl Emitter<'_> {
 
     /// Emit an object key in the map's key class.
     /// String and identifier keys require text and are unescaped as literal text, not resolved
-    /// as bindings. Computed keys use `element` storage checks; spread keys reject.
+    /// as bindings. Computed keys use `element` storage checks; spread keys reject. Symbols must
+    /// belong to the catalog's interner. Unsupported key forms and literal/store errors propagate
+    /// without returning a partially emitted key.
     fn map_key(&mut self, key: &HirObjectKey, k: Elem) -> Result<Operand, CodegenError> {
         match key {
             HirObjectKey::String(symbol) | HirObjectKey::Ident(symbol) => {
@@ -223,7 +229,9 @@ impl Emitter<'_> {
     /// Emit indexed map insertion or replacement as a semicolon-terminated statement.
     /// The caller supplies the base's map classes; key and value use `element` checks. Records
     /// allocation support because insertion may grow storage. Unlike `map_method`'s put path,
-    /// this emits all three operands directly as C arguments without a sequencing prelude.
+    /// this emits all three operands directly as C arguments without a sequencing prelude or
+    /// rejecting multiple effects; it does not establish their source evaluation order. Duplicate
+    /// keys replace values without changing the map's length.
     ///
     /// # Errors
     /// Propagates receiver/key/value lowering, element-store, and helper-spelling errors.
@@ -253,7 +261,8 @@ impl Emitter<'_> {
     /// Requires a resolved map receiver and catalog entry for the method symbol/arity.
     /// Length/emptiness carry receiver effects; helper-call paths sequence receiver and arguments
     /// and mark results effectful. Put returns void, get an optional value, and has/delete truth;
-    /// deleting an absent key returns false rather than trapping.
+    /// deleting an absent key returns false rather than trapping. Delete changes shared map
+    /// storage but needs no arena argument: compaction repairs the index without allocating.
     ///
     /// # Errors
     /// Rejects missing types, catalog misses, non-map receivers, named/spread/marked arguments,
@@ -345,7 +354,9 @@ impl Emitter<'_> {
     /// Emit one-key lookup as an optional map value, with none for an absent key.
     /// Requires exactly one key and a value class with an optional form. Checks the key class,
     /// sequences the receiver and key, registers map support, and wraps the runtime out parameter
-    /// with `optional_call`. Arity, class, or representation failures return `CodegenError`.
+    /// with `optional_call`. Integer payload zero is distinct from absence through a presence flag;
+    /// text payloads use null for absence. No missing-key trap is generated. Arity, class, or
+    /// representation failures return `CodegenError`.
     fn map_get(
         &mut self,
         map: Operand,
@@ -415,6 +426,7 @@ impl Emitter<'_> {
 /// Probe an optional expression type for a supported map key/value pair.
 /// `ty` must belong to `types`. `None` covers a missing type, a non-map class, or a classification
 /// error: this dispatch probe deliberately suppresses diagnostics, so it is not validation.
+/// Out-of-range IDs still panic in type-table lookup; `.ok()` only suppresses returned errors.
 pub(crate) fn map_class(
     types: &radix_types::TypeTable,
     ty: Option<radix_types::TypeId>,

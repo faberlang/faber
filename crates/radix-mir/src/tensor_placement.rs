@@ -3,12 +3,15 @@
 //! Rows distinguish descriptor representation from reserved transfer operations and the
 //! refusal of implicit movement. `layout` owns the host-materialized/device-handle view
 //! descriptors; this module neither allocates buffers nor copies, reads back, or synchronizes
-//! them. An operation enum value is a policy name, not a provider implementation.
+//! them. An operation enum value is a policy name, not a provider implementation. The actual
+//! copy/dispatch/sync/readback protocol is defined by `crate::placement::PlacementHost`; this
+//! table is not that protocol's state machine or a registry of host implementations.
 //!
 //! Accessors expose immutable static slices to reporting and policy tests, with no errors,
 //! diagnostics, or I/O. Missing rows supply no permission to move data. Evidence strings are
-//! retained as text, not checked source links; historical path destinations are not verified
-//! here. Execution and provider capability checks belong at the consuming runtime boundary.
+//! retained as text, not checked source links; some refer to absent source paths. Runtime
+//! compliance is not verified by reading the rows. Execution and provider capability checks
+//! belong at the consuming runtime boundary.
 
 /// One placement facet and its recorded policy status; not an executable transfer rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +62,7 @@ pub enum TensorPlacementStatus {
     /// The placement can be represented by descriptor facts.
     DescriptorSupported,
     /// The policy names an explicit operation but does not deliver its execution here.
+    /// This does not assert that every host lacks an implementation; hosts are not probed here.
     ReservedExplicitOperation,
     /// The policy requires refusal rather than silently moving data.
     FailClosed,
@@ -102,6 +106,8 @@ impl TensorPlacementOperation {
 /// Explicit operation vocabulary in reporting order: copy-in, readback, then synchronization.
 ///
 /// Inclusion reserves a policy concept; it does not imply a provider supports the operation.
+/// Dispatch is not part of this vocabulary: it is work submission rather than a movement or
+/// synchronization facet. The order of this slice does not prescribe a legal call sequence.
 pub const TENSOR_PLACEMENT_OPERATIONS: &[TensorPlacementOperation] = &[
     TensorPlacementOperation::CopyIn,
     TensorPlacementOperation::Readback,
@@ -111,7 +117,8 @@ pub const TENSOR_PLACEMENT_OPERATIONS: &[TensorPlacementOperation] = &[
 /// Recorded descriptor and transfer policy, in presentation order.
 ///
 /// The descriptor-supported rows do not imply host/device movement. Consult the status of
-/// the corresponding transfer facet separately; no row authorizes implicit movement.
+/// the corresponding transfer facet separately; no row authorizes implicit movement. A
+/// `FailClosed` row records a policy requirement but does not itself reject a MIR program.
 pub const TENSOR_PLACEMENT_POLICY_ROWS: &[TensorPlacementPolicyRow] = &[
     TensorPlacementPolicyRow {
         facet: TensorPlacementFacet::HostMaterializedPlacement,

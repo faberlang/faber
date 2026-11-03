@@ -1,15 +1,20 @@
-//! Deterministic derivation of per-device partitions + the execution graph.
+//! Deterministic construction of logical partitions and communication declarations.
 //!
-//! `derive(program, facts)` is a **pure** function: identical `(program,
-//! facts)` produce identical output, byte-for-byte. Every iteration order is
-//! a program order or an ascending id order — nothing here iterates a map or
-//! a set, so the derivation is reproducible across runs and processes.
+//! [`derive`] reads a single-device `DeviceProgram` and declared `PlacementFact` rows, returning
+//! owned partition records and an execution graph. The caller assembles plan-level placement,
+//! constraints, objectives, and version separately. All buffer/value/type IDs must come from the
+//! matching program and semantic tables; no physical device identity or capability is consulted.
 //!
-//! The derivation is also **total**: any input derives a deterministic
-//! result. Consistency rules (missing owners, conflicting replica contracts,
-//! undeclared byte contracts, cycles) belong to the fail-before-launch
-//! validation gate ([`crate::distributed::validate`]), not this function —
-//! this module never rejects and never invents facts.
+//! Construction preserves program, registry first-reference, and fact order where relevant;
+//! partition IDs and copy sets are sorted. Identical ordered inputs yield identical output, not
+//! necessarily identical output after declaration reordering. Launch placement is a fixed
+//! first-resource rule, not an optimizer or a physical scheduler.
+//!
+//! There is no error channel: malformed inputs use documented first-match/default behavior and
+//! can produce an inconsistent plan. Validate the source program and declarations, then the
+//! assembled plan through `distributed::validate`; plan-local validation cannot reconstruct
+//! omitted source facts. Generated operation ordinals must fit `u32`. All work is in host memory,
+//! without diagnostic emission, I/O, device allocation, or submission.
 
 use crate::MirType;
 use crate::abi::MirKernelResourceAccess;
@@ -28,13 +33,20 @@ use crate::layout::MirTensorStorageLayout;
 /// Returns the partition list (ascending by partition id) and the execution
 /// graph. The caller wraps them in a `DistributedExecutionPlan` together
 /// with the declared placement records (constraints/objectives ride the plan,
-/// not the derivation input).
+/// not the derivation input). The source program is borrowed and unchanged; this function
+/// neither validates nor returns evidence of successful validation.
+///
+/// Supply one coherent fact per declared buffer/value, nonzero byte/version contracts for moves,
+/// and replica sets containing their primary. Duplicate buffer facts use the first fact for
+/// resource lookup but still contribute partition/placement rows. An invalid kernel index is
+/// treated as a resource-less launch, not reported. With no facts the partition list is empty,
+/// yet graph launches use `PartitionId(0)`; use `synthesize` for a one-partition wrapper.
 ///
 /// # Derivation rules (deterministic)
 ///
-/// 1. **Partition universe** — every partition referenced by a declared fact
-///    (owner or replica), ascending; the smallest partition is the default
-///    owner for buffers with no declared fact.
+/// 1. **Partition universe** — owners and listed replicas, ascending and deduplicated. A
+///    replicated primary is not added separately: it must occur in the replica list. The
+///    smallest partition is the fallback owner for undeclared buffers, or zero if none exist.
 /// 2. **Launch placement** — a launch runs on the partition owning its first
 ///    write resource's buffer; a launch without a write resource runs on the
 ///    owner of its first resource's buffer; a resource-less launch runs on
@@ -47,21 +59,29 @@ use crate::layout::MirTensorStorageLayout;
 ///    need no transfer — copies are local by contract. Transfers are
 ///    deduplicated per `(buffer, version, source, destination)`. The byte
 ///    count is the value's **declared** byte contract — never invented. A
-///    buffer with no declared fact yields no transfer (an undeclared
-///    cross-device value fails the completeness check of the validation
-///    gate).
-/// 4. **Replicated values** — a replicated buffer referenced on more than
-///    one partition emits one [`CollectiveOperation`] broadcast (primary
-///    replica → all participants) representing the replication composition;
-///    the per-copy moves are composed by the executor from labeled
-///    host-staged transfers + local kernels (no collective library).
+///    buffer with no declared fact yields no transfer. The plan-only validator cannot detect
+///    that omitted move without the source program; callers must establish source completeness.
+/// 4. **Replicated values** — for each replicated registry buffer, participants are the union
+///    of declared replicas and referencing launch partitions. Two or more distinct participants
+///    emit one [`CollectiveOperation`] broadcast from the primary, even if some replicas run
+///    no launch. This declares replication; it does not perform the component copies.
 /// 5. **Barriers** — one barrier per declared result row at its commit
 ///    boundary, with the participant partition set (every partition holding
 ///    or referencing the result's buffer).
 /// 6. **Completion boundaries** — a transfer's boundary references the
-///    result barriers of the moved `(buffer, version)` and the launch that
-///    produces it; the graph's declared commit boundary references every
-///    result barrier and every result's producing launch.
+///    result barriers of the moved `(buffer, version)` and its first writing launch, if any.
+///    No matching producer yields an empty launch list. The graph's boundary lists every result
+///    barrier and deduplicates result-producing launches in result order.
+///
+/// Operation storage order is launches, transfers, broadcasts, then barriers. It is a stable
+/// representation order, not an executable instruction stream: transfers needed by a launch
+/// can appear after that launch record.
+///
+/// # Panics
+///
+/// In overflow-checking builds, transfer/collective ordinal increments panic if their `u32`
+/// counters overflow. Result indices are cast to `u32` for barrier IDs without a checked error;
+/// callers must keep generated operation counts within that identity space.
 #[must_use]
 pub fn derive(
     program: &DeviceProgram,
@@ -70,7 +90,8 @@ pub fn derive(
     let partition_ids = declared_partition_ids(facts);
     let default_owner = partition_ids.first().copied().unwrap_or(PartitionId(0));
 
-    // Typed resources of every launch (parallel to `program.launches`).
+    // Cache resource order once: placement and communication must agree on the same access
+    // facts, and each parallel vector is indexed by program launch position, not LaunchId.
     let launch_resources: Vec<Vec<(BufferId, u32, MirType, MirKernelResourceAccess)>> = program
         .launches
         .iter()
@@ -157,7 +178,9 @@ pub fn derive(
     (partitions, graph)
 }
 
-/// Partition records for every declared partition id, ascending.
+/// Build membership for sorted declared IDs using a launch-position-aligned assignment vector.
+/// Buffer/result membership describes declared copies, not every remotely referenced buffer;
+/// communication operations account for those remote accesses separately.
 fn build_partitions(
     partition_ids: &[PartitionId],
     default_owner: PartitionId,
@@ -242,9 +265,8 @@ fn append_transfers(
     for entry in &registry.buffers {
         let buffer = entry.identity.id;
         let Some(fact) = fact_for(facts, buffer) else {
-            // No declared contract for the buffer: no value/byte facts to
-            // carry on a transfer. The completeness check of the validation
-            // gate rejects a plan with an undeclared cross-device value.
+            // There is no value identity or byte contract to put on a move. Do not invent
+            // either; source completeness must be established outside this constructor.
             continue;
         };
         let owner = buffer_owner(facts, default_owner, buffer);
@@ -302,8 +324,9 @@ fn append_transfers(
     }
 }
 
-/// Append one broadcast per replicated value referenced on more than one
-/// partition, then one barrier per result row at its declared commit boundary.
+/// Append broadcasts for replicated registry buffers with at least two distinct participants,
+/// then one barrier per result row. Participants include idle copy holders, so a replica need
+/// not be referenced by a launch to participate. Parallel slices use program launch positions.
 fn append_collectives_and_barriers(
     facts: &[PlacementFact],
     default_owner: PartitionId,
@@ -376,7 +399,8 @@ fn append_collectives_and_barriers(
     }
 }
 
-/// All distinct partition ids referenced by the declared facts, ascending.
+/// Sorted owners and listed replicas; a replicated primary is included only if listed.
+/// Empty facts produce no partition, rather than implicitly creating the fallback owner.
 fn declared_partition_ids(facts: &[PlacementFact]) -> Vec<PartitionId> {
     let mut ids: Vec<PartitionId> = Vec::new();
     for fact in facts {
@@ -394,7 +418,8 @@ fn declared_partition_ids(facts: &[PlacementFact]) -> Vec<PartitionId> {
     ids
 }
 
-/// The declared fact for a buffer (the first declared fact wins).
+/// The first fact bound to `buffer`, or `None` for undeclared storage.
+/// This deterministic fallback does not establish that repeated facts agree.
 fn fact_for(facts: &[PlacementFact], buffer: BufferId) -> Option<&PlacementFact> {
     facts.iter().find(|fact| fact.buffer == buffer)
 }
@@ -437,7 +462,8 @@ fn buffer_copies(
     }
 }
 
-/// The typed resources of a launch, in kernel resource order.
+/// Resolve the launch's kernel index and retain resource order for first-write placement.
+/// An out-of-range kernel index returns an empty list; source validation must catch it.
 fn launch_resources(
     program: &DeviceProgram,
     launch: &LaunchUnit,
@@ -480,7 +506,8 @@ fn launch_partition(
     default_owner
 }
 
-/// The launch that produces a `(buffer, version)` (first producer wins).
+/// First launch with a write/read-write resource for `(buffer, version)`, or `None`.
+/// Registry version numbers, not semantic write-generation counters, drive this lookup.
 fn producing_launch(program: &DeviceProgram, buffer: BufferId, version: u32) -> Option<LaunchId> {
     program
         .launches
@@ -500,7 +527,8 @@ fn producing_launch(program: &DeviceProgram, buffer: BufferId, version: u32) -> 
         .map(|launch| launch.id)
 }
 
-/// The barrier ids declared at the commit boundary of a `(buffer, version)`.
+/// Every result barrier matching `(buffer, version)`, in result order; empty if unobserved.
+/// Multiple observations can share that pair, so this is not a single-barrier lookup.
 fn barrier_ids_for(
     result_barrier_ids: &[(BufferId, u32, BarrierId)],
     buffer: BufferId,
