@@ -1,5 +1,7 @@
-//! The list window `xs[lo‥hi]` is copied by the Faber emitter, MIR runner,
-//! Cranelift and sexp backend. Other targets reject it by name before emission.
+//! List windows are admitted only by targets with an explicit lowering or
+//! emission path; unsupported targets receive the named
+//! `list_window_unsupported_on_target` diagnostic instead of mis-emitting a
+//! scalar read or failing with an unnamed error.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
