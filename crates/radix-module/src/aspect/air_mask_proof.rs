@@ -1,27 +1,27 @@
-//! Lean proof source and recognizer for AIR additive mask neutrality.
+//! Shape recognition and Lean source generation for additive zero-filled suffix obligations.
 //!
-//! Ownership: the proof *source* — the shared Lean declarations every
-//! mask-neutrality theorem builds on, plus the per-obligation theorem emitter
-//! — and the checked-HIR recognizers that decide whether a call site fits the
-//! lemma. Aspect recognition into report records lives in `report`; running
-//! the generated Lean through the toolchain lives in `lean_checker`.
+//! The report collector resolves method names with the analyzed module's interner and inspects
+//! named combine functions; this file recognizes inline closure bodies and explicit zero seeds.
+//! It returns classifications and source strings, never a checked proof token. The generated
+//! source models a `List Nat` fold, including the scan's final-fold projection, not floating-point
+//! arithmetic, all scan prefixes, tensor masks, or target execution.
 //!
-//! The proof is deliberately structural. It treats the caller-supplied dead
-//! lane count as data, folds `Nat` values with an explicitly supplied neutral
-//! element, and proves only the right-neutral suffix law used by the
-//! zero-fill route. No floating-point type, arithmetic, identity inference, or
-//! execution target belongs here; the model never claims numeric or execution
-//! behavior, only list structure.
+//! Recognition is syntactic: an outer addition with no `HirLiteral::Float` below it is accepted
+//! without checking which parameters its operands use. `FloatText` is not detected by that scan.
+//! The caller must not interpret a shape match as independent proof of numeric neutrality or
+//! semantic AIR admission. Lean acceptance of the generated prelude is not verified here.
 //!
-//! Boundary and effects: recognizers take checked-HIR expressions and return
-//! booleans; the emitters return Lean source strings. Nothing here reads or
-//! writes files, launches tools, or executes anything — the checker owns all
-//! process and filesystem effects.
+//! `report` turns these facts into aspect records, and `lean_checker` assembles the corresponding
+//! prelude and theorem before invoking Lean. These helpers allocate only returned strings, borrow
+//! HIR read-only, perform no I/O, launch no processes, and emit no diagnostics.
 
 use crate::hir::visit::HirVisitor;
 use crate::hir::{HirBinOp, HirExpression, HirExpressionKind, HirLiteral};
 
-/// Reduction family that consumes the additive mask-neutrality lemma.
+/// Select the additive suffix theorem used for a reduction-shaped aspect record.
+///
+/// Both families use the same final-fold equality; selecting `Scan` does not assert equality
+/// of every prefix or establish that a source method was admitted by semantic analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MaskNeutralityFamily {
     /// Fold a caller-built zero-filled suffix to one value.
@@ -31,7 +31,7 @@ pub enum MaskNeutralityFamily {
 }
 
 impl MaskNeutralityFamily {
-    /// Stable proof-source label for this family.
+    /// Return the fixed lowercase report label, `"reduce"` or `"scan"`, without allocation.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -43,10 +43,10 @@ impl MaskNeutralityFamily {
 
 /// Return the proof family for an AIR higher-order reduction method.
 ///
-/// The semantic AIR gate owns eligibility. This helper only recognizes the
-/// two already-admitted additive-combine consumers, `reducta` (a fold) and
-/// `cumulata` (a prefix scan); every other method name returns `None` and
-/// carries no proof obligation.
+/// Exact spellings `reducta` and `cumulata` select fold and scan families. Every other spelling
+/// returns `None`. This is a case-sensitive name lookup only: it checks neither receiver type,
+/// arguments, nor semantic AIR eligibility. The caller must resolve a method symbol with its
+/// own module's interner before passing the spelling here.
 #[must_use]
 pub fn reduction_family(method: &str) -> Option<MaskNeutralityFamily> {
     match method {
@@ -56,12 +56,13 @@ pub fn reduction_family(method: &str) -> Option<MaskNeutralityFamily> {
     }
 }
 
-/// Recognize the narrow additive-combine shape used by the proof line.
+/// Recognize an inline closure with an outer binary addition and no plain float literal below it.
 ///
-/// The recognizer accepts an inline closure whose body is an addition.  Named
-/// paths are resolved by the report builder against the complete HIR module;
-/// this low-level helper does not admit an uninspected path.  Float literals
-/// are rejected even when nested inside the closure body.
+/// This does not check closure arity, parameter usage, operand types, or a general mathematical
+/// identity. Only `HirLiteral::Float` is excluded by the subtree scan, not `FloatText` or paths
+/// to floating-point values. A path or block-bodied closure returns `false`; the report builder
+/// separately resolves named functions against module items. `false` is a shape decline, not a
+/// diagnostic or proof that the source combine is nonadditive.
 #[must_use]
 pub fn is_additive_combine(expr: &HirExpression) -> bool {
     match &expr.kind {
@@ -70,24 +71,27 @@ pub fn is_additive_combine(expr: &HirExpression) -> bool {
     }
 }
 
-/// The proof line admits only the explicit integer zero seed.  This keeps a
-/// neutral element from being inferred and makes float reductions impossible
-/// to admit accidentally.
+/// Return whether the seed is exactly `HirLiteral::Int(0)`.
+///
+/// Paths, folded-looking expressions, negated zero, and float zero are not accepted. The
+/// recognizer does not consult the expression's type, infer identities, or evaluate constants;
+/// accepting the seed alone says nothing about the combine operation's numeric carrier.
 #[must_use]
 pub fn is_integer_zero_seed(expr: &HirExpression) -> bool {
     matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Int(0)))
 }
 
-/// The additive body admitted by the recognizer: a binary addition with no
-/// float literal anywhere inside. Shared with the report builder, which uses
-/// it to resolve named combine functions against the whole module.
+/// Accept an outer `Add` expression when `contains_float` finds no plain float literal below it.
+/// Shared by inline closure recognition and the report builder's named-function inspection;
+/// neither path establishes that the two operands are exactly the combine parameters.
 pub(crate) fn is_additive_body(expr: &HirExpression) -> bool {
     matches!(expr.kind, HirExpressionKind::Binary(HirBinOp::Add, _, _)) && !contains_float(expr)
 }
 
-/// Visitor that reports whether any float literal appears in the subtree.
-/// Used to keep float reductions out of the admitted additive shape even when
-/// the float hides inside a closure body.
+/// Search the whole expression subtree for the plain `Float` literal variant.
+///
+/// The visitor continues after a hit so it needs no special subtree-control machinery. This
+/// syntactic filter is not a floating-point type/effect analysis and does not match `FloatText`.
 fn contains_float(expr: &HirExpression) -> bool {
     struct FloatFinder(bool);
 
@@ -110,8 +114,12 @@ fn contains_float(expr: &HirExpression) -> bool {
 /// `dead` is caller-provided. The generated proof never constructs a mask in
 /// the AIR region; `zeroFilledSuffix` models only the already-materialized
 /// boundary value supplied to the reduction. Both theorems state the same
-/// suffix law; the scan form exists so a scan obligation discharges under its
-/// own name without re-proving the fold lemma.
+/// suffix law; the scan form gives that final-fold projection a separate theorem name, not a
+/// proof of a scan implementation. Include this source before any emitted per-record theorem.
+///
+/// The generic `foldNeutralSuffix` statement quantifies a neutral element separately from the
+/// zero hardcoded by `zeroFilledSuffix`. The generalized statement's validity is not verified;
+/// returning this string must not be confused with successful Lean checking.
 pub const MASK_NEUTRALITY_PRELUDE: &str = r"-- Machine-checked structural evidence for the AIR maskless zero-fill route.
 -- The caller supplies the dead-lane count; this module performs no mask construction.
 def foldWith (combine : Nat → Nat → Nat) (seed : Nat) (values : List Nat) : Nat :=
@@ -152,12 +160,13 @@ theorem additiveScanMaskNeutrality (live : List Nat) (dead : Nat) :
   exact additiveReduceMaskNeutrality live dead
 ";
 
-/// Emit one real theorem for a recognized mask-neutrality obligation.
+/// Emit a theorem instantiating the selected family's final-fold suffix law.
 ///
-/// The theorem restates the suffix law for arbitrary `live`/`dead` under the
-/// caller-chosen name and discharges by instantiating the family's master
-/// theorem from the prelude. Output is Lean source for the checker to
-/// compile; nothing is executed here.
+/// The caller must supply a valid, fresh Lean declaration name and include
+/// `MASK_NEUTRALITY_PRELUDE` in the surrounding source. `name` is interpolated verbatim without
+/// escaping or syntax checks. The returned source quantifies arbitrary `live`/`dead`; it does
+/// not inspect a source callback or validate its arithmetic. There is no failure result and
+/// no Lean invocation here; the checker must establish whether the assembled source is accepted.
 #[must_use]
 pub fn emit_mask_neutrality_theorem(name: &str, family: MaskNeutralityFamily) -> String {
     let theorem = match family {
