@@ -2526,6 +2526,10 @@ help = "make the expression type match the expected type"
 message = "index shapes are incompatible"
 help = "make the expression type match the expected type"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "a runtime tensor extent cannot satisfy a fixed call parameter extent"
+help = "Declare the callee with a `<size N>` generic parameter and use `tf32[N]`, or pass a tensor with a literal extent such as `tf32[4]`"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "invalid cast"
 help = "make the expression type match the expected type"
