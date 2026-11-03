@@ -7,13 +7,16 @@
 //! sequenced C source, a result class, and the union of source-call effects.
 //!
 //! Text is a pointer to NUL-terminated UTF-8 bytes with a preceding runtime header
-//! containing byte and code-point counts. Length, indices, and slice endpoints use
-//! code points, not bytes or grapheme clusters. `runtime/c/faber.h` owns bounds
+//! containing byte and code-point counts; a nullable optional must be unwrapped
+//! before it reaches this boundary. Length, indices, and slice endpoints use code
+//! points, not bytes or grapheme clusters. `runtime/c/faber.h` owns bounds
 //! traps, allocation, and transformations; for example, case mapping there refuses
 //! non-ASCII input at runtime. This module records read/allocation requirements for
 //! `helpers.rs` but performs no file I/O or tool execution. Unsupported signatures,
 //! argument forms, or index classes return named `CodegenError` rejections rather
-//! than an approximate byte-wise operation.
+//! than an approximate byte-wise operation. A rejection may leave helper requests
+//! and temporary names changed; the enclosing pass must be abandoned. Display and
+//! concatenation belong to `text.rs`, not to this receiver-operation dispatcher.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -42,11 +45,14 @@ enum Call {
     Case(bool),
     /// Remove runtime-defined Unicode whitespace from both ends.
     Trim,
-    /// Split on a text delimiter, producing a list of text.
+    /// Split on a text delimiter, producing a list of text. The runtime keeps empty
+    /// pieces; an empty delimiter yields code points with empty pieces at both ends.
     Split,
-    /// Replace occurrences of one text with another.
+    /// Replace nonoverlapping occurrences of one text with another. An empty search
+    /// text matches at every code-point boundary, including both ends.
     Replace,
     /// Copy a clamped, half-open code-point interval given two integer endpoints.
+    /// Negative endpoints trap; a nonincreasing interval returns empty text.
     Slice,
     /// Read one code point as text; invalid positions trap in the runtime.
     At,
@@ -56,7 +62,9 @@ impl Call {
     /// Pair the result class with the support facility the emitter must request.
     ///
     /// `TextRead` requires no arena; `TextAlloc` marks the program as allocating
-    /// even when a particular runtime input takes a nonallocating fast path.
+    /// even when a particular runtime input takes a nonallocating fast path. This
+    /// classification is independent of `Operand::effect`, which tracks the supplied
+    /// source expressions rather than runtime allocation or bounds traps.
     fn result(self) -> (Value, Helper) {
         match self {
             Call::Length => (Value::Int, Helper::TextRead),
@@ -105,15 +113,23 @@ impl Emitter<'_> {
     /// `self.types`. Catalog lookup uses the interned method spelling and argument
     /// count, rather than a separate table of locale spellings. The receiver and
     /// arguments are sequenced together when source calls require ordering.
-    /// Optional text reads are deliberately excluded: `At` returns text or traps,
+    /// Optional text reads are deliberately excluded: `Call::At` returns text or traps,
     /// not an optional result. Queries request `TextRead`; transformations and
     /// splitting request `TextAlloc` and therefore the hidden arena parameter.
+    /// Integer positions retain either their signed or exact carrier: runtime index
+    /// helpers accept `faber_i128`, so this path does not narrow them through an
+    /// `int64_t` store. Truth results retain the parentheses required by statement
+    /// conditions, including when sequencing introduces a statement expression.
     ///
     /// # Errors
     /// Rejects missing catalog entries, noncollection intrinsics, named/spread/marked
     /// arguments, and operations outside the supported arity/class combinations.
     /// Propagates argument-emission and sequencing errors. Runtime bounds and input
     /// restrictions are checked by the selected helper, not by this Rust method.
+    ///
+    /// # Panics
+    /// Type or symbol lookups can panic for foreign/out-of-range IDs. Receiver
+    /// wrapper chains used by intrinsic lookup must terminate.
     pub(crate) fn text_method(
         &mut self,
         receiver: Operand,
@@ -136,6 +152,8 @@ impl Emitter<'_> {
         let IntrinsicMirKind::Collection(op) = entry.mir_kind else {
             return Err(unsupported("text method outside the subset"));
         };
+        // C may evaluate call arguments in either order; sequencing must include
+        // the receiver, not just the explicit source arguments.
         let mut operands = vec![receiver];
         for arg in args {
             operands.push(self.expr(&arg.expr)?);
@@ -198,11 +216,15 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(effect))
     }
 
-    /// Emit a total text index read as a one-code-point text value.
+    /// Emit a trapping text index read as a one-code-point text value.
     ///
     /// `base` must already be a text operand. Integer and exact-integer index
     /// carriers are accepted; the runtime rejects negative or out-of-bounds values.
     /// Records text allocation and sequences the base before the index when needed.
+    /// This path does not manufacture an optional result or check the base class;
+    /// `list_read` and `asserted_index` select it only after finding `Value::Text`.
+    /// The result propagates both input effect flags, not a new flag for the trap
+    /// or allocation performed by `faber_text_at`.
     ///
     /// # Errors
     /// Rejects a noninteger index and propagates expression/sequencing errors.
