@@ -5,11 +5,16 @@
 //! proof generation, and coverage classification belong to `crate::aspect`; product adapters own
 //! rendering and exit status. No target code is emitted and the source program is not executed.
 //!
-//! Analysis failure returns no coverage. Once analysis succeeds, missing tools and checker failures
-//! are coverage outcomes rather than compiler diagnostics. Success requires at least one coverage
-//! entry and every entry to be `Proven`; an empty report is not a proof. Analysis can read locale,
-//! import, and manifest files. A configured Lean checker can write temporary projects, invoke
-//! `lake`/`lean`, and kill a timed-out build; cleanup is best effort in the checker.
+//! `report_hir_aspects` in `crate::aspect` owns recognition of the analyzed module's HIR; imported
+//! provider carriage is not separately traversed by this service. Coverage therefore describes
+//! the reported obligations, not a proof of the whole package or of runtime behavior.
+//!
+//! Analysis failure returns no coverage. Once analysis returns an `AnalyzedModule`, missing tools
+//! and checker failures are coverage outcomes rather than compiler diagnostics. The success flag
+//! requires nonempty, entirely `Proven` coverage; it does not recheck retained diagnostic severity.
+//! Analysis can read locale, import, and manifest files. A configured Lean checker can write
+//! temporary projects, invoke `lake`/`lean`, and kill a timed-out build; cleanup is best effort in
+//! the checker.
 
 use crate::aspect::{
     HirAspectBackendKind, HirAspectCheckResult, HirAspectCheckStatus, HirAspectCoverageReport, HirAspectCoverageStatus,
@@ -30,12 +35,17 @@ const LEAN_UNSET_SUMMARY: &str = "no Lean checker was configured";
 pub struct VerifySourceResult {
     /// `None` if import preparation or source analysis failed; otherwise `Some`, even when the
     /// report has no entries or the checker is unavailable. Presence alone does not mean proven.
+    /// Entries use the coverage report's canonical span/aspect/status/node order, not checker
+    /// order.
     pub coverage: Option<HirAspectCoverageReport>,
     /// Preparation/analysis diagnostics in producer order, possibly empty or warning-only.
+    /// A returned module can also retain late analysis errors; they are not filtered here.
     /// Checker evidence lives in `coverage`, not in this vector.
     pub diagnostics: Vec<Diagnostic>,
-    /// True only after successful analysis with nonempty, entirely `Proven` coverage.
-    /// Failed, skipped, abstracted, and empty coverage all yield false.
+    /// True only when analysis returned a module and coverage is nonempty and entirely `Proven`.
+    /// Failed, skipped, abstracted, and empty coverage all yield false. Does not independently
+    /// inspect diagnostic severity or apply warning-denial policy; callers must inspect both
+    /// channels when deciding whether source is acceptable.
     pub success: bool,
 }
 
@@ -48,8 +58,9 @@ pub struct VerifySourceResult {
 ///
 /// # Errors
 ///
-/// Failures are carried in [`VerifySourceResult`], not a Rust `Result`: preparation/analysis
-/// errors suppress coverage, while checker failures remain in coverage with `success == false`.
+/// Failures are carried in [`VerifySourceResult`], not a Rust `Result`: an error return from
+/// preparation/analysis suppresses coverage, while checker failures remain in coverage with
+/// `success == false`. Retained diagnostics from a returned module are not reclassified.
 #[must_use]
 pub fn verify_source(name: &str, source: &str, checker_config: Option<LeanAspectCheckerConfig>) -> VerifySourceResult {
     verify_source_with_config(name, source, checker_config, &Config::default().with_dev_locale_root())
@@ -57,8 +68,11 @@ pub fn verify_source(name: &str, source: &str, checker_config: Option<LeanAspect
 
 /// Analyze and verify source under a caller-supplied driver configuration.
 ///
-/// Clones `locale_config` into a new session, preserving its reader-pack root, loader, and other
-/// analysis policy. The caller must supply the locale resources required by frontmatter. `name`
+/// Clones `locale_config` into a new session, preserving its reader-pack root, loader, target,
+/// and other analysis policy. Despite the parameter name, this is not a locale-only override:
+/// driver qualification uses the configured target. Warning-denial promotion is not applied here,
+/// because the service analyzes source without entering `compile_analyzed`.
+/// The caller must supply the locale resources required by frontmatter. `name`
 /// is the diagnostic/import origin: an existing file enables file-backed import preparation,
 /// while other names use the default import contract. The supplied root text is not reread.
 ///
@@ -70,8 +84,11 @@ pub fn verify_source(name: &str, source: &str, checker_config: Option<LeanAspect
 /// # Errors
 ///
 /// Preparation or analysis failure returns diagnostics, `coverage: None`, and `success: false`.
-/// Otherwise analysis diagnostics accompany `Some(coverage)`. Missing tools, timeout, checker
-/// errors, or unproven entries make success false through coverage, not this diagnostic list.
+/// Otherwise retained analysis diagnostics accompany `Some(coverage)`, without a separate severity
+/// check by this service. Missing tools, timeout, checker errors, or unproven entries make success
+/// false through coverage, not this diagnostic list.
+/// Toolchain absence, checker errors, and timeout become `Abstracted` entries rather than claims
+/// that the obligation is false. A checker refutation becomes `Failed`; both prevent success.
 #[must_use]
 pub fn verify_source_with_config(
     name: &str,
@@ -92,7 +109,8 @@ pub fn verify_source_with_config(
 }
 
 /// Recognize aspects in one analyzed HIR/type pair and preserve report order when checking.
-/// The summarizer pairs results with recognized records by position, not by a fresh name lookup.
+/// The summarizer pairs results with recognized records by position, not by a fresh name lookup;
+/// its final coverage constructor then sorts entries independently for deterministic reporting.
 fn coverage_for_analysis(
     analysis: &AnalyzedModule,
     checker_config: Option<LeanAspectCheckerConfig>,
@@ -117,6 +135,8 @@ fn coverage_proves_success(coverage: &HirAspectCoverageReport) -> bool {
 
 /// Supply one unavailable result per recognized record so coverage retains every obligation.
 /// Other record kinds are classified by the summarizer without consuming a checker result.
+/// A `None` checker request must retain recognized obligations as abstracted coverage rather than
+/// filter them out: otherwise disabling the checker could make an incomplete report look proven.
 #[must_use]
 fn checker_unavailable_results(report: &HirAspectReport) -> Vec<HirAspectCheckResult> {
     report
