@@ -10,8 +10,10 @@
 //! snapshot or a sandbox against concurrent path changes.
 //!
 //! Loading reads one UTF-8 file, peels frontmatter, selects its reader pack,
-//! and returns parsed syntax with its own interner and body-relative spans.
-//! Diagnostic line numbers, unlike syntax spans, are adjusted to the raw file.
+//! and returns parsed syntax with its own interner and body-relative byte spans.
+//! Only diagnostic line fields are shifted to the raw file: spans, columns,
+//! and excerpts still describe the body. The lexer requires a body no larger
+//! than `u32::MAX` bytes; this loader does not enforce that bound on direct loads.
 //! It does not resolve imports or establish analyzed HIR. The `analyze` module
 //! consumes these results to build `PackageFile` values and the package graph;
 //! manifest/frontmatter compatibility rules live in `frontmatter`.
@@ -56,6 +58,10 @@ use radix_module::diagnostics::DiagnosticConvert;
 /// and its spans index `body`, not `raw_source`. This is untyped syntax, not a
 /// certificate of successful semantic analysis.
 ///
+/// `body` must fit the lexer's `u32` span coordinates. Directory discovery's
+/// metadata-byte limit normally bounds its inputs, but a standalone call to
+/// [`load_package_source`] does not check the body length before lexing.
+///
 /// Fields are public for transfer into the package carrier; manual construction
 /// must preserve the same text, offset, and interner relationships.
 pub struct LoadedPackageSource {
@@ -65,6 +71,8 @@ pub struct LoadedPackageSource {
     /// May be empty; equals `raw_source` when there is no frontmatter.
     pub body: String,
     /// Byte offset where `body` begins in `raw_source`; zero without frontmatter.
+    /// `body` is the exact suffix at this UTF-8 boundary, not rewritten source.
+    /// Add this offset to a body-relative span to locate the same bytes in the raw file.
     pub body_byte_offset: u32,
     /// Parsed `+++` metadata, or `None` when the file has no frontmatter block.
     /// `Some` may contain an empty table; presence does not imply a locale declaration.
@@ -75,11 +83,13 @@ pub struct LoadedPackageSource {
     /// to the driver's English default or failing. The optional carrier also
     /// permits manually constructed values with no retained pack.
     pub locale_pack: Option<radix_module::locale::LocalePack>,
-    /// Whether reader selection was explicit in config, manifest, or frontmatter.
+    /// Whether config explicitly selects a reader, the manifest declares a locale,
+    /// or frontmatter contains a locale key.
     ///
-    /// The default pack alone is not a declaration. Analysis uses this flag to
-    /// distinguish a deliberate selection from a default eligible for advisory
-    /// wrong-locale detection; it does not record which declaration won.
+    /// A configured pack without the explicit flag does not alone set this bit.
+    /// Analysis uses it to distinguish a declaration from a default eligible for
+    /// advisory wrong-locale detection; it does not record which selection won.
+    /// With an explicit override, even a non-string frontmatter locale is bypassed.
     pub locale_declared: bool,
     /// Successfully parsed, not yet resolved or typechecked source program.
     pub program: Program,
@@ -109,6 +119,8 @@ pub struct LoadedPackageSource {
 /// These failures accumulate and suppress the entire path result. Exceeding
 /// either source limit, including byte-count overflow, returns immediately with
 /// a single limit diagnostic instead of any previously accumulated failures.
+/// Result paths are sorted, but traversal and diagnostic order follow filesystem
+/// iteration and are not guaranteed to be stable.
 pub fn package_source_files(
     source_root: &Path,
     include_proba: bool,
@@ -170,6 +182,8 @@ pub fn package_source_files(
                         MAX_PACKAGE_SOURCE_FILES.to_string(),
                     )]);
                 }
+                // Metadata bounds selected bytes before any source contents are loaded. This
+                // is deliberately not a read-size guarantee: later reads can observe changed files.
                 let byte_length = match fs::metadata(&path) {
                     Ok(metadata) => metadata.len(),
                     Err(error) => {
@@ -263,9 +277,11 @@ mod source_files_test;
 /// `manifest`, when present, must describe this file's package. It supplies
 /// frontmatter compatibility checks and enables bodyless functions only when
 /// `build.kind` is `lib`. This function neither discovers nor validates the
-/// whole manifest, and does not apply directory-discovery size limits. It also
-/// does not check the path's extension or canonical containment; discovery and
-/// import-resolution callers own those checks.
+/// whole manifest, and does not apply directory-discovery size limits. Callers
+/// must keep the peeled body within the lexer's `u32::MAX` byte span range; no
+/// equivalent per-file length check is performed here. The path's extension and
+/// canonical containment are not checked either; discovery and import-resolution
+/// callers own those checks.
 ///
 /// Reader selection first honors `config.locale_pack_explicit`, taking its pack
 /// and bypassing frontmatter locale checks. Without that override, selection is
@@ -279,16 +295,19 @@ mod source_files_test;
 /// Appends this file's diagnostics without clearing existing entries. Existing
 /// errors do not prevent a successful return for this file. Lexer and parser
 /// spans remain body-relative; newly produced diagnostic line numbers are
-/// adjusted for frontmatter, leaving prior diagnostics untouched. Warnings and
-/// locale advisories can accompany `Some`, so success does not imply an empty
-/// diagnostic collection. Import binding, semantic analysis, and HIR construction
-/// happen later; the returned syntax has not had package import names filled in.
+/// adjusted for frontmatter, leaving prior diagnostics untouched. This adjusts
+/// only present line fields; diagnostic byte spans remain relative to `body`.
+/// Warnings and locale advisories can accompany `Some`, so success does not imply
+/// an empty diagnostic collection. Import binding, semantic analysis, and HIR
+/// construction happen later; the returned syntax has not had package import
+/// names filled in.
 ///
 /// # Errors
 ///
-/// Returns `None` after appending diagnostics for read/UTF-8 failures, malformed
-/// frontmatter, manifest conflicts, unavailable or invalid reader packs, lexer
-/// errors, parser errors, or a successful parse lacking a program. Failed parses
+/// Returns `None` after appending diagnostics for read/UTF-8 failures, rejected
+/// frontmatter delimiters or BOMs, invalid frontmatter TOML, manifest conflicts,
+/// unavailable or invalid reader packs, lexer errors, parser errors, or a
+/// successful parse lacking a program. Failed parses
 /// are not returned as recovered syntax. A locale-loader error is forwarded as
 /// supplied, so the callback is responsible for its own diagnostic file context.
 pub fn load_package_source(
@@ -346,9 +365,8 @@ pub fn load_package_source(
     // Keep earlier files' diagnostics untouched when translating body-relative
     // lines back to physical lines, including an inserted wrong-locale note.
     let source_diagnostic_start = diagnostics.len();
-    // A wrong-locale read can hide behind lex and parse errors. The note is
-    // advisory only; it never retries parsing under another reader pack.
-    // Retain the effective default pack so later analysis uses the same reader.
+    // Retain the effective default pack so later analysis uses the same reader;
+    // otherwise a pack-less parse and a defaulted analysis could disagree on spellings.
     let locale_pack = match locale_pack {
         Some(pack) => Some(pack),
         None => match radix_module::driver::default_code_pack(config) {
@@ -359,6 +377,8 @@ pub fn load_package_source(
             }
         },
     };
+    // A wrong-locale read can hide behind lex and parse errors. Keep the probe lazy so
+    // successful parses pay no alternate-reader cost; its note never retries this parse.
     let other_locale_note = || {
         if locale_declared {
             return None;
