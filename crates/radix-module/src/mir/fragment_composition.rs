@@ -7,6 +7,12 @@
 //! This file adds no rewriting or validation: it restores the shared import scope for the
 //! composition and corpus tests below. The parent `mir` module includes it only in test builds;
 //! production orchestration reaches the implementation through `mir::lower`.
+//!
+//! Composition changes the function vector, not the borrowed role/metadata maps. Preserve those
+//! maps in the same ID namespace and rebuild the validation boundary after rewriting. Explicit
+//! budgets bound expansion per function; zero is a real limit, and exhaustion is not permission
+//! to retain a device call. The re-export also exposes a thread-local budget override for tests;
+//! no adapter code performs I/O, renders diagnostics, or executes a composed function.
 
 /// Forward the API owned by `radix_mir_lower::fragment_composition` without additional checks.
 pub use radix_mir_lower::fragment_composition::*;
