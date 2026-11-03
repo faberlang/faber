@@ -1,28 +1,36 @@
-//! Call-site instantiation of generic callable signatures.
+//! Call-site instantiation and shared substitution of generic callable types.
 //!
-//! `call.rs` supplies a resolved `FuncSig`, lowered explicit generic arguments,
-//! mutable HIR value arguments, and an optional expected result type. This module
-//! creates per-call type/index witnesses, checks arguments and the result context,
-//! applies defaults, and validates domains, bounds, and alternate-exit handling.
+//! Call and intrinsic checking supply a resolved `FuncSig`, lowered explicit
+//! generic arguments, mutable HIR value arguments, and an optional expected
+//! result type. This module creates per-call type/index witnesses, checks the
+//! arguments and result context, applies defaults, and validates domains, bounds,
+//! and alternate-exit handling. Its substitution routines also serve nominal
+//! field, method, pattern, and contract checking without running that pipeline.
 //! Declaration collection and name resolution live upstream; argument stores and
 //! access markers live in `call.rs`/`store.rs`, and index solving in `index_infer.rs`.
 //!
 //! Inputs must use this checker's type arena, interner, and declaration identities.
+//! Signatures supply descriptors in declaration order, with defaults trailing
+//! within each sort. Alias/substitution chains and recursively traversed structural
+//! types must be acyclic; nominal definitions are not expanded by substitution.
 //! Each instantiation shares one witness per generic symbol and freshens anonymous
-//! parameter extents, without rewriting the declared signature. Borrowed enclosing
-//! type parameters stay rigid; the intrinsic-method path also leaves size terms
-//! rigid. Body checking, rather than call instantiation, owns generic declarations.
+//! parameter extents without rewriting the declared signature. Borrowed enclosing
+//! type parameters stay rigid; the intrinsic-method path does not solve size terms.
 //!
 //! Checking annotates or rewrites argument HIR, updates inference state, appends
 //! diagnostics, and may record `TypeTable::resolved_generic_calls`, deferred tensor
-//! edge-policy calls, and runtime size bindings in `ShapeObligationTable`. Runtime
-//! sources stay separate from generic instance keys for later MIR lowering. These
-//! are recoverable operations: many failures return the shared error type, but
-//! some retain a known result type to avoid cascades. A returned type or recorded
-//! call is therefore not proof of error-free analysis; the diagnostic list is
-//! authoritative. Substitution helpers allocate arena entries without diagnosing.
-//! No files are read and no processes are launched here; arena IDs are assumed
-//! valid and out-of-range IDs can panic in arena accessors.
+//! edge-policy calls, and runtime size bindings in `ShapeObligationTable`. Complete
+//! binding vectors preserve descriptor order; runtime operands belong in the shape
+//! side table rather than specialization keys. `expr.rs` installs the call's HIR ID
+//! for those call-keyed facts. `tensor_edge_policy_generic.rs` discharges deferred
+//! policy calls after body checking; analyzed HIR carries resolved call and size
+//! facts toward MIR lowering.
+//!
+//! Failures do not roll back mutations. Many return the shared error type; others
+//! retain a known result type to avoid cascades. A returned type or recorded call
+//! is not proof of error-free analysis: diagnostics remain authoritative.
+//! Substitution alone allocates arena entries without diagnosing. No files are
+//! read and no processes are launched here. Invalid IDs can panic in arena accessors.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -99,14 +107,20 @@ impl TypeChecker<'_> {
     /// `sig` and `explicit_type_args` must belong to this checker; the latter
     /// uses the lowered explicit-size encoding, not just ordinary type IDs.
     /// An empty list requests inference. `expected == None` supplies no result
-    /// context. Arguments are checked in place and may gain store conversions.
+    /// context. Size markers require the matching interner to decode their
+    /// lowered spelling. Arguments are checked in place and may gain store
+    /// conversions; the declared signature is borrowed and never rewritten.
     /// This synthesized-signature path retains no stable callee identity and
     /// does not diagnose scalar-function lifting attempts specially.
     ///
     /// Returns the resolved result type or a recovery type and appends errors
     /// to the checker. Even a non-error return can accompany diagnostics.
     /// Generic-call and runtime-size facts are recorded when available; callers
-    /// must install `current_shape_call` to retain call-keyed obligations.
+    /// must install `current_shape_call` to retain call-keyed obligations and
+    /// separate runtime size sources from specialization witnesses. If descriptor
+    /// resolution completes, even a nongeneric signature records an empty binding
+    /// vector. An inferred root still unbound without a default prevents a
+    /// complete record.
     pub fn check_instantiated_call(
         &mut self,
         sig: &FuncSig,
@@ -138,6 +152,8 @@ impl TypeChecker<'_> {
     /// fields as well as methods without a known declaration. `axis_override`
     /// supplies declared axis flags by value-argument ordinal; `None` means no
     /// override and missing entries in a supplied slice are treated as false.
+    /// With no override or callee identity, axis-marker checking is disabled,
+    /// rather than treating every parameter as non-axis.
     /// Does not enable the scalar-user-function lifting diagnostic.
     pub fn check_instantiated_call_marked(
         &mut self,
@@ -172,9 +188,9 @@ impl TypeChecker<'_> {
     /// `ResolvedGenericCall::callee`, which remains absent on this path.
     ///
     /// `axis` overrides declared axis flags in value-argument order; missing
-    /// entries are false. Without it, this user-function path does not look up
-    /// axis flags by `policy_callee`. Argument HIR, inference, diagnostics, and
-    /// generic/shape side tables may be updated even when checking fails.
+    /// entries are false. This path does not look up flags by `policy_callee`;
+    /// without a slice, axis-marker checking is disabled. Argument HIR, inference,
+    /// diagnostics, and generic/shape side tables may be updated even on failure.
     pub fn check_user_function_call(
         &mut self,
         sig: &FuncSig,
@@ -299,6 +315,10 @@ impl TypeChecker<'_> {
     /// Explicit-argument validation precedes value checking; arguments and the
     /// expected result constrain holes before defaults are applied. Final
     /// domain/bound/error-channel checks consume those completed witnesses.
+    /// Only parameter types are freshened for anonymous extents. The result and
+    /// alternate exit still receive named generic substitution, but their
+    /// anonymous extent IDs are copied from the declaration. The rigid-method
+    /// wrapper skips freshening and binding-vector resolution altogether.
     /// Failures do not roll back inference, HIR, or side-table entries.
     fn check_instantiated_call_impl(
         &mut self,
@@ -426,10 +446,11 @@ impl TypeChecker<'_> {
                 self.current_store_expr = store_expr;
             }
         }
-        // Inference is complete, so declared defaults now bind every
-        // still-unbound parameter and the complete ordered vector is recorded
-        // for downstream specialization. A defaulted hole counts as bound, so
-        // the rejections below only fire for genuinely unresolved slots.
+        // Arguments and the result context take precedence over defaults.
+        // Resolve descriptors in order, binding a default only for an unbound
+        // root. A default can be applied only if every earlier descriptor yielded
+        // a witness. An incomplete vector is not a specialization record;
+        // earlier bindings still remain visible to the checks below.
         if solve_shape_params
             && let Some(mut bindings) = self.resolve_generic_bindings(
                 &sig,
@@ -485,9 +506,9 @@ impl TypeChecker<'_> {
         if self.reject_inferred_type_arg_domain_misses(&sig, &param_vars, span) {
             return self.error_type;
         }
-        // Every witness must nominally declare its parameter's bounds.
-        // The call's result type stays known, so a miss reports once
-        // without cascading into the surrounding binding.
+        // Bound failures preserve the known result to avoid a second error in
+        // the surrounding binding. Contract checking accepts declared nominal
+        // membership as well as its builtin exceptions.
         self.reject_bound_misses(&sig, &param_vars, span);
         if self.reject_failable_call(&sig, span) {
             return self.error_type;
@@ -566,8 +587,11 @@ impl TypeChecker<'_> {
     /// by marker: an unmarked argument binds the next Typus param, a `size`
     /// argument binds the next magnitudo param, and the two cursors advance
     /// independently. Every Typus slot the list leaves unbound falls to a
-    /// fresh infer, and every unbound size slot stays an index hole, both
-    /// solved from the arguments.
+    /// fresh infer, and every unbound size slot stays an index hole. Both maps
+    /// are solved from arguments and the result context, then defaults.
+    /// Arity/sort checks and explicit finite-domain checks must already have
+    /// accepted the list. An undecodable size name leaves its hole available to
+    /// inference and is not marked explicit; this helper emits no rejection.
     fn bind_explicit_type_args(
         &mut self,
         sig: &FuncSig,
@@ -976,6 +1000,8 @@ impl TypeChecker<'_> {
     /// Composite types rebuild as in `substitute_type_params`; generic symbols
     /// and unhandled leaves retain their original identity. Nominal definitions
     /// are not expanded. `holes` preserves sharing outside nested function types.
+    /// This traversal does not descend into `Atomic`; interval reconstruction
+    /// uses the default step rather than retaining the declared step index.
     fn freshen_anonymous_type_holes(
         &mut self,
         ty: TypeId,
@@ -1193,10 +1219,12 @@ impl TypeChecker<'_> {
     /// Substitute parameter, result, and alternate-exit types using shared maps.
     ///
     /// `vars` supplies type witnesses and gains one fresh infer for each absent
-    /// type symbol encountered. `shape_vars == None` leaves indices untouched;
-    /// a supplied map replaces only listed size symbols and is shared across
-    /// the whole signature. Generic descriptors, access modes, optional/default
-    /// posture, and async/generator flags are copied without validation.
+    /// type symbol encountered. `shape_vars == None` disables named index
+    /// replacement; a supplied map replaces only listed size symbols and is shared
+    /// across the whole signature. Generic descriptors, access modes, optional/default
+    /// posture, and async/generator flags are copied without validation. Nested
+    /// function signatures reuse these maps: this routine does not introduce a
+    /// new binder or shield nested generic descriptor names from substitution.
     ///
     /// Inputs and map entries must use this checker's arenas. Returns a new
     /// signature and may allocate types/indices or fresh type holes; no errors
@@ -1235,13 +1263,16 @@ impl TypeChecker<'_> {
     /// and leaves nominal definitions unexpanded. Missing `Type::Param` entries
     /// in `vars` gain a shared fresh infer. Seed identity mappings for enclosing
     /// rigid parameters before calling. Missing size-map entries stay rigid;
-    /// `shape_vars == None` disables all index substitution.
+    /// `shape_vars == None` disables named index substitution.
     ///
     /// All IDs and symbols must belong to this analysis. May allocate arena
     /// entries and type holes, but does not check constraints or diagnose bad
     /// index arithmetic. Unhandled leaves return the original `ty`, not
     /// necessarily its resolved representative. Root resolution can peel aliases
     /// and compress type substitutions even though this is not a solving pass.
+    /// Only the matched constructors are rebuilt: `Atomic` is currently opaque,
+    /// and an interval is rebuilt with the default step rather than its declared
+    /// step index.
     pub fn substitute_type_params(
         &mut self,
         ty: TypeId,
@@ -1444,6 +1475,8 @@ impl TypeChecker<'_> {
     /// Uses `substitute_type_params`'s arena and witness-map contract. `build`
     /// runs once with the substituted child and may mutate the checker; this
     /// adapter imposes no validation or diagnostic policy on the callback.
+    /// Its return value is forwarded unchanged, including a recovery type;
+    /// callback panics propagate without restoring substitution-side mutations.
     pub fn substitute_unary_type(
         &mut self,
         inner: TypeId,
@@ -1634,9 +1667,10 @@ impl TypeChecker<'_> {
 
     /// Resolve witnesses in descriptor order: explicit, inferred, then default.
     /// Returns `None` when a slot is absent, has an unresolved root without a
-    /// default, or fails default binding; no complete vector is then recorded.
-    /// Earlier default bindings are not rolled back. This is a root-witness
-    /// check, not recursive finalization of all nested holes.
+    /// default, or fails default binding; this prevents a complete call record.
+    /// Descriptor traversal stops at the first such failure, so later defaults
+    /// need not have been applied. Earlier default bindings are not rolled back.
+    /// This is a root-witness check, not recursive finalization of nested holes.
     ///
     /// Defaults bind the underlying inference cells, not just the result vector,
     /// so subsequent domain and unbound-shape checks see the same witnesses.
@@ -1826,6 +1860,8 @@ impl TypeChecker<'_> {
 /// Nominal definitions and index expressions are not expanded. `seen_types`
 /// prevents revisiting shared arena nodes and `symbols` accumulates unique
 /// names; callers may share both sets across a signature's parameter/results.
+/// Nested function parameter and result types are visited without filtering by
+/// their descriptors; enclosing-scope membership is decided by the caller.
 fn collect_type_param_symbols(
     ty: TypeId,
     types: &TypeTable,
@@ -1905,7 +1941,9 @@ fn collect_type_param_symbols(
 /// Find the first arithmetic error in the type forms handled below.
 /// Shared visited sets bound traversal across both arenas. Unhandled types,
 /// including nominal definitions, contribute no error; `None` is not a proof
-/// that every possible type form has been recursively validated.
+/// that every possible type form has been recursively validated. In particular,
+/// ledger entries, ranged-array elements, and interval step indices are not
+/// inspected by this walk, although other traversals may reach those types.
 fn first_index_arithmetic_error_in_type(
     ty: TypeId,
     types: &TypeTable,
