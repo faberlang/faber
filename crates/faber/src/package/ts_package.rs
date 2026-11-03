@@ -5,8 +5,10 @@
 //! node in application mode, augments bare uses of namespace exports, and wraps module exports.
 //! It passes entry text, dependency-first sibling text, and relative import spellings to the
 //! shared `merge_package_modules` seam, which owns collision rejection and final assembly.
-//! Graph discovery, semantic analysis, and target availability are established upstream or by
-//! shared dispatch, not inferred from the presence of TypeScript text.
+//! Unlike `ts_project`, sibling emission here uses application mode and textual export wrapping,
+//! not the leaf's library mode. That wrapping is not a source-visibility check. Graph discovery,
+//! semantic analysis, and target availability are established upstream or by shared dispatch, not
+//! inferred from the presence of TypeScript text.
 //!
 //! Existing package diagnostics are preserved. Missing entry, dispatch failure, wrong output
 //! family, and merge collisions append diagnostics and return no output, never a partial stream.
@@ -43,7 +45,9 @@ fn failure(diagnostics: Vec<radix::module::diagnostics::Diagnostic>) -> CompileR
 /// generation/assembly failure is appended, and `output` is `None`. A successful merge retains
 /// existing diagnostics and does not prove host TypeScript acceptance. No provider-source
 /// collection accompanies the folded output: retaining an external import does not establish
-/// that a runtime or library satisfying it has been installed.
+/// that a runtime or library satisfying it has been installed. The module namespace name uses
+/// the last analyzed module segment, or `main` when no segment exists; it is not sanitized here.
+/// The text adapters require the generated declaration layout they recognize, not arbitrary TS.
 pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path) -> CompileResult {
     let mut diagnostics = package.diagnostics.clone();
 
@@ -96,6 +100,8 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
         let local_names = top_level_ts_decl_names(unit);
         let code = augment_namespace_imports(&raw, &unit.namespace_exports, &local_names);
         let module_name = unit.module_segments.last().map_or("main", String::as_str);
+        // This compatibility wrapper recognizes unindented generated declarations; it does not
+        // consult authored visibility and must not be used to enforce an export access boundary.
         let code = wrap_module_exports(code, module_name);
         generated.push((unit, code));
     }
@@ -175,6 +181,7 @@ fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
 /// labels flatten module segments with underscores; they identify merge inputs, not disk paths.
 /// The code lookup uses source paths rather than vector positions: the generated list's order
 /// need not match traversal order. Labels and code are cloned for the merger's owned inputs.
+/// This helper does not disambiguate labels: for example, `a_b` and `a::b` both yield `a_b.ts`.
 fn ordered_module_units(
     package: &AnalyzedProgram,
     generated: &[(&AnalyzedProgramNode, String)],
