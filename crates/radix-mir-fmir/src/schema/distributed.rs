@@ -714,6 +714,7 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
         WireCollectionKernelPlan::LaneGrid(plan) => CollectionKernelPlan::LaneGrid {
             source_resource: usize::try_from(plan.source_resource).unwrap_or(usize::MAX),
             rank: plan.rank,
+            nested_workgroup: plan.nested_workgroup,
         },
         WireCollectionKernelPlan::GridReduce(plan) => wire_grid_reduce_plan(plan),
         WireCollectionKernelPlan::Scan(plan) => CollectionKernelPlan::Scan {

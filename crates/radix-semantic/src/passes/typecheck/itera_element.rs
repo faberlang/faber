@@ -1,17 +1,18 @@
 //! Loop binding types for value (`itera ex`) and key/index (`itera de`) iteration.
 //!
-//! The expression checker supplies a source type after resolving inference and aliases
+//! The expression checker supplies a source type after resolving outer inference/aliases
 //! and peeling access markers, then installs the returned type on the loop binding.
-//! Range (`itera ab`) typing and `apud` coordinate mode/arity checks live in `expr`.
-//! IDs here belong to the checker's type arena; this module does not inspect the source
-//! expression or bind a lexical name itself.
+//! Range (`itera ab`) typing, `apud` coordinate mode/arity checks, and binder scopes live
+//! in `TypeChecker::check_itera_expr` in `expr`. IDs belong to the checker's type arena;
+//! this module neither inspects the source expression nor expands applied aliases itself.
 //!
 //! Unsupported sources emit a type-mismatch issue and return `error_type`, never an
 //! invented element type. An incoming error type is propagated silently. Successful
 //! dispatch establishes a binding type, not support for every source shape in a backend.
 //! Set and text value iteration also intern carriers needed by `radix-mir-lower`'s
-//! read-only type-table lookups. All effects are in-memory types and diagnostics;
-//! execution order and iteration mechanics belong to lowering and runtime consumers.
+//! read-only type-table lookups in `lower/control.rs`. All effects are in-memory types
+//! and diagnostics; there is no file access, tool invocation, or value iteration here.
+//! Execution order and iteration mechanics belong to lowering and runtime consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -22,6 +23,9 @@ use radix_lexer::Span;
 use super::expr::ISSUE_CURSOR_ITERATION_REQUIRES_EX;
 
 /// Issue emitted when source-type dispatch has no iteration surface for the mode.
+///
+/// Reported as `TypeMismatch` at the source expression span. Cursor mode errors
+/// have their own issue, so an `Ex`-only source need not use this generic refusal.
 pub(super) const ISSUE_ITERA_SOURCE_NOT_ITERABLE: &str = "itera_source_not_iterable";
 
 impl TypeChecker<'_> {
@@ -30,6 +34,8 @@ impl TypeChecker<'_> {
     /// The element denotes one Unicode scalar, not a UTF-8 byte. ASCII scalar
     /// indexing uses this same type; general text indexing is checked separately
     /// in `access` and does not inherit this result. No diagnostic is emitted.
+    /// This only supplies the element carrier; it does not intern cursor or list
+    /// wrappers needed by a particular iteration or intrinsic operation.
     pub fn text_element_type(&mut self) -> TypeId {
         self.littera_type()
     }
@@ -38,6 +44,8 @@ impl TypeChecker<'_> {
     ///
     /// Returns `numerus<u8>` in this checker's arena, independently of buffer
     /// capacity or text encoding. No bounds check or diagnostic is performed.
+    /// This is a numeric byte, distinct from a text scalar and from the bit-vector
+    /// element carrier accepted for bounded byte buffers by `check_list_extend`.
     pub fn byte_element_type(&mut self) -> TypeId {
         self.types
             .sized_numeric(Primitive::Numerus, NumericWidth::U8)
@@ -53,9 +61,15 @@ impl TypeChecker<'_> {
     /// are not probed for user-defined iteration methods.
     ///
     /// Unsupported dispatch emits an issue at `span` and returns `error_type`;
-    /// an existing error type adds no issue. Set/text `Ex` cases also intern
-    /// snapshot/cursor carrier types for lowering. This does not check coordinate
-    /// arity, cursor error/async handling, iteration order, or backend support.
+    /// an existing error type adds no issue. A returned collection element can
+    /// itself be an inference or error type: this helper does not finalize or
+    /// validate it. Empty collections use the same type-based rule as nonempty
+    /// ones; no runtime length or shape extent is read.
+    ///
+    /// Set/text `Ex` cases also intern snapshot/cursor carrier types for lowering.
+    /// This does not check coordinate arity, cursor error/async handling, iteration
+    /// order, or backend support. A tensor source binds its declared element here,
+    /// not a sub-tensor selected from its leading axis.
     pub(super) fn itera_element_type(
         &mut self,
         dispatch_ty: TypeId,
@@ -69,6 +83,8 @@ impl TypeChecker<'_> {
             Type::Array(inner) if ex => inner,
             Type::Map(_, value) | Type::Ledger(_, value) if ex => value,
             Type::Map(key, _) | Type::Ledger(key, _) => key,
+            // The enclosing loop checker/later lowering own cursor stepping and
+            // alternate exits; neither changes the value bound by one successful step.
             Type::Cursor(inner) | Type::AsyncCursor(inner, _) if ex => inner,
             // Enum value iteration binds members as their own nominal type;
             // key/index iteration has no corresponding enum surface.
@@ -119,6 +135,8 @@ impl TypeChecker<'_> {
                 self.types.array(element);
                 element
             }
+            // Keep maps out of this numeric fallback: their keys can be nonnumeric
+            // or tuple-valued, and the keyed cases above must preserve those types.
             // Index iteration has a numeric binding type even for sources whose
             // index walk is not currently represented in MIR lowering.
             ref kind if matches!(mode, HirIteraMode::De) && is_iterable_kind(kind) => {
@@ -139,8 +157,10 @@ impl TypeChecker<'_> {
 /// Recognize collection/text sources eligible for the fallback `De` index type.
 ///
 /// Cursors and enums are intentionally absent: their mode-specific branches
-/// above either return an element for `Ex` or issue a diagnostic. This predicate
-/// promises neither an execution order nor an implemented lowering route.
+/// above either return an element for `Ex` or issue a diagnostic. Maps/ledgers
+/// are recognized but handled earlier so their key type is never replaced by
+/// a numeric index. This predicate promises neither an execution order nor an
+/// implemented lowering route, and does not recurse through wrapper types.
 fn is_iterable_kind(kind: &Type) -> bool {
     matches!(
         kind,

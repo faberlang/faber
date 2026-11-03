@@ -9,9 +9,11 @@
 //!
 //! Methods append C to the caller's string and update local bindings, temporary
 //! names, runtime requirements, and control-flow stacks. Blocks used for effect
-//! evaluate their optional tail once and discard its result; value-producing arms
-//! are handled separately in `expr.rs`. Loops and plain breakable blocks retain
-//! distinct exit targets, and `switch.rs` owns pattern-dispatch selection.
+//! visit their optional tail once and discard its result if that expression is
+//! supported in statement position; arbitrary value-only tails are refused.
+//! Value-producing arms are handled separately in `expr.rs`. Loops and plain
+//! breakable blocks retain distinct exit targets. `range.rs` owns range nests and
+//! `switch.rs` owns pattern-dispatch selection; this is direct HIR emission, not MIR lowering.
 //!
 //! Unsupported HIR and missing semantic facts return `CodegenError`. Statement
 //! dispatch adds the innermost statement's source byte offset to a rejection.
@@ -38,7 +40,9 @@ impl Emitter<'_> {
     /// Append an effect-position block at one additional indentation level.
     ///
     /// Does not emit braces or create a new name scope. Statements and an optional
-    /// tail expression are emitted in order; the tail's value is discarded.
+    /// tail expression are emitted in order; the tail must be supported by
+    /// `expr_statement`, which discards any call result. Restores this method's
+    /// indentation increment on both success and error, not arbitrary nested state.
     ///
     /// # Errors
     /// Propagates statement/tail rejection errors. Output and nested state may be
@@ -53,7 +57,8 @@ impl Emitter<'_> {
     /// Emit statements and an effect-position tail without changing indentation.
     ///
     /// The caller owns C braces and any breakable/error-channel context. A block
-    /// returning a value must use the expression emitter instead.
+    /// returning a value must use the expression emitter instead. An absent tail
+    /// emits nothing; a present but unsupported statement expression returns an error.
     fn block_contents(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
         for statement in &block.statements {
             self.statement(out, statement)?;
@@ -193,8 +198,10 @@ impl Emitter<'_> {
     ///
     /// Await-related and unknown runtime-provided bindings are rejected. Initialized
     /// locals apply copy semantics, settle the storage class, and retain folded
-    /// integer constants only for immutable bindings. Deferred locals rely on prior
-    /// definite-assignment analysis; they are writable C cells without initializers.
+    /// integer constants only for immutable bindings. `local.ty` takes precedence
+    /// over the initializer's type; both absent is an error, not a default C type.
+    /// Deferred locals rely on prior definite-assignment analysis; they are writable
+    /// C cells without initializers and carry no reusable constant fact.
     fn local(&mut self, out: &mut String, local: &HirLocal) -> Result<(), CodegenError> {
         // The entry's arguments are the one runtime-provided binding.
         let entry_args = local.init.is_none() && self.entry_args == Some(local.name);
@@ -272,7 +279,9 @@ impl Emitter<'_> {
     ///
     /// The caller has recognized the entry's runtime-provided binding and text-list
     /// class. This records `uses_args` so the assembler gives `main` argc/argv, and
-    /// registers the same local metadata as an ordinary declaration.
+    /// registers the same local metadata as an ordinary declaration. The runtime
+    /// copies each argument into counted text storage; an invocation with no user
+    /// arguments produces a nonnull, empty list rather than an absent value.
     fn entry_arguments(&mut self, out: &mut String, local: &HirLocal) -> Result<(), CodegenError> {
         let Some(kind) = self.names.binding_kind(local.def_id) else {
             return Err(unsupported("local the name catalog does not classify"));
@@ -463,6 +472,8 @@ impl Emitter<'_> {
     /// emitted so failures in the catch propagate outward, not back into itself.
     /// Handler labels are written only when an emitted transfer referenced them.
     /// The channel stack is checked with a debug assertion when the body completes.
+    /// Its own channel push and indentation increments are balanced on reported
+    /// errors, but nested state, emitted text, locals, and helpers are not rolled back.
     fn handled(
         &mut self,
         out: &mut String,
@@ -652,6 +663,8 @@ impl Emitter<'_> {
     /// Bare/sized integers use exact arithmetic and checked storage; modular and
     /// saturating words use wide arithmetic followed by their own store policy.
     /// Other places and noninteger classes are refused instead of using C `++`.
+    /// The recorded local identifier is used directly; unlike `assign`, this path
+    /// does not dereference scalar reference parameters or check mutability itself.
     fn inc_dec(
         &mut self,
         out: &mut String,
@@ -729,9 +742,10 @@ impl Emitter<'_> {
     ///
     /// The source is held once; an optional coordinate binds the current list index.
     /// A mutable binder makes the per-iteration C cell writable, not a reference to
-    /// the source element. This emitter relies on list shape stability while it
-    /// rereads length each turn. Upstream `loop_collection_shape_change` rejects
-    /// known mutations on named iteration roots, not all alias-mediated mutations.
+    /// the source element. Pointer-valued elements still alias their objects: no
+    /// deep copy is performed. This emitter rereads list length each turn without
+    /// a size-change guard. Upstream `loop_collection_shape_change` rejects known
+    /// mutations on named iteration roots, not all alias-mediated mutations.
     fn itera(
         &mut self,
         out: &mut String,
@@ -834,8 +848,11 @@ impl Emitter<'_> {
     /// Walk a map's parallel value/key lists after holding the map operand once.
     ///
     /// The element binder reads the value; `coordinate == None` simply omits the
-    /// key binding. The original key count is checked at each iteration and after
-    /// the loop so size changes trap, including changes on the last pass. Binders
+    /// key binding. Requires `k`/`v` to match the already-lowered, nonoptional map.
+    /// The original key count is checked at each iteration and after the loop so
+    /// observed size changes trap, including on the last pass reaching the post-loop
+    /// check. This is a length check, not a mutation version: equal-size edits are
+    /// invisible, and returns/error transfers can bypass the final check. Binders
     /// copy the current cells; making them mutable does not write through the map.
     #[allow(clippy::too_many_arguments)]
     fn itera_map(
@@ -945,8 +962,10 @@ impl Emitter<'_> {
     ///
     /// Requires a nonempty source list with equal binder count and at most one shared
     /// index coordinate. Different source lengths abort before entering the loop;
-    /// source classes other than lists are refused. Shape stability inside the body
-    /// remains an upstream obligation, not a runtime snapshot of the elements.
+    /// source classes other than lists are refused. Only initial lengths are
+    /// compared; each turn tests the first source's current length and indexes all
+    /// other sources with the same index. Shape stability inside the body remains
+    /// an upstream obligation, not a runtime snapshot of the elements.
     fn lockstep(
         &mut self,
         out: &mut String,
@@ -1069,10 +1088,11 @@ impl Emitter<'_> {
         Ok(value.text)
     }
 
-    /// Emit ordered guard clauses before the enclosing body's ordinary statements.
+    /// Emit ordered guard clauses at this statement's position in the enclosing block.
     ///
     /// Each condition must be truth-valued; any early exit is emitted by its clause
-    /// body, not synthesized here. Empty clauses emit nothing.
+    /// body, not synthesized here. Empty clauses emit nothing. This routine does not
+    /// enforce that a guard precedes ordinary statements or that a clause exits.
     fn custodi(&mut self, out: &mut String, custodi: &HirCustodi) -> Result<(), CodegenError> {
         for clause in &custodi.clauses {
             let test = self.condition(&clause.cond)?;

@@ -1,32 +1,29 @@
-//! Shared read-analysis helpers for device-program lowering.
+//! Storage-read queries used by device planning, decomposition, and shape folding.
 //!
-//! The read/write analysis of MIR bodies (which locals/temps a statement,
-//! terminator, value, or operand reads; whether a place is read anywhere in
-//! a function; the pure `Local(l) ← Temp(t)` forward scan) was hand-rolled
-//! independently in [`crate::device`], [`crate::static_shape_fold`],
-//! [`crate::kernel_decomposition`], and [`crate::device_program_plans`] —
-//! four copies of the same traversal with per-file collection mechanics and
-//! slightly different coverage. This module is the single implementation.
+//! Inputs are borrowed MIR nodes; local/temp IDs are interpreted only within the owning
+//! function. Queries return sets, traversal-ordered vectors (duplicates retained), borrowed
+//! destinations, or predicates. They do not change MIR, consult type/alias tables, diagnose
+//! unsupported forms, or perform I/O. Function scans include all stored blocks, not just
+//! reachable ones, and are not liveness, reaching-definition, or dominance analyses.
 //!
-//! **Coverage policy (superset).** The shared walkers count every read the
-//! four consumers originally covered, unioned:
-//! - `Call` arguments count as reads (the older `device_program_plans`
-//!   predicate returned `false` for `Call` statements — the dead-operation
-//!   filter that used it only ever ran on device-shaped bodies, but a plain
-//!   `Call` in a lane body reads its operands);
-//! - any `Local` base counts, whether or not the place carries projections
-//!   (the older `device_program_plans` predicate required empty projections);
-//! - `Option`/`Closure` values and `Keyed` aggregate keys count
-//!   (`kernel_decomposition`'s narrow walker did not descend into them);
-//! - terminators cover `Return(Some)`, `ReturnError`, `Branch`, `Switch`,
-//!   and `TryCall`;
-//! - a place's `Index` projections count as reads of their operand in
-//!   operand positions and in statement/terminator destinations alike (the
-//!   destination's base slot stays a write).
-//! Broader reads are the conservative direction: a destination that reads
-//! more is less likely to be skipped as dead, so no value that was kept is
-//! ever dropped. The consumers' test suites and the exempla corpus prove the
-//! unification is inert for every reachable body.
+//! A source place reads its base and the operands in `Index` and `ProvenIndex` projections.
+//! A destination reads only those index operands, not its written base. Constant-offset field,
+//! lane, cell, and capture projections add no reads. `MirOperand::Value` is a leaf: a whole-body
+//! scan sees its inputs at the defining assignment, but a single-node query does not chase it.
+//!
+//! Two policies coexist. Local/slot collection walks explicit arguments, aggregates, option
+//! bases/fallbacks, and closure-value environments. It skips `TensorFill`'s shape-only receiver,
+//! call-target operands, optional-chain links, and conversion recovery/default operands. These
+//! omissions mean it is not an exhaustive read set for arbitrary MIR. The direct-temp predicate
+//! also visits callees and optional-chain links and keeps every runtime argument, including a
+//! fill receiver; it still omits conversion recovery/default operands. Consumers must restrict
+//! their accepted MIR shapes rather than assume these policies are interchangeable.
+//!
+//! Whole-function local reads feed dead-artifact filtering in `static_shape_fold` and
+//! `kernel_decomposition`; slot reads also serve expansion-witness folding and elementwise
+//! planning. Temp tracing recognizes only bare `Local <- Temp` assignments and cannot establish
+//! copy ordering or uniqueness of the temp's definition. General structural traversal lives in
+//! `visit`; row-mapping result-use restrictions live separately in `result_use`.
 
 use crate::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirCallee, MirCollectionOp, MirFunction,
@@ -36,9 +33,9 @@ use crate::{
 };
 use handroll::FxHashSet;
 
-/// Every local read anywhere in the function (statements and terminators,
-/// across all blocks). Destinations are writes, never reads; an operand's
-/// base slot is read whether or not the place carries projections.
+/// Deduplicated local reads from all stored statements and terminators, under this module's
+/// local-collection policy. Unreachable blocks count; destination indexes read locals, but the
+/// destination base is a write. Empty means no covered local read, not necessarily no effect.
 pub(crate) fn function_read_locals(function: &MirFunction) -> FxHashSet<MirLocalId> {
     let mut read = FxHashSet::default();
     for block in &function.blocks {
@@ -51,8 +48,8 @@ pub(crate) fn function_read_locals(function: &MirFunction) -> FxHashSet<MirLocal
 }
 
 /// The locals a statement reads: operand and value reads, plus the locals
-/// named by `Index` projections of the statement's own destination (the
-/// destination's base slot is a write, never a read).
+/// named by the statement destination's `Index`/`ProvenIndex` operands. The destination base
+/// is a write. Results retain duplicates; coverage follows the module's local-collection policy.
 pub(crate) fn statement_read_locals(statement: &MirStatement) -> Vec<MirLocalId> {
     let mut read = Vec::new();
     match &statement.kind {
@@ -85,8 +82,8 @@ pub(crate) fn statement_read_locals(statement: &MirStatement) -> Vec<MirLocalId>
     read
 }
 
-/// The locals a terminator reads, including the `Index` operands of a
-/// `TryCall` destination and error place.
+/// Covered locals read by a terminator, including `Index`/`ProvenIndex` operands of both
+/// `TryCall` destinations. Call-target operands are not collected; duplicates are retained.
 pub(crate) fn terminator_read_locals(terminator: &MirTerminatorKind) -> Vec<MirLocalId> {
     let mut read = Vec::new();
     match terminator {
@@ -120,7 +117,8 @@ pub(crate) fn terminator_read_locals(terminator: &MirTerminatorKind) -> Vec<MirL
 }
 
 /// Whether a statement reads the given local in any operand or value
-/// position (the statement's own destination is a write, never a read).
+/// position, including destination indexes but excluding the destination base. Uses the
+/// local-collection policy, so call targets and optional-chain links are not inspected.
 pub(crate) fn statement_reads_local(statement: &MirStatement, local: MirLocalId) -> bool {
     statement_read_locals(statement).contains(&local)
 }
@@ -130,10 +128,10 @@ pub(crate) fn terminator_reads_local(terminator: &MirTerminatorKind, local: MirL
     terminator_read_locals(terminator).contains(&local)
 }
 
-/// Whether a place's base local is read anywhere in the function (the
-/// dead-operation filter's read set). A destination that IS a function param
-/// (e.g. a matmul writing its output-buffer param) is a side effect — always
-/// live.
+/// Keep nonlocal destinations and parameter writes live; otherwise query the base local's
+/// whole-function read set. Projections do not distinguish disjoint storage regions. Returning
+/// true for a temp or parameter is deliberately conservative: an output-buffer parameter may
+/// carry an externally visible write even if this function never reads it.
 pub(crate) fn place_is_read(function: &MirFunction, place: &MirPlace) -> bool {
     let MirPlaceBase::Local(local) = place.base else {
         return true;
@@ -144,7 +142,8 @@ pub(crate) fn place_is_read(function: &MirFunction, place: &MirPlace) -> bool {
     function_read_locals(function).contains(&local)
 }
 
-/// The local a plain place operand references, if any.
+/// Base local of a place operand, even when projected; `None` for every non-place operand or
+/// a temp-based place. This names one base, not locals read by its index projections.
 pub(crate) fn operand_local(operand: &MirOperand) -> Option<MirLocalId> {
     let MirOperand::Place(place) = operand else {
         return None;
@@ -155,16 +154,16 @@ pub(crate) fn operand_local(operand: &MirOperand) -> Option<MirLocalId> {
     }
 }
 
-/// The destination local of a statement, when it writes a local place
-/// (temps are not plain local destinations — the decomposition's read/write
-/// analysis tracks [`MirPlaceBase::Local`] only).
+/// Base local of a statement's destination, including projected destinations.
+/// `None` means no destination or a temp-based one; it does not mean the statement has no
+/// effects. Callers needing whole-slot writes must reject projections separately.
 pub(crate) fn statement_destination(statement: &MirStatement) -> Option<MirLocalId> {
     statement_destination_place(statement).and_then(place_local_base)
 }
 
-/// The destination place of a statement, when it writes one — any base
-/// slot (the elementwise planner's local/temp value space enumerates temps
-/// too). Projection barriers stay the caller's check.
+/// Borrow a statement's destination without filtering projections or local/temp bases.
+/// `None` means a call discards its result. This does not enumerate in-place argument effects,
+/// and projection barriers remain the caller's responsibility.
 pub(crate) fn statement_destination_place(statement: &MirStatement) -> Option<&MirPlace> {
     match &statement.kind {
         MirStatementKind::Assign { place, .. }
@@ -176,8 +175,8 @@ pub(crate) fn statement_destination_place(statement: &MirStatement) -> Option<&M
     }
 }
 
-/// The unprojected base slot of a place — `None` when the place carries
-/// projections (slot enumeration is unprojected-only).
+/// Clone the base of an unprojected place; `None` for a field, element, or other projection.
+/// Whole-slot enumeration uses this stricter test rather than conflating a cell with its base.
 pub(crate) fn place_slot_base(place: &MirPlace) -> Option<MirPlaceBase> {
     if !place.projections.is_empty() {
         return None;
@@ -187,7 +186,7 @@ pub(crate) fn place_slot_base(place: &MirPlace) -> Option<MirPlaceBase> {
 
 /// The base slot an operand reads, when it reads one — a bare temp or a
 /// place base, projected or not (the base is read either way, matching
-/// [`operand_local`]).
+/// `operand_local`).
 pub(crate) fn operand_slot(operand: &MirOperand) -> Option<MirPlaceBase> {
     match operand {
         MirOperand::Temp(temp) => Some(MirPlaceBase::Temp(*temp)),
@@ -197,9 +196,8 @@ pub(crate) fn operand_slot(operand: &MirOperand) -> Option<MirPlaceBase> {
 }
 
 /// The base slots a statement reads, locals and temps: operand and value
-/// reads, plus the slots named by `Index` projections of the statement's own
-/// destination (the destination's base slot is a write, never a read).
-/// Slot-level mirror of [`statement_read_locals`], with the same exclusion
+/// reads, plus destination `Index`/`ProvenIndex` operands. The destination base remains a write.
+/// Slot-level mirror of `statement_read_locals`, with the same exclusion
 /// policy: the `TensorFill` shape-receiver first operand is not a live value
 /// read.
 pub(crate) fn statement_read_slots(statement: &MirStatement) -> Vec<MirPlaceBase> {
@@ -235,7 +233,7 @@ pub(crate) fn statement_read_slots(statement: &MirStatement) -> Vec<MirPlaceBase
 }
 
 /// The base slots a terminator reads (locals and temps), including the
-/// `Index` operands of a `TryCall` destination and error place.
+/// `Index`/`ProvenIndex` operands of a `TryCall` destination and error place.
 pub(crate) fn terminator_read_slots(terminator: &MirTerminatorKind) -> Vec<MirPlaceBase> {
     let mut read = Vec::new();
     match terminator {
@@ -268,7 +266,8 @@ pub(crate) fn terminator_read_slots(terminator: &MirTerminatorKind) -> Vec<MirPl
     read
 }
 
-/// The destination local of a place, when it is a local place.
+/// Base local of a place, ignoring projections; `None` for a temp base.
+/// This does not establish that the place denotes the entire local's value.
 pub(crate) fn place_local_base(place: &MirPlace) -> Option<MirLocalId> {
     match place.base {
         MirPlaceBase::Local(local) => Some(local),
@@ -276,9 +275,9 @@ pub(crate) fn place_local_base(place: &MirPlace) -> Option<MirLocalId> {
     }
 }
 
-/// The plain-local operand a function's return terminator returns, when it
-/// returns one (the lane decomposition's last-subchain output). Temps and
-/// constants are not subchain outputs.
+/// Base local of a normal or alternate-exit return operand, including projected places.
+/// `None` for other terminators, absent normal returns, and nonlocal operands. The decomposition
+/// caller must enforce any stronger whole-local output restriction.
 pub(crate) fn terminator_return_local(terminator: &MirTerminatorKind) -> Option<MirLocalId> {
     match terminator {
         MirTerminatorKind::Return(Some(operand)) | MirTerminatorKind::ReturnError(operand) => {
@@ -309,10 +308,10 @@ fn live_call_args(call: &MirRuntimeCall) -> &[MirOperand] {
 }
 
 /// Collect the locals an operand reads into `out`: the base local of a place
-/// operand, then the locals read by every `Index` projection of that place
+/// operand, then locals read by its `Index`/`ProvenIndex` projections
 /// (recursing through nested place operands). Temp, value, and constant
-/// operands read no local. Unlike [`operand_local`], which names the one local
-/// an operand IS, this is the read-set walk.
+/// operands read no local. Unlike `operand_local`, which only names a base, this is the
+/// recursive read-set walk. Entries are appended without deduplication.
 fn push_operand_locals(operand: &MirOperand, out: &mut Vec<MirLocalId>) {
     out.extend(operand_local(operand));
     if let MirOperand::Place(place) = operand {
@@ -327,9 +326,9 @@ fn push_operand_list_locals(operands: &[MirOperand], out: &mut Vec<MirLocalId>) 
     }
 }
 
-/// Collect the locals read by a place's `Index` projections into `out`. The
+/// Collect the locals read by a place's index projections into `out`. The
 /// place's own base is NOT pushed: as a destination it is a write, and as an
-/// operand [`push_operand_locals`] already pushed it. Field, variant field,
+/// operand `push_operand_locals` already pushed it. Field, variant field,
 /// closure capture, shared-cell, lane, and matrix-cell projections address
 /// storage and read nothing.
 fn push_place_index_locals(place: &MirPlace, out: &mut Vec<MirLocalId>) {
@@ -349,8 +348,8 @@ fn push_place_index_locals(place: &MirPlace, out: &mut Vec<MirLocalId>) {
 }
 
 /// Collect the base slots an operand reads into `out` (slot-level mirror of
-/// [`push_operand_locals`]): a bare temp or a place base, then the slots read
-/// by every `Index` projection of that place. Value and constant operands read
+/// `push_operand_locals`): a bare temp or a place base, then the slots read
+/// by every `Index`/`ProvenIndex` projection of that place. Value and constant operands read
 /// no slot.
 fn push_operand_slots(operand: &MirOperand, out: &mut Vec<MirPlaceBase>) {
     out.extend(operand_slot(operand));
@@ -367,10 +366,10 @@ fn push_operand_list_slots(operands: &[MirOperand], out: &mut Vec<MirPlaceBase>)
     }
 }
 
-/// Collect the base slots read by a place's `Index` projections into `out`
-/// (slot-level mirror of [`push_place_index_locals`]). The place's own base is
+/// Collect the base slots read by a place's index projections into `out`
+/// (slot-level mirror of `push_place_index_locals`). The place's own base is
 /// NOT pushed: as a destination it is a write, and as an operand
-/// [`push_operand_slots`] already pushed it.
+/// `push_operand_slots` already pushed it.
 fn push_place_index_slots(place: &MirPlace, out: &mut Vec<MirPlaceBase>) {
     for projection in &place.projections {
         match projection {
@@ -387,7 +386,8 @@ fn push_place_index_slots(place: &MirPlace, out: &mut Vec<MirPlaceBase>) {
     }
 }
 
-/// Collect the locals a value reads into `out`.
+/// Append covered inputs of a value, leaving value-ID expansion to the whole-body scan.
+/// Closure values contribute their environment; option-chain links are not visited here.
 fn value_read_locals(value: &MirValue, out: &mut Vec<MirLocalId>) {
     match &value.kind {
         MirValueKind::Operand(operand)
@@ -407,7 +407,7 @@ fn value_read_locals(value: &MirValue, out: &mut Vec<MirLocalId>) {
 }
 
 /// Collect the base slots a value reads into `out` (slot-level mirror of
-/// [`value_read_locals`]).
+/// `value_read_locals`).
 fn value_read_slots(value: &MirValue, out: &mut Vec<MirPlaceBase>) {
     match &value.kind {
         MirValueKind::Operand(operand)
@@ -426,7 +426,8 @@ fn value_read_slots(value: &MirValue, out: &mut Vec<MirPlaceBase>) {
     }
 }
 
-/// Collect the locals an option operation reads into `out`.
+/// Append an option operation's base/value/fallback reads; `Chain` inspects only its base.
+/// Link indexes, callees, and arguments are outside the local/slot collection policy.
 fn option_read_locals(op: &MirOptionOp, out: &mut Vec<MirLocalId>) {
     match op {
         MirOptionOp::Some(operand)
@@ -443,7 +444,7 @@ fn option_read_locals(op: &MirOptionOp, out: &mut Vec<MirLocalId>) {
 }
 
 /// Collect the base slots an option operation reads into `out`
-/// (slot-level mirror of [`option_read_locals`]).
+/// (slot-level mirror of `option_read_locals`).
 fn option_read_slots(op: &MirOptionOp, out: &mut Vec<MirPlaceBase>) {
     match op {
         MirOptionOp::Some(operand)
@@ -484,7 +485,7 @@ fn aggregate_read_locals(aggregate: &MirAggregate, out: &mut Vec<MirLocalId>) {
 }
 
 /// Collect the base slots an aggregate construct reads into `out`
-/// (slot-level mirror of [`aggregate_read_locals`]).
+/// (slot-level mirror of `aggregate_read_locals`).
 fn aggregate_read_slots(aggregate: &MirAggregate, out: &mut Vec<MirPlaceBase>) {
     match &aggregate.fields {
         MirAggregateFields::Ordered(items) => {
@@ -512,7 +513,7 @@ fn aggregate_read_slots(aggregate: &MirAggregate, out: &mut Vec<MirPlaceBase>) {
 // ---------------------------------------------------------------------------
 
 /// Whether a statement is the lowered pure forward copy `Local(l) ←
-/// Temp(t)` of the given temp — the only reader [`temp_forward_local`]
+/// Temp(t)` of the given temp — the only reader `temp_forward_local`
 /// traces.
 pub(crate) fn is_pure_temp_forward(statement: &MirStatement, temp: MirTempId) -> bool {
     let MirStatementKind::Assign { place, value } = &statement.kind else {
@@ -524,8 +525,9 @@ pub(crate) fn is_pure_temp_forward(statement: &MirStatement, temp: MirTempId) ->
     matches!(&value.kind, MirValueKind::Operand(MirOperand::Temp(t)) if *t == temp)
 }
 
-/// The local a temp's value forwards into through the lowered body's copy
-/// (`Local(l) ← Temp(t)`), when exactly one such forward exists.
+/// Find the target local of exactly one bare `Local <- Temp` assignment in the whole function.
+/// `None` means zero or multiple matching assignments, even if multiple copies target the same
+/// local. Other reads and writes do not affect this result, and adjacency/order is not checked.
 pub(crate) fn temp_forward_local(function: &MirFunction, temp: MirTempId) -> Option<MirLocalId> {
     let mut found: Option<MirLocalId> = None;
     for block in &function.blocks {
@@ -554,9 +556,11 @@ pub(crate) fn temp_forward_local(function: &MirFunction, temp: MirTempId) -> Opt
     found
 }
 
-/// Whether any statement or terminator reads the temp OUTSIDE the lowered
-/// forward copy — a direct operand consumer that is not the pure
-/// `Local(l) ← Temp(t)` forward (which [`temp_forward_local`] traces).
+/// Whether a stored statement or terminator directly reads `temp` outside a pure forward copy.
+/// All matching `Local <- Temp` copies are skipped, independently of whether exactly one exists;
+/// callers tracing the copied value must check `temp_forward_local` separately. Unlike local/slot
+/// collectors, this predicate counts callees, optional-chain links, and fill receivers, but not
+/// operands embedded in conversion recovery/default metadata.
 pub(crate) fn temp_directly_read(function: &MirFunction, temp: MirTempId) -> bool {
     for block in &function.blocks {
         for statement in &block.statements {
@@ -730,8 +734,8 @@ fn operand_list_reads_temp(operands: &[MirOperand], temp: MirTempId) -> bool {
 
 /// Whether a place's index projections read the given temp. Field, variant
 /// field, closure capture, shared-cell, lane, and matrix-cell projections
-/// address storage and read nothing; only [`MirProjection::Index`] carries a
-/// live operand. Nested places recurse through [`operand_reads_temp`].
+/// address storage and add no reads; both `Index` and `ProvenIndex` carry live operands.
+/// Nested places recurse through `operand_reads_temp`.
 fn place_index_reads_temp(place: &MirPlace, temp: MirTempId) -> bool {
     place.projections.iter().any(|projection| match projection {
         MirProjection::Index(operand) | MirProjection::ProvenIndex(operand) => {

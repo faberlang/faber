@@ -2,13 +2,15 @@
 //!
 //! Reads a type and its companion type/index arenas and interner; a caller-supplied callback names
 //! nominal definitions and aliases. Returns owned text for semantic diagnostics and artifact
-//! constraint descriptions. Shape/index spelling belongs to `figura.rs`; declaration emission and
-//! locale/presentation recovery belong to their respective consumers.
+//! constraint descriptions, not a type identity for import or linking. Shape/index spelling belongs
+//! to `figura.rs`; declaration emission and locale/presentation recovery belong to their respective
+//! consumers. Constructor and primitive words here are fixed, not selected from a reader locale.
 //!
-//! Inputs must be coherent and recursively traversable. No arenas are mutated, no diagnostics are
-//! emitted, and no files or tools are accessed here. Unresolved/error types produce display markers
-//! rather than a conversion error; not every output is parseable source or a lossless type
-//! encoding.
+//! Inputs must be coherent and recursively traversable. The formatter itself only reads arenas,
+//! emits no diagnostics, and accesses no files or tools; nominal-name callback effects belong to
+//! the caller. Unresolved/error types produce display markers rather than a conversion error;
+//! inference substitutions are not consulted. Not every output is parseable source or a lossless
+//! type encoding.
 
 use super::{MarkerFamily, Primitive, SemanticMutability, Type, TypeId, TypeTable, format_figura};
 use handroll::FxHashMap;
@@ -22,19 +24,24 @@ use radix_types::{AppliedArg, IndexExpr, IndexId};
 /// `type_id` and all reachable types, indices, and symbols must belong to `types` and `interner`.
 /// `resolve_def` names struct, enum, interface, and alias definitions from that same analysis; its
 /// result is inserted verbatim, without escaping, qualification, or validation. Aliases retain
-/// their name rather than displaying the resolved target. No inference or declaration lookup runs
-/// here.
+/// their name rather than displaying the resolved target. The callback can be called repeatedly for
+/// the same definition; this walk does not cache its results or constrain its side effects. No
+/// inference substitution or declaration lookup runs here; callers needing resolved inference
+/// variables must arrange that before formatting.
 ///
 /// Record labels are sorted by spelling for deterministic output independent of hash iteration.
-/// Nested options collapse to one `∪ nihil`. Function text includes parameter/return/error types,
-/// but omits parameter modes, optionality, generic declarations, and async/generator flags.
+/// Tuple elements, applied arguments, and intersection members retain the type table's stored
+/// order; only the first two are positional. Nested options collapse to one `∪ nihil`. Function
+/// text includes parameter/return/error types, but omits parameter modes, optionality, generic
+/// declarations, and async/generator flags.
 ///
 /// This infallible display API is not a round-trip serializer: inference yields `_` or `∪`, marker
 /// holes retain their family spelling, general unions and unsupported sized numeric families yield
 /// `ignotum`, and error types yield `<error>`. Runtime shape origins use `format_figura`'s
 /// debug-style marker, and symbolic interval steps are omitted. An empty intersection renders as an
-/// empty string; an empty tuple or record retains its container spelling. None of these markers
-/// proves a type valid.
+/// empty string; an empty tuple or record retains its container spelling. Union and intersection
+/// display does not attempt source precedence reconstruction. None of these spellings proves a
+/// type valid, and different semantic types can have the same display text.
 ///
 /// # Panics
 ///
@@ -319,6 +326,9 @@ fn format_record_type<F: Fn(DefId) -> String>(
 }
 
 /// Find the first non-option child so the caller emits the optionality suffix exactly once.
+///
+/// This is display normalization only: it neither changes the stored wrapper chain nor resolves
+/// aliases or inference variables. The caller's finite-graph precondition also applies to the loop.
 fn flatten_option(mut type_id: TypeId, types: &TypeTable) -> TypeId {
     while let Type::Option(inner) = types.get(type_id) {
         type_id = *inner;

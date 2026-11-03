@@ -145,6 +145,7 @@ fn coordinate_free_self_output_lane_has_a_named_check_refusal() {
         String::from_utf8_lossy(&checked.stderr)
     );
     let stderr = String::from_utf8_lossy(&checked.stderr);
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes refusal identity only through rendered stderr.
     assert!(
         stderr.contains("SEM010:filum_independence_unproven"),
         "check must identify the independence refusal:\n{stderr}"

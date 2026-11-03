@@ -1,14 +1,20 @@
-//! Whether a recipe's result is read by anything other than the kernel's
-//! `Return`.
+//! Syntactic result-use checks for row-wise kernel mappings.
 //!
-//! A backend may restructure a recipe so one thread writes a whole row (or any
-//! region) of the output, instead of every thread writing its own element. That
-//! is only sound when no same-kernel consumer reads the result by per-element
-//! index, because such a read could observe an element its owner has not
-//! written yet. This is the target-neutral proof of that condition; the
-//! backends decide separately whether the restructuring pays. The whole-row
-//! rewriters (the Metal recipe emitter and the LLVM row-softmax path) and the
-//! shared kernel-plan builder are the consumers.
+//! A recipe that lets one thread write a whole row cannot have an ordinary same-kernel consumer
+//! read its per-element result: other threads may read before the row owner writes. These
+//! queries borrow a `MirFunction` and a destination in that function's local/temp namespace,
+//! then return a boolean or the terminal place in a short chain of whole-slot copies.
+//!
+//! All stored blocks contribute reads and writes, including unreachable ones. This is not CFG,
+//! dominance, alias, or interprocedural analysis; callers must already establish well-formed
+//! kernel data flow and handle memory aliases separately. Projected destinations, competing
+//! reads, repeated writes, and chains exceeding four inspected bases are refused. Write weights
+//! use additive `usize` sentinels for projected stores; their sum must remain representable.
+//! Unread results are distinguished from returned ones so void output-parameter kernels qualify.
+//!
+//! No MIR or side tables are changed and no diagnostics or I/O occur; `false`/`None` simply
+//! withholds the optimization. `kernel_plan/build.rs` uses the predicate for row-op planning;
+//! emitters must separately suppress per-element return stores and choose a profitable mapping.
 
 use crate::visit::{MirVisitor, walk_operand, walk_stmt, walk_terminator};
 use crate::{
@@ -27,7 +33,14 @@ use crate::{
 /// parameter in a `void` kernel has no `Return` of it.
 ///
 /// Every place on the chain must also be written at most once; see
-/// [`result_returned_as`].
+/// [`result_returned_as`]. A true result may mean the destination is never read, even when a
+/// different value is returned. It does not mean the kernel is void; use
+/// [`result_unread_in_a_void_kernel`] when that distinction matters. No definition is required
+/// by this query itself; the caller supplies the recipe's actual destination.
+///
+/// # Panics
+/// May panic with overflow checks enabled when the sum of projected-write sentinel weights
+/// overflows `usize`. This query does not use checked or saturating write-count arithmetic.
 #[must_use]
 pub fn result_only_returned(function: &MirFunction, destination: &MirPlace) -> bool {
     follow_result(function, destination).is_some()
@@ -52,6 +65,15 @@ pub fn result_only_returned(function: &MirFunction, destination: &MirPlace) -> b
 ///   it was returning the recipe's result;
 /// - the chain ends in a `Return` of the last place (unlike
 ///   [`result_only_returned`], a result nobody returns is not enough).
+///
+/// The returned place is owned and unprojected; its IDs still belong to `function`. At most
+/// four bases are inspected, so more than three forwarding assignments returns `None` even
+/// for an otherwise acceptable chain. Counts are whole-function syntactic counts, not the
+/// number of writes along one execution path, and no dominance or alias proof is performed.
+///
+/// # Panics
+/// May panic with overflow checks enabled when the sum of projected-write sentinel weights
+/// overflows `usize`. This query does not use checked or saturating write-count arithmetic.
 #[must_use]
 pub fn result_returned_as(function: &MirFunction, destination: &MirPlace) -> Option<MirPlace> {
     let (base, returned) = follow_result(function, destination)?;
@@ -71,6 +93,15 @@ pub fn result_returned_as(function: &MirFunction, destination: &MirPlace) -> Opt
 /// not written yet) and that the kernel returns nothing. A kernel that
 /// returns a *different* value does not qualify: its return writes
 /// `output[index]` from every thread, which would race a row's owner.
+///
+/// The implemented void test is the absence of every `Return(Some(_))` in the stored blocks,
+/// not inspection of `function.return_ty` or proof that `Return(None)` is reachable. There may
+/// be no return at all. The same plain-place and bounded-chain restrictions as
+/// [`result_only_returned`] apply.
+///
+/// # Panics
+/// May panic with overflow checks enabled when the sum of projected-write sentinel weights
+/// overflows `usize`. This query does not use checked or saturating write-count arithmetic.
 #[must_use]
 pub fn result_unread_in_a_void_kernel(function: &MirFunction, destination: &MirPlace) -> bool {
     let returns_a_value = function
@@ -80,23 +111,29 @@ pub fn result_unread_in_a_void_kernel(function: &MirFunction, destination: &MirP
     !returns_a_value && result_only_returned(function, destination)
 }
 
-/// Whether `place` is a plain place written at most once in the function: its
-/// single write is the one a forward gives it, so it still holds that value
-/// wherever it is read.
+/// Whether `place` is unprojected and has zero or one syntactic destination write.
+///
+/// Counts writes in all blocks, including call results and both `TryCall` destinations.
+/// Writes through projections disqualify the base; parameter initialization and writes through
+/// other aliases are not counted. A true result does not prove the place was ever defined.
 ///
 /// A backend that moves a "this result was already written to the output" mark
 /// along a forward (`s ← temp`) needs this much of [`result_returned_as`]'s proof
 /// when the chain ends somewhere other than a return (a write into the output
 /// parameter): a target written again (`s ← s / n`, `s ← 1.0`) holds another
 /// value, and marking it would skip the store of that value.
+///
+/// # Panics
+/// May panic with overflow checks enabled when the sum of projected-write sentinel weights
+/// overflows `usize`. This query does not use checked or saturating write-count arithmetic.
 #[must_use]
 pub fn written_at_most_once(function: &MirFunction, place: &MirPlace) -> bool {
     place.projections.is_empty() && write_count(function, &place.base) <= 1
 }
 
-/// Follow a recipe result along plain forwards. `Some((end, returned))` when no
-/// step is read by anything else and every place is written at most once;
-/// `returned` says whether the chain ends in a `Return` of `end`.
+/// Follow a recipe result along plain forwards. `Some((end, returned))` means the syntactic
+/// read/write checks succeeded; `returned` distinguishes a plain return from an unused end.
+/// A return and a forward at the same base are competing consumers and therefore refused.
 fn follow_result(function: &MirFunction, destination: &MirPlace) -> Option<(MirPlaceBase, bool)> {
     if !destination.projections.is_empty() {
         return None;
@@ -111,6 +148,8 @@ fn follow_result(function: &MirFunction, destination: &MirPlace) -> Option<(MirP
         let mut forwards = Vec::new();
         let mut returned = false;
         let mut other_read = false;
+        // A forward is exempt from the read visitor only when it copies the entire tracked
+        // value. Projected sources remain ordinary reads, which cannot be moved across threads.
         for block in &function.blocks {
             for statement in &block.statements {
                 if let MirStatementKind::Assign { place, value } = &statement.kind
@@ -156,8 +195,10 @@ fn terminator_reads(base: &MirPlaceBase, terminator: &MirTerminator) -> bool {
     reads.found
 }
 
-/// How many places in the function write `base`, counting any write through a
-/// projection (`base[i] ← …`) as disqualifying.
+/// Syntactic write weight for `base`; only the distinction zero/one/multiple is meaningful.
+/// Projected destinations contribute a large sentinel so even one is disqualifying, rather
+/// than being mistaken for a whole-value definition. This is not a precise dynamic write count;
+/// sentinel addition is unchecked and can overflow when several projected stores target a base.
 fn write_count(function: &MirFunction, base: &MirPlaceBase) -> usize {
     let mut count = 0;
     let mut note = |place: &MirPlace| {
@@ -206,7 +247,11 @@ fn operand_is_plain(operand: &MirOperand, base: &MirPlaceBase) -> bool {
     }
 }
 
-/// Finds any read of one place base.
+/// Read visitor that matches storage bases, not disjoint projected regions.
+///
+/// Destination places reach `visit_place`, not `visit_operand`, so only their index operands
+/// count as reads. Operand places recurse to catch nested index reads, and the shared walker
+/// covers callee environments, optional-chain operands, and conversion recovery/default values.
 struct BaseReads<'a> {
     base: &'a MirPlaceBase,
     found: bool,

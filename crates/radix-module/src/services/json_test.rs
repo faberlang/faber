@@ -81,6 +81,7 @@ fn presentation_json_exposes_owners_attachments_and_ends() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
 
@@ -164,6 +165,7 @@ fn presentation_json_emits_null_semantic_refs_and_null_entry_anchor() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
 
@@ -211,6 +213,7 @@ fn presentation_json_escapes_comment_payloads() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
 

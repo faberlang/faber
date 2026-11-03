@@ -80,6 +80,16 @@ fn access_marker_on_a_text_pointer() {
     );
 }
 
+#[test]
+fn optional_elements_other_than_integer_remain_refused() {
+    assert_eq!(
+        rejected(
+            "main {\n    let list<string ∪ none> xs ← [null, \"value\"]\n    print xs.length()\n}"
+        ),
+        "list of optionals"
+    );
+}
+
 /// Optional element reads need the LG2 nullable-query implementation.
 #[test]
 fn optional_index_of_a_genus_list_is_refused() {

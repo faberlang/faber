@@ -6,11 +6,14 @@
 //! not bounds-check elimination: actual suffix shapes and prefix bounds are checked at the call,
 //! and device index guards remain in force.
 //!
-//! Every writable parameter resource must have a recognized store and no hidden writes through
-//! calls or direct construction. Unknown expressions or writes refuse the entire result (`None`),
-//! allowing callers to retain conservative launch/transfer policy. No diagnostics, MIR mutation,
+//! Every writable parameter resource must have a recognized store. Explicit whole-tensor call
+//! arguments and call/constructor destinations involving that resource refuse the entire result
+//! (`None`), as do unrecognized indexed stores. The scan is not an interprocedural effect proof:
+//! effects reachable only through an indirect callee's captured environment are not verified.
+//! Callers retain conservative launch/transfer policy on refusal. No diagnostics, MIR mutation,
 //! file access, or kernel execution occurs here. Bindings belong to the supplied signature and
 //! argument selectors to the supplied function; those inputs must describe the same MIR snapshot.
+//! `lane_index_read_map.rs` adds the path-coverage check needed for complete per-lane writes.
 
 use super::{BaseKey, IndexPlaces, LaneIndexProof, Sym, operand_key};
 use crate::abi::MirKernelResourceAccess;
@@ -38,14 +41,16 @@ pub enum LaneWriteSelector {
 /// A possible dense lane-domain slice written through one signature resource binding.
 ///
 /// Multiple maps may name a binding when the body addresses several fixed prefixes. Conditional
-/// stores are included without proving that every lane actually writes. This is a transfer-range
-/// description, not proof of full initialization or permission to omit device guards.
+/// stores are included without proving that every lane actually writes. Prefix coordinates are
+/// not checked against runtime extents. This is a transfer-range description, not proof of full
+/// initialization, disjointness between actual call arguments, or permission to omit device guards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneWriteMap {
     /// Written tensor's ABI binding number in the supplied signature, not its resource-vector
     /// index.
     pub binding: u32,
-    /// Leading coordinates in axis order; empty means the lane domain starts at axis zero.
+    /// Leading coordinates in axis order; empty means the lane domain starts at axis zero. The
+    /// omitted suffix is the source tensor's lane domain, not additional unspecified selectors.
     pub prefix: Vec<LaneWriteSelector>,
 }
 
@@ -61,6 +66,8 @@ pub struct LaneWriteMap {
 /// store, a call or construction may hide writes, or any visited store cannot be classified. It
 /// refuses the whole result rather than returning an incomplete map. Callers must still verify
 /// actual suffix-shape equality and prefix bounds; no runtime bounds proof is produced here.
+/// Parameter alias resolution follows local copies only. This function does not analyze helper
+/// bodies or effects hidden in closure environments, and it does not diagnose an unsupported form.
 #[must_use]
 pub fn lane_write_maps(
     function: &MirFunction,
@@ -92,6 +99,8 @@ pub fn lane_write_maps(
             if !store {
                 continue;
             }
+            // Classification precedes the target filter intentionally: an unrelated indexed store
+            // that cannot be identified must not disappear from an otherwise accepted write map.
             let (target, index) = proof.addressed_tensor(place)?;
             if target != local {
                 continue;
@@ -135,10 +144,12 @@ pub fn lane_write_maps(
     Some(maps)
 }
 
-/// Refuse opaque writes to a parameter or its recognized local-copy aliases.
+/// Refuse explicit call/constructor effects involving a parameter or its local-copy aliases.
 ///
 /// Calls are not inspected for purity: passing the whole tensor or receiving a result into it can
-/// hide additional stores. Assignment stores remain available for explicit index analysis above.
+/// hide additional stores. Only explicit arguments and destinations are screened; indirect callee
+/// values, captured environments, and constructor field operands are not inspected. Assignments
+/// remain available for index analysis above rather than being classified as unknown here.
 fn known_stores_only(function: &MirFunction, local: MirLocalId) -> bool {
     let aliases = super::ParameterAliases::new(function);
     let touches = |place: &MirPlace| match place.base {
@@ -181,10 +192,12 @@ fn known_stores_only(function: &MirFunction, local: MirLocalId) -> bool {
     true
 }
 
-/// Follow at most 64 levels of single-definition copies to a nonnegative constant or parameter.
+/// Follow single-definition copies within a depth budget of 64 to a constant or parameter.
 ///
-/// Arbitrary computed parameters and multiply written values are not call-invariant selectors. The
-/// final parameter lookup counts all non-lane parameters so host argument positions agree.
+/// Signed literal arithmetic is folded by the shared evaluator before copy recognition; a
+/// nonnegative result becomes a `Constant`. Other computations and multiply written values are not
+/// selectors. The final parameter lookup counts all non-lane parameters so host argument positions
+/// agree. `None` includes negative constants, unsupported expressions, and over-depth chains.
 fn selector(
     proof: &LaneIndexProof<'_>,
     operand: &MirOperand,

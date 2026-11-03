@@ -6,9 +6,10 @@
 //! value check. This permits unused lowering constants, such as an axis already embedded in a
 //! tensor recipe, without admitting general unsupported scalar computation.
 //!
-//! Parameters and known statement or terminator readers remain live. Temporary forwarding uses the
-//! limited tracing in `read_analysis`. Missing layouts do not qualify; there are no emitted
-//! diagnostics, MIR mutations, file accesses, or process effects.
+//! Parameters and recorded statement or terminator readers remain live. Read detection and one-hop
+//! temporary forwarding come from `read_analysis`; the lowered single-forward shape is assumed,
+//! not verified here. Missing layouts do not qualify. No diagnostics, MIR mutations, file accesses,
+//! or process effects occur here; `safe` owns the final declaration and assignment decisions.
 
 use crate::{
     MirFunction, MirLayoutKind, MirLayoutTable, MirLocalId, MirPlaceBase, MirScalarLayout,
@@ -16,11 +17,13 @@ use crate::{
 };
 use handroll::FxHashSet;
 
-/// Candidate unread scalar slots outside the baseline `f32`, `bool`, `i32`, and `u32` set.
+/// Candidate unread scalar slots outside the fixed `f32`, `bool`, `i32`, and `u32` set.
 ///
-/// The name describes the consumer's exception, not what this scan proves: assignments are not
-/// inspected for constants here. Lane-form scalar allowances are also not consulted. The empty
-/// default contains no candidates, and `safe` must still apply its statement-level restrictions.
+/// The four-type exclusion is narrower than ordinary scalar admission in `safe`: for example,
+/// `bf16` and `f64` also pass its layout gate but remain eligible candidates here. The name
+/// describes the consumer's exception, not what this scan proves: assignments are not inspected
+/// for constants here. Lane-form scalar allowances are also not consulted. The empty default
+/// contains no candidates, and `safe` must still apply its statement-level restrictions.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct DeadConstCopySlots {
     /// Non-parameter locals with an eligible scalar layout and no recorded read.
@@ -44,12 +47,15 @@ impl DeadConstCopySlots {
 /// Local parameters are excluded even if the body never reads them. A temporary's sole pure
 /// `Local <- Temp` forward is followed to an unread, non-parameter local; other direct consumers
 /// keep it live. Layout lookup failure leaves a slot out of the result. The local read set follows
-/// `read_analysis`'s policy, including its exclusion of `TensorFill`'s shape-only receiver.
+/// `read_analysis`'s policy, including its exclusion of `TensorFill`'s shape-only receiver; the
+/// temporary scanner counts that operand. Unlike temporary reads, local reads in indirect callees
+/// and optional-chain links are not collected. Unreachable stored blocks still contribute readers,
+/// and writes do not kill reads. This is not a per-definition or CFG liveness analysis.
 ///
 /// The assumption of at most one pure forward is not verified here. The `temp_forward_local`
-/// helper in `read_analysis` conflates absent and multiple forwards. No reaching-definition or
-/// producer-purity analysis is performed. Membership is only one input to the stricter
-/// constant-assignment test in `safe`.
+/// helper in `read_analysis` conflates absent and multiple forwards; both cases currently insert
+/// the temporary, even if one of multiple targets is live. Producer purity is not checked here.
+/// Membership is only one input to the stricter constant-assignment test in `safe`.
 pub(super) fn dead_non_kernel_scalar_const_slots(
     function: &MirFunction,
     layouts: &MirLayoutTable,
@@ -70,6 +76,8 @@ pub(super) fn dead_non_kernel_scalar_const_slots(
         {
             continue;
         }
+        // Mirror the fold-artifact scan's one-hop policy. Do not infer purity from this set:
+        // the assignment visitor must still distinguish constant copies from computations.
         match crate::read_analysis::temp_forward_local(function, temp.id) {
             None => {
                 dead.temps.insert(temp.id);
@@ -88,8 +96,9 @@ pub(super) fn dead_non_kernel_scalar_const_slots(
 
 /// Whether layout resolution succeeds with a scalar other than `f32`, `bool`, `i32`, or `u32`.
 ///
-/// Non-scalars and lookup failures return false. This fixed baseline is not a complete test of
-/// device support: for example, lane-form functions can separately admit wider scalars.
+/// Non-scalars and lookup failures return false. This fixed exclusion set is not a complete test
+/// of device support: some matching scalars pass ordinary layout admission, while lane-form
+/// functions can separately admit `i64`, `u64`, and `d64`. No semantic-type family is checked here.
 pub(super) fn is_non_kernel_scalar_layout(layouts: &MirLayoutTable, ty: MirType) -> bool {
     matches!(
         layouts.layout_for_type(ty),

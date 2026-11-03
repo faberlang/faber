@@ -16,7 +16,8 @@
 //! visits even unreachable statements; only the call-order analysis in `loop_carry.rs` ignores
 //! entry-unreachable sites. That analysis supplies reverse-postorder and reachable-after pairs,
 //! retained separately for each host function. Ordered maps/sets make facts deterministic for fixed
-//! MIR; an ordering witness must never combine relations from different CFGs.
+//! MIR; an ordering witness must never combine relations from different CFGs. First-call diagnostic
+//! spans use MIR vector traversal order instead of CFG order and can name an unreachable statement.
 //!
 //! The constructor in `constructor.rs` decides whether these facts permit buffer unification,
 //! consumption classification, or removal of loop-carried scheduling edges. This collector assumes
@@ -40,7 +41,7 @@ use radix_lexer::Span;
 pub(super) enum HostBase {
     /// A host binding; repeated assignments retain this storage identity.
     Local(MirLocalId),
-    /// A temporary with no unique local home found by [`temp_homes`].
+    /// A temporary with no unique local home found by `temp_homes`.
     Temp(MirTempId),
 }
 
@@ -58,7 +59,9 @@ pub(super) struct HostValue {
 /// Which of a kernel's bindings a call site feeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum SlotKey {
-    /// The kernel's parameter at this position (call-site argument position).
+    /// The kernel's zero-based parameter position (call-site argument position), independent of
+    /// the parameter's local ID. Collection saturates positions above `u32::MAX` to that value;
+    /// well-formed callers must not depend on that malformed-input fallback.
     Param(u32),
     /// The kernel's return-form output (the call's `destination`).
     Result,
@@ -120,7 +123,8 @@ pub(super) struct SlotSites {
 /// Owned storage-use sets and caller-scoped call-order evidence for selected kernels.
 ///
 /// Missing rows mean no recognized direct occurrence was recorded. Opaque kernels and unknown
-/// slots remain represented, but [`Self::same_host_values`] refuses them.
+/// slots remain represented, but `same_host_values` refuses them. A missing order row supplies no
+/// evidence, not proof that its kernels cannot execute together.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct HostWiring {
     /// Parameter/result occurrences, accumulated without path or generation distinctions.
@@ -130,29 +134,34 @@ pub(super) struct HostWiring {
     /// Each host CFG's reverse-postorder and reachable-after relations. Keeping the caller key
     /// prevents an RPO rank from one CFG from borrowing reachability from another.
     orders: BTreeMap<MirFunctionId, CallOrder>,
-    /// The first host call of each directly-called kernel, in program order
-    /// (the witness fact a dependency-cycle diagnostic points at).
+    /// The first host call of each directly called kernel in function/block/statement vector order,
+    /// including unreachable statements. Used only as context for dependency-cycle diagnostics.
     first_calls: BTreeMap<MirFunctionId, FirstHostCall>,
 }
 
-/// One recorded host call of a kernel: the host function and the call
-/// statement's span. The entry-function flag is filled in by the caller that
-/// knows the package entry (see [`HostWiring::first_call`]).
+/// One recorded host call before entry-file provenance has been supplied.
+///
+/// `HostWiring::first_call` compares the stored host with the caller's entry-function ID; this
+/// record itself carries no path and cannot establish which file owns its span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FirstHostCall {
+    /// MIR function owning the selected call statement.
     pub(super) host: MirFunctionId,
+    /// Body-relative byte range from that statement; no file identity is encoded.
     pub(super) span: Span,
 }
 
 impl HostWiring {
-    /// The recorded sites of `slot`, when any call site touched it.
+    /// The recorded sites of `slot`, including known values and any unknown marker.
+    /// `None` means no direct call recorded the slot, not that an opaque reference is absent.
     #[cfg(test)]
     #[must_use]
     pub(super) fn sites(&self, slot: Slot) -> Option<&SlotSites> {
         self.slots.get(&slot)
     }
 
-    /// Whether any statically recognized indirect reference made `kernel` opaque.
+    /// Whether any statically recognized reference outside a selected direct statement callee
+    /// made `kernel` opaque, including a direct `TryCall` or a function constant used as data.
     #[cfg(test)]
     #[must_use]
     pub(super) fn is_opaque(&self, kernel: MirFunctionId) -> bool {
@@ -225,8 +234,9 @@ impl HostWiring {
     }
 
     /// Whether `producer` reaches `consumer` after it in this caller, without a within-step RPO
-    /// witness. This is one caller's carry evidence; [`Self::is_loop_carried`] also checks every
-    /// other caller that has a reachable producer-to-consumer path.
+    /// witness. This is one caller's carry evidence; `is_loop_carried` also checks every
+    /// other caller that has a reachable producer-to-consumer path. A missing caller row, equal
+    /// kernel IDs, or either opaque kernel returns `false`.
     #[must_use]
     pub(super) fn is_loop_carried_in(
         &self,
@@ -265,7 +275,12 @@ impl HostWiring {
             .any(|&host| self.is_before_unopposed_in(host, first, second))
     }
 
-    /// Whether one caller's CFG supports `first` before `second`.
+    /// Whether one caller supplies both an RPO-before pair and a reachable-after pair.
+    ///
+    /// Both facts must belong to `host`, but they may come from different call-site pairs of the
+    /// same kernels. This is existential scheduling evidence, not dominance, a must-execute
+    /// order, or a claim that the consumer reads this producer's write. Equal/opaque kernels and
+    /// missing caller rows return `false`.
     #[must_use]
     pub(super) fn is_before_in(
         &self,
@@ -291,14 +306,19 @@ impl HostWiring {
             .any(|&host| self.is_before_in(host, first, second))
     }
 
+    /// Exclude self-pairs and opaque references before interpreting positional-call evidence.
+    /// Selection membership is implicit in the stored order rows, not checked by this predicate.
     fn direct_pair(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
         first != second && !self.opaque.contains(&first) && !self.opaque.contains(&second)
     }
 
-    /// The first host call of `kernel` in program order, with the
-    /// entry-function provenance flag for `entry` (the package's entry
-    /// function, when one exists). `None` when no direct host `Call` reaches
-    /// the kernel.
+    /// Return the first collected direct call of `kernel`, qualified only by the supplied entry ID.
+    ///
+    /// First means MIR function/block/statement vector order, including unreachable blocks, not
+    /// dynamic execution order. `None` means no direct host `Call` occurrence was collected.
+    /// With `entry == None`, a returned call always has `in_entry_function == false`. The caller
+    /// must supply the correct package entry: no source-file map is consulted here, and opacity
+    /// does not suppress a previously recorded diagnostic call.
     #[must_use]
     pub(super) fn first_call(
         &self,
@@ -312,6 +332,8 @@ impl HostWiring {
         })
     }
 
+    /// Borrow a slot only when every recorded occurrence has an identity and its kernel is
+    /// nonopaque. `None` covers absence as well as either refusal; an empty set is not filtered.
     fn known(&self, slot: Slot) -> Option<&SlotSites> {
         if self.opaque.contains(&slot.kernel) {
             return None;
@@ -333,9 +355,11 @@ impl HostWiring {
 
 /// Collect storage-use and ordering facts for `selected_kernels` from non-device-stage functions.
 ///
-/// Selected source `DefId`s are resolved using the program's function metadata. Call arguments
-/// must be in signature order; function, block, local, and temporary identities must be coherent
-/// within this program. No interner or type arena is needed. Empty selection yields empty facts.
+/// Selected source `DefId`s are resolved using the program's function metadata; if several selected
+/// functions carry one source ID, the first in function-vector order wins. Call arguments must be
+/// in signature order; function, block, local, and temporary identities must be coherent within
+/// this program. No interner or type arena is needed. Empty selection yields empty facts.
+/// A missing shader stage is the host-function filter, not a separate device-role classification.
 ///
 /// Temp homes are recomputed for each host function before traversal. Storage-use collection scans
 /// all blocks, while call-order evidence comes only from entry-reachable direct call sites. No
@@ -529,6 +553,9 @@ impl Collector<'_> {
 }
 
 impl MirVisitor for Collector<'_> {
+    /// Record positional storage identities without walking the selected callee as an escape.
+    /// Arguments are still visited because passing another kernel as data makes that kernel
+    /// opaque. Nonselected calls use the normal walker, as do terminators via `visit_callee`.
     fn visit_stmt(&mut self, stmt: &MirStatement) {
         let MirStatementKind::Call {
             destination,
@@ -543,6 +570,8 @@ impl MirVisitor for Collector<'_> {
             walk_stmt(self, stmt);
             return;
         };
+        // Do not use call-order reachability to choose diagnostic context: the witness needs a
+        // deterministic syntactic location even when no executable path to this statement exists.
         if let Some(host) = self.function {
             self.wiring
                 .first_calls

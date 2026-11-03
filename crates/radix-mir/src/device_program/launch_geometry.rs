@@ -1,32 +1,29 @@
 //! Runtime-shape launch geometry and scratch layout for supported device kernel plans.
 //!
-//! `KernelLaunchPlan` is derived at compile time from the static signature
-//! plan. A runtime-extent tensor has no static shape, so a launch must derive
-//! its geometry from the shapes of the actual call arguments.
-//! `geometry_for_call` is that pure derivation. Generic one-dimensional sizing uses
-//! [`generic_1d_workgroup`] (with its [`GENERIC_1D_MAX_ELEMENTS`] bound), the per-axis grid is the
-//! shared `ceil(dispatch / workgroup)` rule, matmul launches its tile grid verbatim, and RMS
-//! normalization selects either its flat domain or the admitted workgroup-per-row contract. A
-//! missing fact fails closed with a `GeometryError`; no dimensions are guessed.
-//!
-//! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
-//! use output element counts; LayerNormalization uses its flat output domain; RMS normalization
-//! follows its selected flat or one-workgroup-per-row body; lane grids use their named source;
-//! transpose uses the first read resource; tree reductions use plan partials; single-lane bodies use
-//! one lane; matmul uses the call's tile grid.
-//! `launch_stages_for_call` adds two-stage whole-grid reduction and three-stage scan. Other plans
-//! return `GEOMETRY_PLAN_NOT_COVERED` instead of guessed dimensions.
+//! Static `KernelLaunchPlan` dimensions cannot describe a runtime-extent tensor call. This module
+//! derives owned `CallGeometry`, ordered `LaunchStages`, and `ScanLayout` records from a borrowed
+//! `KernelUnit` plus one shape per resource, including outputs. No MIR type arena, buffer data,
+//! or host call-order table is consulted. Entry-naming helpers keep companion-stage suffixes
+//! consistent but do not materialize or look up symbols.
 //!
 //! Callers supply an already admitted, internally consistent plan and correctly ordered resources.
-//! The common single-launch checks enforce resource count, any declared rank, nonzero extents,
-//! and checked element products, but do not compare declared literal axes or all operand/output
-//! relationships. Scan has its own checks. Geometry derivation is not complete call validation or
-//! a target-specific hardware-limit check. Errors are returned as structured `GeometryError`
-//! values without emitting diagnostics or doing I/O.
+//! Common checks enforce shape-list length, any declared rank, nonzero axes, and checked products;
+//! ungrouped reduction admits an empty source, and scan has its own shape checks. These are not
+//! complete call validators: literal dimensions, output relationships, and plan capacities are
+//! checked only where the selected path explicitly does so. A successful result establishes the
+//! arithmetic needed by that path, not target hardware support or the existence of an entry point.
 //!
-//! [`generic_1d_workgroup`] owns generic block sizing, and the ABI owns per-axis ceiling division;
-//! matmul grids already count tiles and bypass that division. See `types.rs` for static launch
-//! construction, `program.rs` for schema consistency, and `kernel_plan` for algorithmic facts.
+//! `geometry_for_call` covers single launches; `launch_stages_for_call` adds whole-grid reduction
+//! and scan. Unsupported plans fail closed with `GeometryError` rather than guessed dimensions.
+//! Generic block sizing uses the public `generic_1d_workgroup` policy; the ABI converts thread
+//! dispatch to workgroup counts by ceiling division. Matmul grids already count tiles and bypass
+//! that division. Multi-stage ordering is part of the returned data, not a synchronization action.
+//!
+//! Derivation changes neither the kernel nor the supplied shapes, allocates only host-side records,
+//! emits no diagnostics, and performs no device allocation, submission, file, or process I/O.
+//! Consumers must bind scratch, preserve stage order, and check their target's limits. See
+//! `types.rs` for static launch construction, `program.rs` for schema consistency, and
+//! `kernel_plan` for algorithm admission and partition policies.
 
 use crate::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
@@ -45,9 +42,11 @@ use super::types::{GENERIC_1D_MAX_ELEMENTS, KernelUnit, generic_1d_workgroup};
 /// Public construction does not validate zero dimensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallGeometry {
-    /// Workgroups along each axis; scan derivation can produce zero grids for an empty source.
+    /// Workgroups along each axis, not inclusive maxima. Geometry from an empty scan has zero
+    /// first/last-stage x extents; callers must handle those without assuming a nonempty dispatch.
     pub grid: [u32; 3],
-    /// Threads per workgroup along each axis, normally nonzero for an admitted plan.
+    /// Threads per workgroup along each axis. Nonzero for admitted plans; public construction and
+    /// the matmul geometry path do not independently enforce that invariant.
     pub block: [u32; 3],
 }
 
@@ -55,7 +54,8 @@ pub struct CallGeometry {
 ///
 /// Multi-stage plans require dispatcher-owned scratch shared between stages. The array order is
 /// semantic: later stages consume earlier results and must not run before them. This value does
-/// not allocate scratch, encode synchronization, or select a target API.
+/// not allocate scratch, encode synchronization, or select a target API. `Empty` and zero-grid
+/// scan stages are different outcomes: the former asks for a host fallback, not a scan launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchStages {
     /// No launch for an ungrouped `GridReduce` with an empty source.
@@ -63,8 +63,9 @@ pub enum LaunchStages {
     Empty,
     /// One launch on the selected entry, with no companion stage.
     Single(CallGeometry),
-    /// Whole-grid reduction: source partials on the base entry, then combination on
-    /// [`grid_reduce_combine_entry`], using the same partials scratch.
+    /// Whole-grid reduction: array index zero produces source partials on the base entry, then
+    /// index one combines them on [`grid_reduce_combine_entry`], using the same partials scratch.
+    /// The second launch is still required when the first produces only one partial.
     Staged([CallGeometry; 2]),
     /// Scan: local prefixes on the base entry, summaries on [`scan_carries_entry`], then output
     /// application on [`scan_apply_entry`]. Prefix and summary scratch persist across all stages.
@@ -93,17 +94,27 @@ pub struct GeometryError {
     pub args: Vec<(&'static str, String)>,
 }
 
-/// The common shape list has a different length from the resource list.
+/// Common shape-list length validation found a different length from the resource list.
+///
+/// Its arguments are `expected` (resources) and `actual` (supplied shapes). Scan reports its own
+/// length failures through [`GEOMETRY_SHAPE_NOT_COVERED`] instead.
 pub const GEOMETRY_SHAPE_COUNT: &str = "geometry_shape_count";
 /// A common or plan-specific rank check found a different number of axes.
+/// Arguments are the resource-list index `resource` and the `expected`/`actual` axis counts.
 pub const GEOMETRY_RANK_MISMATCH: &str = "geometry_rank_mismatch";
 /// A common element-count check found a zero axis where emptiness is not admitted.
+/// The `resource` argument identifies the resource-list index, not a binding number.
 pub const GEOMETRY_ZERO_EXTENT: &str = "geometry_zero_extent";
 /// An element product, dispatch product, or grid narrowing exceeded its integer range.
+/// Context is site-specific (`resource`, `reason`, `extent`, or `grid`) and can be empty.
 pub const GEOMETRY_EXTENT_OVERFLOW: &str = "geometry_extent_overflow";
 /// The requested geometry API has no route for this algorithmic plan.
+/// The `plan` argument names the refused path; a multi-stage plan can still be supported by
+/// [`launch_stages_for_call`] after refusal from [`geometry_for_call`].
 pub const GEOMETRY_PLAN_NOT_COVERED: &str = "geometry_plan_not_covered";
 /// A plan-specific shape, capacity, or index-width constraint could not be satisfied.
+/// Context usually carries `reason`; index-width refusals can also report `elements` and `max`.
+/// This includes zero-workgroup refusals from the common dispatch-to-grid conversion.
 pub const GEOMETRY_SHAPE_NOT_COVERED: &str = "geometry_shape_not_covered";
 
 impl GeometryError {
@@ -120,16 +131,24 @@ impl GeometryError {
 /// resource carries a declared shape, only its rank is compared, not its literal dimensions or
 /// static flattened count. Shapes are otherwise used as runtime facts.
 ///
-/// Plan-specific domains follow the module's coverage list. Matmul expects its two operand shapes
-/// first; generic output selection uses the first non-read resource. Stored dispatch dimensions are
-/// never reused. `LayerNormalization` always uses its flat output-element domain: its Metal body
-/// is per-element or internally row-mapped, neither of which is a cooperative workgroup reduction.
+/// Elementwise, gather, and unbatched row softmax use the first non-read resource's element count.
+/// Lane grids use the plan's named source; transpose uses the first strictly read-only resource;
+/// single-lane plans use one thread. A lane grid with a nested reduce instead launches one
+/// cooperative workgroup per outer-coordinate element at the plan's lane width. Tree reduction
+/// uses the plan's partial count and workgroup, independent of the call's source count. Other
+/// plans without an explicit route are refused.
+///
+/// Matmul expects its two operand shapes first and returns tile counts, not thread counts.
+/// Causal softmax validates its rank-2 input/output shape and uses one workgroup per row only for
+/// an admitted literal row body. Stored dispatch dimensions are never reused. `LayerNormalization`
+/// always uses its flat output-element domain; its body is per-element or internally row-mapped,
+/// not a cooperative workgroup reduction.
 /// For `RmsNormalization`, the stored workgroup size distinguishes the generic body from its
 /// cooperative row-reduction body; grids are still derived from call-site shapes. The caller must
 /// establish all remaining call/plan relationships, including buffer sizes and output-shape
-/// correctness. Use [`launch_stages_for_call`]
-/// for reductions/scans requiring companion launches; a tree-reduction geometry only covers its
-/// partial-producing pass.
+/// correctness. This function does not call the plan's structural `validate` method. Use
+/// [`launch_stages_for_call`] for reductions/scans requiring companion launches; a tree-reduction
+/// geometry only covers its partial-producing pass.
 ///
 /// # Errors
 ///
@@ -153,6 +172,9 @@ pub fn geometry_for_call(
         }
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
+        }
+        CollectionKernelPlan::CausalMaskedSoftmax(plan) => {
+            causal_softmax_geometry(unit, plan, shapes, &counts)
         }
         CollectionKernelPlan::LayerNormalization(_) => {
             // The Metal body is per-element or serially row-mapped; neither body assigns a row to
@@ -206,6 +228,7 @@ pub fn geometry_for_call(
         CollectionKernelPlan::LaneGrid {
             source_resource,
             rank,
+            nested_workgroup,
         } => {
             // The lowering-carried source resource defines the lane domain; choosing the first
             // read or written buffer instead can dispatch the wrong number of lanes.
@@ -221,6 +244,33 @@ pub fn geometry_for_call(
                     usize::from(*rank),
                     shape.len(),
                 ));
+            }
+            if let Some(workgroup) = nested_workgroup {
+                // Nested `filum` reduce: one workgroup per outer-coordinate element, whose lanes
+                // stride the inner extent in chunks of the width. The dispatch is the thread
+                // count, so the shared ceil rule lands on exactly one workgroup per coordinate;
+                // unlike the generic policy there is no tail to guard, because every coordinate
+                // owns a whole workgroup.
+                let dispatch = counts[*source_resource]
+                    .checked_mul(u64::from(*workgroup))
+                    .ok_or_else(|| {
+                        GeometryError::new(
+                            GEOMETRY_EXTENT_OVERFLOW,
+                            vec![("reason", "nested reduce dispatch overflows".to_owned())],
+                        )
+                    })?;
+                return finish(
+                    MirKernelDispatchSize {
+                        x: dispatch,
+                        y: 1,
+                        z: 1,
+                    },
+                    MirWorkgroupSize {
+                        x: *workgroup,
+                        y: 1,
+                        z: 1,
+                    },
+                );
             }
             generic_1d(unit, counts[*source_resource])
         }
@@ -252,6 +302,83 @@ pub fn geometry_for_call(
             vec![("plan", plan_name(other).to_owned())],
         )),
     }
+}
+
+/// Derive causal-softmax geometry from the validated matrix dimensions and selected body.
+/// Literal plans admitted for row reduction use one 32-lane workgroup per row. Runtime plans and
+/// shapes that do not meet that admission retain the flat per-element body. The causal emitter's
+/// runtime path is always per-element, even if a stale signature carries the row workgroup.
+fn causal_softmax_geometry(
+    unit: &KernelUnit,
+    plan: &crate::kernel_plan::CausalMaskedSoftmaxPlan,
+    shapes: &[Vec<u64>],
+    counts: &[u64],
+) -> Result<CallGeometry, GeometryError> {
+    let count = output_count(unit, counts)?;
+    let uncovered = |reason: &str| {
+        GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![("reason", reason.to_owned())],
+        )
+    };
+    let input_index = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access == MirKernelResourceAccess::Read)
+        .ok_or_else(|| uncovered("causal softmax has no input resource"))?;
+    let output_index = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access != MirKernelResourceAccess::Read)
+        .ok_or_else(|| uncovered("causal softmax has no output resource"))?;
+    let input_shape = &shapes[input_index];
+    let output_shape = &shapes[output_index];
+    for (index, shape) in [(input_index, input_shape), (output_index, output_shape)] {
+        if shape.len() != 2 {
+            return Err(rank_mismatch(index, 2, shape.len()));
+        }
+    }
+    if input_shape != output_shape {
+        return Err(uncovered("causal softmax input and output shapes differ"));
+    }
+    if let RowOpDims::Literal { rows, width } = plan.dims {
+        let planned_shape = [rows, width];
+        if rows != plan.rows
+            || width != plan.cols
+            || input_shape.as_slice() != planned_shape.as_slice()
+        {
+            return Err(uncovered("causal softmax call shape differs from its plan"));
+        }
+    }
+
+    let row_workgroup = MirWorkgroupSize {
+        x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
+        y: 1,
+        z: 1,
+    };
+    let RowOpDims::Literal { rows, width } = plan.dims else {
+        return generic_1d(unit, count);
+    };
+    if unit.launch.workgroup != row_workgroup
+        || crate::kernel_plan::causal_softmax_row_reduction_admission(rows, width).is_none()
+    {
+        return generic_1d(unit, count);
+    }
+    finish(
+        MirKernelDispatchSize {
+            x: rows
+                .checked_mul(u64::from(row_workgroup.x))
+                .ok_or_else(|| {
+                    GeometryError::new(
+                        GEOMETRY_EXTENT_OVERFLOW,
+                        vec![("reason", "causal softmax row dispatch overflows".to_owned())],
+                    )
+                })?,
+            y: 1,
+            z: 1,
+        },
+        row_workgroup,
+    )
 }
 
 /// Derive RMS-normalization geometry from call-site row dimensions while honoring the selected
@@ -300,7 +427,7 @@ fn rms_normalization_geometry(
         ));
     }
     let rows = count / width;
-    if !admission(rows, width).is_some_and(|facts| facts.workgroup_x == row_workgroup.x) {
+    if admission(rows, width).is_none_or(|facts| facts.workgroup_x != row_workgroup.x) {
         // A stale or externally supplied row workgroup does not force a body the actual shape
         // cannot use; retain the generic flat launch whenever admission fails.
         return generic_1d(unit, count);
@@ -396,7 +523,8 @@ fn element_counts_allowing_empty(
 /// For ungrouped whole-grid reduction, let `n` be the named source's element count and `w` the
 /// plan workgroup. The grids are `min(ceil(n / w), partials_cap)` workgroups, then one.
 /// A zero source extent returns [`LaunchStages::Empty`] after common shape/rank checks and
-/// source-rank validation, before capacity and index-width checks on the nonempty path.
+/// source-rank validation, before workgroup/group-count and index-width checks on the nonempty
+/// path. A nonzero partial capacity is an admitted-plan precondition, not rechecked here.
 ///
 /// Grouped reduction multiplies both stage grids by the plan's group count, limits partial rows
 /// through `kernel_plan::grouped_partial_rows`, and requires every written shape to equal the
@@ -639,7 +767,10 @@ fn first_input(unit: &KernelUnit, counts: &[u64]) -> Result<u64, GeometryError> 
 ///
 /// `elements` above `i32::MAX` is refused. Counts above `GENERIC_1D_MAX_ELEMENTS` but within that
 /// limit remain valid with the conservative one-thread workgroup selected by the shared policy.
-/// The caller has already established a nonempty resource list for the synthetic signature.
+/// Generic block sizing starts from a synthetic `1 x 1 x 1` signature rather than preserving
+/// `unit.launch.workgroup`. Only generic-policy plans widen that signature; a plan such as gather
+/// keeps one thread even when the unit's stored static workgroup is wider. The caller has already
+/// established a nonempty resource list for the synthetic signature.
 fn generic_1d(unit: &KernelUnit, elements: u64) -> Result<CallGeometry, GeometryError> {
     if elements > i32::MAX as u64 {
         return Err(GeometryError::new(
@@ -676,9 +807,11 @@ fn generic_1d(unit: &KernelUnit, elements: u64) -> Result<CallGeometry, Geometry
 /// shapes, including an output shape, are ignored by this helper.
 ///
 /// Literal plans are returned unchanged after operand-shape checks; their stored `(M, K, N)`
-/// are not compared with the call. Runtime plans with flattened left batch count greater than one
-/// select `Tiled`; otherwise [`matmul_class_for_extents`] selects the class. Other plan fields are
-/// retained, so callers must provide an admitted plan compatible with the chosen body.
+/// and batch facts are not compared with the call here. Runtime plans with flattened left batch
+/// count greater than one select `Tiled`; otherwise [`matmul_class_for_extents`] selects the class.
+/// Only `dims` changes: tile sizes, workgroups, and stored batch facts remain as supplied. Callers
+/// must provide an admitted plan whose retained fields suit the chosen body. Geometry calculation
+/// separately compares literal batch products in the `tiled_matmul` helper.
 ///
 /// # Errors
 ///
@@ -686,6 +819,7 @@ fn generic_1d(unit: &KernelUnit, elements: u64) -> Result<CallGeometry, Geometry
 /// dimensions, zero extents, overflowing batch products, incompatible batch prefixes/divisibility,
 /// or a runtime plan with `K == 1` (the outer-update body is literal-only). This does not validate
 /// resource-list length, output shape, grid limits, or literal plan/call dimension equality.
+/// Selecting a class is not proof of that class's availability on a chosen target.
 pub fn matmul_launch_plan(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &[Vec<u64>],
@@ -1020,9 +1154,12 @@ pub struct ScanLayout {
 /// static element counts. The caller supplies the remaining call and plan invariants.
 ///
 /// Source products may be zero but must fit signed 32-bit indexing; a rank-zero source has product
-/// one if admitted by the supplied plan. Empty sources yield zero blocks/chunk/prefix bytes but
-/// still reserve full summary capacity. Active rows shrink with group count through
-/// `kernel_plan::grouped_partial_rows`, matching the partition used by the emitted stages.
+/// one if admitted by the supplied plan. Product evaluation is checked in axis order; a zero axis
+/// does not suppress an overflow on an earlier prefix. Empty admitted sources yield zero
+/// blocks/chunk/prefix bytes but still reserve full summary capacity. Active rows shrink with
+/// group count through `kernel_plan::grouped_partial_rows`. Prefix bytes have no extra group-count
+/// factor, whereas summaries reserve `blocks_cap` rows for every group; consumers must use these
+/// distinct sizes rather than allocating both buffers from the active stage-one grid.
 ///
 /// # Errors
 ///

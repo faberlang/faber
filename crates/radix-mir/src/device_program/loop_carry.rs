@@ -14,10 +14,12 @@
 //! that branch conditions permit a path at runtime.
 //!
 //! Distinct kernel IDs can be classified as loop-carried by the caller when a reachable-after
-//! witness exists but no `before` witness exists. Empty functions/sites yield empty facts when
-//! site indices are valid. Malformed CFG targets are ignored, not diagnosed; sites must index the
-//! supplied function. Analysis changes no MIR, performs no I/O, and returns deterministic ordered
-//! sets rather than allocating buffers or submitting work.
+//! witness exists but no `before` witness exists. Pair sets merge evidence from all occurrences of
+//! each kernel, losing call-site and iteration identity; they do not select a producer generation.
+//! Empty functions/sites yield empty facts when site indices are valid. Malformed CFG targets are
+//! ignored, not diagnosed; sites must index the supplied function. Analysis changes no MIR and
+//! performs no I/O. It returns deterministic ordered sets, not buffers or submitted work.
+//! See `host_wiring.rs` for cross-caller aggregation and `constructor.rs` for edge filtering.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,7 +35,8 @@ pub(super) struct CallSite {
     pub(super) kernel: MirFunctionId,
     /// Index into the host function's `blocks` vector; must be in range.
     pub(super) block: usize,
-    /// Index into that block's statements, used to distinguish calls in one block.
+    /// Index into that block's statements, used to distinguish calls in one block. The collector
+    /// supplies an in-range position; this analysis only compares it and does not dereference it.
     pub(super) statement: usize,
 }
 
@@ -46,7 +49,9 @@ pub(super) struct CallOrder {
     /// `(a, b)`: some site of `a` precedes some site of `b` by reverse-postorder rank and
     /// statement position. May include unrelated branches; not sufficient alone for scheduling.
     pub(super) before: BTreeSet<(MirFunctionId, MirFunctionId)>,
-    /// `(a, b)`: a call site of `b` can execute after a call site of `a`.
+    /// `(a, b)`: a structural path permits some call site of `b` after some call site of `a`,
+    /// either later in the same block or across one or more CFG edges, including back edges.
+    /// This need not use the sites that supplied the corresponding `before` pair.
     pub(super) reaches: BTreeSet<(MirFunctionId, MirFunctionId)>,
 }
 
@@ -81,18 +86,28 @@ fn successors(kind: &MirTerminatorKind) -> Vec<MirBlockId> {
 /// Derive ordering evidence for distinct kernels among `sites` in `function`.
 ///
 /// Blocks must have unique IDs and sites must address this function's block/statement vectors.
-/// Unknown successor IDs are silently dropped rather than reported; MIR validation belongs
-/// upstream. Entry-unreachable sites are ignored. Same-block later statements count as reachable
-/// without an edge; earlier statements need a CFG cycle back to that block.
+/// The first vector element is the entry even if its block ID is not zero. Unknown successor IDs
+/// are silently dropped rather than reported; MIR validation belongs upstream. Entry-unreachable
+/// sites are ignored. Same-block later statements count as reachable without an edge; earlier
+/// statements need a CFG cycle back to that block.
+///
+/// For example, two different kernels in one self-looping block have a `before` pair in statement
+/// order and `reaches` pairs in both directions. Only the reverse pair has reachability without
+/// RPO-before evidence, which lets the caller recognize the update feeding the next iteration.
+/// No branch-condition or iteration-count analysis is performed.
 ///
 /// Reachability is computed once per block before comparing site pairs, so this trades storage
-/// for avoiding a graph traversal per pair. It does not mutate the function or validate arity.
+/// for avoiding a graph traversal per pair. Reachability storage can grow quadratically with the
+/// block count; the final comparison visits every ordered site pair. It does not mutate the
+/// function or validate arity.
 ///
 /// # Panics
 ///
 /// Panics when a site has an out-of-range block index and is compared with a different kernel.
 /// Statement positions are compared numerically, not bounds-checked.
 pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrder {
+    // Resolve IDs before traversing: sparse/reordered block IDs are not indices into `blocks`.
+    // Dropping unknown targets here is tolerance for malformed input, not a validation success.
     let index_of: BTreeMap<MirBlockId, usize> = function
         .blocks
         .iter()
@@ -149,6 +164,8 @@ pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrde
     let mut order = CallOrder::default();
     for first in sites {
         for second in sites {
+            // Relations describe inter-kernel scheduling, so repeated occurrences of one kernel
+            // do not create a self-edge even if their statement positions differ.
             if first.kernel == second.kernel {
                 continue;
             }

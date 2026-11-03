@@ -8,15 +8,19 @@
 //!
 //! Connection-prepared mode rejects ordinary execute/query and transaction control until all
 //! statements close. Transaction mode accepts prepared operations and explicit completion, but
-//! rejects ordinary query/execute and nested begin. Statements drop before transaction completion;
-//! completing a transaction invalidates all its children. SQLite-initiated rollback is detected
-//! after prepared execution so a stale token cannot silently continue in autocommit mode.
+//! rejects ordinary query/execute and nested begin. Completing a transaction invalidates all its
+//! children, even if completion reports failure. Actual statements drop before completion.
+//! SQLite-initiated rollback is detected after prepared execution so a stale token cannot silently
+//! continue in autocommit mode.
 //!
 //! Returned-column SQL is refused by ordinary execute. The returning-ID path requires a captured
 //! INSERT and zero or one integer row; any failure on that route in a transaction ends/rolls back
 //! the transaction. Provider faults are preserved, and a failed commit/rollback only ends the
 //! session if the connection remains in a transaction. Token/argument errors do not generally
 //! end a mode. `user_sql` owns authorizer scopes; `session` owns parameter and row wire conversion.
+//! Connection/path/receiver/state must come from the same owner; the caller
+//! retains the ledger across nested scopes and resumes idle only after statement borrows unwind.
+//! Replies can expose real file-backed writes; only transaction scope provides rollback.
 //! Callbacks execute synchronously on the owner, outside registry locks, without panic isolation.
 
 /// Focused ledger-retention probe shared with database tests.
@@ -51,6 +55,8 @@ struct PreparedStatement<'a> {
     /// Borrows the current connection or transaction; never moved into the registry.
     statement: Statement<'a>,
     /// True when initial preparation observed an INSERT without a trigger/view accessor.
+    /// This is authorizer evidence, not an affected-row count, and automatic reprepare does not
+    /// refresh it. Returning-ID execution additionally checks result shape at execution time.
     is_insert: bool,
 }
 /// Supported owned-transaction lock-acquisition behaviors; exclusive mode is not admitted.
@@ -151,6 +157,8 @@ fn record_reprepare(statement: &Statement<'_>, before: i32) {
 /// calls return done; execute/new query clears it. Begin allocates an identity before SQLite
 /// begins, returning the still-owed callback to `transaction_loop`. Prepared scopes run nested
 /// here so their statement borrows end before a transaction can be entered.
+/// Idle accepts one-shot SQL and delegates a query's borrow scope to `session::open_query`;
+/// neither that cursor nor a retained statement may overlap a new owned transaction.
 pub(super) fn idle_loop(
     connection: &mut Connection,
     path: &str,
@@ -238,6 +246,8 @@ fn prepared_connection_loop(
     reply: ReplyCallback,
     ledger: &mut TokenLedger,
 ) -> IdleAction {
+    // Retaining statements in this scope, rather than recompiling on each execute, preserves
+    // SQLite's bound-program lifetime; emptying the map releases the connection back to idle.
     let mut prepared = HashMap::<i64, PreparedStatement<'_>>::new();
     let result = prepare_connection(connection, args, &mut prepared, ledger);
     if result.is_err() {
@@ -316,6 +326,9 @@ fn idle_prepared_close(args: &[Arg], ledger: &mut TokenLedger) -> Result<Reply, 
 /// close, or a connection left outside autocommit after failed completion ends this mode. Dropping
 /// a live transaction uses rusqlite's rollback-on-drop policy. Close replies from this mode occur
 /// after dropping statements/transaction but before the outer owner drops the connection.
+/// Provider failures are delivered through callbacks with source paths on transaction control;
+/// prepared compilation/execution failures generally lack a source path. A returning-ID failure
+/// ends this transaction even when it is only a bad owner/token/argument, not an engine failure.
 pub(super) fn transaction_loop(
     connection: &mut Connection,
     path: &str,
@@ -545,6 +558,8 @@ fn prepare_sql(args: &[Arg], owner: i64, route: &str) -> Result<String, LeafErro
 /// Normal execution rejects returned columns before stepping and reports a saturated count.
 /// Returning-ID requires a transaction owner and delegates stricter shape checks. The caller
 /// decides whether any result requires rollback or token invalidation; this function does neither.
+/// Prepared-map entries and ledger states must agree on this owner; this function does not repair
+/// disagreement. Each execution supplies all parameters anew; bindings are not a cross-call API.
 fn prepared_execute_inner(
     route: &str,
     args: &[Arg],
@@ -632,6 +647,8 @@ fn prepared_execute_inner(
 /// (including zero/negative values) and count one, not a last-insert-rowid lookup. A second step
 /// proves completion/no extra row and surfaces late SQLite errors. Non-integer cells are
 /// `Admission`; wrong statement/column/multiple-row shape is `Bind`. The caller rolls back errors.
+/// `rows_changed` on this special path is the admitted row count (zero or one), not SQLite's
+/// total-change count; trigger side effects and other affected rows are not represented.
 fn prepared_returning_id(
     entry: &mut PreparedStatement<'_>,
     route: &str,

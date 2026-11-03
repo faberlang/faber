@@ -1,18 +1,23 @@
-//! Build-time file embeds fold to literals right after typecheck.
+//! Materialize build-time file embeds as typed HIR literals after typechecking.
 //!
-//! Typecheck types every `insere "path"` node from the slot it fills
-//! (`textus` or `octeti`). This pass replaces each node with the file's
-//! contents as a literal of that type, reading the bytes the driver resolved
-//! into [`InsereFiles`]. After it no `Insere` node survives, so statica
-//! folding, the praefixum runner, and every backend only ever see literals.
-//! The expression id is kept: the authored path rides the presentation
-//! sidecar under that id, which is how Faber re-emission prints the embed
-//! instead of the bytes.
+//! The driver owns path resolution, containment policy, dependency tracking, and file reads.
+//! It supplies `InsereFiles`, keyed by exact authored path spelling; typechecking supplies the
+//! expected slot type of each `Insere`. This pass combines those inputs without reopening files
+//! or validating the driver's path policy. Missing table entries fail closed through the
+//! `NoSourceRoot` rejection returned by `InsereFiles::get`.
 //!
-//! Every rejection is SEM061 with a named issue; the failing node becomes an
-//! `Error` expression so nothing downstream reads a half-folded embed. The
-//! pass itself performs no file I/O — the driver resolved every path before
-//! analysis, and this fold only reads that answer.
+//! Successful embeds become escaped string payloads for `textus`, or hexadecimal byte payloads
+//! for `octeti` and the supported `lista<b8>` representation. Payloads are interned in the HIR's
+//! own mutable interner. Each visited embed becomes either a literal or a recovery `Error`:
+//! IDs, spans, and type annotations are retained, including on rejected nodes. Presentation is
+//! not updated here; lowering's authored-path sidecar uses the retained ID for Faber re-emission.
+//!
+//! Every rejection is accumulated as SEM061 `InsereInvalid` with an issue and authored path.
+//! Rejected nodes cannot be mistaken for unresolved embeds by subsequent constant folding,
+//! compile-time evaluation, or backends. The semantic coordinator invokes this only after
+//! successful typechecking, before decimal-integer respelling and float/static folding. Source
+//! preservation does not disable embed materialization. Only HIR kinds, the supplied interner,
+//! and the returned diagnostic vector change; no files or processes are accessed.
 
 use crate::insere::{InsereFiles, InsereSource, octeti_literal_payload, textus_literal_payload};
 use crate::{SemanticError, SemanticErrorKind};
@@ -30,11 +35,23 @@ const ISSUE_INVALID_UTF8: &str = "insere_invalid_utf8";
 /// Replace every embed in `hir` with its file's literal, returning the
 /// rejections found on the way.
 ///
-/// Runs only on the typechecker's success path: each `Insere` node's `ty`
-/// names the slot that decides the literal kind. Mutates `interner` by
-/// interning the synthesized literal payloads. Never fails as a whole;
-/// rejected nodes become `Error` expressions and their issues are returned
-/// as errors for the caller's diagnostic handling.
+/// The caller must supply successfully typechecked HIR with its own type arena
+/// and interner. Each embed's expected slot type selects text or bytes; an absent
+/// type is rejected if file lookup succeeds. `files` must contain the driver's
+/// answers under exact authored spellings, without normalization by this pass.
+/// Repeated occurrences share bytes but are folded and diagnosed individually.
+///
+/// Rewrites every visited embed kind while retaining its ID, type, and span, and
+/// interns successful payloads. Empty files are valid. Empty returned diagnostics
+/// means no visited embed failed, including when there were none; nonempty output
+/// leaves successful folds in place and replaces failed embeds with `Error`.
+/// There is no rollback. Calling again on the rewritten HIR does not reproduce
+/// prior errors because those nodes are no longer `Insere` expressions.
+///
+/// # Panics
+///
+/// May panic if an embed's path symbol or visited type ID is out of bounds in
+/// its corresponding arena.
 #[must_use]
 pub fn fold(
     hir: &mut HirModule,
@@ -55,7 +72,8 @@ pub fn fold(
 /// The fold state: the driver's resolved files, the type table that names
 /// each slot, the interner for new literal payloads, and the errors found.
 struct Fold<'a> {
-    /// The driver's answer per authored path spelling.
+    /// The driver's answer per authored path spelling; a missing entry yields
+    /// the `NoSourceRoot` sentinel, not an empty file or a filesystem fallback.
     files: &'a InsereFiles,
     /// Finished typechecker types; each embed's slot type selects its
     /// literal kind.
@@ -70,10 +88,12 @@ impl Fold<'_> {
     /// The embed's literal kind, or the issue naming why it cannot be built.
     ///
     /// The slot's primitive decides the payload: `textus` re-encodes the
-    /// bytes as UTF-8 text and rejects invalid sequences, `octeti` takes the
-    /// raw bytes, and anything else is not a file-shaped slot. A driver
-    /// rejection (missing file, escaping path, …) is reported with the
-    /// driver's own issue unchanged.
+    /// bytes as escaped UTF-8 text and rejects invalid sequences; `octeti`
+    /// hex-encodes raw bytes, including invalid UTF-8. Empty bytes succeed for
+    /// either kind. A driver rejection is returned unchanged before slot-type
+    /// refusal, so unavailable bytes do not also report a misleading type error.
+    /// No literal is interned on failure and this helper emits no diagnostic;
+    /// the caller attaches the occurrence's span and authored path.
     fn literal_for(
         &mut self,
         path: Symbol,
@@ -101,7 +121,10 @@ impl Fold<'_> {
 
     /// The primitive a slot expects from an embed: `textus`, `octeti`, or a
     /// byte-list spelled `lista<b8>` (whose elements are raw bytes, so the
-    /// octeti payload fits). Aliases are peeled. `None` for anything else.
+    /// octeti payload fits). Outer aliases are peeled; array elements must be
+    /// directly `b8`, not an alias of it. Any primitive is returned as-is for
+    /// `literal_for` to accept or reject; `None` means no primitive or byte-array
+    /// representation was recognized. Access markers are not peeled here.
     fn slot_primitive(&self, mut ty: TypeId) -> Option<Primitive> {
         loop {
             match self.types.get(ty) {
@@ -133,8 +156,9 @@ impl Fold<'_> {
 
 impl HirVisitorMut for Fold<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-        // Children first: an `Insere` node has none, so this order only
-        // means an embed nested inside another expression is still reached.
+        // Walk wrappers before inspecting their kind so embeds under conversions
+        // and compile-time forms are materialized too. Replacement is safe here:
+        // an `Insere` itself has no children whose effects could be discarded.
         walk_expr_mut(self, expr);
         let HirExpressionKind::Insere(path) = expr.kind else {
             return;

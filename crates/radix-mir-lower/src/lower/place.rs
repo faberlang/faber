@@ -19,7 +19,7 @@
 //! These helpers mutate the builder's temporaries, statements, and sometimes control-flow blocks,
 //! and append `MirError`s for unsupported cases or missing required metadata. `None` stops the
 //! current lowering path; it does not roll back emitted MIR or always imply a new diagnostic.
-//! Nested options distinguish an inapplicable specialization from one that failed after selection;
+//! A probe distinguishes an inapplicable specialization from one that failed after selection;
 //! callers may fall back only in the former case. The enclosing lowerer in `lower.rs` collects
 //! errors and validates the completed MIR before returning it to a consumer. No helper here reads
 //! files, launches processes, renders diagnostics, or executes the runtime operations it emits.
@@ -52,7 +52,7 @@ impl FunctionBuilder<'_> {
             return self.lower_expr_value(object);
         }
         if let Some(result) = self.lower_union_field_read(object, name, expr) {
-            return result;
+            return result.ok();
         }
         let mut place = self.lower_projectable_place(object)?;
         place.projections.push(MirProjection::Field(name));
@@ -256,7 +256,7 @@ impl FunctionBuilder<'_> {
             }
         };
         if let Some(linear) = self.lower_device_tensor_linear_index(base, base_ty, index) {
-            return Some(index_projection(linear?));
+            return Some(index_projection(linear.ok()?));
         }
         Some(index_projection(self.lower_expr_value(index)?))
     }
@@ -268,15 +268,15 @@ impl FunctionBuilder<'_> {
     /// that count as its rank. Literal extents that fit `i64` fold; others require `TensorExtent`.
     ///
     /// Outer `None` means not applicable, including an empty list, spread/inferred slot, missing
-    /// base type, or rank mismatch, and permits ordinary index lowering. `Some(None)` means the
-    /// applicable arithmetic lowering failed; `Some(Some(index))` supplies its emitted operand.
+    /// base type, or rank mismatch, and permits ordinary index lowering. `Some(Err(_))` means the
+    /// applicable arithmetic lowering failed; `Some(Ok(index))` supplies its emitted operand.
     /// Bounds and coordinate types must already be valid; no checks are derived here.
     fn lower_device_tensor_linear_index(
         &mut self,
         base: &MirPlace,
         base_ty: Option<TypeId>,
         index: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         if !self.is_device_lowering() {
             return None;
         }
@@ -321,7 +321,10 @@ impl FunctionBuilder<'_> {
         if extents.len() != elements.len() {
             return None;
         }
-        Some(self.lower_row_major_linear_index(base, &elements, &extents, index.span))
+        Some(
+            self.lower_row_major_linear_index(base, &elements, &extents, index.span)
+                .ok_or(LoweringFailure),
+        )
     }
 
     /// Emit a row-major tensor index, `((i0 * e1 + i1) * e2 + i2) ...`.
@@ -773,14 +776,14 @@ impl FunctionBuilder<'_> {
     /// tensor. Receiver/coordinate lowering temporarily suspends collection, restoring it even on
     /// failure; reads within those expressions are not part of the containing target's mutation.
     ///
-    /// Outer `None` means not this case or a missing result type; `Some(None)` is an applicable
-    /// operand-lowering failure. `Some(Some(place))` returns the decoded copy's storage.
+    /// Outer `None` means not this case or a missing result type; `Some(Err(_))` is an applicable
+    /// operand-lowering failure. `Some(Ok(place))` returns the decoded copy's storage.
     fn lower_record_tensor_element_place(
         &mut self,
         object: &HirExpression,
         index: &HirExpression,
         expr: &HirExpression,
-    ) -> Option<Option<MirPlace>> {
+    ) -> LoweringProbe<MirPlace> {
         if self.is_device_lowering()
             || !object
                 .ty
@@ -803,7 +806,7 @@ impl FunctionBuilder<'_> {
             .and_then(|receiver| Some((receiver, self.lower_tensor_index_list_operand(index)?)));
         self.element_writebacks = collecting;
         let Some((receiver, index_list)) = operands else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let ty = MirType::semantic(ty);
         let value = self.runtime_call_value(
@@ -816,7 +819,7 @@ impl FunctionBuilder<'_> {
         if let Some(writebacks) = self.element_writebacks.as_mut() {
             writebacks.push(ElementWriteback { receiver, index: index_list, element: element.clone() });
         }
-        Some(Some(element))
+        Some(Ok(element))
     }
 
     /// Recover addressable storage for a HIR use, materializing rvalues where necessary.
@@ -872,7 +875,7 @@ impl FunctionBuilder<'_> {
                 }
                 if let Some(result) = self.lower_union_field_read(object, *name, expr) {
                     let ty = self.expr_ty(expr)?;
-                    let operand = result?;
+                    let operand = result.ok()?;
                     return Some(self.materialize_operand_place(operand, ty, expr.span));
                 }
                 let mut place = self.lower_projectable_place(object)?;
@@ -881,7 +884,7 @@ impl FunctionBuilder<'_> {
             }
             HirExpressionKind::Index(object, index) => {
                 if let Some(result) = self.lower_record_tensor_element_place(object, index, expr) {
-                    return result;
+                    return result.ok();
                 }
                 let mut place = self.lower_projectable_place(object)?;
                 let projection = self.lower_index_projection(&place, object.ty, index, expr.id)?;

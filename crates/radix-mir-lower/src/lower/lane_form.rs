@@ -41,9 +41,9 @@ use super::control::CollectionIteraKind;
 use super::{
     BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
     HirExpressionLoweringVisitor, HirId, HirIteraMode, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
-    MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
-    MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
-    NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
+    LoweringFailure, LoweringProbe, MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic,
+    MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind,
+    MirTerminatorKind, MirType, MirValueKind, NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
 };
 
 /// Stable issue identifier for a second recognized top-level lane region in one device body.
@@ -325,15 +325,15 @@ impl FunctionBuilder<'_> {
     /// identity from an outer coalesce when present, otherwise from the reduction itself.
     ///
     /// # Errors
-    /// Returns outer `None` when `source` is not recognized as a grid reduction. `Some(None)`
+    /// Returns outer `None` when `source` is not recognized as a grid reduction. `Some(Err(_))`
     /// means the specialized path matched but delegated reduction lowering failed; it must not
-    /// fall back to ordinary conversion. `Some(Some(operand))` is the materialized node result.
+    /// fall back to ordinary conversion. `Some(Ok(operand))` is the materialized node result.
     /// Errors and partial MIR/synthetic state from `lower_filum_reduce_expr` remain in the builder.
     pub(super) fn lower_grid_reduce_store(
         &mut self,
         source: &HirExpression,
         narrowing: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         let reduction = grid_reduction(source)?;
         let HirExpressionKind::Reduction {
             op,
@@ -352,20 +352,23 @@ impl FunctionBuilder<'_> {
             HirExpressionKind::Binary(HirBinOp::Coalesce, _, identity) => Some(identity.as_ref()),
             _ => identity.as_deref(),
         };
-        Some(self.lower_filum_reduce_expr(
-            &super::control::FilumReduceLowering {
-                op: *op,
-                form: MirFilumForm::Grid,
-                source: tensor,
-                group: None,
-                coordinates,
-                filum,
-                binding: binding.as_ref(),
-                body: body.as_ref(),
-                identity,
-            },
-            narrowing,
-        ))
+        Some(
+            self.lower_filum_reduce_expr(
+                &super::control::FilumReduceLowering {
+                    op: *op,
+                    form: MirFilumForm::Grid,
+                    source: tensor,
+                    group: None,
+                    coordinates,
+                    filum,
+                    binding: binding.as_ref(),
+                    body: body.as_ref(),
+                    identity,
+                },
+                narrowing,
+            )
+            .ok_or(LoweringFailure),
+        )
     }
 
     /// Lower a selected coalesce as a grid reduction with an inactive-lane identity operand.

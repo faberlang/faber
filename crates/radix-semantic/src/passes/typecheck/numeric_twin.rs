@@ -1,26 +1,25 @@
 //! Normalize scalar numeric method twins to ordinary HIR operators and stores.
 //!
-//! The expression dispatcher calls this probe before ordinary method-call checking. It uses the
-//! active reader pack, shared intrinsic registry, and checker-local receiver type to recognize
-//! numeric twins; tensor, vector, and matrix methods stay on their own call paths. Arithmetic
-//! typing and store policy belong to `ops`, `integer_range`, and `store`, not a second method
-//! implementation here. The public reverse-name functions supply canonical Latin names to the
-//! Faber re-emitter; presentation provenance, not an operator's shape alone, authorizes
-//! re-spelling.
+//! A twin is a method spelling of an existing operator, not a separately typed implementation.
+//! The `expr` dispatcher probes lowered method calls before ordinary call checking, using the
+//! active reader pack, shared intrinsic registry, and checker-local receiver type. Tensor,
+//! vector, and matrix methods stay on their own call paths. Arithmetic typing and store policy
+//! belong to `ops`, `integer_range`, and `store`; the public reverse-name functions expose
+//! canonical Latin names for the Faber re-emitter, not receiver admission or localization.
 //!
-//! Rewrites retain the call's outer `HirId`/span and allocate fresh identities for introduced
-//! nodes and locals. In-place twins become assignments, wrapped in a block when effectful place
-//! components need single-evaluation temporaries. Analysis must pre-intern their names while the
-//! interner is mutable; checking borrows that same symbol table read-only. Rewritten outer IDs
-//! accumulate in `numeric_twin_ids` for later transfer to `HirPresentation`.
+//! HIR, types, symbols, and checker allocators must belong to the same analysis. Rewrites retain
+//! the call's outer `HirId`/span and allocate fresh identities for introduced nodes and locals.
+//! In-place twins become assignments, wrapped in a block when non-duplicable place components
+//! need temporaries. `intern_place_temporaries` reserves their names before checking borrows the
+//! interner read-only. Rewritten outer IDs accumulate in `numeric_twin_ids` for transfer to
+//! `HirPresentation`; re-emission needs this provenance as well as a recognized operator shape.
 //!
-//! A declined probe leaves the outer call form intact for normal intrinsic diagnostics, but may
-//! already have checked and rewritten its receiver or appended diagnostics. `twin_probed_receiver`
-//! lets the dispatcher reuse that result instead of repeating a non-idempotent check. A successful
-//! rewrite is not proof that operands or the store are valid: ordinary expression checking still
-//! runs, and the dispatcher overrides in-place results to `vacuum`. This file mutates only HIR,
-//! interner/checker state, and type facts through receiver checking; it performs no file or
-//! process I/O.
+//! A declined probe leaves the outer call form intact for ordinary call checking, but may already
+//! have checked and rewritten its receiver or appended diagnostics. `twin_probed_receiver` lets
+//! the dispatcher reuse that result instead of repeating a non-idempotent check. A rewrite still
+//! requires operand and store checking; the dispatcher changes a non-error in-place result to
+//! `vacuum`. There is no rollback on diagnostics. Name reservation mutates the interner; checking
+//! mutates HIR, type facts, and checker state, with no file I/O or process execution.
 
 use radix_hir::{
     DefId, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirLocal, HirStatement,
@@ -61,6 +60,8 @@ impl HirVisitor for PlaceWidth {
 /// separate rewrites reuse spellings but allocate distinct `DefId`s. Even with no candidate
 /// places, the fixed axis-reduction coordinate names are interned for the neighboring rewrite.
 /// Existing interned spellings are reused. No HIR changes or source diagnostics are produced.
+/// Keep the width scan, purity predicate, and hoisting traversal aligned: checking cannot intern
+/// an additional temporary name after this mutable-interner boundary.
 pub(crate) fn intern_place_temporaries(
     hir: &radix_hir::HirModule,
     interner: &mut radix_lexer::Interner,
@@ -135,9 +136,16 @@ const IN_PLACE_BINARY_TWINS: [(&str, HirBinOp); 10] = [
 const IN_PLACE_UNARY_TWINS: [(&str, HirUnOp); 2] =
     [("nega", HirUnOp::Neg), ("complementa", HirUnOp::BitNot)];
 
-/// The canonical binary twin method whose desugaring is `x op y`; the inverse
-/// of the rewrite in `desugar_numeric_twin`, used by Faber re-emission to
-/// restore the authored method spelling.
+/// Return the canonical value-producing method name corresponding to `x op y`.
+///
+/// Returns a borrowed static Latin spelling, or `None` when `op` has no binary-twin row.
+/// Arithmetic, bitwise, shift, and ordering rows are covered; equality and logical operators
+/// have no row here. This is a pure table lookup: it does not check a receiver or select a locale.
+///
+/// Faber re-emission must first establish numeric-twin provenance from the presentation sidecar
+/// and a matching normalized shape. The result is a canonical equivalent, not necessarily the
+/// original method name: modular-word `subtrahe` also normalizes to `Sub`, which maps to
+/// `subtracta` here.
 #[must_use]
 pub fn binary_twin_name(op: HirBinOp) -> Option<&'static str> {
     BINARY_TWINS
@@ -157,9 +165,16 @@ pub fn unary_twin_name(op: HirUnOp) -> Option<&'static str> {
         .find_map(|(name, twin_op)| (*twin_op == op).then_some(*name))
 }
 
-/// The canonical in-place twin method whose desugaring is `x ← x op y`; the
-/// inverse of the rewrite in `desugar_numeric_twin`, used by Faber
-/// re-emission to restore the authored method spelling.
+/// Return the canonical mutating method name corresponding to `x ← x op y`.
+///
+/// Returns a borrowed static Latin spelling, or `None` when `op` has no in-place binary row;
+/// comparisons, for example, have value twins but no mutating twin. This is a receiver-independent
+/// table lookup with no localization or diagnostics, not proof that the named method is a mutator
+/// for every type: modular-word `subtrahe` is treated as a value twin during recognition.
+///
+/// Restoring a call also requires numeric-twin provenance and the matching normalized assignment
+/// or temporary-block shape. An ordinary store must not become a method merely because its
+/// operator appears in this table.
 #[must_use]
 pub fn in_place_binary_twin_name(op: HirBinOp) -> Option<&'static str> {
     IN_PLACE_BINARY_TWINS
@@ -211,11 +226,13 @@ fn is_bitwise(op: HirBinOp) -> bool {
     )
 }
 
-/// Syntactic whitelist of expressions safe to duplicate for this place rewrite.
+/// Syntactic whitelist accepted for duplication by this place rewrite.
 ///
 /// Paths/literals and recursive field, dereference, index, unary, or binary expressions qualify;
-/// calls and all other forms do not. This is not an lvalue or bounds proof: even an index that
-/// qualifies still receives ordinary access checking. Indices use the same predicate as bases.
+/// calls and all other forms do not. This is a syntactic duplication policy, not a general effect
+/// analysis or an lvalue/bounds proof: an admitted index still receives ordinary access checking.
+/// Indices use the same predicate as bases. Keep `renumber` recursive over every admitted form so
+/// duplication cannot reuse descendant IDs.
 fn is_pure_place(expr: &HirExpression) -> bool {
     match &expr.kind {
         HirExpressionKind::Path(_) | HirExpressionKind::Literal(_) => true,
@@ -288,7 +305,14 @@ impl TypeChecker<'_> {
     ///
     /// Uses checker-owned ID counters and pre-interned place names for introduced nodes/locals.
     /// New operator/store nodes still need ordinary checking, and the outer ID is recorded for
-    /// presentation regardless of whether those subsequent checks succeed.
+    /// presentation regardless of whether those subsequent checks succeed. Introduced expressions
+    /// start with `ty: None`; existing receiver/argument nodes keep their current annotations until
+    /// the dispatcher checks the normalized form.
+    ///
+    /// # Panics
+    ///
+    /// Synthetic IDs must fit the counters seeded by `check_program`. Exhaustion can panic with
+    /// overflow checks enabled; malformed arena handles can panic during receiver checking.
     pub(super) fn desugar_numeric_twin(&mut self, expr: &mut HirExpression) -> bool {
         let Some(twin) = self.numeric_twin_of(expr) else {
             return false;
@@ -301,7 +325,8 @@ impl TypeChecker<'_> {
             return false;
         };
         // The probe established exact arity before the call kind was moved out; only binary
-        // variants consume this argument. Extraction discards call-only argument metadata.
+        // variants consume this argument. Only its expression survives: call-site markers and
+        // the argument's separate span are discarded along with the method-call wrapper.
         let mut argument = || Box::new(args.remove(0).expr);
         expr.kind = match twin {
             Twin::Binary(op) => HirExpressionKind::Binary(op, receiver, argument()),
@@ -341,8 +366,10 @@ impl TypeChecker<'_> {
     ///
     /// `hoisted` must already be in evaluation order, and `place`/`value` must refer to its
     /// fresh bindings. An empty list avoids an unnecessary scope/block; otherwise the assignment
-    /// is an expression statement and the block has no tail. The caller retains the outer call
-    /// identity while this helper allocates identities for any new statement/assignment nodes.
+    /// is an expression statement and the block has no tail. The dispatcher applies the same
+    /// in-place result policy to either shape; a bare assignment is otherwise typed as its slot.
+    /// The caller retains the outer call identity while this helper allocates identities for any
+    /// new statement/assignment nodes.
     fn store_after(
         &mut self,
         hoisted: Vec<HirStatement>,
@@ -401,8 +428,9 @@ impl TypeChecker<'_> {
     /// `hoisted.len()` selects the next spelling reserved by `intern_place_temporaries`;
     /// definition identities are allocated independently so reused spellings do not alias.
     /// Missing interner/name lookup falls back to `Symbol(0)` rather than diagnosing here:
-    /// production setup must reserve names in the matching interner. The local type is `None`
-    /// for later initializer inference, and all inserted nodes retain the component's span.
+    /// production setup must reserve names in the matching interner. That fallback is an ordinary
+    /// symbol value, not a guaranteed anonymous-name sentinel. The local type is `None` for later
+    /// initializer inference, and all inserted nodes retain the component's span.
     fn hoist_into_local(
         &mut self,
         expr: &mut HirExpression,
@@ -440,10 +468,12 @@ impl TypeChecker<'_> {
     ///
     /// `None` declines normalization, leaving ordinary call checking responsible for diagnostics.
     /// Explicit type arguments, conversions, named/spread arguments, missing symbol information,
-    /// and wrong spelling/arity decline before receiver checking. Once a spelling matches, the
-    /// receiver is checked and its type cached even if a later family/mutability check declines.
-    /// Receiver diagnostics are retained; other refusals here do not add a diagnostic themselves.
-    /// A returned twin still requires operand typing and full destination/store validation.
+    /// and wrong spelling/arity decline before receiver checking. Argument access/axis markers
+    /// are not examined here; normalization retains only each argument expression. Once a spelling
+    /// matches, the receiver is checked and its type cached even if a later family/mutability check
+    /// declines. Any increase in diagnostic count, including warnings, declines the rewrite.
+    /// Other refusals here do not add diagnostics themselves. A returned twin still requires
+    /// operand typing and full destination/store validation.
     fn numeric_twin_of(&mut self, expr: &mut HirExpression) -> Option<Twin> {
         let HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) =
             &mut expr.kind
@@ -477,6 +507,8 @@ impl TypeChecker<'_> {
         if modular && canonical == "subtrahe" {
             twin = Twin::Binary(HirBinOp::Sub);
         }
+        // Use the registry's served receiver family, not a numeric-looking spelling: lists and
+        // dense containers share some twin names but retain their own intrinsic semantics.
         let served = lookup_method_for_type(&receiver_type, &canonical, args.len())
             .is_some_and(|entry| matches!(entry.receiver, IntrinsicReceiver::Numeric));
         if !served {
@@ -516,7 +548,8 @@ impl TypeChecker<'_> {
     ///
     /// `kind` must already own its children; their identities are not changed. `ty: None` means
     /// this introduced node still needs expression checking, not that an error was diagnosed.
-    /// The caller must have seeded the counter beyond existing module IDs before rewrites.
+    /// The caller must seed the counter beyond existing module IDs and leave room to increment it;
+    /// this helper neither detects collisions nor converts overflow into a diagnostic.
     pub(super) fn synthesized(
         &mut self,
         kind: HirExpressionKind,
@@ -535,6 +568,8 @@ impl TypeChecker<'_> {
     /// Requires the restricted place/index expression shapes recognized by `is_pure_place` after
     /// hoisting. `renumber` gives every expression in those shapes a fresh HIR identity so read
     /// and store nodes do not share annotation/presentation keys. It is not a general HIR clone.
+    /// New IDs do not clear copied `ty` values; these are still facts from the same type arena,
+    /// and the ordinary normalized-expression check remains responsible for the resulting nodes.
     fn clone_place(&mut self, place: &HirExpression) -> HirExpression {
         let mut copy = place.clone();
         self.renumber(&mut copy);

@@ -3,11 +3,14 @@
 //! Typecheck owns decimal inference and range validation. This pass reads those types and rewrites
 //! `Int` expressions in decimal slots to `FloatText`, interning the exact integer value as text so
 //! later folding, HIR consumers, and MIR lowering do not receive an integer literal with a decimal
-//! type. The coordinator calls it after embedded-source folding and before optional float folding.
+//! type. The coordinator calls it only on the successful typecheck path, after embedded-source
+//! folding and before optional float folding. This is a representation repair at that boundary,
+//! not another inference rule or a change to the literal's analyzed numeric width.
 //!
 //! HIR expression IDs, spans, and types are preserved; only the literal kind and interner may
-//! change. Untyped and non-decimal expressions are left alone. This pass has no diagnostics, file
-//! access, or tool execution; it trusts typecheck rather than repeating its numeric checks.
+//! change. Newly interned text belongs to the module's existing interner and must travel with the
+//! rewritten HIR. Untyped and non-decimal expressions are left alone. This pass has no diagnostics,
+//! file access, or tool execution; it trusts typecheck rather than repeating its numeric checks.
 
 use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
 use radix_hir::{HirExpression, HirExpressionKind, HirLiteral, HirModule};
@@ -22,7 +25,13 @@ use radix_types::{Primitive, Type, TypeId, TypeTable};
 /// unsigned integer payload's value, not the authored spelling; an enclosing negation remains a
 /// separate expression. The cached `f64` value may be approximate, while the interned text
 /// preserves the exact digits. Repeating the pass makes no further changes once all eligible `Int`
-/// nodes are replaced.
+/// nodes are replaced. The exact spelling is not scaled or rounded through `f64`; it contains
+/// base-ten integer digits, with no decimal point or exponent.
+///
+/// # Panics
+///
+/// An eligible `Int` node's type and all traversed alias targets must be valid in `types`; arena
+/// lookup can panic on invalid handles. Alias chains must terminate, as no cycle detection occurs.
 pub fn respell(hir: &mut HirModule, types: &TypeTable, interner: &mut Interner) {
     let mut pass = Respell { types, interner };
     pass.visit_program_mut(hir);
@@ -57,8 +66,8 @@ impl HirVisitorMut for Respell<'_> {
         if !expr.ty.is_some_and(|ty| self.is_decimal(ty)) {
             return;
         }
-        // Decimal consumers use the exact text; the float cache alone cannot preserve large
-        // integers.
+        // Decimal consumers use the exact base-ten text, independent of the authored radix or
+        // separators. Going through the float cache for this text would lose large integer digits.
         expr.kind = HirExpressionKind::Literal(HirLiteral::FloatText {
             value: radix_types::Magnus::from_u64(*value).to_f64(),
             text: self.interner.intern(&value.to_string()),

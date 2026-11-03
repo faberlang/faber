@@ -114,7 +114,7 @@ impl FunctionBuilder<'_> {
         // the collective supplies coordinates and the source element when invoking it.
         let mut args = vec![MirOperand::Place(source_place)];
         let (term_function, term_captures) =
-            self.lower_scan_term_function(body, coordinates, binding, element_ty, term_ty, group.as_deref(), span)?;
+            self.lower_scan_term_function(body, coordinates, *binding, element_ty, term_ty, group.as_deref(), span)?;
         args.extend(
             term_captures
                 .iter()
@@ -228,7 +228,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         body: &HirBlock,
         coordinates: &[(DefId, Symbol)],
-        binding: &(DefId, Symbol),
+        binding: (DefId, Symbol),
         element_ty: TypeId,
         term_ty: MirType,
         group: Option<&HirExpression>,

@@ -2,13 +2,15 @@
 //!
 //! Rows distinguish interpreter value carriage, execution, recoverable failures, and output
 //! from text-target import-name probes. Runtime values and operation dispatch live in
-//! `radix-mir-runner`; concrete host ABI symbols and signatures are owned elsewhere. An
+//! `radix-mir-runner`; concrete host ABI symbols and signatures are owned elsewhere. Physical
+//! kernel parameter and resource contracts live in `crate::abi`, not in these facet rows. An
 //! import row is not evidence that a generated program can link or execute tensor operations.
 //!
 //! Accessors return immutable static data for reports and tests without diagnostics or I/O.
 //! The table is sparse and does not validate programs or discover compiled-in backends.
-//! Evidence strings are not resolved or run here; their historical path destinations are
-//! not verified. Broader operation categories are recorded in `tensor_operation_floor`.
+//! Evidence strings are not resolved or run here; several name paths absent from the current
+//! source tree. Runtime behavior is not verified by these accessors. Broader operation
+//! categories are recorded in `tensor_operation_floor`.
 
 /// One recorded facet/consumer claim about the tensor runtime boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +33,7 @@ pub enum TensorRuntimeAbiFacet {
     /// Evaluation of tensor operations rather than merely naming their imports.
     OperationExecution,
     /// Reporting a tensor failure through the consumer's recoverable error surface.
+    /// This category does not specify a wire error code, exception representation, or signature.
     RecoverableFailure,
     /// Delivery of tensor-derived results to an observable output boundary.
     ObservableOutput,
@@ -99,6 +102,8 @@ impl TensorRuntimeAbiStatus {
 ///
 /// Interpreter execution facets and text-target import facets are deliberately separate.
 /// Missing rows establish no capability; these records are not executable ABI signatures.
+/// In particular, execution facets do not imply that every tensor operation is implemented;
+/// operation-family and target restrictions must be considered separately.
 pub const TENSOR_RUNTIME_ABI_ROWS: &[TensorRuntimeAbiRow] = &[
     TensorRuntimeAbiRow {
         facet: TensorRuntimeAbiFacet::ValueCarrier,

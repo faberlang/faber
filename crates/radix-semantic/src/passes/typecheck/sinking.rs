@@ -1,17 +1,21 @@
-//! Recognition of the sinking contract: `Sink<T>`.
+//! Recognition and registration of the compiler's sinking contract.
 //!
-//! Norma declares `implendum Sink<T> { functio sink(T res) → vacuum ⇥ E;
-//! functio flush() → vacuum ⇥ E }` under `@ radix contract "sinking"`.
-//! `s ⇜ x` is the operator form of `s.sink(x)` and dies on a failed write;
-//! `s.sink(x)` reports.
+//! `ordering.rs` dispatches a locally marked HIR interface here during declaration collection,
+//! or supplies an imported definition whose resolver metadata names the sinking role. Local
+//! recognition requires one type parameter and exactly `sink(T) → vacuum ⇥ E` and
+//! `flush() → vacuum ⇥ E`, in either order. Imported claims trust the exported role metadata;
+//! this module does not recheck their method shapes. All IDs must belong to the checker's
+//! resolver and type table, and method symbols to its interner.
 //!
-//! This module owns recognition only: it verifies the implendum's shape and
-//! records its `DefId` in `TypeTable::sinking_contract`, where the sink-into
-//! operand check (in `call.rs`) and the import-binding bookkeeping read it.
-//! The role registry — the annotation spelling and the shared method-name
-//! constants — lives in `radix_contract.rs`. Failures are named diagnostics;
-//! a unit with no recognized contract simply leaves the slot empty, and the
-//! sink-into check then declines by itself.
+//! The first valid identity is stored in `TypeTable::sinking_contract`. Repeated claims of that
+//! identity are harmless; a different claimant reports a named duplicate and leaves the first
+//! intact. A bad local shape reports without changing the slot. An absent claim leaves the slot
+//! as it was, normally `None`; ordinary struct/parameter sink checks then have no contract to
+//! consult, though built-in collection and directional-view sink paths remain independent.
+//!
+//! `call.rs` owns sink operands and conformance lookup; import-binding bookkeeping lives in
+//! `ordering.rs`, and role spellings in `radix_contract.rs`. Registration only mutates the type
+//! table and diagnostic list: it does not rewrite HIR, perform writes, or launch tools.
 
 use radix_hir::{DefId, HirInterface, HirInterfaceMethod};
 use radix_lexer::Span;
@@ -30,7 +34,11 @@ const ISSUE_SINKING_CONTRACT_SHAPE: &str = "radix_contract_sinking_shape";
 const ISSUE_SINKING_CONTRACT_DUPLICATE: &str = "radix_contract_duplicate";
 
 impl TypeChecker<'_> {
-    /// Record a local implendum carrying `@ radix contract "sinking"`.
+    /// Validate and claim a local interface already selected by its sinking annotation.
+    ///
+    /// The caller supplies its definition identity and annotation/declaration span; this
+    /// function does not inspect annotations. Missing method-name interning fails the shape
+    /// check. A shape or duplicate diagnostic is appended without replacing an earlier claim.
     pub(super) fn register_local_sinking_contract(
         &mut self,
         def_id: DefId,
@@ -45,7 +53,10 @@ impl TypeChecker<'_> {
         self.claim_sinking_contract(def_id, span);
     }
 
-    /// Record an imported implendum whose file interface names the role.
+    /// Claim an imported interface only when its resolver metadata names the sinking role.
+    ///
+    /// Missing or different role metadata is a no-op. The imported interface's shape is
+    /// trusted here rather than reconstructed; the caller must supply coherent import facts.
     ///
     /// The import carries no local source span, so a duplicate claim from
     /// this path reports at the default (empty) span rather than a real one.
@@ -74,10 +85,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `Name<T> { sink(T) → vacuum ⇥ E; flush() → vacuum ⇥ E }`, nothing else.
-    /// The two methods may appear in either order; the parameter of `sink`
-    /// must be the interface's own type parameter, and each method may
-    /// choose its own error identity.
+    /// Test the required method count, names, parameter types, and return-channel shapes.
+    ///
+    /// The two methods may appear in either order; `sink` must take the interface's own
+    /// bare `Type::Param`, and each method may choose its own error identity. This is not
+    /// full interface validation: parameter modes, method generics, and bodies are not
+    /// inspected, and aliases are not expanded when matching `T` or `vacuum`.
     fn sinking_contract_shape_ok(&self, interface: &HirInterface) -> bool {
         let ([param], methods) = (
             interface.type_params.as_slice(),

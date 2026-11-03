@@ -4,7 +4,10 @@
 //! `HirId`. This module reads current range facts, binding types, and resolved tensor shapes,
 //! then adds qualifying IDs to `ShapeObligationTable::proven_indexes`. HIR-to-MIR place lowering
 //! in `radix-mir-lower/src/lower/place.rs` carries membership as `MirProjection::ProvenIndex`;
-//! it does not reconstruct the proof. Failable method admission belongs to `flow_range_access`.
+//! it does not reconstruct the proof. The key is the whole bracket node, never its index child
+//! or the receiver binding. Failable method admission belongs to `flow_range_access`. Recorded
+//! membership is not retracted here: rewrites must not reuse an ID for an access with different
+//! operands or evaluation-time facts.
 //!
 //! A scalar list/text index must prove `0 ≤ i <` its named source's current live length. A
 //! tensor coordinate must satisfy both inequalities against its own axis, with exact rank
@@ -28,6 +31,8 @@ impl TypeChecker<'_> {
     /// Insert this checked read's `HirId` only if recording is enabled and every bound holds.
     /// Operands and access ID must belong to this module, with operand effects already checked.
     /// Repeated insertion is harmless; failure does not remove an earlier table entry.
+    /// Suppression applies to the whole subtree being checked, so an index nested inside a
+    /// store target cannot retain a read proof from the target's earlier typing context.
     pub(super) fn record_index_proof(
         &mut self,
         access: HirId,
@@ -42,6 +47,8 @@ impl TypeChecker<'_> {
     /// Prove only the outer bracket of a checked store target after its right-hand side.
     /// Other target shapes are a no-op. Unlike read recording, this does not consult suppression
     /// depth: the assignment checker explicitly chooses the final store evaluation point.
+    /// Nested brackets or fields in the target receive no separate proof from this routine;
+    /// proving the outer bracket does not certify how its receiver was obtained.
     pub(super) fn record_store_index_proof(&mut self, target: &HirExpression) {
         if let HirExpressionKind::Index(object, index) = &target.kind
             && self.index_access_proven(object, index)
@@ -58,7 +65,8 @@ impl TypeChecker<'_> {
     ///
     /// # Panics
     ///
-    /// Propagates a panic from `check` without restoring the suppression depth.
+    /// Propagates a panic from `check` without restoring the suppression depth. With overflow
+    /// checks enabled, also panics if the nested suppression counter overflows.
     pub(super) fn without_index_proofs<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
         self.index_proof_suppressed += 1;
         let result = check(self);
@@ -68,6 +76,8 @@ impl TypeChecker<'_> {
 
     /// Require an integer component with both `0 ≤ component` and `component < bound`.
     /// Missing/incomparable endpoints fail rather than borrowing another axis's proof.
+    /// The caller supplies a valid current bound in this checker's identity space. This query
+    /// does not check rank or receiver type; tensor method checking also uses it per component.
     pub(super) fn component_proven(&self, component: &HirExpression, bound: &BoundKey) -> bool {
         if !self.is_integer_expr(component) {
             return false;
@@ -110,6 +120,9 @@ impl TypeChecker<'_> {
 
     /// Match scalar or plain coordinate-list syntax to the resolved axis list, without flattening.
     /// Unknown axes, empty coordinates, rank mismatch, and non-expression elements fail closed.
+    /// Mixed literal/dynamic coordinates are allowed, but every literal still needs its own
+    /// axis proof. A finite flattened scalar can prove a one-axis access; this routine never
+    /// treats one scalar interval as evidence for several tensor dimensions.
     fn tensor_access_proven(&mut self, shape: IndexId, index: &HirExpression) -> bool {
         let Some(axes) = self.axis_bounds(shape) else {
             return false;
