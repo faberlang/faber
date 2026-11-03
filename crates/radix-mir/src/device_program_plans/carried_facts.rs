@@ -1,23 +1,21 @@
-//! Carried-fact agreement between a program and its plan.
+//! Agreement checks for carried kernel plans and resource snapshots against freshly derived facts.
 //!
-//! A device program carries its kernels' plans and typed resource lists as
-//! program facts, derived once from the kernel functions' typed bodies.
-//! These predicates re-derive the plan and signature from those same
-//! functions and answer whether the carried copies agree, so a caller can
-//! fail closed on skew instead of silently trusting a stale copy.
+//! The device-program constructor stores a recipe and buffer slots so later consumers need not
+//! reconstruct program connectivity. These predicates compare that carried data to a plan or ABI
+//! signature derived from the same typed MIR function. Derivation belongs to `mapping.rs` and
+//! `crate::abi`; reporting a disagreement belongs to the caller.
 //!
-//! Boundary: inputs are the carried [`CollectionKernelPlan`] /
-//! [`DeviceResource`] list and the freshly derived plan /
-//! [`MirKernelSignature`]; the output is a plain `bool` per question. The
-//! predicates are pure — no diagnostics, no mutation; naming the offending
-//! slot is the caller's job.
+//! Plan comparison is exact except for the explicitly admitted no-derived-recipe cases. Resource
+//! comparison keys storage slots by `(group, binding)` and checks only the fields described on
+//! [`carried_resources_agree`]. Supply coherent type/layout handle namespaces and unique bindings;
+//! these predicates are not MIR, signature, or device-program validators. Library-dispatch mode
+//! tolerates additional carried rows but does not validate their facts.
 //!
-//! The per-slot law lives in `carried_slot_agrees`; the two public resource
-//! predicates differ only in whether carried resources outside the
-//! re-derived signature are tolerated (a library-dispatch launch carries
-//! host-dispatch facts beyond its carrier ABI). Plans come from
-//! `super::mapping` (`kernel_plan_for_function`) and signatures from the
-//! ABI surface in `crate::abi`.
+//! Inputs are borrowed, results are booleans, and resource comparison allocates a temporary map.
+//! No input is mutated, diagnostic emitted, device work submitted, or I/O performed. Use
+//! [`crate::device_program::DeviceProgram::validate`] for base schema consistency and
+//! [`dispatches_library_body`] to select the appropriate comparison policy; a `true` result here
+//! is not proof of target-library availability or correct device execution.
 
 use super::{RecipeKind, library_entry_for_kernel};
 use crate::abi::{MirKernelResource, MirKernelResourceKind, MirKernelSignature};
@@ -29,24 +27,24 @@ use handroll::FxHashMap;
 // CARRIED-FACT AGREEMENT
 // ---------------------------------------------------------------------------
 
-/// Whether a device program's carried plan agrees with the plan re-derived
-/// from the kernel function's typed facts.
+/// Whether a carried recipe matches the successful plan derivation for the same MIR body.
 ///
-/// A derived recipe must equal the carried plan exactly. `derived == None`
-/// means the op scan found no recipe on the function; that agrees with the
-/// no-recipe [`CollectionKernelPlan::Elementwise`] carried plan and with the
-/// structurally selected lane-form plans — `LaneGrid`, `SingleLane`,
-/// `GridReduce` — which the constructor picks from a function's shape
-/// (a lane parameter, a single-lane body, a grid-reduce region) rather than
-/// from its collection ops, so the op scan never derives them.
+/// `Some(derived)` requires full plan equality, including recipe parameters. `None` means the
+/// successful body scan found no collection recipe, not that derivation failed: it admits only
+/// [`CollectionKernelPlan::Elementwise`], `LaneGrid`, `SingleLane`, and `GridReduce`. Structural
+/// lane plans are selected elsewhere, so this predicate does not verify their domain fields or
+/// that the body actually has that structural form.
+///
+/// Callers must propagate derivation errors before calling this function and separately validate
+/// the carried plan. No recipe validation, MIR inspection, or diagnostic reporting occurs here.
 #[must_use]
 pub fn carried_plan_agrees(
     carried: &CollectionKernelPlan,
     derived: Option<&CollectionKernelPlan>,
 ) -> bool {
     match derived {
-        // A lane-form function derives no collection plan; the constructor
-        // selects `LaneGrid` from its Lane parameter (`lane_grid_plan`).
+        // Structural plans are chosen outside the collection-op scan. Absence of a collection
+        // recipe can agree with those plans, but cannot validate their structural parameters.
         None => matches!(
             carried,
             CollectionKernelPlan::Elementwise
@@ -58,14 +56,17 @@ pub fn carried_plan_agrees(
     }
 }
 
-/// The shared body of both resource-agreement predicates.
+/// Match carried rows to the signature's storage-buffer keys and require full key coverage.
 ///
-/// Keys the signature's storage-buffer slots by (group, binding), then walks
-/// the carried list: every shared key must agree under `carried_slot_agrees`.
-/// `allow_extra` tolerates a carried slot on a binding the signature does not
-/// declare (a host-dispatch fact of a library body); with it off, such a slot
-/// is a disagreement. Either way the signature must be fully consumed — the
-/// predicate fails when a declared slot has no carried counterpart.
+/// The temporary map deliberately ignores extent channels and by-value resources: those are not
+/// program buffers. Removing a matched key lets the final emptiness check detect omitted ABI
+/// slots independent of carried order. Signature keys must be unique; insertion would otherwise
+/// retain only the last signature row at that key.
+///
+/// Strict mode rejects every unmatched carried row, including a repeated key already consumed.
+/// With `allow_extra`, unmatched rows are skipped without checking their facts; that includes
+/// repeated carried keys, not just keys absent from the original signature. Callers must enforce
+/// binding uniqueness separately before using the permissive policy.
 fn carried_resources_agree_impl(
     carried: &[DeviceResource],
     signature: &MirKernelSignature,
@@ -84,8 +85,8 @@ fn carried_resources_agree_impl(
             if !allow_extra {
                 return false;
             }
-            // A binding outside the carrier signature is a host-dispatch
-            // fact of the library body.
+            // The carrier ABI is only a subset of a library launch's binding surface. This
+            // branch trusts prior uniqueness/admission checks; it does not inspect the extra row.
             continue;
         };
         if !carried_slot_agrees(resource, signature_resource) {
@@ -95,32 +96,38 @@ fn carried_resources_agree_impl(
     expected.is_empty()
 }
 
-/// Whether a device program's carried resource list agrees with the
-/// signature re-derived from the kernel function's typed facts.
+/// Whether carried buffer slots cover exactly the signature's storage-buffer binding keys.
 ///
-/// The ABI role/access pair must be compatible with the carried program
-/// role. Exact agreement holds for per-kernel roles; a **unified**
-/// intermediate carries the program role `InOut` on slots whose own
-/// ABI is (Output, Write) or (Input, Read) — the program role is a
-/// cross-kernel identity fact (the buffer is written by one kernel and read
-/// by another), not a per-slot derivation. `InOut` accepts any coherent ABI
-/// pair; incoherent pairs (e.g. writing an input) still fail closed because
-/// `from_abi_role` yields `None` for them.
+/// Order is irrelevant. Each storage slot must have a carried counterpart with the same full
+/// `MirType` and flattened element count. Its ABI role/access pair must map to a coherent
+/// [`BufferRole`]; the carried role must equal that role or be `InOut`. The latter admits a unified
+/// intermediate whose producer is ABI output/write and whose consumer is ABI input/read.
+///
+/// A signature-supplied reduced projection must equal the carried version's projection. A missing
+/// signature projection adds no constraint, because a consumer may inherit a producer's map from
+/// another function. Missing or extra carried slots return `false`. Two empty storage-slot sets
+/// agree, even if the signature has non-storage resources.
+///
+/// Supply unique signature bindings and matching type/layout namespaces. This check does not
+/// compare `DeviceResource::access`, buffer ID/name/storage/lifetime, version number, literal axis
+/// vectors, or source-local/name metadata. It neither validates role/access consistency on the
+/// carried slot nor replaces program validation. `true` proves only the comparisons above.
 #[must_use]
 pub fn carried_resources_agree(carried: &[DeviceResource], signature: &MirKernelSignature) -> bool {
     carried_resources_agree_impl(carried, signature, false)
 }
 
-/// Whether a library-dispatch kernel's carried resource list agrees with the
-/// carrier signature re-derived from the kernel function's typed facts.
+/// Whether all carrier storage slots agree, allowing additional host-library dispatch resources.
 ///
-/// A fused library dispatch carries the COMPLETE
-/// host-dispatch resource set on the one launch — e.g. a `QkvProjection`
-/// launch binds the K/V weights and outputs alongside the carrier ABI slots
-/// for the host library dispatcher. Every signature slot must agree under
-/// the same per-slot law as [`carried_resources_agree`]; carried resources
-/// on bindings outside the signature are host-dispatch facts of the library
-/// body, not kernel ABI slots, and no signature slot may be missing.
+/// Use only when the caller has established that the launch dispatches a library body, for example
+/// with [`dispatches_library_body`]. Shared slots use the same selected-field comparisons as
+/// [`carried_resources_agree`], and no signature storage key may be missing. Empty carried input
+/// agrees only when the signature has no storage slots; unmatched carried input is then tolerated.
+///
+/// Additional rows are not compared to any ABI slot or checked for coherence. Enforce unique
+/// carried bindings through program validation first: after a key is consumed, this implementation
+/// also treats further rows at that key as extras. This predicate does not prove that the library
+/// requires, accepts, or can execute the complete carried resource set.
 #[must_use]
 pub fn carried_resources_agree_for_library_dispatch(
     carried: &[DeviceResource],
@@ -129,8 +136,13 @@ pub fn carried_resources_agree_for_library_dispatch(
     carried_resources_agree_impl(carried, signature, true)
 }
 
-/// One carried slot against one signature slot — the shared per-slot law of
-/// both agreement predicates (role/access coherence plus exact typed facts).
+/// Compare the selected typed facts of one already key-matched storage slot.
+///
+/// Coherence is checked on the signature's role/access pair, not on `carried.access`. A carried
+/// in-out role can unify otherwise coherent input and output roles. Type equality includes the
+/// layout handle; comparing counts does not inspect axes or resolve a runtime-count marker.
+/// A producer's explicit projection constrains the carried snapshot, while absence leaves it
+/// unconstrained so a cross-function consumer can retain an inherited projection.
 fn carried_slot_agrees(carried: &DeviceResource, signature: &MirKernelResource) -> bool {
     let Some(derived_role) = BufferRole::from_abi_role(signature.role, signature.access) else {
         return false;
@@ -138,24 +150,19 @@ fn carried_slot_agrees(carried: &DeviceResource, signature: &MirKernelResource) 
     (derived_role == carried.buffer.role || carried.buffer.role == BufferRole::InOut)
         && signature.element_ty == carried.version.element_ty
         && signature.element_count == carried.version.element_count
-        // The carried reduced-resource projection must
-        // agree with the version's — a stale or dropped projection is a
-        // carried-fact disagreement, never silently tolerated. A
-        // signature that DERIVES a projection (the kernel's own body
-        // contains the producing SumAxis) must carry the same fact as
-        // the version. A signature that derives NO projection is a
-        // cross-function consumer (the producing SumAxis lives in
-        // another kernel's source); it cannot reconstruct the producer's
-        // fact and trusts the carried version — the mapping is carried,
-        // never re-derived by a consumer.
+        // A consumer's body may not contain the reduction that defined this map. Only a
+        // signature with its own producer projection can constrain the inherited carried fact.
         && (signature.reduced_projection.is_none()
             || signature.reduced_projection == carried.version.reduced_projection)
 }
 
-/// Whether a kernel unit dispatches a library body whose launch may carry
-/// host-dispatch resources beyond the carrier signature (the same
-/// library-entry derivation the executor plan uses; a derived library entry
-/// means the host dispatcher owns the body).
+/// Whether executor-plan selection derives a host-library entry for this kernel's recipe facts.
+///
+/// Uses the same entry selection as launch planning, including packed-plan and compiler-selected
+/// library-operation facts. `false` means that selection retains a generated kernel; a nondefault
+/// `library_operation` field alone does not imply `true`. The predicate does not validate the
+/// kernel, load a library, test target availability, or establish resource agreement. Its purpose
+/// is to choose the strict or library-dispatch carried-resource comparison policy.
 #[must_use]
 pub fn dispatches_library_body(kernel: &KernelUnit) -> bool {
     library_entry_for_kernel(kernel, RecipeKind::from_plan(&kernel.plan)).is_some()
