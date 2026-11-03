@@ -1,24 +1,27 @@
-//! Access-mode, storage-alias, and approximate borrow checking for typed HIR.
+//! Access-mode, storage-alias, and approximate borrow checking after HIR typechecking.
 //!
 //! This pass owns diagnostics for declared access markers, ownership transfers,
-//! overlapping argument storage, and read-only tensor views. `own_arg` supplies
-//! dead-name, branch-join, loop, and closure-capture bookkeeping. Type validity
-//! and direct immutable-binding checks belong to typechecking; definite
-//! assignment runs after this pass in the semantic coordinator (`crate::analyze_with_cli`).
+//! overlapping argument storage, and read-only tensor views. `borrow_own_arg.rs`
+//! supplies dead-name, branch-join, loop, and closure-capture bookkeeping. Type
+//! compatibility belongs to `typecheck`; initialization and binding write
+//! discipline belong to `definite_assignment`, which runs after this pass in
+//! `crate::analyze_with_cli`.
 //!
-//! Callers supply resolved, typechecked HIR with its matching `Resolver`,
-//! `TypeTable`, and `Interner`. Definition, type, and symbol IDs must belong to
-//! that analysis; this pass does not validate arena coherence, and out-of-range
-//! type IDs can panic through arena indexing. Named callees
-//! may have no expression type: declaration and imported-method indexes supply
-//! their parameter contracts. Missing call metadata falls back to visiting
-//! arguments rather than proving their access compatibility.
+//! Inputs are resolved HIR after typechecking and any retained HIR rewrites,
+//! with the matching `Resolver`, `TypeTable`, and `Interner`. The coordinator
+//! also invokes this pass on recovered HIR when earlier diagnostics exist;
+//! callers must retain those diagnostics. Arena coherence is assumed, not
+//! checked, and invalid type IDs can panic through arena indexing. Missing
+//! use-site types can fall back to declaration facts; unknown call contracts
+//! leave arguments traversable without proving destination access compatibility.
 //!
 //! `analyze_modes` enforces target-neutral access rules; `analyze` additionally
 //! enables the retained Rust-oriented approximation for unmarked values. Their
-//! `_with_regions` forms consume optional `borrow_region::RegionFacts` from the
+//! `_with_regions` forms borrow optional `borrow_region::RegionFacts` from the
 //! same HIR snapshot. This module neither infers regions nor publishes a borrow
-//! table. It leaves all inputs unchanged and returns only diagnostics.
+//! table: only diagnostics leave the pass. HIR and semantic arena entries are
+//! unchanged, though type comparisons can populate the type table's internal
+//! equality cache.
 //!
 //! Ownership and borrow state use root `DefId`s, so moving or borrowing a field,
 //! index, or dereference generally affects the whole binding. Separate alias
@@ -26,15 +29,17 @@
 //! field paths. Blocks and selected calls delimit borrows. Borrows associated
 //! with a local consult supplied region liveness at the current statement;
 //! absent facts, regions, or locations keep the borrow live until scope exit.
-//! The semantic driver, not this fallback, diagnoses region-inference failures.
+//! This fallback is not fail-closed admission: the coordinator separately
+//! retains region-inference failures and decides whether analysis succeeded.
 //!
 //! Findings accumulate without stopping at the first violation. `Err` contains
 //! errors, warnings, or both; the caller must inspect diagnostic severity before
 //! rejecting a program. Parameter-mode lints run even in mode-only analysis.
-//! There is no file I/O, process execution, or shared-state mutation. Success
-//! means no findings from the selected approximation, not a proof of precise
-//! lifetimes: generated Rust still relies on its compiler for that check. The
-//! explicit target-qualification hook `analyze_rust_lifetime` is currently a no-op.
+//! No files are read or written and no processes are launched. Success means
+//! no findings from the selected traversal, not a proof of precise lifetimes
+//! or complete control-flow coverage. The legacy simulation does not replace
+//! Rust's borrow checker; the separate `analyze_rust_lifetime` qualification
+//! hook is currently a no-op.
 
 #[path = "borrow_own_arg.rs"]
 mod own_arg;
@@ -59,6 +64,8 @@ use radix_hir::{
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::Interner;
 
+// Stable issue keys keep diagnostic identity independent of rendering locale.
+// Warning keys share this namespace because warnings use the same result list.
 const ISSUE_BORROW_OF_MOVED: &str = "borrow_of_moved";
 const ISSUE_CANNOT_MOVE_WHILE_BORROWED: &str = "cannot_move_while_borrowed";
 const ISSUE_DE_TO_IN_OR_EX_POSITION: &str = "de_to_in_or_ex_position";
@@ -87,16 +94,23 @@ const ISSUE_KERNEL_ARGUMENT_OVERLAP: &str = "kernel_argument_overlap";
 const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
     "imperativus_operator_method_requires_varia_receiver";
 
-/// A named storage place: a binding plus the field path under it.
+/// A named storage place in this module's definition and symbol namespaces.
+///
+/// The field path is ordered from the root outward; an empty path names the
+/// whole binding. Unlike borrow roots, these keys distinguish sibling fields
+/// for `CopyInto` overlap checks. Indexes and dereferences have no key.
 type PlaceKey = (DefId, Vec<radix_lexer::Symbol>);
 
 /// Check declared access rules without the legacy Rust lifetime approximation.
 ///
-/// Supply typechecked `hir` and the resolver, type arena, and interner from the
-/// same analysis. Checks include move/use validity, read-only access, storage
-/// overlap, tensor-view escape, and parameter-mode lints. Inputs are not mutated;
-/// the result carries no borrow-state side table. Missing call signatures are
-/// not diagnosed here, so `Ok(())` is not a substitute for typechecking.
+/// Supply resolved `hir` after typechecking and its retained rewrites, with the
+/// resolver, type arena, and interner from the same analysis. Keep any upstream
+/// diagnostics: this pass can traverse recovered HIR but cannot certify its
+/// validity. Checks include move/use validity, read-only access, storage
+/// overlap, tensor-view escape, and parameter-mode lints. HIR and semantic arena
+/// entries are unchanged; type comparisons may populate internal equality
+/// caches. The result carries no borrow-state side table. Missing call
+/// signatures are not diagnosed here, so `Ok(())` cannot replace typechecking.
 ///
 /// Borrows associated with locals use block scopes because this entry point
 /// has no region facts. The semantic driver uses [`analyze_modes_with_regions`]
@@ -106,7 +120,14 @@ type PlaceKey = (DefId, Vec<radix_lexer::Symbol>);
 ///
 /// Returns a nonempty list of findings when any check or lint fires, including
 /// when all findings are warnings. Inspect `SemanticError::is_error` to decide
-/// fatality; warning order is not guaranteed. `Ok(())` means no findings.
+/// fatality; diagnostic order is not guaranteed. `Ok(())` means no findings,
+/// including for an empty module without an entry block.
+///
+/// # Panics
+///
+/// Can panic if a type ID used by HIR or a call contract is outside `types`.
+/// Arena identity is the caller's obligation; foreign IDs that happen to be in
+/// range are not detected.
 pub fn analyze_modes(
     hir: &HirModule,
     resolver: &Resolver,
@@ -118,11 +139,13 @@ pub fn analyze_modes(
 
 /// Check target-neutral access rules using optional inferred borrow lifetimes.
 ///
-/// Has the input and result contract of [`analyze_modes`]. `Some(regions)` must
-/// describe the same HIR IDs and definitions, after any HIR rewrites. The facts
-/// are consumed read-only, not recomputed. For borrows tied to a borrowing local,
-/// liveness is queried at the current statement; `None`, a missing region, or a
-/// missing statement location conservatively retains the scope approximation.
+/// Has the input, cache-effect, and result contract of [`analyze_modes`].
+/// `Some(regions)` must describe the same HIR IDs and definitions, after any HIR
+/// rewrites. The facts are borrowed read-only, not recomputed or checked for
+/// coherence. For borrows tied to a borrowing local, liveness is queried at the
+/// most recently visited statement's CFG node; entering expressions or leaving
+/// nested blocks does not select or restore a location. `None`, a missing
+/// region, or a missing statement location retains the scope approximation.
 /// Call-argument borrows still end at their call in this mode.
 ///
 /// This function does not report unavailable region inference. The coordinator
@@ -132,6 +155,10 @@ pub fn analyze_modes(
 ///
 /// Returns a nonempty list of access findings and parameter-mode warnings, even
 /// if there are no error-severity diagnostics. `Ok(())` means no findings.
+///
+/// # Panics
+///
+/// Can panic on out-of-range type IDs, as described by [`analyze_modes`].
 pub fn analyze_modes_with_regions(
     hir: &HirModule,
     resolver: &Resolver,
@@ -144,9 +171,10 @@ pub fn analyze_modes_with_regions(
 
 /// Check declared access rules and the retained Rust-oriented approximation.
 ///
-/// Requires the same coherent, typechecked inputs as [`analyze_modes`] and does
-/// not mutate them. In addition to declared access checks, this enables explicit
-/// borrows of unmarked roots and consumption of unmarked move-mode arguments.
+/// Requires the same coherent, post-typecheck inputs as [`analyze_modes`] and
+/// preserves their HIR and arena entries, with the same possible cache effects.
+/// Beyond declared access checks, this enables explicit borrows of unmarked
+/// roots and consumption of unmarked move-mode arguments.
 /// Typed-callee argument borrows can remain live until block exit; named calls
 /// without a callee type retain call-scoped argument borrows. No region facts
 /// are supplied, so local borrows also retain the scope approximation.
@@ -159,7 +187,11 @@ pub fn analyze_modes_with_regions(
 ///
 /// Returns all accumulated access/borrow findings and parameter-mode warnings,
 /// including a warning-only list. `Ok(())` means no findings, not precise
-/// lifetime validation.
+/// lifetime validation. Diagnostic order is not guaranteed.
+///
+/// # Panics
+///
+/// Can panic on out-of-range type IDs, as described by [`analyze_modes`].
 pub fn analyze(
     hir: &HirModule,
     resolver: &Resolver,
@@ -182,6 +214,10 @@ pub fn analyze(
 ///
 /// Returns a nonempty list of access/borrow findings and parameter-mode warnings
 /// when any are found, even when all are warnings. `Ok(())` means no findings.
+///
+/// # Panics
+///
+/// Can panic on out-of-range type IDs, as described by [`analyze_modes`].
 pub fn analyze_with_regions(
     hir: &HirModule,
     resolver: &Resolver,
@@ -198,7 +234,9 @@ pub fn analyze_with_regions(
 /// argument and performs no validation or mutation. It does not require an
 /// interner because it emits no diagnostics. Callers must separately run the
 /// declared access checks through [`analyze_modes`] or its region-aware form;
-/// generated Rust and its compiler own precise target lifetime checking.
+/// generated Rust and its compiler own precise target lifetime checking. Unlike
+/// the checking entry points, this hook does not dereference IDs, populate type
+/// caches, or require coherence between its ignored inputs.
 ///
 /// # Errors
 ///
@@ -274,6 +312,9 @@ struct TrackedRegionBorrow {
 }
 
 /// Access demand of a retained borrow, independent of the source's type marker.
+///
+/// The direct-root checks enforce these exclusions. Cross-alias queries use
+/// `conflicting_borrow_on_storage`, whose region handling is narrower.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BorrowKind {
     /// Allows other shared borrows of the root but excludes mutation.
@@ -291,7 +332,8 @@ enum BorrowKind {
 enum ScopeBorrow {
     /// Release a counter/flag borrow from the source root at scope exit.
     Flagged(DefId, BorrowKind),
-    /// Remove the source's tracked entries for this borrowing local at scope exit.
+    /// Remove tracked entries stored on `source` for `borrower` at scope exit;
+    /// the source/borrower pair is the release key, not a region-vector index.
     Region { source: DefId, borrower: DefId },
 }
 
@@ -348,20 +390,22 @@ struct BorrowChecker<'a> {
     /// read-only access, so mutation through it is rejected like direct
     /// mutation of the parameter.
     de_aliases: FxHashSet<DefId>,
-    /// Read-only tensor views and their backing place. Chained views and
-    /// immutable aliases retain the original root until `materialize()`.
+    /// Read-only tensor view locals mapped to possible backing roots. Chained
+    /// views and immutable aliases retain these roots; materialization is not
+    /// classified as a view, so its result retains no entry here.
     tensor_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
-    /// Bindings of an aliasing type (genus, contract, collection, tensor, each
-    /// also through `T ∪ nihil`) bound by `←` to another place: the binding
-    /// shares that place's storage (reference model), so a write through
-    /// either name reaches both. Closed transitively when the alias is
-    /// recorded. Value types (scalars, text) copy and never enter this table.
+    /// Bindings with storage-sharing types mapped to possible source roots.
+    /// Ordinary place binds and recognized call results contribute edges;
+    /// optional carriers preserve them. Roots are expanded when recorded, and
+    /// `storage_names` also follows reverse edges to recover the alias group.
+    /// Exclusive destinations and value types do not add source edges.
     bind_alias_roots: FxHashMap<DefId, FxHashSet<DefId>>,
-    /// Containers initialised from a list or tuple literal, mapped to the
-    /// bindings whose storage the literal's elements share. An element read
-    /// `xs[i]` names every one of them (a conservative union: any element may
-    /// alias any listed place). Written only by literal initialisers and
-    /// rebinds of the container; no flow through calls or element writes.
+    /// Containers initialized from list or tuple literals, mapped to storage
+    /// shared by their elements. Reads conservatively union all listed roots;
+    /// this table does not distinguish element positions. Spread literals can
+    /// forward known element roots, but binding a container place does not copy
+    /// its row: lookups reach that row through ordinary storage aliases.
+    /// Calls and element writes do not directly update element provenance.
     element_alias_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Alias-update nesting counter: non-assignment statements and assignment
     /// subexpressions increase it; block tails inherit the enclosing depth.
@@ -507,6 +551,7 @@ impl<'a> BorrowChecker<'a> {
     /// Index declarations before visiting bodies so forward calls have the same
     /// parameter facts as calls to earlier declarations. Each body is isolated;
     /// the optional executable entry is checked last without parameter lints.
+    /// Defaults and other item payloads are not visited by this dispatch.
     fn check_program(&mut self, hir: &HirModule) {
         self.index_imported_methods();
         for item in &hir.items {
@@ -700,6 +745,9 @@ impl<'a> BorrowChecker<'a> {
 
     /// Keep a block's borrows through its tail expression, then release them.
     /// Dead-name and alias facts intentionally outlive the release ledger.
+    /// All stored statements are visited, including those after a transfer;
+    /// callers handle syntactic branch/loop divergence separately rather than
+    /// treating this walk as a reachability analysis.
     fn check_block(&mut self, block: &HirBlock) {
         self.push_scope();
         for stmt in &block.statements {
@@ -731,7 +779,8 @@ impl<'a> BorrowChecker<'a> {
     }
 
     /// Select the statement's region location before its access events. Return
-    /// values cannot carry tracked tensor views beyond the function boundary.
+    /// statements check for tracked tensor views escaping the function boundary;
+    /// block tails are instead visited by `check_block` as ordinary expressions.
     fn check_stmt_inner(&mut self, stmt: &HirStatement) {
         self.stmt_node = self
             .regions
@@ -823,6 +872,9 @@ impl<'a> BorrowChecker<'a> {
         {
             self.nonmut_agg_write_error(param, init.span);
         }
+        // Initializer arguments may write storage. Retaining the resulting
+        // view's borrow before evaluating them would create a self-conflict.
+        // Each possible backing root needs its own source/borrower entry.
         if self.stores_tensor_view(init) {
             if !self.is_tensor_view(init) {
                 self.error(
@@ -998,8 +1050,10 @@ impl<'a> BorrowChecker<'a> {
     }
 
     /// Check positional argument/parameter pairs, preserving borrows across
-    /// arguments so simultaneous access can conflict. Arity and argument
-    /// normalization belong upstream: this loop zips only the available pairs.
+    /// arguments so simultaneous access can conflict. The loop zips available
+    /// pairs: it neither matches argument names nor expands spreads, and excess
+    /// arguments get no per-argument traversal here. Typechecking owns arity and
+    /// argument admissibility; success here does not establish either.
     /// `rust_sim` selects the typed-callee legacy path only when the checker
     /// also has `rust_lifetime` enabled. Copy acquisition precedes own transfer;
     /// neither is treated as a retained argument borrow.
@@ -1148,24 +1202,20 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// Reject overlapping storage at a known kernel or kernel-fragment call.
+    /// Compare launch-wide tensor storage at a known kernel or fragment call.
     ///
-    /// WHY: a kernel's arguments are device buffers that are live
-    /// simultaneously for the whole launch, so a writable argument (`mut`,
-    /// `own`) must not overlap any other argument of the same call: not the
-    /// whole tensor spelled twice, not a `←` alias of it, not a view of the
-    /// same storage. An intersection in the tracked storage sets refuses the
-    /// call. Read-only duplicates and read-only overlapping views stay legal
-    /// here because neither argument writes. This is a static named-storage
-    /// check, not a runtime buffer-overlap test or a proof about unknown roots.
+    /// Device-buffer arguments are live simultaneously for the launch, so a
+    /// writable argument (`mut`, `own`) must not overlap another argument's
+    /// tracked storage. Root identities, ordinary aliases, and known view
+    /// origins contribute to the comparison; read-only duplicates are allowed.
+    /// This is not a runtime buffer-overlap test or a proof about unknown roots.
     ///
-    /// EDGE: a view argument is skipped here in both directions — a view in
-    /// a writable position and a view overlapping a writable argument are
-    /// already named by `tensor_view_read_only`, so the pair is reported
-    /// once, by the rule that owns it. A scalar or temporary argument
-    /// carries no storage and never overlaps. When both arguments of an
-    /// overlapping pair are writable, the pair is reported once, at the
-    /// earlier position.
+    /// Views are skipped in both directions because the earlier view-specific
+    /// check owns their diagnostics. Non-tensor/matrix values and unrooted
+    /// temporaries without known view origins contribute empty sets. Each
+    /// writable position reports at most one overlap; a writable/writable pair
+    /// is only eligible at its earlier position, so the scan need not enumerate
+    /// every overlapping pair in a call.
     fn check_kernel_argument_exclusivity(&mut self, params: &[ParamType], args: &[HirCallArg]) {
         let storages: Vec<FxHashSet<DefId>> = args
             .iter()
@@ -1199,9 +1249,10 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// Storage one kernel argument names: the places its root binding
-    /// aliases plus the backing roots of a view chain. A scalar or a
-    /// temporary value carries no storage, so it never overlaps.
+    /// Storage one typed tensor/matrix argument can name: its ordinary storage
+    /// aliases and known tensor-view origins. Missing or other result types
+    /// yield an empty set even if a root exists; empty is not proof that an
+    /// arbitrary argument's runtime storage is independent.
     fn kernel_arg_storage(&self, expr: &HirExpression) -> FxHashSet<DefId> {
         if !self.has_tensor_value_type(expr) {
             return FxHashSet::default();
@@ -1392,13 +1443,15 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// An argument bound to a `mut` parameter must be a writable place: a
-    /// `var` binding, a `mut` parameter of the caller, or a field/element path
-    /// rooted at one. Reject known `const` locals, unmarked parameters, and
-    /// recognized temporary literal/construction/operator/call shapes. Other
-    /// non-rooted shapes receive no writability judgment here. Read-only tensor
-    /// or aggregate origins keep the alias rules' diagnostics (SEM056/SEM020)
-    /// rather than receiving this second diagnostic. `position` is zero-based.
+    /// Classify known non-writable arguments to a `mut` parameter.
+    ///
+    /// Reject `const` locals, unmarked parameters, and recognized temporary
+    /// literal/construction/operator/call shapes. Rooted bindings outside those
+    /// sets and other non-rooted shapes receive no writability judgment here;
+    /// this is not a positive proof that every accepted shape is writable.
+    /// Read-only tensor or aggregate origins keep the alias rules' diagnostics
+    /// rather than receiving this second diagnostic. `position` is zero-based
+    /// internally and rendered one-based in the finding.
     fn check_mut_argument_writable(&mut self, arg: &HirExpression, position: usize) {
         let origin = if let Some(root) = Self::root_def_id(arg) {
             let covered =
@@ -1459,7 +1512,9 @@ impl<'a> BorrowChecker<'a> {
         self.nonmut_agg_aliases.get(&def_id).copied()
     }
 
-    /// Source spelling of a binding, for a diagnostic that names it.
+    /// Source spelling of a recorded local or parameter. `None` means the
+    /// definition was not named here or its symbol is absent from the interner;
+    /// callers omit the name argument or supply their own empty sentinel.
     fn def_spelling(&self, def_id: DefId) -> Option<String> {
         self.names
             .get(&def_id)
@@ -1467,8 +1522,9 @@ impl<'a> BorrowChecker<'a> {
             .map(ToString::to_string)
     }
 
-    /// A write that reaches a non-`mut` aggregate parameter through an alias:
-    /// the same SEM020 a direct write gets.
+    /// A write through an aggregate alias, using the immutable-write issue.
+    /// The origin is intentionally not included in this diagnostic's arguments;
+    /// the caller supplies the offending write's span, not the parameter span.
     fn nonmut_agg_write_error(&mut self, _origin: DefId, span: radix_lexer::Span) {
         self.error(
             SemanticErrorKind::ImmutableAssignment,
@@ -1477,8 +1533,9 @@ impl<'a> BorrowChecker<'a> {
         );
     }
 
-    /// An in-place method call that reaches a non-`mut` aggregate parameter
-    /// through an alias.
+    /// An in-place method call through a non-`mut` aggregate alias. `binding`
+    /// names its origin, or is empty when no spelling is available; `method`
+    /// is omitted if its symbol cannot be resolved.
     fn nonmut_agg_method_error(
         &mut self,
         origin: DefId,
@@ -1529,6 +1586,9 @@ impl<'a> BorrowChecker<'a> {
         })
     }
 
+    // Storage provenance is separate from availability: alias edges connect
+    // possible shared objects, while move/borrow state remains on named roots.
+
     /// Record that a binding initialized from a place of an aliasing type
     /// shares that place's storage. `c ← a` makes `c` another name for `a`'s
     /// value, so `c` and `a` overlap for the call-site borrow rule and the
@@ -1538,13 +1598,15 @@ impl<'a> BorrowChecker<'a> {
     /// The table is flow-aware in two steps. A must-rebind (`Rebind::Must`)
     /// replaces `local`'s entry and detaches `local` from every entry that
     /// named it, since those entries keep the storage `local` used to name.
-    /// A may-rebind (`Rebind::May`: inside a branch, loop, closure or
-    /// short-circuit, or of a `mut` parameter) keeps the old entry and adds
-    /// the new roots, so both possible storages stay overlapping names.
+    /// A may-rebind (`Rebind::May`, selected by the traversal's nesting depth,
+    /// or a must-rebind of a `mut` parameter) keeps the old entry and adds the
+    /// new roots, so both possible storages stay overlapping names. This depth
+    /// heuristic does not perform a CFG join; block tails inherit their depth.
     ///
-    /// Use the declared local type, falling back to the initializer type. If
-    /// both are absent, alias discovery stops after the rebind bookkeeping;
-    /// no missing-type diagnostic is emitted here.
+    /// Prefer the declared destination type, falling back to the initializer's.
+    /// If both are absent, discovery stops without a missing-type diagnostic.
+    /// The read-only-origin maps are cleared even for may-rebinds; only the
+    /// ordinary storage and element maps retain earlier possibilities.
     fn note_bind_alias(
         &mut self,
         local: DefId,
@@ -1770,13 +1832,17 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// The bindings a call result of an aliasing type can share storage with.
+    /// Conservative call-result aliases inferred from parameter/result types.
     ///
-    /// Conservative rule: an argument may flow into the result when its
-    /// parameter has the result's aliasing type and takes the argument by
-    /// sharing. A `copy`/`own` parameter duplicates or consumes the argument,
-    /// and a moved one leaves the name dead, so none of those alias. A call
-    /// argument that is itself a call contributes its own sources.
+    /// A paired argument can supply the result when its nonexclusive parameter
+    /// has the same carrier type, ignoring access, aliases, and option wrappers.
+    /// Move-mode and `copy`/`own` parameters are excluded; the callee body is not
+    /// inspected. Nested argument calls contribute their sources recursively.
+    ///
+    /// Missing signatures/types and non-call shapes return no sources. A spread
+    /// ends the paired scan, leaving earlier sources intact; method receivers
+    /// are not treated as result sources. Empty means no provenance recognized
+    /// by this heuristic, not a guarantee that a call allocates fresh storage.
     fn call_result_sources(&self, call: &HirExpression) -> Vec<DefId> {
         let Some(result) = call.ty else {
             return Vec::new();
@@ -1828,6 +1894,10 @@ impl<'a> BorrowChecker<'a> {
     /// `name` was rebound to a new place: the entries that named `name` keep
     /// naming its old storage, so one of them takes `name`'s place in the
     /// others and `name` leaves every entry.
+    ///
+    /// The lowest remaining holder ID supplies a deterministic representative.
+    /// Without a holder, element rows simply forget `name`: there is no separate
+    /// storage identity to preserve after its last binding name is detached.
     fn detach_storage_name(&mut self, name: DefId) {
         let mut holders: Vec<DefId> = self
             .bind_alias_roots
@@ -1862,7 +1932,9 @@ impl<'a> BorrowChecker<'a> {
     /// that names the same storage. `bind_alias_roots` rows point from a
     /// binding to the places it was bound from, so the reverse edges are
     /// walked too: `x ← b` and `b ← a` put `x`, `b` and `a` in one set no
-    /// matter which of them a conflict check starts from.
+    /// matter which of them a conflict check starts from. The result always
+    /// contains `def_id`, including for an unknown definition. The visited set
+    /// both deduplicates the worklist and terminates cycles created by rebinding.
     fn storage_names(&self, def_id: DefId) -> FxHashSet<DefId> {
         let mut names = FxHashSet::default();
         let mut pending = vec![def_id];
@@ -1939,6 +2011,10 @@ impl<'a> BorrowChecker<'a> {
     /// every name of the argument's storage (itself first), so a `mut`
     /// argument conflicts with another argument naming the same tensor
     /// through `←` aliases exactly as it does for the direct spelling.
+    /// Element projections additionally borrow known element storage. The first
+    /// failed registration stops this argument's expansion to avoid duplicates;
+    /// successful registrations before that failure stay until the call scope
+    /// is popped. Hash iteration gives no stable order after the root.
     fn borrow_arg_storage(&mut self, expr: &HirExpression, kind: BorrowKind) {
         let Some(root) = Self::root_def_id(expr) else {
             self.check_expr(expr);
@@ -1993,7 +2069,9 @@ impl<'a> BorrowChecker<'a> {
 
     /// Whether writing `target` can change what `value` reads. Two places on
     /// one binding overlap when one field path prefixes the other; places on
-    /// different bindings overlap when `←` aliases join their storage.
+    /// different bindings overlap when `←` aliases join their storage, without
+    /// comparing field paths across those bindings. No recognized RHS places
+    /// means no overlap found, not general expression-level independence.
     fn copy_into_overlaps(&self, target: &PlaceKey, value: &HirExpression) -> bool {
         let mut places = Vec::new();
         self.copy_into_value_places(value, &mut places);
@@ -2015,6 +2093,9 @@ impl<'a> BorrowChecker<'a> {
     /// names. Check parameter and alias read-only restrictions, then record
     /// a write against the root's outstanding borrow/move state. These are
     /// storage writes even when the target is a bare path, unlike rebinding.
+    /// Target and overlap diagnostics do not stop traversal: RHS reads precede
+    /// the target write event, and an invalid non-place target is still visited
+    /// for its own access events. This pass validates; it performs no copying.
     fn check_copy_into(&mut self, target: &HirExpression, value: &HirExpression) {
         let key = Self::place_key(target);
         if !self.tensor_view_origins(target).is_empty() || self.is_tensor_view(target) {
@@ -2085,6 +2166,9 @@ impl<'a> BorrowChecker<'a> {
             );
         }
     }
+
+    // Root operations intentionally avoid partial-move state. Projection side
+    // inputs still run, but reading the base as well would add a false demand.
 
     /// Borrow the whole root while still checking index/optional-chain inputs.
     /// `Some(borrower)` records a local whose region may shorten the conflict;
@@ -2467,7 +2551,13 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// Backing roots for a view expression, preserving branch alternatives.
+    /// Backing roots recognized through view calls, wrappers, and branch tails.
+    ///
+    /// This is broader than `is_tensor_view`: an element projection inherits
+    /// origins so a write through it can be refused, even though its result is
+    /// not a view. Alternatives are unioned, not chosen by runtime conditions.
+    /// Ordinary paths have no origins unless entered in `tensor_view_roots`;
+    /// an empty set also covers unrecognized expressions or unrooted receivers.
     fn tensor_view_origins(&self, expr: &HirExpression) -> FxHashSet<DefId> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self
@@ -2915,7 +3005,8 @@ impl<'a> BorrowChecker<'a> {
     }
 
     /// Append a structured finding with a stable issue key, leaving rendering
-    /// and severity policy to the caller. No localized prose is constructed here.
+    /// and admission policy to the caller. The kind already determines severity;
+    /// this helper neither localizes prose nor emits the finding externally.
     fn error(&mut self, kind: SemanticErrorKind, issue: &str, span: radix_lexer::Span) {
         self.errors
             .push(SemanticError::structured(kind, span).with_arg("issue", issue));
@@ -2989,6 +3080,9 @@ impl HirVisitor for BorrowChecker<'_> {
 
     /// Apply access events in the pass's HIR traversal order. Explicit cases
     /// own their recursive visits; all other shapes use the shared HIR walker.
+    /// That fallback walks all structural alternatives, including short-circuit
+    /// and recovery operands, without a dead-name snapshot/join. Only the
+    /// explicit `Si` and `Discerne` cases below restore sibling flow marks.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.read_use(*def_id, expr.span),
@@ -3192,6 +3286,9 @@ impl HirVisitor for BorrowChecker<'_> {
                         expr.span,
                     );
                 }
+                // Closure bodies share this checker's outer state and parameter
+                // usage summaries; the new scope releases borrows, not moves.
+                // View capture rejection is a separate path-identity search.
                 self.push_scope();
                 for param in params {
                     self.ensure_state(param.def_id);
