@@ -2128,6 +2128,8 @@ static inline int64_t faber_list_index(faber_i128 index, int64_t length) {
     }
 
 FABER_LIST_FAMILY(i64, int64_t, 0)
+/* Optional signed integers retain the presence bit as part of each element. */
+FABER_LIST_FAMILY(opt_i64, faber_opt_i64, ((faber_opt_i64){0}))
 FABER_LIST_FAMILY(text, faber_text, faber_text_empty.s)
 FABER_LIST_FAMILY(bool, bool, false)
 FABER_LIST_FAMILY(f64, double, 0.0)
@@ -2250,6 +2252,36 @@ static inline faber_text faber_list_i64_show(faber_arena *arena, const faber_lis
             out[at++] = ' ';
         }
         at += (size_t)snprintf(out + at, capacity - at, "%" PRId64, list->items[index]);
+    }
+    out[at++] = ']';
+    out[at] = '\0';
+    return faber_text_seal(out - sizeof(faber_text_header), at, (int64_t)at);
+}
+
+static inline faber_text faber_list_opt_i64_show(faber_arena *arena,
+                                                  const faber_list_opt_i64 *list,
+                                                  faber_text none) {
+    size_t none_length = strlen(none);
+    size_t item_width = none_length > 20 ? none_length : 20;
+    size_t capacity = faber_collection_size_add(
+        3, faber_collection_size_mul(faber_collection_count_size(list->len), item_width + 2));
+    char *out = (char *)faber_alloc(arena, sizeof(faber_text_header) + capacity) +
+                sizeof(faber_text_header);
+    size_t at = 0;
+    int64_t index;
+    out[at++] = '[';
+    for (index = 0; index < list->len; index++) {
+        if (index > 0) {
+            out[at++] = ',';
+            out[at++] = ' ';
+        }
+        if (list->items[index].has) {
+            at += (size_t)snprintf(out + at, capacity - at, "%" PRId64,
+                                   list->items[index].value);
+        } else {
+            memcpy(out + at, none, none_length);
+            at += none_length;
+        }
     }
     out[at++] = ']';
     out[at] = '\0';

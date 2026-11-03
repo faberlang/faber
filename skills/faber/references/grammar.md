@@ -392,9 +392,13 @@ Type forms:
 - type holes: `_` infers one inhabitant; standalone `∪` infers a finite union
 - inferred constructor: `_ { x = 1 }` builds the cell's class, `_ [1, "a"]` its tuple or list; a bare `{ x = 1 }` or `[1, "a"]` takes the cell's type (sugar for `_ shape`); with no typed cell a bare `{ x = 1 }` defaults to `record<*>`, while `_ { … }` is `SEM016 inferred_constructor_no_expected_type` (`corpus/genus/inferred-constructor*.fab`, `inferred-literals.fab`)
 - labeled tuple forms: `tuple` (la `iuncta`) type arguments, construction, and member access
-- width / shape sugar (type position only, identical to the long form): `lu32` = `list<u32>`, `tf32[2, 3]` =
+- width / shape sugar (type position only, identical to the long form): `lu32` = `list<u32>`;
+  `lb8`, `lb16`, `lb32`, `lb64` = `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`;
+  `tf32[2, 3]` =
   `tensor<f32, [2, 3]>`, `sf32` = `sparsa<f32, _>`, `vf32[4]` = `vector<f32, size 4>`, `mf32[4, 4]` =
-  `matrix<f32, [4, 4]>` (matrix needs both extents); `inf` takes no prefix (`linf` is an identifier)
+  `matrix<f32, [4, 4]>` (matrix needs both extents); bits widths take only the list prefix
+  (`tb8`, `sb8`, `vb8`, `mb8` stay unknown); value identifiers named `lb8` etc. are unchanged;
+  `inf` takes no prefix (`linf` is an identifier)
 - `list<∪>` / `map<K, ∪>` infer a heterogeneous union element; `list<_>` the single inhabitant
 - inline intersection `A ∩ B` (nominal; binds tighter than `∪`); `class G implements A ∩ B` is the same as `implements A, B`
 - contract bounds: `fn larger<T implements C<T>>(T a, T b) → T` — one keyword, `implements` (la `implet`), on a `class`
