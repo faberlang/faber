@@ -1,0 +1,39 @@
++++
+locale = "en"
++++
+# Public/export markers carry visibility, not runtime behavior or C linkage.
+
+@ public
+fn top() → int {
+    return 1
+}
+
+@ public { }
+const int BASE = 5
+
+@ public { }
+class Counter {
+    @ public
+    mut int total = 0
+
+    @ public { }
+    const int LIMIT = 7
+
+    @ public { }
+    fn add(int value) → void {
+        self.total ← self.total + value
+    }
+
+    @ public
+    fn value() → int {
+        return self.total
+    }
+}
+
+main {
+    mut Counter c ← Counter {}
+    c.add(BASE)
+    print top()
+    print c.value()
+    print Counter.LIMIT
+}

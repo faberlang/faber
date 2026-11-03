@@ -1,23 +1,28 @@
-//! Semantic capability query interfaces and their derived implementation.
+//! Read-only capability queries over analyzed HIR and its companion facts.
 //!
-//! The vocabulary — capability kinds, answers, proofs, and classified
-//! reasons — is owned by `radix-types::capability`; this module is the
-//! semantic side of that seam. What lives here: the read-only query traits
-//! later phases call, the fail-closed placeholder provider,
-//! [`FunctionProvenanceTable`] (the durable rows the borrow analysis
-//! reduces its flow-sensitive regions to), and [`DerivedCapabilityQueries`],
-//! which answers every query family from one coherent analysis snapshot.
+//! `radix-types::capability` owns the target-neutral vocabulary: kinds, answers, proofs, and
+//! rejection reasons. This module owns the query traits, a fail-closed placeholder, the durable
+//! function-provenance rows, and [`DerivedCapabilityQueries`]. Typechecking, access-event analysis,
+//! and flow-sensitive borrow-region inference remain with their respective producers.
 //!
-//! The module owns no authority of its own: no type, access, region,
-//! function, resolved-use, qualified-identity, or visibility table is
-//! created or mutated here. Implementors answer from the immutable
-//! authorities of one analyzed snapshot and must not guess — a fact that is
-//! not available stays a classified [`CapabilityReason`], never an
-//! affirmative or negative proof.
+//! Inputs must describe one snapshot: HIR, its type/index arena, access and function facts, and
+//! any attached provenance or visibility rows. `TypeId` and `IndexId` belong to that arena;
+//! `DefId` and `HirId` belong to that HIR analysis, even when serialized. Constructors do not
+//! validate this coherence. Results are proof payloads or classified rejections, not diagnostics
+//! or a certificate that the whole program is valid for a target. Missing facts stay
+//! [`CapabilityReason::MissingFact`]; a settled unsupported law uses
+//! [`CapabilityReason::UnsupportedRepresentation`].
 //!
-//! Consumers: the module driver carries the provenance table on the
-//! analyzed artifact (it is serialized with the snapshot), and the Rust
-//! representation plan reads capability summaries at codegen time.
+//! Queries leave semantic authorities unchanged but memoize answers and lazily index HIR in a
+//! `RefCell`. Attach optional inputs before querying: builders do not invalidate cached answers.
+//! Arena lookups can panic for invalid handles; unsupported nominal recursion is rejected, while
+//! structural type/index edges are assumed well formed. Nothing here reads files, launches tools,
+//! emits diagnostics, or executes Faber code.
+//!
+//! Upstream, `passes::borrow_region::reduce` constructs durable provenance from transient regions.
+//! Downstream, `analyzed_application` carries these rows with the coherent application, and
+//! `radix-module` maps them to and from analyzed-HIR artifacts. Target admission and HIR-to-MIR
+//! lowering are separate downstream boundaries.
 
 use crate::SemanticParamMode;
 use crate::access_facts::AccessFactTable;
@@ -35,6 +40,10 @@ use radix_types::{
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
+/// Capability vocabulary owned by `radix-types::capability`, re-exported without new identities.
+///
+/// Proof payloads, rejection reasons, and type/index/function summary contracts are defined there;
+/// this module supplies their semantic query providers and the HIR-keyed place summary.
 pub use radix_types::{
     CAPABILITY_VOCABULARY_VERSION, CapabilityAnswer, CapabilityFamily, CapabilityKind,
     CapabilityReason, CapturePosture, CaptureRequirement, EffectPosture, ExportVisibility,
@@ -47,37 +56,38 @@ pub use radix_types::{
     TypeCapabilitySummary,
 };
 
-/// Immutable place/value capability summary keyed by an existing [`HirId`].
+/// All eight place/value capability answers for one existing [`HirId`].
 ///
-/// One row per HIR use site, carrying the eight P-CAP answers together so a
-/// consumer can treat the row as the complete place picture of that site
-/// (the Rust representation plan mirrors it exactly for that reason).
+/// Keep this row with its HIR snapshot. Each answer independently carries a proof or a rejection;
+/// rejection need not mean the capability is false. Public construction and deserialization do
+/// not validate that the answers match `hir_id` or even correspond to their field's kind.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PlaceCapabilitySummary {
-    /// Existing HIR use-site identity this row answers for.
+    /// Use-site identity in the accompanying HIR module, not a persistent source identity.
     pub hir_id: HirId,
-    /// P-CAP-01: the value may be read at this use site.
+    /// Whether the source value may be read at this use site.
     pub readable: PlaceCapabilityAnswer,
-    /// P-CAP-02: the place may be written at this use site.
+    /// Whether the place may be written at this use site.
     pub writable: PlaceCapabilityAnswer,
-    /// P-CAP-03: the place admits mutable access at this use site.
+    /// Whether the place admits mutable access at this use site.
     pub mutable: PlaceCapabilityAnswer,
-    /// P-CAP-04: the value may be moved at this use site.
+    /// Whether the source value may be moved at this use site.
     pub movable: PlaceCapabilityAnswer,
-    /// P-CAP-05: the value may be shared-borrowed at this use site.
+    /// Whether the source value may be shared-borrowed at this use site.
     pub shared_borrowable: PlaceCapabilityAnswer,
-    /// P-CAP-06: the value may be mutably borrowed at this use site.
+    /// Whether the source value may be mutably borrowed at this use site.
     pub mutably_borrowable: PlaceCapabilityAnswer,
-    /// P-CAP-07: the value may be duplicated and then owned at this use
-    /// site.
+    /// Whether duplication followed by ownership acquisition is admitted at this use site.
     pub duplicate_then_own: PlaceCapabilityAnswer,
-    /// P-CAP-08: the source's liveness is settled at this use site.
+    /// Settled source liveness, carried as `PlaceCapabilityProof::Liveness` when proven.
     pub liveness_at_use: PlaceCapabilityAnswer,
 }
 
 impl PlaceCapabilitySummary {
-    /// Construct a summary that rejects every capability until an authority
-    /// supplies the corresponding proof.
+    /// Construct a row whose eight answers all reject with [`CapabilityReason::MissingFact`].
+    ///
+    /// Preserves `hir_id` without checking that a corresponding HIR node exists. This is an
+    /// unpopulated summary, not evidence that all eight capabilities are false.
     #[must_use]
     pub fn missing(hir_id: HirId) -> Self {
         Self {
@@ -93,7 +103,7 @@ impl PlaceCapabilitySummary {
         }
     }
 
-    /// Return the answer for one place/value capability kind.
+    /// Borrow the stored answer for `kind` without deriving or validating it.
     #[must_use]
     pub fn capability(&self, kind: PlaceCapabilityKind) -> &PlaceCapabilityAnswer {
         match kind {
@@ -109,17 +119,22 @@ impl PlaceCapabilitySummary {
     }
 }
 
-/// Read-only type and index capability query interface.
+/// Read-only structural type capability interface over a provider's type arena.
 ///
-/// The returned answer must preserve [`CapabilityReason`] distinctions. In
-/// particular, an unresolved query must not be represented as a negative
-/// proof. The implementation is expected to consult [`radix_types::TypeTable`]
-/// and existing index authority, not create another mutable store.
+/// Answers must preserve [`CapabilityReason`] distinctions: missing or unresolved input is not a
+/// negative proof. Implementations consult the snapshot's type and index authorities; a usable
+/// answer does not establish backend availability or whole-program validity.
 pub trait TypeCapabilityQueries {
-    /// Query one type capability by its existing [`TypeId`].
+    /// Query one law or indexed-identity summary for an arena-local [`TypeId`].
     ///
-    /// Implementations must be deterministic for one snapshot: the same
-    /// `(type_id, kind)` pair always yields the same answer.
+    /// The ID and all reachable handles must belong to the provider's snapshot. Answers are
+    /// deterministic for a fixed snapshot and kind; failed derivation returns `Rejected` rather
+    /// than emitting a diagnostic. Unsupported laws and unavailable facts remain distinguishable.
+    ///
+    /// # Panics
+    ///
+    /// Arena-backed providers may panic on out-of-bounds type or index handles. They do not
+    /// detect a foreign arena's handle merely because its numeric value is in range.
     fn type_capability(&self, type_id: TypeId, kind: TypeCapabilityKind) -> TypeCapabilityAnswer;
 }
 
@@ -129,7 +144,17 @@ pub trait TypeCapabilityQueries {
 /// [`IndexId`] is solved), so the kind parameter is carried for symmetry
 /// with the other families.
 pub trait IndexCapabilityQueries {
-    /// Query one solved-index capability by its existing [`IndexId`].
+    /// Query whether an arena-local index expression is solved enough for observation.
+    ///
+    /// Supply a valid, acyclic term in the provider's index arena. With
+    /// [`DerivedCapabilityQueries`], parameters and runtime extents count as solved; a proof does
+    /// not promise a compile-time constant. Inference and unspecified terms return classified
+    /// rejections, while invalid affine/division arithmetic is unsupported representation.
+    /// Answers are deterministic for fixed inputs and do not emit diagnostics.
+    ///
+    /// # Panics
+    ///
+    /// Arena-backed providers may panic on out-of-bounds root or child index handles.
     fn index_capability(
         &self,
         index_id: IndexId,
@@ -137,20 +162,42 @@ pub trait IndexCapabilityQueries {
     ) -> IndexCapabilityAnswer;
 }
 
-/// Read-only place/value capability query interface.
+/// Read-only capability queries keyed to source-binding uses in a HIR snapshot.
+///
+/// Results concern a particular use, not every occurrence of the binding. Implementations must
+/// preserve missing-fact rejections rather than generalizing a death event across control flow.
 pub trait PlaceCapabilityQueries {
-    /// Query one place capability at its existing HIR use-site identity.
+    /// Query one place capability at an existing HIR expression identity.
     ///
-    /// An identity with no recorded use site answers
-    /// [`CapabilityReason::MissingFact`]; it is not an error and never
-    /// panics.
+    /// An absent use site returns [`CapabilityReason::MissingFact`] without panicking. The derived
+    /// provider also requires a path expression naming a binding; it indexes the module entry,
+    /// top-level function bodies, and struct-method bodies, including their nested expressions.
+    /// Answers are deterministic for fixed snapshot inputs and emit no diagnostics.
+    ///
+    /// # Panics
+    ///
+    /// An existing site's type and its reachable handles must be valid for the provider's arena;
+    /// arena-backed derivation may panic if they are out of bounds.
     fn place_capability(&self, hir_id: HirId, kind: PlaceCapabilityKind) -> PlaceCapabilityAnswer;
 }
 
-/// Read-only function-boundary capability query interface.
+/// Read-only signature, capture, effect, provenance, and visibility queries for functions.
+///
+/// Function and parameter identities must use the same definition namespace as the provider's
+/// HIR and side tables. Missing authority is a rejection, not an empty successful summary.
 pub trait FunctionCapabilityQueries {
-    /// Query one function-boundary capability by its existing function or
-    /// method [`DefId`]. Parameter-level proof values retain parameter IDs.
+    /// Query a function or struct method by its existing [`DefId`].
+    ///
+    /// The derived provider requires a durable provenance row for returned-borrow provenance and
+    /// required region relationships. Other kinds require a function-fact row; parameter access
+    /// additionally needs a HIR declaration, and visibility needs an attached tier. Missing rows
+    /// reject with [`CapabilityReason::MissingFact`]. Proven parameter lists follow declaration
+    /// order; capture lists retain function-fact order. An empty proven list means no entries in
+    /// that authority. Answers are deterministic for fixed inputs and emit no diagnostics.
+    ///
+    /// # Panics
+    ///
+    /// Parameter-access derivation may panic if a declaration contains out-of-bounds type handles.
     fn function_capability(
         &self,
         def_id: DefId,
@@ -158,7 +205,10 @@ pub trait FunctionCapabilityQueries {
     ) -> FunctionCapabilityAnswer;
 }
 
-/// Combined read-only capability query interface.
+/// Combined read-only interface requiring all four capability query families.
+///
+/// Blanket-implemented for every sized provider implementing the four component traits; adds no
+/// methods, storage, or stronger proof than those traits provide.
 pub trait CapabilityQueries:
     TypeCapabilityQueries + IndexCapabilityQueries + PlaceCapabilityQueries + FunctionCapabilityQueries
 {
@@ -172,8 +222,9 @@ impl<T> CapabilityQueries for T where
 {
 }
 
-/// Compatibility name for consumers that refer to the combined interface as a
-/// singular query provider.
+/// Compatibility marker for consumers naming the combined interface in the singular.
+///
+/// Blanket-implemented for every sized [`CapabilityQueries`] provider; it adds no query behavior.
 pub trait CapabilityQuery: CapabilityQueries {}
 
 impl<T> CapabilityQuery for T where T: CapabilityQueries {}
@@ -184,9 +235,9 @@ impl<T> CapabilityQuery for T where T: CapabilityQueries {}
 /// for tests. Every answer is [`CapabilityAnswer::Rejected`] with
 /// [`CapabilityReason::MissingFact`]. This is intentionally a value rather
 /// than an optional provider: a caller cannot accidentally treat an absent
-/// implementation as an affirmative or negative semantic result.
-/// [`DerivedCapabilityQueries`] is the implementation that answers from
-/// real authorities.
+/// implementation as an affirmative or negative semantic result. IDs are ignored, so even an
+/// out-of-range handle returns the same rejection without an arena lookup or panic.
+/// [`DerivedCapabilityQueries`] is the implementation that answers from real authorities.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct FailClosedCapabilityQueries;
 
@@ -226,86 +277,105 @@ impl FunctionCapabilityQueries for FailClosedCapabilityQueries {
     }
 }
 
-/// One durable last-use fact: the borrow binding and its final use site.
+/// Durable source-ordered use location for one local borrow binding.
 ///
-/// `site` is the last use's HIR identity, not a CFG location — the CFG is an
-/// incidental [`RegionFacts`] structure that stays behind the analysis
-/// boundary; only these reduced rows are serialized with the snapshot.
+/// The region reducer selects `BorrowRegion::last_use`, the last recorded use in source order,
+/// not a control-flow frontier or a promise that execution ends this borrow there. Only the
+/// reduced binding and HIR identities cross the artifact boundary; CFG locations stay transient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LastUseFact {
-    /// Borrow binding the region engine attributed the region to.
+    /// Borrow binding in the accompanying HIR's definition namespace, not the source storage root.
     pub borrower: DefId,
-    /// HIR identity of the region's last use.
+    /// Selected use expression in the accompanying HIR's node namespace.
     pub site: HirId,
 }
 
-/// Durable, codegen-facing reduction of one function's flow-sensitive borrow
-/// regions.
+/// Durable per-function reduction of transient borrow-region facts.
 ///
-/// Carries only stable signature and provenance facts; the full CFG and the
-/// [`RegionFacts`] layout stay behind the analysis boundary.
-/// [`crate::passes::borrow_region::reduce`] is the producer; the module
-/// driver carries the rows on the analyzed artifact, where they are
-/// serialized and deserialized as the wire provenance table.
+/// [`crate::passes::borrow_region::reduce`] produces rows for top-level functions and struct
+/// methods with bodies, excluding the entry and independent closure rows. The driver carries
+/// these with analyzed HIR and maps them to the artifact's wire provenance table. Identities are
+/// snapshot-local, not made globally stable by serialization. Public fields and deserialization
+/// do not validate provenance or prove return-path completeness.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FunctionProvenanceSummary {
-    /// Existing function or method definition identity.
+    /// Function or method definition in the accompanying HIR module.
     pub function: DefId,
-    /// F-CAP-04: whether the function returns a borrow, and of what
-    /// provenance.
+    /// Root of the borrow returned by the function, when established by reduction.
+    ///
+    /// `ReturnedBorrowProvenance::None` is the reducer's no-recorded-borrow result, including
+    /// non-borrow return types and bodies with no explicit value returns. It is not a missing row.
     pub returned_borrow: ReturnedBorrowProvenance,
-    /// F-CAP-05: required region relationships in deterministic order.
+    /// Relationships required by the recorded returned-borrow roots.
+    ///
+    /// The reducer sorts by `(from, to)` definition IDs and deduplicates. Empty means it recorded
+    /// no such relationships, not that every possible lifetime property was checked.
     pub required_regions: Vec<RegionRelationship>,
-    /// P-CAP-08 durable portion: last use per borrow binding.
+    /// Selected source-ordered local-borrow uses, in region collection order.
+    ///
+    /// Empty can mean no local regions with usable use locations, or no supplied region facts.
+    /// Several storage roots may produce entries for the same borrower. Place liveness queries
+    /// currently consult access events rather than these durable locations.
     pub last_uses: Vec<LastUseFact>,
 }
 
-/// Durable provenance summaries for every function and method of one
-/// analyzed snapshot. One row per body-bearing function.
+/// Owned provenance rows accompanying one analyzed HIR snapshot.
+///
+/// The region reducer supplies one row per body-bearing top-level function or struct method.
+/// This container does not enforce uniqueness, row completeness, or identity coherence. Its
+/// default is an empty table: function provenance queries then reject missing rows, rather than
+/// proving that every function has no returned borrow.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionProvenanceTable {
     rows: Vec<FunctionProvenanceSummary>,
 }
 
 impl FunctionProvenanceTable {
-    /// Wrap pre-reduced rows, assumed already keyed by distinct functions.
+    /// Take ownership of already-reduced rows without sorting or validation.
     ///
-    /// Duplicate functions are not rejected; [`Self::get`] would return the
-    /// first row for such a definition.
+    /// Callers should supply distinct function keys from the same snapshot. Empty input is valid;
+    /// duplicate keys are retained and [`Self::get`] returns the first matching row.
     #[must_use]
     pub fn from_rows(rows: Vec<FunctionProvenanceSummary>) -> Self {
         Self { rows }
     }
 
-    /// The summary for one function, when present.
+    /// Borrow the first row for `function`, using a linear scan in construction order.
     ///
-    /// A linear scan over the rows: the table holds one row per body-bearing
-    /// function, so the scan stays short.
+    /// `None` means no row was supplied for this definition, including declarations without
+    /// bodies under the standard reducer. It is not a no-borrow proof; unknown IDs do not panic.
     #[must_use]
     pub fn get(&self, function: DefId) -> Option<&FunctionProvenanceSummary> {
         self.rows.iter().find(|row| row.function == function)
     }
 
-    /// Iterate every row in construction order.
+    /// Borrow every supplied row in construction order, including duplicates.
+    ///
+    /// An empty table yields no rows; iteration neither sorts nor derives missing summaries.
     pub fn iter(&self) -> impl Iterator<Item = &FunctionProvenanceSummary> {
         self.rows.iter()
     }
 
-    /// Whether the table carries no rows.
+    /// Whether no rows were supplied; this does not establish that the HIR has no functions.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 }
 
-/// Keep the proof and summary types reachable from the semantic capability
-/// namespace without adding semantic derivation to this unit.
+/// Compatibility alias for the target-neutral type proof payload; adds no validation.
 pub type TypeProof = TypeCapabilityProof;
+/// Compatibility alias for the target-neutral place proof payload; adds no validation.
 pub type PlaceProof = PlaceCapabilityProof;
+/// Compatibility alias for the target-neutral function-boundary proof payload.
 pub type FunctionProof = FunctionCapabilityProof;
+/// Compatibility alias for the target-neutral solved-index proof payload.
 pub type IndexProof = IndexCapabilityProof;
+/// Compatibility alias for a type-ID-keyed summary owned by `radix-types::capability`.
 pub type TypeSummary = TypeCapabilitySummary;
+/// Compatibility alias for an index-ID-keyed summary owned by `radix-types::capability`.
 pub type IndexSummary = IndexCapabilitySummary;
+/// Compatibility alias for a definition-ID-keyed summary owned by `radix-types::capability`.
 pub type FunctionSummary = FunctionCapabilitySummary;
 
 // ── Derived queries ─────────────────────────────────────────
@@ -317,42 +387,40 @@ pub type FunctionSummary = FunctionCapabilitySummary;
 /// today without ever collapsing into one kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TypeLaw {
-    /// T-CAP-01: an owning destination can receive the value.
+    /// An owning destination can receive the value.
     Transfer,
-    /// T-CAP-02: explicit duplicate-then-own acquisition is admitted.
+    /// Explicit duplicate-then-own acquisition is admitted.
     ExplicitDuplicate,
-    /// T-CAP-03: duplication has trivial (bitwise) semantics.
+    /// Duplication has trivial (bitwise) semantics.
     TrivialDuplicate,
-    /// T-CAP-04: strict same-type equality is admitted.
+    /// Strict same-type equality is admitted.
     StrictEquality,
-    /// T-CAP-05: strict equality is reflexive for every value.
+    /// Strict equality is reflexive for every value.
     ReflexiveEquality,
-    /// T-CAP-06: hash values consistently with strict, reflexive equality.
+    /// Hash values consistently with strict, reflexive equality.
     CanonicalHash,
-    /// T-CAP-07: the language ordering law is admitted.
+    /// The language ordering law is admitted.
     Ordering,
 }
 
 /// Read-only derived capability queries over one coherent analysis snapshot.
 ///
-/// Every authority is borrowed, not copied: `TypeTable` strict identity and
-/// `IndexExpr`, HIR nominal declarations, [`AccessFactTable`] events,
-/// [`FunctionFactTable`] rows, optional [`RegionFacts`], and a caller-supplied
-/// visibility-tier view. The only owned state is memoized derived answers and
-/// lazily built lookup indexes over the borrowed authorities — never a second
-/// mutable authority.
+/// Borrows the type/index arena, HIR declarations, [`AccessFactTable`], [`FunctionFactTable`],
+/// and any attached region/provenance tables. Visibility tiers are collected into an owned map.
+/// Additional owned state consists of memoized answers and lazy HIR indexes, not new semantic
+/// authorities. Queries allocate cache entries but do not mutate the borrowed snapshot.
 ///
-/// Fail-closed laws, binding on every query family:
+/// Type-law walks classify visited errors, inference holes, unconstrained type parameters, and
+/// nominal/alias recursion before using those nodes. Solved-index queries reject observable
+/// inference and unspecified indices. These checks are query-specific: an effect or visibility
+/// answer does not recursively validate a function body, and ordinary type laws do not inspect
+/// every indexed dimension. Unsupported shapes return a classified rejection, never a guessed
+/// proof. Imported nominals without a matching HIR declaration cannot prove field-derived laws.
 ///
-/// - a subject containing `Type::Error` answers [`CapabilityReason::Error`];
-/// - unresolved inference and generic parameters never become guesses;
-/// - an observable `IndexExpr::Unspecified` answers
-///   [`CapabilityReason::UnspecifiedObservableIndex`];
-/// - recursive shapes answer [`CapabilityReason::UnsupportedRecursion`];
-/// - a solved shape that simply does not admit a capability answers
-///   [`CapabilityReason::UnsupportedRepresentation`] — the closed reason
-///   vocabulary carries no negative-proof variant, and this reason records a
-///   settled negative rather than an unknown.
+/// All handles must belong to these inputs; bounds checks may panic and numeric identity alone
+/// cannot establish snapshot coherence. Index-expression edges must be acyclic. Complete builder
+/// configuration before the first query: replacing visibility or provenance does not clear
+/// existing memo entries. Construct a fresh provider to query changed authorities.
 pub struct DerivedCapabilityQueries<'a> {
     types: &'a radix_types::TypeTable,
     hir: &'a HirModule,
@@ -364,10 +432,11 @@ pub struct DerivedCapabilityQueries<'a> {
     memo: RefCell<QueryMemo<'a>>,
 }
 
-/// Lazily filled caches over the borrowed authorities: memoized answers
-/// keyed by subject and kind, plus lookup indexes for HIR use sites and
-/// nominal/function declarations. Nothing here is a second authority —
-/// every entry is derivable from the borrowed snapshot.
+/// Cached derivations and HIR indexes for fixed constructor/builder inputs.
+///
+/// Answer maps cache both proofs and rejections. `None` in a lookup-index slot means not built;
+/// `Some(empty)` means indexing completed but found no relevant declarations or sites. The single
+/// index capability needs only an `IndexId` cache key. No cache entry is serialized.
 #[derive(Default)]
 struct QueryMemo<'a> {
     type_answers: FxHashMap<(TypeId, TypeCapabilityKind), TypeCapabilityAnswer>,
@@ -387,11 +456,12 @@ enum NominalDecl<'a> {
 }
 
 impl<'a> DerivedCapabilityQueries<'a> {
-    /// Build the query layer over the four always-present authorities.
+    /// Borrow the four required inputs from the same analyzed HIR snapshot.
     ///
-    /// Region facts, provenance, and visibility tiers are absent until the
-    /// corresponding `with_*` builder attaches them; the queries that need
-    /// them fail closed with [`CapabilityReason::MissingFact`] meanwhile.
+    /// Does not walk HIR or verify cross-table coherence. All reachable type/index handles must
+    /// be valid and index edges acyclic. Region facts and provenance start absent; the visibility
+    /// map and all caches start empty. Queries needing an unattached optional authority reject
+    /// with [`CapabilityReason::MissingFact`]. Configure builders before making any query.
     #[must_use]
     pub fn new(
         types: &'a radix_types::TypeTable,
@@ -411,11 +481,11 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    /// Build the query layer from one coherent `AnalyzedApplication`.
+    /// Borrow required inputs and durable provenance from one analyzed application.
     ///
-    /// The application's provenance table is attached automatically. Region
-    /// facts and visibility tiers are absent by default; the corresponding
-    /// builders attach them without re-running analysis.
+    /// Unlike [`Self::new`], attaches the application's provenance table automatically, including
+    /// an empty table if that is what the application carries. Region facts and visibility tiers
+    /// remain unattached. Does not rerun analysis, qualify a target, or populate caches.
     #[must_use]
     pub fn from_application(app: &'a crate::AnalyzedApplication) -> Self {
         Self::new(
@@ -439,11 +509,12 @@ impl<'a> DerivedCapabilityQueries<'a> {
         self
     }
 
-    /// Attach settled visibility tiers keyed by existing definition identity.
+    /// Collect settled visibility tiers in the accompanying HIR's definition namespace.
     ///
-    /// The map is a borrowed read view of the driver's export-surface facts;
-    /// without it, exported-visibility queries fail closed with
-    /// [`CapabilityReason::MissingFact`].
+    /// Replaces the owned map; later entries win for duplicate IDs and empty input clears it.
+    /// Exported-visibility queries also require a function-fact row. Missing tiers reject with
+    /// [`CapabilityReason::MissingFact`]. Configure this before querying: cached answers are not
+    /// invalidated when the map is replaced.
     #[must_use]
     pub fn with_visibility(
         mut self,
@@ -453,10 +524,13 @@ impl<'a> DerivedCapabilityQueries<'a> {
         self
     }
 
-    /// Attach the durable provenance summaries from the same snapshot.
+    /// Borrow durable provenance summaries from the same HIR snapshot.
     ///
-    /// F-CAP-04 and F-CAP-05 answer from this table; without it they fail
-    /// closed with [`CapabilityReason::MissingFact`].
+    /// Returned-borrow and required-region queries use only this table, not attached live regions
+    /// or the function-fact table. An absent table or missing function row rejects with
+    /// [`CapabilityReason::MissingFact`]; a present row can legitimately carry empty relationships
+    /// or `ReturnedBorrowProvenance::None`. Configure this before querying, because replacing the
+    /// table does not invalidate cached answers.
     #[must_use]
     pub fn with_provenance(mut self, provenance: &'a FunctionProvenanceTable) -> Self {
         self.provenance = Some(provenance);
@@ -474,8 +548,11 @@ impl<'a> DerivedCapabilityQueries<'a> {
 
     // ── classification helpers ───────────────────────────────────────────
 
-    /// Terminal classification failure for one type, including the recursion
-    /// guard: a type already on the active walk is an unsupported recursion.
+    /// Terminal failure at this node, or `None` when traversal may continue.
+    ///
+    /// `visiting` is the active alias/nominal path, not a global seen set: repeated siblings are
+    /// allowed, but re-entering an active type rejects unsupported recursion. This check does not
+    /// inspect children or indexed dimensions; callers decide which ones their query needs.
     fn classification_failure(&self, ty: TypeId, visiting: &[TypeId]) -> Option<CapabilityReason> {
         if visiting.contains(&ty) {
             return Some(CapabilityReason::UnsupportedRecursion);
@@ -490,7 +567,12 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    /// Direct structural child types of one type (nominal fields excluded).
+    /// Direct structural child types in deterministic traversal order, excluding nominal fields.
+    ///
+    /// Function children are parameters, normal result, then alternate result when present;
+    /// applied types include the base and type arguments but not size arguments. Records sort by
+    /// numeric type ID because their field map has no stable iteration order. An empty vector
+    /// means this helper exposes no children, not that the type has no indexed components.
     fn child_types(&self, ty: TypeId) -> Vec<TypeId> {
         match self.types.get(ty) {
             Type::Array(t)
@@ -575,6 +657,9 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
+    /// Reject the first unclassifiable field in the supplied order.
+    ///
+    /// A supported negative law on another field must not hide an unresolved or missing field.
     fn classify_fields(
         &self,
         fields: &[TypeId],
@@ -593,9 +678,8 @@ impl<'a> DerivedCapabilityQueries<'a> {
     /// Look up one nominal declaration in the HIR module, indexing every
     /// struct and enum item on first use.
     ///
-    /// An imported nominal with no local declaration is absent — which is
-    /// exactly the case [`Self::nominal_field_types`] reports as a missing
-    /// fact rather than as an empty field list.
+    /// An imported nominal with no local declaration is absent, which `nominal_field_types`
+    /// reports as a missing fact rather than as an empty field list.
     fn nominal_decl(&self, def_id: DefId) -> Option<NominalDecl<'a>> {
         let mut memo = self.memo.borrow_mut();
         if memo.nominal.is_none() {
@@ -643,11 +727,11 @@ impl<'a> DerivedCapabilityQueries<'a> {
 
     // ── type laws ────────────────────────────────────────────────────────
 
-    /// Whether one primitive type admits a law.
+    /// The query's primitive law table, independent of a backend's representation choices.
     ///
-    /// The exclusions are the language's, not local taste: a bare float is
-    /// never reflexively equal (NaN), floats are not canonical hash keys,
-    /// and neither text nor character values carry an ordering law.
+    /// Bare floats admit strict equality but not universal reflexivity because of NaN, and are
+    /// not canonical hash keys. Ordering is restricted to numeric and instant primitives; the
+    /// table does not infer it from a host string or character comparison.
     fn primitive_law(prim: Primitive, law: TypeLaw) -> bool {
         match law {
             TypeLaw::Transfer | TypeLaw::ExplicitDuplicate => true,
@@ -698,31 +782,33 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    /// Laws for a sized numeric of one width.
+    /// Laws for an already-valid sized numeric type.
     ///
-    /// Canonical hash rejects every float width outright; reflexivity
-    /// rejects floats for the NaN reason above; and the unbounded width is
-    /// a heap bignum, so duplicating it can never be a bitwise copy.
+    /// Float widths reject canonical hashing and universal reflexivity. Non-floating unbounded
+    /// numerics reject trivial duplication because their heap-backed value needs an explicit
+    /// duplicate. This helper does not validate whether a primitive/width pairing is legal.
     fn sized_numeric_law(prim: Primitive, width: NumericWidth, law: TypeLaw) -> bool {
         if matches!(law, TypeLaw::CanonicalHash) {
             return prim != Primitive::Fractus;
         }
         match prim {
             Primitive::Fractus => !matches!(law, TypeLaw::ReflexiveEquality),
-            // The unbounded `inf` is a heap bignum on every carrier: duplicating
-            // it is an explicit `clone`, never a bitwise copy.
+            // Heap-backed unbounded numerics need explicit duplication; no bitwise-copy proof.
             _ => !(width.is_unbounded() && matches!(law, TypeLaw::TrivialDuplicate)),
         }
     }
 
-    /// Prove one structural law for a whole type.
+    /// Derive one structural law, classifying each visited type before using it.
     ///
-    /// The walk never guesses: a classification failure propagates before
-    /// any law-specific answer (an error, unresolved, generic, or recursive
-    /// subject never reaches a law), and a law a shape simply does not admit
-    /// is a settled negative (`false`), which the derivation entry points
-    /// report as [`CapabilityReason::UnsupportedRepresentation`]. Nominal
-    /// recursion is caught by pushing each visited type onto `visiting`.
+    /// `Ok(false)` means this shape does not admit the law and becomes
+    /// [`CapabilityReason::UnsupportedRepresentation`] at the query boundary. `Err` preserves a
+    /// classification or missing-declaration reason. The walk continues across siblings after a
+    /// negative law so a later unclassifiable member can still reject with its specific reason.
+    /// Aliases and nominal field descent maintain the active recursion path.
+    ///
+    /// Containers and function signatures classify their children without assuming the child
+    /// law is the container law. Applied types cannot prove a law because this walk does not
+    /// substitute their generic arguments. Indexed dimensions are not solved by this operation.
     fn type_law(
         &self,
         ty: TypeId,
@@ -832,12 +918,14 @@ impl<'a> DerivedCapabilityQueries<'a> {
 
     // ── index solving ────────────────────────────────────────────────────
 
-    /// Whether one index expression is fully solved for observation.
+    /// Check whether an index expression has no unresolved observable leaves.
     ///
-    /// Literals, parameters, and runtime terms are solved by construction.
-    /// Affine and divide expressions must evaluate to a concrete dimension
-    /// and their operands must solve. Inference holes and unspecified
-    /// observable indices fail closed with their classified reasons.
+    /// Literals, parameters, and runtime terms are accepted; solved does not mean constant.
+    /// Affine and division terms first reject arithmetic evaluation errors, then check their
+    /// operands. An evaluator result of `Ok(None)` is accepted if the operand check succeeds,
+    /// so symbolic arithmetic can remain. Evaluation errors map to unsupported representation;
+    /// inference and unspecified leaves retain their own classified reasons. Tuple dimensions
+    /// are checked in stored order, stopping at the first failure. Edges must be acyclic.
     fn index_solved(&self, index_id: IndexId) -> Result<(), CapabilityReason> {
         match self.types.get_index(index_id) {
             IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Runtime(_) => Ok(()),
@@ -864,12 +952,13 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    // ── T-CAP-08 solved indexed identity ─────────────────────────────────
+    // ── solved indexed identity ──────────────────────────────────────────
 
-    /// Merge one observable component into its summary slot.
+    /// Merge one solved component into a summary slot using structural index equality.
     ///
-    /// Equal repeated components collapse into the first; two distinct
-    /// values for one component cannot be represented by the summary.
+    /// `None` accepts the first ID; an equal repeated term retains that ID. Distinct terms reject
+    /// because this summary has only one width/capacity slot. Equality is structural, not general
+    /// arithmetic equivalence, so this does not normalize equivalent symbolic expressions.
     fn merge_optional_index(
         &self,
         slot: &mut Option<IndexId>,
@@ -887,8 +976,10 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    /// Record one indexed shape: solved first, then its dimensions appended
-    /// in source order (a tuple shape also records the tuple order).
+    /// Append a solved shape's dimensions in stored order, without deriving a rank term.
+    ///
+    /// A tuple contributes each member to both `dimensions` and `tuple_order`; a scalar shape
+    /// contributes only one dimension. This preserves order rather than sorting or deduplicating.
     fn record_shape(
         &self,
         shape: IndexId,
@@ -906,12 +997,13 @@ impl<'a> DerivedCapabilityQueries<'a> {
         Ok(())
     }
 
-    /// Collect every observable indexed component of a type into one
-    /// identity summary.
+    /// Accumulate the indexed components handled by this query into a caller-owned summary.
     ///
-    /// Walks structural children and nominal fields with the same recursion
-    /// guard as the law walks; the first unsolved or clashing component
-    /// aborts the whole summary.
+    /// Width/capacity slots merge structurally equal terms and reject conflicts. Shape dimensions
+    /// and applied size arguments append in traversal order; applied type arguments recurse,
+    /// but the applied base is not traversed in this branch. Nominal fields use the same active
+    /// recursion guard as type laws. The first failing component aborts; the caller discards the
+    /// partial summary. `rank` remains `None` because no branch assigns it here.
     fn solved_identity(
         &self,
         ty: TypeId,
@@ -980,8 +1072,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
         }
     }
 
-    /// Recurse [`Self::solved_identity`] through the structural children of
-    /// `ty`.
+    /// Recurse `solved_identity` through the structural children exposed by `child_types`.
     fn child_identity(
         &self,
         ty: TypeId,
@@ -996,15 +1087,13 @@ impl<'a> DerivedCapabilityQueries<'a> {
 
     // ── derivation entry points ──────────────────────────────────────────
 
-    /// Derive one type capability answer.
+    /// Dispatch a type query to either its structural law or indexed-component collector.
     ///
-    /// Law kinds run the structural law walk; T-CAP-08 (solved indexed
-    /// identity) instead collects the observable components into a
-    /// [`SolvedIndexedIdentity`] summary. Classification failures outrank
-    /// both: they are answered before any law is consulted.
+    /// Root classification happens first; deeper failures are discovered by the selected walk.
+    /// An indexed proof may have no components for a non-indexed type. Its optional slots start
+    /// `None` and lists start empty, so omitted components are not synthesized or inferred.
     fn derive_type(&self, ty: TypeId, kind: TypeCapabilityKind) -> TypeCapabilityAnswer {
-        // Classification failures outrank law-specific answers: an error,
-        // unresolved, generic, or recursive subject never reaches a law.
+        // Reject a terminal root failure before selecting a law-specific traversal.
         if let Some(reason) = self.classification_failure(ty, &[]) {
             return CapabilityAnswer::Rejected(reason);
         }
@@ -1073,9 +1162,12 @@ impl<'a> DerivedCapabilityQueries<'a> {
 
     // ── place/value derivation ───────────────────────────────────────────
 
-    /// One extracted use-site record. The HIR visitor cannot retain borrowed
-    /// expression references, so the query layer keeps only the fields a
-    /// place query needs: identity, type, span, and the source binding.
+    /// Find an expression in entry, top-level function, or struct-method bodies.
+    ///
+    /// The first call indexes all such bodies, including nested expressions and closures, but
+    /// not arbitrary item initializers. The visitor cannot retain expression borrows, so the
+    /// index copies only the type, span, and optional source-binding ID needed for place queries.
+    /// `None` means the requested identity was not found within this traversal.
     fn place_site(&self, hir_id: HirId) -> Option<PlaceSite> {
         let mut memo = self.memo.borrow_mut();
         if memo.sites.is_none() {
@@ -1106,18 +1198,17 @@ impl<'a> DerivedCapabilityQueries<'a> {
         memo.sites.as_ref()?.get(&hir_id).copied()
     }
 
-    /// Derive one place capability at a recorded use site.
+    /// Derive a binding-use capability from access events and the site's access marker.
     ///
-    /// The reasoning is event-based, over the access-fact table's
-    /// dead-source events for the site's source binding: an own-transfer
-    /// event at this exact site proves a move and dead liveness, while a
-    /// kill whose span ends before this site's span begins makes readability
-    /// and movability unprovable here. Span order is the proxy for program
-    /// order, which is why a kill recorded on another path is
-    /// [`CapabilityReason::MissingFact`] rather than a negative answer. The
-    /// write-oriented kinds consult the access marker on the site's type,
-    /// and a site with no source binding (not a path use) cannot be queried
-    /// for any place capability.
+    /// An event naming this exact HIR site proves a move and reports dead liveness. Otherwise,
+    /// an event ending before the site's span is treated as a prior kill for read/move checks.
+    /// These are span/event tests, not CFG dominance or a region-liveness recomputation. A known
+    /// type is classified first, but a missing type does not uniformly reject every kind.
+    ///
+    /// Write/mutable access requires a `mut` marker. Duplicate-then-own accepts `copy` directly
+    /// or asks for trivial type duplication; it does not test prior kills. Liveness reports live
+    /// when no death events exist, dead at an exact death site, and missing fact for events only
+    /// elsewhere. Missing sites or non-path expressions cannot supply a source binding.
     fn derive_place(&self, hir_id: HirId, kind: PlaceCapabilityKind) -> PlaceCapabilityAnswer {
         use PlaceCapabilityProof as Proof;
 
@@ -1210,7 +1301,8 @@ impl<'a> DerivedCapabilityQueries<'a> {
                 if dead_here {
                     CapabilityAnswer::Proven(Proof::Liveness(Liveness::Dead))
                 } else if dead_events.is_empty() {
-                    // No recorded kill anywhere: the source stays live.
+                    // This event-only query treats absence of kills as live; it does not consult
+                    // region facts or durable last-use locations.
                     CapabilityAnswer::Proven(Proof::Liveness(Liveness::Live))
                 } else {
                     // A kill exists elsewhere (other path or scope end); this
@@ -1223,8 +1315,10 @@ impl<'a> DerivedCapabilityQueries<'a> {
 
     // ── function-boundary derivation ─────────────────────────────────────
 
-    /// Look up one function or method declaration in the HIR module,
-    /// indexing every body-bearing item on first use.
+    /// Find a top-level function or struct method, including declarations without bodies.
+    ///
+    /// The lazy index excludes independent closure definitions and the module entry. `None`
+    /// means no such declaration is present, even if an imported function has a fact-table row.
     fn function_decl(&self, def_id: DefId) -> Option<&'a HirFunction> {
         let mut memo = self.memo.borrow_mut();
         if memo.functions.is_none() {
@@ -1247,12 +1341,15 @@ impl<'a> DerivedCapabilityQueries<'a> {
         memo.functions.as_ref()?.get(&def_id).copied()
     }
 
-    /// Derive one function-boundary capability.
+    /// Select the existing authority for a function-boundary capability.
     ///
-    /// The two region-backed rows (returned-borrow provenance and required
-    /// region relationships) answer only from the attached provenance table;
-    /// every other row answers from the function-fact table and the HIR
-    /// declaration.
+    /// Returned-borrow and required-region results copy or clone the durable provenance payload;
+    /// they do not need a function-fact row. All other kinds first require function facts.
+    /// Parameter access additionally classifies HIR parameter types and reads their modes in
+    /// declaration order. Captures retain fact-table order and describe demands of nested
+    /// closures, not an independently derived closure environment. Effects combine existing
+    /// failure/async/generator flags; visibility additionally needs a supplied tier. No branch
+    /// reruns analysis, verifies provenance, or treats a missing fact as an empty proven list.
     fn derive_function(
         &self,
         def_id: DefId,
@@ -1356,11 +1453,11 @@ impl<'a> DerivedCapabilityQueries<'a> {
     }
 }
 
-/// One extracted use-site record for place queries.
+/// Copied expression facts needed after the temporary HIR visitor borrow ends.
 ///
-/// `ty` is `None` when the expression carries no semantic type (it was
-/// never typed at this site); `source` is `Some` exactly for path
-/// expressions, which name the binding a place query is about.
+/// `ty == None` means this expression has no attached semantic type, without explaining why.
+/// `source` is present only for a path expression and names that path's binding; projections
+/// and other expression forms do not acquire a root binding through this collector.
 #[derive(Debug, Clone, Copy)]
 struct PlaceSite {
     ty: Option<TypeId>,
@@ -1368,8 +1465,9 @@ struct PlaceSite {
     source: Option<DefId>,
 }
 
-/// Indexes every expression of the module by `HirId` into `PlaceSite`
-/// records; built once, lazily, by `DerivedCapabilityQueries::place_site`.
+/// Collect expression records only in bodies selected by `DerivedCapabilityQueries::place_site`.
+///
+/// Visiting children preserves nested-use coverage; this collector does not walk arena types.
 struct PlaceSiteCollector<'m> {
     map: &'m mut FxHashMap<HirId, PlaceSite>,
 }
@@ -1391,9 +1489,10 @@ impl HirVisitor for PlaceSiteCollector<'_> {
     }
 }
 
-/// Answers are memoized per subject and kind: an answer is a pure function
-/// of the borrowed authorities, so the first derivation is reused for every
-/// later ask.
+/// Memoize both successful and rejected answers for fixed inputs.
+///
+/// Cache borrows end before derivation: recursive walks may build HIR indexes or issue nested
+/// queries using the same `RefCell`. Only completed answers are inserted, not in-progress rows.
 impl TypeCapabilityQueries for DerivedCapabilityQueries<'_> {
     fn type_capability(&self, type_id: TypeId, kind: TypeCapabilityKind) -> TypeCapabilityAnswer {
         if let Some(answer) = self.memo.borrow().type_answers.get(&(type_id, kind)) {

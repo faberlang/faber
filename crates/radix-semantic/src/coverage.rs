@@ -8,9 +8,14 @@
 //! `Capable` means no implemented check found a gap, not that a backend can compile or execute the
 //! program. TypeScript and Faber currently return it unconditionally. Rust scans the entire type
 //! arena; Go combines an arena-wide modular-word check with selected expression and referenced
-//! type scans. Callers must reject failed semantic analysis before interpreting these verdicts:
-//! missing expression types are skipped, not diagnosed here. Inputs are not mutated and no
-//! diagnostics are printed. MIR consumers use a separate classification boundary after lowering.
+//! type scans.
+//!
+//! Missing expression types are skipped, not diagnosed here, so callers must establish semantic
+//! success before interpreting a verdict. `analyzed_application::qualify_for_target` combines
+//! these policy gaps with other qualification facts; the gaps alone carry neither source spans
+//! nor proof of emitter availability. No resolver, interner, or presentation side table is read.
+//! Inputs are not mutated, no diagnostics are printed, and no files or processes are used. MIR
+//! consumers use a separate classification boundary after lowering.
 
 use std::collections::VecDeque;
 
@@ -31,7 +36,8 @@ pub enum HirCoverageTarget {
     Rust,
     /// TypeScript policy: currently no checks, so always classified as capable.
     TypeScript,
-    /// Go policy: modular words, selected `ad` expressions, and referenced matrix/vector types.
+    /// Go policy: modular words of any width, selected `ad` expressions, and referenced
+    /// matrix/vector types. The modular-word gap's display shape names `u32` for every width.
     Go,
     /// Faber re-emission policy: currently no checks; this does not prove round-trip fidelity.
     Faber,
@@ -113,7 +119,9 @@ pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
 /// `hir` and `types` must be from the same analysis. Returns [`Lowerability::Rejected`] with
 /// named gaps when a check matches; [`Lowerability::Capable`] means only that these checks found
 /// none. This is not a semantic validator or an exhaustive model of emission preconditions.
-/// TypeScript and Faber do not inspect either input at present.
+/// TypeScript and Faber do not inspect either input at present. A rejection contains only
+/// `TargetPolicyRejection` gaps: `slug` identifies the policy and `shape` describes its subject,
+/// not necessarily a distinct source occurrence. A rejected verdict always has at least one gap.
 ///
 /// The function performs no I/O and mutates neither input. Gaps are not deduplicated: Rust can
 /// report multiple offending arena entries. Go's referenced-type set has no promised iteration
@@ -145,6 +153,8 @@ pub fn classify_hir_coverage(
 /// gaps. It is a local coverage rule, not a proof that all other Rust emission checks will pass.
 fn classify_rust(_hir: &HirModule, types: &TypeTable) -> Lowerability {
     let mut gaps = Vec::new();
+    // Arena entries have no source-use span here. Keep one gap per matching entry instead of
+    // implying that the classifier has identified every source occurrence of that type.
     for index in 0..types.type_count() {
         #[expect(
             clippy::cast_possible_truncation,
@@ -192,6 +202,8 @@ fn classify_rust(_hir: &HirModule, types: &TypeTable) -> Lowerability {
 fn classify_go(hir: &HirModule, types: &TypeTable) -> Lowerability {
     let mut gaps = Vec::new();
 
+    // Unlike matrix/vector checks below, this rule examines the whole arena. Its fixed display
+    // shape names u32, but the predicate matches every modular-word width.
     if has_modular_word(types) {
         gaps.push(CapabilityGap::TargetPolicyRejection {
             shape: "modulus<u32> type".to_owned(),
@@ -209,12 +221,9 @@ fn classify_go(hir: &HirModule, types: &TypeTable) -> Lowerability {
         });
     }
 
-    // WHY: Go does not support matrix or vector types in its mapping. Reject
-    // programs that *reference* those families — not units whose interned
-    // type table merely contains them. The table is per-unit and carries
-    // compiler-owned types the program never uses (the GPU builtins register
-    // `vector<f32,size 3>` / `vector<f32,size 4>` into every unit), so a whole-table
-    // scan would reject every program for Go.
+    // Only referenced matrix/vector families count: the arena can also contain compiler-owned
+    // builtin types that no declaration or expression uses. An arena-wide check here would turn
+    // those registrations into false source-program refusals.
     for ty in collect_referenced_types(hir, types) {
         match types.get(ty) {
             Type::Matrix(_, _) => {
@@ -245,7 +254,9 @@ fn classify_go(hir: &HirModule, types: &TypeTable) -> Lowerability {
 /// Roots include function/method signatures and bodies, declaration field and column types,
 /// aliases, constants, and the entry block. Body walks collect expression and local types when
 /// present. This is not a whole-module visitor: field initializers and parameter defaults are
-/// not independently walked. Nominal members enter as declaration roots, not type-graph edges.
+/// not independently walked. Explicit type operands such as a `TypeCheck` target are not roots
+/// unless also present in a collected type field. Nominal members enter as declaration roots,
+/// not type-graph edges. Even unused top-level declarations contribute their signature roots.
 ///
 /// The queue's visited set both deduplicates roots and terminates on repeated type edges. Following
 /// children catches a vector nested inside a collection without rejecting unused builtin vector
@@ -305,6 +316,8 @@ fn collect_referenced_types(hir: &HirModule, types: &TypeTable) -> FxHashSet<Typ
         }
     }
 
+    // Mark roots before expanding edges: aliases and shared children must terminate even if an
+    // arena graph revisits an earlier ID. The set records type reachability, not source liveness.
     let mut seen = roots.clone();
     let mut queue: VecDeque<TypeId> = roots.into_iter().collect();
     while let Some(id) = queue.pop_front() {
@@ -339,11 +352,16 @@ fn collect_function_types(func: &HirFunction, roots: &mut FxHashSet<TypeId>) {
 }
 
 /// Visitor collecting expression and local binding types into the root set.
+///
+/// The generic walkers recurse through HIR children, not type operands or type-arena edges;
+/// `collect_referenced_types` performs the separate graph closure after all roots are gathered.
 struct TypeRefCollector<'a> {
+    /// Shared root accumulator; absent expression/local types add no entry.
     roots: &'a mut FxHashSet<TypeId>,
 }
 
 impl HirVisitor for TypeRefCollector<'_> {
+    /// Record the attached result type, then keep scanning child expressions for other types.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let Some(ty) = expr.ty {
             self.roots.insert(ty);
@@ -351,6 +369,7 @@ impl HirVisitor for TypeRefCollector<'_> {
         walk_expr(self, expr);
     }
 
+    /// Include the local's type because a binding annotation need not match an initializer type.
     fn visit_local(&mut self, local: &HirLocal) {
         if let Some(ty) = local.ty {
             self.roots.insert(ty);
@@ -503,10 +522,12 @@ fn count_ad_expressions(hir: &HirModule) -> usize {
 
 /// Occurrence counter that keeps descending through an `Ad` node's children.
 struct AdCounter {
+    /// Number of visited occurrences, without deduplication by HIR identity or route.
     count: usize,
 }
 
 impl HirVisitor for AdCounter {
+    /// Count an outer `Ad` and its opener independently; one may contain another.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if matches!(&expr.kind, HirExpressionKind::Ad { .. }) {
             self.count += 1;

@@ -470,6 +470,71 @@ fn shape_check_with_size_bindings_keeps_its_statement() {
     );
 }
 
+// ── Structural-record projection at generic-call witnesses ────────────────
+
+/// A `record<...>` field at a generic call's witness position fails closed by
+/// name. This pins a deliberate boundary, not a defect: validation accepts
+/// structural-record field projection (ordinary record reads lower and run),
+/// while this witness lookup resolves nominal struct fields only. No source in
+/// the tree projects a record field at a generic-call witness — the
+/// simulations' tensor-bearing aggregates are all nominal classes — so the
+/// record arm stays out until a real source independently reproduces the need.
+#[test]
+fn record_field_at_generic_call_witness_fails_closed() {
+    let unit = analyzed_unit(
+        r#"+++
+locale = "en"
++++
+fn corner<size R, size C>(tensor<f32, [R, C]> t) → f32 {
+    return t[[0, 0]]
+}
+
+main {
+    let tensor<f32, [2, 3]> zero ← tf32[2, 3] {}
+    let record<u: tensor<f32, [2, 3]>> r ← record<u: tensor<f32, [2, 3]>> { u = zero }
+    print corner(r.u)
+}
+"#,
+    );
+    let errors = crate::mir::dump_analyzed_unit(unit.application_view())
+        .expect_err("a record field at a generic-call witness must fail closed");
+    assert!(
+        errors.iter().any(|error| {
+            error.issue == "invalid_mir_generic_monomorphization_field_projection_base_is_not_a_struct"
+        }),
+        "unexpected diagnostics: {errors:?}"
+    );
+}
+
+/// The same tensor field through a nominal class lowers: the witness lookup
+/// reads `Type::Struct` fields from retained metadata, so the boundary above
+/// is the structural-record base, not the tensor field. The class is
+/// deliberately non-generic; applied nominals are a separate parity seam.
+#[test]
+fn class_tensor_field_at_generic_call_witness_lowers() {
+    let unit = analyzed_unit(
+        r#"+++
+locale = "en"
++++
+class Box {
+    let tensor<f32, [2, 3]> u
+}
+
+fn corner<size R, size C>(tensor<f32, [R, C]> t) → f32 {
+    return t[[0, 0]]
+}
+
+main {
+    let tensor<f32, [2, 3]> zero ← tf32[2, 3] {}
+    let Box b ← Box { u = zero }
+    print corner(b.u)
+}
+"#,
+    );
+    crate::mir::dump_analyzed_unit(unit.application_view())
+        .expect("a nominal class tensor field at a generic-call witness lowers");
+}
+
 /// A generic-size return-form call whose caller extents are run-time values:
 /// the call result type is the callee's return type with the argument-bound
 /// extents substituted, so the destination's own run-time axes never conflict.
