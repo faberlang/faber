@@ -38,6 +38,17 @@
 //!   `host_blocked_ns`.
 //! - `gpu_busy_ns`: the GPU's own clock over completed device work; CUDA sums
 //!   per-launch event durations and reports per-batch idle as `wall_ns - gpu_busy_ns`.
+//! - `runtime.cpu_partitions.work`: CPU-only observations. `queue_residence_ns` sums
+//!   enqueue-to-start intervals (which overlap across queued stages and can cover earlier pool
+//!   windows), while `pool_wall_ns` measures dispatch plus result collection. Per-chunk binding
+//!   decode, workspace setup, prepared-runner evaluation, and write-encode durations are elapsed
+//!   worker wall intervals; `evaluation_ns` is the prepared-runner call window (it can include
+//!   runner-internal setup), while `evaluator_invocations` counts actual MIR lane/call bodies
+//!   entered. Parallel workers overlap one another and the enclosing pool wall window. Workspace
+//!   setup overlaps binding decode on cache misses. These values are not thread CPU time and must
+//!   not be subtracted or summed to infer an exclusive phase. `runtime_binding_decode_ns` is the
+//!   runtime's argument-descriptor resolution; `binding_decode_ns` is CPU-engine MIR binding
+//!   decode. None of these CPU counters or timings populate GPU fields.
 //!
 //! Versioning: `host_blocked_ns` was added at `format_version` 1 as an
 //! optional field, the way `gpu_timer_available` was. An artifact without it
@@ -521,6 +532,41 @@ pub(crate) struct DeviceCpuPartitionMetadata {
     pub(crate) entries: Vec<DeviceCpuEntryCoverage>,
     /// Bounded coverage rows in launch order; empty does not imply no launches.
     pub(crate) launches: Vec<DeviceCpuLaunchCoverage>,
+    /// CPU logical/stage/chunk accounting and elapsed phase timings; absent in older receipts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work: Option<DeviceCpuWorkMetadata>,
+}
+
+/// CPU-only work counters and host elapsed-phase totals.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceCpuWorkMetadata {
+    pub(crate) logical_calls: u64,
+    pub(crate) stage_launches: u64,
+    pub(crate) planned_chunks: u64,
+    pub(crate) started_chunks: u64,
+    pub(crate) completed_chunks: u64,
+    pub(crate) observed_chunks: u64,
+    pub(crate) unobserved_chunks: u64,
+    pub(crate) evaluator_invocations: u64,
+    pub(crate) idle_chunks: u64,
+    pub(crate) submissions: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) queue_residence_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pool_wall_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) runtime_binding_decode_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) binding_decode_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) workspace_setup_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) evaluation_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) write_encode_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) validation_writeback_ns: Option<u64>,
 }
 
 /// Per-entry CPU coverage totals over a whole run.
@@ -1107,6 +1153,26 @@ impl DeviceMetadata {
                                 faulted: launch.faulted,
                             })
                             .collect(),
+                        work: Some(DeviceCpuWorkMetadata {
+                            logical_calls: coverage.work.logical_calls,
+                            stage_launches: coverage.work.stage_launches,
+                            planned_chunks: coverage.work.planned_chunks,
+                            started_chunks: coverage.work.started_chunks,
+                            completed_chunks: coverage.work.completed_chunks,
+                            observed_chunks: coverage.work.observed_chunks,
+                            unobserved_chunks: coverage.work.unobserved_chunks,
+                            evaluator_invocations: coverage.work.evaluator_invocations,
+                            idle_chunks: coverage.work.idle_chunks,
+                            submissions: coverage.work.submissions,
+                            queue_residence_ns: coverage.work.queue_residence_ns,
+                            pool_wall_ns: coverage.work.pool_wall_ns,
+                            runtime_binding_decode_ns: coverage.work.runtime_binding_decode_ns,
+                            binding_decode_ns: coverage.work.binding_decode_ns,
+                            workspace_setup_ns: coverage.work.workspace_setup_ns,
+                            evaluation_ns: coverage.work.evaluation_ns,
+                            write_encode_ns: coverage.work.write_encode_ns,
+                            validation_writeback_ns: coverage.work.validation_writeback_ns,
+                        }),
                     }
                 }),
                 gpu_steps: runtime
