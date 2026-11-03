@@ -1,21 +1,26 @@
 //! Module-driver facade for execution-shaped MIR and its consumers.
 //!
 //! `radix-mir` owns nodes, program-local identities, layouts, validation, and structural analyses;
-//! `radix-mir-lower` owns analyzed-HIR lowering. This module exposes those APIs, feature-gated
-//! text consumers and interpretation, and integration tests that need the module driver. It does
-//! not define another IR or make target support follow automatically from a public type's presence.
+//! `radix-mir-lower` owns analyzed-HIR lowering. With `mir-core`, this module exposes those APIs,
+//! feature-gated text consumers and interpretation, and tests that need the module driver. It
+//! does not define another IR. A compiled-in consumer and a program admitted by that consumer
+//! are separate facts: enabling a feature does not make every validated program executable.
 //!
 //! A bare `MirProgram` needs its matching type/symbol arenas and semantic side tables. Function
 //! IDs belong to the program; block/local/temp identities belong to their function, and value
-//! uses are block-local. `lower_analyzed_unit` returns these facts in `LoweredMirUnit`, including
-//! a `ValidatedMir` token. Package merging must remap identities and rebuild validation rather
-//! than combining raw numeric IDs. Device roles and synthetic-function metadata must accompany
-//! the program that they describe; absent source identity alone does not imply a device role.
+//! uses are block-local. `lower_analyzed_unit` requires a coherent analyzed application view,
+//! extends owned copies of the type and symbol arenas, and returns `LoweredMirUnit` with a
+//! `ValidatedMir` token plus companion linking metadata. Validation proves MIR well-formedness,
+//! not source analysis, runtime safety, or complete target support. Package merging must remap
+//! identities and rebuild validation rather than combining raw numeric IDs. Device roles and
+//! synthetic-function metadata must accompany the program they describe; absent source identity
+//! alone does not imply a device role.
 //!
 //! Re-exports add no checks or effects. Lowering/validation can reject input, and each consumer
 //! can still refuse valid MIR outside its supported subset. Text APIs construct artifacts without
 //! launching toolchains; `run_source` and `run_analyzed` deliberately execute through a mutable
-//! host and can perform process effects. See `driver` for phase routing, `runner` for orchestration,
+//! host and can perform process effects, including nonreturning exit/abort requests. See
+//! `crate::driver` for phase routing, the execution orchestration below for analyzed/source runs,
 //! and the owning public crates for representation and validation contracts. Test-only adapters
 //! below preserve companion-test scopes without adding production paths.
 
@@ -193,7 +198,10 @@ pub use llvm_text::{
     CliAdapterField, CliAdapterPlan, CliRecordFunction, LlvmEmitRequest, MirLlvmTextProbeError, classify_lowerability,
     emit_llvm_text_probe, fmir_artifact_packet_facts,
 };
-/// Intern lowering-required synthetic spellings using the `radix-mir-lower` helper.
+/// Pre-intern common synthesized format/provider spellings in the caller's mutable interner.
+///
+/// Forwarded from `radix-mir-lower`: existing symbol IDs are preserved and repeated calls are
+/// harmless. This does not enumerate every spelling lowering may add to its own interner copy.
 pub use lower::prepare_mir_lowering_interner;
 /// Analyzed-unit lowering, specialization records, and package APIs owned by `radix-mir-lower`.
 pub use lower::{
@@ -334,6 +342,11 @@ pub use radix_mir::{
     TensorSystemsTargetStatus, selected_tensor_systems_family, tensor_systems_target_rows,
 };
 /// Execution APIs: local source/analyzed orchestration plus the `radix-mir-runner` surface.
+///
+/// `run_source` and analyzed-unit wrappers honor normal signed-integer entry returns via host
+/// exit; raw `run_entry` discards the result. Both can expose effects before a runtime error.
+/// Structural lowerability and bounded behavioral classification are separate observations,
+/// not guarantees that all paths of a program will complete.
 #[cfg(feature = "runner")]
 pub use runner::{
     BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunSourceError, RunnerDispatchStatus, RunnerError,

@@ -10,6 +10,9 @@
 //! features and derive run support from their actual routes; see `faber`'s `commands/targets.rs`.
 //! These queries do no I/O, printing, compilation, or host probing. Actual admission and emission
 //! remain in the driver/codegen paths; product build and execution orchestration live elsewhere.
+//! Extension and leaf queries are total even for hidden or unavailable variants. Discovery is only
+//! a presentation selection: consumers must query availability and the intended command surface
+//! separately rather than use row membership as an admission test.
 
 /// Presentation-ordered selection from `Target::ALL`, independent of compiled-in availability.
 ///
@@ -48,7 +51,9 @@ const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 24] = [
 ///
 /// Returned rows are availability-masked by [`target_capabilities_for_surface`]. They describe
 /// routes, not language coverage or backend maturity. Public fields allow product adapters to
-/// refine the row for their own compiled features and execution routes.
+/// refine the row for their own compiled features and execution routes. The flags are independent:
+/// `check` does not imply `build`, and an artifact suffix or emitter can exist even when `build`
+/// is false on this reporting surface.
 pub struct TargetCapabilities {
     /// Whether source checking is advertised; retained even when the target backend is absent.
     /// This is not a promise that all target-specific lowering or legality checks will pass.
@@ -185,11 +190,10 @@ pub fn target_capabilities_for_surface(
     if target.is_available() {
         capabilities
     } else {
-        // A capability row describes the command contract, but a target that
-        // is not compiled into this binary cannot honestly claim that it can
-        // build, run, or package. Keep `check=yes`: semantic checking remains
-        // target-neutral, while all target-owned output/workflow operations
-        // fail closed at the dispatch boundary with `target_unavailable`.
+        // Missing backend code rules out its output workflows, but does not remove semantic
+        // checking from the command surface. Retaining `check` advertises that command, not
+        // acceptance of every program: explicit backend checking can still refuse source.
+        // Dispatch, rather than this descriptive table, enforces target availability.
         TargetCapabilities { build: false, run: false, package: false, ..capabilities }
     }
 }
@@ -371,6 +375,8 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
 /// All returned `run` flags are false: the Faber targets adapter derives that column from its
 /// actual execution routes. This avoids maintaining a competing execution-target inventory here.
 /// Package support is inherited only for explicitly selected rows; the fallback clears it.
+/// Product package support can differ from file-emission support, notably for portable images
+/// and native host output. Do not infer either policy solely from the other surface's row.
 fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabilities {
     let mut capabilities = radix_target_capabilities(target);
     capabilities.run = false;

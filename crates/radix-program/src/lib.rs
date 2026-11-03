@@ -1,31 +1,39 @@
 //! Whole-package analysis and artifact assembly over the single-module compiler.
 //!
-//! Discovery resolves explicit input paths into a package specification. Source loading preserves
-//! each parsed body, interner, frontmatter, and locale in `PackageFile`; import resolution and
-//! `analyze` compose module analyses into `analyze::AnalyzedProgram`. `artifact_plan` describes
-//! supported output routes, and feature-gated builders assemble source units, analyzed-HIR
-//! artifacts, or linked/validated MIR. A target name or module's presence is not proof that its
-//! package route is supported. Lexing, parsing, semantic passes, and individual backend emission
-//! remain owned by the module compiler and its leaf crates, not reimplemented here.
+//! [`discovery`] resolves explicit input paths into a package specification. [`source_files`]
+//! preserves each parsed body, interner, frontmatter, and reader locale in [`PackageFile`];
+//! [`import_graph`] routes imports and composes CLI mounts before [`analyze`] constructs an
+//! `analyze::AnalyzedProgram`. [`qualify`] applies target-dependent checks and compile-time
+//! evaluation to analyzed graphs. [`artifact_plan`] describes supported output routes; [`emit`]
+//! and feature-gated builders assemble source units, analyzed-HIR artifacts, or linked/validated
+//! MIR. Plan support, a compiled-in backend, and an implemented package route are separate facts.
+//! Lexing, parsing, semantic passes, and individual backend emission remain owned by the module
+//! compiler and its leaf crates, not reimplemented here.
 //!
 //! Package inputs must use the discovered path context, and symbols, HIR/type IDs, resolver facts,
 //! and source spans must travel with the module that owns them. Independently analyzed units need
 //! linking/remapping before their arena-local identities can be combined. `PackageFile` is parsed
 //! input, not evidence of typechecking or permission to emit; consumers use analyzed carriers.
+//! Loader errors suppress the file vector, and analysis errors suppress the analyzed graph;
+//! successful analysis can still carry warnings and later fail target qualification or emission.
 //!
 //! Discovery/loading and interface resolution read files. Analysis and artifact builders return
 //! diagnostics on refusal rather than rendering them or terminating the process. Some builders
 //! write artifact files under explicit output roots, while others return owned code or images;
 //! consult each builder's contract for effects and partial-write behavior. Product-supplied seams
-//! carry locale, library, and output policy; the product owns external tools and execution.
+//! carry locale, library, and output policy. Analysis and qualification can evaluate compile-time
+//! initializers; the product owns external tool invocation and launching the resulting program.
 //!
 //! # State lifetimes
 //!
 //! Package graphs and library-interface caches are caller-owned. Module-driver `Session` re-wraps
-//! share import-target and package-root memos: the former is keyed by optional reader-pack ID and
-//! target path, the latter by starting directory (also filling intermediate directories). Dropping
-//! the last shared handle invalidates these memos; files and reader-pack contents must remain
-//! stable while a run reuses them. See `radix_module::driver::Session` for that boundary.
+//! share run-scoped import-target, provider-analysis, namespace-parse, and package-root memos.
+//! Import-target and namespace keys include reader-pack identity and path; provider keys also
+//! distinguish raw source from a peeled body. Package-root walks also fill intermediate directory
+//! entries, including misses. Dropping the last shared handle releases these cells; source, reader
+//! packs, and policy omitted from the keys must remain coherent while a run reuses them. A changed
+//! source snapshot requires a new session, not a re-wrap. See `radix_module::driver::Session` and
+//! `radix_module::driver::SessionMemos` for the owning state boundary.
 //!
 //! This is not a guarantee that dependencies have no process state. The module import resolver
 //! retains a process-wide configured library home and a provider-name memo keyed by library home
@@ -88,6 +96,7 @@ pub mod nucleum;
 pub mod paths;
 /// Import-effect queries over analyzed package/library bodies for compile-time evaluation.
 pub mod praefixum_imports;
+/// Target-dependent qualification and deferred compile-time evaluation over analyzed graphs.
 pub mod qualify;
 /// Package-wide route-provider collection and duplicate-provider diagnostics.
 pub mod route_table;
@@ -111,8 +120,10 @@ pub(crate) const MANIFEST_FILE: &str = "faber.toml";
 /// Reserved output filename for a Python package's entry module.
 ///
 /// Available even without Python emission so product writers can share the same filename.
-/// Python assembly rejects siblings that would write this path: writers emit siblings before
-/// the entry, so accepting such a collision would silently overwrite a module.
+/// This is the relative basename `main.py`, not a path under a particular output directory.
+/// Product-side Python assembly rejects siblings that would write this path: writers emit siblings
+/// before the entry, so accepting such a collision would silently overwrite a module. Merely using
+/// this constant does not perform that collision check.
 pub const PYTHON_ENTRY_FILE: &str = "main.py";
 
 /// Parsed package input with the source, reader context, and import bindings needed for analysis.
@@ -120,26 +131,38 @@ pub const PYTHON_ENTRY_FILE: &str = "main.py";
 /// `source`, `program`, and `interner` must describe the same peeled body and reader selection.
 /// Syntax symbols belong to this interner; body-relative byte spans require `body_byte_offset`
 /// when mapped back to `raw_source`. The package loader fills library bindings and default import
-/// names before returning files. Construction alone does not prove successful semantic analysis.
+/// names before returning files. It checks derived module-name collisions and resolvable local
+/// import cycles; records constructed through these public fields do not run those checks or prove
+/// successful semantic analysis. Keep paths consistent with the discovered spec and graph records.
+///
+/// The module driver later reparses the body under its import contract. Changes to parsed import
+/// names must therefore be reflected in `default_import_names` as well as `program`. Mixing another
+/// file's interner, reader pack, or offsets can silently change names or diagnostic locations.
 pub struct PackageFile {
     /// Lexically normalized source path used as a graph key; not necessarily canonical on disk.
+    /// Must match import-target keys and, for the entry file, the discovered entry path. Symlink
+    /// aliases are not collapsed into one identity by lexical normalization.
     pub path: PathBuf,
     /// Ordered, sanitized logical module segments, possibly overridden by frontmatter `group`.
     /// Empty denotes the source-root module, not necessarily the package's selected entry file.
+    /// These form logical graph identity, not source paths; sanitization alone proves neither
+    /// uniqueness nor target-specific keyword/filename validity.
     pub module_segments: Vec<String>,
     /// Original on-disk source, including optional `+++` frontmatter.
     #[allow(dead_code)] // retained for future package inspect/diagnostic surfaces
     pub raw_source: String,
-    /// Peeled Faber body used for parse spans and semantic analysis.
+    /// Peeled Faber body used for parse spans and semantic analysis; may be empty.
+    /// Byte contents agree with the suffix of `raw_source` starting at `body_byte_offset`.
     pub source: String,
     /// Byte offset of `source` within [`PackageFile::raw_source`]; zero when no prefix was peeled.
     pub body_byte_offset: u32,
     /// Parsed `+++` metadata, or `None` when absent; an empty metadata table can still be `Some`.
     pub frontmatter: Option<radix_module::driver::FileFrontmatter>,
     /// Reader pack selected before lexing, also reused for semantic analysis. Normal package
-    /// loading supplies a resolved pack, including the default. `None` records that no pack was
-    /// supplied with a caller-constructed record; bare lexing uses the Latin surface, whereas
-    /// subsequent driver analysis still follows its configured/default reader policy.
+    /// loading supplies a resolved pack, including the default, and may merge imported library
+    /// member rows before returning the record. `None` records that no pack was supplied with a
+    /// caller-constructed record; bare lexing uses the Latin surface, whereas subsequent driver
+    /// analysis still follows its configured/default reader policy.
     pub locale_pack: Option<radix_module::locale::LocalePack>,
     /// Whether this file's pack came from a source declaration, the package
     /// manifest, or `--locale` rather than the product default. The per-file
@@ -152,11 +175,14 @@ pub struct PackageFile {
     /// Symbol arena for `program`; must not be replaced by another file's interner.
     pub interner: radix_module::lexer::Interner,
     /// Direct provider-library bindings in source declaration order; empty when none were found.
-    /// Selective imports use a path lookup key rather than a namespace alias.
+    /// Selective imports use a path lookup key rather than a namespace alias. Local imports,
+    /// provider-qualified self-imports routed locally, and target-qualified imports are excluded.
     pub library_imports: Vec<LibraryImportBinding>,
-    /// Transitive closure of [`PackageFile::library_imports`], dependencies first and deduplicated
-    /// by library identity. Empty also represents failed expansion; loader diagnostics distinguish
-    /// failure from a file with no library imports and prevent returning an error-bearing graph.
+    /// Transitive closure of [`PackageFile::library_imports`], including those direct imports,
+    /// dependencies first and deduplicated by library identity. Dependency bindings retain their
+    /// producer's spelling rather than creating additional authored imports in this file.
+    /// Empty also represents failed expansion; loader diagnostics distinguish failure from a file
+    /// with no library imports and prevent returning an error-bearing graph.
     pub expanded_library_imports: Vec<LibraryImportBinding>,
     /// Import path to target `regio` name for default-named imports. Already applied to
     /// [`PackageFile::program`] and passed to driver import contracts so re-parsing binds the same
@@ -169,6 +195,7 @@ pub struct PackageFile {
 /// Direct bindings originate in the owning parsed file. Expanded bindings can originate in a
 /// dependency's source, so their span must not automatically be interpreted in the consumer file.
 /// Resolution does not imply that the library interface has been analyzed or is target-supported.
+/// Cloning copies the binding and source descriptor, not a parsed interface or an analysis cache.
 #[derive(Clone)]
 pub struct LibraryImportBinding {
     /// Visible alias/name for a namespace import, or the specifier lookup key for a selective one.
@@ -184,6 +211,8 @@ pub struct LibraryImportBinding {
 
 /// Construct an error-severity package diagnostic with code `PKG001` and the supplied message.
 /// Callers attach file, phase, span/source context, and stable issue arguments as appropriate.
+/// The diagnostic initially retains the shared constructor's tool-phase attribution, no source
+/// location, and no named arguments; a package code alone does not identify the failing phase.
 /// This helper neither renders the message nor reports it to a sink.
 pub(crate) fn package_diagnostic_error(
     message: impl Into<String>,

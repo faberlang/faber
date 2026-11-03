@@ -1,16 +1,20 @@
 //! Target-dependent qualification of a coherent, successfully analyzed module.
 //!
 //! Source analysis and loaded-artifact compilation share this boundary before output generation
-//! in `driver`. FHIR is target-neutral and bypasses every step. Other targets first check native
-//! import bindings; Faber re-emission then returns without changing authored constants.
-//! Executable/emitted target routes fold literal-only float expressions unless preservation is
-//! requested, then delegate build-time initializer evaluation to `praefixum`.
+//! in `driver`. Every target first checks imported device-body modes and required device-scope
+//! legality against the consumer's policy. Eligible mode supplies the analyzed helper set;
+//! explicit mode supplies none. FHIR then returns without binding imports or changing constants.
+//! Other targets check native import bindings; Faber re-emission then preserves authored bodies.
+//! Remaining routes fold literal-only float expressions unless preservation is requested, then
+//! delegate build-time initializer evaluation to `praefixum`.
 //!
-//! Qualification mutates HIR and evaluation-owned side tables in place. It does not establish
-//! backend availability or guarantee successful emission. Refused imports return diagnostics
-//! before mutation; evaluation can fail after partial replacements, so an error-bearing module
-//! must not reach code generation. Evaluation may execute MIR and temporarily change the process
-//! panic hook; this file itself performs no filesystem or external-process work.
+//! Qualification reads the resolver and semantic side tables from the same analysis as the HIR.
+//! It rechecks device legality but does not recompute helper eligibility, establish backend
+//! availability, or guarantee successful emission. Device/import refusals return diagnostics
+//! before mutation. Float folding and evaluation mutate HIR and evaluation-owned side tables;
+//! failed evaluation can leave partial replacements, so an error-bearing module must not reach
+//! code generation. Evaluation may execute MIR and temporarily change the process panic hook;
+//! this file itself performs no filesystem or external-process work.
 //!
 //! Package analysis can evaluate neutral providers before analyzing their importers, and can
 //! defer import-reaching bodies to linked package evaluation. Loaded units may lack source
@@ -21,10 +25,12 @@ use crate::diagnostics::{Diagnostic, DiagnosticConvert};
 use crate::driver::{AnalyzedModule, Config, praefixum};
 use crate::semantic::passes::{float_literal_fold, import_target};
 
-/// Whether `target` keeps the authored form of constant expressions and
-/// `praefixum` bodies (Faber re-emission) or is the neutral artifact itself
-/// (FHIR). Neither folds floats nor evaluates anything during target qualification.
-/// This is a policy classification, not a backend-availability or evaluation-success check.
+/// Whether `target` preserves authored constant forms during qualification.
+///
+/// Faber re-emission and the target-neutral FHIR artifact neither fold floats nor evaluate
+/// `praefixum` bodies here. This classification does not bypass device-policy checks; Faber
+/// also checks native import bindings. It says nothing about backend availability or whether
+/// an earlier caller has already replaced an authored initializer.
 #[must_use]
 pub fn keeps_authored_form(target: Target) -> bool {
     matches!(target, Target::HirFaber | Target::HirFhir)
@@ -39,12 +45,16 @@ pub fn keeps_authored_form(target: Target) -> bool {
 /// the importer's own build target is not known yet. Single-unit analysis for
 /// the neutral target never calls it.
 ///
+/// The caller must supply a coherently analyzed, semantically admitted unit; this function
+/// does not check `config.target`, repeat device/import qualification, or reject preexisting
+/// diagnostics. On success those diagnostics remain on `unit`.
+///
 /// # Errors
 ///
-/// Takes the unit's existing diagnostics and returns them followed by evaluation/refolding
-/// failures. On error `unit.diagnostics` is empty, but successful replacements may remain.
-/// With no `runner` feature this succeeds without evaluating bodies; import deferral follows
-/// `config.defer_imported_praefixum`. `name` and peeled `body` label any new diagnostics.
+/// On evaluation/refolding failure, takes the unit's existing diagnostics and returns them
+/// followed by new failures. Then `unit.diagnostics` is empty, but successful replacements may
+/// remain. With no `runner` feature this succeeds without evaluating bodies; import deferral
+/// follows `config.defer_imported_praefixum`. `name` and peeled `body` label new diagnostics.
 pub fn evaluate_praefixum_for_importers(
     unit: &mut AnalyzedModule,
     config: &Config,
@@ -63,9 +73,11 @@ pub fn evaluate_praefixum_for_importers(
 /// `name` and `body` give the diagnostics their file and source context; a
 /// loaded unit has no source text, so it passes an empty `body` and its
 /// diagnostics carry spans only. The caller must keep the unit's HIR, type arena, interner,
-/// and semantic facts from the same analysis. Existing diagnostics stay on `unit`; this
-/// function returns only new qualification failures. A successful call can leave deferred
-/// bodies unevaluated, and builds without `runner` do not evaluate at all.
+/// and semantic facts from the same analysis. In particular, helper eligibility must already
+/// reflect semantic analysis; this call checks legality with that set, not a newly inferred one.
+/// Existing diagnostics stay on `unit` and are not inspected; only new qualification failures
+/// are returned. A successful call can leave deferred bodies unevaluated, and builds without
+/// `runner` do not evaluate at all.
 ///
 /// With `config.defer_imported_praefixum` a unit whose `praefixum` sites reach
 /// an import is left unevaluated for the package layer, which links the
@@ -74,14 +86,19 @@ pub fn evaluate_praefixum_for_importers(
 ///
 /// # Errors
 ///
-/// Returns the diagnostics of a refused import binding or a `praefixum` site
-/// that failed to evaluate; the unit must not reach codegen then.
+/// Returns diagnostics for incompatible imported device-body modes, illegal required device
+/// scopes, refused native import bindings, or failed initializer evaluation/refolding. The
+/// first failing phase stops qualification; later phases do not run. Mode and legality checks
+/// apply even to FHIR and Faber. Evaluation failures can follow float folding and successful
+/// replacements, so an error does not restore the input and must prevent code generation.
 pub fn qualify_for_target(
     unit: &mut AnalyzedModule,
     config: &Config,
     name: &str,
     body: &str,
 ) -> Result<(), Vec<Diagnostic>> {
+    // Neutral artifacts must not carry compiled device bodies incompatible with the consumer.
+    // This check deliberately precedes the FHIR and source-preserving early returns.
     let target = config.target;
     let incompatible = unit
         .resolver

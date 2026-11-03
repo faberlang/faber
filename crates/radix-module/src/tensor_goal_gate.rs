@@ -7,6 +7,8 @@
 //! Analysis uses the driver's locale configuration and may read locale resources; these gates
 //! do not emit target code, run the source program, or invoke external build tools. General
 //! assignability and typechecking remain in `crate::semantic`, coordinated by `crate::driver`.
+//! Each analysis uses a default `AnalyzeRequest` without import contracts. The fixed snippets are
+//! self-contained; these assertions do not exercise package linking or provide backend coverage.
 
 use crate::diagnostics::DiagnosticArg;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
@@ -18,6 +20,8 @@ use crate::semantic::{NumericWidth, Primitive, Type, TypeTable};
 /// spelling of `i32`, and preservation of an `f32` tensor element type. Then analyzes a Latin
 /// declaration with an unspecified tensor shape. This is analysis acceptance, not a backend
 /// tensor-support or execution proof; repeated tensor construction is not compared for identity.
+/// The arena's empty-tuple rank-zero shape is distinct from the source parameter's `_` shape;
+/// this gate does not establish equality between them or check the parameter's inferred rank.
 ///
 /// # Panics
 ///
@@ -36,6 +40,8 @@ pub fn run_types_gate() {
     let tensor = types.tensor_with_shape(elem, rank0);
     assert!(matches!(types.get(tensor), Type::Tensor(inner, _) if *inner == elem));
 
+    // Exercise a repeated construction without promising arena deduplication in this gate;
+    // the assertions above establish element preservation, not tensor TypeId identity.
     let rank0 = types.rank0_shape();
     let _tensor_id = types.tensor_with_shape(elem, rank0);
     // Arena construction is target-neutral. Backend type-spelling rejection belongs in
@@ -56,6 +62,8 @@ pub fn run_types_gate() {
 /// Analyzes Latin snippets converting text to `i32` and `f32`; it does not execute conversions
 /// or check their runtime values. The negative snippet must fail with the exact structured
 /// `issue`/`form`/`bare` argument list for `numeric_wrapper_retired`, not localized prose.
+/// Additional diagnostics are allowed, and the matching diagnostic's severity/code are not
+/// asserted separately. Failure must still be returned by `analyze_source` as a whole.
 ///
 /// # Panics
 ///

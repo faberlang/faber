@@ -1,35 +1,31 @@
-//! Package-level concrete AIR instance discovery.
+//! Discover and identify concrete AIR instances across package namespace calls.
 //!
-//! Single-module semantic analysis can see direct calls in its own HIR. A
-//! package caller sees an imported namespace call until the package linker
-//! rewrites it, so the provider's AIR template needs a second, package-owned
-//! discovery step before per-unit MIR lowering. This module discovers both
-//! sibling source-package calls and calls into linked-library generic AIR
-//! targets: library bodies are analyzed HIR in the library interface cache,
-//! so their concrete instances materialize in the cached library analysis at
-//! link time and the calls retarget to package synthetic instance identities.
+//! AIR is the tensor-oriented representation used for differentiable function bodies.
+//! The module driver specializes calls visible within one analyzed module. Imported namespace
+//! calls still need the package linker's provider identity, so `mir/driver.rs` runs this planner
+//! after namespace-link planning and before ordinary namespace rewriting or per-unit MIR lowering.
+//! Sibling templates live in package analyses; linked-library templates live in the interface
+//! cache. Template cloning, witness substitution, and nested-instance discovery remain in the
+//! semantic `air_specialize` pass, not in this package adapter.
 //!
-//! Boundary: the input is the analyzed package after namespace-link planning
-//! (its calls and source rewrites already populate `PackageMirLinks`); the
-//! outputs are mutated target analyses (each gains the concrete instance
-//! items and re-runs the concrete-only gates), new `links.sources` rows
-//! mapping `(target path, instance def)` to a fresh package synthetic
-//! `DefId`, and `links.air_calls` rows mapping each call site — by unit
-//! path, call span, and pre-rewrite target — to that synthetic id. The
-//! heavy lifting (cloning the template, substituting witnesses) stays in
-//! radix-semantic's `air_specialize` pass; this module discovers calls,
-//! rehomes the caller's witnesses into the provider's type table, and
-//! assigns identities.
+//! Inputs are coherent analyzed HIR/arenas, resolved-generic call rows, and `PackageMirLinks`.
+//! Discovery matches namespace calls to provider-local definitions through `links.sources`.
+//! Witnesses are imported into that provider's type table before specialization. Successful
+//! planning adds concrete HIR/lane facts, reruns unroll/purity gates, registers `(provider path,
+//! concrete def)` source identities, and records call-specific targets in `links.air_calls`.
+//! The later rewrite uses `(caller path, call byte span, old synthetic target)` after ordinary
+//! namespace rewriting has made a path callee. Definitions, types, indices, and symbols remain
+//! analysis-local until explicitly imported or assigned a package identity.
 //!
-//! Failure policy: fail closed. A namespace call into a generic AIR target
-//! with no usable concrete binding — no resolved generic row, no explicit
-//! arguments, or a rehome the provider table cannot express — is a `GAS001`
-//! error, as is an instance the specialization pass declined to materialize;
-//! nothing lowers with an unbound template call. Library cache and gate
-//! errors surface as ordinary diagnostics. Synthetic ids come from the
-//! package-MIR band (`PACKAGE_MIR_SYNTHETIC_DEF_BASE`) via the linker's
-//! cursor, handed out deterministically (see the sort in
-//! `plan_linked_library_instances`).
+//! Recognized calls with missing bindings or missing materialized instances yield `GAS001`;
+//! concrete-gate and cache-mutation errors use ordinary diagnostics. Discovery is narrower than
+//! arbitrary HIR calls and skips library cache-read failures. Full discovery/admission of such
+//! skipped cases is not verified here. A failing plan stops the driver before lowering, but is
+//! not transactional: provider arenas, cached HIR, and link rows can already have changed.
+//! Synthetic IDs advance the link cursor with saturating arithmetic, so uniqueness assumes
+//! that cursor space is not exhausted. Library allocation sorts map results by definition ID
+//! to avoid hash-seed-dependent numbering. There is no direct output I/O or process launch;
+//! library-cache access may read/analyze source through the resolver and locale configuration.
 
 use super::{
     AnalyzedProgram, BTreeMap, DefId, Diagnostic, DiagnosticPhase, HashMap, LibraryImportBinding,
@@ -90,13 +86,26 @@ struct NamespaceGenericCall {
 /// units and linked libraries), materialize their concrete provider-owned
 /// instances, and assign each instance a package synthetic source identity.
 ///
-/// Planning is all-or-nothing: every discovered call must be plannable and
-/// every requested instance must materialize, or the package fails with
-/// diagnostics and nothing lowers.
+/// Call after namespace targets and source rows exist, before namespace-call rewriting.
+/// Call-site spans and resolved-generic rows must still describe the original caller HIR.
+/// An empty discovered set succeeds without specialization. Recognized requests must
+/// materialize and pass concrete gates before the driver continues to lowering.
+///
+/// Presence of a resolved row or explicit arguments is preflighted before provider mutation;
+/// count/sort/import checks happen later and may extend provider arenas even on failure.
+/// There is no rollback of analyses, library cache entries, link rows, or the synthetic cursor.
+/// The caller must abandon the failed preparation rather than use these as a complete plan.
 ///
 /// # Errors
-/// Returns one `GAS001` diagnostic per unplannable or unmaterialized call,
-/// plus library-cache and concrete-gate errors gathered along the way.
+/// Returns `GAS001` findings for missing bindings, failed witness rehoming, missing
+/// requested instances, or missing requested library companions, together with collected
+/// cache-mutation and concrete-gate diagnostics. Discovery cache-read failures are skipped,
+/// not added to this batch. Some findings are per call, others per requested key.
+///
+/// # Panics
+/// Source type/index IDs must be valid in their captured tables and symbols must belong
+/// to the captured interner. Witness import delegates to arena accessors that can panic
+/// for invalid IDs; this planner does not validate an arbitrary reconstructed type graph.
 pub(super) fn plan_package_instances(
     package: &mut AnalyzedProgram,
     links: &mut PackageMirLinks,
@@ -108,9 +117,8 @@ pub(super) fn plan_package_instances(
         return Ok(());
     }
 
-    // Refuse the whole package before any analysis is mutated when a call
-    // cannot be planned: a partial plan would leave some callers bound and
-    // others pointing at an unspecialized template.
+    // Reject obviously unbound calls before specializing any provider. This is only a
+    // presence check: a recorded row can still fail the later count/sort/import checks.
     let mut grouped = BTreeMap::<PathBuf, Vec<NamespaceGenericCall>>::new();
     let mut errors = Vec::new();
     for call in calls {
@@ -164,7 +172,10 @@ pub(super) fn plan_package_instances(
 /// The target's own module stays the owner of substitution and of the
 /// concrete-only gates: instances are cloned into its analysis by the
 /// semantic specialization pass, the gates are re-run there, and only then
-/// are identities recorded for the package link.
+/// are identities recorded for the package link. Missing target nodes are silently
+/// ignored, relying on discovery to supply an existing provider. The provider arena
+/// and HIR may already be extended when a diagnostic is appended. Gate failures do
+/// not prevent row registration here; the driver discards the failed preparation.
 fn plan_sibling_target_instances(
     target_path: &Path,
     calls: &[NamespaceGenericCall],
@@ -238,8 +249,8 @@ fn plan_sibling_target_instances(
     run_concrete_gates(target_path, &mut target.analysis, errors);
 
     // Every materialized instance gets one package synthetic id, allocated
-    // from the linker's cursor in the package-MIR band so the later library
-    // lowering pass cannot collide with these ids.
+    // from the same cursor that later library lowering uses. Both phases must share
+    // that cursor; starting a separate allocator would reuse package identities.
     for (_, instance) in report.instance_defs {
         let synthetic = DefId(links.next_synthetic);
         links.next_synthetic = links.next_synthetic.saturating_add(1);
@@ -278,7 +289,10 @@ fn plan_sibling_target_instances(
 ///
 /// Freshly materialized instances never passed these gates (the pipeline ran
 /// before they existed), so they are re-run over the whole analysis here; a
-/// failing clone surfaces as an ordinary semantic diagnostic.
+/// failing clone surfaces as an ordinary semantic diagnostic. Unroll runs before purity
+/// so purity sees the expanded concrete body; purity is still attempted if unroll reports
+/// errors. Both passes can mutate HIR/metadata, and findings append without rollback.
+/// Diagnostic conversion uses the target path but no source-text payload.
 fn run_concrete_gates(
     target_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
@@ -312,7 +326,10 @@ fn run_concrete_gates(
 ///
 /// The rewrite is keyed by the call's span and pre-rewrite target, so only
 /// the exact planned sites move — a second call to the same namespace member
-/// that planned a different instance keeps its own binding.
+/// that planned a different instance keeps its own binding. An empty target map does
+/// not walk the package. Missing rows and non-path callees are left unchanged, not
+/// diagnosed. This only changes callee definitions; types, spans, and link tables are
+/// retained. It does not specialize or validate HIR and performs no I/O.
 pub(super) fn rewrite_package_instance_calls(
     package: &mut AnalyzedProgram,
     targets: &HashMap<(PathBuf, u32, u32, DefId), DefId>,
@@ -329,14 +346,15 @@ pub(super) fn rewrite_package_instance_calls(
     }
 }
 
-/// The outcome of planning one linked library's instances: the materialized
-/// instance defs by key, each instance's generated backward companion (when
-/// the template declared one), and the call rows the plan covers.
+/// The outcome of planning one linked library's instances: materialized instance defs
+/// by key, backward companion identities copied from lane metadata, and covered calls.
+/// Companion metadata does not prove that executable derivative bodies exist yet.
 struct LibraryInstancePlan {
     /// Instance key → concrete HIR instance def in the library analysis.
     instance_by_key: HashMap<radix_module::semantic::passes::air_specialize::AirInstanceKey, DefId>,
-    /// Instance def → its generated backward companion def (present when the
-    /// template carried a `@ radix backward` row).
+    /// Instance def → companion def from its backward lane metadata, when present.
+    /// This copies the metadata verbatim, without rejecting `DefId::INVALID` or
+    /// establishing that a companion HIR/MIR body has already been generated.
     companions: HashMap<DefId, DefId>,
     /// The call rows the plan was requested for, paired with their resolved
     /// instance keys. Owned clones: the plan is handed back out of the
@@ -355,7 +373,10 @@ struct LibraryInstancePlan {
 /// callee's module stays the owner of substitution, named unroll, and AIR
 /// purity, and each materialized instance (plus its backward companion, when
 /// the template declares one) receives a package synthetic source identity
-/// the caller's calls are retargeted to.
+/// the caller's calls are retargeted to. All calls must refer to the same library body;
+/// the first import selects the cached analysis. A missing import is a silent no-op.
+/// Semantic or cache errors stop registration for this provider, but prior cache/arena
+/// mutations remain. A missing companion can fail after instance rows were registered.
 fn plan_linked_library_instances(
     target_path: &Path,
     calls: &[NamespaceGenericCall],
@@ -470,7 +491,11 @@ fn plan_linked_library_instances(
 }
 
 /// Materialize the requested concrete instances inside a linked library's
-/// cached analysis and collect any concrete-only gate errors.
+/// cached analysis and collect any concrete-only gate errors. `planned_calls` retains
+/// keys even when specialization fails to report an instance; the outer planner checks
+/// for those missing keys before allocating identities. It includes nested instances
+/// returned by the semantic pass, and discovers companions through updated lane facts.
+/// Binding import and gate failures leave earlier arena/HIR mutations in place.
 fn plan_instances_in_library_analysis(
     target_path: &Path,
     calls: &[NamespaceGenericCall],
@@ -544,7 +569,15 @@ fn plan_instances_in_library_analysis(
 /// body — keeping each call's resolved-generic row and explicit arguments.
 ///
 /// Calls whose target is neither (plain functions, non-AIR generics) are
-/// skipped: the ordinary namespace rewrite already handles them.
+/// skipped: the ordinary namespace rewrite already handles them. Calls without a source
+/// row or matching provider are also skipped, as are library cache-read errors. Linked
+/// library companions are recognized through their primal's lane metadata; the sibling
+/// branch only recognizes generic AIR function definitions directly.
+///
+/// Typecheck rows match by call or callee byte span alone, taking the first match. Their
+/// identity and parameter-count agreement are not checked during discovery. Each call
+/// owns a type-table snapshot and interner clone so provider mutation cannot invalidate
+/// its witness source. Library lookup can load/analyze source through the cache.
 fn discover_calls(
     package: &AnalyzedProgram,
     links: &PackageMirLinks,
@@ -674,7 +707,8 @@ pub(super) struct RawNamespaceCall {
     pub(super) callee_span: radix_module::lexer::Span,
     /// Synthetic id the linker assigned to the namespace member.
     pub(super) old_target: DefId,
-    /// Explicit generic argument `TypeId`s in the caller's table.
+    /// Explicit generic argument `TypeId`s in the caller's table; empty means no
+    /// explicit arguments, not necessarily a nongeneric callee.
     pub(super) explicit_args: Vec<TypeId>,
 }
 
@@ -682,18 +716,25 @@ pub(super) struct RawNamespaceCall {
 /// callee is a member of an imported path (`module.fn(...)`, in either the
 /// field form or the method-call form) and whose member the linker gave a
 /// synthetic target. Shared with the kernel-import check in
-/// `kernel_import_calls.rs`, which reuses the same collection shape.
+/// `kernel_import_calls.rs`, which reuses the same collection shape. Bare selective
+/// imports and indirect function values have no namespace receiver and are not collected.
+/// Nested expressions are still visited after either recognized form is recorded.
 pub(super) struct NamespaceCallCollector<'a> {
+    /// Caller path using the same normalization as the link-table keys.
     pub(super) unit_path: &'a Path,
+    /// Interner paired with the visited HIR, used to recover namespace member names.
     pub(super) interner: &'a radix_module::lexer::Interner,
+    /// Completed namespace planning; `calls` maps import definitions/names to targets.
     pub(super) links: &'a PackageMirLinks,
+    /// Append-only results in HIR traversal order; initialize empty for one fresh walk.
+    /// No deduplication or generic/AIR classification is performed by this visitor.
     pub(super) calls: Vec<RawNamespaceCall>,
 }
 
 impl HirVisitor for NamespaceCallCollector<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        // Field form: `Call(Field(Path(import), member))` — a namespace
-        // member invoked as a function.
+        // Only trust names already present in the link plan. A syntactically similar
+        // object field call must not become a package function by spelling alone.
         if let HirExpressionKind::Call(callee, explicit_args, _, _) = &expr.kind
             && let HirExpressionKind::Field(receiver, method) = &callee.kind
             && let HirExpressionKind::Path(import_def) = receiver.kind
@@ -733,6 +774,7 @@ impl HirVisitor for NamespaceCallCollector<'_> {
                 });
             }
         }
+        // Recording the outer call must not hide namespace calls in its arguments.
         walk_expr(self, expr);
     }
 }
@@ -770,13 +812,22 @@ fn request_for_call(call: &NamespaceGenericCall) -> bool {
 /// Build one call's specialization bindings against the provider's type
 /// table, or `None` when the bindings cannot be expressed there.
 ///
-/// Two sources, in order of preference: the caller's resolved generic row
-/// (it carries inferred and defaulted bindings too, not just explicit ones)
-/// and, failing that, the call's explicit generic arguments. Both must match
-/// the template's parameter count, and each binding's sort must match its
-/// parameter's declared sort. Witnesses are rehomed from the caller's table
-/// into the provider's, so equivalent witnesses from different analyses
-/// converge on content-stable keys.
+/// A present resolved-generic row takes precedence, including inferred/defaulted
+/// bindings. A malformed present row returns `None`; it does not fall back to explicit
+/// arguments. Only an absent row uses explicit arguments, requiring the full parameter
+/// count and matching each marker to the next parameter of its sort. Explicit size
+/// fallback accepts natural literals only, not named or tuple/shape size markers.
+///
+/// `None` covers snapshot reconstruction, count, sort, or explicit-marker failures.
+/// Importing can extend `target_types` before a later binding fails; no rollback occurs.
+/// The importer does not rehome nominal definitions or symbols into a provider interner.
+/// General nominal/symbolic witness correctness is not verified here; callers must not
+/// infer that `Some` proves every witness is semantically valid in the provider.
+///
+/// # Panics
+/// Invalid source type/index IDs can panic in delegated arena reads; recursive import
+/// assumes an acyclic visited type graph. Snapshot reconstruction alone is not a check
+/// of all cross-analysis identities.
 fn request_for_target(
     call: &NamespaceGenericCall,
     target_types: &mut TypeTable,
@@ -786,9 +837,8 @@ fn request_for_target(
     let mut imported = HashMap::new();
     if let Some(row) = &call.resolved {
         // The recorded row binds positionally against the template's
-        // parameters; a count mismatch means the signature moved since the
-        // caller was checked, and the call fails closed rather than binding
-        // askew.
+        // parameters. Whatever caused a count mismatch, guessing a correspondence
+        // would attach witnesses to the wrong declaration, so refuse the row.
         if row.bindings.len() != params.len() {
             return None;
         }
@@ -860,10 +910,12 @@ fn request_for_target(
         .collect()
 }
 
-/// Move one witness from the caller's type table into the provider's, so
-/// the request's ids are valid in the table specialization runs against.
+/// Rebuild a witness's arena entries in the provider's type table.
 /// `imported` memoizes caller-type → provider-type translations across the
-/// bindings of one request.
+/// bindings of one request. Type import preserves source nominal IDs and symbols;
+/// index import recursively canonicalizes tuples but is not a general arithmetic-ID
+/// or parameter-symbol remapper. Valid source arena IDs are required, and neither
+/// semantic validity nor provider identity compatibility is checked here.
 fn rehome_witness(
     witness: GenericWitness,
     source: &TypeTable,
@@ -880,16 +932,20 @@ fn rehome_witness(
     }
 }
 
-/// Package calls can carry equivalent concrete indices allocated by separate
-/// caller analyses. Keep the instance key content-stable when those indices
-/// are rehomed into the provider table.
+/// Give imported literal/tuple shape indices a content-stable provider representative.
+/// Separate callers may allocate equal shapes under different local IDs. Import first
+/// creates target index entries; canonicalization then returns an existing equal entry
+/// when possible, without deleting those temporary duplicates. Only tuple children are
+/// recursively rebuilt by the importer.
 fn import_index_canonical(source: &TypeTable, target: &mut TypeTable, index: IndexId) -> IndexId {
     let imported = crate::mir::cli_plan::import_index_expr(source, target, index);
     canonicalize_index(target, imported)
 }
 
 /// Recurse through tuple index expressions, canonicalizing every item, so
-/// structurally equal tuples intern once and share one tail id.
+/// structurally equal tuples return the same representative ID. Non-tuple terms are
+/// compared as stored, including any IDs embedded in arithmetic terms; this is not
+/// symbolic simplification, and it does not compact duplicate arena entries.
 fn canonicalize_index(target: &mut TypeTable, index: IndexId) -> IndexId {
     let expr = target.get_index(index).clone();
     match expr {
@@ -907,7 +963,9 @@ fn canonicalize_index(target: &mut TypeTable, index: IndexId) -> IndexId {
 /// Reuse an already-interned equal index expression before interning a fresh
 /// one. The scan keeps instance keys content-stable — two callers expressing
 /// the same shape with different local ids land on the same key — at the
-/// cost of one pass over the provider table's index section.
+/// cost of one pass over the provider table's index section per lookup. Equality here
+/// is `IndexExpr` equality, not algebraic equivalence; tuple children must already use
+/// canonical IDs. Entries whose positions cannot fit in `u32` are skipped.
 fn intern_index_canonical(target: &mut TypeTable, expr: IndexExpr) -> IndexId {
     (0..target.index_count())
         .filter_map(|raw| u32::try_from(raw).ok().map(IndexId))
@@ -940,7 +998,10 @@ fn missing_instance_diagnostic(path: &Path, issue: &'static str) -> Diagnostic {
 /// the plain namespace rewrite has already reduced `module.fn(...)` to a
 /// path call.
 struct InstanceCallRewriter<'a> {
+    /// Caller path exactly as recorded during discovery.
     unit_path: &'a Path,
+    /// `(caller path, call span start/end in bytes, old callee)` to instance target.
+    /// Absence preserves the original target, including calls outside discovery's subset.
     targets: &'a HashMap<(PathBuf, u32, u32, DefId), DefId>,
 }
 

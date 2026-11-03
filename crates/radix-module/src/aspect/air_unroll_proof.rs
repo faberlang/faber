@@ -1,60 +1,77 @@
-//! Lean proof source and route recognizer for AIR unroll equivalence.
+//! Loop-source recognition and Lean source for structural unroll correspondence.
 //!
-//! Ownership: the route recognizer that reads a loop head's checked HIR and
-//! settles which admitted unroll route produced its lane sequence, the
-//! shared Lean declarations every unroll-equivalence theorem builds on, and
-//! the per-obligation theorem emitter. Aspect recognition into report
-//! records lives in `report`; running the generated Lean through the
-//! toolchain lives in `lean_checker`.
+//! The report collector supplies an `Itera` head from HIR with its matching type/index arena.
+//! This file reconstructs literal range values or flat indices for selected static arrays and
+//! tensors. It does not read a record produced by the unroller, inspect a loop body, rewrite HIR,
+//! or repeat the pass's cumulative/nested budget, mask, and purity checks. A recognized source
+//! therefore identifies a structural candidate, not proof that the pass accepted that loop.
 //!
-//! The proof is deliberately structural. It models the lane sequence that
-//! the AIR unroll pass (`air_unroll` in `radix-semantic`) admits: one lane
-//! value per iteration in source order, one straight-line binding block per
-//! lane spliced in source order, the first failing lane aborting the whole
-//! form. It proves only that structural correspondence. No floating-point
-//! type, numeric-body semantics, or execution claim belongs here.
+//! The Lean model uses integer lane lists, one abstract statement per lane, and an arbitrary
+//! aborting step function. It states correspondence of that abstract source loop and the spliced
+//! sequence in source/failure order. It does not relate numeric loop bodies or emitted machine
+//! code. The per-record theorem specializes equality at a `Nat` accumulator initialized to zero;
+//! lane-list equality also appears as a separate generic theorem in the prelude.
 //!
-//! The unroll pass itself is strictly read-only for this proof source: the
-//! recognizer consumes its settled route facts (`itera ab` concrete literal
-//! ranges and `itera ex` statically shaped sources) and never re-decides its
-//! budget, mask, or purity policy beyond the shape facts named here.
-//!
-//! Boundary and effects: the recognizer takes HIR plus the type table and
-//! returns route facts or `None`; the emitter returns a Lean source string.
-//! No files, no processes, no execution.
+//! `report` packages route facts, and `lean_checker` assembles/checks the generated source. Here,
+//! source declines return `None` without diagnostics and emitters return unchecked strings. There
+//! is no I/O, tool execution, or mutation of input arenas. Recognition allocates lane vectors;
+//! the tensor path currently materializes its vector before testing the lane budget, so that
+//! budget is not an allocation guard. Invalid arena IDs and an empty tensor tuple shape can
+//! panic; callers must not infer a total fail-closed validator from this optional result.
 
 use crate::hir::{HirExpression, HirExpressionKind, HirIteraMode, HirLiteral, HirRangeKind, HirUnOp};
 use crate::semantic::passes::air_unroll::UNROLL_BUDGET;
 use crate::semantic::{IndexExpr, Type, TypeTable};
 
-/// Admitted unroll route whose lane sequence this proof source discharges.
+/// Loop-source family modeled by the unroll theorem generator.
+///
+/// A route identifies how lane values were reconstructed, not whether the semantic pass
+/// approved the loop body or its function-wide expansion charge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnrollRoute {
     /// `itera ab` over a concrete literal interval. Lanes are the enumerated
     /// range values in source order.
     Ab,
     /// `itera ex` over a statically shaped source (bounded array or tensor).
-    /// Lanes are the flat lane indices `0..count-1` in source order; the same
-    /// order a coordinate-binding iteration enumerates over the same source.
+    /// Lanes are flat indices `0..count` in source order, excluding `count`; multidimensional
+    /// coordinates are abstracted away using the pass's row-major enumeration order.
     Ex,
 }
 
-/// Settled route facts for one recognized loop: which admitted route produced
-/// the lane sequence, and the lane values exactly as the pass enumerates them.
+/// Reconstructed source-route facts for one recognized loop head.
+///
+/// These facts do not carry body admission, cumulative budget consumption, or a checked proof.
+/// An empty `lanes` vector is a valid zero-iteration source, not a declined recognition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnrollRouteFacts {
-    /// Which admitted unroll route produced the lane sequence.
+    /// Which source family determines the lane sequence: literal interval or static collection.
     pub route: UnrollRoute,
-    /// Lane values in source order, exactly as the pass enumerates them.
+    /// Literal interval values for `Ab`, flat indices for `Ex`, always in source order.
+    /// An empty vector represents no iterations; there is no sentinel lane.
     pub lanes: Vec<i64>,
 }
 
-/// Recognize an admitted unroll lane sequence from a loop head's checked HIR.
+/// Reconstruct a lane sequence for a supported loop source within the standalone lane limit.
 ///
-/// Returns the settled route facts when the loop's source shape matches an
-/// admitted route within the pass's lane budget, and `None` for every
-/// decline shape (`itera de`, non-literal bounds, unknown shapes, rank
-/// mismatches, over-budget charges). Declines carry no proof obligation.
+/// `source` and all referenced type/index IDs must come from `types`' analyzed module.
+/// `coordinates` is the number of coordinate binders, not the rank or flat lane count. `Ab`
+/// accepts literal intervals and ignores `coordinates`. `Ex` peels aliases and one access
+/// wrapper, then accepts a full bounded-array literal or a tensor with literal dimensions.
+/// Tensor coordinate-free recognition requires rank one; coordinate-bearing tensor recognition
+/// requires binder count equal to rank. The bounded-array branch does not check binder count.
+///
+/// `Some` owns the reconstructed values, including an empty vector for a zero-iteration source.
+/// `None` covers `De`, unsupported syntax, unknown types/shapes, non-full array literals, tensor
+/// rank mismatches, nonpositive strides, integer/count overflow, and a lane count above
+/// `UNROLL_BUDGET`. No constant folder, body admission, or cumulative/nested budget is consulted.
+/// A decline carries no diagnostic and the report collector creates no obligation for it.
+///
+/// # Panics
+///
+/// Out-of-bounds type/index IDs panic in arena lookup; traversed alias chains must be acyclic.
+/// Coordinate-free recognition of a tensor with an empty tuple shape currently indexes an empty
+/// dimension vector and panics. Tensor lane allocation precedes the budget check and can demand
+/// memory proportional to the full static count, even for a source that will later decline.
 #[must_use]
 pub fn unroll_route_facts(
     mode: HirIteraMode,
@@ -76,15 +93,19 @@ pub fn unroll_route_facts(
     }
 }
 
-/// The recognizer admits only lane sequences that fit the unroll pass's
-/// shared budget, so a proof obligation can never demand an unbounded
-/// theorem.
+/// Bound a single recognized lane list by the pass's shared limit constant.
+/// This does not account for preceding loops or multiplication by enclosing copy counts, which
+/// the actual unroller charges against its per-function budget.
 fn within_budget(lane_count: usize) -> bool {
     lane_count <= UNROLL_BUDGET
 }
 
-/// Concrete range values for an `itera ab` literal interval, mirroring the
-/// pass's `concrete_range_values` enumeration order (start, step, kind).
+/// Enumerate a literal interval with positive stride and direction chosen from its bounds.
+///
+/// Empty intervals succeed. Checked stepping can decline even after an inclusive endpoint has
+/// been appended, because the next step is still computed. Oversized ranges stop with `None`
+/// after a bounded prefix; the final `within_budget` also rejects a completed over-limit list.
+/// Bounds and stride are literals or directly negated literals, not folded expressions.
 fn concrete_interval_values(source: &HirExpression) -> Option<Vec<i64>> {
     let HirExpressionKind::Intervallum { start, end, step, kind } = &source.kind else {
         return None;
@@ -123,7 +144,9 @@ fn range_holds(current: i64, end: i64, step: i64, kind: HirRangeKind) -> bool {
     }
 }
 
-/// Read an integer literal, or a negated integer literal, as `i64`.
+/// Read an integer literal or one direct negation, without constant evaluation.
+/// The unsigned magnitude must fit `i64` before negation, so the minimum signed value's
+/// magnitude is not recognized through this route. Every other shape returns `None`.
 fn literal_i64(expr: &HirExpression) -> Option<i64> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => i64::try_from(*value).ok(),
@@ -135,12 +158,13 @@ fn literal_i64(expr: &HirExpression) -> Option<i64> {
     }
 }
 
-/// Static lane count for an `itera ex` source, mirroring the pass's admitted
-/// shapes: a bounded array whose literal length matches its proven capacity,
-/// or a tensor whose static shape fixes the lane count. Coordinate-free
-/// iteration admits only rank-1 sources; with coordinates, the coordinate
-/// arity must equal the rank and the lane count is the product of the dims in
-/// first-bound-outer (row-major) order.
+/// Resolve a full literal bounded array or a tensor's literal shape to a flat lane count.
+///
+/// The array branch ignores coordinate arity and requires literal length equal to capacity;
+/// it does not consult the pass's broader same-block immutable-length facts. Tensor coordinate
+/// rules are checked here and dimensions are multiplied with overflow checking. Aliases and
+/// one access marker are peeled by the type table. No budget or allocation bound is applied by
+/// this helper; missing/unsupported facts return `None`, not an inferred extent.
 fn static_lane_count(coordinates: usize, source: &HirExpression, types: &TypeTable) -> Option<usize> {
     let ty = source.ty?;
     let (_, ty) = types.peel_access_marker(ty);
@@ -168,11 +192,12 @@ fn static_lane_count(coordinates: usize, source: &HirExpression, types: &TypeTab
                 _ => return None,
             };
             if coordinates == 0 {
-                // Coordinate-free iteration admits only rank-1 (Route T).
+                // Coordinate-free tensor recognition is limited to rank one; higher-rank
+                // coordinates must be explicit so the iteration order is unambiguous.
                 (dims.len() == 1).then_some(dims[0])
             } else {
-                // Route M: coordinate arity == rank; lanes are the product
-                // of dims in first-bound=outer order.
+                // Coordinate arity must match rank. Only the flat row-major lane identity
+                // enters the proof model, not the tuple of per-axis coordinates.
                 (coordinates == dims.len()).then_some(())?;
                 dims.iter()
                     .try_fold(1usize, |acc, dim| acc.checked_mul(*dim))
@@ -202,7 +227,9 @@ fn literal_array_length(source: &HirExpression) -> Option<usize> {
 ///
 /// The model carries lane values as `Int` (the pass enumerates `i64` lanes),
 /// a per-lane binding block, and an aborting step function. Evaluation is
-/// structural: it consumes the lane sequence and never computes numerics.
+/// structural: it consumes lane identities and threads an arbitrary step's result without
+/// implementing the numeric source body. Include this prelude before emitted loop theorems;
+/// obtaining the string does not check it with Lean or connect it to a compiler transformation.
 pub const UNROLL_PROOF_PRELUDE: &str = r"-- Machine-checked structural evidence for the AIR unroll route.
 -- Structural only: lane sequences, splice order, and failure order. No
 -- float type, no numeric-body semantics, no execution claim.
@@ -299,10 +326,16 @@ theorem unrollFailureBehaviorPreserved (step : UnrollStep α) (lanes : List Int)
   rw [unrollEvaluationPreservesSourceOrder]
 ";
 
-/// Emit one real theorem for a recognized unroll-equivalence obligation.
+/// Emit source/failure-order equality for the supplied concrete lane list.
 ///
-/// The theorem instantiates the lane-sequence, source-order, and
-/// failure-behavior master theorems at the route's concrete lane sequence.
+/// The generated theorem uses a `Nat` accumulator starting at zero and quantifies an arbitrary
+/// aborting step. It instantiates evaluation equality and abort-status equality; the prelude's
+/// separate lane-list theorem is not included as a conjunct. Negative lane values and an empty
+/// list are rendered as supplied, with no route or budget check.
+///
+/// The caller must provide a valid, fresh Lean declaration name and include
+/// `UNROLL_PROOF_PRELUDE`. `name` is interpolated verbatim without validation. This returns
+/// unchecked Lean source, not a proof result, and never launches the checker.
 #[must_use]
 pub fn emit_unroll_equivalence_theorem(name: &str, lanes: &[i64]) -> String {
     let lane_list = lanes

@@ -1,10 +1,14 @@
-//! Path-stability re-export of the host ABI contract tables from `radix-abi`.
+//! Compatibility re-export of compiler-owned host ABI names and integer codes.
 //!
-//! Every symbol constant, enum-code family, status row, and diagnostic row —
-//! together with the contracts those spellings carry — is owned by the
-//! `radix-abi` leaf. This barrel adds nothing of its own; it exists so the
-//! historical `radix_module::abi::host_abi::*` paths keep resolving while the
-//! declarations live in one place. The renderable payload assembled over these
-//! rows is built one module up: [`crate::abi::AbiPayload::current`].
+//! `radix_abi` owns the declarations, row order, and per-operation contracts; this module adds
+//! no tables or validation. Reading an export performs no I/O and does not establish that a host
+//! implements the named operation. Call signatures and runtime layouts belong to their consumers.
+//!
+//! [`crate::abi::AbiPayload::current`] selects a renderable subset of these exports. That subset
+//! is not the complete ABI table surface; consult `radix_abi` for the declarations themselves.
 
+/// Preserve the host-contract import path without copying its declarations.
+///
+/// Symbol spellings, raw wire aliases, status codes, and diagnostic lookup retain the contracts
+/// documented by `radix_abi`; re-exporting them neither calls a host nor checks compatibility.
 pub use radix_abi::*;

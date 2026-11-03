@@ -2,13 +2,15 @@
 //!
 //! `radix-diagnostics` owns transport values and source-coordinate helpers; `radix-semantic`
 //! owns the phase catalogs and code/argument lookup. This module joins those public APIs with
-//! adapters in `convert` and terminal/plain-text presentation in `render`.
+//! adapters in `convert` and terminal/plain-text presentation in `render`. Re-exports retain
+//! their owners' contracts; this facade adds no new diagnostic representation or catalog.
 //!
-//! Producers carry typed kinds, codes, named arguments, and byte spans from the same source;
-//! conversion does not turn them into localized prose. Rendering may use an explicit locale
-//! pack and tolerates absent source context. Only the terminal renderers write to stderr;
-//! catalog queries and conversions construct data. Driver code owns warning promotion and
-//! deciding whether diagnostics prevent output.
+//! Producers must keep typed kinds, codes, named arguments, display filenames, and source-byte
+//! spans coherent. Conversion owns captured line context but does not validate spans or template
+//! completeness. Rendering may use an explicit diagnostic locale pack without changing the source
+//! reader's locale; missing source context is allowed. Only the terminal renderers write to
+//! stderr. Catalog queries and conversions construct data without reading source files. Driver
+//! code owns warning promotion and deciding whether diagnostics prevent output.
 
 mod convert;
 mod render;
@@ -37,19 +39,22 @@ pub use render::{
     render_expanded_diagnostics_with_pack, render_expanded_with_pack, render_plain, render_plain_with_pack,
 };
 
-/// Trait providing historical `Diagnostic::from_*` associated functions.
+/// Trait enabling `Diagnostic::from_*` conversions and shared locale-suggestion filtering.
 ///
-/// Import this trait (or `crate::diagnostics::DiagnosticConvert`) in modules
-/// that call `Diagnostic::from_lex_error` and siblings.
+/// Import this trait to use the associated functions on the re-exported `Diagnostic`; the
+/// implementation belongs to `convert`, not the lower-level diagnostic transport crate.
 pub use convert::DiagnosticConvert;
 
 /// Return whether `code` is a known diagnostic catalog code.
 ///
-/// Backed by [`all_diagnostic_specs`], this is the validation source for
-/// `--deny <CODE>` CLI flags: an unknown code is rejected at parse time rather
-/// than silently failing to match any diagnostic. Matching is exact and case-sensitive;
-/// an empty string or an unknown spelling returns `false`. This checks catalog membership,
-/// not whether the current compilation can produce that code, and performs no I/O.
+/// Backed by [`all_diagnostic_specs`], this validates `--deny <CODE>` names during command setup:
+/// an unknown code is rejected rather than silently failing to match any diagnostic. Matching
+/// is exact and case-sensitive; no trimming, prefix match, or `CODE:issue` parsing occurs.
+/// An empty string or an unknown spelling returns `false`.
+///
+/// Membership does not imply warning severity, that deny policy can promote the code, or that
+/// this compilation can produce it. This query performs no I/O and does not validate issue names
+/// or template argument completeness.
 #[must_use]
 pub fn is_known_diagnostic_code(code: &str) -> bool {
     all_diagnostic_specs().iter().any(|spec| spec.code == code)

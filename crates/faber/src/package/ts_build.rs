@@ -4,7 +4,9 @@
 //! tables. This coordinator obtains that plan through package analysis, merges the embedded
 //! backend recipe with `[target.ts]`, prepares the compiled runtime through `ts_runtime`, then
 //! replaces project files and executes the build command. No HIR rewriting or MIR lowering lives
-//! here. `ts_recipe` owns command/option merging; the default tools are `tsc` and `node`.
+//! here. `ts_recipe` owns command/option merging; the default tools are `tsc` and `node`. Runtime
+//! installation copies only Faber's compiled support package: there is no `npm install` step or
+//! general dependency installer here. Recipe commands can perform additional effects themselves.
 //!
 //! The project lives at `<layout.cargo_target_dir>/faber/ts` and has this default layout:
 //!
@@ -18,7 +20,8 @@
 //! is the only build-completion check. Runtime compilation uses its own tsconfig, not project
 //! compiler options. Neither success nor a `TsProgram` proves the program has executed.
 //!
-//! Builds clear `src`, `dist`, and `bin` with no rollback or concurrent-writer lock. Analysis,
+//! Builds clear `src`, `dist`, and `bin` with no rollback or concurrent-writer lock. Analysis can
+//! evaluate compile-time initializers; this is not a source-only or sandboxed operation. Analysis,
 //! runtime, I/O, and subprocess failures return diagnostics; run returns the child's status.
 //! The command adapter renders failures and exits without unwinding. Manifestless runs use
 //! process-specific scratch roots, not cleaned here. `product` owns browser staging;
@@ -101,7 +104,9 @@ fn run_scratch_root(process_id: u32) -> PathBuf {
 /// the program ran or that an overridden command actually typechecked its sources. Overrides
 /// must still compile the entry to `dist/<entry>.js`: the launcher path is not recipe-driven.
 /// Successful package-analysis warnings are not returned with the plan, and this route does
-/// not apply the package compile wrappers' final warning-policy step.
+/// not apply the package compile wrappers' final warning-policy step. Test sources are not
+/// included. This builder has no formatting/lint flags and does not use `postprocess_code`; any
+/// additional generated-source rewriting must be part of the chosen build command.
 ///
 /// # Errors
 /// Returns analysis/codegen diagnostics, unavailable embedded runtime, manifest/recipe/tool
@@ -114,6 +119,8 @@ pub(crate) fn build_ts_program(
 ) -> Result<TsProgram, Vec<Diagnostic>> {
     // The seam returns a fallible file plan inside a fallible package analysis. Keep both
     // error layers: neither an analysis failure nor a source-emission failure permits a build.
+    // Despite the helper's name, the planner is generic: it lends analyzed package state and
+    // performs no Rust emission. The callback keeps per-node arenas with their HIR for TS dispatch.
     let files = radix::program::emit::package_rust_runtime_plan(
         config,
         input,
@@ -180,6 +187,8 @@ pub(crate) fn build_ts_program(
 /// overwritten metadata and the installed runtime. Duplicate destinations are written in plan
 /// order, with the last write winning; this is not a collision checker. On Unix the launcher
 /// is marked executable. Stops at the first error with potentially partially replaced output.
+/// The ambient shim is written before planned sources, so a plan targeting `faber-env.d.ts`
+/// would overwrite it. Existing `node_modules` entries other than `@faber/runtime` are retained.
 fn write_project(
     root: &Path,
     name: &str,
@@ -319,8 +328,6 @@ pub fn cmd_run_ts(
             ),
         };
     let config = config.with_device_mode(device_mode);
-    // A single `.fab` file has no package of its own: its project goes to a
-    // scratch directory instead of beside the source.
     // A manifestless file has no package-owned target tree. Keep concurrent
     // `faber run` processes from clearing one another's generated projects.
     let scratch = run_scratch_root(std::process::id());

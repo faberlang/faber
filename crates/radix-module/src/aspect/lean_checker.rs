@@ -1,24 +1,24 @@
-//! Lean proof-checker backend for aspect obligations.
+//! External Lean checking for recognized HIR aspect records.
 //!
-//! [`LeanAspectChecker`] implements [`HirAspectVerifier`] by generating a
-//! throwaway Lean project — theorem source plus a `lakefile.toml` — under
-//! the system temp root, running `lake build` under a wall-clock deadline,
-//! and normalizing the outcome into backend-neutral
-//! [`HirAspectCheckResult`] values.
+//! [`LeanAspectChecker`] borrows a report from `report`, selects recognized records, and builds one
+//! temporary Lean project for all checker-ready records. Proof-source modules own the AIR models;
+//! this file owns project assembly, process execution, outcome normalization, and trust checks.
+//! Results return in recognized-record order for `coverage`'s positional join. No source HIR or
+//! semantic arenas are needed after recognition, and the source program is not executed.
 //!
-//! Failure policy is fail-closed throughout. A passing build is not yet a
-//! proof: the generated source is scanned for `sorry` tokens and audited
-//! with `#print axioms` against a fixed allowlist, and every gap — missing
-//! toolchain, timeout, unresolved audit import, disallowed axiom, `sorry` —
-//! surfaces as a failure or an explicit undecided status, never as a pass.
-//! Records whose aspect has no registered proof generator get a
-//! deterministic failure naming the kind instead of a placeholder theorem.
+//! A successful `lake build` is provisional: a source scan for `sorry` and a `#print axioms` audit
+//! can reject it. Detected gaps fail or remain undecided, rather than becoming proofs. These scans
+//! use text heuristics, not a Lean parser or a completeness check for every requested declaration;
+//! arbitrary Lean source is not verified by this trust mechanism. `discerne omnia` generates only
+//! `True := trivial`, relying on recognition for variant-head coverage. AIR theorems establish
+//! their structural models, not target-code correctness. A batch build/audit outcome is copied to
+//! every checker-ready record; unsupported records and named gate holes retain separate failures.
 //!
-//! Side effects: subprocesses (`lake`, `lean`), temporary files and
-//! directories (removed best effort), and a process kill on timeout. The
-//! checker's verify path writes only under its own temp directories; the
-//! axiom audit creates its wrapper file next to the module it is given (in
-//! the verify flow that module lives in the checker's temp project).
+//! Effects include `lake`/`lean` subprocesses and temporary project files under the system temp
+//! root. Cleanup and killing/reaping a timed-out build are best effort. Only the `lake` wait has a
+//! configured timeout; the separate Lean audit has no deadline. Public project/audit methods also
+//! operate on caller-supplied paths, and the audit overwrites a deterministic sibling wrapper
+//! filename. `crate::services::verify_source` owns analysis and coverage success policy.
 
 use std::fmt::Write;
 use std::io::Read;
@@ -40,8 +40,8 @@ use super::{
 #[path = "lean_checker_test.rs"]
 mod tests;
 
-/// Default deadline for a single `lake build` invocation; the value behind
-/// `LeanAspectCheckerConfig::default`.
+/// Default `lake build` wait timeout in seconds, used by
+/// `LeanAspectCheckerConfig::default`. This does not bound the later axiom audit.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
 /// Best-effort side effects where the `Result` is intentionally ignored: a
@@ -53,14 +53,17 @@ fn ignore_result<T, E>(_result: Result<T, E>) {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LakeResult {
     /// Process exit code; `None` when the process could not be launched,
-    /// was killed on timeout, or exited by signal.
+    /// had no wait result, timed out, or exited without a numeric code (for
+    /// example, by signal). Inspect `timed_out` before classifying this field.
     pub exit_code: Option<i32>,
-    /// Captured stdout (possibly empty).
+    /// Captured stdout, decoded as UTF-8; empty on launch/wait failure or
+    /// timeout. Read errors are ignored and can leave a partial string.
     pub stdout: String,
-    /// Captured stderr; carries the human-readable reason whenever
-    /// `exit_code` is `None`.
+    /// Captured stderr or a synthesized launch/wait/timeout message. May be
+    /// empty even with `exit_code == None`, for example after a signal exit.
     pub stderr: String,
-    /// Whether the configured deadline expired and the child was killed.
+    /// Whether the build wait expired. Killing and reaping the direct child
+    /// are attempted before returning; their failures are ignored.
     pub timed_out: bool,
 }
 
@@ -80,24 +83,29 @@ pub struct AxiomDependency {
 
 /// Collected axiom dependencies from a `#print axioms` audit.
 ///
-/// Trustworthiness is explicit: when `unresolved_import` is set, the
-/// dependency list is incomplete by construction and must not be read as
-/// "no axioms". Consumers classify through [`LeanAspectChecker::classify_axioms`].
+/// When `unresolved_import` is set, no allowlist decision is justified.
+/// When clear, it means only that the parser or caller supplied no unresolved
+/// flag: completeness for every requested declaration is not verified.
+/// Consumers classify through [`LeanAspectChecker::classify_axioms`]. The
+/// derived default is an empty audit with a clear flag, which classifies as
+/// allowed; default construction alone is not evidence that an audit ran.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AxiomAudit {
-    /// Every axiom→declaration edge found during the audit; trustworthy
-    /// only when `unresolved_import` is false.
+    /// Parsed axiom-to-declaration edges in output order; duplicates remain.
+    /// Empty can mean no dependencies, no extracted declarations, or failed
+    /// evidence collection. Consult the flag and the audit producer's contract.
     pub dependencies: Vec<AxiomDependency>,
-    /// The audit could not resolve the wrapper import (or read the module),
-    /// so the collected evidence is not trustworthy and must not classify
-    /// as allowed.
+    /// Evidence collection detected a read/import/tool error, or no quoted
+    /// declaration line was parsed. `true` prevents an allowed verdict;
+    /// `false` does not independently establish a complete successful audit.
     pub unresolved_import: bool,
 }
 
 /// Verdict after checking axiom usage against the allowlist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AxiomVerdict {
-    /// Every axiom is in the allowlist.
+    /// Every supplied dependency is allowlisted and the unresolved flag is
+    /// clear. Also applies to an empty dependency list; not proof of audit completeness.
     Allowed,
     /// At least one axiom is not in the allowlist.
     Rejected {
@@ -113,25 +121,31 @@ pub enum AxiomVerdict {
 /// Verdict after scanning source for `sorry` tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SorryVerdict {
-    /// No `sorry` tokens detected.
+    /// The line scanner found no `sorry` token; not a full Lean syntax judgment.
     Clean,
-    /// `sorry` tokens found on these 1-based line numbers.
+    /// The `line_numbers` field lists matching 1-based source lines in ascending
+    /// order, once per line. The scanner produces a nonempty list for this variant.
     Found { line_numbers: Vec<usize> },
 }
 
 /// Configuration for the Lean checker toolchain.
 ///
 /// Bare command names (`lake`, `lean`) are resolved on `PATH` at run time;
-/// multi-component paths must point at an existing file. Equality and
-/// cloning make the config usable as test fixture data.
+/// multi-component paths are checked for file existence, not executability.
+/// Configuration does not pin a Lean version or pass extra command arguments.
+/// Relative executable paths are not canonicalized; callers must account for
+/// the build working directory when supplying them. `Default` uses the bare
+/// commands `lake` and `lean` and a build wait of [`DEFAULT_TIMEOUT_SECS`] seconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeanAspectCheckerConfig {
     /// Path to the `lake` binary (or bare command found on `PATH`).
     pub lake_bin: PathBuf,
     /// Path to the `lean` binary (or bare command found on `PATH`).
     pub lean_bin: PathBuf,
-    /// Maximum wall-clock time for a single `lake build` invocation; the
-    /// child is killed when it expires.
+    /// Timeout for waiting on the direct `lake build` child. On expiry,
+    /// killing/reaping is attempted; descendants are not managed. Zero is
+    /// permitted and is passed directly to the wait operation. This timeout
+    /// does not cover pipe draining, file operations, or the separate Lean audit.
     pub timeout: Duration,
 }
 
@@ -153,17 +167,23 @@ impl Default for LeanAspectCheckerConfig {
 /// `project_dir` — it generates and builds its own throwaway project under
 /// the system temp root — while [`Self::run_lake_build`] builds exactly the
 /// directory it is given, so callers driving an existing project use that
-/// method directly.
+/// method directly. Construction performs no I/O and validates no paths.
+/// The verifier trusts recognizer-produced details: mask/unroll records with
+/// missing detail currently use default family/empty lanes rather than being
+/// rejected. Caller-built records must therefore provide coherent details.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeanAspectChecker {
+    /// Tool selection and the direct build-child wait limit, shared across calls.
     config: LeanAspectCheckerConfig,
+    /// Caller metadata exposed by `project_dir`, not the generated-project location.
     project_dir: PathBuf,
 }
 
 impl LeanAspectChecker {
     /// Create a new checker from toolchain config and project directory
     /// (the directory exposed by [`Self::project_dir`]; see the type docs
-    /// for how verify treats it).
+    /// for how verify treats it). Does not create the directory, probe the
+    /// toolchain, or change the process working directory.
     #[must_use]
     pub fn new(config: LeanAspectCheckerConfig, project_dir: PathBuf) -> Self {
         Self { config, project_dir }
@@ -172,14 +192,22 @@ impl LeanAspectChecker {
     /// Invoke `lake build` in `project_dir` with the configured timeout.
     ///
     /// Returns a [`LakeResult`] with `timed_out: true` when the process
-    /// exceeds the deadline (the child is killed and reaped first).  When
-    /// `lake` or `lean` is not reachable the result carries `exit_code:
-    /// None` and a human-readable stderr message; the same shape is used
-    /// for spawn and wait failures, so this method never panics or errors —
-    /// classification is the caller's job (see [`normalize_result`]).
+    /// exceeds the wait timeout (killing/reaping the direct child is attempted
+    /// first). Requires a readable Lake project and a usable `lake` executable;
+    /// both configured tool paths pass an existence-or-bare-name precheck.
+    /// Bare `lean` availability is not tested by this method.
+    ///
+    /// # Errors
+    ///
+    /// Missing explicit tool paths, spawn failures, and wait failures are
+    /// carried in `exit_code: None` with stderr evidence, not returned as Rust
+    /// errors. Signal exits can also lack a numeric code. Classification is
+    /// the caller's job (see [`normalize_result`]); no trust audit runs here.
     ///
     /// Effects: one `lake` subprocess with piped stdout/stderr, run with
-    /// `project_dir` as its working directory.
+    /// `project_dir` as its working directory. Lake may modify that project's
+    /// build outputs. Pipes are drained only after exit, so verbose tools can
+    /// block on pipe capacity and time out even without a proof error.
     #[must_use]
     pub fn run_lake_build(&self, project_dir: &Path) -> LakeResult {
         if !self.toolchain_available() {
@@ -239,13 +267,14 @@ impl LeanAspectChecker {
         }
     }
 
-    /// Borrow the configured project directory.
+    /// Borrow the directory stored at construction; `verify` does not use it
+    /// as its project root and `run_lake_build` takes a separate directory.
     #[must_use]
     pub fn project_dir(&self) -> &Path {
         &self.project_dir
     }
 
-    /// Borrow the toolchain configuration.
+    /// Borrow the tool paths and build timeout without probing tool availability.
     #[must_use]
     pub fn config(&self) -> &LeanAspectCheckerConfig {
         &self.config
@@ -256,25 +285,33 @@ impl LeanAspectChecker {
     // ------------------------------------------------------------------
 
     /// Audit axiom usage by invoking `lean` with `#print axioms` for each
-    /// declaration found in `module_path`.
+    /// candidate declaration extracted from `module_path`.
     ///
-    /// Creates a temporary wrapper `.lean` file **next to the audited
-    /// module** (`_axiom_audit_<module>.lean`), runs the Lean toolchain on
-    /// it with `LEAN_PATH` pointing at the package's build output, and
-    /// parses the `#print axioms` output into an [`AxiomAudit`]. The wrapper
-    /// is removed afterwards (best effort); only a crash between write and
-    /// removal can leave it behind.
+    /// Supply UTF-8 Lean source with a matching compiled module under its
+    /// parent's `.lake/build/lib` or `.lake/build/lib/lean`. The file stem is
+    /// used as the import name. Extraction recognizes simple unadorned,
+    /// unqualified theorem/lemma/def/example/axiom lines, not full Lean syntax;
+    /// namespace context and decorated declarations are not tracked. Generated
+    /// projects use declarations that fit this heuristic. A source/compiled
+    /// module mismatch is not checked here.
     ///
-    /// A module with no extractable declarations short-circuits to the
-    /// default (clean, empty) audit — the generated module always contains
-    /// named theorems, so verify never takes that path.
+    /// A deterministic sibling `_axiom_audit_<module>.lean` wrapper is written
+    /// and later removed best effort. Existing files at that path are not
+    /// preserved, so callers must reserve it and avoid concurrent audits of
+    /// the same module. `LEAN_PATH` prepends both build-library directories
+    /// to the inherited value; the subprocess working directory is inherited.
     ///
-    /// Fail-closed: an unreadable module, a failed wrapper write, or output
-    /// without a single resolved audit line yields `unresolved_import:
-    /// true` — never an empty-looking pass.
+    /// # Errors
     ///
-    /// Effects: reads `module_path`, writes and removes the wrapper file in
-    /// its parent directory, and spawns one `lean` subprocess.
+    /// An unreadable source returns `unresolved_import: true`. No extracted
+    /// declarations returns the default empty, allowed-looking audit without
+    /// running Lean; that is not evidence of complete auditing. Wrapper writes
+    /// and removal errors are ignored. Tool/parse errors are inferred from
+    /// selected output text (see [`parse_axiom_output`]), not from process
+    /// status; output completeness for every requested name is not verified.
+    ///
+    /// Effects: reads the source, overwrites/removes the sibling wrapper, and
+    /// can spawn one `lean` subprocess. Unlike the build, the audit has no timeout.
     #[must_use]
     pub fn audit_axioms(&self, module_path: &Path) -> AxiomAudit {
         let Ok(source) = std::fs::read_to_string(module_path) else {
@@ -302,11 +339,9 @@ impl LeanAspectChecker {
         let wrapper_path = parent.join(format!("_axiom_audit_{module_name}.lean"));
         ignore_result(std::fs::write(&wrapper_path, &wrapper));
 
-        // The wrapper imports the built module, so the package's compiled
-        // olean directory must be on LEAN_PATH; without it the import fails
-        // and the audit silently reports no dependencies (a fake pass).
-        // Lake ≥ 4.19 nests oleans one level deeper (`lib/lean`).  LEAN_PATH
-        // entries are separated with the OS path-list separator.
+        // Resolve the wrapper against compiled package output, not just source in
+        // the inherited working directory. Include both supported library layouts;
+        // LEAN_PATH uses the platform's path-list separator.
         let path_list_sep = if cfg!(windows) { ";" } else { ":" };
         let build_lib = parent.join(".lake").join("build").join("lib");
         let lean_path = format!(
@@ -334,7 +369,9 @@ impl LeanAspectChecker {
     /// example `sorryAx` behind a placeholder proof) rejects.
     ///
     /// Fail-closed: an unresolved wrapper import can never classify as
-    /// `Allowed`.
+    /// `Allowed`. An empty dependency list with a clear flag does classify
+    /// as allowed; callers must establish evidence completeness separately.
+    /// This method performs no tool invocation or further validation.
     #[must_use]
     pub fn classify_axioms(audit: &AxiomAudit) -> AxiomVerdict {
         if audit.unresolved_import {
@@ -360,10 +397,13 @@ impl LeanAspectChecker {
     /// Scan Lean source for `sorry` tokens.
     ///
     /// Returns [`SorryVerdict::Found`] with 1-based line numbers for every
-    /// line containing the token `sorry` outside of a comment. The scan is
-    /// a whole-word, line-based heuristic (see `contains_sorry_token`), not
-    /// a Lean parser: it errs toward flagging, so a false positive fails
-    /// the check rather than letting an apology through.
+    /// line containing the whole-word token `sorry` before its first `--`
+    /// marker. Empty input yields `Clean`. Matching splits on non-alphanumeric
+    /// characters other than underscore, so substrings in longer words do not
+    /// count. The scan is not a Lean lexer: string literals and multiline
+    /// block-comment state are not understood. It can flag inert text or miss
+    /// text after a comment-like marker inside a string; the axiom audit is
+    /// a separate check on compiled declarations.
     #[must_use]
     pub fn scan_for_sorry(source: &str) -> SorryVerdict {
         let line_numbers: Vec<usize> = source
@@ -382,14 +422,16 @@ impl LeanAspectChecker {
 
     // Both binaries are required: the build path runs `lake`, the audit
     // path runs `lean`. A bare name is assumed reachable on PATH (a spawn
-    // failure surfaces later as an Error result); an explicit path must
+    // failure is classified later by normalize_result); an explicit path must
     // point at an existing file.
     fn toolchain_available(&self) -> bool {
         is_bare_or_found(&self.config.lake_bin) && is_bare_or_found(&self.config.lean_bin)
     }
 
     /// Run `lean` with an explicit `LEAN_PATH` so wrapper imports resolve
-    /// against the built module.
+    /// against the built module. No timeout is applied. Exit status is ignored,
+    /// and stderr is discarded whenever stdout is nonempty, so the returned
+    /// text alone cannot establish successful completion or a complete audit.
     fn run_lean_command_with_lean_path(&self, file_path: &Path, lean_path: &str) -> String {
         if !self.toolchain_available() {
             return format!("lean ({}) not found on PATH", self.config.lean_bin.display());
@@ -419,6 +461,10 @@ impl LeanAspectChecker {
 // ---------------------------------------------------------------------------
 
 impl HirAspectVerifier for LeanAspectChecker {
+    /// Check recognized records in one generated project, preserving their report order.
+    /// No recognized records means no filesystem or process work. A shared build
+    /// or trust-check outcome is copied to all checker-ready records, not localized
+    /// to individual failing theorems. Skipped/not-proven records consume no result.
     // Pipeline: split the recognized records into checkable / refused /
     // gate-hole classes, generate one Lean project for the checkable set,
     // run `lake build`, then tighten a passing build with the trust checks
@@ -453,11 +499,12 @@ impl HirAspectVerifier for LeanAspectChecker {
             return merge_results(&recognized, Vec::new(), refused, gate_holes);
         }
 
-        // Generate Lean source and a lakefile.toml for the temp project.
+        // Batch theorems with one copy of each prelude; a batch failure is conservative
+        // for every included record because tool output is not mapped back to theorem IDs.
         let lean_source = generate_lean_source(&checkable);
         let lakefile_toml = generate_lakefile_toml();
 
-        // Create a unique temp directory under the system temp root.
+        // A fresh project keeps generated artifacts separate from caller-owned projects.
         let temp_dir = match make_temp_project_dir() {
             Ok(dir) => dir,
             Err(error) => {
@@ -471,7 +518,8 @@ impl HirAspectVerifier for LeanAspectChecker {
             }
         };
 
-        // Write the generated files.
+        // Both files must exist before invoking Lake; a partial project is cleaned up
+        // and represented as an error for each checker-ready record.
         let lean_path = temp_dir.join(format!("{LAKE_PROJECT_NAME}.lean"));
         if let Err(error) = std::fs::write(&lean_path, &lean_source) {
             let err_result = lean_result(
@@ -500,7 +548,8 @@ impl HirAspectVerifier for LeanAspectChecker {
             );
         }
 
-        // Run the generated project through `lake build`.
+        // Compilation is only the first acceptance gate; normalize_result deliberately
+        // does not perform the source scan or transitive axiom audit.
         let lake = self.run_lake_build(&temp_dir);
         let build_result = normalize_result(lake);
 
@@ -523,7 +572,7 @@ impl HirAspectVerifier for LeanAspectChecker {
         let axiom_verdict = LeanAspectChecker::classify_axioms(&axiom_audit);
         let final_result = combined_verdict(build_result, &axiom_verdict, &sorry_verdict);
 
-        // Clean up the temp project directory.
+        // Cleanup failure must not replace the proof/checker outcome already obtained.
         ignore_result(std::fs::remove_dir_all(&temp_dir));
 
         merge_results(
@@ -619,7 +668,7 @@ fn missing_result(class: &str) -> HirAspectCheckResult {
 }
 
 /// Build a backend-neutral Lean result. Only the status and evidence vary
-/// across call sites; the counterexample and backend are always empty Lean.
+/// across call sites; the backend is always Lean and the counterexample is empty.
 fn lean_result(status: HirAspectCheckStatus, evidence: HirAspectEvidence) -> HirAspectCheckResult {
     HirAspectCheckResult { status, evidence, counterexample: Vec::new(), backend: HirAspectBackendKind::Lean }
 }
@@ -631,10 +680,9 @@ const LAKE_PROJECT_NAME: &str = "FaberGenerated";
 
 /// Generate a minimal `lakefile.toml` for the temp project.
 ///
-/// Lake 4.18+ only registers `[[lean_lib]]` targets from `snake_case` table
-/// keys; the camelCase spelling is silently ignored, leaving the default
-/// target unresolvable.  The lib root must be named explicitly so the
-/// generated module is compiled.
+/// Use the `[[lean_lib]]` table and an explicit root matching the generated
+/// module. Naming that library in `defaultTargets` ensures `lake build`
+/// checks the theorem source rather than succeeding with no selected module.
 #[must_use]
 fn generate_lakefile_toml() -> String {
     format!(
@@ -745,9 +793,10 @@ fn generate_lean_source(records: &[&HirAspectRecord]) -> String {
 
 /// Build a deterministic theorem label from a record's node id and index.
 ///
-/// Node ids are unique within one HIR, so `aspect_<kind>_<node>` is unique
-/// among node-derived labels; span-less records fall back to the record
-/// index, and its `record_` prefix keeps it distinct from any node id.
+/// Assumes at most one record per aspect/node pair, as produced by this
+/// collector. The obligation ordinal is not encoded: caller-built duplicates
+/// can collide. Records without a node use their checker-ready-list index;
+/// the `record_` prefix keeps that fallback distinct from node-derived names.
 fn theorem_label(record: &HirAspectRecord, index: usize) -> String {
     match record.node_id {
         Some(node_id) => format!("aspect_{}_{}", aspect_label(record), node_id.0),
@@ -793,15 +842,16 @@ fn is_gate_hole_record(record: &HirAspectRecord) -> bool {
 
 /// Create a unique temporary project directory under the system temp root.
 ///
-/// Uniqueness is process id plus a monotonic in-process counter: distinct
-/// across concurrent processes and across repeated calls in one process.
-/// Returns a human-readable error string (not `io::Error`) because the
-/// caller turns it directly into an `Error` check result.
+/// Uses the process ID plus a monotonic in-process counter. `create_dir`
+/// refuses an existing path, including stale output from a reused process ID;
+/// there is no collision retry. Filesystem errors return human-readable text
+/// because the caller turns it directly into an `Error` check result.
 fn make_temp_project_dir() -> Result<std::path::PathBuf, String> {
     let base = std::env::temp_dir().join("radix-lean-checker");
     std::fs::create_dir_all(&base).map_err(|e| format!("failed to create temp base: {e}"))?;
 
-    // Use a UUID-like suffix for uniqueness (process id + monotonic counter).
+    // Relaxed ordering suffices: only distinct counter values matter, not ordering
+    // of project writes across threads. Existing directories are never adopted.
     let suffix = format!(
         "{}-{}",
         std::process::id(),
@@ -827,10 +877,15 @@ static NEXT_TEMP_INDEX: AtomicU64 = AtomicU64::new(0);
 /// | `exit_code == None` + toolchain-not-found evidence | `ToolchainMissing` |
 /// | `exit_code == None` (other) | `Error` |
 ///
-/// Evidence carries stdout on success and stderr otherwise. The
-/// toolchain-missing split relies on substring matching over the combined
-/// output, so an unusual launcher error message may classify as `Error`
-/// rather than `ToolchainMissing` — both leave the obligation undecided.
+/// Timeout takes precedence even if an exit code was supplied. Evidence is
+/// stdout for zero exit, stderr for timeout/nonzero exit, and stdout followed
+/// by stderr with no separator when no exit code exists. Missing-tool detection
+/// searches that combined text, so unfamiliar launcher messages may classify
+/// as `Error` rather than `ToolchainMissing`; both remain undecided.
+///
+/// Always returns backend `Lean` and an empty counterexample. `Proven` here
+/// means only zero build exit: callers must still apply source/axiom trust
+/// checks through [`combined_verdict`]. No processes or I/O occur here.
 #[must_use]
 pub fn normalize_result(lake_output: LakeResult) -> HirAspectCheckResult {
     if lake_output.timed_out {
@@ -871,7 +926,12 @@ pub fn normalize_result(lake_output: LakeResult) -> HirAspectCheckResult {
 ///
 /// If the lake build itself did not produce `Proven` the original result is
 /// returned unchanged — the trust checks only tighten a passing build, so
-/// their evidence never replaces the build's own failure reason.
+/// their evidence never replaces the build's own failure reason. For a passing
+/// build, rejection priority is `sorry`, unresolved audit, then disallowed
+/// axioms. A rejection creates Lean evidence with an empty counterexample;
+/// all-clean inputs preserve the original result, including its evidence.
+/// Verdicts are accepted as supplied: this function does not run the checks
+/// or verify that they describe the same generated source as the build.
 #[must_use]
 pub fn combined_verdict(
     lake_result: HirAspectCheckResult,
@@ -922,13 +982,20 @@ pub fn combined_verdict(
 /// 'declName' depends on axioms: [propext, Classical.choice]
 /// 'otherDecl' does not depend on any axioms
 /// ```
+///
+/// Preserves dependency order and duplicates. Explicit error substrings set
+/// `unresolved_import` even alongside dependencies; empty or unquoted output
+/// also sets it. Currently any trimmed line beginning with a quoted name
+/// counts as resolution evidence, regardless of the suffix; only the exact
+/// ` depends on axioms: [` suffix contributes dependencies. The expected
+/// declaration set, complete closing brackets, and subprocess exit status
+/// are not checked. Thus a clear flag is not a complete-audit guarantee.
 #[must_use]
 pub fn parse_axiom_output(output: &str) -> AxiomAudit {
     let mut dependencies = Vec::new();
-    // Fail-closed: the audit is trustworthy only when the wrapper import
-    // demonstrably resolved — at least one parsed `'decl'` audit line — or
-    // when an explicit error says it did not. Empty or unparsable output
-    // (the silent unresolved import) must never classify as Allowed.
+    // Require some quoted declaration evidence so silent import failures cannot
+    // look like clean audits. This is a coarse resolution heuristic, not a check
+    // that every requested declaration produced a valid audit line.
     let mut resolved_decl_line = false;
     let unresolved_import = is_unresolved_import_evidence(output);
 
@@ -974,10 +1041,10 @@ fn is_unresolved_import_evidence(output: &str) -> bool {
 ///
 /// Simple line-based heuristic: recognises `theorem`, `lemma`, `def`,
 /// `example`, and `axiom` prefixes. Decorated declarations (attributes,
-/// modifiers) are missed, which only shrinks the audit — except when *no*
-/// declaration is found, where `audit_axioms` returns a clean empty audit;
-/// the generator therefore emits unadorned declarations so every theorem is
-/// found.
+/// modifiers) and qualified names are missed; namespace and multiline-comment
+/// state are not tracked. Missing a declaration shrinks the audit, and finding
+/// no declarations makes `audit_axioms` return a default empty audit. Generated
+/// theorem declarations are kept unadorned and unqualified to fit this scanner.
 fn extract_declarations(source: &str) -> Vec<String> {
     let prefixes: &[&str] = &["theorem ", "lemma ", "def ", "example ", "axiom "];
     let mut names = Vec::new();
@@ -1010,8 +1077,9 @@ fn extract_declarations(source: &str) -> Vec<String> {
 ///
 /// Strips inline comments (both `--` and `/--`) before scanning so that
 /// commented-out `sorry` tokens are not flagged. Anything else — a `sorry`
-/// inside a string literal or a multi-line block comment — is still
-/// flagged; the false positive is deliberate (fail toward flagging).
+/// inside a string literal or a multi-line block comment — can still be
+/// flagged. Conversely, a `--` inside a string truncates the scan too early;
+/// this helper tracks no lexical state across or within source lines.
 fn contains_sorry_token(line: &str) -> bool {
     // Strip `--` line-comments.
     let without_comments = match line.find("--") {
@@ -1034,9 +1102,11 @@ fn contains_sorry_token(line: &str) -> bool {
 // helpers
 // ---------------------------------------------------------------------------
 
+/// Preflight explicit tool paths without probing executability or searching PATH.
+/// Single-component names are deferred to subprocess launch for resolution.
 fn is_bare_or_found(path: &Path) -> bool {
     // A bare single-component name is assumed reachable on PATH (a spawn
-    // failure surfaces later as an Error result); anything longer must
+    // failure is classified later); anything longer must
     // name an existing file.
     if path.components().count() == 1 {
         // Bare command — assume it is reachable on PATH.
@@ -1053,9 +1123,9 @@ fn is_toolchain_missing_evidence(output: &str) -> bool {
     haystack.contains("not found") || haystack.contains("no such file") || haystack.contains("cannot find")
 }
 
-// Reads a captured pipe to EOF after the process has exited (so the pipe
-// closes); a read failure yields an empty string rather than failing the
-// check.
+// Capture remaining text after the direct child exits. Descendants can keep
+// the pipe open, and no timeout applies to this read. Errors are ignored;
+// any prefix already read is retained without changing the checker status.
 fn drain_pipe<R: Read>(pipe: Option<R>) -> String {
     let mut output = String::new();
     if let Some(mut reader) = pipe {

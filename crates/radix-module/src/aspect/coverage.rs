@@ -1,19 +1,18 @@
-//! Aspect coverage summary and rendering.
+//! Coverage classification and text rendering for one HIR aspect report.
 //!
-//! Joins a [`HirAspectReport`] with verifier check results to produce
-//! per-obligation coverage entries and recorded assumptions. This module
-//! owns the coverage data model — how a recognized obligation, an
-//! unprovable candidate, and a checker outcome map onto one `Proven`,
-//! `Failed`, `Skipped`, or `Abstracted` status — and the human-readable text
-//! report over it. Recognition lives in `report`, checking in `lean_checker`,
-//! and the typed verify service that sequences them in `services::verify`.
+//! Recognition lives in `report`; verifier implementations supply outcomes for its recognized
+//! records. This module joins those inputs by position, assigns report-local obligation IDs, and
+//! retains every report record as a coverage entry. The caller must keep report and results from
+//! the same run: identities and backend tags are not cross-checked. Missing trailing results are
+//! explicit `Abstracted` entries; surplus results are ignored. Unprovable and skipped candidates
+//! retain their recognition outcomes without consuming results.
 //!
-//! Boundary: input is one aspect report plus a check-result list the caller
-//! obtained from a verifier for that same report; output is an immutable
-//! coverage report whose entries are deterministically sorted. No files, no
-//! processes, no execution: even a missing or failed checker run is recorded
-//! as data rather than raised as an error, so the coverage report can never
-//! fail to construct.
+//! Construction sorts owned entries and assumptions without validating their consistency. Rendering
+//! borrows that data and returns unlocalized text; neither operation emits diagnostics, performs
+//! I/O, nor executes the source program. `crate::services::verify_source` sequences analysis,
+//! recognition, optional checking, and this summary; its success policy rejects empty or
+//! not-entirely-proven coverage. A coverage report describes recorded aspects, not whole-program
+//! correctness.
 
 use super::verifier::{HirAspectCheckResult, HirAspectCheckStatus};
 use super::{
@@ -46,19 +45,23 @@ const COVERAGE_NO_ASSUMPTIONS: &str = "- none\n";
 /// `MissingCheckerResult`, so an absent checker run is visible in the output
 /// instead of silently dropping obligations. Not-proven records become
 /// `Failed` and skipped candidates become `Skipped`, both independent of the
-/// checker.
+/// checker. Surplus results are ignored. A missing result in the middle cannot
+/// be detected: every subsequent result would be attributed to the wrong record.
 ///
-/// The returned report records no assumptions; a caller that has them builds
-/// one directly with [`HirAspectCoverageReport::new`].
+/// `backend` labels every entry, including unchecked candidates; the backend
+/// stored in each result is not consulted. The returned report records no
+/// assumptions; a caller that has them builds one directly with
+/// [`HirAspectCoverageReport::new`]. An empty aspect report yields no entries,
+/// regardless of how many checker results were supplied. No diagnostics or I/O occur.
 #[must_use]
 pub fn summarize_hir_aspect_coverage(
     report: &HirAspectReport,
     check_results: &[HirAspectCheckResult],
     backend: HirAspectBackendKind,
 ) -> HirAspectCoverageReport {
-    // Build obligation-ID-keyed map from recognized records matching
-    // check results by position (one result per recognized record,
-    // in the order they appear in the report).
+    // Assign identities before coverage sorting: ordinals belong to the original report,
+    // including non-recognized records, not to the compact result list. The map preserves
+    // those identities for the second pass but cannot validate the positional pairing.
     let mut checks = FxHashMap::default();
     let mut check_iter = check_results.iter();
     for (index, record) in report.records().iter().enumerate() {
@@ -81,8 +84,10 @@ pub fn summarize_hir_aspect_coverage(
 /// the proofs rest on.
 ///
 /// Entries and assumptions are sorted at construction (see
-/// [`HirAspectCoverageReport::new`]) and never reordered afterwards, so equal
-/// inputs always render equal text.
+/// [`HirAspectCoverageReport::new`]) and exposed only through shared slices.
+/// Equal inputs render equal text; ties preserve input order, so permuting
+/// entries with equal sort keys need not give the same report. Empty entries
+/// mean no aspects were recorded, not that a proof succeeded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirAspectCoverageReport {
     /// One entry per aspect record of the summarized report, sorted by span,
@@ -94,22 +99,26 @@ pub struct HirAspectCoverageReport {
 }
 
 impl HirAspectCoverageReport {
-    /// Build a report, sorting entries and assumptions into the canonical
-    /// order that `render_text` relies on.
-    // public constructor: sorts and moves Vecs into struct
+    /// Adopt entries and assumptions, stably sorting each into report order.
+    ///
+    /// Entries sort by span start/end, aspect, status, and node ID; assumptions
+    /// by status then name. Duplicates are retained. The caller is responsible
+    /// for matching status to reason and for resolving entry assumption names
+    /// against the supplied assumptions: this constructor validates neither.
     pub fn new(mut entries: Vec<HirAspectCoverageEntry>, mut assumptions: Vec<HirAspectAssumption>) -> Self {
         entries.sort_by_key(HirAspectCoverageEntry::sort_key);
         assumptions.sort_by_key(HirAspectAssumption::sort_key);
         Self { entries, assumptions }
     }
 
-    /// The per-obligation entries, in canonical sort order.
+    /// Borrow entries in report order; empty means no records were supplied.
     #[must_use]
     pub fn entries(&self) -> &[HirAspectCoverageEntry] {
         &self.entries
     }
 
-    /// The recorded assumptions, in canonical sort order.
+    /// Borrow recorded assumptions in report order; empty means none were recorded,
+    /// not that every proof is independent of external assumptions.
     #[must_use]
     pub fn assumptions(&self) -> &[HirAspectAssumption] {
         &self.assumptions
@@ -132,27 +141,31 @@ impl HirAspectCoverageReport {
 pub struct HirAspectCoverageEntry {
     /// Which aspect family this obligation belongs to.
     pub aspect: HirAspectKind,
-    /// Source span of the recognized site, or the explicit reason it has
+    /// Source span of the recorded site, or the explicit reason it has
     /// none.
     pub span: HirAspectSpan,
-    /// HIR node that produced the obligation, when the record names one.
+    /// Originating node in the report's HIR identity namespace; `None` for a
+    /// summary without a node. This is not a cross-compilation source identity.
     pub node_id: Option<HirId>,
-    /// Backend the status was reached with (currently always Lean).
+    /// Backend label supplied to the summarizer or constructor. This does not
+    /// imply a checker ran, and is not validated against the result's backend.
     pub backend: HirAspectBackendKind,
     /// Outcome of this obligation; see [`HirAspectCoverageStatus`].
     pub status: HirAspectCoverageStatus,
     /// Why the status was assigned; see [`HirAspectCoverageReason`].
     pub reason: HirAspectCoverageReason,
-    /// Names of assumptions this entry's proof rests on. Populated only by
-    /// direct construction; the summarizer leaves it empty.
+    /// Names of assumptions this entry's proof rests on, in rendering order.
+    /// Populated only by direct construction; the summarizer leaves it empty.
+    /// Names, duplicates, and references to the report's assumption list are
+    /// not validated or sorted.
     pub assumption_names: Vec<String>,
 }
 
 impl HirAspectCoverageEntry {
-    /// Build one entry from its parts; the value is stored as given, with no
-    /// sorting or deduplication (that happens per report, not per entry).
+    /// Store one entry exactly as supplied, without checking status/reason
+    /// consistency or assumption references. No sorting or deduplication occurs;
+    /// report construction later sorts entries, not their assumption names.
     #[must_use]
-    // public constructor: moves assumption_names into struct
     pub fn new(
         aspect: HirAspectKind,
         span: HirAspectSpan,
@@ -194,10 +207,11 @@ impl HirAspectCoverageEntry {
 ///
 /// The distinction that matters to consumers: `Proven` is the only status
 /// that counts as success for the typed verify service (a non-empty entry
-/// list that is all `Proven`), while `Abstracted` records that no checker
-/// verdict exists at all — the toolchain was missing, errored, timed out, or
-/// produced no result for the obligation. `Abstracted` is therefore neither
-/// a proof nor a failure.
+/// list that is all `Proven`). Its strength is limited by the recognizer and
+/// backend's proof model; it is not a program-execution guarantee.
+/// `Abstracted` records that no checker verdict exists at all — the toolchain
+/// was missing, errored, timed out, or produced no result for the obligation.
+/// `Abstracted` is therefore neither a proof nor a failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HirAspectCoverageStatus {
     /// A checker discharged the obligation.
@@ -215,9 +229,9 @@ pub enum HirAspectCoverageStatus {
 
 /// Why a coverage entry carries its status.
 ///
-/// Carries the checker's evidence strings verbatim (`summary` is the
-/// backend's own text, not a localized diagnostic) so the rendered report can
-/// show what the tool actually said.
+/// Failed and undecided outcomes retain the checker's evidence strings
+/// verbatim (`summary` is backend text, not a localized diagnostic). Successful
+/// evidence and counterexamples are discarded in favor of `CheckerPassed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HirAspectCoverageReason {
     /// The checker accepted the generated proof.
@@ -255,7 +269,8 @@ pub enum HirAspectCoverageReason {
 /// given, with a record of whether it was itself checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirAspectAssumption {
-    /// Stable assumption name, referenced from entry `assumption_names`.
+    /// Caller-chosen assumption name, referenced from entry `assumption_names`.
+    /// Uniqueness and existence of references are not enforced.
     pub name: String,
     /// Whether the assumption was verified or is taken on trust.
     pub status: HirAspectAssumptionStatus,
@@ -264,13 +279,14 @@ pub struct HirAspectAssumption {
 }
 
 impl HirAspectAssumption {
-    /// Record an assumption that was itself verified.
+    /// Label an assumption as checked without running a check. The caller must
+    /// already have established the fact described by `summary`.
     pub fn checked(name: impl Into<String>, summary: impl Into<String>) -> Self {
         Self { name: name.into(), status: HirAspectAssumptionStatus::Checked, summary: summary.into() }
     }
 
-    /// Record an assumption taken on trust (for example a fact that lives
-    /// outside the checked HIR the aspects can see).
+    /// Label an assumption as trusted (for example a fact outside checked HIR).
+    /// This records a trust boundary; it does not establish the fact itself.
     pub fn trusted(name: impl Into<String>, summary: impl Into<String>) -> Self {
         Self { name: name.into(), status: HirAspectAssumptionStatus::Trusted, summary: summary.into() }
     }
@@ -352,7 +368,8 @@ fn checked_entry(
     HirAspectCoverageEntry::from_record(record, backend, status, reason)
 }
 
-/// Compute a [`HirAspectObligationId`] from a record and its position in the report.
+/// Compute a report-local identity using the index among all sorted records,
+/// not just recognized records. Reordering or filtering the report changes IDs.
 fn obligation_id(record: &HirAspectRecord, index: usize) -> HirAspectObligationId {
     HirAspectObligationId { aspect: record.aspect, node_id: record.node_id, ordinal: index }
 }
@@ -391,7 +408,11 @@ fn coverage_from_check_result(result: &HirAspectCheckResult) -> (HirAspectCovera
 /// `assumptions` section (or `- none`).
 ///
 /// Output is stable for a given report: entries and assumptions are already
-/// sorted, and counterexample lines join with `" | "`.
+/// sorted, and counterexample lines join with `" | "`. Empty reports still
+/// render both section headers and `- none` for assumptions. Evidence and
+/// names are interpolated without escaping or newline normalization; callers
+/// requiring single-line entries must provide single-line text. Returns an
+/// owned string without printing it or consulting the source text.
 #[must_use]
 pub fn render_hir_aspect_coverage(report: &HirAspectCoverageReport) -> String {
     let mut out = String::new();
