@@ -988,7 +988,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// unit-returning no-op, so this check does not establish that any frame was transmitted. Flush
     /// neither starts routing nor changes the view/terminal state.
     pub(crate) fn sermo_flush(
-        &mut self,
         sermo: &Rc<RefCell<SermoValue>>,
         span: Span,
     ) -> Result<Value, RunnerError> {
@@ -1127,7 +1126,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// lease, kind mismatch or absent cleanup authority. Explicit close removes the lease entirely,
     /// even if cleanup fails; a router-slot release alone leaves it usable.
     pub(crate) fn sermo_resource_id(
-        &self,
         sermo: &Rc<RefCell<SermoValue>>,
         expected_kind: &str,
         span: Span,
