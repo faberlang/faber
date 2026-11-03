@@ -1,109 +1,120 @@
-//! Core compiler library for Faber.
+//! Single-module compiler driver, services, and feature-gated output carriers.
 //!
-//! `radix-module` owns the module-compiler pipeline: the driver (phase
-//! ordering and target dispatch), MIR lowering, HIR-direct codegen dispatch,
-//! services, and the façade modules that re-export the extracted leaves.
-//! Semantic analysis (collection, resolution, HIR lowering, typecheck,
-//! post-typecheck passes) lives in the `radix-semantic` leaf; the lexer,
-//! parser, syntax, types, HIR, diagnostics, intrinsics, target-identity, and
-//! backend emitters live in their own leaves, re-exported here for the
-//! historical `crate::*` paths. The user-facing `faber` crate builds package
-//! and project workflows on top of this library; the developer `radix` binary
-//! lives in `radix-cli`. Package policy, manifest loading, and generated
-//! Cargo layouts deliberately live there instead of here.
+//! The driver sequences source preparation, lexing/parsing, semantic analysis, target
+//! qualification, and emission. Representation and phase implementations live in the public
+//! `radix-lexer`, `radix-parser`, `radix-semantic`, `radix-hir`, `radix-mir`, and
+//! `radix-mir-lower` crates; this crate exposes their APIs and joins analyzed state to selected
+//! consumers. `radix-program` owns package graphs, linking, and artifact assembly; `faber`
+//! owns product policy, artifact writing, external builds, and execution orchestration.
 //!
-//! The public API keeps the embedding contract small. Callers choose a
-//! [`Config`], instantiate a [`Compiler`], and receive a [`CompileResult`] that
-//! carries both output and diagnostics. Command-line tools use the same driver
-//! pipeline as library callers so phase behavior does not drift between API and
-//! terminal use.
+//! `Compiler::compile` reads a root file and prepares its import contracts before module
+//! compilation. `Compiler::compile_str` accepts already-loaded text and supplies an empty import
+//! request: its name is diagnostic identity, not permission to discover packages. Embedders
+//! needing explicit imports or analysis-only results use `driver`. Symbols, definition/type IDs,
+//! presentation, and analysis side tables must describe the same source snapshot; a traversable
+//! HIR tree alone does not establish successful typing. Execution-shaped outputs pass through
+//! MIR lowering and validation, while source emitters consume coherent analyzed HIR.
 //!
-//! PIPELINE
-//! ========
+//! `CompileResult` owns diagnostics and optional `Output`. Success requires output and no error
+//! diagnostic; warnings can remain. Invalid source, unavailable features, and unsupported target
+//! shapes are reported as diagnostics rather than substituted backend guesses. A target identity,
+//! an output variant, a compiled-in emitter, and a product build/run route are distinct facts.
+//! The enum also carries binary objects and in-memory JIT images, not only generated source.
 //!
-//! ```text
-//! Source (.fab)
-//!   → Lexer (tokens)
-//!   → Parser (AST)
-//!   → Collect + Resolve + Lower
-//!   → Typecheck + Analysis
-//!   → Codegen (Rust, Faber, TypeScript, or Go)
-//! ```
+//! Ordinary compilation returns in-memory artifacts without writing them, linking an executable,
+//! or running the program. File/import/locale preparation can read the filesystem and populate
+//! session caches; JIT selection additionally generates code in this process. Individual service
+//! and tool APIs document stronger effects, such as verification subprocesses. Reuse a compiler
+//! only while source layout and cache-affecting policy remain stable: the session is not an
+//! incremental source-change invalidation mechanism.
 //!
-//! INVARIANTS
-//! ==========
-//! - Malformed source returns diagnostics rather than panicking.
-//! - Missing semantic facts must be fixed before codegen; backend guessing is
-//!   not part of the contract.
-//! - Rust is the primary executable backend; canonical Faber re-emission is a
-//!   compiler backend used by `faber format` and the developer CLI.
-//! - CLI and library entry points both go through `driver` so diagnostics and
-//!   phase ordering remain consistent.
-//!
-//! ```no_run
-//! use radix_module::{Compiler, Config, Target};
-//! use std::path::Path;
-//!
-//! let config = Config::default().with_target(Target::HirRust);
-//! let compiler = Compiler::new(config);
-//! let result = compiler.compile(Path::new("example.fab"));
-//!
-//! if result.success() {
-//!     // Use result.output
-//! } else {
-//!     for diag in &result.diagnostics {
-//!         eprintln!("{:?}", diag);
-//!     }
-//! }
-//! ```
+//! For phase contracts start at `driver`; use `services` for product-facing requests, `codegen`
+//! for HIR source dispatch, and `mir` for validated lowering and consumers. Public facade modules
+//! retain the contracts of their owning crates instead of defining a second pipeline.
 
 // Clippy pedantic allowlist lives in Cargo.toml [lints.clippy] so it covers
 // lib, integration tests, examples, and bins (crate attrs only cover lib).
 
+/// Renderable host ABI tables and fingerprints over the `radix-abi` contract.
 pub mod abi;
 #[cfg(feature = "device")]
+/// Optional device analysis, differentiation, and MIR bridge APIs.
 pub mod air;
+/// Single-quoted ASCII literal payload decoding, owned by `radix-lexer`.
 pub use radix_lexer::ascii_literal;
+/// HIR obligation recognition, coverage, and external-checker verification.
 pub mod aspect;
 #[cfg(any(test, feature = "test-support"))]
+/// Opt-in test helpers that can write temporary projects and launch target tools.
 pub mod backend_smoke;
+/// Builtin semantic registries, owned by `radix-semantic`.
 pub use radix_semantic::builtins;
+/// Normalized CLI annotation facts owned by semantic analysis.
 pub mod cli;
+/// Versioned static CLI descriptor encoding from analyzed CLI facts.
 pub mod cli_descriptor;
+/// Analyzed-HIR output dispatch, target adapters, and shared rejection gates.
 pub mod codegen;
 #[cfg(feature = "mir-metal")]
+/// Concrete device-source exports, reflection sidecars, and optional disk caching.
 pub mod device_export;
+/// Diagnostic transport, phase conversion, catalog access, and rendering.
 pub mod diagnostics;
+/// Module analysis, qualification, warning policy, and target-output orchestration.
 pub mod driver;
+/// Portable file-as-namespace declarations and arena conversion APIs.
 pub mod file_interface;
+/// HIR representation re-exports, semantic lowering access, and artifact adapters.
 pub mod hir;
+/// Filesystem lookup for program preparation; not semantic import resolution.
 pub(crate) mod import_resolve;
+/// Slash-based traversal filter; not a symlink or platform-path containment proof.
 pub use import_resolve::contains_path_traversal;
+/// Compiler-owned intrinsic signatures and classifications from `radix-intrinsics`.
 pub mod intrinsics;
+/// Residual kernel-import recognition and manifest-based availability.
 pub mod kernel;
+/// Tokenization, source spans, symbols, and reader-identity metadata from `radix-lexer`.
 pub mod lexer;
+/// Direct live-cursor provenance queries over coherent typed HIR.
 pub mod live_tuus_cursor;
 #[cfg(feature = "mir-llvm")]
+/// LLVM tool discovery, assembly verification, and native linking subprocesses.
 pub mod llvm_host;
+/// Reader-pack schemas, loaders, validated projections, and diagnostic templates.
 pub mod locale;
 #[cfg(feature = "mir-core")]
+/// Execution-shaped representation, validated lowering, and feature-gated consumers.
 pub mod mir;
+/// Focused numeric/tensor assertion helpers, not a compiler analysis phase.
 pub mod tensor_goal_gate;
+/// Hexadecimal byte-literal payload decoding, owned by `radix-lexer`.
 pub use radix_lexer::octeti_literal;
+/// Recursive-descent parser API and recovery contracts from `radix-parser`.
 pub mod parser;
+/// Path compilation and import-contract preparation below package graph ownership.
 pub mod program;
+/// Runtime-contract re-exports and locale-derived program display tokens.
 pub mod runtime_contract;
+/// Semantic coordinator, types, passes, and analyzed facts from `radix-semantic`.
 pub mod semantic;
+/// Typed checking, inspection, emission, and verification requests for product adapters.
 pub mod services;
+/// Untyped syntax nodes and traversal from `radix-syntax`.
 pub mod syntax;
 #[cfg(any(test, feature = "test-support"))]
+/// Test-only fixture construction and assertions, also available through `test-support`.
 pub mod test_support;
+/// Text-literal escape decoding, owned by `radix-lexer`.
 pub use radix_lexer::textus_literal;
 
 use std::path::Path;
 
+/// Target identity and feature-availability queries; product capabilities are separate.
 pub use codegen::Target;
+/// Diagnostic transport, conversion, and catalog queries exposed by `diagnostics`.
 pub use diagnostics::{Diagnostic, DiagnosticConvert, is_known_diagnostic_code};
+/// Driver configuration, explicit import requests, session memo scope, and warning policy.
 pub use driver::{Config, DeviceMode, ModuleCompileRequest, Session, WarnPolicy, apply_warn_policy};
 
 /// Output and diagnostics from one compiler invocation.
@@ -112,16 +123,20 @@ pub use driver::{Config, DeviceMode, ModuleCompileRequest, Session, WarnPolicy, 
 /// [`CompileResult::success`] when they need the same success policy as the CLI:
 /// target output must exist and no diagnostic may be classified as an error.
 pub struct CompileResult {
-    /// Target-specific generated output, absent when compilation failed before
-    /// codegen or codegen rejected the analyzed program.
+    /// Owned target artifact; `None` means preparation, analysis, qualification, or emission failed.
+    /// Public construction can pair output with errors, so use `success` rather than presence alone.
     pub output: Option<Output>,
 
-    /// Ordered diagnostics accumulated across compiler phases.
+    /// Diagnostics in driver accumulation order; empty means no diagnostics were retained.
+    /// Warnings are nonfatal unless compilation policy promoted them to errors.
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl CompileResult {
-    /// Return true when codegen produced output and no error diagnostics remain.
+    /// Whether output is present and every retained diagnostic is non-error.
+    ///
+    /// This only inspects the carrier; it does not apply warning policy, validate manually
+    /// constructed output, invoke a target toolchain, or prove execution correctness.
     pub fn success(&self) -> bool {
         self.output.is_some()
             && !self
@@ -131,15 +146,18 @@ impl CompileResult {
     }
 }
 
-/// Generated source for the requested backend.
+/// Owned artifact selected by target and, for Cranelift, engine policy.
 ///
-/// The enum keeps callers honest about backend-specific output while avoiding
-/// stringly typed target dispatch at the public API boundary.
+/// Source strings are not externally compiled artifacts; object bytes still need linking, and
+/// a JIT image must remain alive while used. Variants can exist even when the corresponding
+/// emitter is unavailable in this build. The driver checks availability and subset admission;
+/// constructing a public carrier manually establishes neither. Consumers choose file delivery,
+/// external validation, linking, or execution outside this enum.
 pub enum Output {
     /// Experimental EVM deployment and runtime bytecode.
     #[cfg(feature = "mir-evm")]
     Evm(EvmOutput),
-    /// Rust backend output, currently the primary executable target.
+    /// Rust source; downstream build and runtime delivery remain separate steps.
     Rust(RustOutput),
 
     /// TypeScript backend output.
@@ -226,7 +244,7 @@ pub struct EvmOutput {
     pub runtime: Vec<u8>,
 }
 
-/// Rust backend output.
+/// Owned Rust source artifact; no Rust compiler has been invoked.
 pub struct RustOutput {
     /// Complete generated Rust source.
     pub code: String,
@@ -273,7 +291,7 @@ pub struct OdinOutput {
 /// Novelty C backend output.
 #[cfg(feature = "hir-c")]
 pub struct COutput {
-    /// Complete generated C11 translation unit.
+    /// Generated C translation unit; runtime headers and required compiler extensions are external.
     pub code: String,
 }
 
@@ -318,14 +336,18 @@ pub struct LlvmTextOutput {
     pub code: String,
 }
 
-/// Native object output of the public Cranelift target.
+/// Native relocatable object output from validated MIR through Cranelift.
+///
+/// Contains neither an executable nor its runtime archive; the product linker supplies those.
 #[cfg(feature = "mir-clif")]
 pub struct ClifObjectOutput {
     /// Relocatable object file bytes for the host triple.
     pub bytes: Vec<u8>,
 }
 
-/// A program compiled into this process's memory.
+/// In-memory Cranelift code image, not serialized object bytes.
+///
+/// Compilation does not execute its entry. Keep the image and its runtime symbols alive for use.
 #[cfg(feature = "mir-clif")]
 pub struct ClifJitOutput {
     /// The compiled image; keep it alive while the program runs.
@@ -346,15 +368,22 @@ pub enum ClifEngine {
     Jit(ClifRuntimeTable),
 }
 
-/// The runtime's `extern "C"` entry points a JIT image resolves its imports
-/// from: each C name with its address.
+/// Shared runtime symbol table used to resolve a JIT image's C ABI imports.
+///
+/// Names and raw addresses are retained without signature, duplicate-name, null, or lifetime
+/// validation; an empty/default table supplies no symbols. The embedding runtime must provide
+/// correct ABI-compatible functions and keep their code/data alive while the image uses them.
+/// Storing addresses as integers does not make arbitrary pointers safe to call.
 #[cfg(feature = "mir-clif")]
 #[derive(Debug, Clone, Default)]
 pub struct ClifRuntimeTable(std::sync::Arc<[(&'static str, usize)]>);
 
 #[cfg(feature = "mir-clif")]
 impl ClifRuntimeTable {
-    /// A table of `(C name, address)` entries.
+    /// Retain `(C name, address)` entries in supplied order without checking their ABI or validity.
+    ///
+    /// Empty input is allowed. This copies addresses, not the pointed-to code or its lifetime;
+    /// no symbol lookup or process loading occurs here.
     #[must_use]
     pub fn new(symbols: Vec<(&'static str, *const u8)>) -> Self {
         Self(
@@ -365,7 +394,10 @@ impl ClifRuntimeTable {
         )
     }
 
-    /// The entries as the JIT lowering takes them.
+    /// Allocate an ordered copy of the stored entries as raw pointers for JIT import resolution.
+    ///
+    /// Empty tables return an empty vector. Pointer validity and symbol lifetime remain the
+    /// embedding runtime's responsibility; this conversion performs no validation or execution.
     #[must_use]
     pub fn symbols(&self) -> Vec<(&'static str, *const u8)> {
         self.0
@@ -380,7 +412,8 @@ impl ClifRuntimeTable {
 pub struct MetalTextOutput {
     /// Complete generated Metal Shading Language source.
     pub code: String,
-    /// Optional GPU reflection sidecar generated from kernel ABI/layout facts.
+    /// Emitted ABI/layout reflection when attached; `None` means no sidecar was supplied.
+    /// Normal driver Metal emission attaches one; presence is not a runtime-resource proof.
     pub reflection: Option<crate::mir::MirGpuReflection>,
 }
 
@@ -389,7 +422,8 @@ pub struct MetalTextOutput {
 pub struct WgslTextOutput {
     /// Complete generated WGSL source.
     pub code: String,
-    /// Optional GPU reflection sidecar generated from kernel ABI/layout facts.
+    /// Emitted ABI/layout reflection when attached; `None` is valid for annotated-stage output.
+    /// It does not mean that reflection should be inferred from source or that launch is ready.
     pub reflection: Option<crate::mir::MirGpuReflection>,
 }
 
@@ -409,28 +443,35 @@ pub struct BasicOutput {
 
 /// Stable library entry point for compiling Faber source.
 ///
-/// A compiler owns one [`Session`] so repeated calls share the same target and
-/// diagnostic policy. It does not own package discovery or import graph loading;
-/// callers that need package semantics should assemble source through the
-/// higher-level `faber` package layer.
+/// Owns one `Session`, sharing target/warning policy and import/locale memos across calls.
+/// Keep source layout and cache-affecting inputs stable while reusing it; this is not an
+/// incremental compiler with automatic file-change invalidation. The session is neither
+/// `Send` nor `Sync`. File compilation prepares module import contracts, not a linked package;
+/// callers needing package graphs/artifacts use `radix-program` or the `faber` product layer.
 pub struct Compiler {
     session: Session,
 }
 
 impl Compiler {
-    /// Create a compiler configured for one target and diagnostic policy.
+    /// Create a fresh session with the supplied target, locale, and warning policy.
+    ///
+    /// Does not check backend availability, load source, or clear process-wide library caches.
     #[must_use]
-    // public constructor: moves config into session
     pub fn new(config: Config) -> Self {
         Self { session: Session::new(config) }
     }
 
-    /// Compile a file from disk.
+    /// Read a UTF-8 root file, prepare its imports, and compile one module to an in-memory artifact.
     ///
-    /// This is a program-layer entry: it builds import contracts from the path,
-    /// then calls fail-closed module analysis. File I/O errors are reported
-    /// through [`CompileResult::diagnostics`] so callers can handle all compile
-    /// failures through the same diagnostic channel.
+    /// `path` supplies both diagnostic identity and the anchor for package/import discovery.
+    /// Preparation can read imported sources, manifests, and locale data and fill session memos.
+    /// It does not link a package, write generated artifacts, or execute the source program.
+    ///
+    /// # Errors
+    ///
+    /// Root read/UTF-8 failures return one I/O diagnostic and no output. Import preparation,
+    /// analysis, target qualification, and emission failures use the same `CompileResult`
+    /// diagnostic channel. Warnings may remain on success; consult `CompileResult::success`.
     #[must_use]
     pub fn compile(&self, path: &Path) -> CompileResult {
         let source = match std::fs::read_to_string(path) {
@@ -442,11 +483,18 @@ impl Compiler {
         crate::program::compile_prepared_program_path(&self.session, path, &source)
     }
 
-    /// Compile source code from a string.
+    /// Compile supplied UTF-8 text with an empty explicit import request.
     ///
-    /// This is the core in-memory path used by tests, tools, and file-based
-    /// compilation after source loading. `name` is diagnostic identity only; it
-    /// does not imply filesystem-backed package behavior.
+    /// `name` is diagnostic identity only, even if it looks like a filesystem path. This entry
+    /// does not discover a package/import graph; use the driver request API for supplied import
+    /// contracts or `compile` for file-backed preparation. Raw source may include frontmatter;
+    /// configured reader-pack loading can still read locale files. Source/name are not retained
+    /// as borrows in the result. No artifact is written and no source entry is executed.
+    ///
+    /// # Errors
+    ///
+    /// Returns driver diagnostics and absent output for rejected source, missing import facts,
+    /// unavailable targets, or unsupported emission. Warnings can accompany output.
     #[must_use]
     pub fn compile_str(&self, name: &str, source: &str) -> CompileResult {
         driver::compile(&self.session, name, source, ModuleCompileRequest::default())

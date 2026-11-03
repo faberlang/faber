@@ -11,6 +11,12 @@
 //! also call the module driver. They are not additional production API requirements. Semantic
 //! analysis belongs upstream in `radix-semantic`; validation belongs to `radix-mir`, and the
 //! parent `mir` module exposes the resulting program to execution and emission consumers.
+//!
+//! Bare program construction in the test scope deliberately bypasses the analyzed-input boundary.
+//! Such fixtures still need a matching validation context before reaching a validated consumer;
+//! a successful helper call or empty error list is not a replacement token. Generic templates,
+//! closure environments, and device facts travel beside executable functions in `LoweredMirUnit`,
+//! and package remapping must preserve them together rather than only merging function vectors.
 
 /// Production lowering API owned by `radix_mir_lower::lower`; no wrapper changes its contracts.
 pub use radix_mir_lower::lower::*;
