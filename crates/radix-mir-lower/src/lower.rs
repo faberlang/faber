@@ -1588,7 +1588,7 @@ impl<'a> MirLowerer<'a> {
         } else {
             self.errors.push(MirError::unsupported(
                 Span::default(),
-                "tensor limes callback queue was poisoned during lowering",
+                "tensor edge resolution callback queue was poisoned during lowering",
             ));
             return;
         };
@@ -1611,7 +1611,7 @@ impl<'a> MirLowerer<'a> {
             let Some(remap) = functions_by_source.get(&remap_def).copied() else {
                 self.errors.push(MirError::unsupported(
                     pending.span,
-                    "custom tensor limes remap callback has no lowered function",
+                    "custom tensor edge resolution remap callback has no lowered function",
                 ));
                 continue;
             };
@@ -1622,7 +1622,7 @@ impl<'a> MirLowerer<'a> {
                     } else {
                         self.errors.push(MirError::unsupported(
                             pending.span,
-                            "custom tensor limes transform callback has no lowered function",
+                            "custom tensor edge resolution transform callback has no lowered function",
                         ));
                         continue;
                     }
@@ -1636,7 +1636,7 @@ impl<'a> MirLowerer<'a> {
             else {
                 self.errors.push(MirError::unsupported(
                     pending.span,
-                    "custom tensor limes call has no containing function",
+                    "custom tensor edge resolution call has no containing function",
                 ));
                 continue;
             };
@@ -1654,7 +1654,7 @@ impl<'a> MirLowerer<'a> {
             let Some(statement) = statement else {
                 self.errors.push(MirError::unsupported(
                     pending.span,
-                    "custom tensor limes placeholder was not found in its lowered function",
+                    "custom tensor edge resolution placeholder was not found in its lowered function",
                 ));
                 continue;
             };

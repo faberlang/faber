@@ -20,6 +20,15 @@ fn err_shape_constants_have_correct_text() {
 }
 
 #[test]
+fn edge_resolution_error_is_method_neutral() {
+    assert_eq!(
+        ERR_TENSOR_EDGE_NOT_SHIFTED,
+        "tensor edge resolution requires an unresolved shifted view"
+    );
+    assert!(!ERR_TENSOR_EDGE_NOT_SHIFTED.contains("limes"));
+}
+
+#[test]
 fn err_forma_constants_have_correct_text() {
     assert_eq!(
         ERR_FORMA_RESHAPE_COUNT,

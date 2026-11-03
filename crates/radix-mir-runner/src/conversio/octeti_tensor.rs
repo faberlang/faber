@@ -284,16 +284,17 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// `source_ty` may be an alias, but must resolve to a tensor whose element type agrees with
     /// the supplied values. Each element occupies its semantic width, using its low integer bits
-    /// or float bits at that width. This implementation requires an explicit endian hint even for
-    /// one-byte elements. An empty tensor produces empty bytes; records and booleans are refused.
-    /// Runtime shape and view strides come from `tensor`, not the type's declared shape. Logical
-    /// reads may synchronize device storage; a view is serialized without its unrelated backing
-    /// elements or padding. Integer carriers are not range-checked before selecting low bits.
+    /// or float bits at that width. Multi-byte elements require an endian hint; one-byte elements
+    /// preserve their sole byte without one. An empty tensor produces empty bytes; records and
+    /// booleans are refused. Runtime shape and view strides come from `tensor`, not the type's
+    /// declared shape. Logical reads may synchronize device storage; a view is serialized without
+    /// its unrelated backing elements or padding. Integer carriers are not range-checked before
+    /// selecting low bits.
     ///
     /// # Errors
-    /// Returns an internal error for a non-tensor source type, missing hint, unsupported element
-    /// type, unreadable tensor storage, or a runtime carrier inconsistent with the element type.
-    /// There is no conversion-length failure or recovery operand on this path.
+    /// Returns an internal error for a non-tensor source type, a missing multi-byte endian hint,
+    /// unsupported element type, unreadable tensor storage, or a runtime carrier inconsistent with
+    /// the element type. There is no conversion-length failure or recovery operand on this path.
     pub(crate) fn convert_tensor_to_octeti(
         &self,
         tensor: &TensorValue,
@@ -311,14 +312,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "tensor list<b8> conversio source is not a tensor",
             ));
         };
-        let Some(endian) = hints::endian_hint(params, |param| {
-            hints::classify(self.interner.resolve(*param))
-        }) else {
-            return Err(RunnerError::internal(
-                span,
-                "tensor list<b8> conversio needs a Be or Le hint",
-            ));
-        };
         let Some(element) = self.octeti_tensor_element(*element_ty) else {
             return Err(RunnerError::internal(
                 span,
@@ -326,6 +319,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             ));
         };
         let width = element.width();
+        let endian = hints::endian_hint(params, |param| {
+            hints::classify(self.interner.resolve(*param))
+        })
+        .or_else(|| (width == 1).then_some(EndianHint::Le))
+        .ok_or_else(|| {
+            RunnerError::internal(span, "tensor list<b8> conversio needs a Be or Le hint")
+        })?;
         let float = match effective_width(self.types, *element_ty) {
             Some(NumericWidth::F32) => Some(true),
             Some(NumericWidth::F64) => Some(false),

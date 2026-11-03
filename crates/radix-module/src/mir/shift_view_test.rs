@@ -60,13 +60,14 @@ fn iterating_a_wrapped_shift_view_reads_its_base() {
 }
 
 #[test]
-fn a_reflected_shift_view_is_refused_by_name() {
+fn a_reflected_shift_view_is_refused_by_policy() {
     let error = compile_metal_text(&kernel(
         "let tensor<f32, [H, W]> e ← src.shift([0, 1]).edge<reflect>()\n        dst[[i, j]] ← e[[i, j]]",
     ))
     .expect_err("reflect is not lowered on devices");
     assert!(
-        error.contains("kernel shift view edge policy is not lowered on devices (limes<reflect>)"),
+        error.contains("kernel shift view edge policy is not lowered on devices (reflect policy)"),
         "{error}"
     );
+    assert!(!error.contains("limes"), "{error}");
 }

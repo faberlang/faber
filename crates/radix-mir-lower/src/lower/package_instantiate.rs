@@ -772,7 +772,7 @@ impl PackageInstantiate<'_> {
                 if self.errors.is_empty() {
                     self.errors.push(MirError::validation(
                         span,
-                        "concrete MIR function contains a deferred tensor limes policy before package linking completed",
+                        "concrete MIR function contains a deferred tensor edge resolution policy before package linking completed",
                     ));
                 }
                 return;
@@ -1475,7 +1475,7 @@ impl PackageInstantiate<'_> {
             let Some(actual_policy) = key.type_args.get(site.policy_type_argument).copied() else {
                 self.errors.push(MirError::validation(
                     span,
-                    "generic tensor limes policy argument is missing from its specialization key",
+                    "generic tensor edge resolution policy argument is missing from its specialization key",
                 ));
                 return false;
             };
@@ -1496,14 +1496,14 @@ impl PackageInstantiate<'_> {
             else {
                 self.errors.push(MirError::validation(
                     span,
-                    "generic tensor limes template call is missing after specialization",
+                    "generic tensor edge resolution template call is missing after specialization",
                 ));
                 return false;
             };
             if rank != site.rank {
                 self.errors.push(MirError::validation(
                     span,
-                    "generic tensor limes tensor rank changed during specialization",
+                    "generic tensor edge resolution tensor rank changed during specialization",
                 ));
                 return false;
             }
@@ -1528,7 +1528,7 @@ impl PackageInstantiate<'_> {
                 }
                 self.errors.push(MirError::validation(
                     span,
-                    "generic tensor limes specialization has no unique checked portable policy provider",
+                    "generic tensor edge resolution specialization has no unique checked portable policy provider",
                 ));
                 return false;
             };
@@ -1541,7 +1541,7 @@ impl PackageInstantiate<'_> {
                         }
                         self.errors.push(MirError::validation(
                             span,
-                            "generic tensor limes remap callback is not linked into the package",
+                            "generic tensor edge resolution remap callback is not linked into the package",
                         ));
                         return false;
                     };
@@ -1552,7 +1552,7 @@ impl PackageInstantiate<'_> {
                             None => {
                                 self.errors.push(MirError::validation(
                                     span,
-                                    "generic tensor limes transform callback is not linked into the package",
+                                    "generic tensor edge resolution transform callback is not linked into the package",
                                 ));
                                 return false;
                             }
@@ -1580,7 +1580,7 @@ impl PackageInstantiate<'_> {
             else {
                 self.errors.push(MirError::validation(
                     span,
-                    "generic tensor limes template call changed during specialization",
+                    "generic tensor edge resolution template call changed during specialization",
                 ));
                 return false;
             };
