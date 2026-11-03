@@ -9,9 +9,10 @@
 //! normalization selects either its flat domain or the admitted workgroup-per-row contract. A
 //! missing fact fails closed with a `GeometryError`; no dimensions are guessed.
 //!
-//! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
-//! use output element counts; LayerNormalization uses its flat output domain; RMS normalization
-//! follows its selected flat or one-workgroup-per-row body; lane grids use their named source;
+//! Single-launch coverage is deliberately bounded: elementwise, gather, unbatched row softmax,
+//! and causal masked softmax use output element counts or their admitted one-workgroup-per-row
+//! body; LayerNormalization uses its flat output domain; RMS normalization follows its selected
+//! flat or one-workgroup-per-row body; lane grids use their named source;
 //! transpose uses the first read resource; tree reductions use plan partials; single-lane bodies use
 //! one lane; matmul uses the call's tile grid.
 //! `launch_stages_for_call` adds two-stage whole-grid reduction and three-stage scan. Other plans
@@ -121,9 +122,11 @@ impl GeometryError {
 /// static flattened count. Shapes are otherwise used as runtime facts.
 ///
 /// Plan-specific domains follow the module's coverage list. Matmul expects its two operand shapes
-/// first; generic output selection uses the first non-read resource. Stored dispatch dimensions are
-/// never reused. `LayerNormalization` always uses its flat output-element domain: its Metal body
-/// is per-element or internally row-mapped, neither of which is a cooperative workgroup reduction.
+/// first; generic output selection uses the first non-read resource. Causal softmax validates its
+/// rank-2 input/output shape and uses one workgroup per row only for an admitted literal row body.
+/// Stored dispatch dimensions are never reused. `LayerNormalization` always uses its flat
+/// output-element domain: its Metal body is per-element or internally row-mapped, neither of which
+/// is a cooperative workgroup reduction.
 /// For `RmsNormalization`, the stored workgroup size distinguishes the generic body from its
 /// cooperative row-reduction body; grids are still derived from call-site shapes. The caller must
 /// establish all remaining call/plan relationships, including buffer sizes and output-shape
@@ -153,6 +156,9 @@ pub fn geometry_for_call(
         }
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
+        }
+        CollectionKernelPlan::CausalMaskedSoftmax(plan) => {
+            causal_softmax_geometry(unit, plan, shapes, &counts)
         }
         CollectionKernelPlan::LayerNormalization(_) => {
             // The Metal body is per-element or serially row-mapped; neither body assigns a row to
@@ -252,6 +258,83 @@ pub fn geometry_for_call(
             vec![("plan", plan_name(other).to_owned())],
         )),
     }
+}
+
+/// Derive causal-softmax geometry from the validated matrix dimensions and selected body.
+/// Literal plans admitted for row reduction use one 32-lane workgroup per row. Runtime plans and
+/// shapes that do not meet that admission retain the flat per-element body. The causal emitter's
+/// runtime path is always per-element, even if a stale signature carries the row workgroup.
+fn causal_softmax_geometry(
+    unit: &KernelUnit,
+    plan: &crate::kernel_plan::CausalMaskedSoftmaxPlan,
+    shapes: &[Vec<u64>],
+    counts: &[u64],
+) -> Result<CallGeometry, GeometryError> {
+    let count = output_count(unit, counts)?;
+    let uncovered = |reason: &str| {
+        GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![("reason", reason.to_owned())],
+        )
+    };
+    let input_index = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access == MirKernelResourceAccess::Read)
+        .ok_or_else(|| uncovered("causal softmax has no input resource"))?;
+    let output_index = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access != MirKernelResourceAccess::Read)
+        .ok_or_else(|| uncovered("causal softmax has no output resource"))?;
+    let input_shape = &shapes[input_index];
+    let output_shape = &shapes[output_index];
+    for (index, shape) in [(input_index, input_shape), (output_index, output_shape)] {
+        if shape.len() != 2 {
+            return Err(rank_mismatch(index, 2, shape.len()));
+        }
+    }
+    if input_shape != output_shape {
+        return Err(uncovered("causal softmax input and output shapes differ"));
+    }
+    if let RowOpDims::Literal { rows, width } = plan.dims {
+        let planned_shape = [rows, width];
+        if rows != plan.rows
+            || width != plan.cols
+            || input_shape.as_slice() != planned_shape.as_slice()
+        {
+            return Err(uncovered("causal softmax call shape differs from its plan"));
+        }
+    }
+
+    let row_workgroup = MirWorkgroupSize {
+        x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
+        y: 1,
+        z: 1,
+    };
+    let RowOpDims::Literal { rows, width } = plan.dims else {
+        return generic_1d(unit, count);
+    };
+    if unit.launch.workgroup != row_workgroup
+        || crate::kernel_plan::causal_softmax_row_reduction_admission(rows, width).is_none()
+    {
+        return generic_1d(unit, count);
+    }
+    finish(
+        MirKernelDispatchSize {
+            x: rows
+                .checked_mul(u64::from(row_workgroup.x))
+                .ok_or_else(|| {
+                    GeometryError::new(
+                        GEOMETRY_EXTENT_OVERFLOW,
+                        vec![("reason", "causal softmax row dispatch overflows".to_owned())],
+                    )
+                })?,
+            y: 1,
+            z: 1,
+        },
+        row_workgroup,
+    )
 }
 
 /// Derive RMS-normalization geometry from call-site row dimensions while honoring the selected
