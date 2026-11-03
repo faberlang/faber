@@ -1,27 +1,22 @@
-//! Compiler side of the package lockfile (`faber.lock`).
+//! Read and validate the compiler projection of `faber.lock`.
 //!
-//! The package manager installs packages and writes this file; compilation
-//! only reads it. The compiler never discovers a package-manager store root
-//! and never consults an environment variable for installs: every path comes
-//! from the lock itself or is joined onto the application package root (the
-//! directory that holds the lock), never onto the process working directory.
+//! Installation and lock writing belong to the package manager. This module reads UTF-8
+//! TOML, builds an owned name index, and compares declared dependency strings with locked
+//! versions. It never installs packages, discovers a store root, or verifies snapshot content.
+//! `read_lock` checks schema, duplicate names, and digest spelling, not installed paths;
+//! `validate_dependencies_against_lock` separately probes paths for declared dependencies.
 //!
-//! Boundary: input is a package root; outputs are the deserialized
-//! `FaberLock`, a name-keyed index of its packages, and package diagnostics
-//! (code `PKG001`, identified by `issue` argument). A missing lock is
-//! `Ok(None)`, not an error: only a package whose `faber.toml` declares
-//! dependencies requires one, and `validate_dependencies_against_lock`
-//! says so when it matters.
+//! Unknown fields are refused at both document and package level. Missing/non-file locks
+//! produce `Ok(None)`; dependencies require a lock only when their declaration map is nonempty.
+//! Digest absence is accepted for older documents; a present digest must be lowercase hex of
+//! length 64, but its agreement with installed bytes is not verified here.
 //!
-//! Invariants: deserialization is `deny_unknown_fields`, so a lock written
-//! for a schema this compiler does not know fails closed instead of silently
-//! dropping fields. Duplicate package names and malformed `content_sha256`
-//! values are diagnostics, never merges. The compiler checks that recorded
-//! paths exist before use; it never re-hashes or re-installs content.
-//!
-//! Consumers: the product's library resolver feeds `interface_root` entries
-//! into package-level library resolution; dependency validation runs before
-//! any build consumes a lock entry.
+//! Package and interface roots resolve relative to the application package root. Artifact and
+//! target-manifest paths instead remain as written, so relative values use process CWD when
+//! probed. There is no containment or canonicalization check. Parsing returns one diagnostic;
+//! indexing and dependency validation can return batches with package `issue` arguments.
+//! Filesystem read failures use I/O diagnostics. Nothing is written or executed. The product's
+//! library resolver consumes interface roots; `artifact_plan` also reads this schema.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -39,24 +34,25 @@ pub const LOCK_FILE: &str = "faber.lock";
 
 /// One deserialized `faber.lock` document.
 ///
-/// Unknown keys are rejected (`deny_unknown_fields`): a lock written for a
-/// newer schema is a hard read error rather than a silently lossy load.
+/// Deserialization rejects unknown keys but does not by itself check package uniqueness,
+/// digest spelling, or installed paths. Use `read_lock` or `lock_index` for index validity,
+/// then `validate_dependencies_against_lock` for declared dependency/path checks.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaberLock {
-    /// Locked packages in file order; [`lock_index`] is the keyed view.
+    /// Locked packages in file order; an absent `package` array defaults to empty.
+    /// `lock_index` creates the cloned, name-sorted view and rejects duplicate names.
     #[serde(default, rename = "package")]
     pub packages: Vec<LockedPackage>,
 }
 
 /// One installed dependency recorded by the package manager.
 ///
-/// Field values are exactly what the lock file carries. The lock records
-/// absolute paths; the resolve helpers below still accept a relative value by
-/// joining it onto the application package root, so a relocated checkout
-/// keeps loading. The compiler interprets `name`, `version`, `kind`, and
-/// the recorded paths; the rest is retained schema read by package-manager
-/// tooling (see the `allow(dead_code)` note).
+/// Strings retain their TOML values without trimming, normalization, version parsing,
+/// or target-compatibility checks. All string fields are required, even for source
+/// packages that do not use artifact metadata; unused strings may be empty. Only
+/// `content_sha256` is optional. Direct construction/deserialization does not establish
+/// that a package is installed or that its name/digest passes index validation.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)] // full lock schema is retained for diagnostics and future link work
@@ -64,39 +60,42 @@ pub struct LockedPackage {
     /// Provider name an import spells before its `:` separator (the `norma`
     /// of `norma:solum`); also the key of the lock index.
     pub name: String,
-    /// Exact version pin of the installed snapshot.
+    /// Locked version string, compared exactly with the declaration without semver parsing.
     pub version: String,
     /// Provenance of the install (for example `path`); recorded by the
     /// package manager and not interpreted by the compiler.
     pub source: String,
-    /// Root directory of the installed package, containing its own manifest.
+    /// Installed package directory. Relative values resolve against the application root.
+    /// Validation checks directory existence, not the presence or contents of its manifest.
     pub package_root: String,
     /// Install kind. `source` and `lib` entries are compiled from interface
     /// source at build time; any other kind is prebuilt and must carry an
     /// `artifact` and `target_manifest` file.
     pub kind: String,
-    /// Target language recorded for a prebuilt artifact; retained schema.
+    /// Recorded prebuilt target language; this module does not check compatibility.
     pub target_language: String,
-    /// Target triple recorded for a prebuilt artifact; retained schema.
+    /// Recorded prebuilt target triple; this module does not check host compatibility.
     pub target_triple: String,
-    /// Path to the prebuilt package's target manifest; existence is checked
-    /// only for prebuilt kinds.
+    /// Prebuilt target-manifest path, used as written rather than application-root-relative.
+    /// Checked with `is_file` only for kinds other than `source` and `lib`; may otherwise
+    /// be empty. Contents are not validated here.
     pub target_manifest: String,
-    /// Directory of `.fab` interface files; the root package-level library
-    /// resolution reads locked modules from.
+    /// Interface-source directory used by package library resolution.
+    /// Relative values resolve against the application root; validation only checks `is_dir`.
     pub interface_root: String,
-    /// Path to the prebuilt package artifact; existence is checked only for
-    /// prebuilt kinds.
+    /// Prebuilt artifact path, used as written. Checked with `is_file` for kinds other
+    /// than `source` and `lib`; may be empty for those source-compiled kinds.
     pub artifact: String,
     /// Rust crate name of the linked package; retained schema.
     #[serde(rename = "crate")]
     pub crate_name: String,
     /// `rustc` version recorded for a prebuilt artifact; retained schema.
     pub rustc: String,
-    /// SHA-256 over the installed package snapshot (see the `faber.lock`
-    /// contract); absent for locks written before the field existed. A
-    /// present value must be 64 lowercase hexadecimal characters and is
-    /// rejected with `locked_content_sha256_malformed` otherwise.
+    /// Recorded SHA-256 over the installed package snapshot; absent for locks written
+    /// before the field existed. A present value must be 64 lowercase hexadecimal
+    /// characters when checked by `lock_index`, or produces
+    /// `locked_content_sha256_malformed`. `None` means no recorded digest, not a failed
+    /// hash computation. Installed bytes are never hashed here.
     #[serde(default)]
     pub content_sha256: Option<String>,
 }
@@ -105,8 +104,9 @@ impl LockedPackage {
     /// The prebuilt artifact path exactly as recorded in the lock.
     ///
     /// Unlike [`Self::package_root_path`] this performs no application-root
-    /// resolution: the lock contract records absolute paths here, and the
-    /// existence check in `validate_locked_paths` uses the value as written.
+    /// resolution or I/O. Absolute values are expected for prebuilt paths; a relative
+    /// value nevertheless remains relative and is probed against process CWD during
+    /// dependency validation. An empty string becomes an empty `PathBuf`.
     #[must_use]
     pub fn artifact_path(&self) -> PathBuf {
         PathBuf::from(&self.artifact)
@@ -123,9 +123,10 @@ impl LockedPackage {
     /// Resolve a lock path field against the **application** package root
     /// (the directory that contains `faber.lock`), not the process CWD.
     ///
-    /// The lock records absolute paths; this fallback keeps a relocated
-    /// checkout loadable when a writer recorded a relative path. Absolute
-    /// values pass through unchanged.
+    /// Absolute values pass through unchanged; relative values are joined without
+    /// lexical normalization, containment checks, canonicalization, or filesystem access.
+    /// An empty value resolves to the application root. A relative application root
+    /// produces a relative result, so callers should supply their intended absolute base.
     #[must_use]
     pub fn resolve_path(app_package_root: &Path, locked_path: &str) -> PathBuf {
         let path = PathBuf::from(locked_path);
@@ -137,7 +138,7 @@ impl LockedPackage {
     }
 
     /// This package's root directory, resolved against the application
-    /// package root when the recorded value is relative.
+    /// package root when the recorded value is relative. Does not check existence.
     #[must_use]
     pub fn package_root_path(&self, app_package_root: &Path) -> PathBuf {
         Self::resolve_path(app_package_root, &self.package_root)
@@ -145,7 +146,7 @@ impl LockedPackage {
 
     /// This package's `.fab` interface directory, resolved against the
     /// application package root when the recorded value is relative. This is
-    /// the value the library resolver locks onto for build-time resolution.
+    /// the value the library resolver uses for build-time resolution. No files are read.
     #[must_use]
     pub fn interface_root_path_for(&self, app_package_root: &Path) -> PathBuf {
         Self::resolve_path(app_package_root, &self.interface_root)
@@ -154,9 +155,11 @@ impl LockedPackage {
 
 /// Read `faber.lock` from a package root when present.
 ///
-/// Effects: one file read. `Ok(None)` means the package root carries no
-/// lock; callers that require one (declared dependencies) report that
-/// themselves so the diagnostic can name the manifest, not this read.
+/// Probes `<package_root>/faber.lock` and, when it is a regular file (possibly through
+/// a symlink), reads it as UTF-8. `Ok(None)` means `is_file` returned false: this also
+/// covers non-files and metadata-probe failures, not just absence. Declared dependencies
+/// are a separate caller check. `Some` proves schema/index validity only; it does not
+/// establish path existence, dependency agreement, or content integrity.
 ///
 /// # Errors
 /// Returns an IO diagnostic when the file cannot be read,
@@ -178,10 +181,9 @@ pub fn read_lock(package_root: &Path) -> Result<Option<FaberLock>, Box<Diagnosti
         )
     })?;
     if let Err(mut diagnostics) = lock_index(&path, &lock) {
-        // Static invariant (safe by construction): `lock_index` returns `Err`
-        // only with a non-empty diagnostics vector — it collects duplicate
-        // package-name findings and errors only when at least one exists — so
-        // popping the last finding is always sound.
+        // The read API has room for one finding, unlike the index API's batch. Preserve
+        // its last duplicate/digest finding; the fallback only guards a broken helper
+        // invariant, since lock_index returns Err only for a nonempty batch.
         let diagnostic = diagnostics.pop().unwrap_or_else(|| {
             package_diagnostic_error("internal invariant: duplicate lock diagnostics are non-empty")
         });
@@ -195,11 +197,14 @@ pub fn read_lock(package_root: &Path) -> Result<Option<FaberLock>, Box<Diagnosti
 /// Findings are collected across the whole lock before failing, so one pass
 /// reports every duplicate name and every malformed digest. A duplicate name
 /// is an error, never a merge: the map would keep the later entry, but it is
-/// discarded whenever any finding exists.
+/// discarded whenever any finding exists. Keys are exact, case-sensitive names, and
+/// successful values are owned clones sorted by name. Empty input yields an empty map.
+/// `lock_path` is diagnostic context only; this function performs no I/O and checks
+/// neither version syntax, kind spelling, nor recorded path existence.
 ///
 /// # Errors
-/// Returns one `duplicate_locked_package` diagnostic per duplicated package
-/// name and one `locked_content_sha256_malformed` diagnostic per digest that
+/// Returns one `duplicate_locked_package` finding for each occurrence after a name's
+/// first appearance, and one `locked_content_sha256_malformed` finding per digest that
 /// is not 64 lowercase hexadecimal characters.
 pub fn lock_index(
     lock_path: &Path,
@@ -255,10 +260,14 @@ fn is_canonical_sha256(value: &str) -> bool {
 /// same version, and its recorded `package_root` / `interface_root` (and for
 /// prebuilt kinds `artifact` / `target_manifest`) must exist on disk. The
 /// result is a diagnostic batch rather than a `Result` because callers merge
-/// it with their own findings; an empty vector is the only success.
+/// it with their own findings; an empty vector means no findings from these checks.
+/// Comparisons are exact string equality, not version-range resolution. Filesystem
+/// probes follow symlinks and check file/directory kind, not contents or containment.
 ///
-/// A missing lock with declared dependencies is itself the first finding
-/// (`missing_faber_lock`), naming the install step the operator owes.
+/// An empty dependency map returns immediately without validating even a supplied lock.
+/// Otherwise a missing lock yields only `missing_faber_lock`; index errors across the
+/// entire lock return before dependency checks. Extra undeclared lock entries are not
+/// path-checked. A version mismatch does not suppress that dependency's path findings.
 #[must_use]
 pub fn validate_dependencies_against_lock(
     package_root: &Path,
@@ -317,7 +326,9 @@ pub fn validate_dependencies_against_lock(
 ///
 /// `package_root` and `interface_root` are resolved against the application
 /// package root; `artifact` and `target_manifest` are used as written (the
-/// lock contract records absolute paths for them).
+/// writer convention expects absolute paths for them). No contents are read and no
+/// paths are canonicalized. Path findings append even after a version mismatch and
+/// carry the package name, but no diagnostic file is attached here.
 fn validate_locked_paths(
     app_package_root: &Path,
     locked: &LockedPackage,

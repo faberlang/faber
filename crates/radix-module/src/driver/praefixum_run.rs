@@ -3,8 +3,11 @@
 //! `praefixum` supplies a semantically admitted site in dependency order. This adapter builds a
 //! synthetic zero-argument function, filters unrelated functions and pending initializers from
 //! a temporary HIR view, and lowers through the analyzed application view to validated MIR.
-//! The local path restores the original items and entry after a returned result. The package
-//! path instead supplies already-linked validated MIR to `run_linked_function`.
+//! The local path restores the original items and entry after success or a returned error;
+//! panics outside the guarded runner call are not covered by that restoration. The package
+//! path instead supplies already-linked validated MIR to `run_linked_function`. Its returned
+//! value still uses the linked program's identity namespaces; translating it for installation
+//! is the package caller's responsibility.
 //!
 //! Execution uses a buffered host and a fixed basic-block visit budget, not a wall-clock limit
 //! or a purity sandbox. The adapter itself launches no toolchain; unchecked code can still
@@ -12,8 +15,9 @@
 //! the process-wide panic hook to suppress abort output and catches unwinding from execution;
 //! callers must coordinate hook changes if other threads use the process concurrently.
 //! Lowering, missing results, traps, raised values, and budget exhaustion become site-local
-//! semantic errors. Value-to-HIR conversion and initializer replacement live in
-//! `praefixum_literal` and `praefixum`, not in this execution layer.
+//! semantic errors. Structural MIR validation is not proof that an arbitrary supplied root is
+//! a pure, host-evaluable initializer. Value-to-HIR conversion and initializer replacement live
+//! in `praefixum_literal` and `praefixum`, not in this execution layer.
 
 use super::evaluation::{PRAEFIXUM_STEP_BUDGET, invalid, with_initializer_mut};
 use crate::driver::AnalyzedModule;
@@ -41,6 +45,12 @@ pub(super) const EVALUATION_DEF_ID: DefId = DefId(0x3FFF_FF00);
 /// # Errors
 ///
 /// Returns a site-local error for a missing/non-block initializer or a lowering/runner failure.
+/// A successful result has not yet been checked for literal reconstruction at the site's type.
+///
+/// # Panics
+///
+/// Invalid arena references, exhaustion of synthetic HIR ID space with overflow checks enabled,
+/// or a panic in scratch construction/lowering can propagate. Only runner execution is caught.
 pub(super) fn run_site(unit: &mut AnalyzedModule, def_id: DefId, span: Span) -> Result<Value, SemanticError> {
     let items = evaluation_items(unit, def_id, span)?;
     let saved_items = std::mem::replace(&mut unit.hir.items, items);
@@ -55,8 +65,11 @@ pub(super) fn run_site(unit: &mut AnalyzedModule, def_id: DefId, span: Span) -> 
 /// synthetic function (`EVALUATION_DEF_ID`), the functions it reaches, and
 /// every declaration. The caller installs them in place of `unit.hir.items`
 /// and drops the entry; `unit` itself is not changed except for interning the
-/// synthetic function's name. Dependencies must already be evaluated; the filtered view is
-/// unsuitable for ordinary whole-module emission.
+/// synthetic function's name. Reachability and all IDs are module-local. This is a lowering
+/// projection, not a newly analyzed module: semantic tables are reused without rebuilding them.
+/// Dependencies must already be evaluated; the filtered view is unsuitable for ordinary
+/// whole-module emission. Structs retain methods unless they hold a pending local site and
+/// are unreachable; other declarations are kept, except pending module constants.
 ///
 /// # Errors
 ///
@@ -104,8 +117,10 @@ fn runnable_item(item: &HirItem, reached: &FxHashSet<DefId>) -> HirItem {
     item
 }
 
-/// Whether a function body still contains a `praefixum` constant.
+/// Whether a function body still contains a `praefixum` local initializer.
+/// The walk includes nested local bodies; it does not follow calls into other functions.
 fn holds_praefixum(function: &HirFunction) -> bool {
+    /// Conservative syntactic presence test, not a dynamic reachability result.
     struct Finder(bool);
     impl HirVisitor for Finder {
         fn visit_local(&mut self, local: &HirLocal) {
@@ -193,10 +208,15 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
 /// This is the shared execution tail of local and package-linked evaluation.
 ///
 /// `function_id` belongs to the validated program and should name a zero-argument initializer;
-/// the runner starts without arguments and requires interner context in the token. The returned
-/// value retains that context's symbols and definition identities; it is not yet a HIR literal.
+/// the runner starts at block zero without arguments and requires interner context in the
+/// token. This adapter does not check the root's shader stage or signature. The returned value
+/// retains that context's symbols and definition identities; it is not yet a HIR literal.
 /// Unit results are rejected. Raised values use the carried display context, falling back to
 /// `"error"` if display is unavailable. Buffered output is not forwarded to the caller.
+///
+/// Each call has a fresh budget of 10,000,000 basic-block visits, shared with nested calls.
+/// Completion on the final visit succeeds. There is no wall-clock or allocation bound; a
+/// long-running operation within one block is not interrupted by this budget.
 ///
 /// The process-wide panic hook is suppressed during execution and restored before classifying
 /// its result. Coordinate calls and other hook users externally: no hook lock is held here.
@@ -221,6 +241,8 @@ pub fn run_linked_function(
 ) -> Result<Value, SemanticError> {
     // `mori` reaches `BufferHost::abort`, which panics; trap it quietly.
     let mut host = BufferHost::default();
+    // Keep the hook suppressed only across execution, not subsequent diagnostic rendering.
+    // There is no lock: concurrent hook users must be excluded by the caller.
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let trapped = catch_unwind(AssertUnwindSafe(|| {

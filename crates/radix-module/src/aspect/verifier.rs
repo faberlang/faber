@@ -1,18 +1,24 @@
 //! Backend-neutral verifier interface for aspect obligations.
 //!
-//! [`HirAspectVerifier`] is the seam between the data-first aspect report
-//! and any concrete checking strategy; the Lean implementation lives in
-//! `lean_checker`. Results are plain data — status, evidence text, a backend
-//! tag — so the coverage summarizer and the developer CLI can aggregate them
-//! without coupling to a verifier.
+//! [`HirAspectVerifier`] borrows a recognition report and returns one owned result per recognized
+//! record, in report order. Neither result IDs nor source arenas travel back: the caller must keep
+//! the vector paired with its original report for `coverage` to summarize it correctly. Recognition
+//! and checked-HIR admission belong to `report`, not to this interface.
+//!
+//! Checker failures are result data, not compiler diagnostics or Rust errors. Only `Proven` means
+//! the backend accepted its proof model; undecided results must remain distinct from a proof. The
+//! data types here have no I/O, but implementations may write files and run tools. The external
+//! Lean implementation in `lean_checker` batches obligations and can share one build/audit outcome
+//! across multiple records; result count does not imply a separate process for every obligation.
 
 use super::{HirAspectBackendKind, HirAspectReport};
 
 /// Normalized evidence string produced by a verifier run.
 ///
 /// Free-form text for a human reading a report or failure ticket; the
-/// wrapped string is the whole payload, and empty means the verifier had
-/// nothing to add beyond its status.
+/// public tuple field `.0` is the whole payload, and empty means the verifier
+/// had nothing to add beyond its status. Text is neither localized nor
+/// escaped, and is not a stable machine-readable diagnostic identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirAspectEvidence(pub String);
 
@@ -43,17 +49,21 @@ pub struct HirAspectCheckResult {
 /// environment problem (no toolchain, timeout) from a checker fault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HirAspectCheckStatus {
-    /// All checks passed; the obligation was discharged.
+    /// The backend accepted the obligation under its recognition assumptions
+    /// and proof model. This is not a claim of whole-program correctness or
+    /// execution equivalence beyond that model.
     Proven,
     /// A violation was found, or a registered obligation could not be
     /// discharged. Never treated as ignorable.
     Failed,
-    /// The checker itself failed (launch or project failure); the
-    /// obligation is undecided.
+    /// The checker could not complete (for example, a launch or filesystem
+    /// failure); the obligation is undecided. The Lean backend instead maps
+    /// a completed nonzero build exit to `Failed`.
     Error,
     /// The check exceeded the allowed deadline; the obligation is
-    /// undecided. The Lean backend kills its `lake` child when this
-    /// happens.
+    /// undecided. The Lean backend attempts to kill its `lake` child on expiry.
+    /// This status does not promise termination of descendant processes
+    /// or a deadline for separate audit commands.
     Timeout,
     /// External tooling is not available on this host; the obligation is
     /// undecided. Coverage summarizes this as an abstracted entry, never as
@@ -67,16 +77,22 @@ pub enum HirAspectCheckStatus {
 ///
 /// Implementations map an [`HirAspectReport`] to a set of per-obligation
 /// results via some verification strategy (the in-tree example is the Lean
-/// proof checker in `lean_checker`).
+/// proof checker in `lean_checker`). Input preconditions remain the report
+/// producer's responsibility; this trait does not re-run semantic analysis.
 pub trait HirAspectVerifier {
     /// Verify all obligations in `report` and return the check results.
     ///
     /// Contract: exactly one result per `Recognized` record, in report
     /// order — the coverage summarizer matches results to records by
-    /// position, so a short or reordered result list misattributes
-    /// verdicts. `NotProven` and `SkippedCandidate` records owe no result.
-    /// Implementations may spawn external processes and write temporary
-    /// files; they must not mutate the report and must not panic on
-    /// checker-side trouble (report it as a result instead).
+    /// position. A missing middle result or reordered list misattributes
+    /// verdicts; a missing suffix becomes explicit absent-result coverage.
+    /// `NotProven` and `SkippedCandidate` records owe no result. No recognized
+    /// records means an empty vector, not vacuous verification success.
+    ///
+    /// Implementations may batch checks, spawn external processes, and write
+    /// temporary files; document those effects on the implementation. They
+    /// must not mutate the report or panic on checker-side trouble: return
+    /// failed or undecided results, preserving count and order even on a
+    /// shared build failure. Each result must identify its actual backend.
     fn verify(&self, report: &HirAspectReport) -> Vec<HirAspectCheckResult>;
 }

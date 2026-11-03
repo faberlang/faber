@@ -8,14 +8,17 @@
 //! Positive deadlines start a worker and bound the channel wait, not total scheduling or syscall
 //! time. A timeout replays the previous render while an uncancelled read may update it later.
 //! Zero only replays the cache and starts no read. Generations reject older late arrivals; normal
-//! fresh-sample differencing assumes sequential callers and a baseline timestamp no later than the
-//! new sample. Resetting the cache neither cancels nor joins workers, so execution boundaries must
-//! account for outstanding reads before clearing it.
+//! fresh-sample differencing assumes a baseline timestamp no later than the new sample. Even
+//! sequential callers can have outstanding timed-out reads; the timely-result path takes its
+//! baseline separately from publication. Resetting the cache neither cancels nor joins workers,
+//! so execution boundaries must account for outstanding reads before clearing it.
 //!
 //! Native collection is macOS-only and reads memory, Mach CPU counters, and best-effort process
 //! rows. Unsupported hosts and required-query failures return `LeafError` when received in time;
 //! timed-out worker errors are discarded. There is no diagnostic rendering or process mutation.
-//! `lib.rs` owns registration and reset orchestration; `value.rs` owns the reply carrier.
+//! Process CPU scaling assumes libproc returns Mach ticks; that unit assumption is not verified.
+//! [`crate::serve`] owns registration and [`crate::reset_execution_state`] coordinates resets;
+//! [`Reply`] carries the rendered data without compiler identities or a per-caller baseline.
 
 #[cfg(test)]
 #[path = "machine_test.rs"]
@@ -37,25 +40,36 @@ pub(crate) const ROUTES: &[&str] = &[ROUTE];
 ///
 /// Rows are ordered by descending interval CPU time, then ascending pid on ties. The raw baseline
 /// retains all collected rows, so truncation does not discard counters needed by the next sample.
+/// This limits output size, not the number of pids the collector queries or keeps as a baseline.
 pub const MAX_PROCS: usize = 64;
 
 /// One named core's cumulative finite-width state counters and scheduling-tick rate.
 /// Names, not positions, match cores across samples; rollover is differenced per state.
 struct CoreTicks {
+    /// Matching key; native enumeration spells this `cpu{index}`, not a persistent hardware id.
     name: String,
+    /// Cumulative user scheduling ticks, wrapping at the native counter width.
     user_ticks: u32,
+    /// Cumulative kernel scheduling ticks at the same width and rate as the user counter.
     system_ticks: u32,
+    /// Cumulative idle scheduling ticks; included in total but not busy time.
     idle_ticks: u32,
+    /// Cumulative nice-priority user scheduling ticks; included in busy time.
     nice_ticks: u32,
+    /// Scheduling ticks per second used to convert this core's interval, not Mach absolute time.
     tick_hz: u64,
 }
 
 /// One process row's cumulative CPU nanoseconds and current resident bytes.
 /// Matching uses only pid, not a process start identity; a reused pid can share an old baseline.
 struct ProcTicks {
+    /// OS process id used as the entire matching key; no start-time discriminator is retained.
     pid: i64,
+    /// Best-effort short process name, not a command line or executable path.
     command: String,
+    /// Cumulative user plus system CPU after the collector's assumed native-unit conversion.
     cpu_ns: u64,
+    /// Current resident size in bytes, without subtracting a previous memory sample.
     mem_bytes: u64,
 }
 
@@ -78,24 +92,35 @@ pub(crate) struct Collected {
 
 /// One core's busy/total nanoseconds across the sampling interval.
 struct IntervalCore {
+    /// Matching name copied from the fresh sample, retaining native enumeration order.
     name: String,
+    /// User plus system plus nice elapsed CPU, clamped to a nonnegative signed integer.
     busy_ns: i64,
+    /// Busy plus idle elapsed CPU; zero when no matching baseline exists.
     total_ns: i64,
 }
 
 /// One process row's interval CPU nanoseconds and current, not differenced, resident bytes.
 struct IntervalProc {
+    /// Current pid, also the ascending tie-breaker for equal CPU intervals.
     pid: i64,
+    /// Name from the current read; not used for baseline identity.
     command: String,
+    /// Nonnegative CPU difference; zero for new pids or a decreasing cumulative counter.
     cpu_ns: i64,
+    /// Current resident bytes, clamped to fit the reply integer.
     mem_bytes: i64,
 }
 
 /// The rendered snapshot a reply replays, in interval units.
 struct Rendered {
+    /// Already differenced cores in fresh host order.
     cores: Vec<IntervalCore>,
+    /// Current active, wired, and compressed memory bytes, clamped for the reply carrier.
     used_bytes: i64,
+    /// Current physical memory bytes, clamped independently of used memory.
     total_bytes: i64,
+    /// Ranked and capped process intervals; raw baseline rows remain in `Previous`.
     procs: Vec<IntervalProc>,
 }
 
@@ -104,9 +129,13 @@ struct Previous {
     /// Issue order of the read that produced this snapshot. A straggler whose
     /// generation is older than the slot's is rejected on arrival.
     generation: u64,
+    /// Age marker of this collection, independent of the order in which workers completed.
     taken_at: Instant,
+    /// Full cumulative per-core state, before interval conversion and signed clamping.
     cores_ticks: Vec<CoreTicks>,
+    /// All collected process counters, including rows omitted from the capped render.
     proc_ticks: Vec<ProcTicks>,
+    /// Interval computed at publication; replay must not difference these counters again.
     rendered: Rendered,
 }
 
@@ -154,6 +183,9 @@ pub(crate) fn set_collect_override(
 }
 
 /// Whether `route` belongs to this leaf. Pure name lookup; samples nothing.
+///
+/// The name is recognized on every platform, including those where native collection is
+/// unavailable. This does not inspect the previous-sample cache or establish host support.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
@@ -171,7 +203,15 @@ pub fn is_route(route: &str) -> bool {
 /// `{used_bytes, total_bytes}`, and `procs` rows `{pid, command, cpu_ns, mem_bytes}`. Missing
 /// baselines yield zero CPU intervals. Processes sort by descending CPU interval then pid and
 /// are capped at `MAX_PROCS`; cores preserve host order. A stale reply reuses the already rendered
-/// interval rather than subtracting counters a second time.
+/// interval rather than subtracting counters a second time. Names and pids are the matching keys;
+/// exited pids disappear, decreasing process counters yield zero, and core states use wrapping
+/// differences. The native collector's assumption about process CPU units is not verified; the
+/// scaling helper and its arithmetic test do not establish the libproc API's unit contract.
+///
+/// The deadline bounds only the channel wait after starting the reader. It is not a sampling
+/// period, a whole-call time bound, or worker cancellation. Timeout/disconnection returns a stale
+/// reply, and a successful late read can update the shared cache for any caller. Cache-only reads
+/// do not advance the baseline. There is no per-execution or per-caller sampling history.
 ///
 /// # Errors
 ///
@@ -181,9 +221,10 @@ pub fn is_route(route: &str) -> bool {
 ///
 /// # Panics
 ///
-/// Starting a reader or late-result watcher can panic if the OS cannot create a thread. Overlapping
-/// fresh calls can violate the timestamp ordering asserted by interval rendering in debug builds;
-/// callers should serialize fresh sampling.
+/// Starting a reader or late-result watcher can panic if the OS cannot create a thread. A timely
+/// result asserts in debug builds that its cached baseline is not newer than its age marker.
+/// Concurrent fresh calls or outstanding late collectors can violate that assumption; serializing
+/// fresh calls alone does not join earlier timed-out workers or make baseline publication atomic.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "machina:specimen" => sample(args),
@@ -243,8 +284,9 @@ fn sample(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Consume the previous baseline for a timely success and publish its render after unlocking.
-/// Unlike `store_late`, taking the baseline here assumes fresh calls do not overlap; this is not
-/// an atomic compare-and-replace of the sample used for differencing.
+/// Unlike `store_late`, the baseline take and replacement here are separate critical sections.
+/// Another caller or late worker can publish between them; the timestamp assertion in rendering
+/// is an assumption about collection order, not a condition enforced by the generation counter.
 fn store_and_render(generation: u64, fresh: Collected) -> Reply {
     let old = slot().take();
     let rendered = render_intervals(old.as_ref(), &fresh);
@@ -631,6 +673,8 @@ fn tick_hz() -> u64 {
 }
 
 /// Convert host processor counters, whose unit is one scheduling tick, to ns.
+/// Multiplication saturates before division, and zero Hz returns zero; huge inputs may therefore
+/// understate the mathematical result. This scale is separate from process Mach-time conversion.
 fn ticks_to_ns(ticks: u64, hz: u64) -> u64 {
     // `checked_div` yields `None` exactly when `hz` is zero, so a host that
     // publishes no tick scale reports 0 instead of dividing.
@@ -640,8 +684,9 @@ fn ticks_to_ns(ticks: u64, hz: u64) -> u64 {
         .unwrap_or(0)
 }
 
-/// Copy validated Mach CPU-load records, then release the kernel-allocated array on all paths.
-/// A malformed array or failed query is an unavailable-host error, not an empty success.
+/// Copy validated Mach CPU-load records, then attempt to release the kernel-allocated array.
+/// The release is attempted after successful copying and on checked rejection paths; its return
+/// status is ignored. A malformed array or failed query is unavailable, not an empty success.
 // The deprecated libc binding still provides the Mach host port required by this API.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)]

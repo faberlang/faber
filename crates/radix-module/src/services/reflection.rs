@@ -10,9 +10,10 @@
 //! domains. This layer preserves reflection list order and upstream launch-plan indexes/counts
 //! without validating device limits or repairing metadata. Type/layout IDs refer to the originating
 //! arenas, local IDs to their declaring function, and function IDs to the originating MIR program;
-//! serialization does not resolve them. Empty lists remain empty JSON arrays. Optional names are
-//! omitted; other absent IDs can be null as documented below. Serialization errors propagate as
-//! `serde_json::Error`, not diagnostics.
+//! serialization does not resolve them. The JSON launch plan is newly derived from each entry's
+//! reflected resource list, not captured from a live host launch. Empty lists remain empty JSON
+//! arrays. Optional names are omitted; other absent IDs can be null as documented below.
+//! Serialization errors propagate as `serde_json::Error`, not diagnostics.
 //! No source is analyzed, files written, processes launched, or device resources allocated here.
 //! Product emit adapters consume the returned string and own writing/reporting failures.
 
@@ -33,6 +34,13 @@ const GPU_REFLECTION_SCHEMA_VERSION: u32 = 1;
 /// references into the originating compiler state, not portable type definitions. No metadata
 /// validation or GPU availability check is performed, and the borrowed output is not mutated.
 /// The caller owns writing the string and deciding whether unavailable reflection is an error.
+///
+/// Launch bindings are derived by `MirKernelReflection::launch_plan`: groups and bindings sort by
+/// ABI slot, ranges cover each reflected buffer from offset zero, and dynamic offsets are false.
+/// Original resource order remains visible through `resource_index`. Opaque bound resources,
+/// partition arguments, and fault-site details are not included, so this selected JSON view is not
+/// sufficient to reconstruct every host launch. The WebGPU-shaped adapter is also included for
+/// Metal output; its presence identifies a descriptor vocabulary, not the emitting backend.
 ///
 /// # Errors
 ///
@@ -162,7 +170,9 @@ struct KernelLaunchOffsetModeFlagsJson {
 /// flags request dynamic offsets without supplying their runtime values.
 #[derive(Serialize)]
 struct KernelLaunchBindGroupJson {
+    /// Dense position in this plan's group vector, not the shader's declared group number.
     bind_group_index: usize,
+    /// Declared shader ABI group, which can be sparse.
     group: u32,
     // Indexes into the original reflection resource list, unlike group-local layout indexes.
     resource_indexes: Vec<usize>,
@@ -247,8 +257,11 @@ struct KernelLaunchBindGroupLayoutEntryJson {
 /// Absent source local is null; absent source name is omitted. Ranges are not checked here.
 #[derive(Serialize)]
 struct KernelLaunchBindingJson {
+    /// Dense position among this group's sorted bindings.
     binding_index: usize,
+    /// Position in the entry's original, unsorted reflection resource vector.
     resource_index: usize,
+    /// Declared shader ABI binding number, not a vector position.
     binding: u32,
     kind: &'static str,
     role: &'static str,
@@ -431,7 +444,9 @@ struct KernelBuiltinInputReflectionJson {
 /// `element_count` counts cells; `u64::MAX - 1` is the MIR ABI's runtime-shaped sentinel, not an
 /// allocatable cell count. `buffer_byte_len == 0` can describe a runtime-sized resource with no
 /// static minimum. Shape dimensions and stage-I/O roles are not projected. A missing source local
-/// is null; a missing source name is omitted, including for synthesized resources.
+/// is null; a missing source name is omitted, including for synthesized resources. Consumers must
+/// recognize the count sentinel before doing size arithmetic. These `u64` facts remain JSON
+/// numbers: consumers using floating-point numbers must account for loss of integer precision.
 #[derive(Serialize)]
 struct KernelResourceReflectionJson {
     group: u32,
@@ -554,6 +569,9 @@ impl GpuReflectionJson {
 }
 
 /// Project selected entry facts and derive the host launch view from the same reflection snapshot.
+/// The legacy `function` field can be a placeholder for source-only graphics entries, so identity
+/// comes from provenance. Launch construction may reorder resources; the top-level list must not
+/// follow that sort because launch `resource_index` values refer back to its original positions.
 #[cfg(feature = "mir-core")]
 fn kernel_reflection_json(kernel: &crate::mir::MirKernelReflection) -> KernelReflectionJson {
     KernelReflectionJson {
@@ -612,6 +630,8 @@ fn kernel_provenance_json(provenance: crate::mir::MirKernelProvenance) -> Kernel
 
 /// Include both the target-neutral launch description and its derived WebGPU-shaped host view.
 /// The adapter owns descriptor derivation; serialization must not duplicate that ABI logic.
+/// Required builtins are the producer's deduplicated union of parameter and body dependencies;
+/// keep the two original lists too so consumers can distinguish declaration from use.
 fn launch_plan_json(plan: &crate::mir::MirKernelLaunchPlan) -> KernelLaunchPlanJson {
     let webgpu_adapter = plan.webgpu_adapter();
     KernelLaunchPlanJson {

@@ -1,11 +1,10 @@
 //! Assemble and write portable analyzed-HIR packages from source packages.
 //!
-//! The FHIR package format is the portable analyzed-HIR interchange for Faber
-//! (contract: `docs/factory/hir-artifact-fhir/fhir-package-contract.md` in
-//! the radix repo). This module owns the compiler half of the faber FHIR
-//! surface: `build_package_fhir` analyzes a package once and writes a
-//! deterministic `.fhirpkg` envelope (per-unit `HirArtifact` records +
-//! module/link/export metadata) without retaining the source checkout.
+//! This writer coordinates graph analysis in `analyze` and owns package identity,
+//! dependency metadata, original-source hashes, and artifact writes. The module adapter in
+//! `radix_module::hir::package` snapshots coherent analyses and normalizes record
+//! ordering; `radix_hir_fhir` owns the wire schema and codecs. Loading belongs to
+//! `radix_module::hir::package::load_package`, not a second source-analysis route.
 //!
 //! Inputs are a resolved package path, compiler configuration, and explicit
 //! product analysis callbacks. Source files and metadata must remain stable
@@ -15,10 +14,12 @@
 //! not merged into a package-wide ID namespace.
 //!
 //! Analysis errors stop writing. The live envelope is schema-v2 MessagePack,
-//! written to `target/faber-fhir/package.fhirpkg`, followed by the canonical-MIR
-//! nucleum sidecar through `nucleum`. Failures return diagnostics, but writes are
-//! not atomic: the directory or envelope may remain after a later failure.
-//! Existing artifacts are overwritten; no external tools or programs are run.
+//! written to `target/faber-fhir/package.fhirpkg`, followed by MIR attachment and
+//! sidecar writing through `nucleum`. Envelope encoding checks embedded units but
+//! does not run the decoder's whole-package integrity gate. Failures return
+//! diagnostics without rollback: a directory, envelope, or truncated destination
+//! may remain. Existing artifacts are overwritten. Analysis can evaluate
+//! compile-time initializers; no target toolchain or emitted entry is launched.
 #![allow(dead_code)] // Binary build/run and lib tests exercise different surfaces.
 
 use crate::analyze::{AnalysisSeams, AnalyzedProgram, AnalyzedProgramNode};
@@ -42,19 +43,23 @@ const FHIR_PACKAGE_FILE: &str = "package.fhirpkg";
 /// Dependency record marker when no matching lock coordinate is available.
 const FHIR_PACKAGE_UNLOCKED_LOCK_IDENTITY: &str = "unlocked";
 
-/// Paths returned after both the FHIR envelope and nucleum sidecar were written.
+/// Locations of a completed FHIR envelope write and nucleum sidecar write.
 ///
-/// Paths are rooted at the discovered package; they are absolute only when the
-/// package root is absolute. They name artifacts, not loaded or executable HIR.
+/// The builder returns this only after both writes succeed, not after reading
+/// them back or validating a complete load. Paths are rooted at the discovered
+/// package; they are absolute only when the package root is absolute. Public
+/// fields also allow caller-constructed values that prove no file exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFhir {
     /// Artifact directory, normally `<package>/target/faber-fhir`.
     pub root: PathBuf,
     /// Written `MessagePack` envelope, normally `root/package.fhirpkg`.
     pub package_path: PathBuf,
-    /// Nucleum metadata sidecar, including canonical MIR for importable fragments.
-    /// The builder always returns `Some`, even without fragments; `None` can
-    /// represent an absent sidecar in a caller-constructed value.
+    /// Nucleum metadata sidecar. On successful fragment-bearing builds, the
+    /// fragment presence gate has required attached MIR bytes; this path alone
+    /// is not a body-hash, version, or loaded-MIR validation token.
+    /// The builder always returns `Some`, even without fragments; `None` denotes
+    /// an absent sidecar only in a caller-constructed value.
     pub nucleum_path: Option<PathBuf>,
 }
 
@@ -64,8 +69,10 @@ pub struct PackageFhir {
 
 /// Analyze source once, then write a `MessagePack` FHIR envelope and MIR sidecar.
 ///
-/// `input` follows package discovery rules and should already be absolute.
+/// `input` is an absolute source-file, package-directory, or `faber.toml` path
+/// following discovery rules; relative paths are not rebased by this function.
 /// Product locale, manifest, and resolver policy enters through `AnalysisSeams`.
+/// Test sources are excluded, as in ordinary `analyze_package` analysis.
 /// Assembly rereads the manifest, lockfile, and raw source bytes and constructs a
 /// resolver again for local links. Keep those inputs stable until completion;
 /// snapshot consistency with the analyzed HIR is not verified.
@@ -76,20 +83,36 @@ pub struct PackageFhir {
 /// analysis stamps for deterministic encoding with fixed inputs; this writer
 /// adds source hashes over complete files, including frontmatter. Dependency
 /// checksums are absent, and missing lock records use `"unlocked"` coordinates.
-/// No legacy postcard package envelope is written.
+/// This records dependency coordinates without acquiring their artifacts or
+/// verifying their contents. No legacy postcard package envelope is written.
+/// Successful encoding checks embedded unit integrity, not the decoder's
+/// package-wide entry, ordering, and local-link constraints; no read-back occurs.
 ///
 /// Creates `<package>/target/faber-fhir`, overwrites `package.fhirpkg`, then
-/// attaches canonical MIR and writes `nucleum-fragments.bin`. Success returns
-/// both paths, including an empty-metadata sidecar when no fragments exist.
+/// attempts canonical MIR attachment and writes `nucleum-fragments.bin`. Success
+/// returns both paths. A sidecar is written even with no device items; without
+/// fragments, attachment is a no-op and entry-only metadata can retain empty MIR
+/// skeletons. Sidecar existence alone therefore does not prove importable bodies.
 /// Analysis warnings alone do not stop this writer; it does not apply the source
-/// compile wrappers' final warning-policy pass. It never executes the package.
+/// compile wrappers' final warning-policy pass, and warnings are not returned
+/// alongside the paths. It never executes the package entry.
+///
+/// # Limitations
+///
+/// Envelope device metadata uses package-relative module paths, but the delegated
+/// MIR attachment currently matches node basenames. A fragment path containing
+/// directories therefore receives no body from that attachment and fails the
+/// canonical-fragment presence gate after the envelope has already been written.
 ///
 /// # Errors
+///
 /// Returns analysis/resolver/manifest/lock diagnostics, source-read failures,
 /// package or nucleum assembly errors, encoding failures, directory creation or
-/// file-write errors, and canonical-MIR lowering failures. Local writer failures
-/// carry named `fhir_*` issues. Errors do not roll back writes: the envelope may
-/// already exist when canonical-MIR attachment or sidecar writing fails.
+/// file-write errors, and canonical-MIR lowering failures. Source reads, envelope
+/// assembly/encoding, and envelope filesystem failures carry named `fhir_*` issues;
+/// delegated phases retain their own diagnostic identities. Errors do not roll
+/// back writes: the envelope may already exist when MIR attachment or sidecar
+/// writing fails. Supplied analysis-callback panics are not caught.
 pub fn build_package_fhir(
     config: &Config,
     input: &Path,
@@ -178,6 +201,8 @@ pub fn build_package_fhir(
             error.to_string(),
         )]
     })?;
+    // Body attachment and sidecar persistence happen after the envelope write.
+    // A later failure must not be interpreted as absence of a package file on disk.
     crate::nucleum::attach_canonical_mir(&mut nucleum, &mut package.nodes, config.device_mode)?;
     let nucleum_path = crate::nucleum::write_nucleum_sidecar(&artifact_root, &nucleum)?;
     Ok(PackageFhir {
@@ -280,7 +305,9 @@ fn dependency_records(
 /// Only local resolutions with targets under `package_root` produce records;
 /// other resolution outcomes are skipped, not diagnosed again. Aliases override
 /// imported names, and the first occurrence of a binding wins. Package assembly
-/// later sorts the links; no unit-local IDs cross this boundary.
+/// later sorts the links; no unit-local IDs cross this boundary. This records
+/// bindings from `import.items`, not package graph edges: an import with no items
+/// adds no link, and no missing binding is inferred from its target's exports.
 fn local_links_for_unit(
     package: &AnalyzedProgram,
     unit: &AnalyzedProgramNode,

@@ -5,9 +5,12 @@
 //! frontmatter setting that conflicts with package identity, build settings, or source paths.
 //! Validation compares spellings without normalization and does not mutate either input.
 //!
+//! `source_files` runs conflict checks after peeling and before lexing; a conflict prevents that
+//! source from loading. This is policy validation, not a TOML schema or locale-selection pass.
 //! Manifest lookup probes only the source root and its parent, silently treating failed existence
-//! checks as misses. The other helpers perform no I/O: they return a diagnostic or merge selectors
-//! for `crate::rust_target`. Any explicit CLI selector suppresses all entry-file selector defaults.
+//! checks as misses. Other helpers do no I/O and render no diagnostics: they return the first
+//! conflict or an owned selection for `crate::rust_target`. Any set CLI selector suppresses all
+//! entry-file defaults; an all-`None` CLI value still permits those defaults.
 
 use std::path::{Path, PathBuf};
 
@@ -22,14 +25,16 @@ use crate::manifest::FaberManifest;
 ///
 /// Each `None` leaves that dimension unset. `Default` sets all three to `None`; a `Some` value,
 /// even an empty string, counts as explicit when merging entry-file defaults. This carrier does
-/// not validate selector strings or implement matching.
+/// not validate selector strings or implement matching. These fields describe source-harness
+/// generation, not selection of package MIR tests.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RustTestSelection {
     /// Test-name selector, supplied by the caller rather than entry frontmatter.
     pub name: Option<String>,
     /// Suite selector; the entry file's `sectio` supplies a default when no CLI field is set.
     pub suite: Option<String>,
-    /// Tag selector; only the first usable entry `probanda` tag supplies a default.
+    /// Tag selector; only the first string in entry `probanda.tags` supplies a default.
+    /// Non-string elements are skipped, and an empty string still counts as a tag.
     pub tag: Option<String>,
 }
 
@@ -87,9 +92,13 @@ fn frontmatter_manifest_conflict(
 /// manifest value. Other compared fields include defaults already installed by manifest parsing.
 ///
 /// `None` means no checked conflict, including absent frontmatter; it does not establish that all
-/// frontmatter fields are valid. A mismatch yields `PKG001` with issue
-/// `frontmatter_manifest_override`, field/value arguments, and `path` as the file label. The path
-/// is not opened, and neither input is changed.
+/// frontmatter fields are valid. The caller decides whether to stop source loading.
+///
+/// # Errors
+///
+/// A mismatch yields `Some` containing `PKG001` with issue `frontmatter_manifest_override`,
+/// field/value arguments, and `path` as the file label. The path is not opened, and neither input
+/// is changed.
 #[must_use]
 pub fn validate_frontmatter_against_manifest(
     path: &Path,
@@ -100,8 +109,9 @@ pub fn validate_frontmatter_against_manifest(
     let file = path.display().to_string();
 
     if let Some(target) = frontmatter.build_target() {
-        // An unset manifest target is the implicit portable default; a
-        // frontmatter target then applies without conflict.
+        // Only an explicit manifest target constrains this comparison. Do not
+        // equate the absence of a target with any particular target spelling;
+        // interpreting the file's setting belongs to later configuration policy.
         if let Some(manifest_target) = manifest.build.target.as_deref()
             && let Some(diag) = frontmatter_manifest_conflict(
                 &file,
@@ -183,6 +193,8 @@ pub fn merge_entry_test_selection(
     entry: Option<&FileFrontmatter>,
 ) -> Option<RustTestSelection> {
     let mut selection = cli.cloned().unwrap_or_default();
+    // Treat the CLI value as one selection, not three independent fallbacks:
+    // filling a missing CLI dimension could accidentally narrow an explicit request.
     let cli_overrides =
         selection.name.is_some() || selection.suite.is_some() || selection.tag.is_some();
 

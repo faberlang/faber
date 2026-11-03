@@ -2,8 +2,9 @@
 //!
 //! Tests use this seam for shapes that source analysis cannot construct, including deliberately
 //! invalid HIR. It copies the supplied HIR, type arena, and interner into an `AnalyzedModule`
-//! through the artifact-loader constructor and computes function facts. Other semantic tables
-//! and presentation are empty/default; this is not evidence that semantic analysis succeeded.
+//! through the artifact-loader constructor, computes function facts, and infers kernel eligibility
+//! using an empty resolver and tensor-edge policy table. Other semantic tables and presentation
+//! are empty/default; this is not evidence that semantic analysis succeeded.
 //!
 //! Fixture authors must keep symbols and type IDs coherent with the supplied arenas, except for
 //! the precise defect under test. Dispatch applies production rejection gates and target feature
@@ -21,10 +22,12 @@ use crate::semantic::TypeTable;
 /// Emit a synthetic HIR fixture with copied arenas and minimal analysis metadata.
 ///
 /// `hir` must use `types` and `interner` for its type and symbol IDs; copies retain their numeric
-/// identities. Apart from function facts, resolver/import/provenance/shape/provider tables are
-/// defaulted rather than derived. The synthetic carrier uses stamp zero, reserved from live
-/// analyses, and is forwarded to [`generate_from_analyzed_with_options`] with Latin spellings,
-/// `OutputMode::Application`, and no module name. Inputs are not mutated.
+/// identities. Function facts and kernel eligibility are computed from the supplied HIR; the latter
+/// uses an empty resolver and tensor-edge policies, not a real resolution result. All remaining
+/// resolver/import/provenance/shape/provider metadata and presentation are empty/default. The
+/// synthetic carrier uses stamp zero by convention, and is forwarded to
+/// [`generate_from_analyzed_with_options`] with Latin spellings, `OutputMode::Application`, and no
+/// module name. Inputs are not mutated; the stamp is a label, not a validation token.
 ///
 /// Prefer a real analyzed module for facts this seam cannot synthesize. A deliberately malformed
 /// fixture may test a documented rejection, but arbitrary invalid IDs are not made safe here:
@@ -40,8 +43,10 @@ use crate::semantic::TypeTable;
 ///
 /// # Panics
 ///
-/// May panic in function-fact analysis or emission if fixture symbols/type IDs violate the
-/// corresponding arena contracts. This helper does not validate all HIR references.
+/// May panic in function-fact or kernel-eligibility analysis, shared guards, or emission if fixture
+/// symbols/type IDs violate the corresponding arena contracts. Those analyses precede target
+/// dispatch, so even an unavailable target does not bypass fixture-coherence requirements.
+/// This helper does not validate all HIR references.
 pub fn generate_from_loose_parts(
     target: Target,
     hir: &HirModule,
@@ -53,8 +58,8 @@ pub fn generate_from_loose_parts(
         args: vec![DiagnosticArg::new("issue", "type_table_snapshot_failed")],
     })?;
     let analysis = crate::driver::AnalyzedModule::from_loaded(
-        // Synthetic modules never join a real analysis snapshot; stamp 0 is
-        // unreachable for analyzed units (`AnalysisStamp::next` starts at 1).
+        // Zero labels this synthetic carrier by convention. Persisted stamps are unchecked,
+        // and the fresh-analysis counter can wrap, so this is not a uniqueness guarantee.
         crate::semantic::AnalysisStamp::from_persisted(0),
         interner.clone(),
         // Snapshot reconstruction is the available copy path for the non-Clone type arena.
@@ -72,6 +77,8 @@ pub fn generate_from_loose_parts(
         crate::semantic::RadixLaneMetadata::default(),
         Vec::new(),
         radix_hir::TensorEdgePolicyTable::default(),
+        // Infer only the facts available from this fixture. Empty resolution/policy inputs do
+        // not reproduce the eligibility report of a source-analyzed module with imports.
         crate::semantic::passes::kernel_eligibility::infer(
             hir,
             &crate::semantic::Resolver::default(),

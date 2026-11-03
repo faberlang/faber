@@ -1,18 +1,24 @@
-//! Resolve caller-supplied target route maps for the WGSL graphics emission paths.
+//! Resolve caller-supplied route maps for WGSL graphics emission.
 //!
 //! `Config` carries already loaded maps; this module reads no manifest and performs no I/O.
 //! Routes use the original import specifier and exported name, not a consumer's namespace alias.
 //! Functions match provider runtime calls in lowered MIR; types and annotation contracts match
 //! exports in the analyzed HIR/resolver. Each input must carry its matching interner and identity
 //! namespace. The resulting call/type/stage tables stay local to that analyzed/lowered program.
+//! The carrier exists independently of backend features; resolution helpers require `mir-wgsl`.
+//!
+//! The driver selects manifest-bound stages before its built-in graphics or compute routes.
+//! Function and type maps serve the built-in graphics route; annotation maps select the separate
+//! typed-parameter stage route. Filling one map does not imply that every route consumes it.
 //!
 //! Unmatched routes are ignored here rather than inventing bindings. A missing function binding
 //! can therefore become a later emitter refusal. Function/type spellings are opaque; this layer
 //! does not validate their target-language syntax. Annotation spellings are interpreted here:
 //! only `vertex`/`fragment` function stages and `builtin(...)` field attributes are recognized.
 //! Invalid matched annotation spellings or conflicting stages return text errors for the driver
-//! to wrap. Field builtin names are retained without validation, and later annotations overwrite
-//! earlier field bindings. Emission/admission in `driver` owns downstream checks and output.
+//! to wrap as `wgsl_annotation_binding_invalid`. Field builtin names are retained without
+//! validation, and later annotations overwrite earlier field bindings. The driver's
+//! `generate_wgsl_text_output` owns route selection, downstream admission, and output.
 
 use std::collections::BTreeMap;
 
@@ -23,7 +29,8 @@ use std::collections::BTreeMap;
 /// route shape and is read by stage-parameter admission, not call resolution. `annotations`
 /// maps imported contract routes to stage or field-attribute descriptions. Default construction
 /// leaves all maps empty. Unmatched routes do not bind anything, and constructing this carrier
-/// does not prove that spellings are valid or that a target backend is available.
+/// does not prove that spellings are valid or that a target backend is available. Route lookup is
+/// exact string matching: this layer does not normalize specifiers, aliases, or whitespace.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TargetBindings {
     /// Function route to target callee spelling; copied verbatim for matched provider calls.
@@ -33,8 +40,9 @@ pub struct TargetBindings {
     /// Empty supplies no bound imported types for stage-parameter admission.
     pub types: BTreeMap<String, String>,
     /// Imported annotation-contract route to a stage (`vertex` or `fragment`) or field
-    /// attribute (`builtin(position)`, for example). The WGSL path interprets matched entries;
-    /// unknown matched spellings fail there. Empty disables this source of stage/IO facts.
+    /// attribute (`builtin(position)`, for example). The WGSL path interprets matched entries
+    /// according to their use site: stages on top-level functions, builtins on struct fields.
+    /// Unknown matched spellings fail there. Empty disables this source of stage/IO facts.
     pub annotations: BTreeMap<String, String>,
 }
 
@@ -55,6 +63,14 @@ impl TargetBindings {
 /// Scans statements in every function, not just stage entries. An absent provider module path
 /// or missing route is skipped; repeated keys replace the same table entry. No errors are
 /// reported for unused routes or opaque spellings; emission decides whether missing calls fail.
+/// Only statement-form provider runtime calls are visited, not ordinary calls or terminators.
+/// Lookup ignores the import alias, but the output key retains the full provider module path so
+/// distinct MIR call identities remain distinguishable after sharing a configured spelling.
+///
+/// # Panics
+///
+/// Panics if a visited provider specifier or callee symbol is outside `interner`. In-range symbols
+/// from an unrelated interner cannot be detected.
 #[cfg(feature = "mir-wgsl")]
 #[must_use]
 pub(super) fn wgsl_bound_call_table(
@@ -118,7 +134,13 @@ pub(super) type BoundTypeTable = std::collections::HashMap<crate::hir::DefId, Bo
 /// has a `types` entry is keyed by the export's `DefId`. A route naming no
 /// export of any import in the unit binds nothing. HIR, resolver, and interner must be from
 /// the same analysis. Multiple routes to one exported identity overwrite in traversal order;
-/// this does not diagnose conflicting spellings or validate the target type syntax.
+/// export order within a namespace is unspecified, so conflicting aliases have no stable
+/// precedence. This does not diagnose conflicting spellings or validate the target type syntax.
+///
+/// # Panics
+///
+/// Panics if a visited import-path or exported-member symbol is outside `interner`; arena
+/// provenance itself is not checked.
 #[cfg(feature = "mir-wgsl")]
 #[must_use]
 pub(super) fn wgsl_bound_type_table(
@@ -171,6 +193,9 @@ pub(super) struct WgslStageBindings {
 
 /// Contract identity (`DefId` of the imported class) to its library route
 /// `<import specifier>.<exported name>`, resolved the same way bound types are.
+/// Using the resolved export identity prevents a same-spelled local annotation class from
+/// acquiring an imported contract's target binding. Repeated identities use the last route;
+/// export enumeration within a namespace is unspecified, so alias conflicts have no stable winner.
 #[cfg(feature = "mir-wgsl")]
 fn contract_routes(
     hir: &crate::hir::HirModule,
@@ -205,6 +230,11 @@ fn contract_routes(
 /// Returns text identifying an unknown matched function-stage spelling, differing stages on
 /// one function, or a matched field spelling without the exact `builtin(...)` wrapper. The
 /// partially built local table is discarded; the driver supplies diagnostic issue/context.
+///
+/// # Panics
+///
+/// Panics if an import or exported-member symbol visited during route construction is outside
+/// `interner`. All semantic identities must already belong to the supplied HIR/resolver pair.
 #[cfg(feature = "mir-wgsl")]
 pub(super) fn wgsl_stage_bindings(
     bindings: &TargetBindings,

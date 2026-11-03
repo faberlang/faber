@@ -7,9 +7,16 @@
 //!
 //! Preparation couples a session with its `ModuleImportContract`, including
 //! namespace tiers, portable interfaces, and inferred binding names. Keep those
-//! inputs together when calling driver analysis. Path helpers may read sources,
-//! manifests, and locale packs and report load/compile failures; the pure AST
-//! queries in `default_import` and `export_surface` do not perform I/O.
+//! inputs together when calling driver analysis. Preparation also returns
+//! package identities and carried provider analyses; those are not proof that
+//! the consumer passed analysis, and provider entries can record failures. The
+//! prepared session retains the originating session's memo scope.
+//!
+//! Path helpers may read sources, manifests, and locale packs and report
+//! load/compile failures; the pure AST queries in `default_import` and
+//! `export_surface` do not perform I/O. The
+//! module driver owns authoritative consumer diagnostics and analyzed snapshots;
+//! successful discovery alone is not permission to emit a partially parsed unit.
 
 /// Path/source compilation, import-contract preparation, and package-mode policy.
 pub mod compile;

@@ -15,12 +15,15 @@
 //! There is no output-file writing, program execution, terminal printing, or
 //! process exit here. Diagnostics use the peeled body for phase spans/locations.
 //! Returned success is check policy, not emitted-output or MIR-lowerability proof;
-//! callers apply warning-denial policy separately. `driver::analyze_source` is
+//! callers apply warning-denial policy separately. All semantic arenas and
+//! partial HIR are discarded, including on permissive success; this result
+//! cannot be used as an analyzed-module token. `driver::analyze_source` is
 //! the adjacent API for consumers that need a coherent analyzed module.
 
 use crate::diagnostics::DiagnosticConvert;
 use crate::driver::MISSING_PARSE_PROGRAM_MESSAGE;
 
+/// Summary text paired with a structured issue/count, not a replacement for each finding.
 const PERMISSIVE_DOWNGRADE_MESSAGE: &str = "permissive mode downgraded unresolved/import-driven semantic errors";
 
 /// Semantic-only counts after permissive policy, excluding earlier phase failures.
@@ -31,7 +34,10 @@ struct CheckErrorTally {
     downgraded: usize,
 }
 
-/// Use a filesystem path when available so provider imports can be resolved.
+/// Opt an existing file name into discovery without rereading the consumer text.
+///
+/// Metadata failures and directories are treated like synthetic names, not
+/// reported as source-load errors. This probe does not canonicalize path aliases.
 fn source_path_for_import_contract(name: &str) -> Option<std::path::PathBuf> {
     let path = std::path::PathBuf::from(name);
     if path.is_file() { Some(path) } else { None }
@@ -39,7 +45,9 @@ fn source_path_for_import_contract(name: &str) -> Option<std::path::PathBuf> {
 /// Check-policy decision and diagnostics accumulated before the service stopped.
 ///
 /// Failure may include diagnostics from recovered syntax and later semantics;
-/// this carrier contains neither HIR nor generated output.
+/// this carrier contains neither HIR nor generated output. The fields are
+/// independent once returned: promoting diagnostics after checking does not
+/// recompute `success`, so callers must also inspect the final severities.
 #[derive(Debug)]
 pub struct CheckDiagnosticsResult {
     /// Ordered normalized diagnostics, possibly empty or warning-only on success.
@@ -92,7 +100,7 @@ pub fn check_diagnostics_for_source_with_locale_pack(
 /// Run single-file check under a caller-owned locale policy.
 ///
 /// `locale_config` carries the language-pack root and product loader a
-/// declared `+++ locale = "\u{2026}" +++` frontmatter resolves through (faber
+/// declared frontmatter locale resolves through (`faber`
 /// installs its embedded reader packs here, so an installed binary checks a
 /// declared locale with no workspace `locale/` tree beside it).
 ///
@@ -126,13 +134,23 @@ pub fn check_diagnostics_for_source_with_config(
 /// Check common semantics and optionally qualify backend-dependent checks.
 ///
 /// `backend == None` has the same contract as `check_diagnostics_for_source_with_config`.
-/// `Some(target)` explicitly enables native-import binding, target availability,
+/// `Some(target)` explicitly enables native-import binding, target-tagged source availability,
 /// resource-capability checks, and the legacy Rust borrow policy when applicable.
 /// FHIR keeps its existing artifact policy, including deferred native-import binding.
 /// The target is never inferred from source or taken from `locale_config.target`.
 /// Locale/import discovery and permissive policy otherwise match common checking.
 /// This semantic-only qualification emits no code and does not prove backend
 /// availability, MIR lowerability, or successful target-toolchain compilation.
+/// Device-helper inference follows `locale_config.device_mode` in either mode.
+///
+/// # Errors
+///
+/// Load/reader/lex/CLI failures stop checking and return `success == false`.
+/// Recovered parse errors always fail, though surviving items can add semantic
+/// diagnostics. In strict mode semantic success requires HIR and access facts
+/// with no errors; permissive mode may accept without those results when no
+/// non-downgradable semantic error remains. Diagnostics explain the selected
+/// policy; callers still own warnings-as-errors handling.
 #[must_use]
 pub fn check_diagnostics_for_source_with_backend(
     name: &str,
@@ -249,11 +267,10 @@ fn check_source_deferring_locale(
     // pack won, mirroring the analysis driver (`resolve_peeled_lex_pack`): a
     // caller-supplied pack or an explicit config pack wins over the
     // declaration, the declaration itself wins over the session default, and
-    // the no-locale default is `en`. The en-surface corpus depends on the
-    // frontmatter branch: without the pack, `const`, `fn`, and `import from …`
-    // spellings do not lex as keywords and check fails at parse with no
-    // diagnostics of substance. A declared locale that cannot be resolved
-    // under `locale_config` fails the check with its LOCALE003 diagnostic —
+    // the no-locale default is `en`. Discovery and semantic intrinsic lookup
+    // must see that same surface rather than reinterpret a successfully parsed
+    // source with different keyword or member spellings. A declared locale
+    // that cannot be resolved under `locale_config` fails with LOCALE003 —
     // never a silent read in another surface.
     let explicit_session_pack = locale_config
         .locale_pack_explicit
@@ -321,10 +338,8 @@ fn check_source_deferring_locale(
         crate::semantic::PassConfig::for_checking,
         crate::semantic::PassConfig::for_target,
     );
-    // WHY: same pack seam as `cmd_check` — the resolved reader pack must reach
-    // the semantic passes so localized intrinsic surfaces resolve to their
-    // canonical registry names instead of falling through the unknown-method
-    // miss path (SEM014.cannot_infer_expression_type on non-literal args).
+    // Import templates are caller-owned context: file discovery must use the
+    // same expansion policy as semantic path validation, not config defaults.
     pass_config.import_path_templates = templates.cloned();
     if let Some(path) = source_path_for_import_contract(name) {
         let contract = crate::program::compile::import_contract_for_file_with_config(
@@ -360,6 +375,8 @@ fn check_source_deferring_locale(
         pass_config.namespace_declarations = contract.namespace_declarations;
         pass_config.file_interfaces = contract.file_interfaces;
     }
+    // Forward the merged reader after discovery so imported and local
+    // intrinsic spellings resolve through one semantic surface.
     pass_config.locale_pack.clone_from(&resolved_pack);
     // The compilation policy reaches the typed passes: eligible mode admits
     // proved local helpers through the same seam the AIR advisory report and

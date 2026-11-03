@@ -13,13 +13,15 @@
 //! distinct field-level meanings. HIR existence is not proof that typechecking or target admission
 //! succeeded.
 //!
-//! The semantic coordinator handles lowering errors before typechecking. Artifact loaders return
-//! structured format/reconstruction errors and do not rerun frontend analysis. These adapters
-//! construct in-memory data; callers own file access and execution. Successful analyzed state flows
-//! through the driver to [`crate::codegen`] or HIR-to-MIR lowering, not directly from an inspection
-//! tree to an emitter.
+//! The semantic coordinator handles lowering errors before typechecking. HIR inspection uses
+//! the lowering route without the full typecheck pipeline, so inspect the producer rather than
+//! treating a `HirModule` type as evidence of completed analysis. Artifact loaders return
+//! structured format/reconstruction errors and do not rerun frontend analysis; codec acceptance
+//! is not a substitute for semantic validity. These adapters construct in-memory data; callers
+//! own file access and execution. Successful analyzed state flows through the driver to
+//! [`crate::codegen`] or HIR-to-MIR lowering, not directly from an inspection tree to an emitter.
 
-/// Reconstruct analyzed modules from validated single-unit FHIR artifacts.
+/// Reconstruct analyzed carriers from integrity-checked single-unit FHIR artifacts.
 #[cfg(feature = "hir-fhir")]
 pub mod artifact;
 mod lower;
@@ -36,8 +38,14 @@ pub mod serialize;
 pub mod visit;
 
 /// Resolved-AST lowering API owned by `radix_semantic::lower`.
+///
+/// Requires the collected resolver and matching arenas; returns pre-typecheck HIR/presentation
+/// with a separate error vector. See `LowerRequest` for the input-coherence contract.
 pub use lower::{LowerError, LowerRequest, lower};
 /// HIR node and fact definitions owned by `radix_hir`.
+///
+/// These are the original representation types. Carry their matching arenas and side tables;
+/// this re-export does not validate nodes or broaden the defining crate's contracts.
 pub use nodes::{
     DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirArrayElement, HirAvailability, HirBinOp, HirBlock,
     HirBlockEnd, HirBreakableKind, HirCallArg, HirCape, HirCasuArm, HirConst, HirConversioRoute, HirConversioTarget,
@@ -53,4 +61,7 @@ pub use nodes::{
 };
 
 /// HIR and presentation produced together by `radix_semantic::lower`.
+///
+/// This pre-typecheck pair must be kept with its resolver, type table, and interner. The separate
+/// diagnostics returned by `lower` decide whether subsequent analysis may proceed.
 pub use radix_semantic::LoweredProgram;

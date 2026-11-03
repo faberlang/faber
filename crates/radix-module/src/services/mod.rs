@@ -1,5 +1,9 @@
 //! Typed service boundary between compiler phases and product command adapters.
 //!
+//! This module assembles the public service API; it does not impose one common pipeline on all
+//! operations. The driver owns analyzed-module construction and target dispatch, while each
+//! service below chooses the minimum phases needed for its result.
+//!
 //! Requests carry user intent; check/inspection/verification operations return
 //! owned results, diagnostics, or rendered payloads. Product code in `faber`
 //! owns terminal rendering, exit status, artifact writing, and build/run policy.
@@ -14,6 +18,10 @@
 //! contract. Services may read locale/import files; verification may invoke a
 //! configured external checker. They return those outcomes without printing or
 //! exiting. Individual owners document effects, recovery, and optional values.
+//!
+//! MIR dumps and reflection serialization are exposed only with `mir-core`; a compiled reflection
+//! service still needs a supported GPU output variant with attached metadata. Neither a service's
+//! presence nor a target's discovery row establishes an executable product route.
 
 mod check;
 mod commands;
@@ -48,7 +56,8 @@ pub use inspect::{
 /// Fully analyzed, validated MIR dumps from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]
 pub use inspect::{mir_output_for_source, mir_output_for_source_with_config};
-/// Optional target reflection serialization owned by `reflection`.
+/// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.
+/// Unsupported outputs return no payload rather than producing an empty reflection object.
 #[cfg(feature = "mir-core")]
 pub use reflection::output_reflection_json;
 /// Discovery metadata and product-specific command capabilities owned by `targets`.

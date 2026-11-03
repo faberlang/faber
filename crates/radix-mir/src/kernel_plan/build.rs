@@ -762,6 +762,14 @@ impl CollectionKernelPlan {
             CollectionKernelPlan::SsmConv1d(plan) => validate_ssm_conv1d_plan(plan),
             CollectionKernelPlan::SsmScan(plan) => validate_ssm_scan_plan(plan),
             CollectionKernelPlan::DistributedSum(plan) => validate_distributed_sum_plan(plan),
+            CollectionKernelPlan::LaneGrid {
+                nested_workgroup: Some(workgroup),
+                ..
+            } if *workgroup == 0 || !workgroup.is_power_of_two() => {
+                Err(PlanValidationError::NonPowerOfTwoWorkgroup {
+                    workgroup_x: *workgroup,
+                })
+            }
             // A lane grid carries no static grid structure; the
             // lane domain is a call-site fact checked by `geometry_for_call`.
             CollectionKernelPlan::Elementwise
