@@ -18,6 +18,11 @@
 //! Without the `runner` feature, local evaluation is a no-op; downstream emission must reject
 //! unevaluated bodies rather than treating them as literals.
 //!
+//! `AnalyzedModule` retains ownership of its HIR, type arena, interner, and diagnostic list.
+//! Reconstruction allocates fresh live HIR IDs and can extend the arenas; no linked value may
+//! bring foreign nominal or field-symbol identities into those namespaces without translation.
+//! Evaluation errors are returned separately from the module's existing diagnostics.
+//!
 //! Evaluation and reconstruction failures become `SEM064` diagnostics at site spans. Updates are
 //! not transactional: successful replacements can remain after another site fails, and that unit
 //! must not reach code generation. An invalid dependency order is assumed already diagnosed by
@@ -28,9 +33,9 @@
 use crate::diagnostics::Diagnostic;
 use crate::driver::AnalyzedModule;
 
-/// A build without the MIR runner leaves the bodies in place: analysis and
-/// Faber re-emission still work, and every codegen backend refuses an
-/// unevaluated `praefixum` (`praefixum_unevaluated`).
+/// Without the MIR runner, this entry point succeeds without inspecting or changing the unit.
+/// Analysis and Faber re-emission can retain bodies; executable emission must still reject an
+/// unevaluated `praefixum` rather than treating successful qualification as an evaluated value.
 #[cfg(not(feature = "runner"))]
 pub(crate) fn evaluate(
     _unit: &mut AnalyzedModule,
@@ -77,11 +82,13 @@ mod evaluation {
     /// The caller supplies a coherent, successfully analyzed module and its diagnostic source
     /// context (`name` and peeled `body`). No sites is a successful no-op. Cycles are assumed
     /// already diagnosed upstream. Successful sites remain installed even if another fails.
+    /// This entry point neither reads nor clears `unit.diagnostics`. With an empty site order
+    /// it returns immediately; after a nonempty successful pass it refolds ordinary statics.
     ///
     /// # Errors
     ///
-    /// Returns the diagnostics for every static that failed to evaluate; the
-    /// unit must not reach codegen then.
+    /// Returns site evaluation/reconstruction diagnostics, or refolding diagnostics if all
+    /// sites evaluated successfully. The unit must not reach code generation on failure.
     ///
     /// A site that reaches an import never runs here. With `defer_imported`
     /// the whole module is left unevaluated for the package layer; without
@@ -103,6 +110,8 @@ mod evaluation {
             .iter()
             .map(|site| first_import_reached(unit, site.def_id))
             .collect();
+        // Deferral is module-wide: evaluating a subset here would make the linked package
+        // pass consume a mixture of pending bodies and already-installed results.
         if defer_imported && reached.iter().any(Option::is_some) {
             return Ok(());
         }
@@ -134,11 +143,13 @@ mod evaluation {
     /// value is installed by the literal builder the local path uses. After
     /// the last site `statica::fold` runs.
     ///
-    /// The scratch is a deep copy: the callback takes it by value while the real unit keeps
-    /// its HIR. The callback must return values compatible with the original module's types
-    /// and symbols; imported identities must be mapped back by the package layer. The caller
-    /// must already have completed semantic admission, including cycle detection. `name` and
-    /// peeled `body` supply diagnostic context; loaded modules may pass an empty body.
+    /// The scratch owns cloned HIR, types, and interner; the real unit keeps its initializer
+    /// until a compatible result is built. Other handles follow `AnalyzedModule`'s `Clone`
+    /// behavior and need not be deeply copied. The callback must return values compatible with
+    /// the original module's types and symbols; any needed identity translation is the
+    /// callback's responsibility, not the literal builder's. The caller must have completed
+    /// semantic admission, including cycle detection. `name` and peeled `body` supply diagnostic
+    /// context; loaded modules may pass an empty body.
     ///
     /// Successful replacements are not rolled back on error. Callback effects are not
     /// sandboxed, and callback panics propagate. The module's existing diagnostics are not
@@ -146,8 +157,16 @@ mod evaluation {
     ///
     /// # Errors
     ///
-    /// Returns the diagnostics for every site that failed; the unit must not
-    /// reach codegen then.
+    /// Returns diagnostics for site effect admission, scratch construction, callback failure,
+    /// or reconstruction. If all sites succeed, returns any subsequent static-folding
+    /// diagnostics instead, even when no sites remain. An invalid dependency order returns
+    /// success without work because its cycle diagnostic must already exist upstream; success
+    /// here alone is not semantic admission. Any error must prevent code generation.
+    ///
+    /// # Panics
+    ///
+    /// Import-query and execution callback panics propagate. Invalid arena references or
+    /// exhaustion of synthetic HIR ID space with overflow checks enabled can also panic.
     pub fn evaluate_deferred(
         unit: &mut AnalyzedModule,
         name: &str,
@@ -233,7 +252,8 @@ mod evaluation {
             .next()
     }
 
-    /// `<binding>.<member>` for an import reference.
+    /// Spell an import reference with its namespace alias when available.
+    /// Falls back to the member alone for selective imports or absent namespace bindings.
     fn spell_import(unit: &AnalyzedModule, reference: &ImportedReference) -> String {
         let binding = unit.hir.items.iter().find_map(|item| match &item.kind {
             HirItemKind::Import(import) if !import.selective => import
@@ -298,6 +318,8 @@ mod evaluation {
 
     impl<F: FnOnce(&mut HirExpression) -> R, R> HirVisitorMut for LocalFinder<F, R> {
         fn visit_local_mut(&mut self, local: &mut HirLocal) {
+            // Recurse through other locals to reach nested sites, but do not descend into
+            // the matched initializer: its replacement is the entire operation.
             if local.def_id != self.def_id {
                 walk_local_mut(self, local);
             } else if let (Some(init), Some(f)) = (local.init.as_mut(), self.f.take()) {
@@ -430,6 +452,8 @@ mod evaluation {
                 Some(HirOwnerRef::Def(id)) => !dead.defs.contains(id),
                 None => owner.kind != radix_hir::HirTriviaOwnerKind::BlockEnd || !dead.block_ends.contains(&owner.id),
             });
+        // Remove attachments only after owner pruning: an attachment can outlive its HIR
+        // node only when it still has a live presentation anchor.
         let live_anchors: handroll::FxHashSet<_> = unit
             .presentation
             .owners
