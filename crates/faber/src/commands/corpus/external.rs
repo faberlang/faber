@@ -555,7 +555,9 @@ fn run_case_row(
 /// The regular `external`/`build` path stages source plus recipe `files` and `links`, then runs
 /// the optional recipe build. A linked product skips staging and rebuilding; a module set delegates
 /// to `build_package_modules`. `external` alone then runs the configured command with case args
-/// and stdin and compares the result against goldens.
+/// and stdin and compares the result against goldens. A stale emit pin in `external` mode
+/// continues through build and run: emission alone cannot establish an unexpected execution pass.
+/// Emit-only modes and rejection pins still stop at emission.
 ///
 /// Timing budgets: child emission and recipe builds use `setup_timeout`; a product/package build
 /// uses the suite-step timeout because it also links; program execution uses `timeout`. In-process
@@ -601,6 +603,10 @@ fn run_case(
     if let Err(error) = fs::create_dir_all(&case_dir) {
         super::fail_cant_create(&format!("cannot create case workspace: {error}"));
     }
+    let defer_emit_pin = mode == "external"
+        && matches!(case.target.outcome, Outcome::KnownFail)
+        && case.target.phase.as_deref() == Some("emit")
+        && !case.target.rejects;
     let extension = recipe.extension.as_deref().unwrap_or("txt");
     if !extension.chars().all(|ch| ch.is_ascii_alphanumeric()) {
         return result(
@@ -682,7 +688,9 @@ fn run_case(
         let build_phase_done =
             judged_phase == "emit" || matches!(printed, Some(PackageProduct::Linked(_)) | None);
         if !output.status.success()
-            || (build_phase_done && case.target.phase.as_deref() == Some(judged_phase))
+            || (build_phase_done
+                && case.target.phase.as_deref() == Some(judged_phase)
+                && !defer_emit_pin)
         {
             let (status, reason) = judge_phase(case, judged_phase, &output);
             let mut row = result(
@@ -773,7 +781,7 @@ fn run_case(
                 return row;
             }
         };
-        if case.target.phase.as_deref() == Some("emit") {
+        if case.target.phase.as_deref() == Some("emit") && !defer_emit_pin {
             let (status, reason) = judge_api_emit_success(case);
             let mut row = result(case, target, status, "emit", reason, None, started);
             row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
@@ -822,7 +830,7 @@ fn run_case(
                 );
             }
         };
-        if (case.target.phase.as_deref() == Some("emit") && mode != "roundtrip")
+        if (case.target.phase.as_deref() == Some("emit") && mode != "roundtrip" && !defer_emit_pin)
             || !output.status.success()
         {
             let (status, reason) = judge_phase(case, "emit", &output);
@@ -920,7 +928,18 @@ fn run_case(
         if (case.target.phase.as_deref() == Some("build") && !stale_build_pin)
             || !output.status.success()
         {
-            let (status, reason) = judge_phase(case, "build", &output);
+            let (status, reason) = if defer_emit_pin {
+                (
+                    "fail",
+                    Some(format!(
+                        "emit pin is stale: emission now succeeds; build phase failed: {}{}",
+                        String::from_utf8_lossy(&output.stderr),
+                        String::from_utf8_lossy(&output.stdout)
+                    )),
+                )
+            } else {
+                judge_phase(case, "build", &output)
+            };
             row["status"] = json!(status);
             row["reason"] = json!(reason);
             row["exit"] = json!(output.status.code());
@@ -970,7 +989,9 @@ fn run_case(
     row["command"] = json!({"argv":argv,"cwd":case_dir});
     row["exit"] = json!(output.status.code());
     let comparing = Instant::now();
-    let (status, reason) = if stale_build_pin {
+    let (status, reason) = if defer_emit_pin {
+        judge_stale_emit_pin(case, &output)
+    } else if stale_build_pin {
         judge_stale_build_pin(case, &output)
     } else {
         judge_phase(case, "run", &output)
@@ -1407,6 +1428,25 @@ fn judge_unexecuted_pin(case: &Case, executed: &str) -> Option<(&'static str, St
         ));
     }
     None
+}
+
+/// A successful emit is only a stale pin, not proof that the program works. Report an
+/// unexpected pass only after execution matches the full oracle; a missing oracle or a failing
+/// run keeps the row failed without inviting an automatic unpin.
+fn judge_stale_emit_pin(case: &Case, run: &Output) -> (&'static str, Option<String>) {
+    match judge_run_output(case, run) {
+        ("pass", _) => (
+            "fail",
+            Some("unexpected pass; update target expectation".to_owned()),
+        ),
+        (_, reason) => (
+            "fail",
+            Some(format!(
+                "emit pin is stale: emission now succeeds; run phase failed: {}",
+                reason.unwrap_or_default()
+            )),
+        ),
+    }
 }
 
 /// A known-fail pinned at `build` whose build now succeeds: the pin is stale. Judge
