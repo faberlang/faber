@@ -13,6 +13,8 @@
 //! state is local: no HIR mutation, diagnostics, file access, or tool execution occurs here.
 
 use super::*;
+#[cfg(test)]
+use CallScan as Calls;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local};
 
 /// Return ordinary source functions reachable under an eligibility region in this unit's entry.
@@ -41,7 +43,7 @@ fn requested_hir(hir: &radix_hir::HirModule) -> FxHashSet<DefId> {
             }
         })
         .collect();
-    let mut scan = Calls::new(false);
+    let mut scan = CallScan::new(false);
     if let Some(entry) = &hir.entry {
         scan.visit_block(entry);
     }
@@ -63,7 +65,7 @@ fn requested_hir(hir: &radix_hir::HirModule) -> FxHashSet<DefId> {
             requested.insert(id);
         }
         if let Some(body) = &function.body {
-            let mut scan = Calls::new(active);
+            let mut scan = CallScan::new(active);
             scan.visit_block(body);
             pending.extend(scan.calls);
         }
@@ -72,7 +74,7 @@ fn requested_hir(hir: &radix_hir::HirModule) -> FxHashSet<DefId> {
 }
 
 /// Per-body syntax walk carrying eligible-scope activity and locally recognized closure bodies.
-struct Calls {
+struct CallScan {
     /// Whether calls at the current syntax position inherit an authored eligibility region.
     active: bool,
     /// Direct path calls paired with their activity; duplicates are harmless to the outer worklist.
@@ -83,7 +85,7 @@ struct Calls {
     visited_closures: FxHashSet<(DefId, bool)>,
 }
 
-impl Calls {
+impl CallScan {
     /// Start a body scan with inherited activity and no closure or call history.
     fn new(active: bool) -> Self {
         Self { active, calls: Vec::new(), closures: FxHashMap::default(), visited_closures: FxHashSet::default() }
@@ -107,7 +109,7 @@ impl Calls {
     }
 }
 
-impl HirVisitor for Calls {
+impl HirVisitor for CallScan {
     /// Activate an authored eligibility block lexically, restoring inherited activity on exit.
     fn visit_block(&mut self, block: &HirBlock) {
         let before = self.active;
