@@ -18,7 +18,11 @@
 //! diagnostics occur during decoding; execution and any tensor-residency synchronization happen
 //! later through the ordinary runner helpers.
 
-use super::*;
+use super::{
+    FunctionSlots, MirAggregateFields, MirAggregateItem, MirBinOp, MirBlock, MirCollectionOp,
+    MirConstant, MirFunction, MirOperand, MirPlaceBase, MirStatement, MirStatementKind, MirValueId,
+    MirValueKind, NumericWidth, Span, TempReads, Type, TypeId, TypeTable, WidthFacts,
+};
 
 /// One selected operation with the destination and diagnostic context needed by `run_fast_op`.
 ///

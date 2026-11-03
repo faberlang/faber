@@ -117,6 +117,13 @@ pub use tensor_edge::{
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
+/// Failure after a specialized lowering path was selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LoweringFailure;
+
+/// A specialization may be inapplicable, fail after selection, or produce a value.
+type LoweringProbe<T> = Option<Result<T, LoweringFailure>>;
+
 /// A lowering or MIR-validation failure, before caller-owned diagnostic rendering.
 ///
 /// Carries unsupported constructs, missing semantic facts, construction errors, and validation
@@ -3477,7 +3484,7 @@ impl<'a> FunctionBuilder<'a> {
             return Some(result);
         }
         if let Some(result) = self.lower_union_field_assign(lhs, rhs, expr.span) {
-            return result;
+            return result.ok();
         }
 
         let fallback_ty = self.expr_ty(rhs)?;
@@ -4128,17 +4135,17 @@ impl<'a> FunctionBuilder<'a> {
         if op == HirUnOp::Neg
             && let Some(lowered) = self.lower_register_negate(operand, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         if op == HirUnOp::Not
             && let Some(lowered) = self.lower_register_not(operand, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         if matches!(op, HirUnOp::Neg | HirUnOp::Not)
             && let Some(lowered) = self.lower_lista_negate(op, operand, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         let mir_op = mir_un_op(op);
         // `-9223372036854775808`: the magnitude 2^63 has no `Int(i64)` form, but its negation is
@@ -4223,7 +4230,7 @@ impl<'a> FunctionBuilder<'a> {
         }
         // A scalar operator against a register vector or matrix unrolls per lane.
         if let Some(lowered) = self.lower_register_lift_binary(op, lhs, rhs, expr) {
-            return lowered;
+            return lowered.ok();
         }
         // List `% ÷ ⊙ ⊘` are elementwise collection ops, not scalar or glyph products.
         if matches!(
