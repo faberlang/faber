@@ -9,8 +9,8 @@ use crate::device_program::{
 use crate::kernel_plan::{
     CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
     MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,
-    MatMulSharedMemory, OobPaddingPolicy, ReduceOp, ReductionPlan, RowOpDims, SharedMemoryLayout,
-    TRANSPOSE_WORKGROUP_X, TransposePlan,
+    MatMulSharedMemory, OobPaddingPolicy, ReduceOp, ReductionPlan, RmsNormalizationPlan, RowOpDims,
+    SharedMemoryLayout, TRANSPOSE_WORKGROUP_X, TransposePlan,
 };
 use crate::layout::MirTensorStorageLayout;
 use crate::{MirFunctionId, MirScalarLayout, MirType};
@@ -266,27 +266,36 @@ fn rowop_runtime_geometry() {
 }
 
 #[test]
-fn layer_normalization_geometry_tracks_the_selected_body() {
+fn layer_normalization_geometry_tracks_the_per_element_or_row_mapped_body() {
+    // The aligned width admits the old cooperative geometry, but the Metal body has no
+    // cooperative workgroup reduction. This small tensor stays on the per-element path; the
+    // stale 32-lane signature must therefore dispatch every output rather than one group per row.
     let plan = CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
-        dims: RowOpDims::Literal { rows: 3, width: 37 },
+        dims: RowOpDims::Literal {
+            rows: 3,
+            width: 512,
+        },
         axis: 1,
         epsilon_bits: 1e-5_f32.to_bits(),
     });
     let resources = vec![
-        resource(0, MirKernelResourceAccess::Read, Some(vec![3, 37])),
-        resource(1, MirKernelResourceAccess::Write, Some(vec![3, 37])),
+        resource(0, MirKernelResourceAccess::Read, Some(vec![3, 512])),
+        resource(1, MirKernelResourceAccess::Write, Some(vec![3, 512])),
     ];
-    let shapes = [vec![3, 37], vec![3, 37]];
+    let shapes = [vec![3, 512], vec![3, 512]];
+    // The stale 32-lane signature cannot choose a workgroup-reduction geometry for this
+    // per-element body. The flat launch retains one lane per output and the conservative block.
     let expected = CallGeometry {
-        grid: [111, 1, 1],
+        grid: [1536, 1, 1],
         block: [1, 1, 1],
     };
 
-    // A stale or externally supplied 32-lane signature must not select a
-    // cooperative body whose result changes when the launch width changes.
-    let mut row_signature = unit(plan.clone(), resources.clone());
-    row_signature.launch.workgroup = MirWorkgroupSize { x: 32, y: 1, z: 1 };
-    assert_eq!(geometry_for_call(&row_signature, &shapes), Ok(expected));
+    let mut stale_row_signature = unit(plan.clone(), resources.clone());
+    stale_row_signature.launch.workgroup = MirWorkgroupSize { x: 32, y: 1, z: 1 };
+    assert_eq!(
+        geometry_for_call(&stale_row_signature, &shapes),
+        Ok(expected)
+    );
 
     let generic = unit(plan, resources);
     assert_eq!(geometry_for_call(&generic, &shapes), Ok(expected));
@@ -384,6 +393,32 @@ fn extent_product_overflow_is_an_error() {
     assert_eq!(
         geometry_for_call(&elementwise(), &shapes),
         Err(error(GEOMETRY_EXTENT_OVERFLOW, &[("resource", "2")]))
+    );
+}
+
+#[test]
+fn uncovered_plan_is_a_named_error() {
+    use MirKernelResourceAccess::{Read, Write};
+    let plan = CollectionKernelPlan::RmsNormalization(RmsNormalizationPlan {
+        dims: RowOpDims::Literal { rows: 3, width: 4 },
+        axis: 1,
+        epsilon_bits: 1e-5_f32.to_bits(),
+        width: 4,
+    });
+    let unit = unit(
+        plan,
+        vec![
+            resource(0, Read, Some(vec![3, 4])),
+            resource(1, Read, Some(vec![4])),
+            resource(2, Write, Some(vec![3, 4])),
+        ],
+    );
+    assert_eq!(
+        geometry_for_call(&unit, &[vec![3, 4], vec![4], vec![3, 4]]),
+        Err(error(
+            GEOMETRY_PLAN_NOT_COVERED,
+            &[("plan", "RmsNormalization")]
+        ))
     );
 }
 

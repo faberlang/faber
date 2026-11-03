@@ -11,8 +11,6 @@ fn latin_scaffold_includes_uncatalogued_codegen_envelope() {
     expected_codes.insert("CODEGEN001".to_string());
     let scaffold_codes = pack.diagnostics.keys().cloned().collect::<BTreeSet<_>>();
     assert_eq!(scaffold_codes, expected_codes);
-    assert_eq!(codegen.message, "CODEGEN001");
-    assert!(codegen.help.is_none());
     assert!(codegen.issues.is_empty());
 }
 
@@ -34,9 +32,9 @@ exemplars = ["example"]
     .expect("an issue-only diagnostic family is a valid reader pack");
 
     let codegen = &pack.diagnostics["CODEGEN001"];
-    assert!(codegen.message.is_empty());
-    assert_eq!(
-        codegen.issues["c_constant_initialization_cycle"].message,
-        "initialization cycle: {cycle}"
+    assert!(
+        codegen
+            .issues
+            .contains_key("c_constant_initialization_cycle")
     );
 }

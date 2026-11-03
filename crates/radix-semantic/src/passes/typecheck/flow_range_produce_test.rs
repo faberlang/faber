@@ -337,6 +337,28 @@ fn a_mutable_loop_counter_loses_its_fact_at_a_call() {
     assert_eq!(seen[2], None, "{seen:?}");
 }
 
+#[test]
+fn a_successful_conversion_inside_a_catchable_block_keeps_its_range() {
+    let source = "functio f(lista<numerus> xs, numerus index) → numerus {\n\
+        varia numerus n ← 0\n\
+        si index ≥ 0 et index ≺ xs.longitudo() {\n\
+            fac {\n\
+                sit u8 converted ← index ↦ u8\n\
+                n ← converted\n\
+            } cape err {\n\
+                n ← 0\n\
+            }\n\
+        }\n\
+        redde n\n\
+    }";
+    let seen = reads(source, "converted");
+    assert_eq!(lower_const(&seen[0]), Some(0), "{seen:?}");
+    assert!(
+        upper_key(&seen[0]).is_some_and(|(key, strict)| is_live_length(&key) && strict),
+        "the successful conversion keeps the guarded length ceiling: {seen:?}"
+    );
+}
+
 // ── lists and text ────────────────────────────────────────────────────────
 
 #[test]

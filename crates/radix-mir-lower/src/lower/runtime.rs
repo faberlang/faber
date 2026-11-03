@@ -712,6 +712,31 @@ impl FunctionBuilder<'_> {
         result
     }
 
+    /// Use the source module's canonical name when an imported Norma namespace is aliased.
+    ///
+    /// Namespace imports such as `import from "norma:sink" snk` bind `snk` locally, but
+    /// provider method identities belong to the source module (`sink`), not the local binding.
+    /// Other provider paths retain their explicitly imported item name.
+    fn imported_method_provider_item(&self, provider: &ProviderImport) -> Symbol {
+        let Some(interner) = self.context.interner else {
+            return provider.item;
+        };
+        let Some(path) = provider.module.last().map(|path| interner.resolve(*path)) else {
+            return provider.item;
+        };
+        let Some(module_name) = path.strip_prefix("norma:").filter(|name| !name.is_empty()) else {
+            return provider.item;
+        };
+        let Some(source_name) = module_name.rsplit(':').next() else {
+            return provider.item;
+        };
+        if interner.resolve(provider.item) == source_name {
+            provider.item
+        } else {
+            interner.lookup(source_name).unwrap_or(provider.item)
+        }
+    }
+
     /// Use the intrinsic registry's mutation flag to decide whether asserted receivers need
     /// write-back.
     ///
@@ -771,8 +796,9 @@ impl FunctionBuilder<'_> {
             lowered_args.extend(self.lower_hir_call_args(args)?);
             self.emit_call_shape_check(expr.id, &lowered_args, 1, expr.span)?;
             let ty = self.expr_ty(expr)?;
+            let provider_item = self.imported_method_provider_item(&target.provider);
             let mut module = target.provider.module;
-            module.push(target.provider.item);
+            module.push(provider_item);
             return Some(self.runtime_call_value(
                 MirIntrinsic::Provider(MirProvider { kind: target.provider.kind, module, name: target.canonical_name }),
                 lowered_args,
