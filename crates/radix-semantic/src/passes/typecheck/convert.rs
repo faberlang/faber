@@ -1,49 +1,45 @@
-//! Type checking for the conversion, cast, and dereference expression forms.
+//! Typechecking for explicit runtime conversions, static ascriptions, and dereferences.
 //!
-//! This file owns the expression forms that deliberately change the apparent
-//! type of a value: the runtime conversion (`↦` / `conversio`), the typed
-//! conversion and constructor syntax (`∷` / `verte`), and dereferencing a
-//! reference. It is one leaf of the typecheck pass: the expression walker in
-//! `expr.rs` calls the `check_*` entry points here, and the specialized
-//! conversion families with a law of their own live in sibling modules that
-//! `check_conversio` dispatches to — bit-word and bit-text rows (`bits.rs`),
-//! `littera` (`littera_conversio.rs`), built-in `ordo` units
-//! (`ordo_conversio.rs`), `sermo` materialization (`sermo_route.rs`), and
-//! constant integer operands (`integer_range.rs`) — plus the crate-root
-//! `lista_tensor_conversio` module shared with the MIR lowerer.
+//! `expr.rs` delegates authored `Conversio`, `Verte`, and `Deref` HIR forms here.
+//! This module owns conversion dispatch, cross-family refusals, recovery/channel
+//! checks, and target-shaped constructor checks. Specialized bit, character,
+//! ordinal, stream, and integer-constant rules live in `bits.rs`,
+//! `littera_conversio.rs`, `ordo_conversio.rs`, `sermo_route.rs`, and
+//! `integer_range.rs`. Registry enrollment belongs to the resolver and HIR
+//! lowering; implicit stores belong to `store.rs`, not this explicit-conversion
+//! dispatcher. Shared list-to-tensor admission lives in `lista_tensor_conversio`.
 //!
-//! ## Boundary
+//! Callers supply mutable HIR from the checker's analysis, with resolved
+//! definitions and declared types; operand expression types need not be filled
+//! yet. All type/index IDs and hint symbols must use the checker's `TypeTable`
+//! and interner. Alias and substitution chains must be acyclic. Declaration
+//! tables, conversion rows, and the active function/local/trap error sink must
+//! already describe the enclosing context; these methods do not establish it.
 //!
-//! Inputs are the HIR expression under the cursor and the checker's own state:
-//! the shared `TypeTable` (types and index expressions), the resolver
-//! (registered `@ conversio` rows), the interner (to read `via` hint names),
-//! and the active alternate-exit sink. Outputs are a `TypeId` for the
-//! expression, diagnostics on `self.errors`, and three side effects that
-//! lowerers read back: `route` (the built-in `ordo` row or registered function
-//! that serves a `↦` site), `pending_conversion` (a registered function that
-//! adapts a `sermo` failure payload to the use-site channel), and
-//! index-unification constraints that solve holes in bounded targets. Nothing
-//! here reads files, runs tools, or mutates state outside the checker.
+//! Entry points return a table-local `TypeId`; `expr.rs` records the enclosing
+//! expression's type. Checking can annotate or rewrite children, intern types,
+//! bind type/index holes, accumulate trap members, and append diagnostics. A
+//! conversion's `route` is reset and then records a selected ordinal builtin or
+//! registered function; `None` leaves scalar/structural lowering to consumers,
+//! not necessarily an error. Stream failure adaptation can also set the
+//! expression-scoped `pending_conversion` scratch slot; it is not a durable
+//! side table. Shape-witness conversions may rewrite the HIR target itself.
 //!
-//! ## Invariants and failure policy
+//! A successful type-target `↦` retains the resolved written target identity,
+//! including applied aliases, rather than joining source and default types.
+//! Ordinary inline defaults have the target type; a padded list-to-tensor
+//! snapshot instead checks its default as an element fill. Range-operand
+//! conversions return the range or its bound type. `∷` checks a static fact or
+//! construction, not the runtime parsing/narrowing contract of `↦`.
 //!
-//! On success `check_conversio` returns the declared target type — never a
-//! fresh join of source and recovery — and an inline `⊥` default is checked
-//! as a value of that target. The source expression is always visited, even
-//! when its type is then refused. Refusals fail closed: the arm reports a
-//! structured diagnostic whose `issue` argument names the refusal (one of the
-//! `ISSUE_*` constants below) and returns the error type, or keeps the
-//! declared target where that prevents cascading mismatches. Checking then
-//! continues; this pass accumulates diagnostics instead of aborting. Explicit
-//! escapes (`ignotum`, broad unions) are respected where the source chose
-//! them deliberately.
-//!
-//! Only contracts provable from HIR and the type table are judged here:
-//! representation, fallback coercions, and target-specific conversion code are
-//! backend work. A regex target is the one case that cannot be deferred — a
-//! regex has no literal form, so a `⊥` default for `↦ regex` is refused here.
-//! `valor ∷ T` is refused for every `T`: dynamic JSON shape is not assertable
-//! at compile time, and the sanctioned path is `↦ T` with `⊥` for recovery.
+//! Refusals append structured diagnostics and recover with the error type or
+//! retain a target type to limit cascades. A non-error return alone is not proof
+//! of admission: callers must inspect accumulated diagnostics. Mutations are
+//! not transactionally rolled back, except for the nominal-refinement trial.
+//! These checks perform no file I/O, process execution, or runtime conversion.
+//! Finalization in `finalize.rs` resolves checker facts back into HIR; later
+//! analyses qualify it for HIR consumers or `radix-mir-lower`. Byte layout,
+//! dynamic lengths, and actual conversion failures remain downstream work.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -57,9 +53,9 @@ use crate::lista_tensor_conversio::{
     resolve_bounded_lista_padded_shape, validate_lista_to_tensor_source,
 };
 
-// Named refusals of this pass. Every diagnostic below reports a structured
-// error whose `issue` argument is one of these strings; the locale pack
-// renders the prose and tests assert the issue identity, not message text.
+// Stable refusal labels owned by this module. Diagnostics carry an `issue`
+// argument for locale rendering and structured assertions; delegated checks
+// can also report labels owned by their respective modules.
 const ISSUE_INTERVALLUM_CLAMP_RECOVERY: &str = "intervallum_clamp_recovery_unsupported";
 const ISSUE_INTERVALLUM_TARGET_NOT_RANGE: &str = "intervallum_target_not_range";
 const ISSUE_INTERVALLUM_CLAMP_BOUND_MISMATCH: &str = "intervallum_clamp_bound_mismatch";
@@ -195,11 +191,11 @@ const ISSUE_JSON_GENUS_CONVERSION_REQUIRES_JSON: &str =
 const ISSUE_CONVERSION_REGISTRY_DUPLICATE_PAIR: &str = "conversio_registry_duplicate_pair";
 const ISSUE_CONVERSION_REGISTRY_BUILTIN_SHADOW: &str = "conversio_registry_builtin_shadow";
 
-/// The scalar family a type belongs to, used by the byte-oriented refusing
-/// rows and the failure-channel predicates. The octeti family covers every
-/// byte-string spelling (`octeti`, `octeti<N>`, `lista<b8>`); a cross-family
-/// scalar pair is not refused by family alone — it falls through to the
-/// backend-defined fallback rules.
+/// Scalar classification for byte refusals and failure-channel predicates.
+///
+/// `Octeti` includes the primitive and `lista<b8>`; bounded byte carriers are
+/// admitted or reclassified by individual rows, not by this enum alone.
+/// Non-byte scalar pairings generally reach the fallback after earlier checks.
 enum PrimitiveConversioFamily {
     Numerus,
     Fractus,
@@ -322,32 +318,45 @@ fn static_float_magnitude(source: &HirExpression) -> Option<f64> {
 
 /// One arithmetic widening family for scalar `∷` ascription facts.
 ///
-/// Ranks order lossless widening inside a family; distinct variants are
-/// distinct families, and mixing them is a `↦` conversion. `BF16` stays
-/// rankless: no exactness proof without soft-float arithmetic.
+/// Ranks order widening within one signedness/policy family, not across all
+/// numeric types. `Float { rank: None }` represents a policy float whose width
+/// has no widening proof here; bare `bf16` is not classified by `numeric_fact`.
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum NumericFactFamily {
+    /// Trapping signed integers, ranked by width.
     SignedInt {
+        /// Width order: i8, i16, i32, i64 map to ranks 0 through 3.
         rank: u8,
     },
+    /// Trapping unsigned integers; widening to signed needs a strictly higher rank.
     UnsignedInt {
+        /// Width order: u8, u16, u32, u64 map to ranks 0 through 3.
         rank: u8,
     },
+    /// Unsigned wrapping words, kept separate from trapping values for `∷`.
     Modular {
+        /// Unsigned carrier rank, independent of the trapping family's policy.
         rank: u8,
     },
+    /// Signed wrapping words, with the same width ordering as signed integers.
     ModularSigned {
+        /// Signed carrier rank; the enclosing family records wrapping behavior.
         rank: u8,
     },
+    /// Signed saturating words; equal width does not imply another policy's family.
     SaturatingSigned {
+        /// Signed carrier rank; the enclosing family records saturating behavior.
         rank: u8,
     },
+    /// Unsigned saturating words, widened only within this family by `admits`.
     SaturatingUnsigned {
+        /// Unsigned carrier rank; the enclosing family records saturating behavior.
         rank: u8,
     },
     /// Floating point; `rank` is `None` for `bf16`, which carries no
     /// exactness proof here.
     Float {
+        /// F16/F32/F64 ranks are 0/1/2; `None` supplies no widening proof.
         rank: Option<u8>,
     },
     /// Scaled decimal (`d64`): exact digits, its own family.
@@ -448,14 +457,20 @@ fn float_width_rank(width: NumericWidth) -> Option<u8> {
 /// A scalar numeric type as the `∷` proof law sees it: widening family plus
 /// the carrier width for the literal-holds clause.
 struct NumericFact {
+    /// Signedness, overflow policy, or real-number family used for widening.
     family: NumericFactFamily,
+    /// Explicit carrier width for literal checks; `None` for unsized primitives.
+    /// Their family rank still represents the default 64-bit carrier.
     width: Option<NumericWidth>,
 }
 
-/// Classify a scalar numeric type into its widening family, or `None` for a
-/// non-numeric type. A policy word keeps its policy's family; a ranged cell
-/// is its width's family (the range itself is judged where a value is stored
-/// into it).
+/// Classify supported scalar numerics for ascription and numeric-failure checks.
+///
+/// `None` means no fact is available, not necessarily a non-numeric type: bare
+/// `bf16` also returns `None` because `float_width_rank` excludes it. Policy
+/// floats retain an explicit width even when their float rank is absent. Integer
+/// policy words keep distinct families; ranged cells use their width and policy,
+/// leaving interval containment to the caller.
 fn numeric_fact(ty: &Type) -> Option<NumericFact> {
     let fact = |family| NumericFact {
         family,
@@ -600,8 +615,12 @@ fn float_rounding_fits(value: f64, mode: Option<&str>, (lo, hi): (i128, i128)) -
     (lo..=hi).contains(&integer)
 }
 
-/// Whether a float width can hold the value after rounding. `f16`/`bf16` have
-/// no rounding proof without soft-float arithmetic, so they hold nothing here.
+/// Test the literal-holds rule for f64/f32 widths.
+///
+/// F64 accepts the supplied value unchanged, including non-finite values; F32
+/// requires a finite value below its overflow midpoint in magnitude. F16, BF16,
+/// and non-float widths return `false`. This is a representability predicate,
+/// not an exactness test or a replacement for literal-range diagnostics.
 fn float_width_holds(width: NumericWidth, value: f64) -> bool {
     match width {
         NumericWidth::F64 => true,
@@ -615,7 +634,11 @@ fn float_width_holds(width: NumericWidth, value: f64) -> bool {
     }
 }
 
-/// Digits needed to write `value` in `radix` (zero takes one digit).
+/// Count digits needed to write `value` in `radix` (zero takes one digit).
+///
+/// The caller must supply a radix of at least two; current callers use 2, 8,
+/// or 16 from `ascii_format_radix`. Zero would divide by zero for nonzero
+/// values, and one would prevent the loop from making progress.
 fn ascii_pack_digit_count(value: u128, radix: u32) -> u64 {
     if value == 0 {
         return 1;
@@ -629,9 +652,11 @@ fn ascii_pack_digit_count(value: u128, radix: u32) -> u64 {
     digits
 }
 
-/// Element count of a literal-bounded range index (exclusive or inclusive),
-/// when both bounds are integer literals; `None` for any other shape, an
-/// overflowing inclusive end, or a negative start.
+/// Count a syntactic literal-bounded range index after conversion to `usize`.
+///
+/// Inclusive ends are incremented with checked arithmetic; reversed ranges,
+/// negative/unrepresentable bounds, overflow, or non-literal bounds yield
+/// `None`. The indexed base's bounds and actual live length are not checked.
 fn static_exclusive_range_len(index: &HirExpression) -> Option<usize> {
     let HirExpressionKind::Intervallum {
         start, end, kind, ..
@@ -674,10 +699,14 @@ fn rectangular_lista_literal_issue(error: RectangularListaLiteralError) -> &'sta
     }
 }
 
-/// Build the dual-span structured diagnostic for one coherence-registry
-/// enrollment conflict, mirroring the union duplicate-arm check: the error
-/// span merges both declarations and both source spans ride along as
-/// `first_span` / `second_span` args.
+/// Build, but do not emit, a diagnostic for conversion-registry enrollment conflicts.
+///
+/// `pair` supplies the ordered source/destination IDs from the registering
+/// resolver; the arguments render their numeric arena IDs, not type names.
+/// Duplicate rows and attempts to shadow a builtin receive distinct `issue`
+/// labels under `DefinitionDuplicate`. The primary span covers both supplied
+/// declaration spans, also retained as `first_span` / `second_span` byte ranges.
+/// The caller owns reporting; this helper changes neither registry nor checker.
 pub(crate) fn conversion_registry_conflict_error(
     pair: crate::scope::ConversionPair,
     conflict: crate::scope::ConversionRowConflict,
@@ -716,12 +745,23 @@ pub(crate) fn conversion_registry_conflict_error(
 }
 
 impl TypeChecker<'_> {
-    /// Checks a dereference and returns the referenced value's type.
+    /// Check a dereference operand and return the referenced value's type.
     ///
-    /// The operand is checked first so its own diagnostics are reported. A
-    /// resolved reference type yields its inner type; anything else is the
-    /// named `deref_requires_reference` refusal plus the error type, so an
-    /// ill-typed dereference does not poison the surrounding expression.
+    /// `expr` is the operand, not the enclosing `Deref` node; `span` anchors an
+    /// invalid-dereference diagnostic. Operand checking fills its HIR type and
+    /// may update inference state. After alias/substitution resolution, either
+    /// reference access mode yields its inner type unchanged. Access legality
+    /// beyond this type-shape check is not established here.
+    ///
+    /// # Errors
+    ///
+    /// A non-reference operand appends `deref_requires_reference` and returns
+    /// the checker's error type. Operand diagnostics are retained.
+    ///
+    /// # Panics
+    ///
+    /// Invalid type/index IDs in the supplied HIR can panic at arena lookup;
+    /// callers must use the checker's own analysis and tables.
     pub fn check_deref(&mut self, expr: &mut HirExpression, span: radix_lexer::Span) -> TypeId {
         let expr_ty = self.check_expr(expr);
         if let Type::Ref(_, inner) = self.types.get(self.resolve_inferred_type(expr_ty)) {
@@ -732,13 +772,40 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Checks a runtime value conversion (`↦` / `conversio`).
+    /// Check an authored runtime conversion (`↦` / `conversio`).
     ///
-    /// The source is always visited for diagnostics. An inline `⊥` default
-    /// expression must be a value of the declared target type `T`. This function
-    /// returns the declared target type rather than inventing a common type
-    /// between source and recovery. A built-in `ordo` row or registered
-    /// `@ conversio` pair that serves the site is written to `route`.
+    /// The source is checked before dispatch, using exact integer-constant
+    /// checking outside device functions when applicable. `target` is either a
+    /// type from this analysis or a range operand that is checked here. `params`
+    /// contains interned `via` names; an empty slice requests no hint. Callers
+    /// must supply the enclosing error sink and declaration tables in `self`.
+    ///
+    /// `recovery: None` requests the row's bare-conversion behavior; `Some` is
+    /// an authored inline `⊥` expression. Most accepting rows check it against
+    /// the declared target, but padded list-to-tensor snapshots use the element
+    /// type as a fill, and some infallible rows reject or ignore recovery.
+    /// Refused rows can return before checking the recovery expression.
+    ///
+    /// `route` is cleared on entry. An ordinal builtin or registered function
+    /// can replace it; `None` is normal for scalar and structural conversions.
+    /// Registered lookup is direct for the ordered pair, never a composed path.
+    /// Type targets normally return their resolved written identity, including
+    /// applied aliases; range clamps return the bound or range type instead.
+    /// Eligible shape witnesses rewrite `target`, and checking can mutate child
+    /// HIR, type/index inference, trap members, and stream-adaptation scratch.
+    ///
+    /// # Errors
+    ///
+    /// Unsupported pairs, invalid hints or static bounds, and incompatible
+    /// defaults/channels append structured diagnostics. Depending on the row,
+    /// recovery returns the error type or retains the target to avoid cascades;
+    /// neither a non-error return nor a populated `route` proves admission.
+    /// Dynamic lengths and runtime conversion outcomes are not evaluated here.
+    ///
+    /// # Panics
+    ///
+    /// Foreign or invalid arena IDs can panic during lookup. HIR IDs, type and
+    /// index IDs, and hint symbols must belong to the checker's analysis.
     pub fn check_conversio(
         &mut self,
         source: &mut HirExpression,
@@ -768,8 +835,9 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         let target_resolved = self.resolve_inferred_type(*target);
-        // A float constant beyond the target's finite range is a compile
-        // error, never a runtime infinity.
+        // A folded integer constant converted to float must stay within the
+        // target's finite range. This is an overflow check, not an exactness
+        // requirement: explicit conversion may still round.
         if !self.check_float_conversion_constant(source, target_resolved, span) {
             return self.error_type;
         }
@@ -844,9 +912,10 @@ impl TypeChecker<'_> {
             return result_ty;
         }
 
-        // `↦` into `wrapping<W>` / `saturating<W>` applies the target's policy
-        // (reduce mod 2^W / clamp) and cannot fail: no `⊥` recovery, no
-        // failure channel.
+        // Integer conversions into `wrapping<W>` / `saturating<W>` apply the
+        // target policy (reduce mod 2^W / clamp) without a range failure.
+        // Recovery is refused; rounded float sources can still fail on NaN
+        // or infinity and are checked separately below.
         if self.is_policy_word(target_resolved) {
             if !rounded && !self.is_policy_word_conversio_source(source_ty) {
                 self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
@@ -1249,7 +1318,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `x ↦ intervallum` / `r1 ↦ r2`: clamp; value clamp yields bound `T`, range clamp yields `intervallum<T>`.
+    /// Check a range-operand clamp and return a bound value or range type.
+    ///
+    /// The target operand must resolve to an interval with a supported runtime
+    /// integer bound. A range source must have the same interval type; a scalar
+    /// source is assignment-unified with the bound and requires unit stride,
+    /// since a plain scalar result cannot retain a step. Structural refusals
+    /// return the error type; an operand-unification diagnostic can retain the
+    /// bound type. The caller diagnoses recovery on this form.
     fn check_intervallum_clamp_conversio(
         &mut self,
         source_ty: TypeId,
@@ -1307,8 +1383,14 @@ impl TypeChecker<'_> {
         bound
     }
 
-    /// `sermo ↦ T` materialization. Source must be a `sermo` handle; `T` must
-    /// be a type the materializer policy supports.
+    /// Claim `sermo ↦ T` materialization after checking reply and target policy.
+    ///
+    /// `None` means the source is not a stream. `Some(error_type)` means a
+    /// reply mismatch or unsupported target was diagnosed; `Some(target)` can
+    /// still accompany a channel diagnostic. `propagates` is true only without
+    /// inline recovery; `faber_served` identifies a direct `Ad` source present
+    /// in the checker's handler table, selecting a text rather than value
+    /// failure payload. The caller checks any inline default.
     fn check_sermo_materialize_conversio(
         &mut self,
         source_ty: TypeId,
@@ -1365,7 +1447,12 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// `intervallum<T> ↦ lista<T>` / `intervallum<T> ↦ tensor<T>` materialization.
+    /// Check range materialization into an unbounded list or tensor.
+    ///
+    /// Target elements must equal the interval bound type, which must be a
+    /// supported runtime integer. `Some(target)` admits that type pairing, not
+    /// its runtime count; `Some(error_type)` reports an element/bound refusal.
+    /// `None` leaves non-range sources or other target families to later rows.
     fn check_intervallum_materialize_conversio(
         &mut self,
         source_ty: TypeId,
@@ -1419,7 +1506,11 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Reject `valor` conversio holdouts and async/lazy boundary crossings.
+    /// Reject unsupported `valor` extraction widths, non-text map keys, and
+    /// direct cursor/promise crossings in either direction.
+    ///
+    /// Returns only `Some(error_type)` on a diagnosed refusal or `None` to
+    /// continue; `None` is not a successful extraction or a runtime shape proof.
     fn check_valor_conversio(
         &mut self,
         source_ty: TypeId,
@@ -1510,18 +1601,19 @@ impl TypeChecker<'_> {
 
     /// `valor ↦ tabula<K, V>` needs a textus key in both directions: a
     /// conversion never parses keys, so a non-text key anywhere inside the
-    /// value being extracted is the same error. The walk mirrors
-    /// [`Self::valor_extraction_type_needs_missing_width_runtime`] so nested
-    /// `lista<tabula<numerus, V>>` shapes cannot slip through.
+    /// value being extracted is the same error. The walk follows the same
+    /// supported type forms as `valor_extraction_type_needs_missing_width_runtime`
+    /// so nested `lista<tabula<numerus, V>>` shapes cannot slip through.
     fn valor_extraction_contains_non_textus_map_key(&self, ty: TypeId) -> bool {
         let mut seen = handroll::FxHashSet::default();
         self.valor_extraction_type_has_non_textus_map_key(ty, &mut seen)
     }
 
-    /// Recursive half of `valor_extraction_contains_non_textus_map_key`:
-    /// walk every type position (element, key, value, field, union member,
-    /// applied argument) and flag any map whose key is not `textus`. `seen`
-    /// guards recursive types.
+    /// Walk the supported positions for non-text map keys: map values,
+    /// collection/wrapper elements, declared struct fields, union members, and
+    /// applied type arguments. A map's key is tested directly, not recursively.
+    /// Unmatched forms, including anonymous records and tuples, are not walked.
+    /// `seen` guards recursive types; a repeated node adds no new evidence.
     fn valor_extraction_type_has_non_textus_map_key(
         &self,
         ty: TypeId,
@@ -1573,12 +1665,13 @@ impl TypeChecker<'_> {
     }
 
     /// Recursive half of `valor_extraction_contains_unsupported_sized_numeric`.
-    /// A sized float anywhere in the target is unsupported; a sized integer
+    /// A sized float in a visited position is unsupported; a sized integer
     /// is unsupported once the position sits inside a container whose
     /// elements materialize at runtime (collections and map slots propagate
     /// the flag, struct fields do not — not verified from this file why the
-    /// field position is exempt). `seen` guards recursive types; the flag is
-    /// part of the key because it changes the verdict.
+    /// field position is exempt). Unmatched forms, including tuples and
+    /// anonymous records, are not traversed. `seen` guards recursive types;
+    /// the flag is part of the key because it changes the verdict.
     fn valor_extraction_type_needs_missing_width_runtime(
         &self,
         ty: TypeId,
@@ -2173,7 +2266,7 @@ impl TypeChecker<'_> {
         Some(self.error_type)
     }
 
-    /// The mirror of [`Self::check_lista_to_textus_conversio`]: a string does
+    /// Mirror of `check_lista_to_textus_conversio`: a string does
     /// not become a list of anything — the element type does not say which
     /// encoding it is. `textus ↦ lista<bN>` is the encoded text row and is
     /// handled earlier by `check_bits_text_conversio`; a registered user
@@ -2269,9 +2362,13 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// `octeti ↦ W via Be|Le` is allowed when width is 2/4/8 and a
-    /// static window matches. Without Be/Le, or on i8/u8/unsized numerus,
-    /// the family reject stays.
+    /// Check scalar integer byte decoding's hint and statically known length.
+    ///
+    /// `None` means no static refusal, not a known live length: unknown lengths
+    /// remain runtime checks. A hinted `inf` target accepts any byte count;
+    /// bounded integer targets require 2/4/8-byte endian widths. A literal or
+    /// index window must match exactly, while a bounded carrier's capacity is
+    /// only an upper bound and is refused only when too small.
     fn octeti_to_numerus_issue(
         &self,
         source: &HirExpression,
@@ -2299,9 +2396,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `octeti ↦ W via Be|Le` is allowed only for the exact IEEE width
-    /// and a static window that matches it. Without Be/Le, or on f16/unsized
-    /// fractus, the family reject stays.
+    /// Check scalar float byte decoding for an explicit endian hint and f32/f64
+    /// width. A known literal/window length must match exactly; a literal
+    /// bounded capacity need only be large enough. `None` leaves the live byte
+    /// count to runtime, rather than proving that it equals the target width.
     fn octeti_to_fractus_issue(
         &self,
         source: &HirExpression,
@@ -2349,9 +2447,11 @@ impl TypeChecker<'_> {
             .any(|param| matches!(interner.resolve(*param), "be" | "Be"))
     }
 
-    /// Whether a `Be` or `Le` clause is among the conversion's `via` params.
-    /// With no interner available the params cannot be resolved and no hint
-    /// is seen.
+    /// Whether any `via` parameter names `be`, `Be`, `le`, or `Le`.
+    ///
+    /// Symbols must come from the checker's interner. An empty slice or absent
+    /// interner yields `false`; this membership query does not reject extra or
+    /// conflicting hint names, validate width, or emit diagnostics.
     pub(super) fn conversio_has_endian_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -2361,13 +2461,17 @@ impl TypeChecker<'_> {
             .any(|param| matches!(interner.resolve(*param), "be" | "Be" | "le" | "Le"))
     }
 
-    /// The rounding rule of `↦`. A float or decimal source into an
-    /// integer-family target (`numerus`, sized integers, `inf`, `wrapping`
-    /// and `saturating` words) needs a `via Floor|Ceil|HalfEven|Trunc` hint;
-    /// the bare conversion is the named `float_to_integer_requires_rounding`
-    /// error. A rounding hint on any other pairing is the unknown-hint error.
-    /// `Ok(true)` means a rounding hint was accepted; the conversion then
-    /// continues down the ordinary (failable) numeric rows.
+    /// Require explicit rounding for classified real-to-integer conversions.
+    ///
+    /// A float/decimal fact paired with an integer-family target (`numerus`,
+    /// sized integers, `inf`, wrapping/saturating words) needs a recognized
+    /// `Floor`/`Ceil`/`HalfEven`/`Trunc` hint. Missing rounding and rounding on
+    /// an inapplicable pair receive different named diagnostics.
+    /// `Ok(true)` means a rounding hint was accepted; `Ok(false)` means this
+    /// pair does not require rounding and none was supplied. `Err(())` means
+    /// the missing/inapplicable hint diagnostic has already been appended.
+    /// Recognition depends on `numeric_fact` and the available interner; this
+    /// helper does not reject unrelated extra hints.
     fn check_rounding_conversio(
         &mut self,
         source_ty: TypeId,
@@ -2413,10 +2517,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Named reject for conversio `via` hints aimed at a decimal numerus
-    /// target — `textus ↦ d64 via Hex`, `octeti ↦ d64 via Be`, and every other
-    /// hint spelling: radix parse and endian unpack are integer-family
-    /// machinery, and a scaled decimal has no radix digits or byte order.
+    /// Select the radix/endian refusal for a direct decimal numerus target.
+    ///
+    /// Only recognized `Hex`/`Bin`/`Oct` and `Be`/`Le` spellings are refused;
+    /// other hints, an absent interner, or another target produce `None`.
+    /// Radix parsing and endian unpacking are integer-family operations here,
+    /// not a decimal representation choice.
     fn decimal_target_hint_issue(
         &self,
         target_resolved: TypeId,
@@ -2440,10 +2546,15 @@ impl TypeChecker<'_> {
             })
     }
 
-    /// `n ↦ ascii<N> via Hex|Bin|Oct`: N is digit width; Hex/Bin/Oct are `via`
-    /// format hints carried in conversio params. Float sources reject; a
-    /// const-foldable negative or overflowing source fail-closes at typecheck
-    /// unless `⊥` default is present (runtime still fail-closes).
+    /// Recognize integer digit packing into `ascii<N>` with a radix hint.
+    ///
+    /// `N` supplies digit capacity, not the format; the first recognized hint
+    /// selects radix 2, 8, or 16. Direct decimal and non-integer-family sources
+    /// are refused. Without recovery, a syntactic negative/oversized literal
+    /// is a static error. With recovery those failures remain runtime outcomes.
+    /// A nonnegative integer literal can constrain a capacity hole to its digit
+    /// count; runtime sources leave the hole for finalization to diagnose.
+    /// `None` means no format hint or a target outside this row.
     fn check_ascii_format_pack_conversio(
         &mut self,
         source: &HirExpression,
@@ -2584,7 +2695,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Reject async/sync `promissum` boundaries unless both sides are `promissum`.
+    /// Reject a crossing involving exactly one direct `Type::Promissum`.
+    ///
+    /// Both-promises and neither-promise pairs return `None` for continued
+    /// checking. `PromissumFailable` is not classified by this particular guard;
+    /// it is recognized separately by the `valor` and collection checks.
     fn check_promissum_conversio_boundary(
         &mut self,
         source_ty: TypeId,
@@ -2608,7 +2723,12 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Validate dense/sparse representation `↦` pairs.
+    /// Validate dense/sparse representation pairs without claiming a result.
+    ///
+    /// A tensor/sparse pair needs equal elements and locally unifiable shapes;
+    /// any other pairing involving sparse storage is refused. `None` covers
+    /// both an admitted pair and an unrelated pair, so dispatch must continue.
+    /// `Some(error_type)` means a named refusal was appended.
     fn check_sparse_tensor_conversio(
         &mut self,
         source_ty: TypeId,
@@ -2641,7 +2761,12 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Validate tensor `↦` pairs: element-width bridges, scalar-extract holdouts.
+    /// Reject tensor/scalar crossings and incompatible tensor/tensor pairs.
+    ///
+    /// Tensor pairs need locally unifiable shapes and the numeric-width
+    /// helper's element-conversion permission. `None` means no refusal here,
+    /// including for unrelated pairs; it does not settle recovery or channels.
+    /// `Some(error_type)` reports the first applicable shape/element refusal.
     fn check_tensor_conversio(
         &mut self,
         source_ty: TypeId,
@@ -2826,8 +2951,15 @@ impl TypeChecker<'_> {
         index_unifier.unify(from_shape, to_shape).is_ok()
     }
 
-    /// Validate cross-collection `↦` pairs. Returns `Some(error_type)` when the
-    /// conversion is rejected; `None` when checking should continue.
+    /// Admit or refuse collection-family crossings after the specialized rows.
+    ///
+    /// `Some(error_type)` is a diagnosed refusal; `None` means continue, either
+    /// because the pair is unrelated or because this guard admitted it. Flat
+    /// list-to-tensor admission can add target-hole constraints and intern the
+    /// MIR shape carrier; nested literals are rechecked with target-derived
+    /// element context before rectangularity analysis. Remaining families use
+    /// slot equality, not element conversion. This guard does not check runtime
+    /// counts or settle defaults/channels.
     fn check_collection_conversio(
         &mut self,
         source: &mut HirExpression,
@@ -3204,8 +3336,10 @@ impl TypeChecker<'_> {
         Some(self.error_type)
     }
 
-    /// The nested `lista<lista<T>>` type a rank-2 tensor target implies, used
-    /// as the expected type when typing the nested literal.
+    /// Build `lista<lista<T>>` from a tensor target's element type for contextual
+    /// literal checking. This interns both list types without checking rank;
+    /// rectangularity analysis owns the rank-two restriction. `None` means
+    /// the supplied target is not directly a tensor.
     fn expected_nested_lista_literal_type(&mut self, target_resolved: TypeId) -> Option<TypeId> {
         let Type::Tensor(elem, _) = self.types.get(target_resolved).clone() else {
             return None;
@@ -3319,11 +3453,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The explicit ASCII buffer bridges. Bounded values copy their valid
-    /// prefix into an unbounded carrier; the reverse direction is fallible and
-    /// keeps the declared capacity for the host carrier to enforce.
-    /// `ascii<N> ↔ ascii<M>` resizes by copying the initialized prefix with a
-    /// fail-closed overflow when the payload outgrows the target capacity.
+    /// Recognize a bounded ASCII bridge, leaving value copying to lowering.
+    ///
+    /// Covers bounded-to-bounded resizing, bounded-to-bare ASCII/text, and bare
+    /// ASCII-to-bounded. It does not prove a live prefix fits the destination;
+    /// only literal overflow is checked separately by this dispatcher.
     fn is_bounded_ascii_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
         matches!(
             (
@@ -3339,9 +3473,14 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Fail-closed overflow for literal sources: a string literal entering a
-    /// bounded carrier must fit within the declared capacity. Non-literal
-    /// sources keep the runtime-carrier overflow contract.
+    /// Diagnose literal overflow into the matching bounded string family.
+    ///
+    /// ASCII literals measure decoded bytes; text literals count Unicode scalar
+    /// values, not UTF-8 bytes. Only a matching literal kind, available payload,
+    /// and resolved literal capacity permit the static comparison. `None` means
+    /// no overflow was established, including missing facts or decode failure;
+    /// `Some(error_type)` carries a capacity diagnostic. Other cases remain
+    /// subject to their literal diagnostics and runtime carrier checks.
     fn check_bounded_string_literal_overflow(
         &mut self,
         source: &HirExpression,
@@ -3522,10 +3661,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Fallthrough conversio: scalar-to-scalar, valor extraction, collection
-    /// conversions, and same-type conversions are allowed by backend-defined
-    /// rules. Nominal types (struct, enum, func) converted to unrelated
-    /// scalars are rejected here.
+    /// Admit fallback only after specialized refusals have had precedence.
+    ///
+    /// Equality, dynamic/unknown/parameter escapes, structural families, and
+    /// recognized scalar pairs can continue to lowering. Records and saturating
+    /// words have narrower rules before those escapes. This is not a complete
+    /// conversion table: returning `true` relies on the earlier family guards
+    /// and establishes neither a runtime representation nor infallibility.
     fn conversio_fallback_allowed(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
         let source = self.resolve_inferred_type(source_ty);
         let target = target_resolved;
@@ -3626,9 +3768,11 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Resolve a type through any chain of alias applications to the
-    /// underlying type. Unlike `resolve_inferred_type`, this peels aliases
-    /// only: an inference variable is returned as-is.
+    /// Walk only `Type::Alias` wrappers to their underlying type.
+    ///
+    /// Applied aliases, access markers, and inference substitutions are not
+    /// expanded here. The caller must ensure an acyclic alias chain; unlike
+    /// `resolve_inferred_type`, this query leaves inference variables untouched.
     fn peel_alias_chain(&self, ty: TypeId) -> TypeId {
         let mut ty = ty;
         while let Type::Alias(_, inner) = self.types.get(ty) {
@@ -3637,9 +3781,11 @@ impl TypeChecker<'_> {
         ty
     }
 
-    /// Whether the type is a `wrapping`/`saturating` word: a policy target
-    /// that reduces mod 2^W or clamps instead of trapping, and whose
-    /// conversion rows never fail.
+    /// Whether a type selects wrapping or saturating integer target behavior.
+    ///
+    /// Peels alias wrappers, including ranged cells with either policy. This
+    /// classification says nothing about source finiteness: rounded float
+    /// sources have a separate NaN/infinity failure check.
     fn is_policy_word(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.peel_alias_chain(ty)),
@@ -3713,7 +3859,7 @@ impl TypeChecker<'_> {
     ///
     /// Identical Record↔Record `↦` stays (equals). Ratio↔genus and
     /// genus↔ratio take the structural path only when
-    /// [`Self::record_genus_conversion_is_structural`] proves the field sets
+    /// `record_genus_conversion_is_structural` proves the field sets
     /// match; mismatched Record↔genus and Record↔Record reconstruct.
     fn record_conversion_requires_reconstruction(
         &self,
@@ -3758,9 +3904,19 @@ impl TypeChecker<'_> {
             })
     }
 
-    /// Bare failable `↦` propagates through the active alternate-exit channel.
-    /// The propagated payload is text, so reject incompatible channels at
-    /// typecheck instead of letting Rust codegen or the MIR runner rediscover it.
+    /// Check text-channel propagation for a bare conversion in a known
+    /// failable family.
+    ///
+    /// Call only after row admission and without an inline default. The family
+    /// predicate does not account for numeric narrowing, stream payload policy,
+    /// or a registered row's declared payload; callers check those separately.
+    /// A non-failable or unrecognized pair does nothing.
+    ///
+    /// # Errors
+    ///
+    /// For a recognized failable pair, delegates to `check_text_failure_channel`
+    /// to infer a sink or report an absent/incompatible one. This returns no
+    /// success token: diagnostics and inference changes stay on the checker.
     pub(super) fn check_conversio_propagation_channel(
         &mut self,
         source_ty: TypeId,
@@ -3797,8 +3953,18 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// A bare failable `↦` propagates its text failure payload through the
-    /// active alternate-exit channel, which must accept `textus`.
+    /// Check or infer the active sink for a text-valued conversion failure.
+    ///
+    /// Call only for a bare, potentially failable row whose payload is text.
+    /// Trap sinks accumulate a text member; an inference sink binds to text.
+    /// Concrete sinks must be exactly `textus` or the `ignotum` escape after
+    /// outer resolution, rather than merely broadly assignable from text.
+    ///
+    /// # Errors
+    ///
+    /// Without a sink, reports the handler requirement unless in the entry
+    /// frame. An incompatible sink appends a structured channel diagnostic.
+    /// Inference/trap unification can also diagnose; no rollback is performed.
     pub(super) fn check_text_failure_channel(
         &mut self,
         source_ty: TypeId,
@@ -3845,16 +4011,25 @@ impl TypeChecker<'_> {
         self.invalid_conversion(ISSUE_CONVERSIO_FAILURE_CHANNEL_TEXTUS_REQUIRED, span);
     }
 
-    /// A bare failable `sermo ↦ T` materialization propagates the leaf failure
-    /// record (`valor`, holding `kind` and `path`), except for a route served by
-    /// a visible Faber handler, whose thrown failure is `textus`. For a leaf
-    /// failure, the active channel can accept `valor` via the `ignotum` escape,
-    /// a `valor` channel, or a registered `@ conversio` row from `valor` to the
-    /// declared channel type. The row's own `⇥ E` composes
-    /// through the use-site channel exactly as `reject_failable_call` does,
-    /// and its function is recorded on `pending_conversion` so lowering applies
-    /// it. Without an active channel the hard-failure posture stands: the
-    /// materialization panics (or is caught by a surrounding `fac`/`cape`).
+    /// Check the failure payload of a bare stream materialization.
+    ///
+    /// `faber_served` selects text for a direct source served by a visible Faber
+    /// handler. Otherwise the payload is `valor`: trap sinks accumulate that
+    /// member, inference sinks bind to it, and concrete `valor`/`ignotum` sinks
+    /// accept it directly. Another concrete sink needs a direct registered
+    /// `valor`-to-sink function; its own declared failure channel must compose
+    /// through the same sink before its ID is placed in `pending_conversion`.
+    ///
+    /// That ID is expression-scoped checker scratch, not a field on `Conversio`.
+    /// The expression walker saves/restores the slot, while MIR's runtime
+    /// conversion lowering selects a stream failure row from analyzed metadata.
+    /// This helper does not create a persistent adaptation witness in HIR.
+    ///
+    /// # Errors
+    ///
+    /// Missing/incompatible adaptation or channel composition appends a
+    /// diagnostic and leaves no new pending ID. An absent active sink is allowed
+    /// without a diagnostic; downstream lowering owns unhandled failure.
     pub(super) fn check_sermo_failure_channel(
         &mut self,
         source_ty: TypeId,
@@ -3915,17 +4090,25 @@ impl TypeChecker<'_> {
         self.invalid_conversion(ISSUE_CONVERSIO_FAILURE_CHANNEL_VALUE_REQUIRED, span);
     }
 
-    /// Compose a registered row's declared `⇥ E` channel through the active
-    /// use-site channel.
+    /// Check a registered function's declared failure payload against the sink.
     ///
-    /// A bare `↦` through a registered row whose conversion function declares
-    /// `⇥ E` propagates failure with payload type `E`. The use-site channel
-    /// must accept `E`: either `E` is assignable to the sink type, the sink is
-    /// the `ignotum` escape, or the sink is an inference variable unified with
-    /// `E`. A mismatch retains the SEM010-shaped `failable_call_conversion_absent`
-    /// diagnostic with the declared channel as `source` and the use-site
-    /// channel as `destination`. Returns `false` when the mismatch was
-    /// reported.
+    /// `channel` is the row function's declared `⇥ E` type in this checker's
+    /// arena, not its normal result type. Inference sinks are assignment-unified
+    /// with `E`; concrete sinks accept it through `ignotum` or assignability.
+    /// There is no search for another adaptation row. Trap sinks use their
+    /// current sink type through the same path as other sinks.
+    ///
+    /// Returns `true` when no concrete mismatch was reported, including when
+    /// there is no active sink or inference unification was attempted. Callers
+    /// must enforce handler presence separately and still inspect diagnostics;
+    /// this boolean is not proof that unification produced none.
+    ///
+    /// # Errors
+    ///
+    /// A concrete mismatch appends `failable_call_conversion_absent` with the
+    /// declared `source` and sink `destination` types, then returns `false`.
+    /// Inference unification can append a channel-type diagnostic but retains
+    /// `true`, so all errors must be read from the checker.
     pub(super) fn check_registered_row_channel(
         &mut self,
         channel: TypeId,
@@ -3970,10 +4153,14 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Whether a bare numeric `↦` into a trapping integer type can fail at run
-    /// time: integer narrowing or signedness change, float -> integer, and
-    /// decimal -> integer. Widening and a literal proven to fit cannot fail.
-    /// Policy-word targets (`wrapping`/`saturating`) never reach here.
+    /// Classify numeric range failures left for a bare admitted conversion.
+    ///
+    /// Bounded trapping targets can fail on narrowing, signedness changes,
+    /// rounded floats, or decimal values unless a literal/range proof suffices.
+    /// `inf` targets only fail for non-finite floats; `inf`-to-decimal has its
+    /// own carrier bound. Returns `false` when either type has no `NumericFact`,
+    /// so this predicate is not a total proof of numeric infallibility. Policy
+    /// targets are handled before this query, and hint admission is separate.
     fn numeric_conversio_can_fail(
         &self,
         source: &HirExpression,
@@ -4186,9 +4373,15 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Validate object-literal `∷` field entries before typing the placeholder source.
+    /// Validate extracted object entries without checking the placeholder source.
     ///
-    /// Returns `Some(target)` when entries own the evidence (struct/map shapes).
+    /// `Some(entries)`, including an empty vector, means lowering supplied
+    /// constructor fields rather than an ordinary source expression. Struct
+    /// targets substitute applied arguments; record targets require their
+    /// declared field set; map/ledger targets check key and value slots.
+    /// Returns `Some(type)` when this path owns checking, possibly after errors
+    /// or value-slot refinement. `None` means no entries or an unsupported
+    /// target shape, so the caller continues with ordinary source checking.
     fn check_verte_object_entries(
         &mut self,
         target_resolved: TypeId,
@@ -4285,7 +4478,19 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Require inline `⊥` default to be a value of the conversio target type `T`.
+    /// Check an inline `⊥` expression as a value of the caller-selected slot.
+    ///
+    /// Usually `target_resolved` is the conversion target; padded tensor
+    /// snapshots pass the element type instead. The `ConversionDefault` store
+    /// site supplies contextual literal typing and normal store coercions,
+    /// then assignment unification checks the resulting value against the slot.
+    /// This does not decide whether the enclosing row permits recovery.
+    ///
+    /// # Errors
+    ///
+    /// Retains expression/store diagnostics and appends
+    /// `conversio_recovery_type_mismatch` if final assignment fails. Child HIR
+    /// and inference changes remain even when the default is ill typed.
     pub(super) fn note_conversio_recovery_checked(
         &mut self,
         recovery: &mut HirExpression,
@@ -4304,10 +4509,12 @@ impl TypeChecker<'_> {
         );
     }
 
-    /// Validates `↦ regex` operand shapes and rejects structurally empty `⊥` default.
+    /// Check text/ASCII operands for `↦ regex` and reject any inline default.
     ///
-    /// Returns `Some(error_type)` when the operand type is invalid; `None` when
-    /// checking should continue toward the declared regex target.
+    /// Invalid source types return `Some(error_type)`. An ASCII operand is
+    /// assignment-unified with text; recovery is diagnosed without inspecting
+    /// its expression. Both cases can append diagnostics and still return
+    /// `None`, meaning dispatch continues rather than proving acceptance.
     fn check_regex_conversio(
         &mut self,
         source: &mut HirExpression,
@@ -4329,28 +4536,48 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
 
-        // WHY: the `⊥` default slot is structurally empty for `↦ regex`.
-        // Every coherent `↦ T ⊥ <value>` form requires a recovery of type T
-        // (e.g. `"bad" ↦ numerus ⊥ 0`). `regex` has no literal form; its
-        // only constructor is the failable conversion itself, so a recovery
-        // would have to be another `pat ↦ regex` — recursion with no base.
-        // The conversion itself is failable (an invalid pattern fails to
-        // compile at run time): a bare `↦ regex` follows the ordinary text
-        // failure channel, see `conversio_can_propagate_failure`.
+        // Recovery is prohibited for this row independently of how regex
+        // values are constructed: literal-pattern typing lives elsewhere.
+        // Do not infer that the target has no values from this guard. A bare
+        // conversion can still fail to compile its pattern at runtime and
+        // therefore follows the text-channel predicate below.
         if recovery_present {
             self.invalid_conversion(ISSUE_REGEX_RECOVERY_UNSUPPORTED, span);
         }
         None
     }
 
-    /// Checks `∷` / `verte` typed conversion and construction forms.
+    /// Check static ascription (`∷` / `verte`) and target-shaped construction.
     ///
-    /// The resolved target type decides the validation mode. Inference targets
-    /// unify with the source because there is no concrete shape to validate yet.
-    /// Constructor sources receive the effective nominal target as expected
-    /// context so generic union/class construction substitutes applied type
-    /// args into field payloads. The enclosing `expected` supplies witnesses
-    /// when the declared target is a bare generic name.
+    /// `target` and any `expected` type must use this checker's arena. `entries`
+    /// is `Some`, even if empty, for extracted object-constructor fields whose
+    /// source is a placeholder; handled entries bypass source checking. `None`
+    /// checks `source` as an expression. Context is supplied selectively for
+    /// constructors, policy cells, empty/optional/map-slot lists, and JSON data.
+    ///
+    /// `expected: None` means no enclosing expected type. When present it can
+    /// supply generic constructor witnesses, but it does not replace a concrete
+    /// authored target arbitrarily. Bare generic construction can intern an
+    /// applied target, and unresolved target holes unify with source evidence.
+    /// `valor` sources are refused rather than statically asserting their shape.
+    ///
+    /// Returns the effective target in most paths, or a refined map/ledger or
+    /// unified inference result where applicable. The expression walker records
+    /// this result and canonicalizes a target containing raw inference IDs;
+    /// this by-value `target` parameter cannot itself update that HIR field.
+    /// Checking can rewrite children, add types, and bind inference variables.
+    ///
+    /// # Errors
+    ///
+    /// Invalid entries, cross-container ascriptions, and unprovable numeric or
+    /// nominal facts append structured diagnostics. Many such paths retain the
+    /// effective target to avoid cascades, while dynamic `valor` returns the
+    /// error type. Inspect diagnostics rather than treating the result as proof.
+    ///
+    /// # Panics
+    ///
+    /// Invalid type/index IDs can panic at arena lookup. The source, entries,
+    /// expected type, and declaration metadata must belong to one analysis.
     pub fn check_verte(
         &mut self,
         source: &mut HirExpression,
@@ -4429,11 +4656,10 @@ impl TypeChecker<'_> {
         let map_slot_list_source = list_target
             && matches!(&source.kind, HirExpressionKind::Array(_))
             && self.list_slot_carries_map(effective_target);
-        // WHY: a `Verte` whose source is a JSON object literal names its data
-        // type even when no typed cell is present. A later unit makes an
-        // absent expected type on that source a named error, so the check must
-        // not pass `None`; a non-map expected type makes
-        // `check_json_valor_literal` return `json` exactly as `None` does.
+        // A `Verte` over a JSON object names its data type without requiring
+        // an enclosing typed cell. Supply `json` rather than `None` so the
+        // literal checker does not diagnose missing context; map and nominal
+        // construction above still receive their more specific expectations.
         let json_object_source = matches!(
             &source.kind,
             HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(_)))
@@ -4548,13 +4774,15 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Enforce the proof law on scalar numeric `∷` targets: the ascription
-    /// must state a provable fact — an integer literal the
-    /// target width holds, a float literal that rounds to a finite value at
-    /// the target width, or lossless widening inside one arithmetic family.
-    /// Narrowing, float precision loss, and int↔float are conversions and take
-    /// `↦`. Sources outside these families (valor, unresolved shapes, error) keep
-    /// their own law.
+    /// Check numeric `∷` evidence when both types have `NumericFact` entries.
+    ///
+    /// Literal containment, float-width representability, and permitted
+    /// same-family widening are facts; narrowing or crossing real/integer
+    /// families requires runtime `↦`. Ranged targets additionally need literal
+    /// containment or assignability. Error, inference, and unclassified types
+    /// return without a diagnostic here, so this helper does not prove every
+    /// numeric-looking ascription. It appends errors without changing the
+    /// caller's chosen result type.
     fn check_verte_numeric_fact(
         &mut self,
         source: &HirExpression,
@@ -4713,16 +4941,17 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Whether an applied source type still holds an inference id in an
-    /// argument position.
+    /// Detect raw type-inference IDs in supported type positions.
     ///
-    /// The id is inspected raw, without substitution resolution: a generic
-    /// call's result keeps the call-site infer id even after the witness has
-    /// been solved, so `Box<?>` is table-distinct from `Box<numerus>` although
-    /// `?` already names `numerus`. That stale id is the only difference
-    /// unification must bridge, and a source with no infer id at all is a
-    /// plain nominal pair the law judges as before. Container and applied
-    /// argument shapes are walked so a nested stale id is caught too.
+    /// Deliberately does not chase substitutions: a solved call-site ID can
+    /// still distinguish `Box<?>` from its canonical `Box<numerus>` entry.
+    /// Nominal refinement uses this to decide whether to try unification;
+    /// `expr.rs` also uses it to canonicalize the stored `Verte` target after
+    /// checking. `true` therefore does not mean a witness is still unsolved.
+    ///
+    /// Walks supported container, union, tuple, alias, and applied type slots
+    /// with a cycle guard. Size arguments/index holes and declared nominal
+    /// field tables are not traversed; `false` is not a full finalization test.
     pub(super) fn verte_type_has_inference_hole(&self, ty: TypeId) -> bool {
         let mut seen = FxHashSet::default();
         self.verte_type_has_inference_hole_inner(ty, &mut seen)
@@ -5123,8 +5352,15 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Validate tabula `verte` entries. Returns a fully inferred map type when
-    /// the declared value slot is still `infer` and entry values supplied evidence.
+    /// Check map/ledger entries and optionally refine an inferred value slot.
+    ///
+    /// Bare/string keys supply text, computed keys and values use element-store
+    /// context, and spreads must be maps or ledgers with compatible slots.
+    /// `None` means the declared value slot is already concrete, not that
+    /// checking failed. For an unresolved slot, returns a same-family carrier
+    /// whose value is the sole observed type, an interned union of observations,
+    /// or the original hole when entries provide none. Errors can accompany
+    /// either result, and key-slot refinement is left to ordinary unification.
     fn check_verte_map_target(
         &mut self,
         entries: &mut [HirObjectField],
@@ -5233,9 +5469,10 @@ impl TypeChecker<'_> {
     }
 }
 
-/// The (element, shape) pair of a dense↔sparse pairing — `tensor` against
-/// `sparsa` in either direction; `None` when the pair is not a tensor
-/// against a sparsa.
+/// Decomposed source and target of a dense/sparse pairing, in that order:
+/// `(source element, source shape, target element, target shape)`.
+/// `None` means the pair is not tensor-versus-sparse in either direction.
+/// No element equality or shape compatibility is established by decomposition.
 fn sparse_tensor_pair(
     source: &Type,
     target: &Type,
@@ -5253,11 +5490,12 @@ fn sparse_tensor_pair(
 /// slot (or key/value slots for a map). A `None` slot means the family has
 /// no such position.
 struct CollectionConversioShape {
+    /// Coarse family used for dispatch and diagnostic spelling, not a full type.
     family: CollectionConversioFamily,
-    /// Element slot, for the families that have one.
+    /// Element/result slot for non-map families; `None` for maps.
     elem: Option<TypeId>,
-    /// Key slot of a map.
+    /// Map key slot; `None` for every other family.
     key: Option<TypeId>,
-    /// Value slot of a map.
+    /// Map value slot; `None` for every other family.
     value: Option<TypeId>,
 }
