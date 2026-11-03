@@ -605,6 +605,9 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // HostError `Display` contract: `{code}: {message}` rendering, pinned
         // in its own file; every other HostError test asserts code and args.
         || rel == "crates/radix-device-core/src/error_display_test.rs"
+        // Renderer contract: the eligibility report's INFO001 issue row must
+        // resolve to nonempty localized message text in both installed packs.
+        || rel == "crates/faber/src/package/device_eligibility_report_test.rs"
 }
 
 fn display_relative(root: &Path, path: &Path) -> String {

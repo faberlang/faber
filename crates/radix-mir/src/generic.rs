@@ -893,9 +893,8 @@ pub fn instantiate_generic_type_with_shapes_with_index(
     span: Span,
     index: &ExistingTypeIndex,
 ) -> Result<MirType, MirGenericError> {
-    let mut walk = types;
     let instantiated = instantiate_type_id(
-        &mut walk,
+        types,
         ty.semantic_id(),
         generic_bindings,
         shape_bindings,
@@ -1057,9 +1056,9 @@ impl InstantiateWalk for &TypeTable {
     }
 }
 
-impl InstantiateWalk for &mut TypeTable {
+impl InstantiateWalk for TypeTable {
     fn get(&self, ty: TypeId) -> Type {
-        (**self).get(ty).clone()
+        TypeTable::get(self, ty).clone()
     }
 
     fn resolve(

@@ -12,7 +12,9 @@
 //! in `Runner::invoke_call`; runtime errors retire a generator and propagate as `RunnerError`.
 //! Resumption executes MIR against this runner's program, validation context, limits, and host,
 //! so it can perform any effects of that program. This module does not itself open files or
-//! launch processes. Frame-stack execution and parking live in `lib.rs`.
+//! launch processes. Runtime failures are returned to the interpreter, not rendered here.
+//! Frame-stack execution and parking live in `lib.rs`; in particular, parking preserves the
+//! generator's eligibility scopes rather than inheriting permission from a later resumer.
 
 use super::{Frame, Host, Runner, RunnerError, Value};
 use crate::sermo::SermoValue;
@@ -29,6 +31,12 @@ use std::rc::Rc;
 /// runner with the same program, type table, and validation metadata; the handle does not carry
 /// those tables. Dropping the last handle releases the frame and its slots without further pulls.
 /// All mutation is internal through `RefCell`; this is not a thread-transfer handle.
+///
+/// # Panics
+///
+/// Internal state borrows panic on conflicting re-entry. Pulling normally releases the borrow
+/// before execution, so a recursive pull sees no parked generator rather than borrowing its frame
+/// twice. A conversation's own borrow and terminal rules are owned by `sermo.rs`.
 #[derive(Clone)]
 pub struct GeneratorCursor(Rc<RefCell<CursorState>>);
 
@@ -79,7 +87,8 @@ impl GeneratorCursor {
     /// Park an unstarted generator frame with an empty stepped cache and no terminal error.
     ///
     /// The caller must mark the frame as a generator and initialize its parameters before passing
-    /// ownership here. Construction does not execute the frame.
+    /// ownership here. Construction does not execute the frame or reset its eligibility state;
+    /// `runtime.rs` and `sermo.rs` clear inherited permission when creating generator frames.
     pub(crate) fn new(frame: Frame) -> Self {
         Self(Rc::new(RefCell::new(CursorState {
             frame: Some(frame),
@@ -126,7 +135,8 @@ impl GeneratorCursor {
     /// Clone the current stepped item and acknowledge it as read.
     ///
     /// `index` is zero-based and must be exactly one less than the successful stepped-pull count.
-    /// Repeated reads of that same item are allowed; reads never resume the source.
+    /// Repeated reads of that same item are allowed; reads never resume the source. Cloning a
+    /// cached container can share its interior, so this is not a deep snapshot of the item.
     ///
     /// # Errors
     /// Returns an internal error for any index other than the most recent step, or for a missing
@@ -164,7 +174,7 @@ impl fmt::Debug for GeneratorCursor {
 }
 
 impl PartialEq for GeneratorCursor {
-    /// Identity: two handles are equal only when they share one generator.
+    /// Identity: two handles are equal only when they share one cursor state, for either source.
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -180,6 +190,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// # Errors
     /// Propagates interpreter or conversation errors from the pull. Resumption can execute host
     /// effects; repeated probes of an unread item perform no further source work.
+    ///
+    /// # Panics
+    ///
+    /// The successful-pull counter is not checked for overflow; walks must have representable
+    /// stepped lengths. Conflicting cursor borrows panic as described on `GeneratorCursor`.
     pub(crate) fn cursor_step_length(
         &mut self,
         cursor: &GeneratorCursor,
@@ -252,9 +267,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Resume a parked generator until its next yield, return, or alternate exit.
     ///
-    /// The caller must have no pending runtime error or yielded item in the runner's channels.
-    /// Only the generator's frame may remain above the saved runner depth at suspension; nested
-    /// calls must finish before yielding. A yielded frame is parked with its slots intact. Normal
+    /// The caller must have no pending runtime error, alternate-exit payload, or yielded item in
+    /// the runner's channels; this operation does not save and restore those channels. Only the
+    /// generator's frame may remain above the saved runner depth at suspension; nested calls must
+    /// finish before yielding. A yielded frame is parked with its slots intact. Normal
     /// returns discard the function's return value; alternate exits return `GeneratorStep::Raise`
     /// directly rather than saving `raised` (that is `cursor_pull`'s responsibility).
     /// A cursor without a parked generator, including a conversation cursor, returns `Return`.
@@ -283,9 +299,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return Err(error);
         }
         if self.frames.len() > depth {
-            // WHY: the run loop stopped with the generator parked after a
-            // yielding statement — the frame goes back into the cursor. Park,
-            // do not tear down: its slots are the generator's live state.
+            // The run loop already advanced the instruction position past the yield. Parking
+            // must preserve the slots and scope state, unlike normal frame teardown.
             let frame = self
                 .park_frame()
                 .ok_or_else(|| RunnerError::internal(span, "suspended generator frame missing"))?;

@@ -801,7 +801,9 @@ fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
         GenericArgExpr::Name(ident) => visitor.visit_ident(ident),
         GenericArgExpr::Range(range) => {
             for bound in [&range.lo, &range.hi] {
-                if let RangeBoundExpr::Name { name, .. } = bound {
+                if let RangeBoundExpr::Name { name, .. } | RangeBoundExpr::Affine { name, .. } =
+                    bound
+                {
                     visitor.visit_ident(name);
                 }
             }

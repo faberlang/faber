@@ -277,6 +277,16 @@ fn octeti_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
     }
 }
 
+/// Byte width of one numeric list element in the direct octeti bridge. Unlike
+/// scalar endian conversions, the one-byte integer types are included: their
+/// representation has no byte-order choice.
+fn octeti_lista_element_width_bytes(ty: &Type) -> Option<usize> {
+    match ty {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => Some(1),
+        other => octeti_tensor_element_width_bytes(other),
+    }
+}
+
 /// The value of a syntactic integer literal, folded through a leading minus,
 /// or `None` for any other expression shape. Used only to prove a constant
 /// fits (or cannot fit) a target at typecheck; it is not general constant
@@ -777,6 +787,22 @@ impl TypeChecker<'_> {
             self.invalid_conversion(issue, span);
             return self.error_type;
         }
+        // Direct octeti/list numeric rows take precedence over raw-bits list
+        // width diagnostics: their missing endian hint has a row-specific
+        // refusal, while raw bits conversions retain their existing rules.
+        if let Some(result_ty) =
+            self.check_octeti_to_lista_conversio(source_ty, target_resolved, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+            }
+            return result_ty;
+        }
+        if let Some(result_ty) =
+            self.check_numeric_lista_to_octeti_conversio(source_ty, target_resolved, params, span)
+        {
+            return result_ty;
+        }
         // Same-width `bN ↔ uN` rows, and the named refusals for every other
         // number pairing.
         if let Some(result_ty) = self.check_bits_conversio(source_ty, target_resolved, params, span)
@@ -991,7 +1017,7 @@ impl TypeChecker<'_> {
         }
 
         if let Some(result_ty) =
-            self.check_octeti_to_lista_conversio(source_ty, target_resolved, span)
+            self.check_octeti_to_lista_conversio(source_ty, target_resolved, params, span)
         {
             if !self.types.equals(result_ty, self.error_type) {
                 self.settle_conversio_result(recovery, source_ty, target_resolved, span);
@@ -1615,12 +1641,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `octeti ↦ lista<numerus<u8>>` is a representation change only.
-    /// Other lista element types fail closed — no silent widen, no pad.
+    /// `octeti ↦ lista<E>` decodes each element's bytes as one exact numeric
+    /// bit pattern. One-byte integers need no endian hint; wider values do.
     fn check_octeti_to_lista_conversio(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
+        params: &[Symbol],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         if !(matches!(
@@ -1633,13 +1660,106 @@ impl TypeChecker<'_> {
         let Type::Array(elem) = self.types.get(target_resolved).clone() else {
             return None;
         };
-        // Bits elements are the bits rows' business (`lista<b8>` identity,
-        // width changes with `via Le|Be`), decided before this row.
-        if self.is_numerus_u8(elem) || self.bits_width_of(elem).is_some() {
+        // Dynamic byte-list to numeric-list conversions belong to the ordinary
+        // list width checker, which owns `bits_via_clause_required`. Keep the
+        // octeti-specific unsupported refusal for nonnumeric list elements.
+        if self.is_bytes_list(source_ty)
+            && matches!(
+                self.primitive_conversio_family(elem),
+                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+            )
+        {
+            return None;
+        }
+        // The primitive `octeti` carrier retains its historical raw-bits
+        // bridge. A `lista<b8>` source delegates bit elements to the ordinary
+        // list width-change checker below.
+        if self.bits_width_of(elem).is_some() {
+            return matches!(
+                self.types.get(self.resolve_inferred_type(source_ty)),
+                Type::Primitive(Primitive::Octeti)
+            )
+            .then_some(target_resolved);
+        }
+        let Some(width) = octeti_lista_element_width_bytes(self.types.get(elem)) else {
+            if matches!(
+                self.primitive_conversio_family(elem),
+                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+            ) {
+                return None;
+            }
+            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+            return Some(self.error_type);
+        };
+        // Preserve the established refusal for a byte-order hint on a
+        // one-byte bits reinterpretation; no new hint rule is introduced here.
+        if width == 1 && !params.is_empty() {
+            return None;
+        }
+        if width == 1 || self.conversio_has_endian_hint(params) {
             return Some(target_resolved);
         }
-        self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+        let issue = match self.primitive_conversio_family(elem) {
+            PrimitiveConversioFamily::Fractus => ISSUE_OCTETI_TO_FRACTUS_UNSPECIFIED,
+            _ => ISSUE_OCTETI_TO_NUMERUS_UNSPECIFIED,
+        };
+        self.invalid_conversion(issue, span);
         Some(self.error_type)
+    }
+
+    /// `lista<E> ↦ octeti` encodes each numeric element into its exact byte
+    /// representation. Wider values require an explicit byte order; u8/i8 do
+    /// not have one.
+    fn check_numeric_lista_to_octeti_conversio(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let target_is_octeti = matches!(
+            self.types.get(self.resolve_inferred_type(target_resolved)),
+            Type::Primitive(Primitive::Octeti)
+        ) || self.is_bytes_list(target_resolved);
+        if !target_is_octeti {
+            return None;
+        }
+        // A dynamic numeric list targeting `lista<b8>` is a list-to-list
+        // width conversion, so the bits checker owns its endian requirement
+        // and named refusal. This row handles scalar and octeti carriers.
+        if self.is_bytes_list(target_resolved)
+            && matches!(
+                self.types.get(self.resolve_inferred_type(source_ty)),
+                Type::Array(_)
+            )
+        {
+            return None;
+        }
+        let Type::Array(elem) = self
+            .types
+            .get(self.resolve_inferred_type(source_ty))
+            .clone()
+        else {
+            return None;
+        };
+        if !matches!(
+            self.primitive_conversio_family(elem),
+            PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+        ) {
+            return None;
+        }
+        let Some(width) = octeti_lista_element_width_bytes(self.types.get(elem)) else {
+            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+            return Some(self.error_type);
+        };
+        if width == 1 && !params.is_empty() {
+            return None;
+        }
+        if width > 1 && !self.conversio_has_endian_hint(params) {
+            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+            return Some(self.error_type);
+        }
+        Some(target_resolved)
     }
 
     /// `W ↦ octeti<N> via Be|Le` is the infallible write inverse of
@@ -1860,15 +1980,6 @@ impl TypeChecker<'_> {
         } else {
             self.primitive_conversio_family(ty)
         }
-    }
-
-    /// Whether the type is `numerus<u8>`, the one lista element the
-    /// `octeti ↦ lista` row reinterprets as bytes.
-    fn is_numerus_u8(&self, ty: TypeId) -> bool {
-        matches!(
-            self.types.get(self.resolve_inferred_type(ty)),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
-        )
     }
 
     /// Register-class rows. Register-in windows

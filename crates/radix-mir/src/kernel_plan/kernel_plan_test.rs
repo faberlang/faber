@@ -3728,16 +3728,21 @@ fn simdgroup_admission_refuses_non_class_shapes() {
     );
 }
 
-/// PGC-R5: the row-reduction admission facts. The pinned family —
-/// `prefill_rmsnorm`/`head_rmsnorm` at `[·, 960]` (a full simdgroup of
-/// strided columns, float4-aligned width) and `prefill_causal_softmax` at
-/// `[36, 36]` — admits the one-workgroup-per-row launch; the decode T=1
-/// masked softmax (B1/B2-landed extents and body) refuses, and shapes
-/// without a full lane count or without float4 alignment keep the frozen
-/// per-element 1D contract.
+/// Normalization and causal-softmax row-reduction admissions share 32-lane
+/// workgroups. LayerNorm's backend emitter may use its own block-independent mapping, but
+/// launch geometry still honors an admitted row-reduction signature.
 #[test]
 fn row_reduction_admission_covers_pinned_family_and_refuses_others() {
-    use crate::{causal_softmax_row_reduction_admission, rmsnorm_row_reduction_admission};
+    use crate::{
+        causal_softmax_row_reduction_admission, layernorm_row_reduction_admission,
+        rmsnorm_row_reduction_admission,
+    };
+
+    let layer = layernorm_row_reduction_admission(3, 512).expect("layer norm admits");
+    assert_eq!(layer.rows, 3);
+    assert_eq!(layer.width, 512);
+    assert_eq!(layer.workgroup_x, ROW_REDUCTION_WORKGROUP_X);
+    assert!(layernorm_row_reduction_admission(3, 37).is_none());
 
     let prefill = rmsnorm_row_reduction_admission(36, 960).expect("prefill_rmsnorm admits");
     assert_eq!(prefill.rows, 36);

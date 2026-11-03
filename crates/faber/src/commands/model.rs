@@ -1,16 +1,19 @@
 //! Safetensors header inspection for `faber model`, independent of the compiler pipeline.
 //!
-//! The command accepts a regular file with a case-insensitive `.safetensors` extension, reads the
-//! whole file into memory, and prints header metadata and tensor summaries. Payload bytes are not
-//! decoded or materialized as tensors; inference, tokenizers, and runtime/device admission live
-//! elsewhere. Unsupported extensions, input I/O, and malformed headers have separate exit paths.
+//! Parsed arguments from `crate::cli` enter through `cmd_model`; successful inspection writes a
+//! human-readable summary to stdout, not a compiler artifact or a loaded model. A regular file with
+//! a case-insensitive `.safetensors` extension is read wholly into memory. No compiler session,
+//! semantic side tables, tensor allocation, or execution engine is involved.
 //!
-//! The parser accepts bytes containing an eight-byte little-endian header length, that many bytes
-//! of UTF-8 JSON (with optional space padding), and an uninterpreted payload. It checks JSON
-//! field shapes, not full safetensors validity: dtype names, offset pairs, payload coverage, and
-//! alignment are not validated. Length and element-count arithmetic is unchecked; see
-//! `parse_safetensors_metadata` for panic conditions. Successful inspection is not permission to
-//! load or execute the model. The wire specification is at
+//! The reader consumes an eight-byte little-endian JSON-header byte count, that header, and an
+//! uninterpreted payload. Success establishes required JSON field shapes only: dtype names,
+//! offset pairs, payload coverage, and alignment are not validated. Arithmetic is unchecked; see
+//! `parse_safetensors_metadata` for panic conditions. Inspection does not certify a loadable model.
+//!
+//! Unsupported extensions, input I/O, and malformed headers report to stderr and terminate with
+//! usage, input, and data-error statuses respectively. Files are never modified; stdout failures
+//! and arithmetic panics are not caught. Argument definitions live in `crate::cli`; header parsing
+//! and display fixtures live in `model_test.rs`. The wire specification is at
 //! <https://huggingface.co/docs/safetensors/en/spec>.
 
 use crate::cli::{ModelCommand, ModelInspectArgs};
@@ -31,12 +34,13 @@ struct TensorInfo {
     shape: Vec<u64>,
     /// Authored payload-relative byte offsets; length, ordering, and bounds are not checked.
     data_offsets: Vec<u64>,
-    /// Unchecked product of dimensions; empty gives one, and zero gives zero absent prior overflow.
+    /// Unchecked product of dimensions; empty gives one. Overflow follows the build's check policy.
     element_count: u64,
 }
 
 impl fmt::Display for TensorInfo {
     /// Format one human-readable row without interpreting dtype widths or dereferencing offsets.
+    /// Column widths are minima, not truncation limits; header strings are printed unescaped.
     /// Formatter write failures propagate as `fmt::Error`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let shape_str = self
@@ -70,8 +74,15 @@ struct SafetensorsHeader {
     tensors: Vec<TensorInfo>,
 }
 
-/// Dispatch a model subcommand; inspection owns stdout and reports failures through process exits.
-/// No compiler session or execution engine is constructed.
+/// Dispatch a model subcommand without constructing a compiler session or execution engine.
+///
+/// The caller supplies parsed arguments; paths remain relative to the process working directory
+/// when not absolute. Inspection reads the file, prints a summary, and returns on success. Input,
+/// extension, and header errors print diagnostics and exit rather than returning a reusable error.
+///
+/// # Panics
+///
+/// Propagates header arithmetic/slicing panics and stdout write panics from inspection.
 pub(crate) fn cmd_model(command: ModelCommand) {
     match command {
         ModelCommand::Inspect(args) => cmd_model_inspect(args),
@@ -81,8 +92,13 @@ pub(crate) fn cmd_model(command: ModelCommand) {
 /// Inspect a regular safetensors file and print its name, metadata, and numbered tensor rows.
 ///
 /// Reads the complete file before parsing the header. Non-files and read failures exit with
-/// `NO_INPUT`, unsupported extensions with `USAGE`, and parser errors with `DATA_ERROR`. This
-/// handler does not catch parser arithmetic panics or write any model data back to disk.
+/// `NO_INPUT`, unsupported extensions with `USAGE`, and parser errors with `DATA_ERROR`. Output
+/// starts only after the header parses; row numbering follows JSON-map iteration, not tensor IDs.
+/// A non-UTF-8 filename displays as `<unknown>`. No model data is written back to disk.
+///
+/// # Panics
+///
+/// Propagates parser arithmetic/slicing panics; printing can panic if stdout cannot be written.
 fn cmd_model_inspect(args: ModelInspectArgs) {
     let path = &args.path;
 
@@ -141,8 +157,13 @@ fn cmd_model_inspect(args: ModelInspectArgs) {
 ///
 /// Accepts any string dtype, unsigned dimension vector, and unsigned offset vector, including an
 /// empty offset vector. Unknown tensor fields are ignored. `__metadata__` is optional: a non-object
-/// value is ignored, and object values of any JSON type are rendered to strings. The returned
-/// declarations need not describe a valid tensor file, and no payload bytes need be present.
+/// value is ignored, and object values of any JSON type are rendered to strings. An empty root
+/// object is accepted. The returned declarations own their strings/vectors and do not borrow
+/// `data`; they need not describe a valid tensor file, and no payload bytes need be present.
+///
+/// This is a display parser, not the safetensors storage validator. Offsets remain authored byte
+/// values relative to the payload, even when their count, ordering, or bounds are invalid. The
+/// function neither reads files nor prints diagnostics; it stops at the first parsing error.
 ///
 /// # Errors
 ///
@@ -250,6 +271,8 @@ fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> 
             })
             .collect::<Result<Vec<_>, String>>()?;
 
+        // Counts are for display only: no dtype-width or payload-length relationship is checked.
+        // Multiplication is unchecked, so oversized shapes can panic or wrap with the build policy.
         let element_count: u64 = shape.iter().product();
 
         tensors.push(TensorInfo {

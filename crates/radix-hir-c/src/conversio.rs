@@ -218,8 +218,8 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects unsupported types or class pairs, mismatched scalar bit widths, unsupported list
     /// routes, unresolved ASCII capacities, missing required hints, or an incompatible recovery
-    /// class. Expression-emission errors propagate. General results inherit the source effect
-    /// flag; callers must not infer that all possible recovery effects have been combined here.
+    /// class. Expression-emission errors propagate. General scalar results inherit the source
+    /// effect; path-specific helpers may also combine recovery effects, which callers preserve.
     pub(crate) fn conversion(
         &mut self,
         source: &HirExpression,
@@ -237,8 +237,7 @@ impl Emitter<'_> {
                     "conversion to a bounded list of another element class",
                 ));
             }
-            let operand = self.bounded_list(&value, elem, capacity, recovery)?;
-            return Ok(operand.with_effect(value.effect));
+            return self.bounded_list(&value, elem, capacity, recovery);
         }
         // Bounded ASCII shares the counted-text carrier, but its literal capacity must remain
         // visible here. An inference hole cannot be treated as an unconstrained text conversion.
@@ -467,29 +466,26 @@ impl Emitter<'_> {
         let mut effect = value.effect;
         let (carrier, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
         let stored = format!("faber_dec_of({carrier})");
-        let mut operand = match recovery {
-            Some(recovery) => {
-                let fallback = self.expr(recovery)?;
-                if fallback.value != Value::Decimal {
-                    return Err(unsupported("recovery value of a different class"));
-                }
-                effect |= fallback.effect;
-                let text = format!(
-                    "(__extension__ ({{ int64_t {carrier} = 0; bool {ok} = \
-                     faber_dec_try_store({}, &{carrier}); {ok} ? {stored} : {}; }}))",
-                    value.text, fallback.text
-                );
-                Operand::new(text, Value::Decimal)
+        let mut operand = if let Some(recovery) = recovery {
+            let fallback = self.expr(recovery)?;
+            if fallback.value != Value::Decimal {
+                return Err(unsupported("recovery value of a different class"));
             }
-            None => {
-                let failure = self.decimal_store_failure()?;
-                let text = format!(
-                    "(__extension__ ({{ int64_t {carrier} = 0; if \
-                     (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
-                    value.text
-                );
-                Operand::new(text, Value::Decimal)
-            }
+            effect |= fallback.effect;
+            let text = format!(
+                "(__extension__ ({{ int64_t {carrier} = 0; bool {ok} = \
+                 faber_dec_try_store({}, &{carrier}); {ok} ? {stored} : {}; }}))",
+                value.text, fallback.text
+            );
+            Operand::new(text, Value::Decimal)
+        } else {
+            let failure = self.decimal_store_failure()?;
+            let text = format!(
+                "(__extension__ ({{ int64_t {carrier} = 0; if \
+                 (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
+                value.text
+            );
+            Operand::new(text, Value::Decimal)
         };
         operand.effect = effect;
         operand.stored = Some(Ty::Decimal);
@@ -599,13 +595,46 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// Convert a same-width raw-bits/float list through the scalar object-representation helper.
+    ///
+    /// The source is bound once and each element is copied into a fresh target-family list. Using
+    /// `faber_bits_of_f32`/`faber_f32_of_bits` and their binary64 twins preserves patterns that a
+    /// numeric cast or a float-width promotion could alter. The destination list's allocation and
+    /// push helpers are recorded here; the scalar helpers are in `faber.h`.
+    fn bits_float_list_conversion(
+        &mut self,
+        mut value: Operand,
+        source: Elem,
+        target: Elem,
+        conversion: &str,
+    ) -> Result<Operand, CodegenError> {
+        let prelude = self.bind(&mut value)?;
+        let target_suffix = self.elem_suffix(target)?;
+        let target_pointer = self.elem_list_c_pointer(target)?;
+        let target_element = self.elem_c_type(target)?;
+        self.support.need(Helper::List(target, ListOp::New));
+        self.support.need(Helper::List(target, ListOp::Push));
+        let text = format!(
+            "(__extension__ ({{ {source_pointer} faber_bits_src = {source}; \\
+             {target_pointer} faber_bits_out = faber_list_{target_suffix}_new(faber_a, 0); \\
+             for (int64_t faber_bits_i = 0; faber_bits_i < (faber_bits_src)->len; faber_bits_i++) {{ \\
+             {target_element} faber_bits_item = {conversion}((faber_bits_src)->items[faber_bits_i]); \\
+             faber_list_{target_suffix}_push(faber_a, faber_bits_out, faber_bits_item); }} \\
+             faber_bits_out; }}))",
+            source_pointer = self.elem_list_c_pointer(source)?,
+            source = value.text,
+        );
+        Ok(Operand::new(crate::expr::wrap(&prelude, &text), Value::List(target)).with_effect(true))
+    }
+
     /// Emit supported identity and collection conversions, or delegate to numeric parsing.
     ///
     /// Lists and sets convert through newly allocated runtime objects except set identity.
-    /// Same-width bits/unsigned lists copy cells into a fresh target-family list. For maps,
-    /// a target matching the key class selects keys before the value-class arm is considered;
-    /// the analyzed route must resolve any ambiguity. No branch here consumes recovery.
-    /// Element-family lookup and downstream conversion errors propagate.
+    /// Same-width bits/unsigned lists copy cells into a fresh target-family list, while raw-bits
+    /// and float lists convert each cell through the same object-representation helpers as scalar
+    /// conversions. For maps, a target matching the key class selects keys before the value-class
+    /// arm is considered; the analyzed route must resolve any ambiguity. No branch here consumes
+    /// recovery. Element-family lookup and downstream conversion errors propagate.
     fn collection_conversion(
         &mut self,
         value: Operand,
@@ -644,6 +673,37 @@ impl Emitter<'_> {
                 )
             }
             (Value::Set(elem), Ty::Set(slot)) if slot == elem => value,
+            // Float/raw-bits pairs are same-width object-representation views, not numeric
+            // conversions. Convert each item with the scalar memcpy helper so NaN payloads and
+            // signed zero retain their exact bits.
+            (Value::List(Elem::Bits(BitsWidth::B32)), Ty::List(Elem::Float32)) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Bits(BitsWidth::B32),
+                    Elem::Float32,
+                    "faber_f32_of_bits",
+                )?,
+            (Value::List(Elem::Float32), Ty::List(Elem::Bits(BitsWidth::B32))) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Float32,
+                    Elem::Bits(BitsWidth::B32),
+                    "faber_bits_of_f32",
+                )?,
+            (Value::List(Elem::Bits(BitsWidth::B64)), Ty::List(Elem::Float)) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Bits(BitsWidth::B64),
+                    Elem::Float,
+                    "faber_f64_of_bits",
+                )?,
+            (Value::List(Elem::Float), Ty::List(Elem::Bits(BitsWidth::B64))) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Float,
+                    Elem::Bits(BitsWidth::B64),
+                    "faber_bits_of_f64",
+                )?,
             // The unsigned C cells have identical widths, so this list conversion can copy
             // without implementation-defined signed casts. Signed pairings are not admitted.
             (Value::List(Elem::Bits(bits)), Ty::List(Elem::Sized(width)))

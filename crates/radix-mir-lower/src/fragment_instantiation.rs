@@ -2,9 +2,12 @@
 //!
 //! Inputs are shape-finalized concrete functions with their monomorphization records, semantic
 //! type arena, rebuilt layout table, source device roles, optional semantic effect summaries,
-//! and explicit synthetic-kernel metadata. These tables must share the functions' identity
-//! namespaces. This pass reads them without mutation and returns structured diagnostics whose
-//! primary spans are call sites and whose secondary spans name resolved callee definitions.
+//! and explicit device-function metadata for synthetic closures and inferred kernel variants.
+//! These tables must share the functions' identity namespaces. This pass reads them without
+//! mutation and returns structured diagnostics whose primary spans are call sites and whose
+//! optional secondary spans identify callee definitions. It does not instantiate templates,
+//! alter the type arena, or splice function bodies; those operations live in `lower` and
+//! `fragment_composition`.
 //!
 //! Kernel-to-kernel and supported device-helper calls receive signature, shape, layout, mode,
 //! target-type, return, and effect checks. The current context matrix still rejects a fragment
@@ -13,11 +16,13 @@
 //! A compute stage or absent source definition alone does not establish device identity.
 //!
 //! This is an additional pre-composition check, not a replacement for general MIR validation.
-//! Unresolved direct callees are skipped; constants and projected places have no type here;
-//! absent effect summaries do not imply an error. An empty diagnostic vector therefore proves
-//! only the checks implemented here passed. `lower::apply_device_form_lowering` rejects errors
-//! before `fragment_composition` rewrites bodies and the caller validates the resulting MIR.
-//! This module does not emit diagnostics, perform I/O, launch tools, or execute device code.
+//! Unresolved direct callees receive no signature checks, though explicit unmatched generic
+//! calls can still be refused by source-role checks. Constants and projected places have no
+//! inferred type here, and absent effect summaries do not imply an error. An empty diagnostic
+//! vector therefore proves only the checks implemented here passed.
+//! `lower::apply_device_form_lowering` rejects errors before `fragment_composition` rewrites
+//! bodies and the caller validates the resulting MIR. This module does not emit diagnostics,
+//! perform I/O, launch tools, or execute device code.
 
 use handroll::FxHashMap;
 use radix_diagnostics::DiagnosticArg;
@@ -34,13 +39,14 @@ use radix_semantic::{
     passes::fragment_definition::{DeviceEffectKind, FragmentEffectTable},
 };
 
-/// Diagnostic issue for a resolved call forbidden by the caller/callee role matrix.
+/// Diagnostic issue for a call forbidden by the caller/callee role matrix.
 /// Indirect calls from device code also use this issue when no direct callee can be checked.
+/// An unmatched explicit specialization can carry it based on its source's role alone.
 pub const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
 /// Diagnostic issue for specialized binding, shape, layout, argument, mode, target, return,
 /// or effect failures; the diagnostic's `reason` selects the failed check.
 pub const ISSUE_TYPE: &str = "nucleum_fragment_type";
-/// Diagnostic issue when a TryCall to a text-error device callee has no matching caller channel.
+/// Diagnostic issue when a `TryCall` to a text-error device callee has no matching caller channel.
 /// Composition can retain a callee's error return inside the caller, so the caller must also
 /// declare the direct primitive text error type recognized by this checker.
 pub const ISSUE_THROW_CALLER: &str = "nucleum_fragment_throw_caller";
@@ -55,9 +61,10 @@ pub struct FragmentInstantiationError {
     pub issue: &'static str,
     /// Failed obligation, such as `bindings`, `shape`, `argument`, or `caller_not_failable`.
     pub reason: &'static str,
-    /// Primary span of the ordinary call statement or TryCall terminator.
+    /// Primary span of the ordinary call statement or `TryCall` terminator.
     pub span: Span,
-    /// Resolved callee's definition span; `None` when no concrete definition was available.
+    /// Callee definition span, including a same-source body used only for role classification.
+    /// `None` means no body supplied a location, not that the source's role was unknown.
     pub definition_span: Option<Span>,
     /// Named rendering facts: `caller` plus `expected`/`actual` when that check provides them.
     /// Missing facts and an empty vector are allowed by the diagnostic carrier.
@@ -132,11 +139,12 @@ fn nucleum_fragment_type_message(reason: &str, args: &[DiagnosticArg]) -> Option
     })
 }
 
+/// Roles for call legality, not entry visibility or a guarantee of executable backend support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoleKind {
-    /// Any source with a kernel role, including private helpers rather than just public entries.
+    /// A source kernel or inferred kernel entry/helper, including private compute helpers.
     Entry,
-    /// A source with the device-fragment role, distinct from a graphics fragment stage.
+    /// A source fragment or inferred fragment-role helper, not a graphics fragment stage.
     Fragment,
     /// A source-less synthetic kernel closure: device-side for call checking
     /// (kernel callers and fragments compose it; host callers launch it),
@@ -166,22 +174,34 @@ impl RoleKind {
 /// Supply functions after specialization and shape finalization, with unique function IDs and
 /// coherent function-local identities. All semantic `TypeId`s must address `types`; `layouts`
 /// must have been built from that finalized arena. Monomorphization/source-role records and
-/// synthetic-origin `metadata` must use this program's IDs. Empty metadata is appropriate when
-/// no synthetic kernels need classification; it does not infer a role from a compute stage.
+/// device-origin `metadata` must use this program's IDs. Empty metadata is appropriate only
+/// when source roles suffice: synthetic closures and inferred variants cannot be recognized
+/// from a compute stage or an absent source definition. This function checks existing instances;
+/// it never creates a missing specialization.
+///
+/// Kernel and synthetic-kernel callers may call any device role. Fragment callers may call
+/// fragments or synthetic closures, but not kernel-role functions. Host/graphics callers may
+/// launch kernels or synthetic closures without signature checks here, but cannot call
+/// fragments. Device callers cannot call host/graphics functions or indirect targets.
 ///
 /// `summaries` optionally adds the semantic device-effect allowlist check. `None`, an absent
 /// source definition, or a missing summary row skips that additional check, but signature flags
-/// still reject async/generator or incompatible error channels. Lane parameters are implicit
-/// iteration bindings and consume no call arguments.
+/// still reject async/generator or incompatible error channels for checked device pairs. Lane
+/// parameters are implicit iteration bindings and consume no call arguments. A `None`
+/// destination discards the normal result and skips its destination-type comparison; it does
+/// not skip parameter, target-type, or effect checks.
 ///
 /// # Errors
 /// Returns diagnostics in function/block traversal order, with statement calls before each
-/// block's TryCall terminator. Usually only the first failing obligation per call is reported.
+/// block's `TryCall` terminator. Usually only the first failing obligation per call is reported.
 /// No diagnostics means the implemented context/signature checks passed, not that MIR is valid:
-/// unresolved direct targets are skipped, indirect device calls are rejected, and projected
-/// places/constants defer type checking to general validation. The target-type allowlist is
-/// shallow for aggregate types and does not establish backend support. Run MIR validation on
-/// the result of subsequent composition before constructing a validated-program token.
+/// unresolved direct targets have no signature checks, though explicit unmatched specializations
+/// can receive role-only diagnostics. Indirect device calls are rejected; projected places and
+/// constants defer type checking to general validation, while still receiving mode checks.
+/// The target-type allowlist is shallow for aggregate types and independent of any selected
+/// backend. Run MIR validation on the result of subsequent composition before constructing a
+/// validated-program token. A nonempty result rejects this pre-composition boundary; no input
+/// has been modified.
 ///
 /// # Panics
 /// Invalid semantic type IDs can panic through arena indexing. Alias chains must be acyclic;
@@ -202,6 +222,9 @@ pub fn check_with_metadata(
         if let Some(source) = function.source {
             functions_by_source.entry(source).or_insert(function);
         }
+        // Value IDs are function-local, so the same numeric ID in two callers can carry
+        // unrelated types. Collect types without using block order as a dominance proof;
+        // general MIR validation still checks whether each use is available in its block.
         for block in &function.blocks {
             for statement in &block.statements {
                 if let MirStatementKind::Assign { value, .. } = &statement.kind {
@@ -247,8 +270,9 @@ struct InstantiationChecker<'a> {
 }
 
 impl<'a> InstantiationChecker<'a> {
-    /// Visit only ordinary Call statements and TryCall terminators, not runtime intrinsics or
-    /// calls nested inside value descriptors. General validation owns those representations.
+    /// Visit only ordinary Call statements and `TryCall` terminators, not runtime intrinsics,
+    /// optional-chain calls, or captured intrinsic statement bodies. General validation owns
+    /// those representations; this pass does not descend into them.
     fn check_program(&mut self) {
         for function in self.functions {
             let caller = self.role_of_function(function);
@@ -286,6 +310,8 @@ impl<'a> InstantiationChecker<'a> {
         span: Span,
     ) {
         let Some((callee_id, callee_role, definition_span)) = self.resolve_callee(target) else {
+            // Missing specialization is not permission to check a different instance's
+            // signature. Source-role facts remain usable for context refusals, however.
             if let Some((callee_role, definition_span)) = self.uninstantiated_definition_role(target) {
                 self.check_uninstantiated_role(caller, callee_role, span, definition_span);
             } else if matches!(caller, RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel)
@@ -350,6 +376,8 @@ impl<'a> InstantiationChecker<'a> {
             self.ty(caller, "layout", span, definition_span, Some(&expected), Some(&actual));
             return;
         }
+        // Shape/layout checks intentionally precede arity diagnostics, but must use the
+        // identical lane-filtered parameter list or a lane would shift every argument pair.
         let callable_params = sig
             .params
             .iter()
@@ -421,9 +449,11 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
-    /// Require a signature free of generic parameters and, for generic definitions, a matching
-    /// monomorphization record. Callee resolution already selected the candidate instance;
-    /// this check does not independently compare a complete type/shape argument key.
+    /// Require no generic occurrences in the signature within `type_contains_param`'s coverage
+    /// and, for generic definitions, a matching monomorphization record. Nominal fields and
+    /// inference holes are not independently proved concrete by that helper. Callee resolution
+    /// already selected the candidate instance; this check does not independently compare a
+    /// complete type/shape argument key.
     fn bindings_solved(&self, callee: &MirCallee, sig: &MirFunction) -> bool {
         if signature_has_unsolved_params(self.types, sig) {
             return false;
@@ -451,7 +481,7 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     /// Compare same-kind tensor/vector/matrix/sparse shapes by semantic index equality,
-    /// not numerical IndexId equality. Unknown operand types are deferred, not defaulted.
+    /// not numerical `IndexId` equality. Unknown operand types are deferred, not defaulted.
     fn shape_mismatch(
         &self,
         caller_fn: &MirFunction,
@@ -477,8 +507,10 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     /// Compare physical layout kinds only for recognized device-array parameter types.
-    /// A missing expected layout yields no mismatch here and is rejected by target checking;
-    /// a missing actual layout is a mismatch once the expected layout is known.
+    /// Only `MirLayoutKind` equality is tested, not equality of layout-row identities or every
+    /// layout property. A missing expected layout ends this search with no mismatch and is
+    /// rejected by target checking; a missing actual layout is a mismatch once the expected
+    /// layout is known.
     fn layout_mismatch(
         &self,
         caller_fn: &MirFunction,
@@ -509,7 +541,9 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     /// Return the first unsafe parameter/return label, also requiring parameter array layouts.
-    /// Return layouts and recursive aggregate field/element safety are not checked here.
+    /// Includes lane parameters, unlike argument pairing. Return layouts, the error type, and
+    /// recursive aggregate field/element safety are not checked here; error-channel legality
+    /// is handled by the effect checks. No target selector is supplied to this allowlist.
     fn target_illegal_type(&self, sig: &MirFunction) -> Option<String> {
         for param in &sig.params {
             if !self.is_device_safe_type(param.ty) {
@@ -526,7 +560,10 @@ impl<'a> InstantiationChecker<'a> {
     }
 
     /// Always enforce signature-level effects, then filter any available semantic summary.
-    /// Missing summaries are permissive; this helper does not infer effects from the MIR body.
+    /// Missing summaries are permissive; this helper does not infer effects from the MIR body
+    /// or compare caller/callee summaries. Only argument reads/writes, fragment calls, and device
+    /// intrinsics are admitted from a present summary. Text throwing is admitted separately
+    /// through the signature when `allow_text_throw` is true.
     fn effect_fits(&self, sig: &MirFunction, allow_text_throw: bool) -> bool {
         if (sig.error_ty.is_some() && !(allow_text_throw && throws_text(self.types, sig)))
             || sig.is_async
@@ -580,11 +617,11 @@ impl<'a> InstantiationChecker<'a> {
     fn check_uninstantiated_role(
         &mut self,
         caller: RoleKind,
-        callee: RoleKind,
+        target_role: RoleKind,
         span: Span,
         definition_span: Option<Span>,
     ) {
-        let reason = match (caller, callee) {
+        let reason = match (caller, target_role) {
             (RoleKind::Fragment, RoleKind::Entry) => Some("entry_callee"),
             (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Graphics) => {
                 Some("graphics_stage")
@@ -627,7 +664,11 @@ impl<'a> InstantiationChecker<'a> {
         Some((function.id, self.role_of_function(function), function.span))
     }
 
-    /// Source roles take priority over synthetic-origin metadata, then graphics shader stages.
+    /// Recognize inferred entries before source roles, then synthetic closures and inferred
+    /// helpers. Source roles override the latter two origins; inferred helpers use the row's
+    /// role. Keep this device classification aligned with `fragment_composition::role_of`.
+    /// Only when no device identity was established do vertex/fragment shader stages select
+    /// Graphics; a compute stage alone remains Ordinary.
     fn role_of_function(&self, function: &MirFunction) -> RoleKind {
         if self
             .metadata
@@ -643,10 +684,8 @@ impl<'a> InstantiationChecker<'a> {
                 None => {}
             }
         }
-        // The explicit metadata carrier classifies source-less synthetic
-        // kernel closures; without it a source-less compute-stage function
-        // has no proven device identity and is never admitted as an entry
-        // (fail-closed selection).
+        // Require explicit origin evidence for a synthetic closure. An absent source or compute
+        // stage is not evidence, and inferred helpers below have their own role-bearing origin.
         if self
             .metadata
             .get(&function.id)
@@ -675,6 +714,8 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Resolve a program-scoped function ID using the index built for this immutable slice;
+    /// an unknown ID returns `None` rather than becoming a host-function classification.
     fn function_by_id(&self, id: MirFunctionId) -> Option<&'a MirFunction> {
         self.function_index.function(self.functions, id)
     }
@@ -747,6 +788,8 @@ impl<'a> InstantiationChecker<'a> {
         }
     }
 
+    /// Select outer array kinds that require layout evidence after alias expansion.
+    /// Applied wrappers are not peeled here, unlike the outer-type safety allowlist.
     fn needs_device_layout(&self, ty: MirType) -> bool {
         matches!(
             self.types.get(resolve_ty(self.types, ty.semantic_id())),
@@ -819,8 +862,9 @@ fn throws_text(types: &TypeTable, function: &MirFunction) -> bool {
         .is_some_and(|ty| matches!(types.get(ty.semantic_id()), Type::Primitive(Primitive::Textus)))
 }
 
-/// Inspect parameter, normal-return, and optional error types for remaining generic bindings.
-/// The shared `type_contains_param` helper also examines shape expressions.
+/// Inspect parameter, normal-return, and optional error types for remaining generic occurrences.
+/// The shared `type_contains_param` helper also examines shape expressions, but does not expand
+/// nominal fields or treat inference holes as generic parameters. False is not a new typecheck.
 fn signature_has_unsolved_params(types: &TypeTable, sig: &MirFunction) -> bool {
     sig.params
         .iter()

@@ -1,3 +1,5 @@
+//! Focused checks for target-neutral kernel signatures, resource reflection, and launch contracts.
+
 use super::*;
 use crate::{
     MirBlock, MirBlockId, MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic,
@@ -378,6 +380,83 @@ fn multi_input_return_buffer_kernel_synthesizes_signature() {
     // Statically-known multi-element shape keeps the static limit — no
     // runtime-extent channel (U2 non-goals).
     assert!(signature.runtime_extent().is_none());
+}
+
+#[test]
+fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let scalar_ty = MirType::semantic(f32);
+    let shape = types.intern_index(IndexExpr::Literal(3));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let mut function = scalar_kernel_function(scalar_ty);
+    function.params[0].ty = tensor_ty;
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Float(0.0))));
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("one tensor input uses the same scalar-return ABI as multiple inputs");
+
+    assert_eq!(signature.input.element_ty, scalar_ty);
+    assert_eq!(signature.input.element_count, 3);
+    assert_eq!(signature.input.binding, 0);
+    assert_eq!(signature.input.access, MirKernelResourceAccess::Read);
+    assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
+    assert!(signature.extra_inputs.is_empty());
+    assert_eq!(signature.output.element_ty, scalar_ty);
+    assert_eq!(signature.output.element_count, 1);
+    assert_eq!(signature.output.binding, 1);
+    assert_eq!(signature.output.access, MirKernelResourceAccess::Write);
+    assert_eq!(signature.workgroup, MirWorkgroupSize { x: 1, y: 1, z: 1 });
+    assert_eq!(
+        signature.dispatch_size,
+        MirKernelDispatchSize { x: 1, y: 1, z: 1 }
+    );
+
+    let reflection = MirKernelReflection::from_signature("scalar_result", &signature, &validation)
+        .expect("the full input and scalar output reflect independently");
+    assert_eq!(reflection.resources.len(), 2);
+    assert_eq!(reflection.resources[0].buffer_byte_len, 12);
+    assert_eq!(reflection.resources[1].buffer_byte_len, 4);
+    assert_eq!(
+        reflection.workgroup_count,
+        MirKernelWorkgroupCount { x: 1, y: 1, z: 1 }
+    );
+}
+
+#[test]
+fn single_input_scalar_return_kernel_rejects_mismatched_element_types() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let shape = types.intern_index(IndexExpr::Literal(3));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let mut function = scalar_kernel_function(MirType::semantic(f64));
+    function.params[0].ty = tensor_ty;
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Float(0.0))));
+    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect_err("scalar returns still require matching tensor element types");
+
+    assert_eq!(error.issue, "mir_kernel_io_element_mismatch");
+}
+
+#[test]
+fn single_input_return_buffer_kernel_does_not_treat_singleton_tensor_as_scalar() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let shape3 = types.intern_index(IndexExpr::Literal(3));
+    let shape1 = types.intern_index(IndexExpr::Literal(1));
+    let tensor3 = MirType::semantic(types.tensor_with_shape(f32, shape3));
+    let tensor1 = MirType::semantic(types.tensor_with_shape(f32, shape1));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let mut function = scalar_kernel_function(tensor3);
+    function.return_ty = tensor1;
+    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect_err("a one-element tensor return retains the tensor equality law");
+
+    assert_eq!(error.issue, "mir_abi_error");
 }
 
 #[test]
@@ -2257,6 +2336,7 @@ fn device_view_element_count_refuses_zero_and_overflow() {
     let mut types = TypeTable::new();
     let zero = rank2_ty(&mut types, [0, 4]);
     let overflow = rank2_ty(&mut types, [4_294_967_296, 4_294_967_296]);
+    let marker_collision = rank2_ty(&mut types, [RUNTIME_SHAPED_ELEMENT_COUNT, 1]);
     let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let runtime_dim = types.intern_index(IndexExpr::Runtime(
         radix_types::RuntimeExtentId::ScalarParameter { parameter: 0 },
@@ -2274,13 +2354,20 @@ fn device_view_element_count_refuses_zero_and_overflow() {
         .expect_err("a zero literal dimension is refused");
     let overflow_error = device_view_element_count(overflow, &validation)
         .expect_err("an overflowing element count is refused");
+    let marker_error = device_view_element_count(marker_collision, &validation)
+        .expect_err("a literal count cannot collide with the run-time marker");
     assert_eq!(zero_error.issue, "mir_kernel_tensor_zero_extent");
     assert_eq!(
         overflow_error.issue,
         "mir_kernel_tensor_element_count_overflow"
     );
+    assert_eq!(
+        marker_error.issue,
+        "mir_kernel_tensor_element_count_runtime_marker_collision"
+    );
     assert_eq!(zero_error.detail, None);
     assert_eq!(overflow_error.detail, None);
+    assert_eq!(marker_error.detail, None);
     assert_eq!(
         device_view_element_count_or_runtime(runtime_ty, &validation),
         Ok(RUNTIME_SHAPED_ELEMENT_COUNT)

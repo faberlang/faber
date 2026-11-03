@@ -47,7 +47,7 @@ impl Rng {
     /// Construct a generator from 32 bytes supplied by [`os_entropy`].
     ///
     /// Successful bytes become four little-endian state words. An I/O failure or all-zero state
-    /// instead seeds through SplitMix64 using the clock, process ID, and a stack address. On
+    /// instead seeds through `SplitMix64` using the clock, process ID, and a stack address. On
     /// non-Unix systems `os_entropy` itself is already degraded. No error or degradation flag is
     /// returned; callers needing reproducibility should use [`Rng::seed_from_u64`], and callers
     /// needing mandatory OS entropy must handle [`os_entropy`] errors themselves.

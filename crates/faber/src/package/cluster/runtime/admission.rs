@@ -1,4 +1,15 @@
-//! Admit the configured private stores against the selected CPU partitions.
+//! Bind declared CPU partitions to private worker stores before any module effects.
+//!
+//! The unopened runtime and a partition slice enter; successful admission installs the
+//! partition list, job placement, endpoints, and span statistics together. Slice order must
+//! match dense global partition numbering. This layer checks class, thread counts, and
+//! sufficient byte budgets; it does not measure remote hardware or negotiate new budgets.
+//!
+//! `open` constructs the partition slice. This module then creates in-process stores or
+//! optionally spawned TLS workers in configuration order. Failures return internal host
+//! errors and can leave partially opened endpoints owned by the runtime for drop cleanup;
+//! admission is not a transactional retry API. Buffer and launch effects require the
+//! installed placement and live partition list.
 
 use super::{
     ClusterRuntime, DeviceClass, Endpoint, HostResult, LocalClient, SpanStats, VirtualDevice,
@@ -6,6 +17,17 @@ use super::{
 };
 
 impl ClusterRuntime {
+    /// Admit exactly the configured partition/thread shape, opening all worker endpoints.
+    ///
+    /// `partitions[index]` must represent configured global partition `index`; each partition
+    /// must be CPU, have the declared worker-thread count, and allow at least its declared byte
+    /// budget. Successful endpoint order matches `config.workers`. In-process stores take
+    /// precedence over subprocess spawning. This method does not repeat config-file validation.
+    ///
+    /// # Errors
+    /// Returns an error if already open, counts/budgets/classes disagree, placement construction
+    /// fails, or a worker cannot initialize/connect. Partitions/placement publish only on success,
+    /// but endpoint/process vectors may already contain resources after an error.
     pub(super) fn admit(&mut self, partitions: &[VirtualDevice]) -> HostResult<()> {
         if !self.partitions.is_empty() {
             return Err(failure("job is already open"));
@@ -81,6 +103,7 @@ impl ClusterRuntime {
                 )));
             }
         }
+        // An active runtime must never expose placement before every worker is reachable.
         self.partitions = partitions.to_vec();
         self.placement = Some(placement);
         self.stats.span = Some(SpanStats {

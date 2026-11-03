@@ -1,12 +1,23 @@
-//! `faber convert` — explicit reader-locale source conversion.
+//! Product workflow for explicit reader-locale conversion with `faber convert`.
 //!
-//! `faber convert <path> --to <LOCALE>` re-emits a Faber source file in the
-//! target reader-locale surface (HIR-backed round-trip — the machinery the
-//! former `faber format --locale` mode used). Conversion is never implicit:
-//! `--to` is required, unknown locales fail closed listing embedded packs.
-//! Report-only unless `--write` is given. Exit statuses are classed (usage,
-//! no-input, cant-create); drift found in report mode exits plain failure.
-//! See `docs/operator/convert-command.md`.
+//! Owns target-pack validation, input discovery, output modes, and exit-status aggregation.
+//! `format.rs` owns reader-session construction, single-document conversion, frontmatter
+//! reconstruction, and the shared rewrite tally; the module driver's `reemit_faber` owns
+//! HIR/presentation preservation and Faber source emission. This command does not translate tokens
+//! itself or build an executable.
+//!
+//! Inputs are complete UTF-8 documents and a required embedded target locale. The CLI supplies
+//! mutually exclusive modes. Successful conversion returns a complete document whose frontmatter
+//! locale matches the emitted body; comparison includes frontmatter and trailing newlines.
+//! Report/check mode writes no source files; stdin/stdout modes print only one converted document.
+//! Write mode changes only successfully converted, byte-different files, using direct writes rather
+//! than atomic replacement or a batch transaction. Later files continue after a per-file refusal.
+//!
+//! Unknown target locales exit with `USAGE` before reading input. Missing `hir-faber` support and
+//! conversion failures print diagnostics to stderr and return classified refusal statuses through
+//! the shared tally. Refusals take precedence over report drift or write failures at process exit;
+//! report lines and summaries go to stdout. Locale/package/import loading is delegated to
+//! `format.rs` and product package policy; this module launches no child processes.
 
 use super::format::{RewriteTally, RewriteVerb};
 use faber_cli::exit_status;
@@ -15,49 +26,58 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Arguments for `faber convert`: the handler-side image of the parsed CLI
-/// shape (`ConvertArgs` in the cli module).
+/// Handler inputs for explicit reader-locale conversion, copied from CLI `ConvertArgs`.
+///
+/// Callers should retain the CLI's mutually exclusive `check`, `stdout`, `write`, and `stdin`
+/// modes; `stdin` also excludes paths. With all modes false, conversion only reports drift.
+/// Source and target locales are independent of diagnostic rendering. No HIR or side tables are
+/// supplied by the caller: the shared document helper constructs the compiler session.
 #[derive(Debug, Clone)]
 pub struct ConvertCommand {
     /// How diagnostics render (compact vs message and help), from
     /// `--no-diagnostics`.
     pub diagnostic_mode: radix::services::DiagnosticMode,
-    /// Files or directories to convert; empty resolves to the current
-    /// directory. Roots collect `*.fab` recursively (skipping `target`,
-    /// `.git`, `node_modules`), sorted and deduplicated.
+    /// Files or directories to convert; empty uses the current directory except in stdin mode.
+    /// Discovery recursively collects lowercase `.fab` paths, skips nested `target`, `.git`, and
+    /// `node_modules` directories, and sorts/deduplicates path spellings, not filesystem identity.
+    /// Invalid explicit roots fail discovery; unreadable recursive entries are skipped.
     pub paths: Vec<PathBuf>,
-    /// The one target reader locale every selected file converts to.
+    /// Target reader locale for every selected document; must exactly match an embedded pack ID.
     pub to: String,
-    /// Forced source reader locale; `None` lets each file pick its own
-    /// (frontmatter, package manifest, product default).
+    /// Source reader override for every input, including stdin. `None` selects frontmatter, then
+    /// package locale for an existing file, then default `en`; stdin has no package context.
     pub from: Option<String>,
-    /// `--check`: report-only mode spelled explicitly.
+    /// Explicit report-only mode: print drift and exit 1 if any document would change.
     pub check: bool,
-    /// `--stdout`: print one converted document instead of reporting or
-    /// writing.
+    /// Print exactly one resolved file's conversion, without reporting drift or writing a file.
     pub stdout: bool,
-    /// `--write`: rewrite files whose bytes would change.
+    /// Rewrite changed, successfully converted files directly; failures do not roll back earlier
+    /// writes. False leaves the default mode report-only.
     pub write: bool,
-    /// `--stdin`: read one document from stdin and print the conversion.
+    /// Read one UTF-8 document from stdin and print its conversion, bypassing path discovery.
     pub stdin: bool,
-    /// `--normalize-kernel-heads`: re-emit every kernel with the keyword
-    /// declaration head instead of its authored `@ kernel fn` form.
+    /// Re-emit kernels with keyword declaration heads instead of authored `@ kernel fn` heads.
+    /// False retains the authored head form through the presentation sidecar.
     pub normalize_kernel_heads: bool,
 }
 
-/// Run `faber convert` over the selected files.
+/// Run conversion over resolved files, or read and print one stdin document.
 ///
-/// Mode precedence: `--stdin` converts one stdin document and prints it,
-/// `--stdout` prints one file's conversion, `--write` rewrites changed files
-/// in place, and everything else is report-only (the default, spelled
-/// `--check`) listing files that would change.
+/// Assumes the CLI mode exclusions described on `ConvertCommand`. Stdin takes precedence over
+/// file discovery; stdout requires exactly one discovered file. Otherwise `check || !write`
+/// selects reporting, and only write mode mutates source files. Byte-identical files are untouched.
+/// Reads source and delegated package/import/locale context; prints errors to stderr and report
+/// lines/summaries to stdout. Stdin/stdout success prints just the converted document and returns.
 ///
-/// Exit statuses: `USAGE` for an unknown locale or `--stdout` with several
-/// files, `NO_INPUT` for an unreadable input or no `.fab` files found, the
-/// first classed refusal status when any file refused conversion (nothing
-/// is written for a refused file), plain `FAILURE` when report mode found
-/// drift, and `CANT_CREATE` when a rewrite failed. Report lines and
-/// summaries go to stdout; errors go to stderr.
+/// # Errors
+///
+/// Failures are process exits, not returned values. An unknown target locale, an explicit non-Faber
+/// file, or multiple stdout inputs exits with `USAGE`; unreadable inputs or no discovered files
+/// use `NO_INPUT`. Conversion may refuse with `UNAVAILABLE`, `DATA_ERROR`, or a status classified
+/// from a session/pack diagnostic. Per-file refusals accumulate while later files continue, and
+/// the first non-`FAILURE` refusal status wins over drift and write failures. Without refusals,
+/// report drift exits with `FAILURE`, and a failed direct write exits with `CANT_CREATE`. A refused
+/// document is never passed to the write step; a failed write need not leave its file unchanged.
 pub fn cmd_convert(command: &ConvertCommand) {
     validate_target_locale(&command.to);
 
@@ -150,9 +170,8 @@ pub fn cmd_convert(command: &ConvertCommand) {
             println!("{}", tally.would_line(path));
             tally.changed += 1;
         } else if fs::write(path, &converted).is_ok() {
-            // Transactional in place: the write happens only after the target
-            // surface was emitted successfully (same contract as the corpus
-            // tool).
+            // Emission must succeed before any source bytes are replaced. This is not atomic:
+            // fs::write can truncate before failing, and earlier files are not rolled back.
             println!("{}", tally.applied_line(path));
             tally.changed += 1;
         } else {
@@ -204,8 +223,20 @@ fn validate_target_locale(locale: &str) {
     exit_status::exit_usage();
 }
 
-/// Convert ONE source document to the target locale surface. `Err(status)`
-/// means a diagnostic was already printed; `status` is its exit status.
+/// Convert one complete document without writing it, or refuse without the `hir-faber` feature.
+///
+/// `path` is the diagnostic name and supplies filesystem context when it names an existing file;
+/// stdin uses `<stdin>`. `source` is authoritative text. `to` has already passed embedded-pack
+/// validation; `from == None` delegates source-locale selection to `format::format_session`.
+/// Success includes reconstructed locale frontmatter, not merely the emitted body. The shared
+/// helper deliberately does not preserve imported parameter access markers as formatting does.
+///
+/// # Errors
+///
+/// `Err(status)` means a diagnostic has already been printed to stderr. A feature-disabled build
+/// returns `UNAVAILABLE`; otherwise session/pack failures carry classified statuses and missing
+/// emission output or frontmatter reconstruction failures return `DATA_ERROR`. No partial
+/// replacement document is returned.
 fn convert_single_doc(
     path: &Path,
     to: &str,

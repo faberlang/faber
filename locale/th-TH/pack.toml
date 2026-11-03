@@ -4346,6 +4346,58 @@ help = "ปิดการเรียก `{scriptum}` ด้วย ')' หล�
 [diagnostics.PKG001]
 message = "สร้างแพ็กเกจไม่สำเร็จ"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "การกำหนดค่าคลัสเตอร์ไม่ถูกต้อง: {detail}"
+help = "โปรดตรวจสอบข้อมูลประจำตัวของเวิร์กเกอร์ ประเภทอุปกรณ์ จำนวนพาร์ทิชัน และงบประมาณทรัพยากร"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
+help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host ไม่รองรับโฮสต์ {arch}-{os}"
 help = "llvm-host สร้างแบบเนทีฟบน macOS และ Linux ที่เป็น aarch64 หรือ x86_64 เท่านั้น; โปรดสร้างบนโฮสต์ที่รองรับหรือเลือกเป้าหมายอื่น"
@@ -4496,3 +4548,7 @@ help = "ใช้เฉพาะส่วนย่อยสเกลาร์ ev
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "ยังไม่มีการใช้งาน native resource lease บนเป้าหมายนี้"
 help = "รันขอบเขตของ resource ด้วย runner หรือ Rust ที่สร้างขึ้น"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "ยังพิสูจน์ไม่ได้ว่าแหล่งเทนเซอร์ที่วนพร้อมกันมีรูปร่างเท่ากัน"
+help = "ใช้แหล่งเทนเซอร์ที่มีอันดับที่ทราบเท่ากัน และพิสูจน์ได้ว่าทุกแกนมีขนาดเท่ากัน จำนวนสมาชิกเท่ากันเพียงอย่างเดียวไม่เพียงพอ"

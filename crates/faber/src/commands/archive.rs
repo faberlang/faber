@@ -1,26 +1,21 @@
-//! Zip-archive package inputs for `faber run`.
+//! Zip extraction and package-root selection for `faber run`.
 //!
-//! `faber run <archive.zip>` treats a zip file as a package input: the
-//! archive is extracted into a fresh directory under `std::env::temp_dir()`
-//! and the package root found inside it is handed to the ordinary package
-//! run machinery as a filesystem path. Extraction is all that lives here;
-//! the runner, device sessions, and diagnostic rendering live in `super::run`,
-//! which calls [`extract_package_archive`] and holds the returned handle for
-//! as long as the extracted tree is needed.
+//! A caller-supplied archive path becomes an owned temporary tree and a candidate package input
+//! path. This module does not analyze source or validate the selected package: `commands/run.rs`
+//! passes the path into ordinary package configuration and execution while retaining the guard.
+//! There are no HIR/MIR arenas or compiler side tables at this boundary.
 //!
-//! Extraction is fail-closed on unsafe archives: an entry that is a symlink,
-//! that escapes the extraction root (absolute path, `..`, a Windows prefix,
-//! or a backslash separator), or whose name is empty is refused with a
-//! diagnostic before anything is written for it. All other failures (the
-//! temp directory, opening the archive, creating files, copying bytes) are
-//! ordinary I/O diagnostics; the caller renders them and picks the exit
-//! status.
+//! Entries are processed in archive order. Declared Unix symlinks, backslashes, empty normalized
+//! paths, parent traversal, roots, and host-recognized path prefixes are refused before writing
+//! that entry. Earlier entries can already exist when a later entry fails; cleanup is best-effort,
+//! not an atomic extraction or a resource-limit policy. Files are copied without restoring archive
+//! permissions or timestamps, and repeated file names can overwrite earlier contents.
 //!
-//! [`ExtractedArchivePackage`] owns the extracted tree: dropping it removes
-//! the directory (best effort), so a handle must outlive every use of its
-//! package path. Diagnostics produced while running the extracted package
-//! name temp paths that stop resolving once the tree is gone, so callers
-//! pass them through [`ExtractedArchivePackage::remap_diagnostics`] first.
+//! Extraction and root-selection failures return a boxed diagnostic for the caller to render and
+//! classify. The guard removes its tree on drop; failed construction also attempts removal.
+//! Cleanup failure only warns on stderr. Process exit bypasses drop, so terminating callers must
+//! dispose of a live guard themselves. Before cleanup, diagnostics can be remapped from temp
+//! paths to `archive.zip!/member` labels; this does not preserve the extracted source files.
 
 use radix::module::diagnostics::Diagnostic;
 use std::collections::BTreeSet;
@@ -34,22 +29,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// handed back on error.
 type ArchiveResult<T> = Result<T, Box<Diagnostic>>;
 
-/// An extracted archive package: the zip path, the private extraction root
-/// under the temp directory, and the package input path inside that root.
+/// Own an extraction tree and its selected package input until compilation and execution finish.
 ///
-/// Construction through [`extract_package_archive`] is the only way in, and
-/// it removes the tree itself on failure, so a handle never refers to a root
-/// that is already gone; `Drop` removes it afterwards.
+/// Only `extract_package_archive` constructs this guard. Successful construction proves extraction
+/// and root selection completed, not that the candidate contains a valid package. The paths are
+/// lexical identities, not canonicalized paths; callers must not remove or replace the tree while
+/// using the package input. Drop attempts recursive removal without changing the run result.
 pub(super) struct ExtractedArchivePackage {
+    /// Caller-supplied archive spelling, retained for diagnostic labels.
     archive: PathBuf,
+    /// Fresh temporary directory owned by this guard, including any outer package folder.
     root: PathBuf,
+    /// Root selected inside `root`; may be `root` itself or its single top-level directory.
     package_input: PathBuf,
 }
 
 impl ExtractedArchivePackage {
-    /// The package input path to compile: a path [`select_package_root`]
-    /// proved carries `faber.toml`, `main.fab`, or is the archive's single
-    /// top-level directory. Valid only while this handle is alive.
+    /// Borrow the selected input while keeping its extraction guard alive.
+    ///
+    /// Root selection prefers a directory containing `faber.toml` or `main.fab`, but the
+    /// single-top-level-directory fallback need contain neither. Package discovery must still
+    /// validate this candidate. No filesystem access is performed by this accessor.
     pub(super) fn package_input(&self) -> &Path {
         &self.package_input
     }
@@ -60,7 +60,9 @@ impl ExtractedArchivePackage {
     /// Only files inside the root are rewritten; a diagnostic about anything
     /// else (a configured library file, say) keeps its real path. Call this
     /// just before printing: the temp root disappears when the handle drops,
-    /// and its paths would then mislead a reader.
+    /// and its paths would then mislead a reader. Only the primary `file` label is changed;
+    /// spans, messages, and any related locations are left untouched. Prefix matching is lexical,
+    /// so a differently spelled path to the same file is not guaranteed to match.
     pub(super) fn remap_diagnostics(&self, diagnostics: &mut [Diagnostic]) {
         for diagnostic in diagnostics {
             let file = Path::new(&diagnostic.file);
@@ -73,16 +75,17 @@ impl ExtractedArchivePackage {
 }
 
 impl Drop for ExtractedArchivePackage {
-    // Owning the tree makes cleanup automatic on every exit path, including
-    // panics and early returns in the caller; there is no `close` to forget.
+    // Normal return and unwinding release the tree without a separate close operation.
+    // Process termination does not run destructors; callers must drop the guard before exiting.
     fn drop(&mut self) {
         remove_dir_all_best_effort(&self.root);
     }
 }
 
-/// Whether `path` is an archive input for `faber run`: a regular file whose
-/// extension is `zip`. This is an extension test only; the zip reader, not
-/// this predicate, validates the content.
+/// Whether `path` is a regular file with the exact Unicode extension `zip`.
+///
+/// Matching is case-sensitive and filesystem metadata errors act as `false`. This is an extension
+/// test only: the ZIP reader, not this predicate, validates content and readability.
 pub(super) fn is_zip_archive(path: &Path) -> bool {
     path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("zip")
 }
@@ -90,14 +93,14 @@ pub(super) fn is_zip_archive(path: &Path) -> bool {
 /// Extract `archive` into a fresh temp directory and locate the package
 /// root inside it.
 ///
+/// On failure after directory creation, removal is attempted before returning the diagnostic.
+/// Cleanup errors warn on stderr and can leave temporary files behind. No child process is run.
+///
 /// # Errors
 ///
-/// A diagnostic when the temp directory cannot be created, the archive
-/// cannot be opened or an entry cannot be read, an entry is unsafe (a
-/// symlink or an escaping path), an entry cannot be written, or no package
-/// root can be identified. On any error the temp directory is removed before
-/// the error is returned — the handle is never built — so a failed run
-/// leaves nothing behind.
+/// Returns a diagnostic when directory creation, archive decoding, entry validation, file writing,
+/// or root selection fails. No partial-extraction guard escapes on error. Unsafe entries and ZIP
+/// decoding failures use package diagnostics; filesystem failures retain read/write classification.
 pub(super) fn extract_package_archive(archive: &Path) -> ArchiveResult<ExtractedArchivePackage> {
     let archive = archive.to_path_buf();
     let temp_root = create_temp_root(&archive)?;
@@ -138,8 +141,8 @@ fn remove_dir_all_best_effort(path: &Path) {
 /// other creation error is reported as a write diagnostic against the
 /// candidate path, and exhausting the retries is a package diagnostic.
 fn create_temp_root(archive: &Path) -> ArchiveResult<PathBuf> {
-    // A clock reading before the epoch yields 0; the pid and the retry
-    // suffix below still keep the name distinct between runs.
+    // A clock reading before the epoch yields 0. Exclusive create_dir, not the timestamp,
+    // establishes freshness; collisions are retried rather than reusing an existing directory.
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
@@ -183,9 +186,8 @@ fn create_temp_root(archive: &Path) -> ArchiveResult<PathBuf> {
 }
 
 /// Reduce an archive stem to `[A-Za-z0-9_-]` so it is safe as a directory
-/// name component. An all-symbol stem falls back to `archive`, and the
-/// result never contains a dot (which `with_extension` would treat as an
-/// extension boundary).
+/// name component. A normalized empty or hyphen-only stem falls back to `archive`, and the
+/// result never contains a dot (which `with_extension` would treat as an extension boundary).
 fn sanitize_temp_label(label: &str) -> String {
     let sanitized = label
         .chars()
@@ -210,7 +212,9 @@ fn sanitize_temp_label(label: &str) -> String {
 ///
 /// Entries are written in archive order; the per-entry safety refusals
 /// (symlink entries, escaping names) happen here before anything is created
-/// on disk for that entry.
+/// on disk for that entry. The caller supplies a fresh, owned directory: lexical path checks
+/// are not protection against another process replacing directories during extraction. The ZIP
+/// reader and copy errors propagate; this loop imposes no decompressed-byte or entry-count limit.
 fn extract_zip(archive: &Path, temp_root: &Path) -> ArchiveResult<()> {
     let file =
         fs::File::open(archive).map_err(|err| Box::new(Diagnostic::io_error(archive, &err)))?;
@@ -280,11 +284,11 @@ fn is_zip_symlink(entry: &zip::read::ZipFile<'_>) -> bool {
 
 /// Normalize one entry name to a path that stays inside the extraction root.
 ///
-/// `.` components are dropped. `..`, a leading root, and any Windows prefix
-/// are refused, as is any backslash (a separator some zip writers emit for
-/// Windows targets; keeping it as data would create surprising file names).
-/// The empty result (an all-`.` name, for instance) is refused too. `Err(())`
-/// carries no payload so the unsafe name never flows into a path operation.
+/// `.` components are dropped. `..`, a leading root, and any prefix recognized by the host's
+/// `Path` implementation are refused, as is any backslash (a separator some ZIP writers use).
+/// Windows drive spellings are not recognized as prefixes on Unix hosts. Whitespace-only names
+/// and empty normalized paths are refused too; whitespace inside other names is retained.
+/// `Err(())` leaves diagnostic construction to the caller, before joining any output path.
 fn safe_archive_path(name: &str) -> Result<PathBuf, ()> {
     if name.trim().is_empty() || name.contains('\\') {
         return Err(());
@@ -319,8 +323,10 @@ fn unsafe_entry_diagnostic(archive: &Path, entry: &str) -> Box<Diagnostic> {
 /// The root itself wins when it carries `faber.toml` or `main.fab` (the
 /// legacy package entry). Otherwise exactly one top-level directory must
 /// exist — the common single-folder zip layout — and that directory is the
-/// root. Zero or several top-level directories without a root manifest are
-/// refused: guessing among them could silently run the wrong package.
+/// root. That fallback is not checked for a manifest or entry, and loose top-level files do not
+/// count toward the directory total. Zero or several top-level directories without a root marker
+/// are refused: guessing among them could silently run the wrong package. Directory enumeration
+/// failures retain their I/O diagnostic; an ambiguous layout produces a package diagnostic.
 fn select_package_root(archive: &Path, temp_root: &Path) -> ArchiveResult<PathBuf> {
     if temp_root.join("faber.toml").is_file() || temp_root.join("main.fab").is_file() {
         return Ok(temp_root.to_path_buf());

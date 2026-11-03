@@ -427,6 +427,16 @@ pub struct RowReductionFacts {
     pub workgroup_x: u32,
 }
 
+/// Admit a layer-normalization row shape for the 32-lane reduction contract.
+///
+/// Returns `Some` exactly when `rows > 0`, `width >= 32`, and `width` is a multiple of four.
+/// Single-row inputs are allowed. `None` keeps the generic flat launch; this is a geometry choice,
+/// not a diagnostic or a complete normalization-plan validator.
+#[must_use]
+pub fn layernorm_row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
+    row_reduction_admission(rows, width)
+}
+
 /// Admit an RMS-normalization row shape for the 32-lane reduction contract.
 ///
 /// Returns `Some` exactly when `rows > 0`, `width >= 32`, and `width` is a multiple of four.

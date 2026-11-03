@@ -1,40 +1,49 @@
-//! Clap command shapes for the `faber` binary.
+//! Argument grammar and pre-dispatch library-policy probes for the `faber` binary.
 //!
-//! This module owns the argv surface only: [`Cli`] is the root parser and
-//! [`Command`] enumerates the subcommands, each variant carrying the flags
-//! its handler reads. The long `--help` prose for the heavier commands is
-//! embedded here as constants so a flag and its explanation change together.
-//! Execution lives elsewhere: `crate::commands::run` parses argv into these
-//! types and dispatches, and no handler, file read, tool run, or process
-//! exit happens in this module. Two facts cross the boundary before
-//! dispatch: [`Command::library_home_inputs`] feeds ambient library-home
-//! configuration, and [`Command::installs_embedded_library_fallback`]
-//! decides whether dispatch pre-installs the embedded Norma library home
-//! for the commands whose single-file lanes need it on a released binary.
+//! `Cli` accepts either command-string evaluation or a `Command` payload; per-command records
+//! carry input spellings, policy flags, and requested sinks, not compiler source/arena state.
+//! `commands/mod.rs` converts them into service requests and owns feature gates, routing,
+//! diagnostics, process exits, and all execution. Heavy command help stays beside its argument
+//! schema so the flag grammar and user explanation have one owner.
 //!
-//! Validation policy is split: clap enforces the structural relations
-//! declared on the flags (mode exclusions such as `--check`/`--write`/
-//! `--stdout`/`--stdin`, requirements such as `--json` needing `--air`),
-//! while everything semantic — locale names, target availability, input
-//! existence — is refused later by the command handlers, which fail closed
-//! with classed exit statuses.
+//! Clap enforces the declared enums, numeric ranges, requirements, and mode exclusions. It does
+//! not establish path existence, target availability, locale validity, or semantic correctness.
+//! Direct Rust construction bypasses clap validation, so callers must preserve those relations.
+//! Unless a field says otherwise, `None` means no explicit override and an empty repeated option
+//! means no selections; the consuming command owns any fallback. Source-input vectors used by
+//! single-input handlers take their first element; they are not implicit batch requests.
+//!
+//! Argument construction has no I/O. `Command::library_home_inputs` only clones policy inputs,
+//! but `Command::installs_embedded_library_fallback` can read a build manifest to predict routing.
+//! That probe suppresses read errors because the build command diagnoses them later. Neither
+//! method changes the shared home: dispatch applies configuration and may materialize the embedded
+//! library before calling a handler. Compiler phase order and HIR/MIR invariants remain with the
+//! module/program APIs, not this parser.
 
 mod emit;
 
 use clap::{Parser, Subcommand, ValueEnum};
+/// Emission payload and shared target spelling table defined in `cli/emit.rs`.
 pub use emit::{EmitArgs, FaberCliTarget};
 use faber_cli::package::DeviceChoice;
 use std::path::PathBuf;
 
 /// Compile-time device admission, independent of runtime backend selection.
+///
+/// This policy permits analysis to admit variants; it does not prove that a device runtime is
+/// present or select where code executes. Clap and `Default` select `Explicit`.
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum)]
 pub enum DeviceMode {
+    /// Admit explicitly annotated device functions only.
     #[default]
     Explicit,
+    /// Also allow analysis to admit proved ordinary functions as device variants.
     Eligible,
 }
 
 impl DeviceMode {
+    /// Convert admission policy without performing analysis or checking runtime capabilities.
+    /// Every CLI variant maps to its compiler counterpart, with no fallback or side effects.
     pub fn to_compiler(self) -> radix::module::driver::DeviceMode {
         match self {
             Self::Explicit => radix::module::driver::DeviceMode::Explicit,
@@ -43,8 +52,10 @@ impl DeviceMode {
     }
 }
 
+/// Shared long-help epilogue embedded at compile time, not loaded from the installed filesystem.
 const FABER_AFTER_HELP: &str = include_str!("../../help/faber-after-help.md");
 
+/// Long help for check input routing and target-aware refusal policy.
 const CHECK_LONG_ABOUT: &str = "\
 Run semantic analysis on a file or package.
 
@@ -77,6 +88,7 @@ governs its analysis lane only, never an artifact build of the library); with
 neither, check runs semantic analysis only.
 ";
 
+/// Long help for complete-unit formatting, locale preservation, and optional wrapping.
 const FORMAT_LONG_ABOUT: &str = "\
 Format complete Faber source units through the canonical HIR re-emitter. Each
 file selects its source reader locale independently: frontmatter, then the
@@ -99,6 +111,7 @@ columns, the `if` of a guarded `throw`/`panic`, the `from` of copy-with-changes,
 overflows. `--stdin` has no package, so only the flag applies.
 ";
 
+/// Long help distinguishing reader-locale conversion from same-locale formatting.
 const CONVERT_LONG_ABOUT: &str = "\
 Convert complete Faber source units between reader-locale surfaces. --from
 forces the source reader pack for every selected file; without it, each file
@@ -112,6 +125,7 @@ default (spelled `--check`) reports files that would change and exits 1 if any
 would.
 ";
 
+/// Long help for provider-home interface checking, distinct from application checking.
 const CHECK_LIBRARY_LONG_ABOUT: &str = "\
 Check a named library's complete interface graph from the library home.
 
@@ -128,6 +142,7 @@ does not classify a library as Package from manifest metadata and is not
 an alias for application `faber check`.
 ";
 
+/// Long help for the manifest-backed target-binding verifier's accepted input shape.
 const VERIFY_LIBRARY_LONG_ABOUT: &str = "\
 Verify a library package's target binding manifest.
 
@@ -136,6 +151,7 @@ directory or that faber.toml path. A directory without faber.toml fails
 when reading the sought <root>/faber.toml.
 ";
 
+/// Long help for static MIR cost classes; these are classifications, not timings.
 const COST_LONG_ABOUT: &str = "\
 Report static runtime-cost classes over a package's lowered MIR.
 
@@ -153,14 +169,19 @@ visible. `--json` emits the same records as a versioned machine contract.
 /// Library home selection shared by commands that resolve provider checkouts.
 #[derive(clap::Args, Debug, Default, Clone)]
 pub struct LibraryHomeArgs {
-    /// Directory holding provider checkouts such as `<DIR>/gradus/src`;
-    /// overrides `[paths] library_home` in faber.toml; norma needs none
-    /// (embedded)
+    /// Directory holding provider checkouts such as `<DIR>/gradus/src`. `Some` overrides the
+    /// nearest manifest's `[paths] library_home`; `None` leaves manifest/embedded policy in place.
+    /// This is the provider-parent directory, not one library's source root; no path is checked
+    /// by clap.
     #[arg(long = "library-home", value_name = "DIR")]
     pub library_home: Option<PathBuf>,
 }
 
-/// Root parser for the `faber` binary.
+/// Root parser for the `faber` binary; parsing does not dispatch a command.
+///
+/// Root arguments conflict with subcommands. Clap still permits neither form, so the dispatcher
+/// rejects a request with both `eval_source` and `command` absent. Help and version are handled by
+/// the CLI exit adapter before command dispatch.
 #[derive(Parser, Debug)]
 #[command(
     name = "faber",
@@ -171,11 +192,13 @@ pub struct LibraryHomeArgs {
     version
 )]
 pub struct Cli {
-    /// Interpret Faber source through the runner (one-liner)
+    /// Inline Faber source for interpreted evaluation; `None` selects subcommand dispatch.
+    /// An empty supplied string is still a command-string request, not missing input.
     #[arg(short = 'c', long = "command")]
     pub eval_source: Option<String>,
 
-    /// Arguments for `-c` / `--command` (after `--`)
+    /// Program arguments after `--` for command-string evaluation, excluding the separator.
+    /// Empty means no program arguments; hyphen-prefixed values are preserved.
     #[arg(last = true, allow_hyphen_values = true, hide = true)]
     pub eval_args: Vec<String>,
 
@@ -185,7 +208,11 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
-/// User-facing `faber` subcommands.
+/// User-facing requests consumed by the command dispatcher.
+///
+/// Each payload preserves parsed options, not compiler analysis. A parseable variant does not
+/// prove its optional feature or target is compiled in. Inspection aliases are distinct from
+/// compilation: in particular `Hir` requests lowering, not full semantic typechecking.
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Compile a file or package and write output to disk
@@ -238,7 +265,7 @@ pub enum Command {
     /// Run Faber source (single file, package, or archive)
     Run(RunArgs),
 
-    /// Execute prepared device entries as a worker in an explicitly configured job
+    /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
 
     /// Interactive runner REPL (accumulating cells, re-lowers each line)
@@ -260,7 +287,8 @@ pub enum Command {
     /// Lower AST to HIR and output as JSON (compatibility alias for `radix hir`)
     Hir(InputArgs),
 
-    /// Lower checked HIR to MIR and output a deterministic text dump (compatibility alias for `radix mir`)
+    /// Lower checked HIR to MIR and output a deterministic text dump
+    /// (compatibility alias for `radix mir`)
     Mir(InputArgs),
 
     /// Validate and output normalized CLI IR as JSON (compatibility alias for `radix cli-ir`)
@@ -297,9 +325,13 @@ pub enum Command {
 }
 
 impl Command {
-    /// The `--library-home` flag value plus the path whose nearest `faber.toml`
-    /// may carry `[paths] library_home`. `None` means the command carries no
-    /// such input.
+    /// Return owned `(flag, probe)` inputs for ambient library-home configuration.
+    ///
+    /// The first option is the explicit override, if this command carries one. The second is
+    /// a path whose nearest manifest may supply `[paths] library_home`; source vectors contribute
+    /// only their first element. `None` is not proof that no manifest policy applies: the library
+    /// configuration consumer uses the current directory when no probe is supplied. This method
+    /// performs no lookup or shared-state mutation.
     pub fn library_home_inputs(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         match self {
             Self::Build(args) => (
@@ -317,6 +349,7 @@ impl Command {
             Self::Run(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Format(args) => (None, args.paths.first().cloned()),
+            Self::Convert(args) => (None, args.paths.first().cloned()),
             Self::Verify(args) => (None, args.input.first().map(PathBuf::from)),
             Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
@@ -324,23 +357,25 @@ impl Command {
         }
     }
 
-    /// Whether dispatch installs the embedded Norma home when no explicit or
-    /// manifest-selected library home is configured. The single-file lanes of
-    /// these commands resolve imports through the standalone module resolver
-    /// (`library_homes`), which on a released or relocated binary has no
-    /// in-tree `lib/` to fall back to: without the embedded home a lone file
-    /// importing `norma:*` refuses with PKG001 `unknown_library_module` while
-    /// the package-routed targets pass. `build` installs it exactly on its
-    /// single-file lanes (`go`, `ts`, `python`, `c`, `llvm-text`, …: every
-    /// target/input pair `use_package_compiler` routes away from the package
-    /// loader), and `check` on the `--air` lane, which keeps a plain file in
-    /// the single-file pipeline. Commands that report home provenance
-    /// (`doctor`, `check-library`) are excluded on purpose: they read the
-    /// ambient resolution themselves and must not observe a pre-installed
-    /// home, or their embedded provenance would misreport as configured.
+    /// Whether dispatch should install embedded Norma into an otherwise unset shared home.
+    ///
+    /// Standalone module-resolver routes need that setting on an installed binary; package
+    /// routes can obtain embedded fallback through their own resolver. `build` predicts its
+    /// single-file route using the explicit target, manifest target, or Rust default. This can
+    /// read the manifest, suppressing errors that the real build later reports. Other variants
+    /// use only their flags; this method itself never installs or materializes anything.
+    ///
+    /// `doctor` and `check-library` deliberately return false: they resolve provenance directly,
+    /// and pre-installing fallback would make an embedded home appear configured. True only
+    /// requests an installation attempt; existing configuration and materialization failure are
+    /// handled by `configure_embedded_library_home_if_unset` in the product library.
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Emit(_) | Self::Format(_) | Self::Test(_) | Self::Verify(_) => true,
+            Self::Emit(_)
+            | Self::Format(_)
+            | Self::Convert(_)
+            | Self::Test(_)
+            | Self::Verify(_) => true,
             Self::Build(args) => build_runs_a_single_file_lane(args),
             Self::Check(args) => args.air,
             _ => false,
@@ -356,7 +391,7 @@ impl Command {
 /// to the embedded home itself.
 ///
 /// The target is what `cmd_build` resolves: the explicit `--target` flag,
-/// else the manifest `[build] target`, else the portable default. A manifest
+/// else the manifest `[build] target`, else the Rust default. A manifest
 /// that cannot be read here is resolved again (and reported) by the command
 /// itself; this predicate only decides the fallback, so it treats the error
 /// as "no manifest target".
@@ -395,7 +430,11 @@ pub struct DocArgs {
     pub json: bool,
 }
 
-/// Arguments for `faber format`.
+/// Same-locale complete-unit formatting and output-mode selection.
+///
+/// Clap excludes incompatible modes and zero widths; without a mode flag the handler reports
+/// drift. File discovery, reader policy, parsing, re-emission, and any writes happen in
+/// `commands/format.rs`, not while constructing this request.
 #[derive(clap::Args, Debug)]
 pub struct FormatArgs {
     /// Use compact diagnostics instead of the default message and help
@@ -444,7 +483,11 @@ pub struct FormatArgs {
     pub normalize_kernel_heads: bool,
 }
 
-/// Arguments for `faber convert`.
+/// Complete-unit reader-locale conversion and output-mode selection.
+///
+/// The target locale string is required syntactically but loaded by the handler. Report-only is
+/// the default; clap excludes conflicting modes, and the handler checks the resolved file count
+/// before stdout output. Reader-pack validity is checked during pack loading, not argument parsing.
 #[derive(clap::Args, Debug)]
 pub struct ConvertArgs {
     /// Use compact diagnostics instead of the default message and help
@@ -493,7 +536,10 @@ pub struct ConvertArgs {
     pub normalize_kernel_heads: bool,
 }
 
-/// Arguments for `faber field-modifier-codemod`.
+/// Span-based field-modifier rewrite request; no HIR re-emission is implied.
+///
+/// Clap excludes conflicting modes. The handler discovers files and inserts the reader pack's
+/// modifier spelling only after parsing; construction does not inspect or rewrite a file.
 #[derive(clap::Args, Debug)]
 pub struct FieldModifierCodemodArgs {
     /// Files or directories to codemod (default: current directory)
@@ -515,7 +561,12 @@ pub struct FieldModifierCodemodArgs {
     pub write: bool,
 }
 
-/// Arguments for `faber build`.
+/// File/package build policy and output destination.
+///
+/// The handler resolves the effective target from the flag, manifest, or Rust default, checks
+/// compiled-in support, and selects a package or single-file route. Artifact writing, optional
+/// formatter/linter calls, and any target toolchain processes belong to that route. None occurs
+/// during parsing; `package` requests routing rather than certifying a valid package.
 #[derive(clap::Args, Debug)]
 pub struct BuildArgs {
     /// Device admission policy applied while compiling source.
@@ -526,7 +577,8 @@ pub struct BuildArgs {
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Output target language
+    /// Output target; `None` uses the manifest's target when declared, otherwise `rust`.
+    /// This selection does not establish backend availability.
     #[arg(short = 't', long = "target", value_enum)]
     pub target: Option<FaberCliTarget>,
 
@@ -586,7 +638,10 @@ pub struct BuildArgs {
     pub library: LibraryHomeArgs,
 }
 
-/// Arguments for `faber corpus`.
+/// Corpus verification request; target names and case selection are interpreted by the harness.
+///
+/// Empty selector lists request its default case set; nonempty selectors are unioned, not
+/// intersected. Clap parses comma lists but does not load a suite or validate its case inventory.
 #[derive(clap::Args, Debug)]
 pub struct CorpusArgs {
     /// Faber source, package directory, or suite directory containing corpus.toml
@@ -624,9 +679,15 @@ pub struct CorpusArgs {
 }
 
 /// Shared source-input grammar for phase inspection commands.
+///
+/// These commands inspect one source rather than a linked package. `commands/mod.rs` delegates
+/// lex/parse/HIR/CLI inspection to compiler services; MIR inspection uses analyzed input. Path
+/// reading and service failures are diagnosed by those adapters, not clap.
 #[derive(clap::Args, Debug)]
 pub struct InputArgs {
-    /// Load a pre-analyzed HIR artifact from a .fhir file
+    /// Compatibility option for an analyzed `.fhir` input. The `faber hir` adapter currently
+    /// rejects `Some` with usage guidance; the other inspection aliases do not consume it.
+    /// `None` selects source inspection.
     #[arg(long, value_name = "FILE")]
     pub load: Option<PathBuf>,
 
@@ -634,10 +695,14 @@ pub struct InputArgs {
     pub input: Vec<String>,
 }
 
-/// Parsed `verify` command payload after clap normalization.
+/// Parsed aspect-verification request for one source.
+///
+/// Package-shaped input or a forced package is rejected by dispatch; this is not package-wide
+/// verification. The single-source handler reports coverage and diagnostics without running code.
 #[derive(clap::Args, Debug)]
 pub struct VerifyArgs {
-    /// Force package verification mode
+    /// Compatibility package-verification request; dispatch currently refuses `true` rather than
+    /// verifying only one file and presenting it as package-wide coverage.
     #[arg(long)]
     pub package: bool,
 
@@ -645,7 +710,10 @@ pub struct VerifyArgs {
     pub input: Vec<String>,
 }
 
-/// Arguments for `faber check-library`.
+/// Named-provider interface-graph check, distinct from application package checking.
+///
+/// Dispatch applies library-home policy before `commands/check_library.rs` resolves the provider,
+/// selects the source root, and analyzes its `.fab` graph. No artifacts or `.proba` tests are run.
 #[derive(clap::Args, Debug)]
 pub struct CheckLibraryArgs {
     /// Provider name resolved from the library home (`norma`, `triga`, …).
@@ -658,7 +726,11 @@ pub struct CheckLibraryArgs {
     pub library: LibraryHomeArgs,
 }
 
-/// Arguments for `faber cost`.
+/// MIR cost classifications. Clap accepts any `min_class` string; the handler restricts it to
+/// supported C-class thresholds before lowering. No runtime timing is performed.
+///
+/// A path is required by the handler even though this argument grammar also permits empty input.
+/// The handler validates the class spelling and owns JSON/text output and diagnostic exit policy.
 #[derive(clap::Args, Debug)]
 pub struct CostArgs {
     /// Emit the versioned JSON contract instead of the human report
@@ -677,7 +749,8 @@ pub struct CostArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Force package mode
+    /// Compatibility package-mode request; the cost handler already uses package discovery
+    /// for every path and does not consult this flag.
     #[arg(long)]
     pub package: bool,
 
@@ -685,7 +758,12 @@ pub struct CostArgs {
     pub input: Vec<String>,
 }
 
-/// Arguments for `faber check`.
+/// Semantic check request with optional target, MIR-lowering, or advisory reporting work.
+///
+/// Clap makes AIR and device reports exclusive, requires a report for JSON, and rejects selected
+/// incompatible modes. Dispatch still validates input shape and warning codes; path-dependent
+/// reports and target checks cannot use stdin. Reports are advice, not execution results, and
+/// target-specific checks may compile internally while discarding output.
 #[derive(clap::Args, Debug)]
 #[command(group(clap::ArgGroup::new("check_report").args(["air", "check_device"]).multiple(false)))]
 pub struct CheckArgs {
@@ -822,7 +900,11 @@ pub struct VerifyLibraryArgs {
     pub input: PathBuf,
 }
 
-/// Arguments for `faber explain`.
+/// Reference explanation query; no Faber source is compiled.
+///
+/// Clap excludes conflicting search/list/category/term forms and restricts JSON to list or term
+/// output. An absent query still reaches the handler's usage refusal. Locale strings are loaded
+/// later; diagnostic-shaped terms use the diagnostic catalog rather than the language registry.
 #[derive(clap::Args, Debug)]
 #[command(group(clap::ArgGroup::new("json_target").args(["term", "list"]).multiple(true)))]
 pub struct ExplainArgs {
@@ -861,7 +943,8 @@ pub struct ExplainArgs {
     pub term: Option<String>,
 }
 
-/// Arguments for `faber repl`.
+/// Arguments for `faber repl`; execution requires the runner feature.
+/// The handler accumulates source cells and re-lowers them for evaluation after each input line.
 #[derive(clap::Args, Debug)]
 pub struct ReplArgs {
     /// Arguments available to script cells via `process.argv()`
@@ -896,19 +979,18 @@ pub enum RunTarget {
     ClifJit,
 }
 
-/// Arguments for `faber run`.
+/// Execution request for a source file, package, or ZIP archive.
 ///
-/// Without `--target`, `run` first compiles through the clif-jit lane and,
-/// when the Cranelift lowering accepts the program, runs it there in memory;
-/// any compile-time decline falls back to the runner with output identical
-/// to `--target runner` (the fallback is decided before anything runs, so a
-/// program that traps or exits nonzero on clif-jit is never re-run). Device
-/// runs, archives, and the stats / shuffle-seed diagnostics contracts keep
-/// the interpreted route. `--target runner` names that route directly, and
-/// every other `--target` builds the package for that target and runs the
-/// result with the arguments after `--`, standard streams and exit code
-/// passed straight through. Device packages keep a host-driver execution
-/// route.
+/// With no explicit target, eligible inputs attempt Cranelift JIT when compiled in. A compile-time
+/// decline returns to the interpreter before any program execution; traps or nonzero exits after
+/// execution starts are never retried. Device requests, archives, statistics, shuffle seeds, and
+/// other interpreter-only input shapes skip that attempt.
+///
+/// Explicit `runner` selects interpretation; explicit `clif-jit` requires the JIT rather than
+/// falling back. Other targets build and launch their package product. Parseable engine names do
+/// not establish compiled-in support. `commands/run.rs` owns source discovery, locale/device
+/// policy, program arguments and streams, statistics writes, and process exit handling.
+/// Constructing this record starts none of those effects.
 #[derive(clap::Args, Debug)]
 pub struct RunArgs {
     /// Explicit worker placement and budgets for the logical device
@@ -932,9 +1014,8 @@ pub struct RunArgs {
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 
-    /// Engine to run with: the default (clif-jit, falling back to the runner
-    /// on a compile-time decline), `runner` (the interpreted route), or a
-    /// compiled target, whose build product is then run.
+    /// Explicit execution engine; `None` permits an eligible JIT attempt followed by interpreter
+    /// fallback on compile-time decline. An explicit engine does not use that fallback policy.
     #[arg(long = "target", short = 't', value_enum, value_name = "TARGET")]
     pub target: Option<RunTarget>,
 
@@ -1037,6 +1118,11 @@ pub struct RunArgs {
     pub args: Vec<String>,
 }
 
+/// Membership and transport configuration for the device worker command.
+///
+/// The dispatcher requires device-runtime support, then lets the product worker service read the
+/// file and serve requests. Clap validates only that a path argument was supplied, not file
+/// contents, credentials, connectivity, or device availability.
 #[derive(clap::Args, Debug)]
 pub struct WorkerArgs {
     /// Worker membership, device budgets and mutual TLS identity
@@ -1044,7 +1130,10 @@ pub struct WorkerArgs {
     pub config: PathBuf,
 }
 
-/// Arguments for the hidden FMIR image runner.
+/// Arguments for the hidden FMIR image runner, not the source `run` command.
+///
+/// The handler loads an image and its execution context before running it; a parsed path is not
+/// proof of a valid image or available device. No source compilation is requested by this record.
 #[derive(clap::Args, Debug)]
 pub struct FmirRunArgs {
     /// FMIR image path to execute.
@@ -1071,7 +1160,12 @@ pub enum TestOutputFormat {
     Json,
 }
 
-/// Arguments for `faber test` (MIR runner — no Cargo / rustc on the package).
+/// Arguments for `faber test`, whose handler executes selected cases through MIR services.
+///
+/// Package/source discovery, filtering, lowering, and runner/device effects occur in the handler;
+/// this grammar does not launch Cargo or rustc on the tested package. Empty selection options add
+/// no constraint. Clap rejects zero timeouts and `ignored`/`include_ignored` together, but other
+/// unsupported harness options are refused later by the runner adapter.
 #[derive(clap::Args, Debug)]
 pub struct TestArgs {
     /// Use compact diagnostics instead of the default message and help
@@ -1223,7 +1317,9 @@ pub struct TestArgs {
     pub stats_file: Option<PathBuf>,
 }
 
-/// `--test-timeout` parser: seconds, strictly positive (0 is fail-closed).
+/// Parse whole positive seconds for `--test-timeout`, with no I/O or duration conversion.
+/// Invalid/overflowing `u64` spellings and zero return usage-error text for clap. `None` on the
+/// containing field means the handler keeps its ordinary timeout policy, not a zero-second limit.
 fn parse_test_timeout_secs(value: &str) -> Result<u64, String> {
     let parsed: u64 = value
         .parse()
@@ -1250,7 +1346,9 @@ pub enum ModelCommand {
     Inspect(ModelInspectArgs),
 }
 
-/// Arguments for `faber model inspect`.
+/// Arguments for `faber model inspect`; construction does not open the model.
+/// The handler inspects and prints header metadata without executing inference or compiling code;
+/// the model parser, not this argument record, determines which header properties are checked.
 #[derive(clap::Args, Debug)]
 pub struct ModelInspectArgs {
     /// Path to a .safetensors model file

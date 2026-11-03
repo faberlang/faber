@@ -1,32 +1,29 @@
-//! Runtime intrinsic evaluation, aggregate construction, and place-read projections for the MIR
-//! runner.
+//! Runtime intrinsics, aggregate construction, and read projections for the MIR interpreter.
+//! `lib.rs` owns frames, CFG stepping, result writes, and recovery. Specialized paths live in
+//! `conversio.rs`, `tensor_lift.rs`, `cursor.rs`, and `sermo.rs`. Coordinate reads shared with fast
+//! execution live in `runtime_fast_tensor_read.rs`. Public APIs in `lib.rs` require validated MIR;
+//! analysis, lowering, and validation belong upstream.
 //!
-//! `lib.rs` owns frames, CFG stepping, destination writes, and runtime-failure recovery. This
-//! module reads operands from that active frame and returns `Value` results; `conversio.rs`,
-//! `tensor_lift.rs`, `cursor.rs`, and `sermo.rs` own their specialized execution paths. HIR
-//! analysis and MIR validation belong to the producers, not this evaluator. Public entry points
-//! in `lib.rs` accept validated MIR; `radix-mir-lower` produces it from analyzed HIR.
+//! Operands use the active frame plus matching type table, interner, and validation context.
+//! Value IDs belong to the frame/block; type, symbol, definition, and closure IDs to those tables.
+//! Declared types select optional reads, display widths, and element stores. `Nil` means absence;
+//! `Unit` means an effect-only result. Returning a value does not prove every store policy ran.
 //!
-//! Entry requires MIR and the matching type table, interner, and validation context carried by the
-//! runner. TypeIds, Symbols, definition IDs, and closure metadata must refer to that same program;
-//! value IDs refer to the current frame/block. Declared result types select optional-read behavior,
-//! display widths, and element stores. Values use `Nil` for absence and `Unit` for effect-only
-//! results. Shared aggregate cells and tensor views retain aliases unless an operation explicitly
-//! copies. Tensor helpers distinguish logical row-major ordinals from physical strided offsets;
-//! constructors check stride representability but rely on callers to provide consistent backing
-//! lengths.
+//! Cells and tensor views preserve aliases unless copied. Logical ordinals are row-major, not
+//! physical strided offsets. Constructors check stride representability; callers supply consistent
+//! backing lengths. Empty backing is also used as a tensor sentinel.
 //!
-//! Failures return structured `RunnerError` values: malformed arity/carriers/layouts are generally
-//! internal errors, unsupported operations fail closed, and selected shape/conversion issues are
-//! routed by the statement executor. Effects are not transactional. Assertion, panic, and asserted
-//! nil unwrap call `Host::abort`; host implementations may panic or exit. Direct indexing in
-//! numeric kernels still assumes valid backing layouts, and some paths retain debug assertions.
+//! Local failures carry `RunnerError` and the supplied span; host/callback errors propagate.
+//! Malformed arity/carriers/layouts generally produce internal errors; unsupported operations fail
+//! closed. The statement executor routes selected shape/conversion failures. Effects do not roll
+//! back. Assert, panic, and asserted nil unwrap call `Host::abort`, which may panic or exit;
+//! numeric kernels also retain direct-index assumptions and debug assertions.
 //!
-//! Most operations allocate or mutate in-process values. Diagnostics, input, providers, and
-//! conversation routes reach the active Host/router, which may perform process I/O; custom tensor
-//! edge policies reenter MIR execution. This module does not emit files or launch a compiler. See
-//! `host.rs` for capability policy, `value.rs`/`dense.rs` for storage, and `radix-runtime-contract`
-//! for shared traps.
+//! Operations allocate or mutate values. The Host/router handles diagnostics, input, providers,
+//! and conversations, and may access files, networks, or processes. Tensor reads may download data
+//! or reenter MIR for custom edges; layout snapshots do not freeze shared backing. No compiler or
+//! file emitter runs here. See `host.rs` for capabilities, `value.rs`/`dense.rs` for storage,
+//! and `radix-runtime-contract` for shared traps.
 
 // These paths cast host sizes to Int and mixed numeric carriers to f64. Some casts can
 // wrap/truncate sizes or lose integer precision; checked shape/index paths reject overflow.
@@ -136,9 +133,10 @@ fn fault_code_for_display_name(name: &str) -> Option<&'static str> {
 impl<H: super::Host + ?Sized> Runner<'_, H> {
     // RUNTIME CALL DISPATCH
 
-    /// Evaluate an intrinsic in the active frame. Results include `Unit` for effects and `Nil` for
-    /// absence/EOF. `eval_statement` in `lib.rs` owns writes/recovery and intercepts conversions,
-    /// device blocks, storage release, and dropped-result fills.
+    /// Evaluate an intrinsic using the active frame and `call.return_ty`. Results include `Unit`
+    /// for effects and `Nil` for absence/EOF. The statement executor in `lib.rs` owns result writes
+    /// and recovery; it intercepts conversions, eligibility/device scopes, storage release, and
+    /// dropped-result fills before this dispatcher.
     ///
     /// # Errors
     ///
@@ -147,7 +145,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ///
     /// # Panics
     ///
-    /// Assert/panic/nil-unwrap paths call `Host::abort`: BufferHost panics, StdioHost exits. Tensor
+    /// Assert/panic/nil-unwrap paths call `Host::abort`: `BufferHost` panics, `StdioHost` exits. Tensor
     /// helpers retain direct-index assumptions and debug assertions noted below.
     pub(crate) fn eval_runtime_call(
         &mut self,
@@ -401,7 +399,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         "sermo resource id kind is not text",
                     ));
                 };
-                match self.sermo_resource_id(&sermo, &expected, span) {
+                match Self::sermo_resource_id(&sermo, &expected, span) {
                     Ok(id) => Ok(Value::Int(id)),
                     Err(error) => {
                         Self::sermo_set_resource_error(&sermo, error.message);
@@ -420,7 +418,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 sermo.borrow().with_view(SermoView::Tuus),
             )))),
             MirSermoOp::Send => Ok(Value::Unit),
-            MirSermoOp::Flush => self.sermo_flush(&sermo, span),
+            MirSermoOp::Flush => Self::sermo_flush(&sermo, span),
             MirSermoOp::Finish => {
                 let terminal = self.sermo_finish(&sermo, span)?;
                 let Type::Enum(status) = self.types.get(return_ty.semantic_id()) else {
@@ -506,9 +504,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Create a suspended generator. Stepped calls return a cursor; others collect yields into an
-    /// array and discard the return. Kernel policy applies first; dispatched kernels bypass
-    /// cursors.
+    /// Create a generator parked at block zero. Stepped calls return a lazy cursor; unstepped calls
+    /// collect yields into an array, discarding normal and alternate-return payloads. Kernel policy
+    /// applies first; dispatched kernels bypass cursors.
     ///
     /// # Errors
     ///
@@ -689,8 +687,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // AGGREGATE CONSTRUCTION
 
-    /// Build an aggregate without writing a destination. Fresh outer cells retain operand sharing;
-    /// record display order and ledger insertion order survive.
+    /// Build an aggregate for the statement executor's store. Fresh outer cells retain operand
+    /// sharing; records preserve written display order and ledgers preserve insertion order.
     ///
     /// # Errors
     ///
@@ -816,7 +814,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 // Only an explicit positive step permits descending bounds.
                 let stepped = step.is_some();
                 let step = interval_step(step.as_ref(), span)?;
-                // Unstepped intervals require monotonic bounds.
                 if !stepped && interval_bounds_reversed(&start, &end) {
                     return Err(RunnerError::internal(
                         span,
@@ -1066,8 +1063,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Extract optional runtime shape, then evaluate source. Nil recovery precedes implicit stores
-    /// and cast/proven/runtime dispatch; `conversio.rs` owns runtime conversion.
+    /// Validate an optional runtime shape before reading the source. Nil recovery precedes implicit
+    /// stores and cast/proven/runtime dispatch; `conversio.rs` owns runtime conversion. Even an
+    /// unused shape operand must validate, so recovery cannot suppress its failure.
     ///
     /// # Errors
     ///
@@ -1746,8 +1744,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .collect();
                 Ok(Value::Array(Rc::new(RefCell::new(sorted))))
             }
-            MirCollectionOp::Uppercase => self.map_str_arg(args, span, |text| text.to_uppercase()),
-            MirCollectionOp::Lowercase => self.map_str_arg(args, span, |text| text.to_lowercase()),
+            MirCollectionOp::Uppercase => self.map_str_arg(args, span, str::to_uppercase),
+            MirCollectionOp::Lowercase => self.map_str_arg(args, span, str::to_lowercase),
             MirCollectionOp::Trim => self.map_str_arg(args, span, |text| text.trim().to_owned()),
             MirCollectionOp::StartsWith => {
                 self.str_pair_bool(args, span, |left, right| left.starts_with(right))
@@ -2770,13 +2768,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 
-    /// Invoke MIR with temporary caller value IDs, preserving normal call accounting/limits.
-    /// Temporary entries are removed after invocation returns, including returned errors.
+    /// Invoke MIR using temporary value IDs above the caller's maximum, preserving call limits.
+    /// After invocation returns, remove those entries from the current frame.
     ///
     /// # Errors
     ///
-    /// Rejects missing caller/exhausted IDs, propagates invocation errors, and rejects alternate
-    /// exits.
+    /// Rejects missing caller/exhausted IDs and alternate exits; propagates invocation errors.
+    /// ID exhaustion during argument installation can leave previously inserted entries behind.
     pub(crate) fn invoke_runtime_values(
         &mut self,
         function: MirFunctionId,
@@ -2826,8 +2824,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Read a logical ordinal, snapshotting layout before reentrant custom callbacks. `Ok(None)`
-    /// means no resolved cell; `Some(Nil)` is an optional edge payload, not a missing read.
+    /// Read a zero-based logical ordinal without holding a tensor borrow across MIR callbacks.
+    /// Snapshot the layout, not the shared backing. `Ok(None)` means no resolved cell;
+    /// `Some(Nil)` is an optional edge payload, not a missing read.
     ///
     /// # Errors
     ///
@@ -2979,8 +2978,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Snapshot logical cells in row-major order, executing custom policies. Zero extents or
-    /// empty backing yield no cells; rank zero with backing yields one.
+    /// Collect shallow cell clones in row-major order, executing custom policies. This is not an
+    /// atomic snapshot: callbacks can mutate shared backing. Zero extents or empty backing yield no
+    /// cells; rank zero with backing yields one.
     ///
     /// # Errors
     ///
@@ -3021,9 +3021,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .collect()
     }
 
-    /// Materialize custom-edge tensors inside supported containers for display/host use. Copy only
-    /// containers needing preparation; ordinary views stay shared. Closures/environments are not
-    /// traversed. This is not a general deep copy.
+    /// Prepare tensors for display/host use, copying affected containers. Resolved custom edges
+    /// materialize; ordinary views stay shared. Closures/environments are not traversed.
+    /// Callers must provide acyclic containers; this is not a general deep copy.
     ///
     /// # Errors
     ///
@@ -3225,9 +3225,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let steps = self.index_cells_arg(steps, span, ERR_ACCIPE_INVALID_INDEX)?;
         let keeps = self.bivalens_arg(keeps, span)?;
         let inclusives = self.bivalens_arg(inclusives, span)?;
-        let starts = self.index_cells_i64(&starts, span)?;
-        let ends = self.index_cells_i64(&ends, span)?;
-        let steps = self.index_cells_i64(&steps, span)?;
+        let starts = Self::index_cells_i64(&starts, span)?;
+        let ends = Self::index_cells_i64(&ends, span)?;
+        let steps = Self::index_cells_i64(&steps, span)?;
         let borrow = tensor.borrow();
         let rank = borrow.shape.len();
         if starts.len() != rank
@@ -3287,7 +3287,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 })?);
             }
         }
-        // This view does not append an inverse edge map.
         let view = borrow.logical_view(shape, strides, offset).ok_or_else(|| {
             RunnerError::internal(span, "tensor slice-nd view exceeds backing storage")
         })?;
@@ -3388,8 +3387,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(array_value(values))
     }
 
-    /// Apply a binary helper to equal-length arrays or broadcast scalars; mismatch uses the list
-    /// issue.
+    /// Apply a width-aware binary helper to equal-length arrays or broadcast scalars. Unlike
+    /// `array_lift`, this does not apply element stores; length mismatch uses the list issue.
     fn array_elementwise(
         &mut self,
         args: &[MirOperand],
@@ -3640,7 +3639,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 
     /// Compute the Euclidean norm in f64. Float storage/boxed float cells return Float; U64 storage
-    /// casts to UInt, and other integer storage casts to Int, potentially truncating the norm.
+    /// casts to `UInt`, and other integer storage casts to Int, potentially truncating the norm.
     fn tensor_norm(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor norm arity"));
@@ -4009,9 +4008,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 
     /// Multiply rank-two to rank-four receivers by rank-two-or-higher arguments whose batch axes
-    /// are a receiver prefix; rank-two receivers also accept a vector. Checks contracted extents
-    /// and logical lengths, reads views logically, stores completed cells under the result element
-    /// policy, and rounds F32 results once after accumulation.
+    /// are a receiver prefix; rank-two receivers also accept a vector. Check contracted extents and
+    /// logical lengths, read views logically, then apply result element stores to completed cells.
+    /// F32 rounding follows dot accumulation rather than each multiply/add.
     fn tensor_matmul(
         &mut self,
         args: &[MirOperand],
@@ -4522,8 +4521,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )?;
         let gamma_values = self.tensor_logical_values(&gamma, span)?;
 
-        // Preserve the reference operation order: f64 squares, then f32 mean and inverse-root
-        // scale.
+        // The f32 mean and inverse-root roundings are observable between the f64 stages.
         let mut output = Vec::with_capacity(total_len);
         for row in 0..batch {
             let base = row * norm_dim;
@@ -4546,7 +4544,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     /// Rotate `[input, position, dim, table]` using table cosine/sine entries; position is
     /// validated but unused. Dim must be positive, even, and within the last axis. A rank-one/two
-    /// input requires table shape `[batch, dim/2, 3]`; rotate_half pairs halves instead of adjacent
+    /// input requires table shape `[batch, dim/2, 3]`; `rotate_half` pairs halves instead of adjacent
     /// cells.
     fn tensor_rope(
         &mut self,
@@ -4554,7 +4552,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
         rotate_half: bool,
     ) -> Result<Value, RunnerError> {
-        // The table is the angle source; the position argument is not used to index it.
         let [input, pos_arg, dim_arg, table_arg] = args else {
             return Err(RunnerError::internal(span, "tensor rope arity"));
         };
@@ -4655,7 +4652,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
         let rows = shape[0];
         let cols = usize::try_from(shape[1]).unwrap_or(0);
-        // Each logical ID cell selects an output row; repeated IDs remain repeated.
         let ids_tensor = self.tensor_arg(ids_arg, span)?;
         if ids_tensor.borrow().shape.len() != 1 {
             return Err(RunnerError::internal(
@@ -4698,7 +4694,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     /// Accumulate `[ids, updates]` rows into a fresh zero-filled tensor. IDs are rank-one Int
     /// cells; updates are rank two with one row per ID. Destination rows come from the result type;
-    /// repeated IDs add in input order and untouched rows remain zero.
+    /// repeated IDs add in input order and untouched rows remain zero. Arithmetic width and initial
+    /// zero follow update backing kind, not the declared result element type.
     fn tensor_scatter_add(
         &mut self,
         args: &[MirOperand],
@@ -5001,12 +4998,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 
     /// Read zero-based indices or copied ranges. Text counts Unicode scalars; tensor indices are
-    /// flat logical ordinals. Array ranges here mean bytes, not generic list windows.
+    /// flat logical ordinals. Array ranges here mean bytes, not generic list windows. Cursor reads
+    /// acknowledge only the current stepped item; they do not resume the source.
     ///
     /// # Errors
     ///
     /// Rejects invalid carriers, missing keys, bounds/windows/steps, and tensor read errors. Tensor
     /// reads use the value-level reader, not MIR custom callbacks.
+    ///
+    /// # Panics
+    ///
+    /// A cursor index of `usize::MAX` overflows its step check when overflow checks are enabled.
     pub(crate) fn collection_index(
         receiver: Value,
         index: &Value,
@@ -5275,7 +5277,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     /// Revalidate and copy index cells to i64 coordinates.
     fn index_cells_i64(
-        &self,
         cells: &Rc<RefCell<Vec<Value>>>,
         span: Span,
     ) -> Result<Vec<i64>, RunnerError> {
@@ -5562,7 +5563,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let value = self.eval_operand(receiver, span)?;
         let elems = match value {
-            // Iterate Unicode scalars, not UTF-8 bytes.
             Value::Str(text) => text.chars().map(Value::Char).collect(),
             Value::Ascii(byte) => vec![Value::Char(char::from(byte))],
             _ => {
@@ -6015,6 +6015,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Propagates operand/bounds failures; rejects mismatched carriers or missing fields/metadata.
     /// Only declared-optional struct/variant fields default to `Nil`.
+    ///
+    /// # Panics
+    ///
+    /// A proven list index must be in bounds; a false upstream proof panics on direct indexing.
     pub(crate) fn project(
         &mut self,
         value: Value,
@@ -6167,7 +6171,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 if let Some(value) = cell.borrow().get(&field).cloned() {
                     return Ok(value);
                 }
-                // Optional variant fields share the absent-field Nil rule used for structs.
                 if self
                     .context
                     .optional_struct_fields
@@ -6282,8 +6285,8 @@ fn require_rank1_extent(
     Ok(())
 }
 
-/// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, UInt, and Magnus;
-/// bounded Numerus targets accept Int and UInt fitting i64, with target widths erased. Noninteger
+/// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, `UInt`, and Magnus;
+/// bounded Numerus targets accept Int and `UInt` fitting i64, with target widths erased. Noninteger
 /// values/targets return false; aliases must already be resolved by the caller.
 pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
     let unbounded = matches!(
@@ -6329,8 +6332,9 @@ fn tensor_value(data: Vec<Value>, shape: Vec<i64>, span: Span) -> Result<Value, 
     tensor_value_kind(data, None, shape, span)
 }
 
-/// Construct contiguous storage; use dense kind only when all cells read back exactly. `None` keeps
-/// boxed cells. Rejects negative dimensions/stride overflow, not shape/backing mismatch.
+/// Construct contiguous storage with a dense hint preserving carriers and finite values; NaN
+/// payloads may change. `None` keeps boxed cells. Rejects negative dimensions/stride overflow,
+/// not shape/backing mismatch. Nested values remain shared.
 fn tensor_value_kind(
     data: Vec<Value>,
     kind: Option<DenseKind>,
@@ -6345,8 +6349,9 @@ fn tensor_value_kind(
     Ok(Value::Tensor(Rc::new(RefCell::new(tensor))))
 }
 
-/// Use the element's dense kind when lossless; `None`/nondense types keep boxed cells. TypeIds
-/// belong to `types`; callers ensure shape/backing count agreement, which is not checked here.
+/// Allocate contiguous backing, using the element's dense kind only when lossless. `None` or a
+/// nondense type keeps boxed cells. IDs belong to `types`; callers apply element store policies
+/// and ensure shape/backing count agreement. Neither obligation is checked here.
 ///
 /// # Errors
 ///
@@ -6469,7 +6474,7 @@ fn interval_step(step: Option<&Value>, span: Span) -> Result<i64, RunnerError> {
     })
 }
 
-/// Count with positive stride, saturating at i64::MAX; zero/negative steps violate caller
+/// Count with positive stride, saturating at `i64::MAX`; zero/negative steps violate caller
 /// invariants.
 fn interval_member_count(start: i64, end: i64, inclusive: bool, step: i64) -> i64 {
     let span = (i128::from(end) - i128::from(start)).unsigned_abs();
@@ -6819,7 +6824,7 @@ fn extract_i64s(data: &[Value]) -> Option<Vec<i64>> {
     Some(out)
 }
 
-/// Extract UInt cells without coercion; other carriers yield `None`.
+/// Extract `UInt` cells without coercion; other carriers yield `None`.
 fn extract_u64s(data: &[Value]) -> Option<Vec<u64>> {
     let mut out = Vec::with_capacity(data.len());
     for value in data {

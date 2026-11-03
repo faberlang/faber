@@ -3,14 +3,18 @@
 //! Resolution and HIR type lowering use these helpers to construct `IndexExpr` terms in a
 //! caller-owned `TypeTable`. Syntax names must belong to the resolver's symbol namespace; returned
 //! `IndexId`s remain local to that table. Inference and unification live in `index_infer` and
-//! `index_unify`; runtime extent capture is handled by HIR lowering, not by this syntax helper.
+//! `index_unify`; runtime extent capture is handled by HIR lowering in `lower/types.rs`, not by
+//! this syntax helper. Rank and width restrictions for tensor, matrix, and vector type positions
+//! also belong to callers: constructing a tuple here does not validate a particular type family.
 //!
 //! Lowering preserves tuple order, creates a fresh variable for each inference hole, and checks
 //! concrete arithmetic at expression boundaries. Failures return static message strings for
 //! callers to turn into source diagnostics; prior arena allocations are not rolled back.
 //! Formatting and literal extraction only read the supplied arena. Formatting can show internal
-//! sentinels and runtime identities, so it is not a lossless source serializer. No helper here
-//! reads files, reports diagnostics directly, or executes tools.
+//! sentinels and runtime identities, so it is not a lossless source serializer. The shared
+//! `radix-types` index helpers own arithmetic evaluation; resolution and lowering translate the
+//! message strings here into diagnostic identities, including named arithmetic reasons. No helper
+//! here reads files, reports diagnostics directly, or executes tools.
 
 use super::index::{IndexExpr, IndexId};
 use super::{Resolver, SymbolKind, TypeTable};
@@ -69,6 +73,8 @@ pub(crate) fn figura_arithmetic_error_message(error: IndexArithmeticError) -> &'
 /// Recover the named diagnostic reason from one of this module's arithmetic message strings.
 ///
 /// Matching is exact; `None` leaves other type-lowering failures on their ordinary diagnostic path.
+/// Keep this reverse mapping synchronized with `figura_arithmetic_error_message`: callers use
+/// it to attach a named arithmetic reason rather than treating the string as localized prose.
 pub(crate) fn figura_arithmetic_reason(message: &str) -> Option<&'static str> {
     match message {
         FIGURA_ARITHMETIC_DIVIDE_BY_ZERO_MSG => Some("division by zero"),
@@ -85,11 +91,15 @@ pub(crate) fn figura_arithmetic_reason(message: &str) -> Option<&'static str> {
 /// Names are looked up in the resolver's current scope and must denote index parameters. The
 /// resolver and syntax must share symbols. Literals remain `u64` naturals, tuples preserve source
 /// dimension order (including an empty rank-0 tuple), and each `_` allocates a fresh inference
-/// variable. Successful `IndexId`s are valid only with the supplied `types` table.
+/// variable. Successful `IndexId`s are valid only with the supplied `types` table. Index terms
+/// are appended rather than hash-consed: repeated equal literals can have unequal IDs, so compare
+/// terms structurally rather than interpreting numeric ID inequality as shape inequality.
 ///
 /// Concrete affine and exact-division terms are folded; symbolic terms retain their obligations
 /// for inference and later checks. This function may append terms and inference variables even
 /// when a later child fails. It does not bind runtime scalar expressions as index parameters.
+/// The first failing child ends a tuple's lowering; no partial tuple ID is returned. Nested tuples
+/// are represented as supplied, rather than flattened or checked for scalar axis membership.
 ///
 /// # Errors
 /// Returns static diagnostic text for an unknown name, a type parameter or other non-index
@@ -118,8 +128,8 @@ pub fn lower_figura_expr(
         FiguraExpr::Lift(extent) => match &**extent {
             LiftExtent::Literal(value) => Ok(types.intern_index(IndexExpr::Literal(*value))),
             LiftExtent::Name(ident) => {
-                // The spelled lift lowers to the same index term as its
-                // payload; the negative-literal refusal ran at resolve.
+                // This resolver-only helper preserves index meaning, not the authored lift.
+                // Runtime values and lift-context admission require the HIR lowerer's scopes.
                 lower_figura_expr(&FiguraExpr::Var(ident.clone()), resolver, types)
             }
             LiftExtent::Paren(term) => lower_figura_expr(term, resolver, types),
@@ -130,6 +140,8 @@ pub fn lower_figura_expr(
             lower_figura_affine_expr(figura, resolver, types)
         }
         FiguraExpr::Divide(value, divisor) => {
+            // Validate the numerator before dividing: outer affine cancellation must not erase
+            // a non-integral inner division or another arithmetic obligation.
             let numerator = lower_figura_expr(value, resolver, types)?;
             divide_index_exact(types, numerator, *divisor).map_err(figura_arithmetic_error_message)
         }
@@ -147,6 +159,8 @@ pub fn lower_figura_expr(
 ///
 /// Checking intermediate subtraction would incorrectly reject canceling offsets such as
 /// `0 - 1 + 1`. Recursive base lowering still validates division before outer cancellation.
+/// Lifts and parenthesized terms stop flattening too, so cancellation does not cross their
+/// separate lowering boundary. A symbolic result retains an affine obligation, not a range proof.
 fn lower_figura_affine_expr(
     figura: &FiguraExpr,
     resolver: &Resolver,
@@ -168,7 +182,11 @@ fn lower_figura_affine_expr(
 ///
 /// Accumulates into the caller's existing offset rather than resetting it. Stops at any other
 /// form, including division and lifts; these keep their own lowering boundaries. The offset may
-/// already have changed when checked `i128` arithmetic returns `Overflow`.
+/// already have changed when checked `i128` arithmetic returns `Overflow`. Processing the outer
+/// node first is safe because every offset is additive; no base is evaluated during this walk.
+///
+/// # Errors
+/// Returns `IndexArithmeticError::Overflow` if accumulating any visited offset exceeds `i128`.
 pub(crate) fn flatten_figura_affine<'a>(
     figura: &'a FiguraExpr,
     offset: &mut i128,
@@ -206,7 +224,9 @@ fn resolve_index_param(
 /// Delegates to [`radix_types::i64s_from_literal_index`]. A scalar becomes a one-element vector;
 /// a tuple preserves axis order, and a rank-0 empty tuple becomes `Some(Vec::new())`. `None`
 /// means at least one term is symbolic, unspecified, non-scalar, invalid arithmetic, or larger
-/// than `i64::MAX`. No partial dimension vector is returned.
+/// than `i64::MAX`. No partial dimension vector is returned. Zero is a valid dimension; even
+/// successful extraction does not check a type family's rank, positivity, or allocation limits.
+/// Arithmetic failure is deliberately collapsed into `None`, not reported as a diagnostic.
 ///
 /// # Panics
 /// Panics if `index_id` or a traversed child is out of bounds in `types`. The index graph must
@@ -221,7 +241,9 @@ pub fn i64s_from_literal_index(index_id: IndexId, types: &TypeTable) -> Option<V
 /// `index_id` and all child terms must belong to `types`; parameter symbols must belong to
 /// `interner`. An empty tuple prints as `[]`. Inference holes and the unspecified sentinel both
 /// print as `_`, losing their distinct identities. Runtime terms print debug placeholders of
-/// the form `<runtime:...>`, not reparsable source. No inference substitution is performed.
+/// the form `<runtime:...>`, not reparsable source. No inference substitution is performed. The
+/// formatter does not evaluate arithmetic or reject invalid manually constructed terms, such as
+/// division by zero: use lowering/evaluation for validation rather than reading formatted text.
 ///
 /// # Panics
 /// Panics if a traversed index or parameter symbol is out of bounds in its arena. The term graph
@@ -246,8 +268,8 @@ fn format_figura_at_precedence(
         IndexExpr::Param(symbol) => interner.resolve(*symbol).to_owned(),
         IndexExpr::Runtime(source) => format!("<runtime:{source:?}>"),
         IndexExpr::Affine { base, offset } if *offset == 0 => {
-            // An offset of zero is exactly its base: delegate both text and
-            // precedence so a parent never adds parentheses around it.
+            // A zero offset contributes no operator. Preserve the base's actual binding strength
+            // so a surrounding division still groups an additive base when necessary.
             return format_figura_at_precedence(*base, types, interner, parent_precedence);
         }
         IndexExpr::Affine { base, offset } => {

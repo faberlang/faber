@@ -826,7 +826,7 @@ pub fn build_device_program(
                     interner,
                     &device_program,
                     &builder.wiring,
-                    cycle,
+                    &cycle,
                 )),
             },
         )?;
@@ -874,7 +874,7 @@ pub fn build_device_program(
                     interner,
                     &device_program,
                     &builder.wiring,
-                    OrderCycle {
+                    &OrderCycle {
                         launches: vec![edge.producer, edge.consumer],
                         flow_edge: Some(super::DataFlowPair {
                             buffer: edge.buffer,
@@ -1018,6 +1018,8 @@ impl<'a> KernelBuilder<'a> {
         // which disagree with the whole-function buffer indices the emitters
         // lay out (`v ⊙ v + x` would bind `v` at slot 0).
         if let Ok(signature) = &whole_signature
+            // Recipes in static loops must be expanded before choosing a single recipe plan.
+            && !crate::kernel_decomposition::requires_static_expansion(function)
             && let Ok(plan) = kernel_plan_for_function(function, signature, self.validation)
         {
             let plan = match plan {
@@ -1114,8 +1116,8 @@ impl<'a> KernelBuilder<'a> {
         self.emit_decomposition_subchains(
             function,
             &decomposition,
-            subchain_validation,
-            base_entry,
+            &subchain_validation,
+            &base_entry,
             &return_tuple_locals,
             &mut subchain_output_buffer_ids,
         )?;
@@ -1137,11 +1139,12 @@ impl<'a> KernelBuilder<'a> {
         &mut self,
         function: &MirFunction,
         decomposition: &crate::kernel_decomposition::KernelDecomposition,
-        subchain_validation: crate::MirValidationContext<'_>,
-        base_entry: String,
+        subchain_validation: &crate::MirValidationContext<'_>,
+        base_entry: &str,
         return_tuple_locals: &[MirLocalId],
         subchain_output_buffer_ids: &mut BTreeMap<(usize, u32), BufferId>,
     ) -> Result<(), DeviceProgramBuildError> {
+        let function = decomposition.source_function(function);
         for (subchain_index, subchain) in decomposition.subchains.iter().enumerate() {
             let synthetic = decomposition.subchain_function(
                 function,
@@ -1149,7 +1152,7 @@ impl<'a> KernelBuilder<'a> {
                 subchain_validation.types.as_table(),
             );
             let contract =
-                collection_op_contract(&synthetic, &subchain_validation).map_err(|error| {
+                collection_op_contract(&synthetic, subchain_validation).map_err(|error| {
                     DeviceProgramBuildError::KernelPlan {
                         function: function.id,
                         detail: error.message,
@@ -1164,7 +1167,7 @@ impl<'a> KernelBuilder<'a> {
                     explicit_output_subchain_signature(
                         &synthetic,
                         output_param,
-                        &subchain_validation,
+                        subchain_validation,
                         self.interner,
                     )
                 })
@@ -1178,7 +1181,7 @@ impl<'a> KernelBuilder<'a> {
                 (None, Some(contract)) => subchain_signature_for_emission_with_source(
                     &synthetic,
                     contract,
-                    &subchain_validation,
+                    subchain_validation,
                     &subchain.outputs,
                     Some(function),
                 )
@@ -1196,7 +1199,7 @@ impl<'a> KernelBuilder<'a> {
                         transformer_subchain_signature_for_emission_with_source(
                             &synthetic,
                             op,
-                            &subchain_validation,
+                            subchain_validation,
                             &subchain.outputs,
                             Some(function),
                         )
@@ -1219,11 +1222,11 @@ impl<'a> KernelBuilder<'a> {
                         let mut signature = if subchain_has_runtime_shaped_buffer(
                             &synthetic,
                             &subchain.outputs,
-                            &subchain_validation,
+                            subchain_validation,
                         ) {
                             elementwise_subchain_signature_for_emission(
                                 &synthetic,
-                                &subchain_validation,
+                                subchain_validation,
                                 &subchain.outputs,
                             )
                             .map_err(|error| {
@@ -1235,7 +1238,7 @@ impl<'a> KernelBuilder<'a> {
                         } else {
                             MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
                                 &synthetic,
-                                &subchain_validation,
+                                subchain_validation,
                                 self.interner,
                             )
                             .map_err(|error| DeviceProgramBuildError::KernelAbi {
@@ -1258,7 +1261,7 @@ impl<'a> KernelBuilder<'a> {
                 }
             };
             let entry = if decomposition.subchains.len() == 1 {
-                base_entry.clone()
+                base_entry.to_owned()
             } else {
                 format!("{base_entry}__{subchain_index}")
             };
@@ -1874,31 +1877,28 @@ fn dependency_ordered_launches(
     }
     // A later host call may overwrite a value an earlier call read even when
     // no produced value connects the two launches. Preserve that call order in
-    // the serialized launch list; only retained value flows enter semantic dependencies.
-    for first in &program.launches {
-        let Some(first_function) = program
-            .kernels
-            .get(first.kernel_index)
-            .map(|kernel| kernel.function)
-        else {
+    // the serialized launch list, but only for pairs sharing a buffer where
+    // at least one side writes it; only retained value flows enter semantic dependencies.
+    let host_order_candidates = host_order_candidate_pairs(program);
+    let launch_functions: BTreeMap<LaunchId, MirFunctionId> = program
+        .launches
+        .iter()
+        .filter_map(|launch| {
+            program
+                .kernels
+                .get(launch.kernel_index)
+                .map(|kernel| (launch.id, kernel.function))
+        })
+        .collect();
+    for &(first_id, second_id) in &host_order_candidates {
+        let (Some(&first_function), Some(&second_function)) = (
+            launch_functions.get(&first_id),
+            launch_functions.get(&second_id),
+        ) else {
             continue;
         };
-        for second in &program.launches {
-            if first.id == second.id {
-                continue;
-            }
-            let Some(second_function) = program
-                .kernels
-                .get(second.kernel_index)
-                .map(|kernel| kernel.function)
-            else {
-                continue;
-            };
-            if wiring.is_before(first_function, second_function)
-                && !wiring.is_before(second_function, first_function)
-            {
-                ordering_edges.insert((first.id, second.id));
-            }
+        if wiring.is_before_unopposed(first_function, second_function) {
+            ordering_edges.insert((first_id, second_id));
         }
     }
     let mut indegree: BTreeMap<LaunchId, usize> = BTreeMap::new();
@@ -1950,6 +1950,50 @@ fn dependency_ordered_launches(
     let mut sorted = program.launches.clone();
     sorted.sort_by_key(|launch| position.get(&launch.id).copied().unwrap_or(usize::MAX));
     Ok(sorted)
+}
+
+/// Return directed candidate pairs for host ordering, indexed by buffer identity.
+///
+/// Read/read sharing is not a hazard. A shared buffer contributes candidate orderings only when
+/// at least one launch writes it; disjoint launches are never compared by the host-order pass.
+#[must_use]
+pub(super) fn host_order_candidate_pairs(
+    program: &DeviceProgram,
+) -> BTreeSet<(LaunchId, LaunchId)> {
+    let mut accesses: BTreeMap<BufferId, BTreeMap<LaunchId, bool>> = BTreeMap::new();
+    for launch in &program.launches {
+        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+            continue;
+        };
+        for resource in &kernel.resources {
+            let writes = matches!(
+                resource.access,
+                MirKernelResourceAccess::Write | MirKernelResourceAccess::ReadWrite
+            );
+            accesses
+                .entry(resource.buffer.id)
+                .or_default()
+                .entry(launch.id)
+                .and_modify(|already_writes| *already_writes |= writes)
+                .or_insert(writes);
+        }
+    }
+
+    let mut candidates = BTreeSet::new();
+    for launches in accesses.values() {
+        for (&writer, &writes) in launches {
+            if !writes {
+                continue;
+            }
+            for &other in launches.keys() {
+                if writer != other {
+                    candidates.insert((writer, other));
+                    candidates.insert((other, writer));
+                }
+            }
+        }
+    }
+    candidates
 }
 
 /// The raw cycle extracted when the launch ordering fails: the launch path
@@ -2088,7 +2132,7 @@ fn cycle_witness(
     interner: &Interner,
     program: &DeviceProgram,
     wiring: &HostWiring,
-    cycle: OrderCycle,
+    cycle: &OrderCycle,
 ) -> DependencyCycleWitness {
     let mir = validated.program();
     let entry = crate::names::MirNames::new(mir, validated.validation().types.as_table(), interner)
@@ -2117,19 +2161,18 @@ fn cycle_witness(
             host_call: wiring.first_call(function.id, entry),
         }
     };
-    let (writer_launch, reader_launch) = match &cycle.flow_edge {
+    let (writer_launch, reader_launch) = match cycle.flow_edge.as_ref() {
         Some(edge) => (edge.producer, edge.consumer),
         None => (
             cycle.launches.first().copied().unwrap_or(LaunchId(0)),
             cycle.launches.get(1).copied().unwrap_or(LaunchId(0)),
         ),
     };
-    let buffer = cycle.flow_edge.map(|edge| {
-        let name = program
-            .buffer_registry()
-            .buffer(edge.buffer)
-            .map(|entry| entry.identity.name.clone())
-            .unwrap_or_else(|| edge.buffer.0.to_string());
+    let buffer = cycle.flow_edge.as_ref().map(|edge| {
+        let name = program.buffer_registry().buffer(edge.buffer).map_or_else(
+            || edge.buffer.0.to_string(),
+            |entry| entry.identity.name.clone(),
+        );
         (edge.buffer, name)
     });
     DependencyCycleWitness {
@@ -2181,7 +2224,7 @@ fn write_follows_initial_read(
     else {
         return false;
     };
-    wiring.is_before(reader, writer) && !wiring.is_before(writer, reader)
+    wiring.is_before_unopposed(reader, writer)
 }
 
 /// Whether the first matching resource in launch/resource order is strictly read-only.

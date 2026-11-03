@@ -5,9 +5,12 @@
 //! conversion and display code call `shuffle_unordered`; ordered collections do not use this path.
 //!
 //! One process-wide seed is installed by explicit configuration or by the first snapshot read,
-//! whichever happens first. A missing explicit configuration generates a random nonzero seed; flag
-//! value zero disables permutation. A fixed seed reproduces a permutation for the same input
-//! sequence and length, not a canonical key order across different hash-table layouts.
+//! whichever happens first; concurrent initializers race for the same `OnceLock`. Without explicit
+//! configuration, the first read generates a random nonzero seed; flag value zero disables
+//! permutation. This module does not read environment variables or command-line arguments: callers
+//! pass any chosen flag value through `configure_shuffle_seed`. A fixed seed reproduces a
+//! permutation for the same input sequence and length, not a canonical key order across different
+//! hash-table layouts.
 //!
 //! The only shared mutation is one-time seed initialization (plus thread-local test overrides). No
 //! diagnostics, files or processes are produced. Permutations preserve every element, but are not a
@@ -40,6 +43,8 @@ pub(crate) fn seed_from_flag(value: u64) -> Option<u64> {
 /// earlier snapshot read already initialized it, even when the requested value is identical.
 /// Configure before running programs: nested callers cannot reseed an existing process. This does
 /// not reorder existing snapshots or guarantee the same input hash-table order across programs.
+/// The configuration is shared by all runner instances and threads, not scoped to this caller.
+/// There is no reset API, and a losing concurrent initializer gets `false`, not an error or panic.
 #[must_use]
 pub fn configure_shuffle_seed(value: u64) -> bool {
     SEED.set(seed_from_flag(value)).is_ok()
@@ -54,8 +59,8 @@ fn random_seed() -> u64 {
     seed.max(1)
 }
 
-/// Reads the configured seed once per process and caches it; unconfigured means a random seed per
-/// process.
+/// Reads the cached process seed, initializing it randomly only if no earlier configuration won.
+/// Even an empty or singleton snapshot reaches this initializer before `permute` can return early.
 fn shuffle_seed() -> Option<u64> {
     #[cfg(test)]
     if let Some(forced) = OVERRIDE.with(std::cell::Cell::get) {
@@ -85,10 +90,11 @@ fn splitmix64(state: u64) -> u64 {
 
 /// Permute a materialized unordered snapshot in place using the cached process seed.
 ///
-/// Disabled shuffling leaves the input untouched; empty and singleton slices also remain unchanged.
-/// Call at observable map/set sequence boundaries, not on ordered collections. The generator resets
-/// for every call, so equal-length snapshots with the same seed use the same index permutation;
-/// shuffling is not a stream whose state advances across calls.
+/// Disabled shuffling leaves the input untouched; empty and singleton slices also remain unchanged,
+/// but still initialize process configuration. Call at observable map/set sequence boundaries, not
+/// on ordered collections. The generator resets for every call, so equal-length snapshots with
+/// the same seed use the same index permutation; shuffling is not a stream whose state advances
+/// across calls.
 pub(crate) fn shuffle_unordered<T>(items: &mut [T]) {
     let Some(seed) = shuffle_seed() else {
         return;
@@ -105,6 +111,8 @@ pub(crate) fn permute<T>(items: &mut [T], seed: u64) {
     if items.len() < 2 {
         return;
     }
+    // Mix in length so every snapshot starts its own deterministic draw sequence; no mutable RNG
+    // state or element hashing is needed, and adjacent calls cannot perturb one another.
     let mut state = seed ^ (items.len() as u64).wrapping_mul(0x2545_F491_4F6C_DD1D);
     for i in (1..items.len()).rev() {
         state = splitmix64(state);

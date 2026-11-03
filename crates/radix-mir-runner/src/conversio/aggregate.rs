@@ -4,13 +4,17 @@
 //! use the runner's coherent type table/interner plus validation-context struct field types,
 //! optional-field sets, and wire-key overrides. Conversion-site `MirStructFieldDefaults` carry
 //! operands evaluated in the current frame; an empty slice means no declared defaults. Alias
-//! chains must be acyclic, and callers must not hold conflicting borrows of input cells.
+//! chains must be acyclic. Recursive extraction expects finite, noncyclic carrier trees; sharing
+//! is allowed, but no cycle detection is performed. Conflicting input-cell borrows panic through
+//! `RefCell` rather than returning `RunnerError`.
 //!
 //! Most conversions allocate new outer `Rc<RefCell<_>>` cells but clone elements shallowly, so
 //! nested values can remain shared. Same-definition structs and tensor-to-tensor conversions
 //! preserve their existing cell. Cursor targets are eager arrays, not resumable streams. Matrix
 //! and vector data retain row-major/lane order; map/set snapshots have unspecified order and
-//! pass through the process-configured shuffle in `crate::shuffle`.
+//! pass through the process-configured shuffle in `crate::shuffle`. Tensor backing-count checks
+//! depend on the entry path: static list/register conversion checks literal shape products, but
+//! dynamic extraction and existing-tensor passthrough do not establish that invariant.
 //!
 //! Static element conversion and dynamic extraction are distinct paths: JSON-origin struct
 //! extraction recursively retains the stricter missing-field policy, whereas valor extraction
@@ -21,8 +25,9 @@
 //! Recovery is selected at collection boundaries, not independently for every element. Some
 //! wrappers replace inner errors with one conversion failure; metadata, shape construction, and
 //! conversation errors can also propagate directly. Errors are returned with spans, not rendered.
-//! Conversation materialization (`sermo.rs`) consumes replies, and recovery through
-//! `Runner::eval_recovery` in `lib.rs` may execute MIR and host effects. Local collection
+//! Conversation materialization (`sermo.rs`) consumes replies; tensor logical reads can execute
+//! custom edge callbacks, and recovery through `Runner::eval_recovery` in `lib.rs` may execute MIR
+//! and host effects. Dropping partial output does not roll those effects back. Local collection
 //! construction performs no file or process I/O. Scalar and byte codecs remain in sibling modules.
 
 #![allow(
@@ -49,7 +54,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// `source_ty` selects element conversion or map key/value projection; `element` is the
     /// target element type. Collection outputs have a fresh outer cell, not a deep clone.
     /// Conversations contribute every content item, each dynamically extracted with valor
-    /// field policy. Opaque bytes have a separate u8-only row.
+    /// field policy. Opaque bytes have a separate u8-only row. Admitted empty collections produce
+    /// empty arrays; success on empty input does not prove a per-element conversion is supported.
     ///
     /// # Errors
     ///
@@ -69,7 +75,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return self.convert_octeti_to_lista_u8(bytes, element, recovery, span);
         }
         if let Value::Sermo(sermo) = value {
-            // `↦ lista<T>`: every content frame, each extracted as `T`.
+            // Observe the terminal before extracting items: a producer failure must not expose
+            // a partially converted list. Consuming the conversation itself is not reversible.
             let items = self.sermo_items(&sermo, span)?;
             let converted = items
                 .into_iter()
@@ -98,7 +105,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Bounded lists keep the ordinary array carrier. The capacity id belongs to the runner's
     /// type table and must name a literal; a literal not representable as usize is treated as
-    /// usize::MAX. Element conversion uses the same inner path as unbounded arrays, without
+    /// `usize::MAX`. Element conversion uses the same inner path as unbounded arrays, without
     /// the byte-buffer and conversation entry rows of `convert_to_array`.
     ///
     /// # Errors
@@ -330,9 +337,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Convert elements when `source_ty` identifies a recognized sequence/register element type.
     ///
-    /// Unknown source forms or identical element ids return shallow copies unchanged. Dynamic
-    /// source elements use extraction with valor policy; other pairs use ordinary conversion
-    /// with empty hints and no per-element fallback. The first element error stops the operation.
+    /// Unknown source forms (including aliases not resolved here) or identical element ids return
+    /// shallow copies unchanged; this is not recursive validation of the contents. Dynamic source
+    /// elements use extraction with valor policy; other pairs use ordinary conversion with empty
+    /// hints and no per-element fallback. The first element error stops the operation.
     fn convert_array_elements(
         &mut self,
         items: &[Value],
@@ -384,7 +392,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Preserve keys while applying value conversion, with no per-entry recovery or hints.
     ///
     /// A source not directly typed as a map, or an identical value type id, yields a shallow
-    /// clone. Dynamic source values extract recursively with valor missing-field policy.
+    /// clone. Source aliases are not peeled, and existing key carriers are not revalidated.
+    /// Dynamic source values extract recursively with valor missing-field policy.
     fn convert_map_values(
         &mut self,
         items: &handroll::FxHashMap<MapKey, Value>,
@@ -594,7 +603,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// rather than escape as a construction failure. Extent products use checked arithmetic;
     /// overflow or unrepresentable extents count as mismatch. Nonliteral shapes infer one flat
     /// dimension. Element values are cloned without conversion; later construction errors
-    /// propagate directly rather than taking recovery.
+    /// propagate directly rather than taking recovery. A rank-zero literal shape has product
+    /// one, while a zero extent has product zero; neither is inferred from an empty list.
     fn convert_lista_to_tensor(
         &mut self,
         items: &Rc<RefCell<Vec<Value>>>,
@@ -689,10 +699,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Extract a struct using validation-context field metadata and conversion-site defaults.
     ///
     /// A same-definition struct preserves its cell. A map is read by wire field keys, ignores
-    /// extra keys, and produces a new symbol-keyed struct cell. A direct JSON source selects
-    /// JSON missing-field policy; other source types select valor policy. `def_id` and symbols
-    /// must belong to this runner's context. Field traversal follows metadata iteration order,
-    /// not a promised declaration order.
+    /// extra keys, and produces a new symbol-keyed struct cell. An alias-resolved JSON source
+    /// selects JSON missing-field policy; other source types select valor policy. `def_id` and
+    /// symbols must belong to this runner's context. Field traversal follows metadata iteration
+    /// order, not a promised declaration order. Even an empty target struct requires a field-map
+    /// entry; an existing same-definition struct bypasses field extraction and default lookup.
     ///
     /// # Errors
     ///
@@ -743,7 +754,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Explicit nil in an optional field is retained, not replaced by its default. For absent
     /// fields, declared default operands win, then optional nil or policy-specific zero/empty
-    /// defaults. Recovery replaces the whole struct; no partial output escapes on failure.
+    /// defaults. Defaults are inserted as evaluated, without a second target conversion.
+    /// Recovery replaces the whole struct; no partial output escapes on failure, but earlier
+    /// operand/callback effects are not undone.
     fn extract_struct_from_map(
         &mut self,
         def_id: radix_hir::DefId,
@@ -947,8 +960,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// carrier, RFC3339 text, or an integer epoch. Arrays/maps/tensors recursively extract their
     /// elements using `missing_policy`; structs additionally consult context fields/defaults.
     /// Same-definition structs and unrestricted valor can pass through with shared storage.
+    /// Nullable target forms recognized by `TypeTable::nullable_inner` accept nil or recursively
+    /// extract their nonnil payload; nil is not a universal successful extraction value.
     /// The tensor arm selects literal or flat-inferred shape but does not compare its extent
-    /// product with the extracted element count.
+    /// product with the extracted element count, nor does `tensor_value_typed` do that check.
+    /// A successful dynamic tensor extraction is therefore not a backing-count proof.
     ///
     /// # Errors
     ///
@@ -1219,6 +1235,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// `Ok(None)` means no operand was supplied, not that its value is nil. Evaluation errors
     /// propagate; a declared default is not replaced with an implicit zero after failure.
+    /// This reads a normal operand, not a detached recovery region. Lowering must already have
+    /// prepared any computation needed to make that operand readable in the current frame.
     fn eval_struct_default(
         &mut self,
         def_id: radix_hir::DefId,
@@ -1309,6 +1327,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// The caller invokes this only at the chosen failure boundary. `Some` delegates to
     /// `Runner::eval_recovery`, which may execute a recovery region with host effects; the result
     /// is returned without reconversion or validation here. `None` uses `message` and `span`.
+    /// Calling this does not undo earlier item conversions, consumed replies, or host effects;
+    /// the caller must not treat recovery as a transaction rollback.
     ///
     /// # Errors
     ///

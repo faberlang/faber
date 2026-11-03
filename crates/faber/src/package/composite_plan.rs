@@ -13,12 +13,15 @@
 //! entire device program or prove target support. Public fields also permit unverified
 //! construction.
 //!
-//! Verification stops at the first mismatch in model, backend, kernel, buffer, then source order.
-//! Artifact content and packet SHA-256 digests are recomputed in their separate identity domains;
-//! source FNV-1a hashes are not substitutes for artifact integrity. Read failures and mismatches
-//! become returned package diagnostics, never repairs. Caller-supplied revisions are not discovered
-//! from Git. Apart from source and package-planner reads, these operations construct owned data;
-//! they write no files, launch no tools, and emit no diagnostics themselves.
+//! Verification stops at the first mismatch in model, backend, kernel, buffer, then source order;
+//! assembly reads all source bytes before entering those comparisons. Artifact content and packet
+//! SHA-256 digests are recomputed in their separate identity domains; source FNV-1a hashes are not
+//! substitutes for artifact integrity. Read failures and mismatches become returned package
+//! diagnostics, never repairs. Caller-supplied revisions are not discovered from Git. Planning and
+//! source reads are not an atomic snapshot of the analyzed package: callers must keep disk state
+//! stable if they require the hashes to identify the source that was analyzed. Apart from source
+//! and package-planner reads, these operations construct owned data; they write no files, launch
+//! no tools, and emit no diagnostics themselves.
 //!
 //! `render_composite_plan_v1` produces deterministic pretty JSON for a fixed value, not a
 //! reloadable execution image: artifact payloads, recipe details, and some buffer metadata are
@@ -55,7 +58,8 @@ use radix::program::artifact_plan::plan_package;
 
 /// Schema label installed by assembly and copied into the inspection document.
 ///
-/// This identifies the JSON view, not the FMIR artifact format or an execution ABI.
+/// This identifies the JSON view, not the FMIR artifact format or an execution ABI. Verification
+/// does not enforce this label on a directly constructed plan; the renderer copies it verbatim.
 pub const COMPOSITE_PLAN_SCHEMA: &str = "composite-plan v1";
 
 /// Model artifact identity supplied by the model-graph producer, without its payload bytes.
@@ -75,6 +79,8 @@ pub struct ContentIdentity {
 /// Package name and optional version from artifact planning, plus source-file fingerprints.
 ///
 /// Source hashes use the package image path's FNV-1a spelling, not the artifact SHA-256 domain.
+/// Only `source_hashes` participates in identity verification here: matching this row's name or
+/// version to independently expected package metadata is outside the checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PackageIdentity {
     /// Package name selected by artifact planning, including its manifest/root-name fallback.
@@ -219,14 +225,16 @@ pub struct CompositePlan {
     /// Declared target requirements, not a resolved physical device.
     pub backend_selection: BackendSelection,
     /// Target-neutral device program, carried verbatim with its program-local IDs.
-    /// Its structural and semantic validation must be established by the producer.
+    /// Its structural and semantic validation must be established by the producer. Verification
+    /// compares kernel IDs/entries and derived buffer snapshots, not recipe bodies or geometry.
     pub device_program: DeviceProgram,
     /// Regions derived from companion semantics, preserving derived order.
     /// Verification compares region IDs and requires every declared launch to occur exactly once.
     pub prepared_regions: Vec<PreparedRegion>,
-    /// Full artifact packets, including payloads, sorted by backend spelling and content digest.
-    /// Verification recomputes both digests; JSON renders metadata only. Empty is allowed if the
-    /// expected artifact list is also empty.
+    /// Full artifact packets, including payloads, stably sorted by backend spelling/content digest.
+    /// Equal-key packets retain caller order; nested metadata is not canonicalized. Verification
+    /// recomputes both digests and compares full packets; JSON renders metadata only. Empty is
+    /// allowed if the expected artifact list is also empty.
     pub device_artifacts: Vec<FmirDeviceArtifact>,
     /// Call-site/region associations sorted by call site and region; may be empty or repeated.
     pub host_call_facts: Vec<HostCallFact>,
@@ -250,6 +258,7 @@ pub struct CompositePlanFacts {
     /// Backend and target requirements to compare without probing a device.
     pub backend_selection: BackendSelection,
     /// Device program whose kernel, launch, and result order assembly preserves.
+    /// Empty vectors are not rejected on their own here; callers must run device validation.
     pub device_program: DeviceProgram,
     /// Companion semantics used only for prepared-region derivation here.
     /// Dependencies and observation facts must use this program's launch IDs; assembly does not
@@ -273,9 +282,9 @@ pub struct CompositePlanFacts {
 /// every invariant of the joined device program or descriptive rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentityDomain {
-    /// Full model row, then canonical digest syntax, algorithm, and positive byte length.
+    /// Full model row, then algorithm, canonical digest syntax, and positive byte length.
     Model,
-    /// Backend selection, recomputed artifact digests, and exact sorted artifact-list agreement.
+    /// Backend selection, recomputed artifact digests, and exact ordered artifact-list agreement.
     Backend,
     /// Ordered kernel function IDs and entries, region IDs, and launch-membership partition.
     Kernel,
@@ -381,8 +390,10 @@ pub struct ExpectedSource {
 /// Independent expected facts used by the five identity comparisons.
 ///
 /// Callers are responsible for provenance: cloning facts from the plan being checked only proves
-/// self-consistency. Artifact expectations are sorted on comparison; other ordered lists must
-/// already follow the corresponding program, derived-region, registry, or source-path order.
+/// self-consistency. Artifact expectations are stably sorted on comparison; equal-key packets must
+/// already share the plan's tie order. Other ordered lists must follow the corresponding program,
+/// derived-region, registry, or source-path order. Empty expected lists require empty actual lists;
+/// they never mean "skip this domain."
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentitySource {
     /// Expected full model row; canonical content-identity checks still apply if rows agree.
@@ -410,6 +421,8 @@ pub struct IdentitySource {
 /// rejection result is not used as an admission gate. The caller must supply a structurally and
 /// semantically valid device program, matching semantics, and independently obtained expectations.
 /// Prepared regions are derived from the supplied launch IDs and dependency/observation facts.
+/// Derivation owns connectivity, topological member order, and observation boundaries; this join
+/// retains the result rather than inferring submission boundaries from host-call descriptions.
 ///
 /// Artifact, call-site, region-description, effect, and capability rows are sorted without
 /// deduplication. Program order is preserved. Source hashes are sorted by path and read from the
@@ -419,8 +432,9 @@ pub struct IdentitySource {
 /// # Errors
 ///
 /// Returns package diagnostics on the first unreadable source file or the first identity mismatch.
-/// A mismatch sets `issue = composite_plan_identity_divergence` and names its domain. No partial
-/// plan is returned, no expected fact is repaired, and no diagnostics are emitted directly.
+/// Source reads precede all identity checks, so an unreadable file can mask an unrelated model
+/// mismatch. A mismatch sets `issue = composite_plan_identity_divergence` and names its domain.
+/// No partial plan is returned, no expected fact is repaired, and no diagnostics are emitted.
 pub(crate) fn assemble_composite_plan(
     package: &AnalyzedProgram,
     target: Target,
@@ -486,6 +500,9 @@ pub(crate) fn assemble_composite_plan(
 /// Does not mutate either input, perform I/O, validate MIR bodies, or run the complete device
 /// schema/semantics validator. Package name/version, host-call descriptions, requirement lists,
 /// and the schema label are outside these comparisons. Success is not an execution certificate.
+/// The plan's artifacts must already be sorted by `artifact_sort_key`, as assembly leaves them:
+/// only expectations are sorted here. Equal-key artifact packets are compared in their tie order.
+/// Buffer/type handles are compared as identities, not resolved against semantic arenas.
 ///
 /// # Errors
 ///
@@ -577,9 +594,13 @@ fn model_divergence_detail(found: &ModelIdentity, expected: &ModelIdentity) -> O
     None
 }
 
-/// Backend domain: selection agreement, per-artifact digest re-verification
-/// (recompute and compare over the carried bytes — never repair), then exact
-/// artifact-set agreement (no missing, replaced, or mutated artifact).
+/// Compare backend selection, recompute each carried packet's two digests, then require exact
+/// ordered agreement with the stably sorted expected packets. Missing, replaced, or mutated
+/// packets are errors, not candidates for repair.
+///
+/// Digest agreement alone does not establish artifact admission: this does not check ABI/version
+/// support, compiler-input parent relationships, payload encoding, or device availability. Exact
+/// packet equality includes fields that packet hashing deliberately leaves outside its domain.
 fn verify_backend_identity(
     plan: &CompositePlan,
     source: &IdentitySource,
@@ -603,6 +624,8 @@ fn verify_backend_identity(
                 ),
             });
         }
+        // Packet identity uses the stored content digest, so verify content first. Neither
+        // computation is a repair: accepting freshly assigned digests would hide stale inputs.
         let packet_digest = artifact.compute_packet_sha256();
         if artifact.packet_sha256 != packet_digest {
             return Err(CompositePlanError::DomainMismatch {
@@ -695,6 +718,8 @@ fn verify_kernel_identity(
 ///
 /// Set comparison catches unknown, repeated, and uncovered members. It assumes declaration IDs
 /// are unique already; it does not detect duplicate launch declarations or duplicate region IDs.
+/// Empty declared and covered sets pass, even if the plan contains empty regions. Nor does this
+/// prove connectivity or observation-boundary legality: those require the companion semantics.
 fn verify_region_partition(plan: &CompositePlan) -> Result<(), CompositePlanError> {
     let declared: BTreeSet<LaunchId> = plan
         .device_program
@@ -849,7 +874,9 @@ fn is_canonical_sha256_digestio(digestio: &str) -> bool {
 /// Does not sort or verify the supplied value; assembly provides canonical descriptive ordering.
 /// Repeated rendering of an unchanged value is deterministic. The view is intentionally partial:
 /// it keeps recipe names but not recipe parameters, omits concrete buffer shape vectors, and
-/// renders every element type as `f32`. It cannot round-trip an arbitrary device program.
+/// renders every element type as `f32`. It cannot round-trip an arbitrary device program. Derived
+/// registry rows are reconstructed on each rendering, so malformed references inherit the
+/// registry's tolerant first-snapshot behavior rather than producing rendering diagnostics.
 ///
 /// # Errors
 ///
@@ -966,6 +993,8 @@ impl From<&CompositePlan> for CompositePlanDocument {
 
 /// Artifact metadata projection without payload bytes, entry-point lists, or reflection.
 /// Digests are copied, not recomputed here. An absent compiler-input parent stays JSON `null`.
+/// Binary byte length comes from the actual bytes, whereas `encoding` uses the declared decoded
+/// length: rendering deliberately exposes the declarations rather than validating their agreement.
 #[derive(Serialize)]
 struct DeviceArtifactDocument {
     backend: String,
@@ -1354,8 +1383,8 @@ fn plan_spelling(plan: &CollectionKernelPlan) -> &'static str {
 }
 
 /// Return the inspection view's fixed `f32` spelling, ignoring the MIR type handle.
-/// No type arena is available here; support for faithfully rendering other element types is
-/// not verified. This value must not be used to choose an execution codec or validate a buffer.
+/// No type arena is available here, and rendering other element types faithfully is not
+/// implemented. This value must not select an execution codec or validate a buffer.
 fn data_type_spelling(_ty: MirType) -> String {
     "f32".to_owned()
 }

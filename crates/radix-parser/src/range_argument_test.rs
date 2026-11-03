@@ -85,6 +85,26 @@ fn a_size_lift_is_a_lifted_named_bound() {
 }
 
 #[test]
+fn affine_size_terms_parse_with_their_witness_and_offset() {
+    let (lo, hi, _) = range_of("sit modulus<u32, A + 2‥B - 1> x ← 1\n");
+    assert!(matches!(lo, RangeBoundExpr::Affine { offset: 2, .. }));
+    assert!(matches!(hi, RangeBoundExpr::Affine { offset: -1, .. }));
+}
+
+#[test]
+fn a_size_lift_can_be_adjusted_by_a_literal() {
+    let (_, hi, _) = range_of("sit modulus<u32, 0‥magnitudo A - 1> x ← 1\n");
+    assert!(matches!(
+        hi,
+        RangeBoundExpr::Affine {
+            lifted: true,
+            offset: -1,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_one_sided_range_is_refused_by_name() {
     assert_parse_error_issue("sit saturatus<u32, 0…> x ← 1\n", "range_bound_required");
 }
@@ -394,4 +414,39 @@ fn spaced_and_tight_list_size_ranges_parse_the_same_in_en() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn size_witness_range_parsed_affine_ends_lower_with_resolved_snapshots() {
+    let parsed = parse_ok("sit exactus<i32, A + 1 ‥ B - 1> x ← 1\n");
+    let program = parsed.program.as_ref().expect("program");
+    let StmtKind::Var(decl) = &program.statements[0].kind else {
+        panic!("expected a declaration");
+    };
+    let TypeExprKind::Named(_, params) = &decl.ty.as_ref().expect("annotation").kind else {
+        panic!("expected a named type");
+    };
+    let mut types = radix_types::TypeTable::new();
+    let ty = radix_types::lower_ranged_word_with_sizes(
+        radix_types::IntPolicy::Trapping,
+        params,
+        &parsed.interner,
+        &mut types,
+        &mut |ident| match parsed.interner.resolve(ident.name) {
+            "A" => Some(2),
+            "B" => Some(8),
+            _ => None,
+        },
+        &mut |issue| panic!("unexpected lowering issue: {issue:?}"),
+    )
+    .expect("ranged syntax");
+    assert_eq!(
+        types.ranged_int_parts(ty),
+        Some((
+            radix_types::IntPolicy::Trapping,
+            radix_types::NumericWidth::I32,
+            3,
+            6
+        ))
+    );
 }
