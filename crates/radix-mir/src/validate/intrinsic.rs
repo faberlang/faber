@@ -1,24 +1,37 @@
-//! Runtime intrinsic well-formedness checks within MIR validation.
+//! Runtime-call well-formedness and shared collection/numeric classification for MIR validation.
 //!
 //! `stmt.rs` sends runtime-call statements here with their optional destination and function scope.
 //! This module checks the declared result, operand references, intrinsic-specific arities and type
-//! relationships, and destination compatibility. It does not execute calls, repeat source
-//! typechecking, or establish that a target implements an accepted intrinsic. Detailed device ABI
-//! contracts live in `crate::abi::contract`; general operands, types, and destinations are checked
-//! by the sibling `value.rs`, `type.rs`, and `aggregate.rs` modules.
+//! relationships, and destination compatibility. It also supplies category predicates used by the
+//! value and aggregate checkers. It does not execute calls, repeat source typechecking, or prove
+//! target support. General operand, type, and destination rules live in the sibling `value.rs`,
+//! `type.rs`, and `aggregate.rs` files.
 //!
-//! Type and index IDs must address the accompanying `MirValidationContext` arenas. Field metadata
-//! comes from that context; helper function IDs resolve through the program-wide index in
-//! `FunctionScope`. Local and temporary IDs belong to the current function, and value IDs refer
-//! only to definitions already visited in the current block. Arena lookups assume in-range IDs.
+//! Type and index IDs must address the accompanying `MirValidationContext` arenas. The context also
+//! supplies field schemas, optional-field sets, canonical sermo definitions, and layouts for atomic
+//! and GPU checks. Helper function IDs resolve through the program-wide index in `FunctionScope`,
+//! not the context's source-definition signature table. Local and temporary IDs belong to the
+//! current function; value IDs refer only to definitions already visited in the current block.
+//! Arena lookups assume in-range IDs.
 //!
-//! Checks append `MirValidationError` values at the supplied span, continuing where enough facts
-//! remain to check independent obligations. Early returns skip dependent checks, not prior errors;
-//! no new errors means only that the checks implemented here passed. Dynamic extents and values
-//! are not evaluated, and some intrinsic variants have no specialized checks. See
-//! `validate_intrinsic` for a malformed-callback panic caveat. No MIR or semantic metadata is
-//! rewritten, and no files, processes, or runtime effects are involved. `validator.rs` collects
-//! the errors and withholds `ValidatedMir` on failure before interpretation or target lowering.
+//! Type-category tests generally inspect the outer semantic constructor without peeling aliases.
+//! `require_exact` compares semantic IDs, whereas structural equality uses the type-table relation.
+//! Assignability also consults context-supplied struct conformance. These relations ignore layout
+//! annotations; branches needing physical representation facts check layouts separately. No check
+//! infers missing semantic types.
+//!
+//! Checks append `MirValidationError` values at the supplied statement span; they do not render or
+//! emit diagnostics. Independent obligations continue where enough facts remain. Early returns skip
+//! dependent checks, not prior errors. Repeated operand validation can append duplicate errors.
+//! No new errors means only that the checks implemented here passed: dynamic values are not
+//! evaluated, some variants have no specialized checks, and several checks establish only a type
+//! category. See `validate_intrinsic` for a malformed-callback panic caveat.
+//!
+//! Device launch/shape contracts are separate queries in `crate::abi::contract`, not additional
+//! checks invoked by this dispatcher. `validator.rs` collects structural errors and withholds
+//! `ValidatedMir` on failure before interpretation or target lowering. No MIR or semantic type rows
+//! are rewritten, although type comparisons may populate equality caches. There are no file,
+//! process, or runtime effects.
 
 use super::{
     DEFERRED_VECTOR_OP_SURVIVED, FunctionScope, GenericTypeBindings, MirValidationError, Validator,
@@ -98,8 +111,11 @@ impl Validator<'_, '_> {
     /// Check tensor expansion with either a shape list or a static tensor shape witness.
     ///
     /// The collection dispatcher checks arity. A tensor witness must admit `TensorExpansion`'s
-    /// exact static mapping, preserve the source element type, and match the result shape.
-    /// A list witness is checked only as an integer index vector, not for runtime extents.
+    /// order-preserving static axis mapping: source, witness, and result shapes must be literal,
+    /// extents positive, and flat indices representable as `u32`. Source and result elements must
+    /// match, and the witness shape must equal the result shape; witness elements are irrelevant
+    /// because only the source supplies values. A list witness is checked only as an integer
+    /// index vector, not for runtime extents or source/result element agreement.
     /// Missing or unresolvable operands stop dependent checks after the caller's diagnostics.
     fn validate_tensor_expand(
         &mut self,
@@ -153,12 +169,16 @@ impl Validator<'_, '_> {
     /// Validate a complete runtime-call statement against the current function and context.
     ///
     /// `scope` must describe the containing function and earlier values in the current block.
-    /// `destination == None` is accepted only for `vacuum` or `numquam` results by the shared
-    /// destination checker. A present destination is checked using fresh generic bindings for
-    /// this call; those bindings are not retained as semantic metadata.
+    /// `destination == None` is accepted only for the canonical `vacuum` or `numquam` semantic
+    /// IDs by the shared destination checker, not for arbitrary unit-like aliases. A present
+    /// destination is checked using fresh generic and shape bindings; they are not retained as
+    /// semantic metadata or shared with another call. Unlike ordinary calls in `stmt.rs`, this
+    /// entry point does not receive an adjacent tensor shape check as argument-typing evidence.
     ///
     /// Appends errors rather than returning a status. General operand/result checks precede
     /// intrinsic checks, and destination validation still runs if intrinsic checks report errors.
+    /// Intrinsic helpers often resolve operands again to learn their types; malformed references
+    /// may therefore be reported more than once. Neither MIR nor the function's value map changes.
     pub(crate) fn validate_runtime_call(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -287,6 +307,9 @@ impl Validator<'_, '_> {
                         span,
                     );
                 }
+                // Recovery/default operands live in conversion metadata, outside call.args,
+                // so the enclosing call's operand loop cannot validate them. Their landing
+                // types come from the conversion target and context field schemas.
                 // MIR integer constants carry plain `numerus` / `numerus<u64>` types rather
                 // than the destination's width. Recheck literal fit before treating this
                 // loss of target typing as a recovery-value mismatch.
@@ -422,6 +445,9 @@ impl Validator<'_, '_> {
                     "type_check runtime call does not return bivalens",
                 );
             }
+            // Shape checks carry a variable set of witness arguments. Their expression trees
+            // determine which argument positions must exist; this does not establish that an
+            // axis or field path denotes an extent, or that a recorded relation will hold.
             MirIntrinsic::TensorShapeCheck(check) => {
                 self.require_exact(
                     call.return_ty,
@@ -552,6 +578,9 @@ impl Validator<'_, '_> {
             // a float result; grid/nested forms also admit integer and boolean scalars, and
             // grouped grid sum/count admit tensors. These checks do not re-analyze term bodies
             // or prove the runtime extents and keys stay within their declared domains.
+            // Grid/nested term helpers are checked only for a function-constant operand here.
+            // Group helpers also have their parameter count and result type checked, but their
+            // capture argument types are not compared with parameters as they are for scans.
             MirIntrinsic::FilumReduce(op) => {
                 match op.form {
                     MirFilumForm::Declared => {
@@ -858,9 +887,9 @@ impl Validator<'_, '_> {
 
     /// Check gradient operation arity and the operand roles inspected by this validator.
     ///
-    /// Read/zero reject selected primitive handle types. Create checks rank and kind at positions
-    /// one and two; accumulate checks rank and scale at positions three and four as assignable
-    /// to `numerus`. These are partial signature checks: result types and the other operand roles
+    /// Read/zero reject selected primitive handle types. Using zero-based argument indices,
+    /// create checks rank/kind at 1/2 and accumulate checks rank/scale at 3/4 as assignable to
+    /// `numerus`. These are partial signature checks: result types and the other operand roles
     /// are not checked here. General operand validation belongs to `validate_runtime_call`.
     pub(crate) fn validate_gradient_call(
         &mut self,
@@ -1004,7 +1033,8 @@ impl Validator<'_, '_> {
     /// Definitions and field symbols must use the context's identity namespaces. Missing metadata
     /// and unknown fields append errors while other entries are still visited. A literal `Nil`
     /// is accepted without assignability checking for a field listed in `optional_struct_fields`;
-    /// all other resolvable values must be assignable to the declared field type.
+    /// `nullable_struct_fields` alone does not grant that exemption. All other resolvable values
+    /// must be assignable to the declared field type.
     ///
     /// Empty default lists require no work. This checks supplied entries only, not completeness,
     /// uniqueness, or whether the listed struct is reachable through the conversion target.
@@ -1051,8 +1081,10 @@ impl Validator<'_, '_> {
     /// Match a direct or applied struct handle against the canonical definition, if known.
     ///
     /// An absent definition never establishes a match: a validation context without lowering's
-    /// declaration metadata cannot certify an opaque conversation receiver. Aliases are peeled to
-    /// match lowerer's nominal method lookup.
+    /// declaration metadata cannot certify an opaque conversation receiver. Aliases are peeled
+    /// around the receiver and an applied base; generic arguments are not compared. This is a
+    /// nominal owner check, not a frame-type or access-mode proof. Alias chains must terminate:
+    /// these loops have no cycle detection.
     fn sermo_receiver_matches(&self, ty: MirType, expected: Option<radix_hir::DefId>) -> bool {
         let Some(expected) = expected else {
             return false;
@@ -1074,14 +1106,15 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Check sermo operation arities, receiver ownership, and represented storage/result constraints.
+    /// Check sermo arities, nominal receivers, and represented storage/result constraints.
     ///
     /// Handle-taking operations must receive the corresponding conversation/view struct; finish
     /// accepts either view. Resource-id lookup also requires a textus kind operand. Storage release
     /// requires a temporary or an unprojected place and a `vacuum` result. Drain additionally
     /// requires a cursor/async-cursor receiver and an array result whose element can receive cursor
     /// elements. Receive accepts either `Option` or `Union` without proving its frame members.
-    /// No resources are opened or released.
+    /// Send's payload type and the generic arguments of returned views/cursors are not compared
+    /// with the receiver's frame types here. No resources are opened or released.
     pub(crate) fn validate_sermo_call(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -1492,7 +1525,9 @@ impl Validator<'_, '_> {
     /// constant, and mutation contracts. Failure to resolve a receiver skips dependent checks
     /// without clearing errors. This is not a complete source signature checker: several tensor
     /// branches require only tensor categories, and dynamic lengths/indices are not evaluated.
-    /// Detailed compiler-owned device contracts are separate in `crate::abi::contract`.
+    /// Detailed compiler-owned device contracts are separate in `crate::abi::contract`; this
+    /// method does not invoke them. The shared `require_exact` and assignability helpers compare
+    /// semantic types, so passing these checks alone does not prove a device layout.
     pub(crate) fn validate_collection_call(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -2412,6 +2447,9 @@ impl Validator<'_, '_> {
                     return;
                 };
                 if call.args.len() == 5 {
+                    // The five-operand fuzzy form checks only the receiver's numeric category
+                    // here. Resolving its peers is not a proof of their numeric compatibility
+                    // or of valid tolerances; the three-operand form below also compares types.
                     if !matches!(
                         self.type_kind(receiver_ty),
                         Type::Primitive(Primitive::Numerus | Primitive::Fractus)
@@ -2491,9 +2529,9 @@ impl Validator<'_, '_> {
                     );
                 }
             }
-            // This is a compiler-owned operation. Its tensor/const contract is
-            // validated by radix-mir::abi::contract after lowering, rather
-            // than by the source-level collection validator.
+            // The compiler-owned attention operation gets only the broad arity check here.
+            // Device launch/shape admission queries in crate::abi::contract inspect its packed
+            // tensor/constant segments separately; structural MIR validation does not call them.
             MirCollectionOp::TensorBatchedAttention => {}
             MirCollectionOp::TensorNorm => {
                 let Some(receiver_ty) = first_arg_ty else {
@@ -2522,8 +2560,9 @@ impl Validator<'_, '_> {
                         "tensor shape receiver is not tensor, matrix or sparsa",
                     );
                 }
-                // A tensor of static rank yields the bounded `lista<numerus, magnitudo R>`;
-                // one without a static rank yields the unbounded list.
+                // Do not require an unbounded lista: a result can carry static rank in its
+                // bounds. This check establishes only the lista category, not the element
+                // type or agreement between its length and the receiver's rank.
                 if !matches!(
                     self.type_kind(call.return_ty),
                     Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
@@ -2658,6 +2697,9 @@ impl Validator<'_, '_> {
                 };
                 let left_kind = self.elementwise_collection_kind(left_ty);
                 let right_kind = self.elementwise_collection_kind(right_ty);
+                // A non-collection peer can appear on either side. When both are collections,
+                // the left supplies the element baseline and both must have the same storage
+                // family below. No equal-length or capacity relationship is checked here.
                 let (collection_kind, collection_element) = match (left_kind, right_kind) {
                     (Some(kind), _) => {
                         let Some(element) = self.collection_element_ty(left_ty) else {
@@ -2748,6 +2790,9 @@ impl Validator<'_, '_> {
                     );
                 }
             }
+            // These tensor operations share category checks only. Additional arguments still
+            // receive general reference validation, but their element/shape relationships are
+            // not proved by requiring tensor receiver and result types.
             MirCollectionOp::TensorReshape
             | MirCollectionOp::TensorCreate
             | MirCollectionOp::TensorFromFlat
@@ -3236,7 +3281,8 @@ impl Validator<'_, '_> {
     /// three lists must have integral elements and the last two `bivalens` elements. Only
     /// `Array` and `BoundedArray` are accepted. Literal capacities must agree with each other
     /// and with the receiver rank when known; unbounded or symbolic-capacity lists contribute
-    /// no length evidence. One mismatch diagnostic is emitted for differing list capacities.
+    /// no length evidence. At most one diagnostic is appended for disagreement among the list
+    /// capacities; a separate receiver-rank mismatch can also be reported.
     /// Runtime indices, zero steps, result shape/element relationships, and view aliasing are
     /// not verified here.
     fn validate_tensor_slice_nd(
@@ -3371,7 +3417,8 @@ impl Validator<'_, '_> {
     ///
     /// `rank` is supplied by the receiver's shape. Negative, out-of-range, and non-`Int` constants
     /// append diagnostics labeled by `label`; nonconstant operands get reference validation only.
-    /// This does not prove the range or integer type of a dynamically supplied axis.
+    /// A zero rank admits no literal axis. Negative axes are not normalized, and this does not
+    /// prove the range or integer type of a dynamically supplied axis.
     pub(crate) fn validate_tensor_axis_const(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -3467,7 +3514,9 @@ impl Validator<'_, '_> {
     ///
     /// Accepts `Int`, `UInt` convertible to i64, and finite integral `Float` constants that
     /// compare equal after an i64/f64 round trip. Value/temp/place operands and `ShapeSize`
-    /// constants bypass value checks. An unavailable or non-i64 last extent supplies no bound.
+    /// constants bypass value checks, but still get operand validation. A width may cover only
+    /// a prefix of the last axis. An unavailable or non-i64 last extent supplies no bound;
+    /// failed extent evaluation is treated as unknown rather than reported by this helper.
     // Shape dimensions are discrete: tolerance-based float comparison would admit fractional
     // widths. Exact integrality and round-trip comparisons here are intentional.
     #[allow(clippy::float_cmp)]
@@ -3957,12 +4006,15 @@ impl Validator<'_, '_> {
 
     /// Check atomic arity, semantic receiver category, physical layout, and value/result types.
     ///
-    /// The receiver must be `Atomic` and resolve to an atomic layout in the context. Load/exchange
-    /// results must receive the element type; store returns `vacuum`, compare-exchange `bivalens`.
+    /// The receiver must be `Atomic` and resolve to an atomic layout in the context. An explicit
+    /// layout ID takes precedence over the semantic type's layout mapping. Load/exchange results
+    /// must receive the element type; store returns `vacuum`, compare-exchange `bivalens`.
     /// Supplied store/exchange/replacement values must be assignable to the element type, without
     /// the fitting-literal exception used by some collections. Missing arguments are diagnosed by
-    /// the arity check; an unresolved or non-atomic receiver stops dependent checks. No atomic
-    /// memory access, synchronization, or target capability check occurs here.
+    /// the arity check; an unresolved or non-atomic receiver stops dependent checks. A missing or
+    /// non-atomic layout reports a validation error rather than propagating a `MirLayoutError`.
+    /// Value/result checks continue after that error. No atomic memory access, synchronization,
+    /// or target capability check occurs here.
     pub(crate) fn validate_atomic_call(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -4170,9 +4222,11 @@ impl Validator<'_, '_> {
     /// Return tensor rank from the shape expression's structure, without evaluating extents.
     ///
     /// Literal, parameter, runtime, affine, and divide expressions describe one axis. A tuple
-    /// contributes its length, even with symbolic dimensions or no dimensions. `None` means a
-    /// non-tensor type or an inferred/unspecified shape, not necessarily invalid MIR. Known rank
-    /// therefore does not imply literal extents or a known element count.
+    /// contributes its length, even with symbolic dimensions or no dimensions. `Some(0)` is a
+    /// known rank-zero tensor, not missing shape evidence. `None` means a non-tensor type or an
+    /// inferred/unspecified shape, not necessarily invalid MIR. Known rank therefore does not
+    /// imply literal extents or a known element count; the device shape readers can be stricter
+    /// about which symbolic shape forms they admit.
     pub(crate) fn static_tensor_rank(&self, ty: MirType) -> Option<usize> {
         match self.type_kind(ty) {
             Type::Tensor(_, shape) => match self.context.types.get_index(*shape) {
