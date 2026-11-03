@@ -1,18 +1,33 @@
-//! Path, assignment target, member, index, and nullability access typing.
+//! Value, assignment-place, member, index, and null-chain typing within typecheck.
 //!
-//! Access forms sit on the boundary between resolved symbols and expression
-//! shape. Name resolution has already chosen `DefId`s; this file decides
-//! whether those definitions are usable as values, whether an access is a valid
-//! lvalue, and which type is produced by fields, indexes, optional chains, and
-//! non-null chains.
+//! Resolution has already chosen `DefId`s. These methods use the active
+//! `TypeChecker`'s binding, declaration, import-interface, and inference tables
+//! to decide which definitions are values and which types projections produce.
+//! IDs, symbols, and types must belong to that checker's HIR, interner, resolver,
+//! and type arena. Methods receiving only types assume their operands were
+//! checked already; expression-taking methods recursively check their children.
 //!
-//! NULLABILITY AND UNKNOWN POLICY
-//! ==============================
-//! Optional chaining strips one `optio` layer for the member/index/call check
-//! and then wraps the result back in `optio`. Non-null chaining strips one
-//! `optio` layer without producing an optional result. `ignotum` and unions are
-//! treated as permissive access shapes only where the code explicitly says so;
-//! they are recovery/escape behavior, not target-specific codegen policy.
+//! Results are arena-local `TypeId`s, not certificates of successful checking.
+//! Diagnostics accumulate on the checker, often with a useful recovery type
+//! instead of its error sentinel. Calls can intern types, constrain inference,
+//! cache bindings, annotate child expressions, and rewrite composite map keys
+//! from list syntax to tuples. `check_lvalue` also annotates its target; ordinary
+//! expression dispatch in `expr` records the enclosing access node's type.
+//! Nothing here reads files, launches tools, or inserts executable bounds checks.
+//!
+//! Field visibility is delegated to `member_privacy`, tensor slice and literal
+//! bounds rules to `tensor_index`, calls to `call`, and final substitutions to
+//! `finalize`. Definite assignment owns write-once local initialization, while
+//! borrow analysis owns last-use transfer of unmarked paths. Place checks here
+//! reject declared field restrictions and suppress index proofs at store sites.
+//!
+//! Optional and non-null chains strip one direct optional layer for checking;
+//! only optional chains wrap the result back, without nesting an existing option.
+//! Unknown and union index receivers have explicit permissive recovery rules.
+//! Ordinary field access on `ignotum` is additionally admitted for target-native
+//! imports; that escape is not a general guarantee that a target supports it.
+//! Later analyses and codegen must reject error-bearing analysis rather than
+//! treating a returned type as proof that the access was legal.
 
 use super::member_privacy::MemberAccess;
 #[allow(clippy::wildcard_imports)]
@@ -29,25 +44,38 @@ const ISSUE_INDEXING_REQUIRES_ARRAY_OR_MAP: &str = "indexing_requires_array_or_m
 const ISSUE_WINDOW_REQUIRES_LIST: &str = "window_requires_list";
 const ISSUE_MAP_INDEX_TYPE_MISMATCH: &str = "map_index_type_mismatch";
 const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str = "tensor_index_vector_integer_elements";
+/// Diagnostic issue for a scalar tensor index on a known rank other than one.
+/// Shared with the tensor-specific syntax checker to keep rejection identity stable.
 pub(super) const ISSUE_TENSOR_SCALAR_INDEX_RANK: &str = "tensor_scalar_index_rank";
+/// Diagnostic issue for a tensor bracket index that is neither an integer
+/// scalar nor an admitted integer-list shape; decimal scalars have a separate issue.
 pub(super) const ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA: &str =
     "tensor_bracket_index_integer_or_lista";
 const ISSUE_TENSOR_BRACKET_INDEX_DECIMAL: &str = "tensor_bracket_index_decimal_rejected";
 const ISSUE_INVALID_ASSIGNMENT_TARGET: &str = "invalid_assignment_target";
 
 impl TypeChecker<'_> {
-    /// Checks that an expression can appear on the left side of assignment and
-    /// returns the type the assigned value must match.
+    /// Check an assignment place and return the type expected of its new value.
     ///
-    /// Paths must resolve to mutable local bindings; constants report
-    /// immutability but still return their declared type so the right-hand side
-    /// can be checked. Field and index lvalues reuse the normal access rules.
+    /// Accepts binding paths, fields, and indexes, checking their children and
+    /// declared write restrictions. Local write-once legality is deferred to
+    /// definite assignment; a local binding need not be mutable to get a type.
+    /// Constants and size parameters diagnose immutability but retain a useful
+    /// type for checking the right-hand side. Other invalid shapes return the
+    /// checker's error type and append diagnostics.
+    ///
+    /// Annotates `target.ty` with the resolved result even during recovery.
+    /// Index-proof recording is disabled for this operation and restored on
+    /// return: a store must prove its own bounds, not rely on evaluating its
+    /// target as though it were an earlier read.
     pub fn check_lvalue(&mut self, target: &mut HirExpression) -> TypeId {
         // An index read inside a target is evaluated at the store, so it
         // records no proof here (the store proves its own target).
         self.without_index_proofs(|checker| checker.check_lvalue_place(target))
     }
 
+    /// Type the place itself, then check all field segments before annotating it.
+    /// Keeping modifier checks after child typing makes receiver types available.
     fn check_lvalue_place(&mut self, target: &mut HirExpression) -> TypeId {
         let ty = match &mut target.kind {
             HirExpressionKind::Path(def_id) => {
@@ -61,11 +89,11 @@ impl TypeChecker<'_> {
                     self.immutable_assignment("assignment_to_constant", target.span);
                     ty
                 } else if self.current_size_param_defs.contains(def_id) {
-                    // A lexical `magnitudo` param is read-only (size-type Z1).
+                    // Lexical size parameters denote extents, not writable storage.
                     self.immutable_assignment("assignment_to_size_param", target.span);
                     self.types.primitive(Primitive::Numerus)
                 } else if let Some(symbol) = self.resolver.get_symbol(*def_id) {
-                    // A size param is read-only (size-type Z1 force).
+                    // Resolver-owned size parameters are read-only as well.
                     if symbol.kind == crate::SymbolKind::IndexParam {
                         self.immutable_assignment("assignment_to_size_param", target.span);
                         self.types.primitive(Primitive::Numerus)
@@ -118,10 +146,10 @@ impl TypeChecker<'_> {
 
     /// Check every field segment an assignment place passes through.
     ///
-    /// A `fixum` field behaves like the `fixum` binding form (mutability-engine
-    /// D-1): no assignment place may pass through it (`p.x`, `p.inner.y`,
-    /// `p.xs[0]`), while mutating methods on it stay legal because they are
-    /// calls, not places.
+    /// No assignment place may pass through a `fixum` field (`p.x`, `p.inner.y`,
+    /// `p.xs[0]`). This walk follows only field/index receivers, not index
+    /// expressions; a field used to compute an index is not itself being stored
+    /// through. Mutating methods follow a separate call path.
     fn check_place_write_modifiers(&mut self, target: &HirExpression) {
         let span = target.span;
         let mut place = target;
@@ -138,11 +166,12 @@ impl TypeChecker<'_> {
             }
         }
     }
-    /// Reject a field write the declared modifier forbids (D16.1, D16.3, D9.2).
+    /// Diagnose record writes and nominal field modifiers that forbid a store.
     ///
-    /// Construction literals never reach this path, so a `fixum` field is set
-    /// only there. Unmarked fields stay writable until D5c. A union write also
-    /// needs one member visibility across the overlap (D9.2, D5.3).
+    /// Construction literals do not use this path. `Fixum` and `Const` fields
+    /// reject writes; unmarked fields pass this modifier check. Union writes
+    /// check every available modifier and require agreeing visibility through
+    /// `member_privacy`. These diagnostics do not change the projected type.
     fn check_field_write_modifier(
         &mut self,
         object_ty: TypeId,
@@ -206,7 +235,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The authored modifier of a `genus` field reached through `ty`, if any.
+    /// Read a nominal field's authored modifier through a peeled access marker.
+    /// `None` covers both an unmarked field and a missing/non-struct field; it
+    /// must not be interpreted as proof that the field exists.
     fn declared_field_modifier(
         &self,
         ty: TypeId,
@@ -220,13 +251,26 @@ impl TypeChecker<'_> {
         self.structs.get(&struct_def)?.fields.get(&name)?.modifier
     }
 
-    /// Computes the result of indexing an already-typed object with an
-    /// already-typed index expression.
+    /// Compute bracket-result typing from already-checked receiver and index types.
     ///
-    /// Arrays require numeric indexes, maps unify the index with the map key,
-    /// and `textus` accepts numerus/range-like numeric unions while returning
-    /// `textus`. Unions and `ignotum` preserve forward progress by producing an
-    /// unknown element shape rather than guessing a concrete target layout.
+    /// Both IDs and the diagnostic spans must come from the active analysis.
+    /// Peels the receiver's access marker. Lists and vectors return their element,
+    /// maps/ledgers unify against the key and return the value, and tensors check
+    /// scalar/list index shape before returning the element. List range reads
+    /// yield an unbounded list. Text scalar reads yield `ascii<1>`, ASCII reads
+    /// yield `littera`, and byte reads yield `numerus<u8>`; ranges retain text or
+    /// byte-container results. Unbounded text scalar reads can append a warning.
+    ///
+    /// Union/`ignotum` receivers accept integer indexing with an unknown result;
+    /// an inference-hole receiver produces a fresh element hole without solving
+    /// the receiver's collection shape. Invalid indices often diagnose but keep
+    /// the element type for recovery; unsupported receivers return the error
+    /// type. Tuple position selection requires the expression-aware caller and
+    /// returns the error type here, possibly without a new diagnostic.
+    ///
+    /// This method cannot inspect literal bounds or tuple positions, perform
+    /// syntax-specific slice rewrites, or annotate operand HIR. Use `check_index`
+    /// for ordinary syntax and its additional bounds/lane checks.
     pub fn check_index_from_type(
         &mut self,
         object_ty: TypeId,
@@ -240,8 +284,8 @@ impl TypeChecker<'_> {
             .1;
         let resolved = self.resolve_inferred_type(object_ty);
         let resolved_kind = self.types.get(resolved).clone();
-        // WHY: `ascii[i]` returns `littera` (D10.3); `textus[i]` returns
-        // `ascii<1>` (D14 / D17) until operator fork F5 rules. Range indices (e.g. textus[0‥5]) still return a textus substring.
+        // Text and ASCII share admissible index types, not scalar result types.
+        // Range reads instead return a text substring for both receiver families.
         if matches!(
             resolved_kind,
             Type::Primitive(Primitive::Textus | Primitive::Ascii)
@@ -256,8 +300,8 @@ impl TypeChecker<'_> {
                 return self.types.primitive(Primitive::Textus);
             }
             if valid_index && matches!(&resolved_kind, Type::Primitive(Primitive::Textus)) {
-                // WHY: unbounded textus remains UTF-8 and `.chars().nth` is a
-                // scalar walk; bounded textus has the O(1) carrier path.
+                // Potentially expensive unbounded scalar access is a warning,
+                // not a refusal: keep its result type available to later checks.
                 self.errors.push(
                     SemanticError::structured(
                         SemanticErrorKind::Warning(WarningKind::UnboundedTextusIndex),
@@ -266,8 +310,8 @@ impl TypeChecker<'_> {
                     .with_arg("issue", ISSUE_UNBOUNDED_TEXTUS_INDEX),
                 );
             }
-            // D10.3: `ascii[i]` is one scalar (`littera`, O(1)). F5 held:
-            // `textus[i]` keeps its `ascii<1>` row (and non-ASCII trap).
+            // An ASCII element is `littera`; the text scalar access contract
+            // instead uses `ascii<1>`. This phase selects types, not runtime traps.
             if matches!(
                 resolved_kind,
                 Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
@@ -292,10 +336,9 @@ impl TypeChecker<'_> {
             }
             return self.byte_element_type();
         }
-        // WHY: `xs[lo‥hi]` is a window on every list (ruling B10 of need
-        // 6a13d711): a new `lista<T>` holding the range, fully in bounds or a
-        // failure at run time. A range over anything that is not a list, text
-        // or octeti is one named issue.
+        // A list range is a new list, so bounded input does not retain capacity
+        // in the result. Tensor/vector syntax-specific slices route elsewhere
+        // before reaching this generic window check.
         if self.is_range_index(idx_ty) {
             match &resolved_kind {
                 Type::Array(elem)
@@ -316,9 +359,8 @@ impl TypeChecker<'_> {
         if let Type::Tensor(elem, shape) | Type::Matrix(elem, shape) = resolved_kind {
             return self.check_tensor_bracket_index(elem, shape, idx_ty, index_span);
         }
-        // S0-G8: vector lane access. A register vector lane is an O(1) scalar
-        // read — `v[i]` yields the element directly (no nullable wrap), at
-        // any width including parametric ones; the index must be integer.
+        // Lane reads return the element, not an option, even at parametric
+        // widths. Literal bounds are checked by expression-aware callers.
         if let Type::Vector(elem, _) = resolved_kind {
             if !self.is_integer(idx_ty) {
                 self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS, index_span);
@@ -333,9 +375,9 @@ impl TypeChecker<'_> {
                 Some((None, Some(key), Some(value)))
             }
             Type::Tuple(_elements) => {
-                // Without the index expression we cannot validate a constant
-                // value or determine which element is accessed. Return error
-                // type so the caller sees a diagnostic rather than guessing.
+                // Without the expression there is no position to select. Do not
+                // guess an element; an integer index gets only the error type,
+                // while a wrong index type also receives a diagnostic here.
                 if !self.is_integer(idx_ty) {
                     self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS, index_span);
                 }
@@ -366,6 +408,8 @@ impl TypeChecker<'_> {
             }
         }
     }
+    /// Admit integer scalars, integer-bounded ranges, or unions entirely of
+    /// integer types. A union of ranges is not accepted by this predicate.
     fn is_textus_index_type(&mut self, idx_ty: TypeId) -> bool {
         if self.is_integer(idx_ty) {
             return true;
@@ -378,8 +422,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether the index type is a range (Intervallum), meaning the bracket
-    /// access returns a substring rather than a scalar value.
+    /// Recognize a directly resolved range type, not a union containing ranges.
+    /// The receiver decides whether that range is a window, a slice, or invalid.
     fn is_range_index(&mut self, idx_ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(idx_ty)),
@@ -388,12 +432,13 @@ impl TypeChecker<'_> {
     }
     /// Validate a tensor bracket index and return the element type `T`.
     ///
-    /// A bracket read always yields `T` or traps, like a list index (operator
-    /// ruling 2026-10-02): a computed bad index traps at runtime and a literal
-    /// bad index is a compile error. The index may be a scalar integer (rank-1
-    /// only) or an integer list (`lista<integer>`). Scalar index on a
-    /// statically-known rank != 1 is rejected; non-integer indices reject with
-    /// a deliberate diagnostic. The nullable `.accipe(...)` method is separate.
+    /// Accepts integer-list indices; a scalar integer is rejected only when the
+    /// resolved rank is known and not one. Decimal scalars have a distinct issue.
+    /// Returns `elem` even after an invalid index so later checking can recover;
+    /// no bounds check is emitted or performed here. Literal bounds and
+    /// syntax-specific slot/range handling belong to `tensor_index`, while
+    /// `.accipe` is a separate method rule. An unresolved shape does not
+    /// establish any scalar rank.
     fn check_tensor_bracket_index(
         &mut self,
         elem: TypeId,
@@ -402,8 +447,8 @@ impl TypeChecker<'_> {
         index_span: radix_lexer::Span,
     ) -> TypeId {
         let resolved_idx = self.resolve_inferred_type(idx_ty);
-        // decimal-widths D2 (wildcard audit): decimal index scalars reject
-        // with their own teaching issue, not the generic integer-or-lista one.
+        // Distinguishing decimal scalars gives a targeted diagnostic rather
+        // than conflating them with an entirely unsupported index shape.
         if crate::numeric_width::is_decimal_index_scalar(self.types, resolved_idx) {
             self.invalid_operand_types(ISSUE_TENSOR_BRACKET_INDEX_DECIMAL, index_span);
         } else if crate::tensor_bracket::is_bracket_index_list_type(self.types, resolved_idx) {
@@ -426,7 +471,8 @@ impl TypeChecker<'_> {
         elem
     }
 
-    /// Statically known tensor rank from a shape index, when fully resolved.
+    /// Return a resolved tuple shape's length, even if individual extents remain
+    /// unknown. `None` means the shape has not resolved to a tuple.
     fn static_tensor_rank(&mut self, shape: crate::index::IndexId) -> Option<usize> {
         let resolved = self.resolve_index(shape);
         match self.types.get_index(resolved) {
@@ -434,13 +480,19 @@ impl TypeChecker<'_> {
             _ => None,
         }
     }
-    /// Resolves field access from a precomputed object type.
+    /// Resolve a field read from a receiver type already checked by the caller.
     ///
-    /// Struct fields come from the collected struct table, maps expose their
-    /// value type for property-style access, and records must contain the named
-    /// field. Missing record fields are diagnosed here; other unsupported
-    /// object shapes return the shared error type so the caller decides whether
-    /// a higher-level access form should emit a user-facing diagnostic.
+    /// Uses the checker's declaration/import metadata and canonical field
+    /// symbol, checking visibility before projection. Supports nominal and
+    /// variant fields, common enum fields, map/ledger values, record fields, and
+    /// the built-in message field. Union receivers require a common field with
+    /// agreeing types. Optional receivers require chaining and are diagnosed.
+    ///
+    /// May intern optional, substituted, or reference-view types. Missing fields
+    /// and unsupported concrete receivers append diagnostics and return the
+    /// error type; existing errors and unresolved types can return that sentinel
+    /// silently to avoid cascades. A visibility diagnostic can accompany a
+    /// non-error field type. Does not check or annotate a receiver expression.
     pub fn check_field_from_type(
         &mut self,
         object_ty: TypeId,
@@ -450,8 +502,9 @@ impl TypeChecker<'_> {
         self.check_field_access_from_type(object_ty, name, span, MemberAccess::Read)
     }
 
-    /// Field access from a precomputed object type, gated by the member
-    /// visibility of each genus the access reaches (D5.3).
+    /// Check read/write visibility for every reached nominal receiver, then
+    /// compute the field type. Visibility errors accumulate but do not prevent
+    /// projection; the returned type alone cannot establish access permission.
     pub(super) fn check_field_access_from_type(
         &mut self,
         object_ty: TypeId,
@@ -463,6 +516,8 @@ impl TypeChecker<'_> {
         self.field_type_from_type(object_ty, name, span)
     }
 
+    /// Project by receiver shape after visibility checking, retaining specialized
+    /// nominal behavior before falling back to structural and union rules.
     fn field_type_from_type(
         &mut self,
         object_ty: TypeId,
@@ -470,9 +525,8 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> TypeId {
         let resolved = self.resolve_inferred_type(object_ty);
-        // An access-marker wrapper rides the receiver (Option A: a `ref`
-        // cursor over `T ∪ none` reads through the marker); the optionality
-        // test sees the payload.
+        // Access markers describe the binding view, not optionality. Test the
+        // payload so a reference view does not bypass the chain requirement.
         let (_, payload) = self.types.peel_access_marker(resolved);
         if matches!(self.types.get(payload), Type::Option(_)) {
             self.undefined_member("optional_receiver_requires_chain", span);
@@ -490,9 +544,8 @@ impl TypeChecker<'_> {
                 {
                     return payload_ty;
                 }
-                // S0-G8: an applied generic nominal projects its field
-                // types through the application — `Box<3>.minima` is
-                // `vector<f32, size 3>`, not the declared `vector<f32, size N>`.
+                // Field declarations use generic parameters. Substitute receiver
+                // witnesses before adding optionality or a reference view.
                 let field_ty = self.applied_field_type(object_ty, struct_def, field.ty);
                 if field.optional {
                     let optional_ty = self.types.option(field_ty);
@@ -533,10 +586,9 @@ impl TypeChecker<'_> {
             self.undefined_member("unknown_tuple_element_label", span);
             return self.error_type;
         }
-        // U1R common-member rule: a `∪` receiver exposes only members every
-        // constituent exposes with one agreeing type. The miss is an
-        // attributed error naming the constituents that lack the member —
-        // not the silent ignotum sink this path used to fall through to.
+        // A union field is useful only when every constituent exposes it with
+        // an agreeing type. Attribute failure to the disagreeing constituents
+        // instead of returning an unchecked unknown type.
         if let Some(members) = self.union_members_of(object_ty) {
             return self.check_union_field_from_type(&members, name, span);
         }
@@ -544,13 +596,13 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
-    /// Quiet genus-field projection: the struct arm of
-    /// [`Self::field_type_from_type`] with no diagnostic anywhere.
+    /// Probe a nominal field for field-path narrowing without diagnostics.
     ///
-    /// The field-path narrowing producer needs a named genus field's type on a
-    /// best-effort basis; any shape that is not an ordinary struct field
-    /// (optional receiver, union, map, record, unknown field) yields `None`
-    /// instead of an error.
+    /// `None` means no ordinary struct field can be projected, not failed source
+    /// validation. Does not check visibility or the special `scrinium.data`
+    /// rule; successful probes still substitute generics, wrap optional fields,
+    /// project reference views, and may intern types. Full access validation
+    /// must use the ordinary field checker.
     pub(super) fn try_genus_field_type(
         &mut self,
         object_ty: TypeId,
@@ -572,9 +624,9 @@ impl TypeChecker<'_> {
     }
 
     /// The `.nuntius` built-in field read: `textus` and `ignotum` receivers
-    /// expose the message text as a field. Shared by the ordinary field rule
-    /// and the union common-member rule (U1R); one of the two hard-coded
-    /// field exceptions named in [`Self::report_fieldless_type_access`].
+    /// expose the message text as a field. Shared by the ordinary and union
+    /// field rules. Without an interner the special name cannot be recognized,
+    /// so this probe returns `None` just as for a nonmatching receiver/name.
     fn nuntius_field_type(&self, receiver_ty: TypeId, name: Symbol) -> Option<TypeId> {
         if !matches!(
             self.types.get(self.resolve_inferred_type(receiver_ty)),
@@ -593,7 +645,7 @@ impl TypeChecker<'_> {
 
     /// Named diagnostic for a field access on a type that has no such field.
     ///
-    /// This is the final fall-through of [`Self::field_type_from_type`]: the
+    /// This is the final fall-through of `field_type_from_type`: the
     /// receiver is a built-in or otherwise fieldless type (`1.nonsense`,
     /// `"a".length`, `xs.length`). Built-in types expose methods, not fields.
     /// Two exceptions are hard-coded earlier in the function and never reach
@@ -641,13 +693,13 @@ impl TypeChecker<'_> {
         );
     }
 
-    /// Overlap field access on a `∪` receiver (U1R, D9.2).
+    /// Require a field on every union constituent with agreeing member types.
     ///
-    /// Every constituent must expose the field (through the same declared
-    /// member views single-receiver access uses) with exactly the same type.
-    /// A constituent that lacks the field is named in
-    /// `union_member_not_common`; when every constituent has it but the types
-    /// disagree, `union_member_differs` names each constituent's type.
+    /// Missing members produce `union_member_not_common` before type agreement
+    /// is considered; disagreement produces `union_member_differs`. Both name
+    /// constituent details and return the error type. An empty member list
+    /// returns that sentinel silently. Visibility was checked by the caller;
+    /// projection details come from `union_constituent_field_type`.
     fn check_union_field_from_type(
         &mut self,
         members: &[TypeId],
@@ -724,8 +776,12 @@ impl TypeChecker<'_> {
             .copied()
     }
 
-    /// One union constituent's field type for the common-member computation,
-    /// or `None` when the constituent does not expose the field (U1R).
+    /// Probe one constituent without diagnostics or visibility checks.
+    ///
+    /// `None` means no supported field was found. The struct arm substitutes
+    /// applied arguments but returns the declared field type without the
+    /// optional-field wrapping or reference projection of single-receiver access.
+    /// Other arms consult variant, enum, built-in message, map, or record data.
     fn union_constituent_field_type(&mut self, member: TypeId, name: Symbol) -> Option<TypeId> {
         if let Some(field_ty) = self.variant_field_from_type(member, name) {
             return Some(field_ty);
@@ -751,7 +807,10 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Display name of a union constituent for attribution diagnostics (U1R).
+    /// Format a receiver for attribution diagnostics, preferring a resolved
+    /// nominal name when the interner supplies a nonempty one. Otherwise uses
+    /// the checker's type formatter. The owned string is presentation only,
+    /// not a stable identity or a name suitable for semantic lookup.
     pub(crate) fn display_union_constituent(&self, member: TypeId) -> String {
         let resolved = self.resolve_inferred_type(member);
         match self.types.get(resolved) {
@@ -770,9 +829,12 @@ impl TypeChecker<'_> {
 
     /// Substitute an applied generic nominal's arguments into a field type.
     ///
-    /// S0-G8: `Type::Applied` size arguments bind magnitudo slots exactly as
-    /// construction does (S0-G1) — `Box<3>` fields surface with width 3.
-    /// Non-applied receivers keep the declared field type unchanged.
+    /// `object_ty`, `struct_def`, and `field_ty` must identify the same nominal
+    /// declaration and arena. Only a directly resolved `Type::Applied` receiver
+    /// with registered parameters is substituted; other receivers or absent
+    /// bindings return `field_ty` unchanged. Type and size arguments bind their
+    /// respective substitution maps, potentially interning a projected type.
+    /// Argument arity/kind validation belongs to construction/type application.
     pub(super) fn applied_field_type(
         &mut self,
         object_ty: TypeId,
@@ -796,12 +858,13 @@ impl TypeChecker<'_> {
     /// Instantiate an applied generic nominal's arguments into a method
     /// signature.
     ///
-    /// A method of `class Box<T, size N>` declares its parameter and return
-    /// types over the class's `T` and `N`; on a `Box<int, 3>` receiver those
-    /// are the receiver's type and size witnesses, exactly as
-    /// `applied_field_type` projects them for fields. The method's own
-    /// generics keep their declared form (identity); non-applied receivers
-    /// return the signature unchanged.
+    /// Receiver type/size witnesses instantiate the nominal owner's parameters;
+    /// a method's own generics keep their identity and shadow owner parameters
+    /// of the same name. Access markers on the receiver are peeled first.
+    /// Non-applied receivers or missing nominal/parameter metadata return the
+    /// signature unchanged. The signature and witnesses must come from this
+    /// checker; projected types can be interned, but the owned signature is not
+    /// mutated through a declaration-table entry. Does not validate argument arity.
     pub(super) fn applied_method_signature(
         &mut self,
         receiver_ty: TypeId,
@@ -831,7 +894,9 @@ impl TypeChecker<'_> {
         self.substitute_func_sig(&sig, &mut vars, Some(&mut shape_vars))
     }
 
-    /// Field projections of a `ref` genus are `ref` views of referential fields.
+    /// Preserve a receiver's reference view on non-scalar fields. Scalar fields
+    /// and fields already marked `ref` keep their own type; a non-ref receiver
+    /// adds no wrapper. May intern the resulting access-marker type.
     fn project_ref_view(&mut self, object_ty: TypeId, field_ty: TypeId) -> TypeId {
         if !self.types.is_ref_view(object_ty) {
             return field_ty;
@@ -842,11 +907,14 @@ impl TypeChecker<'_> {
         self.types.access_marker(AccessMarker::Ref, field_ty)
     }
 
-    /// Own-bind RHS legality (MU-3 / D-6 exclusivity).
+    /// Apply the syntactic admission rule for an already-checked own-bind RHS.
     ///
-    /// Legal: transfer from `own`/`copy`, or a fresh value. Unmarked paths are
-    /// left to the borrow pass (provably-dead is legal; a later use rejects).
-    /// Every other shape rejects here with a `copy` suggestion.
+    /// Allows the listed value-producing forms and `own`/`copy` paths. Unmarked
+    /// paths remain for borrow analysis to prove last-use transfer. Rejects
+    /// projections and reference views with shape-specific diagnostics, and
+    /// other forms as shared values. A block delegates only to its tail, if any;
+    /// an error expression is allowed here to avoid a redundant rejection.
+    /// Does not itself prove freshness, consume a value, or rewrite HIR.
     pub(super) fn check_own_bind_rhs(&mut self, rhs: &HirExpression) {
         match &rhs.kind {
             HirExpressionKind::Literal(_)
@@ -902,6 +970,9 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Prefer the expression's analyzed access marker; consult a path binding
+    /// only when its type is absent. `None` means no marker was found, including
+    /// an unmarked type or missing binding, not a proof of ownership.
     fn rhs_access_marker(&self, expr: &HirExpression) -> Option<AccessMarker> {
         if let Some(ty) = expr.ty {
             return self
@@ -921,7 +992,8 @@ impl TypeChecker<'_> {
 
     /// The place a method call writes through. In `value!.method()` the
     /// receiver is the assertion `NonNull(value, Value)`; the place is
-    /// `value`. Any other receiver is its own place.
+    /// `value`. Any other receiver is its own place. Removes only one value
+    /// assertion layer, borrowing existing HIR without changing it.
     pub(super) fn method_receiver_place(receiver: &HirExpression) -> &HirExpression {
         match &receiver.kind {
             HirExpressionKind::NonNull(object, radix_hir::HirNonNullKind::Value) => object,
@@ -929,7 +1001,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether `expr` is a declared `ref` root or a projection of one.
+    /// Recognize a reference view from an expression type or a binding root.
+    /// Follows field, index, and dereference receivers when needed. False means
+    /// this limited search found no ref view, not that the value is exclusively
+    /// owned; optional/non-null chain shapes are not recursively peeled here.
     pub(super) fn expr_is_ref_view(&self, expr: &HirExpression) -> bool {
         if let Some(ty) = expr.ty
             && self.types.is_ref_view(self.resolve_inferred_type(ty))
@@ -950,9 +1025,15 @@ impl TypeChecker<'_> {
     /// Checks a non-null chain segment after removing one optional layer from
     /// the receiver when present.
     ///
-    /// This is a type-level assertion for subsequent access only. It does not
-    /// insert runtime checks or decide how a backend should represent failed
-    /// non-null assertions.
+    /// Checks and annotates the receiver and segment operands through the
+    /// active checker. A value assertion returns the inner type; member, index,
+    /// and call segments use the corresponding already-typed rules. Only a
+    /// directly resolved option is stripped, and the result is not rewrapped.
+    /// Tuple selection and vector-lane checks are expression-aware exceptions.
+    ///
+    /// Diagnostics accumulate and the result can be the error type. This is a
+    /// type-level assertion only: it does not insert runtime null checks or run
+    /// all syntax-specific slice/bounds checks used by ordinary indexing.
     pub fn check_non_null(
         &mut self,
         object: &mut HirExpression,
@@ -988,10 +1069,15 @@ impl TypeChecker<'_> {
 
     /// Checks an optional chain segment and wraps the access result in `optio`.
     ///
-    /// The receiver is checked once, then an existing option is unwrapped for
-    /// the member/index/call rule. A non-optional receiver still produces an
-    /// optional result because the syntax's observable contract is nullable
-    /// access, not a proof that the receiver was nullable before this point.
+    /// Checks the receiver once and annotates segment operands, stripping one
+    /// directly resolved option before the member/index/call rule. A `nihil`
+    /// member receiver uses `ignotum` as the segment result. A non-optional
+    /// receiver is also admitted; existing option results are not nested.
+    ///
+    /// Appends diagnostics from segment checking and may return an option of the
+    /// error type. Like `check_non_null`, this does not insert runtime checks or
+    /// run every syntax-specific slice/bounds rule of ordinary indexing. The
+    /// returned type does not by itself establish that the segment was valid.
     pub fn check_optional_chain(
         &mut self,
         object: &mut HirExpression,
@@ -1043,7 +1129,19 @@ impl TypeChecker<'_> {
             self.types.option(result)
         }
     }
-    /// Checks ordinary index syntax by synthesizing both operands first.
+    /// Check ordinary bracket syntax, including expression-dependent projections.
+    ///
+    /// Checks the receiver before selecting tuple positions, tensor/matrix slot
+    /// lists, register-vector slices, or the generic index rule. Composite map
+    /// keys may rewrite `index` from an array to a typed tuple. Other child
+    /// checking can annotate or elaborate operands and constrain inference.
+    /// An unresolved shifted tensor view is rejected after checking the index.
+    ///
+    /// Returns the result type (possibly the error sentinel) and appends index,
+    /// bounds, or lane diagnostics/warnings to the checker. The final generic
+    /// route adds static bounds and kernel-index checks; specialized routes
+    /// return through their own helpers. Runtime bounds checks and the enclosing
+    /// node's type/index-proof annotation are not installed by this method.
     pub fn check_index(&mut self, object: &mut HirExpression, index: &mut HirExpression) -> TypeId {
         let obj_ty = self.check_expr(object);
         if self
@@ -1096,10 +1194,8 @@ impl TypeChecker<'_> {
                 self, obj_ty, elem, shape, index,
             );
         }
-        // WHY: `v[lo ‥ hi]` on a register vector is a vector slice whose width
-        // is computed at compile time from literal bounds (operator ruling
-        // 2026-10-17: a slice stays in its family), not a `lista` window, so it
-        // routes before the window decline in `check_index_from_type`.
+        // A register-vector range stays a vector with width derived from literal
+        // bounds, so it must precede the generic list-window rejection.
         if let Type::Vector(elem, width) = self.types.get(payload).clone()
             && matches!(index.kind, HirExpressionKind::Intervallum { .. })
         {
@@ -1117,12 +1213,14 @@ impl TypeChecker<'_> {
         result
     }
 
-    /// Composite-key lookup (D3.2/D3.3): on a `tabula<iuncta<K1, …, Kn>, V>`
+    /// Composite-key lookup: on a `tabula<iuncta<K1, …, Kn>, V>`
     /// the bracket list is the key, so `m[[k1, …, kn]]` reads the entry for
     /// that `iuncta`. A plain list literal of exactly n elements becomes the
     /// tuple construction checked against the key type; any other index
-    /// shape returns `None` and keeps the ordinary map-index rule (which
-    /// reports a wrong part count as `map_index_type_mismatch`).
+    /// shape returns `None` without rewriting, leaving the ordinary map-index
+    /// rule to report incompatibility. On recognition, checks against the key
+    /// type, annotates `index.ty`, and returns `Some` even if checking diagnosed
+    /// an error. Access markers on the map and aliases on the key are peeled.
     fn check_tuple_key_bracket(
         &mut self,
         object_ty: TypeId,
@@ -1195,8 +1293,9 @@ impl TypeChecker<'_> {
 
     /// Resolve a `Type::Tuple` index access to the element at the given position.
     ///
-    /// The index expression must be a compile-time constant integer. Out-of-bounds
-    /// and non-constant indices produce diagnostics.
+    /// Only an unsigned integer literal HIR node is accepted; constant arithmetic
+    /// is not evaluated here. Non-literals and out-of-bounds literals diagnose
+    /// and return the error type. The caller has already checked the index.
     fn check_tuple_index(
         &mut self,
         elements: &[TypeId],
@@ -1225,8 +1324,12 @@ impl TypeChecker<'_> {
     }
     /// Check bracket access in assignment position.
     ///
-    /// Tensor bracket writes are `ponde` sugar; reads and writes both use the
-    /// plain element `T`.
+    /// Checks receiver and index children, propagating write context through a
+    /// field receiver, and permits composite-key rewriting. Tensor/matrix writes
+    /// return the plain element even after index-shape diagnostics. Tuples need a
+    /// literal position; list range writes are refused because windows are reads.
+    /// This is not the ordinary read's slice/slot-list routing. The caller checks
+    /// enclosing field modifiers and annotates the assignment target.
     fn check_index_lvalue(
         &mut self,
         object: &mut HirExpression,
@@ -1276,9 +1379,12 @@ impl TypeChecker<'_> {
 
     /// Reject a compile-time-provable out-of-range index on an octeti literal.
     ///
-    /// Runtime OOB still traps. This only fires when both the payload length
-    /// and the index (scalar or `lo‥hi`) are constants. A range must lie fully
-    /// inside the payload — no short slice, no pad.
+    /// Requires a direct octeti literal, a decodable payload in the interner,
+    /// and literal integer endpoints recognized by `static_octeti_index_window`.
+    /// Other shapes (including malformed payloads or unrepresentable positions)
+    /// are silently left to other checks. A reversed or oversized recognized
+    /// window appends a type-mismatch diagnostic without changing the result type.
+    /// This does not prove arbitrary runtime indexing safe.
     fn reject_static_octeti_index_oob(&mut self, object: &HirExpression, index: &HirExpression) {
         let HirExpressionKind::Literal(HirLiteral::Octeti(sym)) = object.kind else {
             return;
@@ -1300,11 +1406,20 @@ impl TypeChecker<'_> {
             );
         }
     }
-    /// Checks ordinary field syntax by synthesizing the receiver first.
+    /// Type an ordinary field access, resolving namespace/static reads first.
     ///
-    /// Inside an assignment place (`place_write`, set by `check_lvalue`) the
-    /// access is a write, and so is every field segment the place passes
-    /// through (`p.inner.y ← …` writes through `inner`).
+    /// Consumes `place_write` to distinguish reads from assignment places,
+    /// propagating it through nested field receivers only while checking them.
+    /// Imported constant/variant metadata can resolve without checking the
+    /// namespace as a value. A struct-name read outside its own members instead
+    /// requires a static `const` field; instance reads of static fields reject.
+    ///
+    /// Otherwise checks/annotates the receiver and rejects unresolved tensor-edge
+    /// views. Target-native imports allow an `ignotum` result, while a recorded
+    /// field-path refinement may supply a type before ordinary projection.
+    /// Appends access diagnostics but can retain a useful non-error type. The
+    /// caller annotates the enclosing field node; this method does not create
+    /// runtime reads or checks.
     pub fn check_field(&mut self, object: &mut HirExpression, name: Symbol) -> TypeId {
         let write = std::mem::take(&mut self.place_write);
         // Namespace const data members (`module.CONST`) are first-class value
@@ -1336,10 +1451,8 @@ impl TypeChecker<'_> {
                     return self.error_type;
                 }
             }
-            // Namespace enum-variant value references (`module.VARIANT`)
-            // resolve through the imported enum's variant table; the
-            // variant's value type is `Type::Enum(consumer enum def)`
-            // (codex-gap S1 U2 VALUE members).
+            // Imported variants use the consumer's remapped enum identity,
+            // rather than the exporting module's arena-local definition.
             if let Some((_, ty)) = self.resolver.namespace_file_variant(namespace, name) {
                 return ty;
             }
@@ -1406,11 +1519,10 @@ impl TypeChecker<'_> {
         } else {
             MemberAccess::Read
         };
-        // A field-path null fact proven for this whole access node (need
-        // c58fff9c case 2) refines the receiver inside the branch body that
-        // proved it: the fact is keyed by the root binding plus the
-        // root-to-leaf name path (`base.a.b`). Everything above still runs, so
-        // namespace/static/generis and tensor-edge handling keep their say.
+        // Branch facts are keyed by a root binding plus its field-name path,
+        // not just by the final name. Consult them only after the namespace,
+        // static-field, and tensor-edge rules. A hit returns before ordinary
+        // field visibility/projection, and is never used for a write.
         if !write && let Some((base, path)) = super::control::field_path_key(object) {
             let mut key_path = path;
             key_path.push(name);
@@ -1424,7 +1536,9 @@ impl TypeChecker<'_> {
     }
 
     /// Type a read through a genus name (`Tab.Z`): only a `const` member is
-    /// readable there, and its type is the declared field type.
+    /// readable there, and its type is the declared field type. Unknown or
+    /// instance-only fields return the error sentinel with a named diagnostic;
+    /// a visibility failure can still return the declared type for recovery.
     fn check_static_field_read(
         &mut self,
         object: &mut HirExpression,
@@ -1454,6 +1568,9 @@ impl TypeChecker<'_> {
         field.ty
     }
 
+    /// Specialize built-in `scrinium.data` to its first applied type witness.
+    /// A bare scrinium yields `valor`; wrong names, absent metadata/interner,
+    /// or a size witness yield `None` so ordinary field projection can proceed.
     fn scrinium_payload_field_type(
         &self,
         object_ty: TypeId,
@@ -1479,10 +1596,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The type of a size-name read (size-type Z1 force). A size name reads as
-    /// a read-only `int`; inside a kernel it reads in the portable signed
-    /// carrier the lane coordinates use, because the launch requirements prove
-    /// each extent fits that carrier.
+    /// Use the kernel coordinate carrier (`numerus<i32>`) for size-name reads
+    /// inside kernels, and ordinary `numerus` elsewhere. This selects a value
+    /// type only; the separate lvalue rule refuses writes to size parameters.
     fn size_value_type(&mut self) -> TypeId {
         if self.current_nucleum_entry {
             self.width_type(radix_types::NumericWidth::I32)
@@ -1494,10 +1610,21 @@ impl TypeChecker<'_> {
     /// Converts a resolved definition path into the value type visible at an
     /// expression site.
     ///
-    /// Local bindings, constants, functions, enum variants, structs, interfaces,
-    /// and modules have different expression roles. Modules deliberately produce
-    /// `ignotum` so qualified lookup can keep progressing without pretending the
-    /// module itself is a first-class runtime value.
+    /// `def_id` must be the resolved identity from this checker's environment;
+    /// `span` locates any unavailable/unknown-name diagnostic. Active bindings,
+    /// constants, and function signatures take precedence over resolver fallback.
+    /// Variants use the parent enum type; struct/interface names retain nominal
+    /// types for the surrounding access/call rules to interpret.
+    ///
+    /// Module namespaces and imported receivers deliberately produce `ignotum`
+    /// for qualified lookup, not a certificate that a module is a runtime value.
+    /// Size parameters produce read-only integer values, using the kernel
+    /// coordinate carrier inside kernels. Resolver-provided value types may be
+    /// cached as bindings, and function/nominal types may be interned.
+    ///
+    /// Unavailable functions, selective type-only imports used as values, and
+    /// unknown definitions append diagnostics and return the error type. This
+    /// method does not annotate a path node; expression dispatch owns that.
     pub fn check_path(&mut self, def_id: DefId, span: radix_lexer::Span) -> TypeId {
         // Any use of an `@ nondum` function — call target or value — is refused.
         if self.report_unavailable_path(def_id, span) {
@@ -1534,8 +1661,8 @@ impl TypeChecker<'_> {
                 crate::SymbolKind::Module => {
                     return self.types.primitive(Primitive::Ignotum);
                 }
-                // Size-type Z1 force: a size name reads as a read-only int
-                // (safe widening at use); assignment is rejected in check_lvalue.
+                // Reading an extent does not grant write access; assignment
+                // rejects the same resolver kind in `check_lvalue`.
                 crate::SymbolKind::IndexParam => return self.size_value_type(),
                 _ => {}
             }
@@ -1553,14 +1680,13 @@ impl TypeChecker<'_> {
             return self.types.primitive(Primitive::Ignotum);
         }
 
-        // Size-type Z1 force: a lexical `magnitudo` param of the active
-        // function has a HirTypeParam def and no resolver symbol; it reads
-        // as a read-only int (assignment is rejected in check_lvalue).
+        // Function-local size parameters can lack resolver symbols, so the
+        // active lexical definition set is a separate read-only fallback.
         if self.current_size_param_defs.contains(&def_id) {
             return self.size_value_type();
         }
 
-        // A selective import that binds a type (D22.5) names no value.
+        // Distinguish a known type-only import from a genuinely unknown value.
         let issue = if self.resolver.selective_import_type(def_id).is_some() {
             "name_not_value"
         } else {
@@ -1571,9 +1697,10 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Bind an applied nominal's arguments to its declared generic parameters
-/// (S0-G8): `Type` witnesses fill type slots, `Size` witnesses fill magnitudo
-/// slots. The lists are zipped, so a length mismatch leaves the tail unbound.
+/// Partition applied witnesses into type and size substitutions by parameter name.
+/// The lists are zipped, so an arity mismatch leaves the tail unbound rather
+/// than diagnosing it here. The caller must have checked application validity;
+/// this helper uses each argument's kind, not a separate parameter-sort table.
 fn applied_argument_bindings(
     params: &[Symbol],
     args: &[radix_types::AppliedArg],
@@ -1601,7 +1728,8 @@ fn applied_argument_bindings(
 ///
 /// A scalar `i` is the window `[i, i+1)`. Exclusive `lo‥hi` is `[lo, hi)`.
 /// Inclusive `lo…hi` is `[lo, hi+1)`. `None` means the index is not a
-/// compile-time integer window.
+/// recognized literal integer window, including conversion or endpoint overflow.
+/// This is a best-effort static probe, not constant-expression evaluation.
 fn static_octeti_index_window(index: &HirExpression) -> Option<(usize, usize)> {
     match &index.kind {
         HirExpressionKind::Literal(HirLiteral::Int(n)) => {

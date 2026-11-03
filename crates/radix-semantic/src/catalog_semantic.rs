@@ -1,9 +1,26 @@
-//! Semantic and warning diagnostic catalog entries.
+//! Stable analysis diagnostic codes and English issue-specific help.
 //!
-//! This module owns analysis-phase code mappings and structured help
-//! rendering. The parent catalog owns reader-locale fallback diagnostics and
-//! shared argument helpers; diagnostic message prose lives with the phase
-//! that raises it.
+//! Semantic passes supply a typed `SemanticErrorKind` (including wrapped `WarningKind` values)
+//! and named `DiagnosticArg` facts. This catalog returns static code/default-help pairs or an
+//! owned help string; it does not analyze AST or HIR, resolve names, or require semantic arenas
+//! or side tables. A code identifies a category, while an `issue` argument refines its cause.
+//!
+//! Keep code assignments independent of enum order. The inventories below feed
+//! [`crate::all_diagnostic_specs`] for locale-pack validation; adding an enum variant also
+//! requires maintaining its inventory. `semantic_help` is independent of [`semantic_spec`]:
+//! it neither supplies the spec's default on a miss nor constructs a diagnostic.
+//!
+//! Argument lookup uses the first exact name match. Values are opaque strings: empty values
+//! count as present, and no type/name lookup, locale binding, or terminal escaping is performed.
+//! Missing required facts and unrecognized issues normally yield `None`; some helpers instead
+//! provide an explicit generic recommendation. There are no deliberate panic paths, diagnostic
+//! emissions, file accesses, process launches, or mutations of caller state.
+//!
+//! `catalog` owns shared argument access, and `catalog_syntax` owns lexer/parser mappings.
+//! Localized message/help templates belong to the reader packs and `locale` rendering code.
+//! The next boundary is diagnostic conversion in `radix-module/src/diagnostics/convert.rs`,
+//! which preserves typed kinds and attaches codes; terminal rendering lives beside it in
+//! `render.rs`. Those paths do not automatically attach the English help returned here.
 
 use super::catalog::{DiagnosticSpec, arg_value};
 use crate::numeric_width::WidthLowerIssue;
@@ -12,6 +29,11 @@ use radix_diagnostics::DiagnosticArg;
 
 // ANALYSIS KINDS
 
+/// Non-warning semantic categories enumerated by `all_diagnostic_specs`.
+///
+/// Keep every non-wrapper `SemanticErrorKind` exactly once. Warnings are listed separately to
+/// avoid representing a whole warning family by a single `SemanticErrorKind::Warning` value.
+/// This is catalog enumeration order, not a code-number or semantic-pass ordering.
 pub(crate) const SEMANTIC_ERROR_KINDS: &[SemanticErrorKind] = &[
     SemanticErrorKind::VariableUndefined,
     SemanticErrorKind::TypeUndefined,
@@ -62,6 +84,10 @@ pub(crate) const SEMANTIC_ERROR_KINDS: &[SemanticErrorKind] = &[
     SemanticErrorKind::CopyNonduplicable,
 ];
 
+/// Warning categories enumerated by `all_diagnostic_specs` through the semantic warning wrapper.
+///
+/// Keep every `WarningKind` exactly once so pack validation sees every warning code. Membership
+/// does not enable a lint, assign severity, or apply a warnings-as-errors policy.
 pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::UnusedVariable,
     WarningKind::UnusedImport,
@@ -98,13 +124,17 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
 
 // STABLE CODES
 
-/// Return the stable diagnostic spec for a semantic error or warning kind.
+/// Look up the stable code and generic English help for a semantic error or warning category.
 ///
-/// Semantic codes cover multiple compiler policies after parsing has succeeded:
-/// name resolution/lowering, type checking, assignment and mutability, control
-/// flow, pattern matching, borrow rules, and warning categories. The ranges are
-/// descriptive rather than exhaustive; keep additions close to their policy
-/// area and preserve existing numbers.
+/// Every kind has an explicit mapping; `SemanticErrorKind::Warning` selects a `WARN` code rather
+/// than a `SEM` code. The returned [`DiagnosticSpec`] borrows static strings, requires no
+/// arguments or arenas, and does not allocate or decide whether compilation may continue.
+/// Every current row supplies generic help, not a diagnostic message or localized template.
+///
+/// Issue-specific remediation is available separately through [`semantic_help`]; this lookup
+/// does not merge it. Codes cover resolution, AST-to-HIR lowering, typechecking, and later
+/// analyses, not just fully typed HIR. Preserve existing assignments and gaps when adding rows;
+/// neither enum position nor the order of semantic passes determines a code's number.
 #[must_use]
 pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
     match kind {
@@ -310,12 +340,33 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
 
 // ISSUE RENDERING
 
+/// Render optional issue-specific English remediation from a semantic category and named facts.
+///
+/// Pass the kind and argument slice from the same finding. Most arms select on the `issue`
+/// argument and may require additional facts; some recommendations depend only on `kind`.
+/// Argument names and values are matched exactly, the first duplicate name wins, and empty
+/// strings count as supplied values. Arguments are interpolated without escaping or validation.
+///
+/// `Some` owns only the help text. `None` means this helper has no recommendation for the kind,
+/// issue, or supplied facts, including a missing required argument; it does not suppress or
+/// invalidate the finding. This function does not fall back to [`semantic_spec`]'s help, bind a
+/// locale pack, change severity, or emit a diagnostic. Message rendering is a separate concern.
 #[must_use]
 pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<String> {
+    // TypeMismatch spans several independent checks. Advice about ordinary type compatibility
+    // would obscure the loop-independence and nominal-ascription restrictions named here.
     if kind == SemanticErrorKind::TypeMismatch
         && arg_value(args, "issue") == Some("filum_independence_unproven")
     {
         return Some("use an ordinary loop, or prove own-coordinate writes and same-coordinate reads of written storage without loop-carried locals or hidden effects".to_owned());
+    }
+    if kind == SemanticErrorKind::TypeMismatch
+        && arg_value(args, "issue") == Some("itera_lockstep_tensor_shape_unproven")
+    {
+        return Some(
+            "use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough"
+                .to_owned(),
+        );
     }
     if kind == SemanticErrorKind::TypeMismatch
         && arg_value(args, "issue") == Some("break_in_thread_body")
@@ -373,6 +424,9 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
 
 // TYPE ANNOTATIONS AND CALLS
 
+/// Select help for unresolved inference or missing built-in type-registration facts.
+///
+/// Requires a recognized `issue`; no semantic type table is queried to distinguish the cases.
 fn semantic_missing_type_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "cannot_infer_tensor_shape" => Some("provide a concrete tensor or sparsa shape".to_owned()),
@@ -400,6 +454,9 @@ fn semantic_missing_type_annotation_help(args: &[DiagnosticArg]) -> Option<Strin
     }
 }
 
+/// Distinguish value-argument, type-argument, pattern-field, and vector-lane count failures.
+///
+/// The `issue` selects the remedy; actual/expected counts are not needed to render this help.
 fn semantic_wrong_arity_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "callee_type_args_unsupported" => Some("remove the explicit type argument list".to_owned()),
@@ -418,6 +475,10 @@ fn semantic_wrong_arity_help(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Give call-site remediation for a non-callable value or an import namespace.
+///
+/// A namespace needs member access or a different import, not merely a different argument list.
+/// Missing or unrecognized `issue` values leave the recommendation absent.
 fn semantic_not_callable_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "callee_not_callable" => Some("call a function, closure, or callable value".to_owned()),
@@ -430,8 +491,9 @@ fn semantic_not_callable_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // CONVERSION AND OPERAND TYPES
 
-/// Help for the removed `d32` decimal width. Other type-lowering issues keep
-/// the per-code default help.
+/// Recognize the removed `d32` decimal width through the type-lowering issue constant.
+///
+/// Other or missing issues return `None`; this helper does not substitute per-code default help.
 fn semantic_removed_width_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         WidthLowerIssue::REMOVED_DECIMAL_WIDTH => {
@@ -441,6 +503,11 @@ fn semantic_removed_width_help(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Map recognized conversion issues to a remedy without recomputing conversion eligibility.
+///
+/// The `issue` alone selects the text. Cases distinguish unsupported source/target pairs,
+/// shape or width mismatches, hint requirements, and unnecessary recovery arms; unknown issues
+/// return `None` so an unrelated conversion does not receive misleading advice.
 fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "intervallum_clamp_recovery_unsupported" => Some("remove the recovery arm from this range clamp".to_owned()),
@@ -584,6 +651,12 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Render remediation for the broad operand/type-shape category using its `issue` discriminator.
+///
+/// Numeric-width issue constants are shared with type lowering so both select the same advice.
+/// Most cases require only the issue; fragment cases delegate to their reason-specific helpers,
+/// and Hadamard shape help uses an optional `op` to distinguish division from multiplication.
+/// No operand types, shapes, or fragment bodies are inspected here.
 fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "explicit_union_type_arg_unsupported" => {
@@ -647,7 +720,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("write policy<W, lo ‥ hi>, such as saturating<u32, 0 ‥ 8>".to_owned())
         }
         WidthLowerIssue::RANGED_EMPTY | WidthLowerIssue::RANGED_LIST_EMPTY => Some(
-            "the low end must be below the high end of lo‥hi, or not above it for lo…hi".to_owned(),
+            "the low end must be below the high end of lo ‥ hi, or not above it for lo … hi".to_owned(),
         ),
         WidthLowerIssue::RANGED_OUTSIDE_WIDTH => Some(
             "keep both ends inside the width; ∞ is only a high end and -∞ only a low end".to_owned(),
@@ -668,7 +741,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use an integer width such as u8 or i32; float, decimal and inf widths take no range yet".to_owned(),
         ),
         WidthLowerIssue::LIST_COUNT_NEEDS_SIZE => Some(
-            "write list<int, size 4> for at most 4 elements, or list<int, size 1…8> for a range; a bare range bounds a value, not a count".to_owned(),
+            "write list<int, size 4> for at most 4 elements, or list<int, size 1 … 8> for a range; a bare range bounds a value, not a count".to_owned(),
         ),
         WidthLowerIssue::CAPACITY_NEEDS_SIZE => Some(
             "write the capacity after size: queue<int, size 4>, stack<int, size 4>, string<size 8> or ascii<size 8>".to_owned(),
@@ -879,7 +952,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("¶ formats numbers, textus, and instans; write a function that returns textus".to_owned())
         }
         "octeti_index_must_be_numerus_or_range" => Some("index octeti with numerus or an integer range".to_owned()),
-        "window_requires_list" => Some("take a window [lo‥hi] only of a lista, textus or octeti".to_owned()),
+        "window_requires_list" => Some("take a window [lo ‥ hi] only of a lista, textus or octeti".to_owned()),
         "array_index_must_be_numerus" => Some("index lista values with numerus".to_owned()),
         "indexing_requires_array_or_map" => {
             Some("index only lista, tabula, tensor, textus, or ignotum values".to_owned())
@@ -963,6 +1036,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
     }
 }
 
+/// Explain an invalid fragment call context from optional `caller` and `reason` facts.
+///
+/// Known reasons distinguish entry dispatch, graphics stages, and host calls. Unrecognized or
+/// absent facts still receive the generic fragment-only calling recommendation, never `None`.
 fn nucleum_fragment_context_help(args: &[DiagnosticArg]) -> String {
     let caller = arg_value(args, "caller");
     match (caller, arg_value(args, "reason")) {
@@ -990,6 +1067,9 @@ fn nucleum_fragment_context_help(args: &[DiagnosticArg]) -> String {
     .to_owned()
 }
 
+/// Translate a fragment-specialization `reason` into type, shape, layout, mode, or effect advice.
+///
+/// Missing or unknown reasons return `None`; the catalog cannot infer them from argument types.
 fn nucleum_fragment_type_help(args: &[DiagnosticArg]) -> Option<String> {
     Some(
         match arg_value(args, "reason")? {
@@ -1017,6 +1097,10 @@ fn nucleum_fragment_type_help(args: &[DiagnosticArg]) -> Option<String> {
     )
 }
 
+/// Include an optional displayed call cycle in the acyclic-composition recommendation.
+///
+/// `cycle` takes precedence over the alternative name `chain`, even when `cycle` is empty.
+/// No value, or an empty chosen value, produces the generic recommendation without a path.
 fn nucleum_fragment_cycle_help(args: &[DiagnosticArg]) -> String {
     let cycle = arg_value(args, "cycle")
         .or_else(|| arg_value(args, "chain"))
@@ -1029,6 +1113,10 @@ fn nucleum_fragment_cycle_help(args: &[DiagnosticArg]) -> String {
     }
 }
 
+/// Explain a fragment-composition limit or a call that survived composition.
+///
+/// `kind` takes precedence over `reason`; absence of both returns `None`. An unrecognized
+/// supplied value receives generic expansion-budget advice rather than a guessed limit.
 fn nucleum_fragment_expansion_help(args: &[DiagnosticArg]) -> Option<String> {
     Some(
         match arg_value(args, "kind").or_else(|| arg_value(args, "reason"))? {
@@ -1052,6 +1140,9 @@ fn nucleum_fragment_expansion_help(args: &[DiagnosticArg]) -> Option<String> {
     )
 }
 
+/// Suggest a device-safe alternative for a recognized fragment-effect `reason`.
+///
+/// Missing or unknown reasons return `None`; this lookup does not establish device eligibility.
 fn nucleum_fragment_effect_help(args: &[DiagnosticArg]) -> Option<String> {
     Some(
         match arg_value(args, "reason")? {
@@ -1076,6 +1167,10 @@ fn nucleum_fragment_effect_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // NAME RESOLUTION
 
+/// Separate target-dependent unavailability from a target-bound import.
+///
+/// The import case requires `target` to name the intended build target. Other or missing
+/// issues return `None`; a recommendation here does not check that a target is compiled in.
 fn semantic_unavailable_declaration_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "nondum_method_for_target" | "nondum_function_for_target" => {
@@ -1091,6 +1186,9 @@ fn semantic_unavailable_declaration_help(args: &[DiagnosticArg]) -> Option<Strin
     }
 }
 
+/// Suggest aliasing for import collisions or removing repeated shared union fields.
+///
+/// Only a recognized `issue` selects help; this function does not choose a fresh binding name.
 fn semantic_duplicate_definition_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "inferred_import_name_collision" => Some(
@@ -1110,6 +1208,10 @@ fn semantic_duplicate_definition_help(args: &[DiagnosticArg]) -> Option<String> 
     }
 }
 
+/// Refine unresolved-name advice for output-statement misuse, suggestions, or ambiguous variants.
+///
+/// `scribe_callee` requires the authored `spelling`; `unknown_identifier` requires `suggestion`.
+/// Missing facts return `None` rather than inventing a replacement name.
 fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "scribe_callee" => {
@@ -1131,6 +1233,10 @@ fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Select member-access or aggregate-construction advice from a recognized `issue`.
+///
+/// The issue distinguishes missing names, incomplete payloads, optional access, and static
+/// versus instance access. No member lookup is repeated, and unknown issues return `None`.
 fn semantic_undefined_member_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "optional_receiver_requires_chain" => {
@@ -1186,6 +1292,9 @@ fn semantic_undefined_member_help(args: &[DiagnosticArg]) -> Option<String> {
 /// `← own x` of a read-only parameter is itself SEM057
 /// `own_argument_unmarked_parameter`, so the parameter help must name only
 /// `← copy x`.
+///
+/// Missing or unrecognized `source` values use the constant-source recommendation. The caller
+/// dispatches by kind, so this helper does not require or inspect an `issue` argument.
 fn semantic_const_shared_into_var_help(args: &[DiagnosticArg]) -> String {
     if arg_value(args, "source") == Some("parameter") {
         "write `← copy x` for an independent value".to_owned()
@@ -1194,7 +1303,10 @@ fn semantic_const_shared_into_var_help(args: &[DiagnosticArg]) -> String {
     }
 }
 
-/// Help for SEM066 `copy_nonduplicable_member`.
+/// Explain the identity-preserving restriction for SEM066 `copy_nonduplicable_member`.
+///
+/// An optional `head` names the resource; absence selects generic ownership advice. An empty
+/// supplied head is interpolated as-is. The caller selects this help by kind, not by issue.
 fn semantic_copy_nonduplicable_help(args: &[DiagnosticArg]) -> String {
     match arg_value(args, "head") {
         Some(head) => format!(
@@ -1208,6 +1320,9 @@ fn semantic_copy_nonduplicable_help(args: &[DiagnosticArg]) -> String {
 
 // AIR PURITY
 
+/// Shared recommendation for the catalog's recognized AIR-purity refusals.
+///
+/// This is remediation text, not the definition or enforcement of the accepted AIR subset.
 const AIR_PURITY_HELP: &str = "keep the v1 AIR subset pure: immutable locals, pure expressions, AIR-lane calls, and tensor arithmetic intrinsics only";
 
 /// Identify AIR-purity issues with the shared baseline help.
@@ -1215,6 +1330,7 @@ const AIR_PURITY_HELP: &str = "keep the v1 AIR subset pure: immutable locals, pu
 /// Specific rejection messages live in the reader-locale pack; this catalog
 /// only needs to recognize their issue slugs. The two method issues require a
 /// method argument because their localized message templates interpolate it.
+/// Only presence is checked: an empty `method` is accepted, and unrelated facts are ignored.
 fn has_air_purity_help(args: &[DiagnosticArg]) -> bool {
     match arg_value(args, "issue") {
         Some(
@@ -1266,12 +1382,17 @@ fn has_air_purity_help(args: &[DiagnosticArg]) -> bool {
     }
 }
 
+/// Return an owned copy of the shared purity advice only for a recognized, sufficiently supplied
+/// finding; otherwise leave help absent. This does not run the purity checker.
 fn semantic_air_purity_help(args: &[DiagnosticArg]) -> Option<String> {
     has_air_purity_help(args).then(|| AIR_PURITY_HELP.to_owned())
 }
 
 // IMPORT PATHS
 
+/// Recommend export visibility changes for recognized cross-file/package import refusals.
+///
+/// Unknown or missing issues return `None`; filesystem resolution and path repair are not done.
 fn semantic_import_not_found_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "import_interna_cross_package" => {
@@ -1287,6 +1408,11 @@ fn semantic_import_not_found_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // ANNOTATION CONTRACTS
 
+/// Select help for recognized annotation placement, payload, lane, or contract-schema issues.
+///
+/// Most cases need only `issue`. The reserved-visibility case requires both `publica` and
+/// `privata` spellings from the producer; missing spellings do not fall back to Latin here.
+/// The catalog does not load contracts, validate annotations, or verify target support.
 fn semantic_invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "contract_annotation_invalid" => Some("write `@ contract { target = \"evm\" }` on one class".to_owned()),
@@ -1335,6 +1461,9 @@ fn semantic_invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Provide visibility advice only for the `conflicting_visibility` issue.
+///
+/// Missing or unrelated issues return `None`, even though the category has generic spec help.
 fn semantic_conflicting_visibility_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "conflicting_visibility" => Some("use a single visibility tier per declaration".to_owned()),
@@ -1344,6 +1473,11 @@ fn semantic_conflicting_visibility_help(args: &[DiagnosticArg]) -> Option<String
 
 // WARNING SPECS
 
+/// Map each warning kind to its explicit stable `WARN` code and static generic help.
+///
+/// Called through the semantic warning wrapper so warnings participate in the same catalog
+/// enumeration without inheriting a `SEM` code. Keep historical code gaps; mapping a warning
+/// does not enable its analysis or promote it to an error.
 fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
     match kind {
         WarningKind::UnusedVariable => DiagnosticSpec {
@@ -1464,7 +1598,7 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         },
         WarningKind::UnprovenKernelIndex => DiagnosticSpec {
             code: "WARN033",
-            help: Some("convert the index with `x ↦ 0‥N` to carry its range, or read with `get`"),
+            help: Some("convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"),
         },
         WarningKind::PreferGuillemetQuote => DiagnosticSpec {
             code: "WARN034",
@@ -1481,6 +1615,9 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
     }
 }
 
+/// Recommend an explicit union or union hole only for its matching inference-warning issue.
+///
+/// Missing or unrelated issues return `None`; inferred types are not reconstructed here.
 fn semantic_monomorphic_hole_solved_to_union_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "monomorphic_hole_solved_to_union" => {
@@ -1490,6 +1627,10 @@ fn semantic_monomorphic_hole_solved_to_union_help(args: &[DiagnosticArg]) -> Opt
     }
 }
 
+/// Name the shadowed value literal when `issue` is `value_literal_shadowing`.
+///
+/// That case requires `keyword` and returns `None` without it. All other issues, including an
+/// absent issue, receive the empty-collection-marker recommendation for this warning category.
 fn semantic_keyword_shadowing_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue") {
         Some("value_literal_shadowing") => Some(format!(
@@ -1502,6 +1643,9 @@ fn semantic_keyword_shadowing_help(args: &[DiagnosticArg]) -> Option<String> {
     }
 }
 
+/// Recommend a monomorphic hole only for the matching union-hole inference-warning issue.
+///
+/// Missing or unrelated issues leave help absent rather than asserting how inference resolved.
 fn semantic_union_hole_solved_monomorphically_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "union_hole_solved_monomorphically" => {
@@ -1511,6 +1655,9 @@ fn semantic_union_hole_solved_monomorphically_help(args: &[DiagnosticArg]) -> Op
     }
 }
 
+/// Distinguish a union with no common members from one with incompatible method signatures.
+///
+/// The recognized `issue` alone selects the advice; missing or other issues return `None`.
 fn semantic_union_guardrail_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "union_no_common_members" => Some(

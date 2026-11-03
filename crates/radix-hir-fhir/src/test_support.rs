@@ -1,7 +1,18 @@
-//! Shared `#[cfg(test)]` stub artifact for codec and validation tests.
+//! Hand-built artifact fixtures shared by this crate's codec and integrity tests.
 //!
-//! Mirrors the minimal artifact used by the `radix` loader tests so the
-//! format crate can prove encode/decode and fail-closed behavior standalone.
+//! Constructors allocate fresh owned HIR, type snapshots, symbol strings, and side tables with the
+//! current unit version/shape header; obtaining the shape hash may initialize its process-wide
+//! cache. They do not lex, parse, analyze, read files, or launch tools.
+//! Identity numbers are fixture-local and must remain coherent when a test mutates a table. The
+//! fixtures are structurally valid inputs to the format checks, not evidence of typechecked or
+//! executable programs; content hashes, paths, spans, and analysis stamps are synthetic.
+//!
+//! Positive round trips and deliberately corrupted copies in the companion artifact, decode,
+//! MessagePack, package, and validation tests exercise the actual codec/validator boundaries.
+//! Constructors do not run those checks themselves; the copy-into fixture deliberately panics if
+//! the base fixture stops placing a function first. Use `crate::encode` followed by `crate::decode`
+//! to exercise header and integrity gates: a direct serde round trip alone proves only field
+//! serialization, not reference validity or reconstructed compiler behavior.
 
 #![cfg(test)]
 
@@ -17,7 +28,21 @@ use radix_lexer::{Span, Symbol};
 use radix_types::{DefId, TypeTable};
 use std::collections::BTreeMap;
 
-/// A minimal schema-v2 artifact that passes referential-integrity validation.
+/// Build a current-schema artifact containing one bodiless synchronous function and no entry.
+///
+/// The item has `HirId(0)` and `DefId(0)` and its name is `Symbol(0)` in the returned interner.
+/// `None` return/error types, body, and entry describe absent fixture syntax, not completed
+/// semantic typing. Presentation retains only a synthetic module-end anchor. Most analysis tables
+/// start empty or at their defaults, but the function has a required eligibility row recording
+/// `Unproven` with reason `MissingBody` and no dependencies. This satisfies the table's coverage
+/// requirement without claiming a kernel proof. `TypeTable::new()` supplies the normal initial
+/// types before snapshotting.
+///
+/// The `"abc123"` content hash, `"test.faber"` path, default spans, and stamp 42 are fixed
+/// placeholders, not a digest or analysis run. The header uses `SCHEMA_VERSION` and
+/// `wire_shape_hash()` rather than pinning an obsolete format version. Returns a fresh value for
+/// callers to mutate independently. The second interner string, `"test"`, is spare fixture data;
+/// there is no executable module entry, CLI program, conversation constructor, or entry fact row.
 pub(crate) fn stub_artifact() -> HirArtifact {
     let item = HirItem {
         annotations: Vec::new(),
@@ -49,6 +74,8 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         entry_args_name: None,
         entry_is_async: false,
     };
+    // Semantic-only fixtures still carry the required presentation sidecar. No authored-form
+    // witnesses are needed for a declaration with no body, but the module-end anchor remains.
     let presentation = HirPresentation {
         owners: Vec::new(),
         attachments: Vec::new(),
@@ -77,6 +104,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         tuple_label_accesses: Vec::new(),
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
+        kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         region: None,
     };
@@ -117,6 +145,18 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         shape_obligations: crate::artifact::ShapeObligationTableWire::default(),
         contract_roles: crate::artifact::ContractRolesWire::default(),
         kernel_requirements: crate::artifact::KernelRequirementsWire::default(),
+        kernel_eligibility: crate::KernelEligibilityWire {
+            // Eligibility coverage is checked even for bodiless functions. Absence of a row is
+            // malformed carriage, whereas an explicit unproven row records the missing evidence.
+            functions: vec![(
+                DefId(0),
+                crate::FunctionEligibilityWire {
+                    status: crate::EligibilityStatusWire::Unproven,
+                    reasons: vec![crate::EligibilityReasonWire::MissingBody],
+                    dependencies: Vec::new(),
+                },
+            )],
+        },
         tensor_edge_policies: crate::artifact::TensorEdgePolicyTableWire::default(),
         display_tokens: DisplayTokensWire {
             true_: "true".to_string(),
@@ -128,12 +168,15 @@ pub(crate) fn stub_artifact() -> HirArtifact {
     }
 }
 
-/// Artifact whose HIR carries one selective import (`importa ex "…" fixum …`).
+/// Extend the base fixture with a private selective library import containing two ordered members.
 ///
-/// The `HirImport.selective` marker is additive with `#[serde(default)]`
-/// (EOT-2M), so the wire carries it without a schema ratchet: v4 artifacts
-/// written before the field decode with `selective == false` (legacy
-/// namespace shape) and v4 artifacts written after carry it explicitly.
+/// The first imported member has an alias and the second has none, so round trips can distinguish
+/// member names, binding names, ordering, and the `selective` marker. `target == None` marks an
+/// ordinary compiler-resolved import rather than a target-native one. Symbols use this interner;
+/// the import item and member definitions use distinct user-range IDs. Replacing the interner
+/// retains the base function's name at `Symbol(0)`; callers adding further symbols must extend this
+/// same table. No library is resolved or acquired. This constructs the current schema only and
+/// makes no older-schema compatibility guarantee.
 pub(crate) fn selective_import_artifact() -> HirArtifact {
     use radix_hir::HirImportItem;
     use radix_types::USER_DEF_ID_BASE;
@@ -147,6 +190,8 @@ pub(crate) fn selective_import_artifact() -> HirArtifact {
         "output".to_string(),
         "funde".to_string(),
     ];
+    // Keep user definitions distinct from the base function and register them through the import's
+    // own definition sites; the integrity checker must not require an external resolver snapshot.
     let import = radix_hir::HirImport {
         path: Symbol(2),
         visibility: radix_syntax::Visibility::Privata,
@@ -175,12 +220,27 @@ pub(crate) fn selective_import_artifact() -> HirArtifact {
     artifact
 }
 
-/// Artifact whose HIR carries one `⇇` copy-into statement in the function body.
+/// Give the base function a body with one expression statement containing `CopyInto`.
+///
+/// The target is a path to the fixture's `DefId(0)` and the value is a string at `Symbol(2)`.
+/// Statement/expression IDs are distinct; expression types deliberately remain `None`. This pins
+/// serialization and recursive identity validation for both operands, not the semantic legality or
+/// runtime behavior of copying a string into a function path. The block has no tail expression.
+/// The base fixture's eligibility row remains `Unproven`/`MissingBody` even after adding this body;
+/// no eligibility analysis or typechecking recomputes semantic facts here. Tests needing analyzed
+/// behavior must obtain a real analyzed module rather than treating this fixture as one.
+///
+/// # Panics
+///
+/// Panics if `stub_artifact` no longer places a function at item zero (or no longer has that item).
+/// This is a fixture-maintenance invariant, not a malformed-source failure path.
 pub(crate) fn transfer_artifact() -> HirArtifact {
     use radix_hir::{HirBlock, HirStatement, HirStatementKind};
 
     let mut artifact = stub_artifact();
     artifact.interner = vec!["main".to_string(), "test".to_string(), "funde".to_string()];
+    // A structurally sufficient target avoids introducing unrelated locals and type-analysis facts.
+    // Both child expressions must still survive the codec and the integrity walk.
     let transfer = radix_hir::HirExpression {
         id: HirId(7),
         ty: None,

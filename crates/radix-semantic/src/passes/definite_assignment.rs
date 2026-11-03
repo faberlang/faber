@@ -1,36 +1,32 @@
-//! Definite-assignment analysis for typed HIR.
+//! Binding-level initialization and write-discipline checks over typed HIR.
 //!
-//! This pass owns two related assignment-discipline invariants:
+//! Reads a module with its resolver, type arena, and interner after borrow/mode analysis. A
+//! transient map from root `DefId` to `InitState` checks reads of tracked locals and parameters;
+//! companion sets distinguish write-once names, repointable parameters, and `sponte` slots exempt
+//! from read checks. A preliminary `method_receiver_mutation` scan identifies class methods that
+//! mutate receivers. Constants, functions, methods, and the module entry are visited without
+//! changing HIR or arenas.
 //!
-//! - **Use-before-init**: non-`sponte` bindings may be read only after they are
-//!   definitely initialized on every control-flow path reaching the read.
-//! - **Write-once**: `fixum` locals and owned/de/ex parameters may be assigned at
-//!   most once. A declaration without an initializer (`fixum numerus x`) is the
-//!   deferred-init form: it is `Unassigned` until its single later assignment.
-//!   `varia` locals and `in` parameters are freely reassignable.
+//! `si`, `discerne`, and guard-clause branches join initialization states: only `Assigned` on both
+//! modeled paths remains definitely initialized. Immutable locals permit deferred initialization
+//! but reject later writes. Parameter modes and exclusive-value types control parameter write
+//! checks; tensor/matrix index stores are treated as in-place mutations rather than root rebinding.
+//! Borrow legality, type compatibility, lvalue validity, and return-path coverage live in
+//! neighboring passes.
 //!
-//! Typecheck no longer adjudicates immutability of local/parameter assignments;
-//! it only rejects constants and invalid lvalues. All assignment discipline
-//! lives here so the [`InitState`] lattice is the single source of truth.
+//! This is statement-order analysis, not a full control-flow proof. Loops are walked once without a
+//! zero-iteration join or fixed point, exits do not stop traversal, and handler bodies are visited
+//! in sequence. Match joins include the listed arms only, without an implicit unmatched path;
+//! exhaustiveness is checked separately. Default expression traversal also visits both operands of
+//! short-circuit forms. Closure analysis replaces initialization state rather than importing
+//! capture states, but keeps the enclosing write-policy sets. Reads of untracked definitions are
+//! ignored. These limits matter when interpreting success: it means no violation was found in this
+//! traversal model, not that arbitrary CFG paths were proved.
 //!
-//! The analyzer merges path states at control-flow joins (`si`/`sin`/`secus`
-//! branches and `discerne` arms) via [`InitState::join_paths`], so conditional
-//! initialization is rejected as unsound. It remains intra-function and
-//! flow-insensitive (no full CFG, no loop fixpoint), so a future 3b CFG pass may
-//! still refine precision without changing diagnostics.
-//!
-//! PASS ORDER
-//! ==========
-//! Runs after typecheck and borrow analysis. When borrow already diagnoses a
-//! moved-then-read use, definite-assignment does not add a second read error for
-//! the same binding because moved values were initialized before the move.
-//!
-//! INVARIANTS
-//! ==========
-//! - State is keyed by root `DefId`, matching borrow's projection collapse.
-//! - `sponte` parameters are exempt from uninitialized-read diagnostics.
-//! - Write-once enforcement applies to `fixum` locals and non-`in` parameters;
-//!   `varia` locals and `in` parameters are exempt.
+//! Violations accumulate as structured semantic errors; no partial state table is exported. The
+//! coordinator appends them before exhaustiveness and return-path analysis. This pass does not read
+//! files, execute code, or invoke tools, and it does not invalidate initialized state after moves
+//! already checked by borrow analysis.
 
 use super::method_receiver_mutation::{self, MutatingMethods};
 use crate::init_state::InitState;
@@ -44,18 +40,40 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol};
 
+// Issue strings distinguish assignment discipline from typecheck's lvalue/type errors.
 const ISSUE_IMMUTABLE_SECOND_ASSIGNMENT: &str = "immutable_second_assignment";
-/// R2: the left side of `⇇` is a `fixum` binding or a non-`mut` parameter.
+/// The left side of `⇇` is rooted in a binding classified as write-once.
 const ISSUE_COPY_INTO_TARGET_IMMUTABLE: &str = "copy_into_target_immutable";
 const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
     "imperativus_operator_method_requires_varia_receiver";
 const ISSUE_POSSIBLY_UNINITIALIZED: &str = "possibly_uninitialized";
 
-/// Validate definite-assignment invariants across the lowered program.
+/// Check tracked reads, deferred initialization, and immutable writes in a typed module.
+///
+/// Supply HIR, resolver, types, and interner from the same analysis, after typecheck and
+/// borrow/mode checking. Root definition IDs identify entire bindings, not individual fields or
+/// array elements. The pass resets binding state between functions, methods, constants, and the
+/// entry, retaining diagnostics across all of them. Bodyless functions register parameters but have
+/// no body to check. No HIR or shared arena is mutated, and no initialization facts are returned on
+/// success.
+///
+/// `Ok(())` means no finding under the structured traversal described in the module header. In
+/// particular, this is not a loop fixed-point analysis or a closure-capture initialization proof.
 ///
 /// # Errors
 ///
-/// Returns definite-assignment violations as a list of [`SemanticError`]s.
+/// Returns accumulated `UseBeforeInit`, `ImmutableAssignment`, and `AssignToImmutableBorrow`
+/// diagnostics, with issue arguments distinguishing the rejected use or write. Ordinary tracked
+/// reads require `Assigned`; `sponte` slots and definitions absent from the state map are exempt.
+/// Findings do not stop the walk: even a refused store may mark a tracked root assigned, so a
+/// later read need not produce another initialization finding. Callers must reject the
+/// error-bearing result rather than infer that its eventual state was legal.
+///
+/// # Panics
+///
+/// Type and symbol handles inspected by the receiver-mutation scan and checker must belong to
+/// `types` and `interner`. Their arena lookups can panic for incoherent caller-provided state;
+/// recursive type-wrapper chains used by classification must terminate.
 pub fn analyze(
     hir: &HirModule,
     resolver: &Resolver,
@@ -72,24 +90,32 @@ pub fn analyze(
     Ok(())
 }
 
+/// Per-run diagnostics and per-callable binding facts; branch joins replace only `states`.
 struct DefiniteAssignmentChecker<'a> {
+    /// Absent means untracked, not unassigned; only explicitly introduced slots are checked.
     states: FxHashMap<DefId, InitState>,
+    /// Parameters whose reads are permitted even without an observed assignment.
     sponte_slots: FxHashSet<DefId>,
-    /// Write-once bindings: `fixum` locals and (immutable) parameters. A second
-    /// assignment to any of these is rejected; the first initializes them.
+    /// Immutable locals and selected non-exclusive parameters. Parameter entries also occur in
+    /// `repointable`, which changes enforcement from second-write rejection to through-write
+    /// rejection.
     write_once: FxHashSet<DefId>,
-    /// Bare and `ref` parameters: the name may be re-pointed inside the callee.
+    /// Parameter names allowed to be rebound; through-write policy is separate from rebinding.
     repointable: FxHashSet<DefId>,
+    /// Retained when callable-local facts are reset, so all visited bodies contribute findings.
     errors: Vec<SemanticError>,
-    /// Type table for tensor-index-mutation detection (bracket `ponde` sugar).
+    /// Type table for tensor/matrix coordinate-bracket mutation classification.
     types: &'a TypeTable,
+    /// Definition metadata used to name an immutable receiver in a method-call diagnostic.
     resolver: &'a Resolver,
+    /// Same-run spelling table for method classification and diagnostic binding/method names.
     interner: &'a Interner,
     /// Class methods whose body changes the receiver in place.
     mutating_methods: MutatingMethods,
 }
 
 impl<'a> DefiniteAssignmentChecker<'a> {
+    /// Start with no tracked bindings and borrow the same-run arenas and mutation summary.
     fn new(
         types: &'a TypeTable,
         resolver: &'a Resolver,
@@ -109,6 +135,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Analyze item bodies and then the entry; entry bindings have no enclosing function scope.
     fn check_program(&mut self, hir: &HirModule) {
         for item in &hir.items {
             self.check_item(item);
@@ -120,6 +147,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Keep each callable or constant independent; type-only items need no expression-state walk.
     fn check_item(&mut self, item: &HirItem) {
         match &item.kind {
             HirItemKind::Function(func) => self.check_function(func),
@@ -136,6 +164,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Seed caller-provided parameters; synthetic CLI arguments are initialized even when `sponte`.
     fn check_function(&mut self, func: &HirFunction) {
         self.reset();
         for param in &func.params {
@@ -150,6 +179,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Forget binding-local facts, but preserve arenas, the method summary, and accumulated errors.
     fn reset(&mut self) {
         self.states.clear();
         self.sponte_slots.clear();
@@ -157,17 +187,12 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         self.repointable.clear();
     }
 
+    /// Classify a parameter's write policy and seed its initial read state.
     fn register_param(&mut self, param: &HirParam) {
         self.track_binding(param.def_id);
-        // WHY: `mut` (`in`) parameters write the caller's value and `own`/`copy`
-        // parameters write the callee's own value, so all three are writable
-        // (they lower to Rust `mut` bindings). Unmarked/`ref` parameters are
-        // write-once: they are already initialized by the caller, so any
-        // assignment is a reassignment.
-        // A `ref` parameter is not write-once at all: re-pointing it is legal
-        // and a write through it is the borrow pass's single `assign_through_ref`.
-        // A bare parameter is `ref` by default: re-pointing the name is legal,
-        // a write through it stays this pass's rejection.
+        // Writable `In` parameters and exclusive-value types bypass this restriction. Explicit `De`
+        // references leave through-write rejection to borrow checking; other non-exclusive modes
+        // permit callee-local rebinding but are added to write_once to refuse writes through them.
         if !matches!(param.mode, HirParamMode::In) && !self.types.is_exclusive_value(param.ty) {
             if matches!(param.mode, HirParamMode::De) {
                 self.repointable.insert(param.def_id);
@@ -183,6 +208,8 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Preserve statement order, then inspect the optional value-producing tail once.
+    /// No lexical-state pop is needed for reads: resolution already gives each binding a unique ID.
     fn check_block(&mut self, block: &HirBlock) {
         for stmt in &block.statements {
             self.check_stmt(stmt);
@@ -192,6 +219,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Inspect reads even after exits; this traversal does not maintain reachability state.
     fn check_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.check_local(local),
@@ -203,11 +231,13 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             }
             HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => self.op_assign(&inc_dec.target),
+            // Each guard body is optional for this analysis, even if it terminates at runtime.
+            // Later clauses inherit the join rather than only the paths that reached them.
             HirStatementKind::Custodi(custodi) => {
                 for clause in &custodi.clauses {
                     self.visit_expr(&clause.cond);
-                    // PRP-057: `take` swaps the current state out in O(1) instead
-                    // of cloning the full map at each branch point.
+                    // Guard success and the skipped clause must start from the same state. Moving
+                    // the map avoids an extra clone before run_branches makes independent copies.
                     let incoming = std::mem::take(&mut self.states);
                     self.states = self.run_branches(2, incoming, |checker, index| {
                         if index == 0 {
@@ -219,6 +249,8 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Track a local before its initializer so a self-read is diagnosed as uninitialized.
+    /// Runtime-provided slots are initialized externally and their initializers are not visited.
     fn check_local(&mut self, local: &HirLocal) {
         self.track_binding(local.def_id);
         // WHY: `fixum` (!mutable) locals are write-once — they may be declared
@@ -237,10 +269,12 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Introduce an unassigned slot without discarding any state already associated with its ID.
     fn track_binding(&mut self, def_id: DefId) {
         self.states.entry(def_id).or_default();
     }
 
+    /// Mark an existing slot initialized; writes must not accidentally begin tracking global names.
     fn mark_assigned(&mut self, def_id: DefId) {
         if !self.states.contains_key(&def_id) {
             return;
@@ -248,9 +282,11 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         self.states.insert(def_id, InitState::Assigned);
     }
 
-    /// Reject a second assignment to a write-once (`fixum`/param) binding.
-    /// The first assignment transitions `Unassigned → Assigned`; any later
-    /// assignment (when the state is `Assigned` or `MaybeAssigned`) is illegal.
+    /// Enforce the write policy without updating initialization state.
+    ///
+    /// A write-once local permits its first assignment, but `Assigned` and `MaybeAssigned` both
+    /// reject another. Repointable parameters instead permit bare-path rebinding and reject writes
+    /// through projections. `repoint` must describe the actual target, not just its root identity.
     fn enforce_write_once(&mut self, def_id: DefId, span: radix_lexer::Span, repoint: bool) {
         if !self.write_once.contains(&def_id) {
             return;
@@ -280,10 +316,11 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         );
     }
 
-    /// A call to a method that changes its receiver in place is a write to the
-    /// receiver binding, so it obeys the same const/var rule as a field write:
-    /// an immutable binding (`fixum` local or non-`in` parameter, `copy`
-    /// parameters included) rejects it.
+    /// Reject known in-place class methods on receivers rooted directly in a write-once name.
+    ///
+    /// Non-null wrappers are peeled, but field/index receivers are not resolved to a root here.
+    /// Method identity comes from the receiver class and interned method name; unknown receiver
+    /// types or methods absent from the preliminary summary are not diagnosed by this check.
     fn check_mutating_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -320,6 +357,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         );
     }
 
+    /// Require definite initialization only for tracked, non-`sponte` bindings.
     fn read_binding(&mut self, def_id: DefId, span: radix_lexer::Span) {
         if self.sponte_slots.contains(&def_id) {
             return;
@@ -336,15 +374,17 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Validate a store target after its value has been read, then initialize the whole root unless
+    /// it is a coordinate-bracket mutation. Indices are reads; projection bases are not read as
+    /// ordinary rvalues here. Fields/elements do not have independent state: a non-tensor projected
+    /// store marks the root, and this walk does not prove that all of its components were written.
     fn assign_binding(&mut self, target: &HirExpression) {
         if let Some(def_id) = Self::root_def_id(target) {
             self.check_projection_inputs(target);
-            // WHY: tensor bracket assignment (`output[id] ← v`) is sugar for
-            // `ponde`, an in-place mutation through a shared heap reference —
-            // not a rebinding of the tensor local. It must obey `ponde`
-            // mutability (allowed on `fixum`), not the write-once rule for
-            // scalar/struct bindings. The HIR object carries its typecheck
-            // type, so a tensor-typed index base is a mutation, not an assign.
+            // Coordinate-bracket receivers use in-place writes rather than rebinding. The shared
+            // helper recognizes tensors and matrices from the typecheck attachment, keeping this
+            // choice aligned with bracket lowering rather than scalar/struct write-once policy.
+            // This path neither enforces write-once nor marks the root initialized.
             if !self.is_tensor_index_mutation(target) {
                 let repoint = matches!(target.kind, HirExpressionKind::Path(_));
                 self.enforce_write_once(def_id, target.span, repoint);
@@ -355,9 +395,9 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
-    /// Whether `target` is an `Index` projection whose base is a tensor type.
-    /// Such targets are in-place mutations (`ponde` sugar), not rebindings, and
-    /// are exempt from write-once enforcement.
+    /// Whether `target` is an index into a tensor or matrix coordinate-bracket receiver.
+    /// The shared classifier peels access markers and aliases. These targets bypass both root
+    /// write-once enforcement and the initialization transition; missing receiver types do not.
     fn is_tensor_index_mutation(&self, target: &HirExpression) -> bool {
         let HirExpressionKind::Index(object, _) = &target.kind else {
             return false;
@@ -368,7 +408,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     }
 
     /// Read-modify-write of an lvalue: visit projection inputs once, read the
-    /// root binding, then mark it assigned. Used by compound assignments.
+    /// root binding, then mark it assigned. Used by increment/decrement statements.
     fn op_assign(&mut self, target: &HirExpression) {
         if let Some(def_id) = Self::root_def_id(target) {
             self.check_projection_inputs(target);
@@ -381,12 +421,16 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Pattern-bound values exist on arm entry, before any read of the arm body.
     fn assign_pattern_bindings(&mut self, patterns: &[HirPattern]) {
         for pattern in patterns {
             self.assign_pattern_binding(pattern);
         }
     }
 
+    /// Seed bindings recursively, including aliases, variant payloads, and type-test bindings.
+    /// Every alternative is walked; upstream pattern validation owns consistency across
+    /// alternatives.
     fn assign_pattern_binding(&mut self, pattern: &HirPattern) {
         match pattern {
             HirPattern::Binding(def_id, _) => {
@@ -413,17 +457,20 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// A caught error is initialized by handler entry, not by an authored initializer.
     fn check_cape(&mut self, cape: &HirCape) {
         self.track_binding(cape.binding_def_id);
         self.mark_assigned(cape.binding_def_id);
         self.check_block(&cape.body);
     }
 
+    /// Analyze one branch after making its pattern-bound inputs available.
     fn check_casu_arm(&mut self, arm: &HirCasuArm) {
         self.assign_pattern_bindings(&arm.patterns);
         self.visit_expr(&arm.body);
     }
 
+    /// Collapse supported lvalue projections to a binding ID; computed targets return `None`.
     fn root_def_id(expr: &HirExpression) -> Option<DefId> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => Some(*def_id),
@@ -435,6 +482,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Check index computations without treating the stored-to root as a read of its old value.
     fn check_projection_inputs(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Field(object, _) | HirExpressionKind::Deref(object) => {
@@ -448,6 +496,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
+    /// Retain a stable issue and source span; user-facing message rendering is downstream.
     fn error(&mut self, kind: SemanticErrorKind, issue: &str, span: radix_lexer::Span) {
         self.errors
             .push(SemanticError::structured(kind, span).with_arg("issue", issue));
@@ -457,10 +506,10 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     /// and return the join of their exit states. A zero-branch call (e.g. an
     /// empty `discerne`) returns `incoming` unchanged.
     ///
-    /// The call site must use `std::mem::take` to avoid cloning the full state
-    /// map at the save point. Each branch still clones `incoming` (no structural
-    /// sharing), but that cost is bounded by branch count × function scope size
-    /// and is below noise for typical programs.
+    /// Callers move `self.states` out with `std::mem::take` to avoid a separate save-point clone.
+    /// Only initialization state is forked and joined; binding-policy sets and diagnostics remain
+    /// shared across branch visits. Branch-local IDs must therefore be distinct and out of scope
+    /// after their arm. There is no special treatment of non-returning branch exits.
     fn run_branches(
         &mut self,
         branch_count: usize,
@@ -469,10 +518,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     ) -> FxHashMap<DefId, InitState> {
         let mut merged: Option<FxHashMap<DefId, InitState>> = None;
         for index in 0..branch_count {
-            // PERF: each branch clones `incoming` so the body can mutate
-            // `self.states` independently. A future persistent-map or delta-log
-            // approach could eliminate this, but the cost is bounded and low for
-            // realistic function scopes.
+            // Each branch needs an independent mutable map; no structural sharing is used.
             self.states.clone_from(&incoming);
             body(self, index);
             let branch_state = std::mem::take(&mut self.states);
@@ -487,16 +533,10 @@ impl<'a> DefiniteAssignmentChecker<'a> {
 
 /// Join two branch exit states.
 ///
-/// Keys present in both maps are joined via [`InitState::join_paths`].
-/// Keys present only in `b` are inserted as-is (they were absent from
-/// earlier arms).  Keys present only in `a` are degraded by joining with
-/// [`InitState::Unassigned`] because they were assigned on some paths
-/// only. This covers arm-local pattern bindings from earlier branches
-/// and one-sided assignments through nested control flow.
-///
-/// Arm-local bindings degrade to `MaybeAssigned` after the merge, but
-/// they are out of scope afterwards and unreadable, so this is harmless
-/// for correctness while keeping the lattice honest.
+/// Shared keys use `InitState::join_paths`. Keys only in `a` join with `Unassigned`; keys only in
+/// `b` are inserted unchanged, so the operation is asymmetric for newly introduced bindings.
+/// Pre-existing outer bindings occur in every branch's incoming map and therefore use the normal
+/// lattice join. Branch-local IDs may survive here but resolution prevents reads outside their arm.
 fn join_states(
     mut a: FxHashMap<DefId, InitState>,
     b: FxHashMap<DefId, InitState>,
@@ -531,9 +571,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             }
             // `target ⇇ value` writes the storage `target` already names: the
             // value is read, the target is read (it must be initialized), and
-            // the target's root must be a writable binding. Unlike `←` it never
-            // rebinds, so it is legal only on `varia` bindings and `mut`
-            // parameters, however often it runs.
+            // the target's root must not be classified as write-once. Unlike `←` it never rebinds;
+            // borrow and type checking own any further restrictions on writing through the target.
             HirExpressionKind::CopyInto { target, value } => {
                 self.visit_expr(value);
                 self.visit_expr(target);
@@ -568,12 +607,18 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 for scrutinee in scrutinees {
                     self.visit_expr(scrutinee);
                 }
-                // PRP-057: `take` avoids O(N) clone at discerne join point.
+                // Each arm starts after scrutinee evaluation, never after a previous arm's writes.
+                // No extra miss branch is added, even if coverage has not yet been established.
+                // A zero-arm match leaves the incoming map unchanged.
                 let incoming = std::mem::take(&mut self.states);
                 self.states = self.run_branches(arms.len(), incoming, |checker, index| {
                     checker.check_casu_arm(&arms[index]);
                 });
             }
+            // Iteration bodies below are checked once. Their resulting state is not joined with
+            // a skipped iteration, so this is not a proof of initialization after a zero-trip loop.
+            // These overrides register value binders, not the coordinate/filum IDs that the shared
+            // walker would report through visit_def; those IDs remain untracked by read_binding.
             HirExpressionKind::Itera {
                 binding,
                 iter,
@@ -693,9 +738,12 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 }
             }
             HirExpressionKind::Clausura(params, _, _, body) => {
-                // PRP-057: `take` avoids O(N) clone of the full state map when
-                // entering a new closure scope. The outer state is swapped out
-                // (O(1)) and restored after the body is analysed.
+                // Closure writes must not initialize outer slots when the closure is merely
+                // constructed. Captured IDs are untracked in this fresh state and their reads are
+                // ignored; only closure parameters and locals receive initialization checks.
+                // Only initialization and sponte state are saved. write_once/repointable retain
+                // the enclosing write classification for captured names; newly introduced IDs
+                // stay distinct even after the outer initialization map is restored.
                 let saved_states = std::mem::take(&mut self.states);
                 let saved_sponte = std::mem::take(&mut self.sponte_slots);
                 for param in params {
@@ -705,6 +753,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.states = saved_states;
                 self.sponte_slots = saved_sponte;
             }
+            // Handler and protected body are visited sequentially, not as independent CFG exits.
             HirExpressionKind::Handled { body, catch } => {
                 self.visit_block(body);
                 self.check_cape(catch);
@@ -716,11 +765,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 else_block,
             } => {
                 self.visit_expr(cond);
-                // TARGET: merge path states so conditional initialization is sound.
-                // GRAMMAR: `si` has an optional `secus`/`sin` else branch; an
-                // else-less `si` is modeled as a no-op skip branch carrying the
-                // incoming state, so partial assignment degrades to MaybeAssigned.
-                // PRP-057: `take` avoids O(N) clone at si join point.
+                // Without an else, the skipped branch retains incoming state. This prevents an
+                // assignment in only the then branch from becoming definitely initialized.
                 let incoming = std::mem::take(&mut self.states);
                 self.states = self.run_branches(2, incoming, |checker, index| {
                     if index == 0 {
@@ -738,6 +784,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.check_mutating_method_call(receiver, *method, expr.span);
                 walk_expr(self, expr);
             }
+            // The shared walker supplies structural order only. In particular, short-circuit
+            // operands and optional recovery subtrees are not forked into independent paths here.
             _ => walk_expr(self, expr),
         }
     }

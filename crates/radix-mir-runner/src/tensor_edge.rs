@@ -1,41 +1,70 @@
 //! Lazy coordinate resolution for shifted tensor views and named edge policies.
 //!
-//! The storage owner remains the source tensor. This module only describes
-//! how a requested logical coordinate reaches that storage; callers resolve a
-//! coordinate immediately before reading an element.
+//! Tensor values carry descriptors from this module; `runtime.rs` applies them immediately before
+//! reading a source element. Storage, strides, view-chain traversal and MIR callback invocation
+//! belong to the tensor value and runtime, not to the descriptor. `value.rs::TensorValue` resolves
+//! optional/built-in descriptors without invoking MIR; `runtime.rs::tensor_read_edge_chain` adds
+//! custom-policy execution. Custom function IDs and definition IDs must refer to the same
+//! validated program and semantic context as the view; these helpers do not resolve those IDs.
+//!
+//! Coordinates and shifts use widened signed arithmetic; resolved indices are nonnegative and
+//! within every supplied axis. Optional/built-in resolution returns `None` for an unavailable
+//! coordinate, including rank or arithmetic failures. Custom resolution distinguishes invalid
+//! policy coordinates from remap, read and transform failures, never silently turning them into
+//! optional holes. At the runtime boundary an optional hole becomes a present `Value::Nil`, whereas
+//! a built-in mapping failure is an absent read and a custom failure is a runner error. Rank zero
+//! resolves to the empty coordinate; any zero extent prevents an in-bounds element. These helpers
+//! do no direct I/O or source mutation; custom closures may have effects, and their errors are
+//! preserved for the runtime to turn into runner diagnostics.
 
 use radix_hir::DefId;
 use radix_mir::MirFunctionId;
 
+/// Per-axis mapping for a resolved shifted read. All policies reject an empty axis. Singleton axes
+/// map to zero regardless of the requested coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuiltinEdgePolicy {
+    /// Choose the nearest endpoint outside the axis.
     Clamp,
+    /// Reflect with period `2 * (extent - 1)`, without duplicating endpoints.
     Reflect,
+    /// Reduce modulo the extent using Euclidean remainder, including negative coordinates.
     Wrap,
 }
 
+/// Coordinate-contract violations detected before a custom policy's target can be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CustomEdgePolicyError {
+    /// Original coordinate, shift and extents do not all have the same rank.
     CoordinateRankMismatch,
+    /// Adding one shift component exceeds the widened signed coordinate range.
     CoordinateArithmeticOverflow,
+    /// A displaced component cannot be passed to a policy as an `i64`.
     CoordinateOutsidePolicyRange,
+    /// The remap returned a coordinate with the wrong number of axes.
     MappedCoordinateRankMismatch,
+    /// At least one remapped component is outside its axis, including an empty axis.
     MappedCoordinateOutOfBounds,
 }
 
-/// Monomorphized source-policy identity carried by runner MIR.
+/// Monomorphized source-policy dispatch identities carried by runner MIR. The runtime constructs an
+/// empty receiver of `policy_def` and invokes the supplied functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CustomEdgePolicyId {
+    /// Semantic definition of the policy receiver in the runner context.
     pub(crate) policy_def: DefId,
+    /// Program-local coordinate remap function, invoked only for out-of-bounds shifted reads.
     pub(crate) remap: MirFunctionId,
+    /// Optional post-read transform for out-of-bounds accesses; `None` preserves the remapped
+    /// source value. In-bounds shifted reads bypass both custom functions, even when this is set.
     pub(crate) transform: Option<MirFunctionId>,
 }
 
 /// Concrete descriptor type used by runner tensor values.
 pub(crate) type RunnerTensorEdgeDescriptor = TensorEdgeDescriptor<CustomEdgePolicyId>;
 
-/// The logical-coordinate state carried by a shifted tensor view. A resolved
-/// policy remains a view; only its coordinate lookup changes.
+/// The logical-coordinate state carried by a shifted tensor view. A resolved policy remains a view;
+/// only its coordinate lookup changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TensorEdgeResolution<P> {
     /// A `shift` view whose out-of-range reads are optional.
@@ -46,14 +75,21 @@ pub(crate) enum TensorEdgeResolution<P> {
     Custom(P),
 }
 
+/// Shift and resolution policy attached to one lazy edge operation, without owning its source.
+/// Coordinate vectors use the source logical axis order, not physical strides or byte offsets.
+/// Rank is checked at read time rather than by the descriptor constructor; the type parameter is
+/// merely retained policy data and has no lookup or validation behavior of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TensorEdgeDescriptor<P> {
+    /// Signed displacement per logical axis, added before edge resolution.
     pub(crate) shift: Vec<i128>,
+    /// Optional holes or a resolved mapping; `limes` permits only the one-way resolution step.
     pub(crate) resolution: TensorEdgeResolution<P>,
 }
 
 impl<P> TensorEdgeDescriptor<P> {
-    /// Construct the unresolved lazy view returned by `shift`.
+    /// Construct the unresolved lazy view returned by `shift`, retaining all displacement values.
+    /// An empty vector represents rank zero; this constructor does not check the source rank.
     #[must_use]
     pub(crate) fn shifted(shift: Vec<i128>) -> Self {
         Self {
@@ -62,8 +98,11 @@ impl<P> TensorEdgeDescriptor<P> {
         }
     }
 
-    /// Resolve an optional edge view without copying its source data. A view
-    /// cannot be resolved twice or changed back to the optional state.
+    /// Resolve an optional edge view without copying its source data. A descriptor cannot be
+    /// resolved twice or changed back to the optional state through this method. Returns `None`
+    /// for either invalid transition, consuming the descriptor even on failure. The shift is
+    /// unchanged; there is no source storage here to mutate. This is a per-descriptor transition,
+    /// not a global lock: independently cloned descriptors can be resolved independently.
     #[must_use]
     pub(crate) fn limes(self, resolution: TensorEdgeResolution<P>) -> Option<Self> {
         if matches!(self.resolution, TensorEdgeResolution::Optional)
@@ -76,8 +115,9 @@ impl<P> TensorEdgeDescriptor<P> {
     }
 }
 
-/// Add a shift in logical coordinate space without narrowing at integer
-/// boundaries. `None` means the coordinate and shift ranks disagree.
+/// Add a shift in logical coordinate space without narrowing at integer boundaries. `None` means
+/// ranks disagree or an `i128` addition overflows. Two empty slices produce `Some` of an empty
+/// coordinate.
 #[must_use]
 pub(crate) fn shifted_coordinate(coordinate: &[i128], shift: &[i128]) -> Option<Vec<i128>> {
     if coordinate.len() != shift.len() {
@@ -90,8 +130,9 @@ pub(crate) fn shifted_coordinate(coordinate: &[i128], shift: &[i128]) -> Option<
         .collect()
 }
 
-/// Resolve an optional shifted read. Any coordinate outside either side of
-/// any axis produces no element.
+/// Resolve an optional shifted read. Any coordinate outside either side of any axis produces no
+/// element. `None` also covers rank disagreement, shift overflow or an unrepresentable extent. Rank
+/// zero resolves to an empty coordinate.
 #[must_use]
 pub(crate) fn resolve_optional(
     coordinate: &[i128],
@@ -102,8 +143,10 @@ pub(crate) fn resolve_optional(
     in_bounds_coordinate(&shifted, extents)
 }
 
-/// Resolve a shifted coordinate through one of the explicit built-in edge
-/// policies. Empty axes have no element; singleton axes always map to zero.
+/// Resolve a shifted coordinate through one of the explicit built-in edge policies. Empty axes have
+/// no element; singleton axes always map to zero. `None` also covers rank disagreement, shift
+/// overflow or unrepresentable mapping arithmetic. Axes are independent; rank zero resolves to an
+/// empty coordinate.
 #[must_use]
 pub(crate) fn resolve_builtin(
     policy: BuiltinEdgePolicy,
@@ -122,8 +165,24 @@ pub(crate) fn resolve_builtin(
         .collect()
 }
 
-/// Apply a user coordinate remap, read the selected element, then apply its
-/// optional value transform to the displaced coordinate and value.
+/// Resolve a custom edge, invoking callbacks only where their results are needed.
+///
+/// An in-bounds shifted coordinate calls only `read`. Otherwise `remap` receives the displaced
+/// `coordinate + shift` as signed `i64` components. Its result is checked against every extent, and
+/// `transform` receives the displaced coordinate plus the selected value, not the remapped one.
+/// Each callback runs at most once. To represent no value transform, supply an identity closure;
+/// the callback itself is not optional here. Remapping is a single step, not retried until in
+/// bounds. Empty axes therefore cannot be made readable by a custom remap.
+///
+/// # Errors
+///
+/// Returns a `Policy` error for rank, arithmetic, policy-argument range or remapped-bounds
+/// failures. Callback errors retain their stage as `Remap`, `Read` or `Transform`. No later
+/// callback runs after a failure; earlier callback effects are not rolled back.
+///
+/// # Panics
+///
+/// Callback panics propagate; coordinate validation itself uses checked arithmetic/conversions.
 pub(crate) fn resolve_custom_value<T, E, M, R, V>(
     coordinate: &[i128],
     shift: &[i128],
@@ -139,6 +198,8 @@ where
 {
     let shifted = checked_shifted_coordinate(coordinate, shift, extents)
         .map_err(CustomEdgeValueError::Policy)?;
+    // Interior reads must not invoke boundary-only user code or require narrowing to its i64 ABI.
+    // In particular, an optional transform hook must not impose effects on ordinary interior cells.
     if let Some(in_bounds) = in_bounds_coordinate(&shifted, extents) {
         return read(&in_bounds).map_err(CustomEdgeValueError::Read);
     }
@@ -154,16 +215,22 @@ where
     transform(&policy_coordinate, value).map_err(CustomEdgeValueError::Transform)
 }
 
-/// Failures while resolving a custom edge or reading its validated target.
-/// Once `limes` resolves a custom policy, neither kind is an optional hole.
+/// Failures while resolving a custom edge or reading its validated target. Once `limes` resolves a
+/// custom policy, no failure stage is an optional hole. `E` is the callback's original error type;
+/// wrapping preserves which stage produced it without formatting or replacing its payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CustomEdgeValueError<E> {
+    /// Input or mapped-coordinate validation failed; no optional-hole fallback applies.
     Policy(CustomEdgePolicyError),
+    /// The out-of-bounds coordinate remap callback failed.
     Remap(E),
+    /// Reading an in-bounds or successfully remapped coordinate failed.
     Read(E),
+    /// The post-read transform callback failed; a source read has already occurred.
     Transform(E),
 }
 
+/// Require the remap's full rank and bounds before allowing any source read.
 fn checked_mapped_coordinate(
     coordinate: &[i128],
     extents: &[usize],
@@ -175,6 +242,8 @@ fn checked_mapped_coordinate(
         .ok_or(CustomEdgePolicyError::MappedCoordinateOutOfBounds)
 }
 
+/// Narrow only at the policy-call boundary; widened intermediate coordinates remain valid until a
+/// custom callback actually needs `i64` arguments.
 fn checked_policy_coordinate(coordinate: &[i128]) -> Result<Vec<i64>, CustomEdgePolicyError> {
     coordinate
         .iter()
@@ -185,6 +254,7 @@ fn checked_policy_coordinate(coordinate: &[i128]) -> Result<Vec<i64>, CustomEdge
         .collect()
 }
 
+/// Custom-policy counterpart of `shifted_coordinate`, preserving the reason resolution failed.
 fn checked_shifted_coordinate(
     coordinate: &[i128],
     shift: &[i128],
@@ -204,6 +274,7 @@ fn checked_shifted_coordinate(
         .collect()
 }
 
+/// Validate all axes together; `None` covers rank, extent conversion and either boundary miss.
 fn in_bounds_coordinate(coordinate: &[i128], extents: &[usize]) -> Option<Vec<usize>> {
     if coordinate.len() != extents.len() {
         return None;
@@ -221,6 +292,8 @@ fn in_bounds_coordinate(coordinate: &[i128], extents: &[usize]) -> Option<Vec<us
         .collect()
 }
 
+/// Resolve one axis after handling empty/singleton axes, avoiding modulo by zero and the degenerate
+/// reflection period. Checked arithmetic refuses unrepresentable periods.
 fn map_axis(policy: BuiltinEdgePolicy, coordinate: i128, extent: usize) -> Option<usize> {
     if extent == 0 {
         return None;
@@ -232,8 +305,8 @@ fn map_axis(policy: BuiltinEdgePolicy, coordinate: i128, extent: usize) -> Optio
     let mapped = match policy {
         BuiltinEdgePolicy::Clamp => coordinate.clamp(0, extent - 1),
         BuiltinEdgePolicy::Reflect => {
-            // Reflect around the endpoint without duplicating it. For n > 1,
-            // the period is 2*(n-1): -1 maps to 1 and n maps to n-2.
+            // Reflect around the endpoint without duplicating it. For n > 1, the period is 2*(n-1):
+            // -1 maps to 1 and n maps to n-2.
             let period = (extent - 1).checked_mul(2)?;
             let folded = coordinate.rem_euclid(period);
             if folded < extent {

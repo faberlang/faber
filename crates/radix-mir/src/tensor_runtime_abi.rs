@@ -1,27 +1,45 @@
-//! Code-owned rows for the first MIR tensor runtime ABI slice.
+//! Descriptive coverage of the MIR tensor runtime boundary, not an ABI wire schema.
 //!
-//! TARGET: Stage 6 of the tensor systems timeline. This table records
-//! executable runner support separately from probe-only import names so docs
-//! and future package/runtime work cannot over-claim target support.
+//! Rows distinguish interpreter value carriage, execution, recoverable failures, and output
+//! from text-target import-name probes. Runtime values and operation dispatch live in
+//! `radix-mir-runner`; concrete host ABI symbols and signatures are owned elsewhere. An
+//! import row is not evidence that a generated program can link or execute tensor operations.
+//!
+//! Accessors return immutable static data for reports and tests without diagnostics or I/O.
+//! The table is sparse and does not validate programs or discover compiled-in backends.
+//! Evidence strings are not resolved or run here; their historical path destinations are
+//! not verified. Broader operation categories are recorded in `tensor_operation_floor`.
 
+/// One recorded facet/consumer claim about the tensor runtime boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TensorRuntimeAbiRow {
+    /// Runtime responsibility for which this row records coverage.
     pub facet: TensorRuntimeAbiFacet,
+    /// Consumer boundary described by the row, independent of feature availability.
     pub target: TensorRuntimeAbiTarget,
+    /// Execution or probe-only evidence level; not a runtime admission decision.
     pub status: TensorRuntimeAbiStatus,
+    /// Uninterpreted source/test reference, not a checked link or result from running that test.
     pub evidence: &'static str,
 }
 
+/// Distinct runtime responsibilities; satisfying one does not establish the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorRuntimeAbiFacet {
+    /// Representation of a tensor value in the executing consumer.
     ValueCarrier,
+    /// Evaluation of tensor operations rather than merely naming their imports.
     OperationExecution,
+    /// Reporting a tensor failure through the consumer's recoverable error surface.
     RecoverableFailure,
+    /// Delivery of tensor-derived results to an observable output boundary.
     ObservableOutput,
+    /// Runtime import/symbol naming, without a claim of execution.
     RuntimeImport,
 }
 
 impl TensorRuntimeAbiFacet {
+    /// Return the fixed reporting label for this runtime responsibility.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -34,14 +52,19 @@ impl TensorRuntimeAbiFacet {
     }
 }
 
+/// Consumer categories tracked for runtime-boundary coverage, not target registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorRuntimeAbiTarget {
+    /// The MIR interpreter and its in-process value/operation boundary.
     MirStepper,
+    /// The WebAssembly text import probe category.
     WasmText,
+    /// The LLVM text runtime-symbol probe category.
     LlvmText,
 }
 
 impl TensorRuntimeAbiTarget {
+    /// Return the fixed reporting label for this consumer category.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -52,13 +75,17 @@ impl TensorRuntimeAbiTarget {
     }
 }
 
+/// Strength of the row's runtime-boundary claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorRuntimeAbiStatus {
+    /// Execution coverage is recorded for the named facet and consumer.
     Executable,
+    /// Only import/symbol probing is recorded; linking and execution are not established.
     ImportProbeOnly,
 }
 
 impl TensorRuntimeAbiStatus {
+    /// Return the fixed reporting label for this evidence level.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -68,6 +95,10 @@ impl TensorRuntimeAbiStatus {
     }
 }
 
+/// Recorded runtime-boundary claims in presentation order, not a full facet/target matrix.
+///
+/// Interpreter execution facets and text-target import facets are deliberately separate.
+/// Missing rows establish no capability; these records are not executable ABI signatures.
 pub const TENSOR_RUNTIME_ABI_ROWS: &[TensorRuntimeAbiRow] = &[
     TensorRuntimeAbiRow {
         facet: TensorRuntimeAbiFacet::ValueCarrier,
@@ -107,6 +138,7 @@ pub const TENSOR_RUNTIME_ABI_ROWS: &[TensorRuntimeAbiRow] = &[
     },
 ];
 
+/// Borrow all declared runtime-boundary rows without checking a runtime or toolchain.
 #[must_use]
 pub fn tensor_runtime_abi_rows() -> &'static [TensorRuntimeAbiRow] {
     TENSOR_RUNTIME_ABI_ROWS

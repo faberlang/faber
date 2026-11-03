@@ -1,17 +1,29 @@
-//! The single typed MIR → [`DeviceProgram`] materializer (DPSC-U2; extended
-//! to the faber superset in DPSC-U4a: decomposition fallback, training
-//! param/gradient aliasing, dependency-ordered launches, declared
-//! observation cadence, and the effective step count).
+//! Construct target-neutral device programs from validated MIR and carried device facts.
 //!
-//! This module owns the construction spine.  Consumers may build views over
-//! the returned program, but they do not rebuild its kernels, buffers,
-//! launches, or semantic facts.
+//! This module selects launchable functions, folds static shapes on a private MIR copy, and
+//! derives kernel ABIs, plans, buffers, ordered launches, results, and companion semantics.
+//! Whole-function planning and recipe decomposition live in `device_program_plans` and
+//! `kernel_decomposition`; host call-site identity and order come from `host_wiring`.
+//! It does not lower source expressions, emit target code, or execute device work.
+//!
+//! The caller supplies coherent MIR, its interner, device metadata, companion relations, and
+//! optional training facts from the same program. Buffer and launch IDs belong to the returned
+//! program; semantic values bind to those buffers, while MIR function/local IDs retain their
+//! input scope. Every constructed buffer uses content version 1; logical writes instead advance
+//! semantic generations. Nonempty output passes `DeviceProgram::validate_with_semantics` before
+//! return. An empty device selection returns an empty program and semantics without validation.
+//!
+//! Derivation failures return [`DeviceProgramBuildError`], not partial output or emitted
+//! diagnostics. Inputs are borrowed and left unchanged; construction does no file or process I/O.
+//! Consumers such as `crate::host_partition` use the result as a scheduling view. Target support
+//! and device-effect legality remain separate checks, not guarantees of this constructor.
 
 use super::host_wiring::{HostWiring, Slot, collect_host_wiring};
 use super::{
-    Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
-    DeviceProgramError, DeviceProgramLifetime, DeviceResource, KernelLaunchPlan, KernelUnit,
-    LaunchId, LaunchUnit, ObservationCadence, ResultBuffer,
+    Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, CycleCallSite,
+    DependencyCycleWitness, DeviceProgram, DeviceProgramError, DeviceProgramLifetime,
+    DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence,
+    ResultBuffer,
 };
 use crate::abi::{
     MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole,
@@ -45,17 +57,23 @@ use radix_types::{IndexExpr, Type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-/// A typed failure from the one device-program construction spine.
+/// The first failed derivation or consistency check in [`build_device_program`].
+///
+/// Function and definition IDs refer to the supplied MIR and companion facts; buffer IDs refer
+/// to the program being constructed. String fields are explanatory detail, not machine-readable
+/// categories. Match variants for classification rather than parsing `Display`. This type does
+/// not emit diagnostics or retain a partially constructed program; nested errors are carried as
+/// payloads, with no custom `std::error::Error::source` implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceProgramBuildError {
-    /// A selected kernel's storage-buffer ABI could not be synthesized.
+    /// A selected kernel's storage-buffer ABI or scan/lane domain could not be resolved.
     KernelAbi {
         /// The offending MIR function.
         function: MirFunctionId,
         /// The ABI diagnostic detail.
         detail: String,
     },
-    /// A selected kernel's typed collection plan could not be resolved.
+    /// A decomposed kernel's typed collection contract could not be resolved.
     KernelPlan {
         /// The offending MIR function.
         function: MirFunctionId,
@@ -75,9 +93,9 @@ pub enum DeviceProgramBuildError {
     },
     /// A companion relation names a device companion absent from MIR.
     MissingCompanion {
-        /// The primal's stable definition identity.
+        /// The primal's numeric `DefId` in the supplied companion map.
         primal: u32,
-        /// The missing companion's stable definition identity.
+        /// The missing companion's numeric `DefId` in the same definition namespace.
         companion: u32,
     },
     /// A multi-recipe body could not be decomposed at recipe boundaries.
@@ -92,14 +110,23 @@ pub enum DeviceProgramBuildError {
         /// The typed table diagnostic.
         detail: String,
     },
-    /// The carried producer/consumer dependency graph contains a cycle.
+    /// The carried producer/consumer dependency graph contains a cycle; the
+    /// witness names the buffer and the writing and reading kernel calls
+    /// that close the loop.
     LaunchOrder {
-        /// The launch-order diagnostic detail.
-        detail: String,
+        /// The deterministic cycle witness.
+        ///
+        /// Boxed: the witness is by far the largest payload of this error
+        /// (two call sites with names and host spans), and an unboxed field
+        /// inflates every `Result<_, DeviceProgramBuildError>` past the
+        /// large-`Err` lint threshold for a payload that is built once and
+        /// only read.
+        witness: Box<DependencyCycleWitness>,
     },
-    /// The shared static-shape fold rejected a selected device function.
+    /// Static-shape folding or revalidation of its transformed MIR failed.
+    /// The payload preserves the fold's failure category and detail.
     ShapeFold(ShapeFoldError),
-    /// One buffer version received contradictory producer projections.
+    /// One buffer version received contradictory reduced-resource projections.
     ReducedProjection {
         /// The affected program buffer.
         buffer: BufferId,
@@ -108,7 +135,7 @@ pub enum DeviceProgramBuildError {
         /// The contradictory projection fact.
         second: String,
     },
-    /// One buffer version received contradictory parameter shape vectors.
+    /// One buffer version received contradictory literal shape vectors.
     BufferShape {
         /// The affected program buffer.
         buffer: BufferId,
@@ -117,11 +144,13 @@ pub enum DeviceProgramBuildError {
         /// The contradictory shape fact.
         second: String,
     },
-    /// The composed program or semantic facts failed the shared schema.
+    /// The nonempty program or its semantic sidecar failed shared validation.
+    /// The payload identifies the violated program, graph, resource, or observation rule.
     Program(DeviceProgramError),
 }
 
 impl fmt::Display for DeviceProgramBuildError {
+    /// Render construction context without emitting a diagnostic or exposing partial output.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::KernelAbi { function, detail } => {
@@ -150,7 +179,27 @@ impl fmt::Display for DeviceProgramBuildError {
             Self::SubchainTypes { detail } => {
                 write!(f, "subchain type table restoration failed: {detail}")
             }
-            Self::LaunchOrder { detail } => write!(f, "launch order failed: {detail}"),
+            Self::LaunchOrder { witness } => {
+                let names = |call: &CycleCallSite| {
+                    call.function_name.as_deref().unwrap_or("kernel").to_owned()
+                };
+                match &witness.buffer {
+                    Some((_, buffer)) => write!(
+                        f,
+                        "launch order failed: the carried producer/consumer dependency graph \
+                         contains a cycle: `{}` writes `{buffer}` and `{}` reads it",
+                        names(&witness.writer),
+                        names(&witness.reader),
+                    ),
+                    None => write!(
+                        f,
+                        "launch order failed: the carried producer/consumer dependency graph \
+                         contains a cycle through `{}` and `{}`",
+                        names(&witness.writer),
+                        names(&witness.reader),
+                    ),
+                }
+            }
             Self::ShapeFold(error) => write!(f, "device shape fold failed: {error}"),
             Self::ReducedProjection {
                 buffer,
@@ -188,9 +237,11 @@ struct ResourceBuild {
     buffer_id: BufferId,
     element_ty: MirType,
     element_count: u64,
+    /// Reduced-output addressing fact, if carried by this slot; `None` adds no assertion.
+    /// The reconciliation pass propagates any agreed present fact to all slots of the buffer.
     reduced_projection: Option<crate::abi::ReducedProjection>,
-    /// The slot's declared parameter shape vector (`None` when the slot has
-    /// none) — reconciled to one fact per buffer in pass 1.
+    /// Literal dimensions from a parameter, local, or result type, if available and applicable.
+    /// `None` carries no shape assertion; reconciliation requires all present vectors to agree.
     shape: Option<Vec<u64>>,
 }
 
@@ -210,8 +261,8 @@ struct KernelBuild {
 #[derive(Debug, Clone)]
 struct ProgramBuffer {
     id: BufferId,
-    /// The kernel source function that minted this buffer; a `SingleRun`
-    /// program joins same-named slots only within one function.
+    /// Source function that minted this buffer. Used to distinguish within-function name joins
+    /// from legacy cross-function name joins enabled by training or device-resident companions.
     function: MirFunctionId,
     name: String,
     element_ty: MirType,
@@ -220,29 +271,34 @@ struct ProgramBuffer {
     /// pass-1 reconcile owns contradiction detection.
     shape: Option<Vec<u64>>,
     role: BufferRole,
+    /// Aggregate write flag used to distinguish inputs from produced state and finals.
     written: bool,
+    /// Read-only slot consumption, or a host result known to feed another kernel parameter.
+    /// Read-write access has its own flag and does not alone set this one.
     consumed: bool,
+    /// A merged read-write slot requires persistent storage and, unless host-provided, zero-fill.
     readwrite: bool,
-    /// A trainable parameter of a `RepeatingStep` training program (S5-U5):
-    /// `PerProgram` persistent state with `HostProvided` init, updated in place
-    /// at every step. The flag is the independent fact behind the lifetime
-    /// and initialization axes — never derived from the access pattern.
+    /// A trainable parameter or explicitly persistent input origin from the training facts.
+    /// Forces per-program storage and host-provided initialization independently of access.
+    /// Only trainable parameters also have an update-output alias.
     param: bool,
-    /// A backward companion's gradient output slot (S5-U5): per-step scratch
-    /// feeding the optimizer step — never an observation point and never
-    /// persistent state, even when no step kernel consumes it.
+    /// A selected-input gradient output of a device-resident companion. It uses per-step
+    /// scratch storage, even without an optimizer consumer; training links may additionally
+    /// declare it as an end-of-run result.
     gradient: bool,
+    /// Origin chosen when this buffer was minted; later joins retain it for semantic identity.
     origin: SemanticValueOrigin,
-    /// The kernel slot that minted this buffer, when the host call sites give
-    /// it a known value identity (NAMEJOIN NJ2): a later slot of ANOTHER
-    /// kernel joins by VALUE when its host-value set equals this slot's.
+    /// A parameter or sole whole-result slot with a host call-site identity key, if any.
+    /// `Some` is a lookup key, not proof of known identity: `HostWiring` must also establish
+    /// equal, nonempty, non-opaque value sets before two different kernels can join by value.
     host_slot: Option<Slot>,
 }
 
 impl ProgramBuffer {
-    /// The cross-kernel wiring key: same declared logical name and same
-    /// shape. Callers additionally guard on [`unify_roles`] before joining,
-    /// so a name/shape coincidence alone never aliases two unrelated values.
+    /// Name-based compatibility for joins permitted by the caller's identity policy.
+    /// Callers also guard on [`unify_roles`], but compatible roles do not themselves prove
+    /// shared value identity. Cross-kernel name joins are still enabled for training and
+    /// device-resident companion programs; ordinary programs require host-value identity.
     /// Equal element counts are not equal shapes: when both sides carry a
     /// parameter shape vector the vectors must be equal, so a `[3, 8]` and a
     /// `[4, 6]` slot of the same name never share a buffer.
@@ -259,8 +315,8 @@ impl ProgramBuffer {
         self.name == name && self.matches_value(slot)
     }
 
-    /// The type/count/shape half of [`Self::matches`]: what a VALUE join
-    /// (equal host-value sets) checks, with no name involved.
+    /// The type/count/shape half of [`Self::matches`], also used for host-value joins.
+    /// Does not compare names or establish value identity; the caller supplies that evidence.
     fn matches_value(&self, slot: &SlotFacts) -> bool {
         self.element_ty == slot.element_ty
             && self.element_count == slot.element_count
@@ -285,48 +341,66 @@ struct SlotFacts<'a> {
     cross_kernel: bool,
 }
 
-/// Training-side facts intentionally stay MIR-owned.  Faber's package layer
-/// can translate its package analysis into this small carrier without making
-/// the compiler crate depend on product-private training types.
+/// Caller-analyzed training facts expressed only in MIR identities and signature positions.
+///
+/// The constructor does not analyze a training loop or validate this carrier independently.
+/// Function IDs, locals, and definition IDs must belong to the supplied MIR and companion map;
+/// positions must refer to the original full signatures, not decomposed kernel bindings.
+/// Companion gradient producers must be constructed before the step functions that consume them.
+/// Empty collections contribute no selections, persistent origins, or aliases. `Default` has a
+/// zero step count and empty collections; `Some(Default::default())` still enables training
+/// construction policy, so it is not equivalent to passing `None`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DeviceTrainingFacts {
-    /// The admitted training-plan step count (S5-U5b): the constructor
-    /// returns it as the effective step count of the `RepeatingStep` program.
+    /// Effective step count returned whenever this carrier is present, even for empty output.
+    /// Zero is preserved, not rejected or replaced by the caller's `declared_steps`.
     pub step_count: u32,
-    /// Additional validated MIR functions selected by training analysis.
+    /// Additional function IDs to select regardless of compute-stage entry admission.
+    /// Every ID must exist in the validated program; missing IDs can panic during construction.
+    /// Order is used when appending functions not already in compute or companion order.
     pub device_function_ids: Vec<MirFunctionId>,
-    /// `(function, local)` origins that persist across repeating steps.
+    /// Input `(function, local)` origins that require per-program, host-initialized storage.
+    /// A local is scoped to its function; this set does not itself declare an update alias.
     pub persistent_buffers: BTreeSet<(MirFunctionId, MirLocalId)>,
-    /// The trainable parameters of the package's training loop (S5-U5): each
-    /// step-function param whose update output slot aliases the param buffer
-    /// (the in-place update).
+    /// Parameter-to-update links for in-place optimizer state.
+    /// Supply valid function/parameter positions and full result slots; unresolved parameter
+    /// positions are skipped, not reported as a dedicated build error.
     pub trainable: Vec<DeviceTrainableParam>,
-    /// The gradient-flow links (S5-U5): which companion result-tuple slot
-    /// produces the gradient each step-function param consumes.
+    /// Companion-result-to-step-input links, also selecting end-of-run gradient observations.
+    /// Missing producer-buffer mappings do not cause a dedicated lookup error; the input then
+    /// falls through to ordinary buffer unification. Duplicate consumer keys use the last link.
     pub gradients: Vec<DeviceGradientLink>,
 }
 
-/// One trainable parameter of a `RepeatingStep` training program.
+/// An optimizer parameter whose declared update result should reuse its input buffer.
+///
+/// The input and output must have compatible element types and extents. The constructor resolves
+/// the parameter to a local and recognizes updates through returned-tuple local identities; it
+/// does not independently typecheck this relation or infer missing links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceTrainableParam {
     /// The optimizer-step function that updates the parameter.
     pub step_function: MirFunctionId,
-    /// The parameter's position in the step function's signature.
+    /// Zero-based parameter position in the original step function's signature.
     pub param_position: u32,
-    /// The step function's full result-tuple slot carrying the update.
+    /// Zero-based field of the step function's full result tuple carrying the update.
     pub update_output: u32,
 }
 
-/// One gradient-flow link of a training program (S5-U5).
+/// An explicit device-to-device gradient edge from a companion result to an optimizer input.
+///
+/// Positions name the original signatures. The companion's result buffer must already be
+/// registered when the consumer is built; the link neither selects the companion function nor
+/// synthesizes a missing gradient.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceGradientLink {
     /// The optimizer-step function that consumes the gradient.
     pub step_function: MirFunctionId,
-    /// The gradient's position in the step function's signature.
+    /// Zero-based parameter position of the gradient in the original step signature.
     pub gradient_position: u32,
-    /// The generated companion producing the gradient.
+    /// Source definition identity of the generated companion, not a MIR function ID.
     pub companion: DefId,
-    /// The companion's full result-tuple slot carrying the gradient.
+    /// Zero-based field of the companion's full result tuple carrying this gradient.
     pub gradient_slot: u32,
 }
 
@@ -342,15 +416,12 @@ fn direct_callee_function_id(callee: &MirCallee) -> Option<MirFunctionId> {
     }
 }
 
-/// Explicit-facts admission for one compute-stage candidate (KCM-05).
+/// Entry admission for a compute-stage candidate, using explicit device metadata.
 ///
-/// Every entry uses the metadata carrier's launchability fact. Named source
-/// functions are `Source` rows in that carrier, so an unmarked/private named
-/// helper cannot reach ABI synthesis merely because it has a source identity.
-/// The only private exception is a synthetic kernel closure with a remaining
-/// host call edge: that physical host boundary is its launch fact. A function
-/// with no carrier row never admits (fail-closed: an unclassifiable device
-/// body cannot become a launch).
+/// Missing metadata fails closed. Ordinary rows require a public kernel entry role, so source
+/// identity or compute stage alone cannot promote a private helper. A private synthetic kernel
+/// closure instead uses membership in the host-call set as its launch fact, regardless of its
+/// metadata role. The caller has already restricted candidates to the compute stage.
 fn admits_device_entry(
     function: &MirFunction,
     metadata: &MirDeviceFunctionMetadataMap,
@@ -359,6 +430,9 @@ fn admits_device_entry(
     let Some(row) = metadata.get(&function.id) else {
         return false;
     };
+    if row.origin == MirFunctionOrigin::InferredKernelEntry {
+        return row.role == crate::MirDeviceRole::Kernel;
+    }
     if row.origin == MirFunctionOrigin::SyntheticKernelClosure
         && row.visibility == MirFunctionVisibility::Private
     {
@@ -367,45 +441,50 @@ fn admits_device_entry(
     row.entry_role() == Some(crate::MirDeviceRole::Kernel)
 }
 
-/// Build the one target-neutral [`DeviceProgram`], its carried semantics, and
-/// the effective declared step count.
+/// Derive a target-neutral program, its semantic sidecar, and an effective step count.
 ///
-/// `interner` is explicit because kernel entry identity is a typed MIR fact
-/// that must be preserved at the public boundary.  `companions` carries the
-/// lossless primal/companion relation.  `training` optionally contributes
-/// additional device-resident MIR functions, persistent-buffer origins,
-/// trainable-param/gradient aliasing facts, and the admitted step count; the
-/// lifetime argument remains the caller's explicit program-lifetime fact.
-/// `declared_steps` is the caller's declared count, returned unchanged when
-/// there is no training program. The shared static-shape fold is applied once
-/// to the complete selected device set before any ABI or plan derivation.
+/// `validated` supplies the program and type/layout context; `interner`, `companions`, and
+/// `device_function_metadata` must describe that same MIR snapshot. A compute function needs a
+/// metadata row admitting a public kernel entry. A private synthetic kernel closure instead
+/// needs a direct `Call` from a function without a shader stage; this admission scan does not
+/// count `TryCall`, closure callees, or definition callees. Device-resident companion relations
+/// and `training.device_function_ids` add functions independently of that entry gate.
 ///
-/// Selection is explicit-facts admission (KCM-05), never the compute stage
-/// alone: named functions are admitted only by their carried public `Source`
-/// row; a source-less synthetic kernel closure is admitted only through its
-/// metadata carrier — public rows unconditionally, private rows only when a
-/// host caller still launches them (the one region/launch law); any compute
-/// function with no carrier row is never admitted (fail-closed — an
-/// unclassifiable device body cannot become a launch).
+/// Static-shape folding runs on a private copy of the complete selected set before ABI or plan
+/// derivation. Whole-function planning is preferred; failed ABI/recipe planning can fall back to
+/// recipe decomposition. Kernels are built in compute declaration order, then unseen companions
+/// in relation order, then unseen training selections in caller order. Training consumers must
+/// follow their gradient producers in that construction order.
 ///
-/// **DPSC-U4a (the faber superset):** a multi-recipe body whose whole-function
-/// ABI/plan synthesis fails decomposes at recipe boundaries into subchain
-/// kernels (one kernel per recipe, transformer subchains through the P1
-/// seam); buffer unification joins producing and consuming slots by the
-/// carried `(function, local)` origin identity, the trainable-param update
-/// outputs (in-place updates), and the companion gradient outputs; the launch
-/// sequence follows the carried producer/consumer dependency graph — never
-/// kernel declaration order; and the result rows carry the S5A-U1 declared
-/// observation cadence.
+/// Buffer unification uses source-local identities, explicit training aliases, and host call-site
+/// values. Training and device-resident companion programs also allow legacy cross-kernel name
+/// joins; those are not a proof of value identity. Launches are then ordered by retained value
+/// dependencies and unopposed host call-order constraints. Persistent and loop-carried edges do
+/// not order a single iteration. Results identify observation-eligible written buffers and their
+/// cadence; the semantic sidecar records matching observations, write generations, and relations.
+///
+/// Every nonempty result passes [`DeviceProgram::validate_with_semantics`]. Buffer and launch IDs
+/// are local to that result, buffer content versions are 1, and semantic generations count logical
+/// writes separately. With no selected functions, returns an empty program and default semantics
+/// without running that validator: this denotes an absent device payload, not a validated
+/// executable program.
+/// No target capability or device-effect legality check is performed here.
+///
+/// `lifetime` is copied unchanged. Training behavior is controlled by `training.is_some()`, not
+/// by that lifetime; callers constructing a repeating training program should supply
+/// `DeviceProgramLifetime::RepeatingStep`. The returned count is `training.step_count` whenever
+/// present and otherwise `declared_steps`; zero is not interpreted as an error or default.
+/// Inputs are not mutated, and construction emits no diagnostics, files, or device work.
 ///
 /// # Errors
-/// Returns a typed error when folding, ABI/plan/decomposition derivation,
-/// companion lookup, buffer identity construction, launch ordering, or the
-/// shared program-plus-semantics schema rejects the result.
+/// Returns the first [`DeviceProgramBuildError`] from shape folding, ABI/plan/decomposition
+/// derivation, companion lookup, role conversion, shape/projection reconciliation, launch
+/// ordering, or program-plus-semantics validation. No partial output is returned.
 ///
 /// # Panics
-/// Panics on internal `expect` failures that presuppose a validated MIR
-/// (selected function ids, registered resource buffers).
+/// Panics if an appended training function ID is absent from the MIR, or an internal resource
+/// references an unregistered buffer. Callers must provide a matching interner and type context;
+/// the validated token does not validate these separately supplied facts.
 pub fn build_device_program(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -490,10 +569,8 @@ pub fn build_device_program(
         }
     }
 
-    // The effective declared step count (S5-U5b): the admitted training-plan
-    // count when the program is a RepeatingStep training program; otherwise
-    // the caller's declared value.  Computed before the empty guard so both
-    // return sites report the same count.
+    // Training facts override the count independently of `lifetime`. Compute it before the
+    // empty guard so an absent device payload still preserves the caller's execution policy.
     let effective_steps = training.map_or(declared_steps, |facts| facts.step_count);
 
     // A validated MIR with no device body has no payload.  Returning the empty
@@ -506,9 +583,9 @@ pub fn build_device_program(
         ));
     }
 
-    // The forward set (the declared compute-stage kernels, not the companions
-    // or the optimizer-step functions selected by training analysis): the
-    // S5A-U1 per-step observation is a forward kernel's return output.
+    // Observation selection distinguishes compute-stage functions from companions by ID,
+    // not by output shape. Training selections with a compute stage also belong to this set;
+    // ordinary non-compute optimizer functions do not.
     let forward_ids: BTreeSet<MirFunctionId> = folded_program
         .functions
         .iter()
@@ -539,9 +616,8 @@ pub fn build_device_program(
             }
         }
     }
-    // Host call-site value identity of the selected kernels (NAMEJOIN NJ2),
-    // read from the validated program's host functions: the buffer-join
-    // authority of a SingleRun program.
+    // Host calls must be read from the original program: shape folding concerns device
+    // bodies, whereas host backing identity is the evidence for ordinary cross-kernel joins.
     let wiring = collect_host_wiring(program, &selected_ids);
     let mut builder = KernelBuilder::new(
         interner,
@@ -581,10 +657,10 @@ pub fn build_device_program(
         }
     }
 
-    // S5A-U1: the declared per-step observation of a RepeatingStep training
-    // program — the forward kernel's RETURN output (the loss the training
-    // loop measures), identified from the training facts, never a shape scan:
-    // the last-built forward kernel's first write slot in binding order.
+    // Training observation selection uses the last-built member of `forward_ids` and its
+    // first write/read-write storage slot in binding order. The intended loss must occupy
+    // that position; no scalar-shape or buffer-name heuristic identifies it. No matching
+    // build or slot leaves the per-step observation absent.
     let per_step_observation: Option<BufferId> = training
         .is_some()
         .then(|| {
@@ -608,10 +684,8 @@ pub fn build_device_program(
         })
         .flatten();
 
-    // S5A-U1: the declared END-OF-RUN gradient set — the companion gradient
-    // buffers the training plan's gradient-flow links feed into a train_step.
-    // A frozen-input gradient no step consumes is per-step scratch — declared
-    // never, observed never.
+    // Only gradients named by training links are eligible for end-of-run observation.
+    // Other companion gradients remain scratch even if no optimizer consumes them.
     let train_step_gradients: BTreeSet<BufferId> = training
         .map(|training| {
             training
@@ -627,9 +701,9 @@ pub fn build_device_program(
         })
         .unwrap_or_default();
 
-    // Council-8 CB-3: the reduced-resource projection is a fact of the BUFFER
-    // VERSION, defined by its producing slot — reconciled to ONE fact per
-    // (buffer, version); two distinct `Some` facts fail closed here.
+    // Every slot of a buffer will carry content version 1. Reconcile all present projections
+    // before emitting any resource, so a consumer missing its own projection inherits the
+    // shared fact rather than disagreeing with its producer. Conflicting present facts fail.
     let mut projection_by_buffer: BTreeMap<BufferId, crate::abi::ReducedProjection> =
         BTreeMap::new();
     for build in &builder.builds {
@@ -653,10 +727,8 @@ pub fn build_device_program(
         }
     }
 
-    // Wire-shape widening: the parameter shape vector is a fact of the
-    // BUFFER VERSION, defined by its producing slot — reconciled to ONE fact
-    // per (buffer, version); two distinct `Some` facts fail closed, exactly
-    // like the reduced projection above.
+    // Literal dimensions likewise describe the shared version, not a particular binding.
+    // Missing vectors add no assertion; every present vector must agree before propagation.
     let mut shape_by_buffer: BTreeMap<BufferId, Vec<u64>> = BTreeMap::new();
     for build in &builder.builds {
         for resource in &build.resources {
@@ -737,11 +809,9 @@ pub fn build_device_program(
         });
     }
 
-    // F3: the launch sequence follows the carried producer/consumer
-    // dependency graph, never kernel declaration order. A RepeatingStep
-    // program's trainable-param edges are persistent-state facts (the step
-    // writes the value the NEXT step reads) — excluded so the single-step
-    // sequence stays acyclic.
+    // Persistent inputs carry state between iterations. Their write-to-read edges must not
+    // constrain this iteration; the ordering pass also accounts for host call order and
+    // excludes host loop carries and writes that follow an initial read.
     let param_buffer_ids: Vec<BufferId> = builder
         .buffers
         .iter()
@@ -749,11 +819,20 @@ pub fn build_device_program(
         .map(|buffer| buffer.id)
         .collect();
     device_program.launches =
-        dependency_ordered_launches(&device_program, &param_buffer_ids, &builder.wiring)?;
+        dependency_ordered_launches(&device_program, &param_buffer_ids, &builder.wiring).map_err(
+            |cycle| DeviceProgramBuildError::LaunchOrder {
+                witness: Box::new(cycle_witness(
+                    validated,
+                    interner,
+                    &device_program,
+                    &builder.wiring,
+                    &cycle,
+                )),
+            },
+        )?;
 
-    // S5A-U1: declare the observation-eligible results with their cadence —
-    // the constructor's DECLARED fact from the training program's structure,
-    // never derived from buffer shapes or names.
+    // Cadence follows the selected training observation and gradient links, not the size or
+    // spelling of a buffer. Ordinary programs expose only observation-point finals.
     device_program.results = declared_result_rows(
         &device_program,
         &builder.buffers,
@@ -764,8 +843,8 @@ pub fn build_device_program(
         &train_step_gradients,
     );
 
-    // Pass 3: mint the carried semantic facts (F1–F6) and validate the
-    // program together with them fail-closed.
+    // Couple every result to an explicit observation before validation. Returning either half
+    // alone as authoritative would lose the checks linking readback, versions, and producers.
     let mut semantics = semantic_facts(
         &device_program,
         &builder.buffers,
@@ -785,7 +864,29 @@ pub fn build_device_program(
 
     device_program
         .validate_with_semantics(&semantics)
-        .map_err(DeviceProgramBuildError::Program)?;
+        .map_err(|error| match error {
+            // The validator's own cycle rejection and the launch-ordering
+            // failure are one user-facing fact: fold the typed edge into the
+            // same witness so both paths name the buffer and the two calls.
+            DeviceProgramError::DependencyCycle { edge } => DeviceProgramBuildError::LaunchOrder {
+                witness: Box::new(cycle_witness(
+                    validated,
+                    interner,
+                    &device_program,
+                    &builder.wiring,
+                    &OrderCycle {
+                        launches: vec![edge.producer, edge.consumer],
+                        flow_edge: Some(super::DataFlowPair {
+                            buffer: edge.buffer,
+                            version: edge.version,
+                            producer: edge.producer,
+                            consumer: edge.consumer,
+                        }),
+                    },
+                )),
+            },
+            other => DeviceProgramBuildError::Program(other),
+        })?;
 
     Ok((device_program, semantics, effective_steps))
 }
@@ -818,21 +919,21 @@ struct KernelBuilder<'a> {
     /// `train_step` kernels are built (the backward → `train_step` edge).
     gradient_buffers: BTreeMap<(u32, u32), BufferId>,
     buffers: Vec<ProgramBuffer>,
+    /// Starts at 1 and saturates at `u32::MAX`; duplicate identities are not reusable capacity.
     next_buffer_id: u32,
     builds: Vec<KernelBuild>,
-    /// Whether same-named parameter slots of DIFFERENT kernels join one
-    /// buffer. Training and device-resident programs wire kernels through
-    /// shared names; a `SingleRun` program keys residency on host backings, so
-    /// each kernel owns its slots and a name coincidence is not a join.
-    ///
-    /// KNOWN VIOLATION of the value-identity rule (register V-01 training
-    /// programs, V-02 device-resident companion programs); not an exemption.
+    /// Enable legacy cross-kernel name/type/shape joins when training facts or device-resident
+    /// companions are present. Such joins lack host-value evidence and can conflate unrelated
+    /// same-named values. Otherwise names join only within a source function, and cross-kernel
+    /// joins require equal host-value sets. This switch is independent of program lifetime.
     cross_kernel_name_join: bool,
     /// Host call-site value identity of the selected kernels' slots.
     wiring: HostWiring,
 }
 
 impl<'a> KernelBuilder<'a> {
+    /// Index caller-supplied aliases and companion gradient slots before any buffer is minted.
+    /// Consumer-key duplicates overwrite earlier links; gradient producer buffers start empty.
     #[allow(clippy::too_many_arguments)]
     fn new(
         interner: &'a Interner,
@@ -893,13 +994,12 @@ impl<'a> KernelBuilder<'a> {
         let base_entry =
             crate::host_partition::unique_kernel_entry_name(self.program, function, self.interner);
         // The source function's return-tuple field locals (in full-tuple
-        // order) — the discriminator for the S5-U5 update-output aliasing.
+        // order) distinguish full-result updates from intermediate subchain outputs.
         let return_tuple_locals = tuple_return_locals(function).unwrap_or_default();
 
-        // Whole-function path: a single-recipe or elementwise-only body
-        // carries ONE kernel from its full ABI signature. Every other body
-        // (including the composed MLP) fails the plan pass and falls through
-        // to the generic decomposition path below.
+        // Prefer a whole-function signature/plan so resource order remains the original ABI's.
+        // ABI or recipe-plan refusal is provisional: decomposition may still represent the body.
+        // Once this branch is entered, scan/lane-plan failures are final rather than fallback.
         let whole_signature =
             MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
                 function,
@@ -918,6 +1018,8 @@ impl<'a> KernelBuilder<'a> {
         // which disagree with the whole-function buffer indices the emitters
         // lay out (`v ⊙ v + x` would bind `v` at slot 0).
         if let Ok(signature) = &whole_signature
+            // Recipes in static loops must be expanded before choosing a single recipe plan.
+            && !crate::kernel_decomposition::requires_static_expansion(function)
             && let Ok(plan) = kernel_plan_for_function(function, signature, self.validation)
         {
             let plan = match plan {
@@ -961,14 +1063,10 @@ impl<'a> KernelBuilder<'a> {
             );
         }
 
-        // Decomposition path (S5-U1/U5): split the body at recipe boundaries
-        // into subchain kernels, each carrying exactly one recipe (or an
-        // elementwise-only body), with the shared contract-shaped emission
-        // signature for recipe subchains and the full ABI synthesis for
-        // elementwise-only subchains.
-        // A lane-form body is never decomposed: its tensors are indexed by the
-        // lane coordinates, so the whole-function ABI refusal is the real
-        // diagnostic and decomposition would only mask it.
+        // Split at recipe boundaries when the whole-function route cannot represent the body.
+        // A lane-form ABI refusal must be preserved: decomposition would hide the coordinate
+        // indexing error behind an unrelated subchain diagnostic. This guard applies when ABI
+        // synthesis failed; a recipe-plan refusal with a valid ABI still reaches decomposition.
         if function
             .params
             .iter()
@@ -1012,14 +1110,14 @@ impl<'a> KernelBuilder<'a> {
 
         // The decomposed path records each subchain output slot's buffer id
         // (subchain index, output-slot index) while the subchains are built,
-        // so the D-6 fill can resolve the companion's FULL result-tuple field
+        // so companion gradient registration can resolve the original full-result field
         // producers after all subchains are emitted.
         let mut subchain_output_buffer_ids: BTreeMap<(usize, u32), BufferId> = BTreeMap::new();
         self.emit_decomposition_subchains(
             function,
             &decomposition,
-            subchain_validation,
-            base_entry,
+            &subchain_validation,
+            &base_entry,
             &return_tuple_locals,
             &mut subchain_output_buffer_ids,
         )?;
@@ -1032,18 +1130,21 @@ impl<'a> KernelBuilder<'a> {
         Ok(())
     }
 
-    /// Emit one kernel per decomposition subchain (the S5-U1/U5 decomposition
-    /// path): resolve each synthetic subchain's emission signature and hand it
-    /// to the shared emission seam.
+    /// Resolve each subchain's emission signature in dependency order and append its kernel.
+    /// Explicit output parameters take precedence over recipe signatures. Synthetic types live
+    /// in `subchain_validation`; source-local shapes and identities still refer to `function`.
+    /// Multiple children receive distinct entry suffixes, but retain the source function ID.
+    /// Returns the first contract, ABI, or resource-role error; partial builder state is private.
     fn emit_decomposition_subchains(
         &mut self,
         function: &MirFunction,
         decomposition: &crate::kernel_decomposition::KernelDecomposition,
-        subchain_validation: crate::MirValidationContext<'_>,
-        base_entry: String,
+        subchain_validation: &crate::MirValidationContext<'_>,
+        base_entry: &str,
         return_tuple_locals: &[MirLocalId],
         subchain_output_buffer_ids: &mut BTreeMap<(usize, u32), BufferId>,
     ) -> Result<(), DeviceProgramBuildError> {
+        let function = decomposition.source_function(function);
         for (subchain_index, subchain) in decomposition.subchains.iter().enumerate() {
             let synthetic = decomposition.subchain_function(
                 function,
@@ -1051,7 +1152,7 @@ impl<'a> KernelBuilder<'a> {
                 subchain_validation.types.as_table(),
             );
             let contract =
-                collection_op_contract(&synthetic, &subchain_validation).map_err(|error| {
+                collection_op_contract(&synthetic, subchain_validation).map_err(|error| {
                     DeviceProgramBuildError::KernelPlan {
                         function: function.id,
                         detail: error.message,
@@ -1066,7 +1167,7 @@ impl<'a> KernelBuilder<'a> {
                     explicit_output_subchain_signature(
                         &synthetic,
                         output_param,
-                        &subchain_validation,
+                        subchain_validation,
                         self.interner,
                     )
                 })
@@ -1080,7 +1181,7 @@ impl<'a> KernelBuilder<'a> {
                 (None, Some(contract)) => subchain_signature_for_emission_with_source(
                     &synthetic,
                     contract,
-                    &subchain_validation,
+                    subchain_validation,
                     &subchain.outputs,
                     Some(function),
                 )
@@ -1089,22 +1190,16 @@ impl<'a> KernelBuilder<'a> {
                     detail: error.message,
                 })?,
                 (None, None) => {
-                    // A transformer-recipe subchain (`TensorSumAxis` /
-                    // `TensorSoftmax` / `TensorLayerNorm` / the GI3-1
-                    // inference recipes) has no `CollectionOpContract`
-                    // variant — its signature dispatches through the P1 seam
-                    // (the transformer-shaped recipe resources plus the
-                    // subchain's data-flow inputs). Elementwise-only
-                    // subchains take the full ABI synthesis on a literal-dim
-                    // surface and the runtime-aware elementwise emission
-                    // signature on a run-time-shaped one. The SOURCE
-                    // function rides both seam calls so cross-kernel
-                    // unification sees one shape per local.
+                    // Transformer recipes without a `CollectionOpContract` use the specialized
+                    // signature builder for their recipe resources and data-flow inputs.
+                    // Elementwise subchains instead select between full-ABI synthesis for
+                    // literal dimensions and a runtime-aware signature. Source locals remain
+                    // the common identity for producer and consumer buffers.
                     if let Some(op) = transformer_recipe_op(&synthetic) {
                         transformer_subchain_signature_for_emission_with_source(
                             &synthetic,
                             op,
-                            &subchain_validation,
+                            subchain_validation,
                             &subchain.outputs,
                             Some(function),
                         )
@@ -1127,11 +1222,11 @@ impl<'a> KernelBuilder<'a> {
                         let mut signature = if subchain_has_runtime_shaped_buffer(
                             &synthetic,
                             &subchain.outputs,
-                            &subchain_validation,
+                            subchain_validation,
                         ) {
                             elementwise_subchain_signature_for_emission(
                                 &synthetic,
-                                &subchain_validation,
+                                subchain_validation,
                                 &subchain.outputs,
                             )
                             .map_err(|error| {
@@ -1143,7 +1238,7 @@ impl<'a> KernelBuilder<'a> {
                         } else {
                             MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
                                 &synthetic,
-                                &subchain_validation,
+                                subchain_validation,
                                 self.interner,
                             )
                             .map_err(|error| DeviceProgramBuildError::KernelAbi {
@@ -1154,7 +1249,7 @@ impl<'a> KernelBuilder<'a> {
                         // A plain return carries no param identity, so the
                         // ABI leaves the output slot's source local unset —
                         // stamp the subchain's declared output local so the
-                        // S5-U1 (function, local) join wires the join child's
+                        // (function, local) join wires the producing child's
                         // product to the consuming subchain's input.
                         if signature.output.source_local.is_none()
                             && let Some(&output_local) = subchain.outputs.first()
@@ -1166,7 +1261,7 @@ impl<'a> KernelBuilder<'a> {
                 }
             };
             let entry = if decomposition.subchains.len() == 1 {
-                base_entry.clone()
+                base_entry.to_owned()
             } else {
                 format!("{base_entry}__{subchain_index}")
             };
@@ -1185,11 +1280,10 @@ impl<'a> KernelBuilder<'a> {
         Ok(())
     }
 
-    /// D-6 gradient-slot → buffer mapping: the companion's gradient slots
-    /// index the FULL result-tuple, which the LAST subchain's return-tuple
-    /// Construct binds to locals. The `train_step` gradient reads alias the
-    /// producing subchains' gradient buffers (the backward → `train_step`
-    /// device-to-device edge).
+    /// Map selected full-result gradient fields back to their producing subchain buffers.
+    /// This must run after every child is emitted: a field returned by the last child may have
+    /// been produced by an earlier child. Unresolved fields are skipped, leaving no alias entry;
+    /// successfully mapped buffers become gradient scratch and can feed later step functions.
     fn record_subchain_gradient_buffers(
         &mut self,
         function: &MirFunction,
@@ -1224,10 +1318,13 @@ impl<'a> KernelBuilder<'a> {
         }
     }
 
-    /// Emit one kernel (a whole function or one decomposition subchain): the
-    /// typed resource slots with buffer ids resolved by the unification pass
-    /// (the S2-5 wiring, the param-update aliasing, and the gradient
-    /// aliasing).
+    /// Register storage resources and append one whole-function or synthetic-subchain kernel.
+    /// Alias priority is parameter update, gradient link, same source local, then name/host-value
+    /// compatibility. Only a new identity allocates a buffer ID. Input bindings must precede
+    /// aliased updates so `param_buffer_by_local` is populated before output processing.
+    /// `None` for `subchain_index` denotes a whole function; `whole_result` also covers a sole
+    /// child, whose output shape comes from the original result rather than an intermediate.
+    /// Returns an error for an ABI role/access pair the program schema cannot express.
     #[allow(clippy::too_many_arguments)]
     fn emit_subchain(
         &mut self,
@@ -1279,10 +1376,9 @@ impl<'a> KernelBuilder<'a> {
             } else {
                 None
             };
-            // A whole-function kernel's (or sole subchain's) first output slot
-            // is its declared result: its shape is the return type's literal dims (a fresh
-            // output has no parameter to carry one). Only when the product
-            // agrees with the slot's element count.
+            // Fresh outputs have no parameter carrying dimensions. Recover their shapes from
+            // the corresponding full-result field or synthetic intermediate, but only when the
+            // dimension product agrees with the ABI element count.
             let shape = shape.or_else(|| {
                 // A whole-result output takes the source function's result
                 // shape. A subchain output returns its own synthetic result,
@@ -1313,12 +1409,9 @@ impl<'a> KernelBuilder<'a> {
                         == Some(resource.element_count)
                 })
             });
-            // An update output slot: the slot's tuple index decides which
-            // parameter it updates. The alias applies ONLY when the output
-            // slot IS the full result-tuple slot for that parameter's update
-            // — an intermediate subchain's local output slot never carries a
-            // full-tuple index and must never be written into the parameter
-            // buffer.
+            // Update aliases use result positions, not compatible buffer names. Match the
+            // output's source local against recognized returned-local positions so an ordinary
+            // intermediate subchain output does not overwrite a persistent parameter.
             let alias_param = match output_index {
                 Some(output_index) => {
                     let full_tuple_slot = resource.source_local.is_some_and(|local| {
@@ -1383,9 +1476,8 @@ impl<'a> KernelBuilder<'a> {
                 reads: resource.access == MirKernelResourceAccess::Read,
                 cross_kernel: false,
             };
-            // The cross-kernel wiring: the same logical buffer appears at
-            // this kernel too. The role guard ([`unify_roles`]) keeps a
-            // name/shape coincidence from aliasing two unrelated values.
+            // Explicit alias facts precede compatibility-based joins. Role compatibility is
+            // only an access guard, not evidence that two logical values share storage.
             let buffer_id = if let Some(alias) = alias_param {
                 alias
             } else if let Some(alias) = gradient_alias {
@@ -1400,7 +1492,7 @@ impl<'a> KernelBuilder<'a> {
                 }
                 alias
             } else if let Some(entry) = self.buffers.iter_mut().find(|entry| {
-                // S5-U1 forward-save identity: when the slot carries a source
+                // Forward-save identity: when the slot carries a source
                 // local, the (function, local) origin fact joins the
                 // producing and consuming decomposition subchains even when
                 // the role-based fallback names differ. The role guard keeps
@@ -1429,11 +1521,9 @@ impl<'a> KernelBuilder<'a> {
                 } else {
                     !entry.written && entry.consumed
                 };
-                // KNOWN VIOLATION of the value-identity rule (register V-01
-                // training programs, V-02 device-resident companion
-                // programs); not an exemption. A NAME join is legal only
-                // inside one function (the same kernel's own slots) or for
-                // those two program kinds.
+                // Legacy name joins span source functions only for training or device-resident
+                // companion programs. Type, shape, and role guards reduce conflicts but cannot
+                // establish that unrelated same-named values have the same origin.
                 let by_name = (self.cross_kernel_name_join || entry.function == kernel_source.id)
                     && entry.matches(
                         &name,
@@ -1444,7 +1534,7 @@ impl<'a> KernelBuilder<'a> {
                     )
                     && unify_roles(entry.role, role)
                     && (resource.access == MirKernelResourceAccess::Read || !entry.written);
-                // The VALUE join (NAMEJOIN NJ2): the two slots hold the same
+                // A host-value join proves the two slots hold the same
                 // host value(s) at the host call sites, never the same
                 // parameter name. Slots of one kernel never value-join (two
                 // parameters fed one host value are that kernel's own).
@@ -1499,7 +1589,7 @@ impl<'a> KernelBuilder<'a> {
             // a companion gradient slot is a per-step scratch value, never an
             // observation point. Decomposed companions mark their gradient
             // slots after ALL subchains from the decomposition's
-            // return-tuple field bindings (D-6) — here only the produced
+            // return-tuple field bindings — here only the produced
             // buffer id is recorded for that fill.
             if let (Some(source), Some(output_index)) = (kernel_source.source, output_index) {
                 if subchain_index.is_none()
@@ -1530,8 +1620,8 @@ impl<'a> KernelBuilder<'a> {
                 shape,
             });
         }
-        // The launch binds buffers in binding order (inputs first, output
-        // last), matching the emitted kernel's buffer indices / param order.
+        // Preserve numeric binding order for ABI resource indices, using group as a tie-breaker.
+        // Explicit output parameters can precede inputs; do not partition this list by access.
         resources.sort_by_key(|resource| (resource.binding, resource.group));
         let launch =
             KernelLaunchPlan::from_signature_plan_and_function(signature, &plan, synthetic);
@@ -1550,9 +1640,9 @@ impl<'a> KernelBuilder<'a> {
     }
 }
 
-/// The transformer recipe op of a subchain body, when it carries exactly one
-/// (S6-P1 statement scan — a body mixing distinct transformer recipes fails
-/// closed upstream at plan resolution).
+/// Return the first recognized transformer recipe in statement order, or `None` if absent.
+/// This scan does not enforce uniqueness; subchain decomposition and plan resolution own the
+/// restriction against mixing incompatible recipes before signature selection.
 fn transformer_recipe_op(function: &MirFunction) -> Option<crate::MirCollectionOp> {
     for block in &function.blocks {
         for statement in &block.statements {
@@ -1570,8 +1660,11 @@ fn transformer_recipe_op(function: &MirFunction) -> Option<crate::MirCollectionO
     None
 }
 
-/// The return-tuple element locals of a tuple-return function, in tuple order
-/// (from the aggregate construction that produces the returned tuple).
+/// Recognize returned aggregate locals in the first block for parameter-update aliasing.
+/// Requires that block to return an unprojected place or temp constructed in the same block.
+/// Only bare local field operands are retained, in field order; temps, projections, and constants
+/// are omitted rather than assigned placeholders. `None` means the pattern has no recognized
+/// locals, not necessarily that the function has no tuple result.
 fn tuple_return_locals(function: &MirFunction) -> Option<Vec<MirLocalId>> {
     let block = function.blocks.first()?;
     let crate::MirTerminatorKind::Return(Some(operand)) = &block.terminator.kind else {
@@ -1617,7 +1710,8 @@ fn tuple_return_locals(function: &MirFunction) -> Option<Vec<MirLocalId>> {
 
 /// The output-slot tuple index of a multi-output ABI output resource: the
 /// first output (`signature.output`) is tuple element 0, each `extra_outputs`
-/// element follows.
+/// element follows. Matching is by binding number, not group; the caller supplies a signature
+/// with unambiguous output bindings. `u32::MAX` denotes no match or an unrepresentable position.
 fn output_slot_index(signature: &MirKernelSignature, output: &MirKernelResource) -> u32 {
     if signature.output.binding == output.binding {
         return 0;
@@ -1631,9 +1725,9 @@ fn output_slot_index(signature: &MirKernelSignature, output: &MirKernelResource)
 }
 
 /// Whether a slot with program role `next` may join an existing buffer with
-/// role `existing` under the cross-kernel wiring: the wiring is a data-flow
-/// continuation, so two independent producers of the same named output never
-/// unify.
+/// role `existing` under buffer unification. Pure output/output pairs are refused; an `InOut`
+/// on either side admits any role. Callers must separately establish identity and, where needed,
+/// reject competing writers: this predicate checks roles only.
 fn unify_roles(existing: BufferRole, next: BufferRole) -> bool {
     matches!(
         (existing, next),
@@ -1656,8 +1750,9 @@ fn merge_buffer_roles(previous: BufferRole, next: BufferRole) -> BufferRole {
 /// Merge a slot's facts onto an existing unified buffer under one id: the
 /// role merge (a trainable-parameter slot forces `InOut`) and the independent
 /// resource-state axes (`written` / `consumed` / `readwrite` / `param`).
-/// Shared by the carried local-identity wiring (S5-U1) and the name+shape
-/// wiring — the two joins must never drift apart.
+/// Shared by local-identity and compatibility-based joins so their aggregate flags agree.
+/// A present shape fills only an absent one; the later per-buffer reconciliation rejects
+/// contradictions rather than silently replacing the first shape.
 fn merge_slot_facts(
     entry: &mut ProgramBuffer,
     role: BufferRole,
@@ -1715,10 +1810,10 @@ fn buffer_slot_name(
     }
 }
 
-/// The carried fact a buffer's semantic value identity is minted from (F1):
-/// the MIR local the slot's value flows from when the slot names one (stable
-/// under rename), a host-provided input for an anonymous read slot, or a
-/// distinct synthetic label for an anonymous writer slot.
+/// Select a new semantic value's origin from the slot's carried identity.
+/// A source local records `(function, local)` independently of spelling. Without one, an ABI
+/// input uses the common `HostInput` origin and an ABI output gets a buffer-specific synthetic
+/// label. Multiple distinct values with the same origin are rejected during semantic validation.
 fn value_origin(
     function: &MirFunction,
     resource: &MirKernelResource,
@@ -1739,57 +1834,88 @@ fn value_origin(
 }
 
 // ---------------------------------------------------------------------------
-// Launch ordering (F3) + lifetime/results/semantics derivation
+// Launch ordering and lifetime/result/semantics derivation
 // ---------------------------------------------------------------------------
 
-/// Order the launch sequence to follow the carried producer/consumer
-/// dependency graph (F3) — never kernel declaration order. Producers always
-/// precede their consumers; the launch ids are carried facts and do not
-/// change, only their position in the execution sequence does.
+/// Topologically order retained value-flow edges plus unopposed host call-order constraints.
+/// Launch IDs and kernel indices remain unchanged; only execution positions change. The caller
+/// supplies unique launch IDs and valid kernel references, as established by construction here.
 ///
-/// A `RepeatingStep` program's trainable-parameter edges are EXCLUDED: the
-/// parameter is persistent state — the step writes the value the NEXT step
-/// reads — so the write→read edge within one step's sequence would form a
-/// cycle.
-///
-/// A host loop's carried edges are EXCLUDED the same way: an
-/// edge whose consumer the host calls only after the producer's NEXT
-/// iteration (`fwd(w, mut y); upd(y, mut w)` — `fwd` reads the `w` that `upd`
-/// wrote one iteration earlier) orders no launch within one iteration.
+/// `excluded_buffers` carries persistent training inputs whose writes feed later iterations.
+/// Host loop carries are excluded for the same reason. A writer known to follow an initial read
+/// cannot produce that read's value and adds no value-flow edge; host order still prevents its
+/// overwrite from moving before the read. Unknown or opposing order evidence is not discarded.
 ///
 /// # Errors
 /// Fail-closed when the dependency graph contains a cycle (a launch sequence
-/// that follows it would never terminate).
+/// that follows it would never terminate); the raw cycle is returned for the
+/// caller to turn into a [`DependencyCycleWitness`] with the interner at
+/// hand.
 fn dependency_ordered_launches(
     program: &DeviceProgram,
     excluded_buffers: &[BufferId],
     wiring: &HostWiring,
-) -> Result<Vec<LaunchUnit>, DeviceProgramBuildError> {
+) -> Result<Vec<LaunchUnit>, OrderCycle> {
     let edges = program
         .buffer_registry()
         .data_flow_pairs()
         .into_iter()
         .filter(|edge| !excluded_buffers.contains(&edge.buffer))
         .filter(|edge| !is_loop_carried_edge(program, wiring, edge))
+        .filter(|edge| !write_follows_initial_read(program, wiring, edge))
         .collect::<Vec<_>>();
+    // The data-flow source of each ordering edge (first pair in registry
+    // order when several buffers flow between the same launches), so the
+    // extracted cycle can name the buffer that closes it.
+    let mut edge_source: BTreeMap<(LaunchId, LaunchId), super::DataFlowPair> = BTreeMap::new();
+    let mut ordering_edges: BTreeSet<(LaunchId, LaunchId)> = BTreeSet::new();
+    for edge in &edges {
+        edge_source
+            .entry((edge.producer, edge.consumer))
+            .or_insert(*edge);
+        ordering_edges.insert((edge.producer, edge.consumer));
+    }
+    // A later host call may overwrite a value an earlier call read even when
+    // no produced value connects the two launches. Preserve that call order in
+    // the serialized launch list, but only for pairs sharing a buffer where
+    // at least one side writes it; only retained value flows enter semantic dependencies.
+    let host_order_candidates = host_order_candidate_pairs(program);
+    let launch_functions: BTreeMap<LaunchId, MirFunctionId> = program
+        .launches
+        .iter()
+        .filter_map(|launch| {
+            program
+                .kernels
+                .get(launch.kernel_index)
+                .map(|kernel| (launch.id, kernel.function))
+        })
+        .collect();
+    for &(first_id, second_id) in &host_order_candidates {
+        let (Some(&first_function), Some(&second_function)) = (
+            launch_functions.get(&first_id),
+            launch_functions.get(&second_id),
+        ) else {
+            continue;
+        };
+        if wiring.is_before_unopposed(first_function, second_function) {
+            ordering_edges.insert((first_id, second_id));
+        }
+    }
     let mut indegree: BTreeMap<LaunchId, usize> = BTreeMap::new();
     let mut dependents: BTreeMap<LaunchId, Vec<LaunchId>> = BTreeMap::new();
     for launch in &program.launches {
         indegree.insert(launch.id, 0);
     }
-    for edge in &edges {
-        if edge.producer == edge.consumer {
+    for &(producer, consumer) in &ordering_edges {
+        if producer == consumer {
             continue;
         }
-        *indegree.entry(edge.consumer).or_insert(0) += 1;
-        dependents
-            .entry(edge.producer)
-            .or_default()
-            .push(edge.consumer);
+        *indegree.entry(consumer).or_insert(0) += 1;
+        dependents.entry(producer).or_default().push(consumer);
     }
-    // Kahn's algorithm seeded in declaration order: independent launches keep
-    // their declaration order, and any launch that depends on another is
-    // emitted only after every producer has run.
+    // Seed Kahn's FIFO queue in declaration order for deterministic tie-breaking. Newly ready
+    // dependents are appended; there is no global declaration-order guarantee for all unrelated
+    // launches. Every retained predecessor must be emitted before its dependent becomes ready.
     let mut ready: VecDeque<LaunchId> = program
         .launches
         .iter()
@@ -1811,11 +1937,11 @@ fn dependency_ordered_launches(
         }
     }
     if ordered.len() != program.launches.len() {
-        return Err(DeviceProgramBuildError::LaunchOrder {
-            detail: "the carried producer/consumer dependency graph contains a cycle; the \
-                     launch sequence cannot follow it"
-                .to_owned(),
-        });
+        return Err(extract_order_cycle(
+            &program.launches,
+            &dependents,
+            &edge_source,
+        ));
     }
     let mut position: BTreeMap<LaunchId, usize> = BTreeMap::new();
     for (index, id) in ordered.iter().enumerate() {
@@ -1824,6 +1950,236 @@ fn dependency_ordered_launches(
     let mut sorted = program.launches.clone();
     sorted.sort_by_key(|launch| position.get(&launch.id).copied().unwrap_or(usize::MAX));
     Ok(sorted)
+}
+
+/// Return directed candidate pairs for host ordering, indexed by buffer identity.
+///
+/// Read/read sharing is not a hazard. A shared buffer contributes candidate orderings only when
+/// at least one launch writes it; disjoint launches are never compared by the host-order pass.
+#[must_use]
+pub(super) fn host_order_candidate_pairs(
+    program: &DeviceProgram,
+) -> BTreeSet<(LaunchId, LaunchId)> {
+    let mut accesses: BTreeMap<BufferId, BTreeMap<LaunchId, bool>> = BTreeMap::new();
+    for launch in &program.launches {
+        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+            continue;
+        };
+        for resource in &kernel.resources {
+            let writes = matches!(
+                resource.access,
+                MirKernelResourceAccess::Write | MirKernelResourceAccess::ReadWrite
+            );
+            accesses
+                .entry(resource.buffer.id)
+                .or_default()
+                .entry(launch.id)
+                .and_modify(|already_writes| *already_writes |= writes)
+                .or_insert(writes);
+        }
+    }
+
+    let mut candidates = BTreeSet::new();
+    for launches in accesses.values() {
+        for (&writer, &writes) in launches {
+            if !writes {
+                continue;
+            }
+            for &other in launches.keys() {
+                if writer != other {
+                    candidates.insert((writer, other));
+                    candidates.insert((other, writer));
+                }
+            }
+        }
+    }
+    candidates
+}
+
+/// The raw cycle extracted when the launch ordering fails: the launch path
+/// of the loop, and the first edge on it backed by an inter-kernel data-flow
+/// pair (the buffer that names the loop), when one exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OrderCycle {
+    /// The cycle's launches in edge order (`launches[0] → launches[1] → … →
+    /// launches[0]`).
+    launches: Vec<LaunchId>,
+    /// The first cycle edge with a data-flow source.
+    flow_edge: Option<super::DataFlowPair>,
+}
+
+/// Extract a deterministic cycle from the launches Kahn's algorithm could
+/// not order. Every remaining launch keeps at least one incoming edge from a
+/// remaining launch (an ordered producer's edges were all decremented), so a
+/// cycle exists in the remaining subgraph; a depth-first walk from the first
+/// launch in declaration order, following dependents in sorted order, finds
+/// the first back edge deterministically.
+fn extract_order_cycle(
+    launches: &[LaunchUnit],
+    dependents: &BTreeMap<LaunchId, Vec<LaunchId>>,
+    edge_source: &BTreeMap<(LaunchId, LaunchId), super::DataFlowPair>,
+) -> OrderCycle {
+    // Sorted successor lists keep the walk independent of insertion order.
+    let sorted_dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = dependents
+        .iter()
+        .map(|(launch, list)| (*launch, list.iter().copied().collect::<BTreeSet<_>>()))
+        .collect();
+    let mut visited: BTreeSet<LaunchId> = BTreeSet::new();
+    for start in launches {
+        let mut path: Vec<LaunchId> = Vec::new();
+        if let Some(cycle) = cycle_from(start.id, &sorted_dependents, &mut visited, &mut path) {
+            let mut pairs: Vec<(LaunchId, LaunchId)> =
+                cycle.windows(2).map(|pair| (pair[0], pair[1])).collect();
+            if let (Some(&first), Some(&last)) = (cycle.first(), cycle.last()) {
+                pairs.push((last, first));
+            }
+            let flow_edge = pairs.iter().find_map(|pair| edge_source.get(pair).copied());
+            return OrderCycle {
+                launches: cycle,
+                flow_edge,
+            };
+        }
+    }
+    // Unreachable: Kahn's algorithm left unorderable launches, so the
+    // remaining subgraph holds a cycle. Keep a degenerate witness rather
+    // than panicking on a defense-in-depth path.
+    OrderCycle {
+        launches: launches
+            .first()
+            .map(|launch| vec![launch.id])
+            .unwrap_or_default(),
+        flow_edge: None,
+    }
+}
+
+/// Depth-first walk over the ordering graph: `path` holds the current
+/// branch (grey nodes), `visited` the finished ones (black). Returns the
+/// cycle closed by the first back edge, in edge order, each launch once.
+///
+/// The walk is iterative (a device package's launch chain can run deeper
+/// than a thread stack allows) and keeps the path position of every grey
+/// node in a map, so the back-edge test is constant time instead of a scan
+/// of the whole path per visit (quadratic over a long chain).
+pub(super) fn cycle_from(
+    launch: LaunchId,
+    dependents: &BTreeMap<LaunchId, BTreeSet<LaunchId>>,
+    visited: &mut BTreeSet<LaunchId>,
+    path: &mut Vec<LaunchId>,
+) -> Option<Vec<LaunchId>> {
+    // Position in `path` of each node on the current branch, so the
+    // back-edge test is constant time. Rebuilt from the caller's path so
+    // the map never disagrees with it.
+    let mut on_path: BTreeMap<LaunchId, usize> = path
+        .iter()
+        .enumerate()
+        .map(|(index, &node)| (node, index))
+        .collect();
+    // Frame stack: the grey node and the successors not yet walked.
+    let mut stack: Vec<(LaunchId, std::vec::IntoIter<LaunchId>)> = Vec::new();
+    if on_path.contains_key(&launch) {
+        let position = on_path[&launch];
+        return Some(path[position..].to_vec());
+    }
+    if !visited.insert(launch) {
+        return None;
+    }
+    let enter = |node: LaunchId,
+                 on_path: &mut BTreeMap<LaunchId, usize>,
+                 path: &mut Vec<LaunchId>,
+                 stack: &mut Vec<(LaunchId, std::vec::IntoIter<LaunchId>)>| {
+        on_path.insert(node, path.len());
+        path.push(node);
+        let successors = dependents
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        stack.push((node, successors.into_iter()));
+    };
+    enter(launch, &mut on_path, path, &mut stack);
+    while let Some(frame) = stack.last_mut() {
+        let Some(next) = frame.1.next() else {
+            let Some((finished, _)) = stack.pop() else {
+                path.clear();
+                on_path.clear();
+                return None;
+            };
+            on_path.remove(&finished);
+            path.pop();
+            continue;
+        };
+        if let Some(&position) = on_path.get(&next) {
+            return Some(path[position..].to_vec());
+        }
+        if visited.contains(&next) {
+            continue;
+        }
+        visited.insert(next);
+        enter(next, &mut on_path, path, &mut stack);
+    }
+    None
+}
+
+/// Build the dependency-cycle witness of an extracted order cycle: the two
+/// kernel calls of the first data-flow edge (or of the first cycle edge when
+/// no buffer names the loop), each with its source name and first host call
+/// site. Spans of calls outside the package entry function are carried
+/// unqualified: the MIR names no file, and an imported span must never be
+/// attached to the entry file.
+fn cycle_witness(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    program: &DeviceProgram,
+    wiring: &HostWiring,
+    cycle: &OrderCycle,
+) -> DependencyCycleWitness {
+    let mir = validated.program();
+    let entry = crate::names::MirNames::new(mir, validated.validation().types.as_table(), interner)
+        .entry_function()
+        .map(|function| function.id);
+    let call_site = |launch: LaunchId| -> CycleCallSite {
+        let Some(function) = program
+            .launches
+            .iter()
+            .find(|unit| unit.id == launch)
+            .and_then(|unit| program.kernels.get(unit.kernel_index))
+            .map(|kernel| kernel.function)
+            .and_then(|id| mir.functions.iter().find(|f| f.id == id))
+        else {
+            return CycleCallSite {
+                function: MirFunctionId(0),
+                function_name: None,
+                host_call: None,
+            };
+        };
+        CycleCallSite {
+            function: function.id,
+            function_name: function
+                .name
+                .map(|symbol| interner.resolve(symbol).to_owned()),
+            host_call: wiring.first_call(function.id, entry),
+        }
+    };
+    let (writer_launch, reader_launch) = match cycle.flow_edge.as_ref() {
+        Some(edge) => (edge.producer, edge.consumer),
+        None => (
+            cycle.launches.first().copied().unwrap_or(LaunchId(0)),
+            cycle.launches.get(1).copied().unwrap_or(LaunchId(0)),
+        ),
+    };
+    let buffer = cycle.flow_edge.as_ref().map(|edge| {
+        let name = program.buffer_registry().buffer(edge.buffer).map_or_else(
+            || edge.buffer.0.to_string(),
+            |entry| entry.identity.name.clone(),
+        );
+        (edge.buffer, name)
+    });
+    DependencyCycleWitness {
+        buffer,
+        writer: call_site(writer_launch),
+        reader: call_site(reader_launch),
+    }
 }
 
 /// Whether a data-flow edge is a host loop's carry: the host calls the
@@ -1848,23 +2204,54 @@ fn is_loop_carried_edge(
     }
 }
 
-/// The independent allocation-lifetime axis (F5) of a unified buffer, decided
-/// from its aggregate access facts and the trainable-parameter flag — never
-/// from the role:
-///
-/// - a trainable parameter is persistent device-resident state (per-program);
-/// - a buffer no kernel ever writes is host-provided persistent state
-///   (per-program);
-/// - an in-place `ReadWrite` slot is persistent writable state (an accumulator
-///   / optimizer-state buffer, per-program);
-/// - a kernel-written buffer another kernel consumes is a step-local
-///   intermediate (per-step);
-/// - a companion gradient slot is per-step scratch;
-/// - a kernel-written final is read back at an observation point.
-///
-/// G2/G3 (U8 repair) + S5A-U1: a `RepeatingStep` training program's per-step
-/// observation is ONLY the DECLARED loss buffer — every other
-/// written-not-consumed final is a step-local final.
+/// A write after a read defines a later generation; it cannot be that read's
+/// producer. This uses only non-opaque call-order pairs with a CFG
+/// reachability witness; opposing order evidence remains fail-closed.
+fn write_follows_initial_read(
+    program: &DeviceProgram,
+    wiring: &HostWiring,
+    edge: &super::DataFlowPair,
+) -> bool {
+    let function_of = |launch: LaunchId| {
+        program
+            .launches
+            .iter()
+            .find(|unit| unit.id == launch)
+            .and_then(|unit| program.kernels.get(unit.kernel_index))
+            .map(|kernel| kernel.function)
+    };
+    let (Some(writer), Some(reader)) = (function_of(edge.producer), function_of(edge.consumer))
+    else {
+        return false;
+    };
+    wiring.is_before_unopposed(reader, writer)
+}
+
+/// Whether the first matching resource in launch/resource order is strictly read-only.
+/// No matching resource yields `false`. Read-write access is deliberately not a first-read
+/// witness: absent persistent-parameter facts, it falls through to zero-fill initialization.
+fn first_access_reads_buffer(program: &DeviceProgram, buffer: BufferId) -> bool {
+    for launch in &program.launches {
+        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+            continue;
+        };
+        if let Some(resource) = kernel
+            .resources
+            .iter()
+            .find(|resource| resource.buffer.id == buffer)
+        {
+            return resource.access == MirKernelResourceAccess::Read;
+        }
+    }
+    false
+}
+
+/// Choose allocation lifetime from aggregate buffer facts, independently of its role.
+/// Persistent parameters and read-write state take precedence over gradient scratch, then
+/// read-only buffers persist and written/consumed intermediates are per-step. Among remaining
+/// written finals, the selected training observation is an observation point; other training
+/// finals are per-step, while ordinary finals are observation points. A missing training
+/// observation therefore promotes no final solely on its shape or name.
 fn unified_lifetime(
     entry: &ProgramBuffer,
     training_program: bool,
@@ -1892,8 +2279,9 @@ fn unified_lifetime(
     }
 }
 
-/// The launch that produces a buffer's observed version: the LAST write in
-/// execution order — the version the final readback observes.
+/// Find the last write/read-write launch in execution order for final observation.
+/// `None` means no launch writes this buffer. Content version is shared by all constructor
+/// resources, so execution order, not the numeric version, distinguishes the observed write.
 fn producing_launch(program: &DeviceProgram, buffer: BufferId) -> Option<LaunchId> {
     let mut produced: Option<LaunchId> = None;
     for launch in &program.launches {
@@ -1913,17 +2301,17 @@ fn producing_launch(program: &DeviceProgram, buffer: BufferId) -> Option<LaunchI
     produced
 }
 
-/// Declare the observation-eligible results of a materialized program with
-/// their observation cadence (S5A-U1). The cadence is a DECLARED fact from
-/// the training program's structure — never derived from buffer shapes or
-/// names:
+/// Declare observation-eligible written buffers in buffer-registration order.
+/// Each row names the last writing launch in execution order and carries content version 1;
+/// this is distinct from the semantic generation counter. Buffers with no writer are omitted.
+/// Cadence follows training selection and aggregate state, never a buffer shape or name:
 ///
-/// - a `RepeatingStep` training program declares the forward's return output
-///   (the loss) `PerStep` and the final forward / final gradients / final
-///   params `EndOfRun`;
-/// - a `SingleRun` program declares every declared per-execution observation
-///   point (an `ObservationPoint`-lifetime final) `PerStep`; per-step scratch
-///   (a companion gradient slot) is never a result.
+/// - with training facts, the selected observation is `PerStep`; persistent parameters,
+///   linked gradients, and unconsumed pure outputs are `EndOfRun`;
+/// - without training facts, only `ObservationPoint`-lifetime finals are `PerStep` results.
+///
+/// Projection and shape maps supply reconciled facts; absent entries mean no asserted projection
+/// or literal shape, respectively. The caller later validates cadence against allocation lifetime.
 fn declared_result_rows(
     program: &DeviceProgram,
     buffers: &[ProgramBuffer],
@@ -1980,19 +2368,18 @@ fn declared_result_rows(
     rows
 }
 
-/// Mint the carried semantic facts (F1–F6) of a materialized program.
+/// Construct the semantic sidecar after launch ordering and buffer unification.
+/// Each buffer receives one value and binding with the same numeric ID; every write/read-write
+/// resource advances a separate per-buffer generation in execution order. The counter saturates
+/// at `u32::MAX`; validation rejects repeated value/generation pairs if another write follows.
 ///
-/// - values + bindings: one semantic value per unified buffer, minted from
-///   the carried origin facts (F1);
-/// - generations: every logical write in the ordered launch sequence is an
-///   explicit new generation (F2);
-/// - roots + dependencies: the carried graph the host schedules from (F3);
-///   a trainable parameter's edges are persistent-state facts and a host loop's
-///   carried edges are loop-carry facts — both excluded;
-/// - relations: the lossless primal/companion rows from the carrier (F4);
-/// - initializations: the independent axis facts (F5) — a trainable
-///   parameter is `HostProvided` (copied in exactly once at session creation),
-///   never zero-filled despite its `InOut` access.
+/// Dependencies use the same persistent/carry/initial-read exclusions as ordering, but omit pure
+/// host sequencing constraints. Roots have no incoming retained value-flow edge. All companion
+/// relations are copied losslessly, not just device-resident rows.
+///
+/// Initialization is host-provided for persistent parameters, first-read buffers, and unwritten
+/// inputs; other read-write storage is zero-filled and other written storage is kernel-initialized.
+/// Observations start empty and must be filled from declared results before coupled validation.
 fn semantic_facts(
     program: &DeviceProgram,
     buffers: &[ProgramBuffer],
@@ -2019,7 +2406,7 @@ fn semantic_facts(
         .collect::<Vec<_>>();
 
     // Generations in EXECUTION order: a later write is a new generation,
-    // never another producer of the same one (F2).
+    // never another producer of the same generation.
     let mut generation_by_buffer: BTreeMap<BufferId, u32> = BTreeMap::new();
     let mut generations = Vec::new();
     for launch in &program.launches {
@@ -2053,6 +2440,7 @@ fn semantic_facts(
         .into_iter()
         .filter(|pair| !param_buffer_ids.contains(&pair.buffer))
         .filter(|pair| !is_loop_carried_edge(program, wiring, pair))
+        .filter(|pair| !write_follows_initial_read(program, wiring, pair))
         .map(|pair| DependencyEdge {
             producer: pair.producer,
             consumer: pair.consumer,
@@ -2070,7 +2458,7 @@ fn semantic_facts(
     let initializations = buffers
         .iter()
         .map(|buffer| {
-            let policy = if buffer.param {
+            let policy = if buffer.param || first_access_reads_buffer(program, buffer.id) {
                 InitializationPolicy::HostProvided
             } else if buffer.readwrite {
                 InitializationPolicy::ZeroFill
@@ -2098,6 +2486,9 @@ fn semantic_facts(
     }
 }
 
+/// Describe recognizable callers for a lane-kernel refusal without changing admission policy.
+/// Unlike the host launch scan, diagnostics include definition/closure callees and `TryCall` in
+/// any caller. Spans are byte offsets; with no matching call site, report only the kernel name.
 fn lane_kernel_call_context(
     function: &MirFunction,
     program: &crate::MirProgram,
@@ -2149,12 +2540,15 @@ fn lane_kernel_call_context(
     }
 }
 
-/// The lane-form plan of a function (gpu-reset C4-1), selected by structure:
-/// a [`MirParamMode::Lane`] parameter plus a written tensor resource. Its
-/// domain is the exact source local carried by lane-form lowering, resolved
-/// through single-assignment parameter aliases to the matching ABI resource.
-/// `Ok(None)` for a function with no Lane parameter; a Lane function with no
-/// carried source, no written resource, or an unranked source fails closed.
+/// Resolve a lane-form grid plan using the lowered source identity, not a resource heuristic.
+/// Returns `Ok(None)` when no parameter has `Lane` mode. A lane function must have a written
+/// storage resource. Whole-grid reductions use their reduction node's source local and partial
+/// layout; other lane grids resolve the carried domain local through parameter aliases to an
+/// ABI resource and its declared rank. Runtime-sized dimensions are allowed if rank is known.
+///
+/// # Errors
+/// Returns explanatory detail when source identity, resource, rank, or reduction layout is
+/// missing or unsupported. The caller wraps it in `KernelAbi` with kernel/call-site context.
 fn lane_grid_plan(
     function: &MirFunction,
     signature: &MirKernelSignature,
@@ -2178,8 +2572,8 @@ fn lane_grid_plan(
     {
         return Err("lane kernel has no written tensor resource".to_owned());
     }
-    // C4-8: a whole-grid reduction region names its own source resource; it
-    // is never "the first read buffer".
+    // A reduction's source is explicit because a kernel can bind unrelated read buffers.
+    // Choosing the first reader would silently change the reduction's domain.
     if let Some((filum, source_local)) = crate::abi::grid_reduce_node(function) {
         let source_resource = resources
             .iter()
@@ -2223,10 +2617,10 @@ fn lane_grid_plan(
     }))
 }
 
-/// The single-lane plan of a function (gpu-reset A2 rung 3): a void compute
-/// function with no lane loop, no recipe (the caller reaches this only when
-/// the plan pass found none) and one `mut` tensor, which is sequential and so
-/// runs as exactly one lane.
+/// Recognize a sequential, void compute body through the ABI's single-lane-form predicate.
+/// Called only after recipe, scan, and lane-grid planning found no plan. One lane executes the
+/// whole body, so dispatch coverage is not one lane per output element. `None` leaves the
+/// caller's elementwise fallback available.
 fn single_lane_plan(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -2237,7 +2631,9 @@ fn single_lane_plan(
 
 /// The axis count of a tensor parameter's declared shape, whatever its
 /// dimensions are: a runtime-extent axis (`_`, a `size` generic) still counts,
-/// which `kernel_param_shape` (literal dimensions only) cannot answer.
+/// which `kernel_param_shape` (literal dimensions only) cannot answer. Aliases are followed;
+/// `None` denotes a non-tensor or an index expression without a recognized rank. A tuple shape
+/// with no axes yields `Some(0)` here, which lane-grid planning rejects.
 fn tensor_param_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Option<usize> {
     match validation.types.get(ty.semantic_id()) {
         Type::Tensor(_, shape) => match validation.types.get_index(*shape) {

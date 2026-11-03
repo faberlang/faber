@@ -1,25 +1,46 @@
-//! Decode and validate pipe-delimited `octeti` hex literal payloads.
+//! Hexadecimal payload decoding for pipe-delimited `octeti` literals.
 //!
-//! Validation (invalid hex characters, odd digit count) belongs here,
-//! not in the lexer. The lexer reports a raw `Octeti(…)` token; this
-//! module owns the byte-decoding contract.
+//! The scanner in `scan.rs` matches pipes and interns their raw interior as
+//! `TokenKind::OctetiString`; this module accepts the interior without pipes
+//! and returns owned bytes in digit-pair order. ASCII whitespace is ignored,
+//! even between two nibbles of a byte; the remaining text must be even-length
+//! ASCII hexadecimal. Empty or whitespace-only input produces no bytes.
+//!
+//! Errors carry payload facts, not spans. Semantic literal checking in
+//! `radix-semantic` attaches diagnostics; MIR lowering also uses this decoder
+//! to materialize byte constants. There is no I/O, diagnostic emission, interner
+//! mutation, destination-capacity check, or character-encoding interpretation.
 
-/// Error while decoding or validating an `octeti` hex literal payload.
+/// Failure validating hexadecimal text, without a source position or partial output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OctetiLiteralError {
+    /// First character that is neither an ASCII hex digit nor ASCII whitespace.
+    ///
+    /// The payload is the offending scalar; Unicode whitespace is not accepted.
     InvalidCharacter(char),
+    /// An odd number of hex digits remains after removing ASCII whitespace.
     OddDigitCount,
 }
 
-/// Decode the lexer payload of an `octeti` literal (hex between `|...|`).
+/// Decode a pipe literal's undecoded interior into bytes, most-significant nibble first.
+///
+/// Supply `raw` without its surrounding pipes. Upper- and lowercase ASCII hex
+/// digits are equivalent. `char::is_ascii_whitespace` characters are removed
+/// before pairing, so `A B` decodes to the single byte `0xAB`; separators need
+/// not fall on byte boundaries. Empty or whitespace-only input returns an empty
+/// vector. There is no `0x` prefix, escape, or Unicode normalization support.
 ///
 /// # Errors
 ///
-/// Returns [`OctetiLiteralError`] for invalid hex characters or an odd number
-/// of hex digits.
+/// Returns [`OctetiLiteralError::InvalidCharacter`] at the first disallowed
+/// scalar, before checking digit parity. If all characters are allowed but
+/// the digit count is odd, returns [`OctetiLiteralError::OddDigitCount`]. No
+/// partially decoded bytes are returned.
 pub fn decode_octeti_hex(raw: &str) -> Result<Vec<u8>, OctetiLiteralError> {
     let mut digits = String::new();
 
+    // Filtering first permits whitespace inside a byte pair and makes invalid
+    // characters take precedence over an otherwise odd digit count.
     for ch in raw.chars() {
         if ch.is_ascii_whitespace() {
             continue;
@@ -44,6 +65,10 @@ pub fn decode_octeti_hex(raw: &str) -> Result<Vec<u8>, OctetiLiteralError> {
     Ok(bytes)
 }
 
+/// Combine two hexadecimal digits, reporting the high digit's failure first.
+///
+/// The caller has already checked ASCII hex syntax and even length. Keeping
+/// conversion fallible here avoids a panic if this helper's inputs change.
 fn hex_pair_byte(hi: char, lo: char) -> Result<u8, OctetiLiteralError> {
     let Some(hi) = hi.to_digit(16) else {
         return Err(OctetiLiteralError::InvalidCharacter(hi));

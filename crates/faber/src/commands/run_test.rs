@@ -27,6 +27,8 @@ fn resolve_route_selection(
 
 fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
     RunArgs {
+        cluster: None,
+        device_mode: crate::cli::DeviceMode::Explicit,
         path,
         library: crate::cli::LibraryHomeArgs::default(),
         target: None,
@@ -618,28 +620,52 @@ fn safe_package(label: &str, device_table: &str) -> PathBuf {
 #[test]
 fn the_safe_flag_lowers_kernels_to_the_default_tier() {
     let dir = safe_package("safe-flag", "");
-    let unsafe_config = script_package_config(&dir, None, None, false)
-        .expect("config")
-        .0;
+    let unsafe_config = script_package_config(
+        &dir,
+        None,
+        None,
+        radix::module::driver::DeviceMode::Explicit,
+        false,
+    )
+    .expect("config")
+    .0;
     assert!(!unsafe_config.deny_kernel_tiers);
-    let safe_config = script_package_config(&dir, None, None, true)
-        .expect("config")
-        .0;
+    let safe_config = script_package_config(
+        &dir,
+        None,
+        None,
+        radix::module::driver::DeviceMode::Explicit,
+        true,
+    )
+    .expect("config")
+    .0;
     assert!(safe_config.deny_kernel_tiers);
 }
 
 #[test]
 fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
     let on = safe_package("safe-manifest-on", "[device]\nsafe = true\n");
-    let config = script_package_config(&on, None, None, false)
-        .expect("config")
-        .0;
+    let config = script_package_config(
+        &on,
+        None,
+        None,
+        radix::module::driver::DeviceMode::Explicit,
+        false,
+    )
+    .expect("config")
+    .0;
     assert!(config.deny_kernel_tiers);
 
     let off = safe_package("safe-manifest-off", "[device]\nsafe = false\n");
-    let config = script_package_config(&off, None, None, false)
-        .expect("config")
-        .0;
+    let config = script_package_config(
+        &off,
+        None,
+        None,
+        radix::module::driver::DeviceMode::Explicit,
+        false,
+    )
+    .expect("config")
+    .0;
     assert!(!config.deny_kernel_tiers);
 }
 
@@ -647,9 +673,15 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
 fn the_safe_flag_can_only_lower_a_tier_never_raise_one() {
     // `safe = false` in the manifest does not undo `--safe`.
     let off = safe_package("safe-flag-over-manifest", "[device]\nsafe = false\n");
-    let config = script_package_config(&off, None, None, true)
-        .expect("config")
-        .0;
+    let config = script_package_config(
+        &off,
+        None,
+        None,
+        radix::module::driver::DeviceMode::Explicit,
+        true,
+    )
+    .expect("config")
+    .0;
     assert!(config.deny_kernel_tiers);
 }
 
@@ -687,9 +719,15 @@ fn run_single_file_under(
     arguments: Vec<String>,
 ) -> (Result<ExitCode, RunSourceError>, Vec<String>) {
     let source = std::fs::read_to_string(path).expect("read single-file source");
-    let config = script_package_config(path, None, None, false)
-        .expect("single-file config")
-        .0;
+    let config = script_package_config(
+        path,
+        None,
+        None,
+        radix::module::driver::DeviceMode::Explicit,
+        false,
+    )
+    .expect("single-file config")
+    .0;
     let config = match selection.kernel_lowering() {
         radix::module::mir::KernelLowering::Host => config.with_host_kernels(),
         radix::module::mir::KernelLowering::Device => config,
@@ -966,4 +1004,101 @@ fn fmir_image_input_error_names_the_image_runner_for_binary_images() {
     assert!(!message.contains("__fmir-run"));
     assert!(fmir_image_input_error(&source).is_none());
     assert!(fmir_image_input_error(&dir.join("missing.fmir")).is_none());
+}
+
+// Exercise dispatch in this freshly built test process, including process exits.
+#[test]
+fn device_mode_command_probe() {
+    let Ok(argv) = std::env::var("FABER_DEVICE_MODE_PROBE") else {
+        return;
+    };
+    let argv: Vec<String> = serde_json::from_str(&argv).expect("probe arguments");
+    let cli = <crate::cli::Cli as clap::Parser>::try_parse_from(argv).expect("probe CLI");
+    crate::commands::dispatch(cli.command.expect("probe command"));
+}
+
+#[cfg(feature = "mir-fmir")]
+#[test]
+fn device_mode_source_commands_reject_required_helpers_before_execution() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../acceptance/kernel-eligibility-spike/src/main.fab");
+    let root = temp_dir("device-mode-source");
+    let input = root.join("main.fab");
+    let source = std::fs::read_to_string(&fixture).expect("fixture");
+    std::fs::write(
+        &input,
+        source.replace("main {", "main {\n    print \"entered-main\""),
+    )
+    .expect("source");
+    for command in ["check", "build", "run"] {
+        for mode in ["explicit", "eligible"] {
+            let mut argv = vec![
+                "faber".to_owned(),
+                command.to_owned(),
+                input.display().to_string(),
+                format!("--device-mode={mode}"),
+                "--no-diagnostics".to_owned(),
+            ];
+            if command == "build" {
+                argv.extend([
+                    "--target=fmir".to_owned(),
+                    "--out-dir".to_owned(),
+                    root.display().to_string(),
+                ]);
+            }
+            if command == "run" {
+                argv.push("--device=reference".to_owned());
+            }
+            let output = Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "commands::run::tests::device_mode_command_probe",
+                    "--nocapture",
+                ])
+                .env(
+                    "FABER_DEVICE_MODE_PROBE",
+                    serde_json::to_string(&argv).expect("arguments"),
+                )
+                .output()
+                .expect("probe");
+            assert_eq!(
+                output.status.success(),
+                mode == "eligible",
+                "{argv:?}: {output:?}"
+            );
+            if mode == "explicit" {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes refusal identity only through rendered stderr.
+                assert!(
+                    stderr.contains("SEM008") || stderr.contains("SEM010"),
+                    "{stderr}"
+                );
+                assert!(!String::from_utf8_lossy(&output.stdout).contains("entered-main"));
+            } else if command == "run" {
+                assert!(String::from_utf8_lossy(&output.stdout).contains("entered-main"));
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).expect("remove own scratch");
+}
+
+#[test]
+fn device_mode_source_run_config_retains_selected_policy() {
+    let package =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../acceptance/kernel-eligibility-spike");
+    for input in [
+        &package,
+        &package.join("faber.toml"),
+        &package.join("src/main.fab"),
+    ] {
+        for mode in [
+            radix::module::driver::DeviceMode::Explicit,
+            radix::module::driver::DeviceMode::Eligible,
+        ] {
+            let config = script_package_config(input, None, None, mode, false)
+                .expect("source config")
+                .0;
+            assert_eq!(config.device_mode, mode);
+        }
+    }
 }

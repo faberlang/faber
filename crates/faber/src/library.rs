@@ -1,11 +1,20 @@
-//! Library import resolution for package compilation (faber seam).
+//! Product-owned library discovery inputs for module and package compilation.
 //!
-//! `RP2c`: the resolver family (specifier → interface file) moved to
-//! `radix-program` with the explicit-input posture — `radix-program` never
-//! reads the ambient environment. This module keeps the faber-owned ambient
-//! discovery seam — the configured library home and the Norma library
-//! embedded in the binary — and constructs the explicit resolver inputs the
-//! compiler crate requires.
+//! Compiler resolvers consume explicit library homes and resolve import specifiers; this module
+//! selects the ambient home from CLI/manifest policy or embedded Norma sources. Returned paths are
+//! provider-parent directories, not source roots, and configured paths are not validated here.
+//! Provider identity comes from the specifier, independently of checkout availability/root rules.
+//!
+//! Configuration functions change a process-wide compiler setting; callers selecting different
+//! inputs must serialize that policy change with compilation. Manifest probing reads files and
+//! silently treats read/parse/key failures as no selection, stopping at the nearest manifest.
+//! Embedded fallback can materialize support files in the runtime cache and returns `None` if that
+//! fails or lacks `lib/norma`. No diagnostics or processes are launched here. Package compilation
+//! receives these choices through `default_library_resolver`; standalone module commands can
+//! install the same fallback into the shared setting. Provider identity, manifest availability,
+//! and root selection are independent reports: a `src` fallback can exist without a recognized
+//! manifest, and a recognized manifest can still be invalid when the resolver reads it. Compiler
+//! setting access is best-effort: a poisoned setting lock reads as absent and ignores writes.
 
 #[cfg(test)]
 #[path = "library_test.rs"]
@@ -17,21 +26,25 @@ use radix::program::library::LibraryResolver;
 
 use crate::package::embedded_runtime::embedded_runtime_root;
 
-/// Well-known sibling library names doctor always reports (found or not).
+/// Provider names the binary's doctor command reports even when no checkout is found.
 ///
-/// The faber lib artifact does not call doctor/check-library; the binary does.
+/// This is a reporting inventory, not a restriction on providers accepted by the resolver.
 pub const KNOWN_LIBRARIES: &[&str] = &["norma", "triga", "gradus", "tela"];
 
-/// How the library home was selected. The configured home — the
-/// `--library-home` flag or the manifest `[paths] library_home` — wins over
-/// the `lib/` the binary materializes from its embedded Norma sources.
+/// How the library home was selected. The configured home — the `--library-home` flag or the
+/// manifest `[paths] library_home` — wins over the `lib/` the binary materializes from its embedded
+/// Norma sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryHomeSource {
+    /// Taken from the shared configured setting, without validating that the directory exists. This
+    /// also covers an embedded home previously installed into that setting.
     Configured,
+    /// Discovered directly by materializing the embedded runtime, not read from the setting.
     Embedded,
 }
 
 impl LibraryHomeSource {
+    /// Return the lowercase provenance key used in doctor/report output.
     pub fn as_key(self) -> &'static str {
         match self {
             Self::Configured => "configured",
@@ -43,21 +56,27 @@ impl LibraryHomeSource {
 /// Resolved library home plus the provenance `faber doctor` reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedLibraryHome {
+    /// Directory under which provider checkouts live, such as `<path>/norma`. A configured path may
+    /// be missing or inaccessible; resolution checks it later.
     pub path: PathBuf,
+    /// How this lookup obtained the path, not necessarily its original configuration source.
     pub source: LibraryHomeSource,
 }
 
 /// Identity derived from the import specifier's provider segment.
 ///
-/// WHY: `LibraryProvider` is not a manifest fact. `norma` stays
-/// `Builtin("norma")` even when a checkout has `cista.toml` or `faber.toml`.
+/// Never inspects a manifest: `norma` remains the built-in provider based on the import specifier,
+/// even if its checkout contains `cista.toml` or `faber.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpecifierIdentity {
+    /// The exact provider segment `norma`, regardless of the checkout's manifest files.
     Builtin,
+    /// Any other provider segment; this does not prove a package is available.
     Package,
 }
 
 impl SpecifierIdentity {
+    /// Return the lowercase provider-identity key used in reports.
     pub fn as_key(self) -> &'static str {
         match self {
             Self::Builtin => "builtin",
@@ -66,16 +85,20 @@ impl SpecifierIdentity {
     }
 }
 
-/// On-disk availability at a provider checkout. Presence only — never a parse
-/// of `cista.toml` (v1 does not read that schema).
+/// On-disk availability at a provider checkout. Presence only — never a parse of `cista.toml`; its
+/// schema is not read here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryAvailability {
+    /// A directory containing a file named `faber.toml`; wins if both manifests exist.
     FaberPackage,
+    /// A directory with `cista.toml` but no `faber.toml`; contents are not validated.
     CistaSourcePackage,
+    /// No provider directory or neither recognized manifest file, including metadata failures.
     NotFound,
 }
 
 impl LibraryAvailability {
+    /// Return the kebab-case availability key used in reports.
     pub fn as_key(self) -> &'static str {
         match self {
             Self::FaberPackage => "faber-package",
@@ -85,29 +108,40 @@ impl LibraryAvailability {
     }
 }
 
-/// Build a resolver from the ambient library home: the configured home
-/// (`--library-home` / `[paths] library_home`), or the embedded `lib/`
-/// (holds `norma/`).
+/// Build a resolver from the ambient library home: the configured home (`--library-home` / `[paths]
+/// library_home`), or the embedded `lib/` (holds `norma/`).
+///
+/// Captures the current optional path; later changes to the shared setting do not update this
+/// resolver. Dependency declarations and package locks are attached by package orchestration,
+/// not by this constructor. This does not snapshot or validate provider checkout contents.
 pub(crate) fn default_library_resolver() -> LibraryResolver {
     LibraryResolver::with_optional_home(default_library_home())
 }
 
+/// Resolve a provider-parent path, discarding provenance; `None` means no usable fallback. May
+/// materialize the embedded runtime when the shared configured setting is absent.
 pub(crate) fn default_library_home() -> Option<PathBuf> {
     resolved_library_home().map(|home| home.path)
 }
 
 /// Configure the process-wide library home for this run.
 ///
-/// Precedence: `flag` (the `--library-home` CLI flag, made absolute against
-/// the current directory), else the nearest
-/// `faber.toml`'s `[paths] library_home` walked up from `probe` (a directory,
-/// or a file's parent; the current directory when `probe` is `None`). A
-/// relative manifest path is joined onto the manifest directory. When nothing
-/// is chosen the process-wide setting is left untouched.
+/// Precedence: `flag` (the `--library-home` CLI flag, made absolute against the current directory),
+/// else the nearest `faber.toml`'s `[paths] library_home` walked up from `probe` (a directory, or a
+/// file's parent; the current directory when `probe` is `None`). A relative manifest path is joined
+/// onto the manifest directory. When nothing is chosen the process-wide setting is left untouched.
+///
+/// The nearest manifest ends the walk even if it is unreadable, malformed, or lacks the key. These
+/// failures are ignored; this is discovery, not full manifest validation. Failure to make the flag
+/// absolute preserves its supplied path. No directory-existence check is performed. Callers must
+/// coordinate this shared setting with concurrent compilations; it is not scoped to a resolver or
+/// automatically restored after use. Absolute paths are not canonicalized: symlinks and `..`
+/// retain their supplied spelling. A manifest string is used as-is, without trimming or rejecting
+/// an empty value; an empty string therefore selects the manifest directory.
 pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
-    // A relative flag is relative to the working directory, and the library
-    // resolver needs an absolute home: later steps resolve provider paths
-    // against other directories (a package root), where `..` names another place.
+    // A relative flag is relative to the working directory, and the library resolver needs an
+    // absolute home: later steps resolve provider paths against other directories (a package root),
+    // where `..` names another place.
     let chosen = flag
         .map(|flag| std::path::absolute(flag).unwrap_or_else(|_| flag.to_path_buf()))
         .or_else(|| manifest_library_home(probe));
@@ -116,17 +150,41 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
     }
 }
 
-/// Set the product's embedded Norma root for commands that use the standalone
-/// module import resolver when no explicit or manifest-selected library home
-/// has already been installed.
+/// Set the product's embedded Norma root for commands that use the standalone module import
+/// resolver when no explicit or manifest-selected library home has already been installed.
+///
+/// May write the runtime cache. Materialization failure is ignored and leaves the setting unset; an
+/// existing setting is kept even when its path is invalid. Once installed, the fallback is reported
+/// by [`resolved_library_home`] as [`LibraryHomeSource::Configured`]. The unset check and install
+/// are separate operations, not an atomic compare-and-set; the caller's policy coordination must
+/// also cover this fallback step.
 pub fn configure_embedded_library_home_if_unset() {
     if radix::program::configured_library_home_setting().is_none()
-        && let Some(home) = default_library_home()
+        && let Some(home) = embedded_library_home()
     {
         radix::program::set_configured_library_home(Some(home));
     }
 }
 
+/// Re-resolve the process-wide library home for one input path.
+///
+/// `faber format` accepts several inputs, each potentially governed by a different manifest: every
+/// file gets its own `[paths] library_home` instead of sharing the first input's. A file whose
+/// manifest selects no home resets the setting (or installs the embedded home when
+/// `embedded_fallback` holds, matching a single-input run of the same gated command).
+///
+/// Does not retain an earlier CLI flag selection: callers should use this only when no explicit
+/// home is meant to override per-file discovery. Reads manifests and may materialize cache files;
+/// failures act as no selection. As with [`configure_library_home`], setting and compilation must
+/// be coordinated across threads.
+pub fn reconfigure_library_home_for_input(probe: &Path, embedded_fallback: bool) {
+    let chosen = manifest_library_home(Some(probe))
+        .or_else(|| embedded_fallback.then(embedded_library_home).flatten());
+    radix::program::set_configured_library_home(chosen);
+}
+
+/// Stop at the nearest manifest, including one that selects no home or fails to parse. Looking
+/// farther up would accidentally inherit a parent package's library policy.
 fn manifest_library_home(probe: Option<&Path>) -> Option<PathBuf> {
     let start = probe_start_dir(probe)?;
     for dir in start.ancestors() {
@@ -138,17 +196,31 @@ fn manifest_library_home(probe: Option<&Path>) -> Option<PathBuf> {
     None
 }
 
+/// The start directory of the manifest walk for a probe path: the probe itself when it names a
+/// directory, else its parent.
+///
+/// The probe is made absolute first: a relative start (`.` from a subdirectory, `src/main.fab` at
+/// the package root) has ancestors that stop at the empty path, so the walk never reaches a
+/// manifest above the current directory.
 fn probe_start_dir(probe: Option<&Path>) -> Option<PathBuf> {
     match probe {
         None => std::env::current_dir().ok(),
-        Some(path) if path.is_dir() => Some(path.to_path_buf()),
-        Some(path) => match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
-            _ => std::env::current_dir().ok(),
-        },
+        Some(path) => {
+            let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            if absolute.is_dir() {
+                return Some(absolute);
+            }
+            match absolute.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
+                _ => std::env::current_dir().ok(),
+            }
+        }
     }
 }
 
+/// Best-effort extraction of only `[paths].library_home`, not a full package validation. Relative
+/// values remain anchored to the manifest directory; no canonicalization is required. The string
+/// is not trimmed, expanded as a shell path, or required to name an existing directory.
 fn manifest_paths_library_home(manifest: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(manifest).ok()?;
     let value: toml::Value = toml::from_str(&text).ok()?;
@@ -161,7 +233,12 @@ fn manifest_paths_library_home(manifest: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Ambient library home with provenance for doctor / check-library reporting.
+/// Resolve the ambient provider-parent directory with provenance for doctor/check-library output.
+///
+/// A configured path wins unchanged, even if missing. Otherwise this may materialize the embedded
+/// runtime cache. `None` means fallback materialization failed or did not yield `lib/norma`. Does
+/// not install the fallback into the shared setting or emit a diagnostic. This checks only the
+/// fallback's directory shape: embedded cache reuse does not revalidate each source file.
 pub fn resolved_library_home() -> Option<ResolvedLibraryHome> {
     if let Some(path) = radix::program::configured_library_home_setting() {
         return Some(ResolvedLibraryHome {
@@ -170,22 +247,27 @@ pub fn resolved_library_home() -> Option<ResolvedLibraryHome> {
         });
     }
 
-    // Embedded home: `lib/` (holds `norma/`) under the materialized runtime
-    // root, so a released or relocated binary needs no checkout.
+    // Embedded home: `lib/` (holds `norma/`) under the materialized runtime root, so a released or
+    // relocated binary needs no checkout.
+    embedded_library_home().map(|path| ResolvedLibraryHome {
+        path,
+        source: LibraryHomeSource::Embedded,
+    })
+}
+
+/// `lib/` under the materialized embedded runtime root, when it holds a `norma/` provider
+/// directory. Cache I/O failure and absent provider both return `None`.
+fn embedded_library_home() -> Option<PathBuf> {
     let embedded = embedded_runtime_root()?.join("lib");
-    embedded
-        .join("norma")
-        .is_dir()
-        .then_some(ResolvedLibraryHome {
-            path: embedded,
-            source: LibraryHomeSource::Embedded,
-        })
+    embedded.join("norma").is_dir().then_some(embedded)
 }
 
 /// Identity from the provider name in an import specifier (`norma:fs`).
 ///
-/// Never inspects a manifest. Passing `faber.toml` / `cista.toml` metadata
-/// here would be the U3 identity-guardrail defect.
+/// Never inspects a manifest. Passing `faber.toml` / `cista.toml` metadata here would make identity
+/// depend on checkout contents instead of the provider named by the import specifier. The caller
+/// supplies just the provider segment, not the full `provider:module` text; matching is
+/// case-sensitive and no spelling is rejected.
 pub fn specifier_identity(provider: &str) -> SpecifierIdentity {
     if provider == "norma" {
         SpecifierIdentity::Builtin
@@ -194,7 +276,10 @@ pub fn specifier_identity(provider: &str) -> SpecifierIdentity {
     }
 }
 
-/// Classify a provider checkout without parsing Cista schema.
+/// Classify a provider checkout by directory and manifest-file presence, without parsing either.
+///
+/// `faber.toml` wins over `cista.toml`. Missing paths and metadata failures yield
+/// [`LibraryAvailability::NotFound`]; a recognized manifest proves presence, not valid contents.
 pub fn library_availability(provider_repo: &Path) -> LibraryAvailability {
     if !provider_repo.is_dir() {
         return LibraryAvailability::NotFound;
@@ -211,8 +296,11 @@ pub fn library_availability(provider_repo: &Path) -> LibraryAvailability {
 
 /// Resolver root rule for a provider checkout: `faber.toml` else `<repo>/src`.
 ///
-/// Presence only — this does not parse `cista.toml`. `None` means the checkout
-/// has neither a Faber manifest nor a `src` directory.
+/// Presence only — this does not parse `cista.toml`. `None` means the checkout has neither a Faber
+/// manifest file nor a `src` directory (or metadata cannot be read). This can return a source
+/// fallback even when [`library_availability`] reports `NotFound`: availability requires a
+/// manifest, whereas this rule only needs a source directory. The returned enum describes the
+/// selection rule, not a loaded or validated manifest and not the final source-root path.
 pub fn library_root_rule(provider_repo: &Path) -> Option<LibraryRootRule> {
     if provider_repo.join("faber.toml").is_file() {
         return Some(LibraryRootRule::FaberToml);
@@ -226,11 +314,14 @@ pub fn library_root_rule(provider_repo: &Path) -> Option<LibraryRootRule> {
 /// Which resolver root rule selected the checkout source tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryRootRule {
+    /// A `faber.toml` file selects the manifest-driven root; its contents are resolved elsewhere.
     FaberToml,
+    /// No Faber manifest file exists, but `<provider_repo>/src` is a directory.
     SrcFallback,
 }
 
 impl LibraryRootRule {
+    /// Return the root-rule label used in reports (`faber.toml` or `src-fallback`).
     pub fn as_key(self) -> &'static str {
         match self {
             Self::FaberToml => "faber.toml",

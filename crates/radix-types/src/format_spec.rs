@@ -1,25 +1,21 @@
-//! The `¶` format-spec vocabulary (D2.1–D2.5, D2.7).
+//! Shared parser, subject validator, and reference renderers for `¶` format specifications.
 //!
-//! `value ¶ "spec"` renders a built-in value as `textus`. The spec is a
-//! string literal (D2.2) following one fixed pattern for every type:
+//! Typechecking in `radix-semantic` classifies a type, parses the literal specification, then
+//! validates the permitted parts. Runtime consumers such as `radix-mir-runner` reuse the
+//! parser and renderers; target emitters own their output implementation. This module does
+//! not itself establish cross-target equivalence or emit diagnostics.
 //!
-//! ```text
-//! [fill][align][sign][0][width][.precision][kind]
-//! ```
+//! Layout text follows `[fill][align][sign][0][width][.precision][kind]`; `instans` instead
+//! uses `iso`, `date`, or `time`. Parsing establishes grammar only. Rendering requires a
+//! layout validated for its subject, and performs no second validation. Width/truncation
+//! count Unicode scalars, not bytes, grapheme clusters, or display columns. Numeric precision
+//! and rounding depend on the renderer, not merely the parsed layout.
 //!
-//! Each subject accepts only the parts that make sense for it: integers take
-//! every part (precision pads, `42 ¶ ".2"` = `42.00`; `x b o e` kinds, but a
-//! precision never combines with a radix kind);
-//! floats take everything except the radix kinds; `d64` decimals take the
-//! float parts except the radix kinds (`e` is admitted, operator ruling
-//! 2026-10-17; exact digits, `.N` rounds half-even);
-//! `textus` takes fill, align,
-//! width and `.N` (truncate to N scalars); `instans` takes only the named
-//! presets `iso`, `date`, `time`.
-//!
-//! This module is the single parser and validator shared by typecheck and
-//! every backend, plus the reference renderer the MIR runner executes. Target
-//! emitters reproduce the same outputs; the corpus golden pins them together.
+//! Inputs are specification text, table-local type handles for classification, or already
+//! decoded values for rendering. Outputs are plain errors or owned strings. No I/O occurs;
+//! widths and precisions can request large allocations, so callers needing resource limits
+//! must impose them separately. Runtime timestamp decoding and ordinary float display live
+//! outside this module.
 
 use crate::numeric_width::NumericWidth;
 use crate::types::{Primitive, Type, TypeId, TypeTable};
@@ -28,11 +24,11 @@ use handroll::{Magnus, Radix};
 /// Alignment inside the minimum width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatAlign {
-    /// `<`
+    /// `<`: body first, padding after it.
     Left,
-    /// `>`
+    /// `>`: padding first, body after it.
     Right,
-    /// `^` (odd padding goes to the right, like Rust and Python)
+    /// `^`: split padding around the body, placing an odd extra scalar on the right.
     Center,
 }
 
@@ -62,7 +58,7 @@ impl FormatKind {
     }
 }
 
-/// Named `instans` presets. No strftime-style patterns (D2.5).
+/// Named `instans` presets; arbitrary strftime-style patterns are not parsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstansPreset {
     /// Full ISO 8601 / RFC 3339 UTC wire at the value's precision.
@@ -73,22 +69,29 @@ pub enum InstansPreset {
     Time,
 }
 
-/// The layout form of a spec: every part is optional.
+/// Parsed layout, with optional controls and defaults for omitted parts.
+///
+/// Default is space fill, implicit subject alignment, no forced sign or zero padding, and
+/// no width, precision, or kind. Public fields may describe a layout that validation would
+/// reject. Renderers assume [`validate_format_spec`] has succeeded for their subject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutSpec {
-    /// Fill character; only meaningful with an explicit align.
+    /// Padding scalar, defaulting to space. Parsing sets a nondefault fill only with
+    /// explicit alignment; direct construction can bypass that grammar constraint.
     pub fill: char,
-    /// Explicit alignment (numbers default right, text left).
+    /// Explicit alignment; `None` defaults to right for numbers and left for text.
     pub align: Option<FormatAlign>,
     /// `+`: always show the sign.
     pub plus: bool,
     /// `0`: zero-pad after the sign.
     pub zero: bool,
-    /// Minimum width in scalars (grows to fit, never truncates numbers).
+    /// Minimum width in Unicode scalars; `None` adds no minimum. Width never truncates
+    /// a number or text; text truncation is controlled separately by precision.
     pub width: Option<usize>,
-    /// `.N`: precision on numbers, maximum length on text.
+    /// `.N`: fractional digits for numbers, maximum scalar count for text. `None`
+    /// selects the renderer's ordinary/shortest form; `Some(0)` is explicit zero precision.
     pub precision: Option<usize>,
-    /// Number presentation kind.
+    /// Optional numeric kind; `None` selects ordinary decimal/float presentation.
     pub kind: Option<FormatKind>,
 }
 
@@ -106,7 +109,9 @@ impl Default for LayoutSpec {
     }
 }
 
-/// A parsed `¶` spec.
+/// A grammatically parsed specification, not proof of compatibility with a subject.
+///
+/// Pair with [`validate_format_spec`] before selecting a renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatSpec {
     /// `[fill][align][sign][0][width][.precision][kind]`.
@@ -115,7 +120,7 @@ pub enum FormatSpec {
     Preset(InstansPreset),
 }
 
-/// What the left side of `¶` is, as far as formatting cares.
+/// Built-in subject category used to validate permitted format controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatSubject {
     /// Signed integers (`numerus`, `i8`…`i64`, `inf`, signed `modulus<W>`).
@@ -128,7 +133,7 @@ pub enum FormatSubject {
     Text,
     /// `instans` of any precision.
     Instans,
-    /// `d64`: exact digits, precision rounds half-even (F4).
+    /// `d64`: exact decimal digits, with half-even precision rounding.
     Decimal,
     /// Anything else; user types format through an ordinary function.
     Unsupported,
@@ -137,12 +142,19 @@ pub enum FormatSubject {
 /// One named part of the spec pattern, for diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatSpecPart {
+    /// Padding character before an explicit alignment marker.
     Fill,
+    /// Explicit left, right, or center alignment.
     Align,
+    /// Forced plus-sign control.
     Sign,
+    /// Sign-aware zero-padding control.
     Zero,
+    /// Minimum rendered scalar count.
     Width,
+    /// Fractional digits or text truncation count.
     Precision,
+    /// Numeric radix or scientific presentation.
     Kind,
 }
 
@@ -175,6 +187,7 @@ pub enum FormatSpecError {
     PresetNotAllowed,
 }
 
+/// Recognize only the three alignment scalars, so a preceding scalar can serve as fill.
 fn align_of(c: char) -> Option<FormatAlign> {
     match c {
         '<' => Some(FormatAlign::Left),
@@ -184,6 +197,8 @@ fn align_of(c: char) -> Option<FormatAlign> {
     }
 }
 
+/// Consume an ASCII decimal field; absent digits return `None`, while a value outside
+/// `u32` is malformed. The parser uses this bound for both width and precision.
 fn digits(chars: &[char], at: &mut usize) -> Result<Option<usize>, FormatSpecError> {
     let start = *at;
     while chars.get(*at).is_some_and(char::is_ascii_digit) {
@@ -198,11 +213,16 @@ fn digits(chars: &[char], at: &mut usize) -> Result<Option<usize>, FormatSpecErr
         .map_err(|_| FormatSpecError::Malformed)
 }
 
-/// Parse a spec's text. Validation against the subject is [`validate_format_spec`].
+/// Parse specification text without checking which subject will be formatted.
+///
+/// Empty text yields the default layout. Preset names are exact and case-sensitive. Fill is
+/// one Unicode scalar followed by alignment; width and precision are ASCII decimal values
+/// limited to `u32::MAX`. There is no whitespace trimming or resource-budget check. Even
+/// combinations rejected by [`validate_format_spec`] can parse successfully.
 ///
 /// # Errors
-///
-/// [`FormatSpecError::Malformed`] when the text does not follow the pattern.
+/// Returns [`FormatSpecError::Malformed`] for trailing text, unknown kinds, missing precision
+/// digits, or a width/precision field outside `u32`.
 pub fn parse_format_spec(text: &str) -> Result<FormatSpec, FormatSpecError> {
     match text {
         "iso" => return Ok(FormatSpec::Preset(InstansPreset::Iso)),
@@ -213,6 +233,7 @@ pub fn parse_format_spec(text: &str) -> Result<FormatSpec, FormatSpecError> {
     let chars: Vec<char> = text.chars().collect();
     let mut spec = LayoutSpec::default();
     let mut at = 0;
+    // Prefer fill+alignment over a lone alignment so `<<` can mean '<' fill, left aligned.
     if let Some(align) = chars.get(1).copied().and_then(align_of) {
         spec.fill = chars[0];
         spec.align = Some(align);
@@ -250,14 +271,18 @@ pub fn parse_format_spec(text: &str) -> Result<FormatSpec, FormatSpecError> {
     Ok(FormatSpec::Layout(spec))
 }
 
-/// Check a parsed spec against its subject (pass 2, D2.2).
+/// Check subject compatibility after parsing; does not render or normalize a layout.
 ///
-/// `Unsupported` subjects are the caller's to reject first; here they accept
-/// nothing.
+/// Numbers admit sign and padding. Integers disallow precision with a radix kind; floats
+/// and decimals disallow radix kinds entirely. Text disallows sign, zero padding, and kind.
+/// Zero padding and explicit alignment are mutually exclusive for every subject. `instans`
+/// requires a named preset and other subjects refuse presets. Callers should reject
+/// `Unsupported` before this call; no spec is accepted for it.
 ///
 /// # Errors
-///
-/// The first part that does not fit the subject.
+/// Returns the first incompatible part or preset category. Preset compatibility is checked
+/// before layout parts, then zero/alignment conflict before subject-specific restrictions.
+/// Directly constructed layouts are not re-parsed for grammar or bounded for allocation.
 pub fn validate_format_spec(
     spec: &FormatSpec,
     subject: FormatSubject,
@@ -313,7 +338,14 @@ pub fn validate_format_spec(
     }
 }
 
-/// Classify a type as a `¶` subject.
+/// Classify a type as a built-in formatting subject without changing its type arena.
+///
+/// Aliases and references are transparent. Non-builtin carriers, errors, and inference holes
+/// return `Unsupported`; numeric width distinguishes signed, unsigned, decimal, and float.
+///
+/// # Panics
+/// Panics if `ty` or a traversed payload is outside `types`. Alias/reference chains must
+/// terminate; this classification does not detect cycles.
 #[must_use]
 pub fn format_subject(types: &TypeTable, ty: TypeId) -> FormatSubject {
     let (_, payload) = types.peel_access_marker(ty);
@@ -332,13 +364,13 @@ pub fn format_subject(types: &TypeTable, ty: TypeId) -> FormatSubject {
     }
 }
 
+/// Map storage width to the layout family, keeping decimal and unbounded carriers distinct.
 fn numerus_subject(width: NumericWidth) -> FormatSubject {
     if width.is_decimal() {
         FormatSubject::Decimal
     } else if width.is_unbounded() {
-        // Ruling 42: `inf` takes the signed integer specs exactly as `int`
-        // does (radix kinds, width, fill, sign, precision); it is a signed
-        // subject whose value renders through `render_magnus`.
+        // Unbounded integer storage changes digit rendering, not the admitted layout parts.
+        // Keep its subject signed; render_magnus supplies the arbitrary-precision path.
         FormatSubject::Signed
     } else if width.is_unsigned_int() {
         FormatSubject::Unsigned
@@ -349,7 +381,8 @@ fn numerus_subject(width: NumericWidth) -> FormatSubject {
 
 /// Apply sign, zero-pad, fill and alignment to a rendered body.
 ///
-/// `zero_ok` is false for non-finite floats, which pad with the fill instead.
+/// `zero_ok` is false for text and non-finite floats: padding must use fill rather than
+/// introduce digits that would change or misrepresent the displayed body.
 fn finish(
     sign: &str,
     body: &str,
@@ -374,6 +407,7 @@ fn finish(
     }
 }
 
+/// Keep sign separate from magnitude so zero padding goes after it, unlike ordinary fill.
 fn sign_of(negative: bool, plus: bool) -> &'static str {
     if negative {
         "-"
@@ -384,11 +418,12 @@ fn sign_of(negative: bool, plus: bool) -> &'static str {
     }
 }
 
-/// Render an integer (signed or unsigned values both fit `i128`).
+/// Render a fixed-width integer using a layout validated for signed/unsigned integers.
 ///
-/// Radix kinds print sign plus magnitude digits, never two's complement
-/// (`-42 ¶ "x"` = `-2a`, D2.7). Precision pads with fractional zeros
-/// (`42 ¶ ".2"` = `42.00`, D2.4). `e` renders through the float path.
+/// All `i64`/`u64` runtime values fit this `i128` input. Radix kinds print sign and magnitude,
+/// never two's complement (`-42` with `x` becomes `-2a`). Precision appends fractional zeros;
+/// scientific notation converts the magnitude to `f64` and can lose large-integer digits.
+/// Width is a minimum, with right alignment by default. No validation is performed here.
 #[must_use]
 pub fn render_integer(value: i128, spec: &LayoutSpec) -> String {
     let magnitude = value.unsigned_abs();
@@ -415,11 +450,13 @@ pub fn render_integer(value: i128, spec: &LayoutSpec) -> String {
     )
 }
 
-/// Render an unbounded integer (`inf`, ruling 42): the same layout rules as
-/// [`render_integer`] over a `Magnus` of any size. Radix kinds print sign plus
-/// magnitude digits (`-42 ¶ "x"` = `-2a`), and `e` renders the exact digits
-/// as a coefficient and exponent (a value the `f64` path can hold renders
-/// exactly as [`render_integer`] would).
+/// Render an unbounded integer with a layout validated for signed integers.
+///
+/// Ordinary and radix output use exact magnitude digits, with the same sign and padding
+/// rules as [`render_integer`]. Scientific output uses `f64` formatting while conversion is
+/// finite. Beyond that range it builds a coefficient from exact decimal digits, truncating
+/// to an explicit precision and padding zeros rather than rounding discarded digits.
+/// No validation or bit-length budget is applied here.
 #[must_use]
 pub fn render_magnus(value: &Magnus, spec: &LayoutSpec) -> String {
     let magnitude = value.abs();
@@ -445,7 +482,8 @@ pub fn render_magnus(value: &Magnus, spec: &LayoutSpec) -> String {
     )
 }
 
-/// `d.ddde<exp>` from the exact decimal digits of a non-negative integer.
+/// Scientific integer output: preserve the ordinary float formatter while it is finite,
+/// then fall back to decimal-string construction when the magnitude exceeds `f64` range.
 fn scientific_digits(magnitude: &Magnus, precision: Option<usize>) -> String {
     let float = magnitude.to_f64();
     if float.is_finite() {
@@ -475,6 +513,7 @@ fn scientific_digits(magnitude: &Magnus, precision: Option<usize>) -> String {
     format!("{coefficient}e{exponent}")
 }
 
+/// Use Rust's lower-exponent formatter for finite numeric scientific presentation.
 fn scientific(magnitude: f64, precision: Option<usize>) -> String {
     match precision {
         Some(p) => format!("{magnitude:.p$e}"),
@@ -482,10 +521,15 @@ fn scientific(magnitude: f64, precision: Option<usize>) -> String {
     }
 }
 
-/// Render a float. `display` renders a non-negative finite value with no
-/// precision and no kind (the target's ordinary `fractus` display).
+/// Render a float with a layout validated for the float subject.
 ///
-/// `NaN`, `∞`, `-∞` ignore precision and kind and never zero-pad (D2.7).
+/// `display` is called exactly once only for a finite value with neither kind nor precision;
+/// it receives the non-negative magnitude, including positive zero, and should supply the
+/// consumer's ordinary float body without a sign. Precision/scientific paths use Rust float
+/// formatting instead. The original sign, including negative zero, is restored separately.
+/// NaN prints `NaN` without a sign; infinities print `∞` with the applicable sign. Non-finite
+/// values ignore kind/precision and use fill rather than zero padding. No validation occurs
+/// here; panics/effects from the supplied callback propagate to the caller.
 #[must_use]
 pub fn render_float(value: f64, spec: &LayoutSpec, display: impl FnOnce(f64) -> String) -> String {
     if value.is_nan() {
@@ -505,16 +549,17 @@ pub fn render_float(value: f64, spec: &LayoutSpec, display: impl FnOnce(f64) -> 
     finish(sign, &body, spec, FormatAlign::Right, true)
 }
 
-/// Render an exact decimal `carrier × 10^-scale` (`d64`, F4 ruling).
+/// Render the exact decimal `carrier * 10^-scale` using a decimal-validated layout.
 ///
 /// A spec prints exactly what it says: `.N` rounds the exact digits half-even
 /// to `N` fraction digits and pads with zeros when the value has fewer
 /// (`12.5 ¶ ".2"` = `12.50`); with no precision the shortest form prints
 /// (trailing fraction zeros dropped, `12.50` is `12.5`, `3.00` is `3`). Sign,
-/// zero, fill, align and width behave as for floats. The sign is the value's
-/// sign, so a negative value that rounds to zero prints `-0.0`, as a float
-/// does. The kind is validated before rendering; scientific output is rendered
-/// from the exact digits.
+/// zero, fill, align and width behave as for floats. The original carrier sign is retained,
+/// so a negative value rounded to zero still has a minus sign (`-0` at zero precision,
+/// `-0.0` at precision one). Scientific output uses exact digits and half-even rounding,
+/// without float conversion. The caller must validate kind compatibility beforehand and
+/// bound scale/precision/width if allocations must be limited; this function does not.
 #[must_use]
 pub fn render_decimal(carrier: i128, scale: u32, spec: &LayoutSpec) -> String {
     let magnitude = carrier.unsigned_abs();
@@ -603,6 +648,8 @@ fn scientific_decimal(magnitude: u128, mut scale: u32, precision: Option<usize>)
             let dropped = digits.len() - significant_digits;
             normalized_magnitude = round_half_even_pow10(normalized_magnitude, dropped);
             digits = normalized_magnitude.to_string();
+            // Rounding can carry into a new leading digit (9.99 -> 10.0). Restore the
+            // requested coefficient length while moving that carry into the exponent.
             while digits.len() > significant_digits && digits.ends_with('0') {
                 digits.pop();
                 exponent += 1;
@@ -627,7 +674,12 @@ fn scientific_decimal(magnitude: u128, mut scale: u32, precision: Option<usize>)
     }
 }
 
-/// Render text: `.N` truncates to N scalars; width counts scalars (D2.7).
+/// Render text with a layout validated for text: truncate first, then pad to minimum width.
+///
+/// Precision is a maximum Unicode scalar count, not a byte or grapheme count; `None` keeps
+/// all text. Width counts the resulting scalars. Default alignment is left; a center layout
+/// places odd excess padding on the right. Numeric controls must have been rejected before
+/// this call and are not revalidated here.
 #[must_use]
 pub fn render_text(value: &str, spec: &LayoutSpec) -> String {
     let body: String = match spec.precision {
@@ -640,7 +692,10 @@ pub fn render_text(value: &str, spec: &LayoutSpec) -> String {
 /// Derive a preset's text from the value's full ISO wire
 /// (`[±]YYYY…-MM-DDTHH:MM:SS[.fff]Z`).
 ///
-/// `date` is everything before `T`; `time` is the eight characters after it.
+/// `date` is everything before the first `T`; `time` is up to eight Unicode scalars after
+/// it, omitting subseconds. `iso` returns the input unchanged. This is slicing, not timestamp
+/// validation: with no `T`, date is the whole input and time is empty. The caller must supply
+/// a canonical UTC wire if UTC/preset correctness is required.
 #[must_use]
 pub fn render_instans_preset(iso: &str, preset: InstansPreset) -> String {
     let (date, time) = iso.split_once('T').unwrap_or((iso, ""));

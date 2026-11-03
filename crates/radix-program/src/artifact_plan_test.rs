@@ -1,6 +1,9 @@
 use super::*;
-use crate::analyze::{AnalyzedProgram, analyze_package};
+use crate::analyze::AnalyzedProgram;
+#[cfg(feature = "hir-python")]
+use crate::analyze::analyze_package;
 use crate::discovery::PackageSpec;
+#[cfg(feature = "hir-python")]
 use crate::test_support::test_analysis_seams;
 use crate::{MANIFEST_FILE, lockfile};
 use radix_module::codegen::Target;
@@ -138,14 +141,18 @@ fn plan_package_go_and_ts_are_supported_seams() {
     let package = empty_package("/tmp/g4-plan-go");
     let go = plan_package(&package, Target::HirGo);
     let ts = plan_package(&package, Target::HirTypeScript);
+    #[cfg(feature = "hir-python")]
     let python = plan_package(&package, Target::HirPython);
     let haskell = plan_package(&package, Target::HirHaskell);
     assert!(go.supported);
     assert_eq!(go.target, "go");
     assert!(ts.supported);
     assert_eq!(ts.target, "ts");
-    assert!(python.supported);
-    assert_eq!(python.target, "python");
+    #[cfg(feature = "hir-python")]
+    {
+        assert!(python.supported);
+        assert_eq!(python.target, "python");
+    }
     // Haskell declines through the plan gate: its codegen rejects imports by
     // name, so sibling units cannot assemble (the rejection names the cause).
     assert!(!haskell.supported);
@@ -160,6 +167,20 @@ fn plan_package_go_and_ts_are_supported_seams() {
     );
 }
 
+#[cfg(not(feature = "hir-python"))]
+#[test]
+fn plan_package_python_requires_python_feature() {
+    let plan = plan_package(&empty_package("g4-plan-python-disabled"), Target::HirPython);
+    assert!(!plan.supported);
+    assert_eq!(plan.target, "python");
+    assert!(
+        plan.rejection
+            .as_deref()
+            .is_some_and(|why| why.contains("hir-python"))
+    );
+}
+
+#[cfg(feature = "hir-python")]
 #[test]
 fn plan_package_python_uses_analyzed_module_identities() {
     let root = temp_dir("python-modules");

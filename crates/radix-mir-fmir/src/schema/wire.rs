@@ -1,52 +1,75 @@
+//! Wire form of the complete device program carried by an FMIR image.
+//!
+//! This module owns the serialized shapes only: plain serde data types that
+//! mirror `radix_mir::device_program::DeviceProgram` (the single-writer
+//! schema authority) field-for-field, plus one fail-closed admission guard
+//! for carried sub-window projections. The wire carries the complete
+//! program — kernel declarations with their typed plans, the ordered launch
+//! sequence, the program lifetime, the explicit result buffers, and the
+//! semantic facts (value identities, generations, roots, dependency edges,
+//! companion relations, initialization and observation policies) that the
+//! decode boundary checks instead of reconstructing.
+//!
+//! Boundary: the producer that projects MIR into these types lives in the
+//! `faber` crate's device-package assembly; the types are embedded in
+//! [`crate::schema::FmirDeviceProgramSection`], encoded by the `fmir-text`
+//! (TOML) and `fmir` (postcard) codecs, and hashed through
+//! [`crate::schema::canonical_program_bytes`] as the same-package identity
+//! substrate, so both codecs must serialize one program to identical bytes.
+//! Wire-level semantic admission (`validate_wire_program`) lives in the
+//! sibling `schema::validate` module and runs at the decode boundary, next
+//! to the nested-version ratchet [`crate::schema::WIRE_DEVICE_PROGRAM_VERSION`].
+//!
+//! Invariants: every struct uses `serde(deny_unknown_fields)`, so an older
+//! consumer fails closed on a newer field instead of silently dropping it;
+//! there is no compatibility decoder. Identity laws hold across the wire:
+//! one (buffer id, content version) names one allocation identity and one
+//! element count; a semantic-value row is unique per carried origin; and
+//! data-flow topology (roots and dependency edges) is carried explicitly,
+//! never re-derived from launch order or naming conventions.
+//!
+//! Failures and effects: constructing these types is infallible and has no
+//! side effects; the admission guard here returns plain `String` errors,
+//! while the decode boundary reports violations as structured
+//! `FmirImageError` values. Nothing in this module reads files, launches
+//! tools, or mutates shared state.
+
 use serde::{Deserialize, Serialize};
 
-// ---------------------------------------------------------------------------
-// The typed complete device program (S3-A4 / N3.3)
-// ---------------------------------------------------------------------------
-//
-// Mirrors the radix-mir `device_program::DeviceProgram` schema field-for-field
-// (the S1-1 shared-schema authority) so the wire carries the COMPLETE program:
-// kernels (function id, entry, plan, typed resources, launch), launches
-// (ordered; may be >1 per kernel), the program lifetime, and the explicit
-// result buffers. Per-resource access and the content version are distinct
-// fields (the 4-axis separation, N3.4); data-flow edges derive
-// deterministically from the complete access + launches (the source facts are
-// on the wire), so the host never re-derives topology from launch order or a
-// slot-role string.
-//
-// Stage 3R (U1, S3–S7) extends the typed program with the F1–F7 carried
-// facts: a semantic-value table + per-buffer identity (F1), explicit value
-// generations per slot (F2), carried roots + dependency edges (F3), the
-// lossless companion relation (F4), and the initialization / observation axes
-// (F5/F6). `deny_unknown_fields` admission means an old consumer never
-// silently ignores these sections.
-
-/// The complete device program (wire form).
+/// The complete device program in wire form: every kernel, every launch,
+/// the lifetime regime, and the declared results, plus the carried semantic
+/// facts a consumer admits rather than infers. A program is accepted only
+/// after the wire-level validation at the decode boundary passes.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireDeviceProgram {
-    /// Ordered kernel declarations.
+    /// Ordered kernel declarations, indexed by each launch's `kernel_index`.
     pub kernels: Vec<WireKernelUnit>,
     /// Ordered launch sequence (a kernel may be launched more than once).
     pub launches: Vec<WireLaunchUnit>,
     /// Program execution-lifetime regime.
     pub lifetime: WireProgramLifetime,
-    /// Explicit multi-output result buffers.
+    /// Explicit multi-output result buffers: the declared observation
+    /// points the host reads back.
     pub results: Vec<WireResultBuffer>,
-    /// Carried semantic-value table (F1): one row per stable value identity.
+    /// Carried semantic-value table: one row per stable value identity
+    /// (see [`WireSemanticValue`]).
     pub semantic_values: Vec<WireSemanticValue>,
-    /// Declared legal execution roots — launch ids the host may start from
-    /// (F3). Never inferred from kernel declaration order.
+    /// Declared legal execution roots — launch ids the host may start from.
+    /// Never inferred from kernel declaration order.
     pub roots: Vec<u32>,
-    /// Carried producer/consumer dependency edges (F3).
+    /// Carried producer/consumer dependency edges between launches (see
+    /// [`WireDependencyEdge`]).
     pub dependencies: Vec<WireDependencyEdge>,
-    /// Lossless primal/companion relation rows (F4/S7).
+    /// Lossless primal/companion relation rows (see
+    /// [`WireCompanionRelation`]).
     pub relations: Vec<WireCompanionRelation>,
 }
 
-/// One carried semantic value (F1): the stable identity plus the origin fact
-/// it is derived from. Two unrelated same-name/same-shape values are distinct
-/// rows; two rows minted from one origin would alias and fail admission.
+/// One carried semantic value: the stable identity plus the origin fact it
+/// is derived from. Two unrelated same-name/same-shape values are distinct
+/// rows; two rows minted from one origin would alias — wire admission
+/// rejects a duplicated id and a duplicated origin alike.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireSemanticValue {
@@ -71,7 +94,7 @@ pub enum WireSemanticValueOrigin {
     Synthetic { label: String },
 }
 
-/// One carried producer/consumer dependency edge (F3).
+/// One carried producer/consumer dependency edge between two launches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireDependencyEdge {
@@ -85,8 +108,8 @@ pub struct WireDependencyEdge {
     pub version: u32,
 }
 
-/// One lossless primal/companion relation row (F4/S7): selected inputs with
-/// the gradient-to-primal identity, selected outputs, and device-residency.
+/// One lossless primal/companion relation row: selected inputs with the
+/// gradient-to-primal identity, selected outputs, and device residency.
 /// Duplicate or contradictory rows fail admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,7 +136,7 @@ pub enum WireCompanionDerivativeKind {
     ReverseModeVjp,
 }
 
-/// One selected differentiable input (F4).
+/// One selected differentiable input of a companion relation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireCompanionSelectedInput {
@@ -127,7 +150,7 @@ pub struct WireCompanionSelectedInput {
     pub gradient_slot: u32,
 }
 
-/// One selected primal output (F4).
+/// One selected primal output of a companion relation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireCompanionSelectedOutput {
@@ -149,8 +172,8 @@ pub struct WireKernelUnit {
     pub entry: String,
     /// Shared algorithmic recipe (elementwise, matmul, reduction). A
     /// rank-extension tensor-tensor add kernel carries its typed broadcast
-    /// fact inside the plan (the S6-C2 `RankExtensionAdd` variant) — the
-    /// plan is a program fact, never dropped on the wire.
+    /// fact inside the plan — the plan is a program fact, never dropped on
+    /// the wire.
     pub plan: WireCollectionKernelPlan,
     /// Typed buffer slots bound by this kernel.
     pub resources: Vec<WireDeviceResource>,
@@ -158,7 +181,7 @@ pub struct WireKernelUnit {
     pub launch: WireKernelLaunchPlan,
 }
 
-/// The typed broadcast fact carried on the wire (S6-C2), mirroring
+/// The typed broadcast fact carried on the wire, mirroring
 /// `radix_mir::abi::MirRankExtensionBroadcast`: the operand/result shapes
 /// and the broadcast declaration of a rank-extension elementwise op.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,8 +197,8 @@ pub struct WireBroadcastFact {
     pub declaration: WireBroadcastDeclaration,
 }
 
-/// How a tensor operand is broadcast against its elementwise peer (A3: the
-/// declaration is a carried fact, never derived from source spelling).
+/// How a tensor operand is broadcast against its elementwise peer: the
+/// declaration is a carried fact, never derived from source spelling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireBroadcastDeclaration {
@@ -184,10 +207,10 @@ pub enum WireBroadcastDeclaration {
     RankExtension,
 }
 
-/// A typed buffer slot bound to a kernel: identity + content version +
-/// binding + slot access (the 4-axis separation keeps access a distinct
-/// field from role/lifetime, N3.4), plus the F2 generation this slot
-/// consumes/produces and the F5 initialization policy that governs the
+/// A typed buffer slot bound to a kernel: identity, content version,
+/// binding, and slot access — four separate axes, so access is never
+/// implied by role or lifetime — plus the value generation this slot
+/// consumes/produces and the initialization policy that governs the
 /// buffer's storage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,12 +223,14 @@ pub struct WireDeviceResource {
     pub binding: WireBinding,
     /// Slot read/write access.
     pub access: WireResourceAccess,
-    /// Explicit value generation (F2): a write slot produces this generation;
-    /// a read slot consumes it; a read-write slot produces it and consumes
-    /// the previous one. Generation 0 (unset) is rejected.
+    /// Explicit value generation: a write slot produces this generation; a
+    /// read slot consumes it; a read-write slot produces it and consumes
+    /// the previous one. A read at generation 0 names the separately
+    /// initialized initial value; write and read-write slots must produce
+    /// generations 1 or greater.
     pub generation: u32,
-    /// Independent initialization axis (F5): how the buffer's storage is
-    /// brought to its first defined state — never derived from role/lifetime.
+    /// Independent initialization axis: how the buffer's storage is brought
+    /// to its first defined state — never derived from role or lifetime.
     pub initialization: WireInitializationPolicy,
 }
 
@@ -223,7 +248,8 @@ pub struct WireBufferIdentity {
     pub storage: WireStorageLayout,
     /// How long the storage lives.
     pub lifetime: WireBufferLifetime,
-    /// The stable semantic value identity this buffer holds (F1).
+    /// The stable semantic value identity this buffer holds; one buffer
+    /// holds one value, enforced at admission.
     pub semantic_value: u32,
 }
 
@@ -233,8 +259,7 @@ pub struct WireBufferIdentity {
 pub struct WireBufferVersion {
     /// Monotonic version number within the buffer (≥ 1).
     pub version: u32,
-    /// Element-type spelling of this version's shape (the campaign dtype
-    /// surface; "f32" for this delivery).
+    /// Element-type spelling of this version's shape (e.g. `"f32"`).
     pub element_ty: String,
     /// Element count of this version's shape.
     pub element_count: u64,
@@ -242,15 +267,15 @@ pub struct WireBufferVersion {
     /// (declaration-order literal dims) the producer stamped on this
     /// version; `None` when the buffer binds no declared tensor parameter.
     /// Carried beside `element_count` because the flattened count cannot
-    /// distinguish `[4,4]` from `[16]` (the wire-shape widening); admitted
-    /// fail-closed against the count.
+    /// distinguish `[4,4]` from `[16]`; admission rejects a carried shape
+    /// whose product disagrees with the count.
     pub shape: Option<Vec<u64>>,
-    /// The producer-defined reduced-buffer projection (council-8 CB-3):
-    /// present when this version is the reduced output of an axis
-    /// reduction — the mapping a keep-dims consumer uses to address the
-    /// reduced buffer. Serialized explicitly (no silent default): an
-    /// `AxisReduction` producer stamps it on the reduced buffer version and
-    /// every consumer binding that version reads the carried fact.
+    /// The producer-defined reduced-buffer projection: present when this
+    /// version is the reduced output of an axis reduction — the mapping a
+    /// keep-dims consumer uses to address the reduced buffer. Serialized
+    /// explicitly (no silent default): an `AxisReduction` producer stamps
+    /// it on the reduced buffer version and every consumer binding that
+    /// version reads the carried fact.
     pub reduced_projection: Option<WireReducedProjection>,
 }
 
@@ -276,27 +301,41 @@ pub struct WireKernelLaunchPlan {
     pub workgroup_count: WireWorkgroupCount,
 }
 
+/// Threads (lanes) per workgroup on each local axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireWorkgroupSize {
+    /// Lanes along the local x axis.
     pub x: u32,
+    /// Lanes along the local y axis; one for a one-dimensional workgroup.
     pub y: u32,
+    /// Lanes along the local z axis; one for a one-dimensional workgroup.
     pub z: u32,
 }
 
+/// Logical dispatch coverage per axis, before collection-op-aware
+/// workgroup conversion. Most kernels count invocations; matmul-family
+/// signatures count output tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireDispatchSize {
+    /// Logical coverage along x, in invocations or tiles per the recipe.
     pub x: u64,
+    /// Logical coverage along y; one for a one-dimensional dispatch.
     pub y: u64,
+    /// Logical coverage along z; one for a one-dimensional dispatch.
     pub z: u64,
 }
 
+/// The workgroup counts the host launches, derived from the dispatch plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireWorkgroupCount {
+    /// Workgroups along the global x axis.
     pub x: u64,
+    /// Workgroups along the global y axis.
     pub y: u64,
+    /// Workgroups along the global z axis.
     pub z: u64,
 }
 
@@ -322,32 +361,31 @@ pub struct WireResultBuffer {
     pub role: WireBufferRole,
     /// The launch that produced the observed version.
     pub produced_by: u32,
-    /// The explicit observation fact (F5/F6): this row is a DECLARED
-    /// observation point. A writable intermediate or persistent state is a
-    /// result only through this fact — never because it is writable.
+    /// The explicit observation fact: this row is a DECLARED observation
+    /// point. A writable intermediate or persistent state is a result only
+    /// through this fact — never because it is writable.
     pub observation: WireObservationFact,
 }
 
-/// The explicit observation fact of a result row (F5/F6): the value is read
-/// back at a declared completion boundary, decoupled from role and lifetime.
-/// The fact also carries the **observation cadence** (S5A-U1): whether the
-/// declared observation is read back every step
-/// ([`PerStep`](WireObservationCadence::PerStep) — e.g. the loss) or once after
-/// the step loop ([`EndOfRun`](WireObservationCadence::EndOfRun) — e.g. the
-/// final forward,
-/// gradients, params).
+/// The explicit observation fact of a result row: the value is read back
+/// at a declared completion boundary, decoupled from role and lifetime.
+/// The fact also carries the observation cadence: whether the declared
+/// observation is read back every step
+/// ([`PerStep`](WireObservationCadence::PerStep) — e.g. the loss) or once
+/// after the step loop ([`EndOfRun`](WireObservationCadence::EndOfRun) —
+/// e.g. the final forward, gradients, params).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireObservationFact {
     /// The launch whose completion boundary makes the observation valid.
     pub at_launch: u32,
-    /// The declared observation cadence (S5A-U1): `PerStep` or `EndOfRun`.
+    /// The declared observation cadence: `PerStep` or `EndOfRun`.
     pub cadence: WireObservationCadence,
 }
 
-/// The declared observation cadence of a result row (S5A-U1): WHEN a
-/// declared observation is read back — an explicit wire fact, never derived
-/// from the buffer's shape, role, or lifetime.
+/// The declared observation cadence of a result row: WHEN a declared
+/// observation is read back — an explicit wire fact, never derived from
+/// the buffer's shape, role, or lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireObservationCadence {
@@ -370,7 +408,8 @@ impl WireObservationCadence {
     }
 }
 
-/// Independent initialization axis (F5).
+/// Independent initialization axis: how a buffer's storage reaches its
+/// first defined state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireInitializationPolicy {
@@ -418,8 +457,8 @@ impl WireBufferRole {
     }
 }
 
-/// Storage-lifetime class (the frozen three-class enum, N3.4 — no fourth
-/// class by convenience).
+/// Storage-lifetime class — a frozen three-class enum; no fourth class is
+/// added by convenience.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireBufferLifetime {
@@ -447,8 +486,11 @@ impl WireBufferLifetime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireResourceAccess {
+    /// The slot reads the bound version.
     Read,
+    /// The slot writes the bound version.
     Write,
+    /// The slot reads the previous generation and writes this one.
     ReadWrite,
 }
 
@@ -456,17 +498,19 @@ pub enum WireResourceAccess {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireStorageLayout {
+    /// Storage lives in host memory.
     HostOwned,
+    /// Storage lives in device memory behind a handle.
     DeviceHandle,
-    /// MLC-4: sparse backing store (`sparsa` values) — layout fact carried on
-    /// the wire; kernel admission surfaces reject it by name, fail-closed.
+    /// Sparse backing store: a layout fact carried on the wire; kernel
+    /// admission surfaces reject it by name, fail-closed.
     Sparse,
 }
 
 /// Program execution-lifetime regime. A `RepeatingStep` program carries its
 /// **declared step count** (the S5-U5b wire carriage): the number of training
 /// steps the route drives on one session, admitted fail-closed at decode (a
-/// zero count is rejected by [`crate::schema::validate_wire_program`]).
+/// zero count is rejected by `crate::schema::validate_wire_program`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireProgramLifetime {
@@ -484,120 +528,112 @@ pub enum WireProgramLifetime {
 pub enum WireCollectionKernelPlan {
     /// No collection-op recipe (elementwise kernel).
     Elementwise,
-    /// S6-C2: an elementwise kernel whose tensor-tensor add carries the
-    /// typed rank-extension broadcast fact (the `addita_bias` lowering
-    /// `[B,D]` + `[D]`). The fact rides the plan so it is never dropped and
-    /// never inferred (A3); admission validates it fail-closed (A7).
+    /// An elementwise kernel whose tensor-tensor add carries the typed
+    /// rank-extension broadcast fact (a `[B,D]` + `[D]` add). The fact
+    /// rides the plan so it is never dropped and never inferred;
+    /// admission validates it fail-closed.
     RankExtensionAdd(WireBroadcastFact),
     /// Tiled-matmul recipe.
     TiledMatMul(WireMatMulPlan),
-    /// Batched tiled-matmul recipe (U1 head-axis): leading head axes with
-    /// the argument's batch dims a prefix of the receiver's. A distinct
-    /// variant — the rank-2 `TiledMatMul` image is unchanged and a
-    /// batched fact can never decode as rank-2 by omission.
+    /// Batched tiled-matmul recipe: leading head axes with the argument's
+    /// batch dims a prefix of the receiver's. A distinct variant — the
+    /// rank-2 `TiledMatMul` image is unchanged and a batched fact can
+    /// never decode as rank-2 by omission.
     BatchedTiledMatMul(WireBatchedMatMulPlan),
     /// Sequential tree-reduction recipe.
     TreeReduction(WireReductionPlan),
-    /// Rank-2 transpose recipe (S5-U1).
+    /// Rank-2 transpose recipe.
     Transpose(WireTransposePlan),
-    /// Batched transpose recipe (U3 head-axis): leading head axes over the
-    /// swapped trailing `[M, N]`. A distinct variant — the rank-2
-    /// `Transpose` image is unchanged and a batched fact can never decode
-    /// as rank-2 by omission.
+    /// Batched transpose recipe: leading head axes over the swapped
+    /// trailing `[M, N]`. A distinct variant — the rank-2 `Transpose`
+    /// image is unchanged and a batched fact can never decode as rank-2
+    /// by omission.
     BatchedTranspose(WireBatchedTransposePlan),
-    /// Axis-reduction recipe (S6-N1 name freeze; wire mirror lands in S6-C2):
-    /// reduce a tensor over a single axis by `op`. Mirrors
-    /// `kernel_plan::AxisReductionPlan`; admission/resolution is S6-P1.
+    /// Axis-reduction recipe: reduce a tensor over a single axis by `op`.
+    /// Mirrors `kernel_plan::AxisReductionPlan`; admission validates the
+    /// carried projection fail-closed.
     AxisReduction(WireAxisReductionPlan),
-    /// Row-wise softmax recipe (S6-N1 name freeze; wire mirror lands in
-    /// S6-C2): numerically stable softmax over the last (row) axis. Mirrors
-    /// `kernel_plan::RowSoftmaxPlan`; admission/resolution is S6-P1.
+    /// Row-wise softmax recipe: numerically stable softmax over the last
+    /// (row) axis. Mirrors `kernel_plan::RowSoftmaxPlan`.
     RowSoftmax(WireRowSoftmaxPlan),
-    /// Batched row-softmax recipe (U2 head-axis): leading head/query axes
-    /// with the additive mask operand kept as a broadcast fact. A distinct
+    /// Batched row-softmax recipe: leading head/query axes with the
+    /// additive mask operand kept as a broadcast count fact. A distinct
     /// variant — the rank-1/2 `RowSoftmax` image is unchanged and a
     /// batched fact can never decode as rank-2 by omission.
     BatchedRowSoftmax(WireBatchedRowSoftmaxPlan),
-    /// Layer-normalization recipe (S6-N1 name freeze; wire mirror lands in
-    /// S6-C2): row mean/var with optional affine. Mirrors
-    /// `kernel_plan::LayerNormalizationPlan`; admission/resolution is S6-P1.
+    /// Layer-normalization recipe: row mean/variance with optional affine.
+    /// Mirrors `kernel_plan::LayerNormalizationPlan`; the full field set
+    /// (epsilon, affine) is resolved from the const operands.
     LayerNormalization(WireLayerNormalizationPlan),
-    /// Row-gather recipe (GI3-1 name freeze; wire mirror in GI3-1):
-    /// `out[t] = table[ids[t]]` over a rank-2 `[V, D]` table. Mirrors
-    /// `kernel_plan::GatherPlan`; admission/resolution is GI3-1.
+    /// Row-gather recipe: `out[t] = table[ids[t]]` over a rank-2 `[V, D]`
+    /// table. Mirrors `kernel_plan::GatherPlan`; the typed facts resolve
+    /// from the `TensorGather` statement.
     Gather(WireGatherPlan),
-    /// Root-mean-square-normalization recipe (GI3-1 name freeze; wire mirror
-    /// in GI3-1): `x/sqrt(mean(x²)+eps)·γ`, no mean subtraction. Mirrors
-    /// `kernel_plan::RmsNormalizationPlan`; admission/resolution is GI3-1.
+    /// Root-mean-square-normalization recipe: `x/sqrt(mean(x²)+eps)·γ`, no
+    /// mean subtraction. Mirrors `kernel_plan::RmsNormalizationPlan`.
     RmsNormalization(WireRmsNormalizationPlan),
-    /// Rotary-position-embedding recipe (GI3-1 name freeze; wire mirror in
-    /// GI3-1): llama-arch NORM consecutive-pair rotation. Mirrors
-    /// `kernel_plan::RopePlan`; admission/resolution is GI3-1.
+    /// Rotary-position-embedding recipe: llama-architecture consecutive-pair
+    /// rotation. Mirrors `kernel_plan::RopePlan`.
     Rope(WireRopePlan),
-    /// Causal masked-row softmax recipe (GI3-1 name freeze; wire mirror in
-    /// GI3-1): masked row softmax over the causal scores, zero probability
-    /// above the diagonal. Mirrors `kernel_plan::CausalMaskedSoftmaxPlan`;
-    /// admission/resolution is GI3-1.
+    /// Causal masked-row softmax recipe: masked row softmax over the causal
+    /// scores, zero probability above the diagonal. Mirrors
+    /// `kernel_plan::CausalMaskedSoftmaxPlan`.
     CausalMaskedSoftmax(WireCausalMaskedSoftmaxPlan),
-    /// Packed quantized GEMM recipe (R-PACK-01C mechanical mirror of
-    /// `kernel_plan::QuantizedMatMulPlan`). Plan fields only; accepted wire
+    /// Packed quantized GEMM recipe, mirroring
+    /// `kernel_plan::QuantizedMatMulPlan`. Plan fields only; accepted wire
     /// version unchanged.
     QuantizedMatMul(WireQuantizedMatMulPlan),
-    /// Grouped packed GEMM recipe (R-PACK-01C mechanical mirror of
-    /// `kernel_plan::GroupedMatMulPlan`). Plan fields only; accepted wire
-    /// version unchanged.
+    /// Grouped packed GEMM recipe, mirroring `kernel_plan::GroupedMatMulPlan`.
+    /// Plan fields only; accepted wire version unchanged.
     GroupedMatMul(WireGroupedMatMulPlan),
-    /// M3 head-batched attention recipe. The explicit GQA axes, projection
-    /// layout, strides, and rope mode are carried field-for-field.
+    /// Head-batched attention recipe. The explicit grouped-query axes,
+    /// projection layout, strides, and `RoPE` mode are carried
+    /// field-for-field.
     BatchedAttention(WireBatchedAttentionPlan),
-    /// SSM conv1d recipe (R-PACK-01C mechanical mirror of
-    /// `kernel_plan::SsmConv1dPlan`). Plan fields only; accepted wire
-    /// version unchanged.
+    /// SSM conv1d recipe, mirroring `kernel_plan::SsmConv1dPlan`. Plan
+    /// fields only; accepted wire version unchanged.
     SsmConv1d(WireSsmConv1dPlan),
-    /// SSM linear-recurrence scan recipe (R-PACK-01C mechanical mirror of
-    /// `kernel_plan::SsmScanPlan`). Plan fields only; accepted wire version
-    /// unchanged.
+    /// SSM linear-recurrence scan recipe, mirroring `kernel_plan::SsmScanPlan`.
+    /// Plan fields only; accepted wire version unchanged.
     SsmScan(WireSsmScanPlan),
-    /// Lane-form kernel (gpu-reset C4-1): one thread per lane of the domain
-    /// named by `source_resource`'s call-site shape. Mirrors
+    /// Lane-form kernel: one thread per lane of the domain named by
+    /// `source_resource`'s call-site shape. Mirrors
     /// `kernel_plan::CollectionKernelPlan::LaneGrid`.
     LaneGrid(WireLaneGridPlan),
-    /// Single-lane kernel (gpu-reset A2 rung 3): a body with no lane loop,
-    /// launched as one thread. Mirrors
-    /// `kernel_plan::CollectionKernelPlan::SingleLane`.
+    /// Single-lane kernel: a body with no lane loop, launched as one
+    /// thread. Mirrors `kernel_plan::CollectionKernelPlan::SingleLane`.
     SingleLane,
-    /// Whole-grid reduction (gpu-reset C4-8). Mirrors
+    /// Whole-grid reduction. Mirrors
     /// `kernel_plan::CollectionKernelPlan::GridReduce`.
     GridReduce(WireGridReducePlan),
     /// Ordered scan's three launch stages and scratch layout.
     Scan(WireScanPlan),
 }
 
-/// Axis-reduction recipe plan (wire mirror of `kernel_plan::AxisReductionPlan`,
-/// S6-N1 name freeze, S6-C2 wire mirror). The axis comes from the trailing
+/// Axis-reduction recipe plan, the wire mirror of
+/// `kernel_plan::AxisReductionPlan`. The axis comes from the trailing
 /// const operand of the lowering.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireAxisReductionPlan {
-    /// Reduction operator (`Sum` in v1).
+    /// Reduction operator (`Sum` is the only axis-reduction operator
+    /// admitted today).
     pub op: WireReduceOp,
     /// Axis reduced over (from the trailing const operand).
     pub axis: u64,
-    /// The producer-defined reduced-resource projection (council-8 CB-3):
-    /// `axis_extent` (`dims[axis]`) and `inner_stride` (the dim product
-    /// after the axis). Mirrored from
-    /// `radix_mir::abi::ReducedProjection`; carried on the wire so a
-    /// keep-dims consumer of the reduced buffer never reconstructs the
-    /// projection from element count.
+    /// The producer-defined reduced-resource projection: `axis_extent`
+    /// (`dims[axis]`) and `inner_stride` (the dim product after the axis).
+    /// Mirrored from `radix_mir::abi::ReducedProjection`; carried on the
+    /// wire so a keep-dims consumer of the reduced buffer never
+    /// reconstructs the projection from the element count.
     pub projection: WireReducedProjection,
 }
 
-/// The wire mirror of the producer-defined reduced-buffer projection
-/// (council-8 CB-3): `axis_extent` is the reduced-axis dimension
-/// (`dims[axis]`) and `inner_stride` is the product of the dims after the
-/// axis (`1` when the axis is last). Distinguishes equal-dim reductions
-/// (a `[4,4]` axis-0 vs axis-1 reduction both produce 4 elements but map
-/// differently).
+/// The wire mirror of the producer-defined reduced-buffer projection:
+/// `axis_extent` is the reduced-axis dimension (`dims[axis]`) and
+/// `inner_stride` is the product of the dims after the axis (`1` when the
+/// axis is last). Distinguishes equal-dim reductions (a `[4,4]` axis-0 vs
+/// axis-1 reduction both produce 4 elements but map differently).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireReducedProjection {
@@ -607,25 +643,24 @@ pub struct WireReducedProjection {
     pub inner_stride: u64,
 }
 
-/// The named ABI successor of GEA3-WIRE-BUFFER-V1 (GEA3 delivery Amendment
-/// 3, unit GEA3-A1). V1 carries the law that one (buffer id, content
-/// version) names exactly one allocation identity and one element count;
-/// V2 keeps that allocation law and adds sub-window projection facts so a
-/// read or write slot may address a bounded window of the one allocation
-/// instead of minting a second identity. The fact's carrier today is the
-/// GEA3 program-plan envelope (`gea3-program-plan-v1` + this ABI tag); the
-/// production `WireBufferVersion` slot lands with its own unit when the
-/// FMIR image needs to carry it.
+/// The ABI tag `gea3-wire-buffer-v2`, successor of the
+/// `gea3-wire-buffer-v1` buffer-window ABI. V1 carries the law that one
+/// (buffer id, content version) names exactly one allocation identity and
+/// one element count; V2 keeps that allocation law and adds sub-window
+/// projection facts so a read or write slot may address a bounded window
+/// of the one allocation instead of minting a second identity. The fact's
+/// carrier today is a separate program-plan envelope
+/// (`gea3-program-plan-v1` + this ABI tag); the production
+/// `WireBufferVersion` slot in this crate does not carry it yet.
 pub const GEA3_WIRE_BUFFER_ABI_V2: &str = "gea3-wire-buffer-v2";
 
-/// The sub-window projection fact of GEA3-WIRE-BUFFER-V2 (Amendment 3): a
-/// bounded window of one producer buffer — `row_count` rows of
-/// `row_width` contiguous elements at `row_stride` producer-element pitch,
-/// starting at `element_offset`. The window is contiguous when
-/// `row_stride == row_width`; a strided window is a read-side fact only.
-/// `derived_element_count` is carried beside the geometry so the
-/// consumer's bound count and the projection can be cross-checked
-/// fail-closed (the two-truths guard,
+/// The sub-window projection fact: a bounded window of one producer
+/// buffer — `row_count` rows of `row_width` contiguous elements at
+/// `row_stride` producer-element pitch, starting at `element_offset`. The
+/// window is contiguous when `row_stride == row_width`; a strided window
+/// is a read-side fact only. `derived_element_count` is carried beside
+/// the geometry so the consumer's bound count and the projection can be
+/// cross-checked fail-closed (see
 /// [`validate_carried_sub_window_projection`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -671,13 +706,12 @@ impl WireSubWindowProjection {
     }
 }
 
-/// Admit one carried sub-window projection fail-closed (the GEA3-A1
-/// two-truths guard, patterned on `validate_carried_reduced_projection`):
-/// the geometry is positive, `derived_element_count` equals
-/// `row_width · row_count`, the consumer's carried `element_count` equals
-/// that derived count, the window nests inside the producer buffer's own
-/// element count, and a strided window is rejected for write access (a
-/// scattered write cannot be one binding). Errors name the broken law.
+/// Admit one carried sub-window projection fail-closed: the geometry is
+/// positive, `derived_element_count` equals `row_width · row_count`, the
+/// consumer's carried `element_count` equals that derived count, the
+/// window nests inside the producer buffer's own element count, and a
+/// strided window is rejected for write access (a scattered write cannot
+/// be one binding). Errors name the broken law.
 /// # Errors
 /// Returns an error when the input or persisted artifact is invalid.
 pub fn validate_carried_sub_window_projection(
@@ -743,17 +777,17 @@ pub fn validate_carried_sub_window_projection(
     }
 }
 
-/// Row-wise softmax recipe plan (wire mirror of `kernel_plan::RowSoftmaxPlan`,
-/// S6-N1 name freeze, S6-C2 wire mirror). Operates over the last (row) axis.
+/// Row-wise softmax recipe plan, the wire mirror of
+/// `kernel_plan::RowSoftmaxPlan`. Operates over the last (row) axis.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireRowSoftmaxPlan {
-    /// Row axis (the last axis in v1).
+    /// Row axis (the last axis).
     pub axis: u64,
 }
 
-/// Batched row-softmax recipe plan (U2 head-axis; wire mirror of
-/// `kernel_plan::RowSoftmaxBatch`). The leading head/query axes fold into
+/// Batched row-softmax recipe plan, the wire mirror of
+/// `kernel_plan::RowSoftmaxBatch`. The leading head/query axes fold into
 /// the row count; the additive mask operand is kept as a broadcast count
 /// fact. The decode-side admission validates the batch law fail-closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -770,10 +804,9 @@ pub struct WireBatchedRowSoftmaxPlan {
     pub mask_count: Option<u64>,
 }
 
-/// Layer-normalization recipe plan (wire mirror of
-/// `kernel_plan::LayerNormalizationPlan`, S6-N1 name freeze, S6-C2 wire
-/// mirror). The full field set (epsilon, affine) is resolved by S6-P1 from
-/// the const operands.
+/// Layer-normalization recipe plan, the wire mirror of
+/// `kernel_plan::LayerNormalizationPlan`. The full field set (epsilon,
+/// affine) is resolved from the const operands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireLayerNormalizationPlan {
@@ -781,9 +814,9 @@ pub struct WireLayerNormalizationPlan {
     pub axis: u64,
 }
 
-/// Row-gather recipe plan (wire mirror of `kernel_plan::GatherPlan`, GI3-1
-/// name freeze). The typed facts resolve from the `TensorGather` statement:
-/// the rank-2 `[V, D]` table dims and the id-vector length `T`.
+/// Row-gather recipe plan, the wire mirror of `kernel_plan::GatherPlan`.
+/// The typed facts resolve from the `TensorGather` statement: the rank-2
+/// `[V, D]` table dims and the id-vector length `T`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireGatherPlan {
@@ -795,9 +828,8 @@ pub struct WireGatherPlan {
     pub id_count: u64,
 }
 
-/// Root-mean-square-normalization recipe plan (wire mirror of
-/// `kernel_plan::RmsNormalizationPlan`, GI3-1 name freeze). The epsilon
-/// rides as f32 bits (the CCI-1 `epsilon_bits` precedent).
+/// Root-mean-square-normalization recipe plan, the wire mirror of
+/// `kernel_plan::RmsNormalizationPlan`. The epsilon rides as f32 bits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireRmsNormalizationPlan {
@@ -809,9 +841,9 @@ pub struct WireRmsNormalizationPlan {
     pub width: u64,
 }
 
-/// Rotary-position-embedding recipe plan (wire mirror of
-/// `kernel_plan::RopePlan`, GI3-1 name freeze). llama-arch NORM
-/// consecutive-pair rotation; elements beyond `dim` preserved unrotated.
+/// Rotary-position-embedding recipe plan, the wire mirror of
+/// `kernel_plan::RopePlan`. Consecutive-pair rotation; elements beyond
+/// `dim` are preserved unrotated.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireRopePlan {
@@ -821,21 +853,20 @@ pub struct WireRopePlan {
     pub dim: u64,
     /// Row width (the last-axis extent).
     pub width: u64,
-    /// Per-position rotation (GI3-1 amendment): each row rotates at its own
-    /// position via the rank-2 `[rows, dim/2]` tables.
+    /// Per-position rotation: each row rotates at its own position via
+    /// the rank-2 `[rows, dim/2]` tables.
     pub per_row: bool,
     /// The row count (per-row mode; the table row stride).
     pub rows: u64,
-    /// Qwen2 / GPT-NeoX `rotate_half` pairing. Default false keeps llama
-    /// pair-rotate wire payloads unchanged.
+    /// Qwen2 / GPT-NeoX `rotate_half` pairing. Default false keeps
+    /// consecutive-pair wire payloads unchanged.
     #[serde(default)]
     pub rotate_half: bool,
 }
 
-/// Causal masked-row softmax recipe plan (wire mirror of
-/// `kernel_plan::CausalMaskedSoftmaxPlan`, GI3-1 name freeze). Row `i` masks
-/// columns `j > i` (zero probability above the diagonal) before the row
-/// softmax.
+/// Causal masked-row softmax recipe plan, the wire mirror of
+/// `kernel_plan::CausalMaskedSoftmaxPlan`. Row `i` masks columns `j > i`
+/// (zero probability above the diagonal) before the row softmax.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireCausalMaskedSoftmaxPlan {
@@ -845,8 +876,8 @@ pub struct WireCausalMaskedSoftmaxPlan {
     pub cols: u64,
 }
 
-/// Admitted packed storage layouts (R-PACK-01C mechanical mirror of
-/// `radix_mir::abi::PackedStorageLayout`). GGUF spellings are the layout
+/// Admitted packed storage layouts, mirroring
+/// `radix_mir::abi::PackedStorageLayout`. GGUF spellings are the layout
 /// authority; the mirror carries the closed enum, never a filename.
 #[allow(non_camel_case_types)] // GGUF type names are the layout authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -863,12 +894,12 @@ pub enum WirePackedStorageLayout {
     Q5_K,
     /// 6-bit superblock `Q6_K`.
     Q6_K,
-    /// f16 scale + 5-bit (dense-rung).
+    /// f16 scale + 5-bit (dense quantization).
     Q5_0,
 }
 
-/// Packed quantized GEMM plan (R-PACK-01C mechanical mirror of
-/// `kernel_plan::QuantizedMatMulPlan`). Field-for-field; no extra facts.
+/// Packed quantized GEMM plan, the wire mirror of
+/// `kernel_plan::QuantizedMatMulPlan`. Field-for-field; no extra facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireQuantizedMatMulPlan {
@@ -888,8 +919,8 @@ pub struct WireQuantizedMatMulPlan {
     pub workgroup_y: u32,
 }
 
-/// Grouped packed GEMM plan (R-PACK-01C mechanical mirror of
-/// `kernel_plan::GroupedMatMulPlan`). Field-for-field; no extra facts.
+/// Grouped packed GEMM plan, the wire mirror of
+/// `kernel_plan::GroupedMatMulPlan`. Field-for-field; no extra facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireGroupedMatMulPlan {
@@ -911,7 +942,7 @@ pub struct WireGroupedMatMulPlan {
     pub workgroup_y: u32,
 }
 
-/// M3 head-batched attention plan mirror.
+/// Head-batched attention plan mirror.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireBatchedAttentionPlan {
@@ -940,20 +971,26 @@ pub struct WireBatchedAttentionPlan {
     pub decode_outputs_per_workgroup: Option<u64>,
 }
 
-/// Wire spelling of the M3 batched-attention operation kind.
+/// Wire spelling of the batched-attention operation kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireBatchedAttentionKind {
+    /// Query projection.
     ProjectionQ,
+    /// Key projection.
     ProjectionK,
+    /// Value projection.
     ProjectionV,
+    /// Attention scores.
     Scores,
+    /// Score softmax.
     Softmax,
+    /// Context assembly with a sequence-major output.
     ContextSequenceMajor,
 }
 
-/// SSM conv1d plan (R-PACK-01C mechanical mirror of
-/// `kernel_plan::SsmConv1dPlan`). Field-for-field; no extra facts.
+/// SSM conv1d plan, the wire mirror of `kernel_plan::SsmConv1dPlan`.
+/// Field-for-field; no extra facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireSsmConv1dPlan {
@@ -967,8 +1004,8 @@ pub struct WireSsmConv1dPlan {
     pub layout: WirePackedStorageLayout,
 }
 
-/// SSM linear-recurrence scan plan (R-PACK-01C mechanical mirror of
-/// `kernel_plan::SsmScanPlan`). Field-for-field; no extra facts.
+/// SSM linear-recurrence scan plan, the wire mirror of
+/// `kernel_plan::SsmScanPlan`. Field-for-field; no extra facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireSsmScanPlan {
@@ -980,8 +1017,9 @@ pub struct WireSsmScanPlan {
     pub layout: WirePackedStorageLayout,
 }
 
-/// Lane-grid plan (gpu-reset C4-1): mirror of
-/// `CollectionKernelPlan::LaneGrid`. Field-for-field; no extra facts.
+/// Lane-grid plan, the mirror of
+/// `kernel_plan::CollectionKernelPlan::LaneGrid`. Field-for-field; no
+/// extra facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireLaneGridPlan {
@@ -991,8 +1029,9 @@ pub struct WireLaneGridPlan {
     pub rank: u8,
 }
 
-/// Grid-reduce plan (gpu-reset C4-8): mirror of
-/// `CollectionKernelPlan::GridReduce`, with the partial layout flattened.
+/// Grid-reduce plan, the mirror of
+/// `kernel_plan::CollectionKernelPlan::GridReduce`, with the partial
+/// layout flattened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireGridReducePlan {
@@ -1015,9 +1054,9 @@ pub struct WireGridReducePlan {
     pub partial_seen: bool,
 }
 
-/// Scan plan (cluster-scan): mirrors the three-stage
-/// `CollectionKernelPlan::Scan` recipe. The nested section version is bumped
-/// whenever this shape changes.
+/// Scan plan: mirrors the three-stage
+/// `kernel_plan::CollectionKernelPlan::Scan` recipe. The nested section
+/// version is bumped whenever this shape changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireScanPlan {
@@ -1044,8 +1083,8 @@ pub struct WireScanPlan {
 }
 
 /// Rank-2 transpose recipe (`[M,N] → [N,M]`), the wire mirror of
-/// `kernel_plan::TransposePlan` (S5-U1): one thread per output element with
-/// a column-major index remap, no shared memory, no barriers.
+/// `kernel_plan::TransposePlan`: one thread per output element with a
+/// column-major index remap, no shared memory, no barriers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireTransposePlan {
@@ -1059,10 +1098,10 @@ pub struct WireTransposePlan {
     pub dispatch_x: u64,
 }
 
-/// Batched transpose recipe (U3 head-axis): `[batch, M, N] → [batch, N, M]`
-/// under the same elementwise-style 1D contract (the batch folds into the
-/// dispatch extent). The wire admits both codecs' lossless round-trip and
-/// the decode-side admission validates the batch law fail-closed.
+/// Batched transpose recipe: `[batch, M, N] → [batch, N, M]` under the
+/// same elementwise-style 1D contract (the batch folds into the dispatch
+/// extent). The wire admits both codecs' lossless round-trip and the
+/// decode-side admission validates the batch law fail-closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireBatchedTransposePlan {
@@ -1082,8 +1121,10 @@ pub struct WireBatchedTransposePlan {
 /// recipe admits only F32 and BF16 operands; tiles widen into F32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum WireMatMulLayout {
+    /// IEEE-754 binary32 operands.
     #[default]
     F32,
+    /// Brain float 16 operands.
     Bf16,
 }
 
@@ -1117,10 +1158,10 @@ pub struct WireMatMulPlan {
     pub oob_padding: WireOobPaddingPolicy,
 }
 
-/// Batched tiled-matmul recipe (U1 head-axis). Field-for-field with
-/// [`WireMatMulPlan`] plus the batch facts; the wire admits both codecs'
-/// lossless round-trip and the decode-side admission validates the batch
-/// law fail-closed.
+/// Batched tiled-matmul recipe: leading batch (head) axes over the rank-2
+/// recipe. Field-for-field with [`WireMatMulPlan`] plus the batch facts;
+/// the wire admits both codecs' lossless round-trip and the decode-side
+/// admission validates the batch law fail-closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireBatchedMatMulPlan {
@@ -1207,8 +1248,11 @@ pub struct WireBarrierPoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireBarrierPhase {
+    /// Publishes the loads of the shared-memory operand tiles.
     SharedMemoryLoad,
+    /// Publishes one tree-reduction fold step.
     ReductionStep,
+    /// Publishes one inner-product accumulation step.
     InnerProductStep,
 }
 
@@ -1216,6 +1260,7 @@ pub enum WireBarrierPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireOobPaddingPolicy {
+    /// Tail elements beyond the true extent read as zero.
     ZeroFill,
 }
 
@@ -1223,34 +1268,33 @@ pub enum WireOobPaddingPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireReduceOp {
+    /// Additive fold over the tensor elements.
     Sum,
+    /// Additive fold divided by the true tensor length.
     Mean,
     /// Maximum fold over the tensor elements (the `TensorMax` twin; the
     /// Metal tree-reduction emitter carries it — axis-reduction stays
-    /// Sum-only under the CB-W8 allow-list).
+    /// Sum-only under the wire admission allow-list).
     Max,
     /// Minimum fold over the tensor elements (the `TensorMin` twin).
     Min,
 }
 
 // ---------------------------------------------------------------------------
-// Session/cadence wire surface (GI4-2)
+// Session/cadence wire surface
 // ---------------------------------------------------------------------------
 //
-// The versioned cadence/session wire revision (GI4-2; CTO S12; lane queue
-// §2/§5): the GI4-1-frozen session facts ride the accepted wire version as a
-// versioned session surface with its own ratchet + admission — the MD2-W1
-// sibling-field precedent. At introduction, the GI4-2 section did not change
-// the then-current nested device-program or outer package versions; later
-// independent clean breaks may advance either version. The MD2 `distributed`
-// section files are never co-edited. The wire types here mirror the GI4-1
-// frozen public faber crate facts field-for-field (the `session.rs` / `kv_cache.rs`
-// types): the per-invocation input cadence, the workload modes, the session
-// observation cadence, and the typed `KvCacheLayout` carriage.
+// The session facts ride the accepted wire version as a versioned session
+// surface with its own ratchet and admission: the per-invocation input
+// cadence, the workload modes, the session observation cadence, and the
+// typed KV-cache layout carriage. These types are carried by the optional
+// session section of the device image (`FmirSessionSection` in
+// `schema::device`), which is versioned independently of the nested
+// device-program wire version and the outer image version.
 
-/// The per-invocation input cadence wire mirror (GI4-2; the GI4-1
-/// `faber_runtime::session::InputUpdateCadence` freeze — which inputs
-/// update per token versus stay resident across the session).
+/// The per-invocation input cadence of a session input: which inputs are
+/// uploaded once at session creation and stay resident, and which are
+/// updated on every invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireInputUpdateCadence {
@@ -1262,9 +1306,8 @@ pub enum WireInputUpdateCadence {
     PerInvocation,
 }
 
-/// The workload-mode wire mirror (GI4-2; the GI4-1
-/// `faber_runtime::session::InvocationMode` freeze): one prefill step or
-/// one scalar-decode step — the regime label for engine receipts.
+/// The workload-mode wire mirror: one prefill step or one scalar-decode
+/// step — the regime label for engine receipts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireInvocationMode {
@@ -1287,8 +1330,8 @@ impl WireInvocationMode {
     }
 }
 
-/// The observation cadence of the session's declared observation (GI4-2;
-/// lane queue §2) — WHEN the session surface reads its observation back.
+/// The observation cadence of the session's declared observation — WHEN
+/// the session surface reads its observation back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireSessionObservationCadence {
@@ -1310,13 +1353,12 @@ impl WireSessionObservationCadence {
     }
 }
 
-/// The KV cache element dtype wire mirror (GI4-1 §3): the dtype is **closed**
-/// — a dtype change is a contract revision, never a silent widening.
+/// The KV cache element dtype wire mirror: the dtype set is closed — a
+/// dtype change is a contract revision, never a silent widening.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireKvCacheDtype {
-    /// IEEE-754 binary32 (4 bytes per element) — the declared-conversion
-    /// representation for the GI4 row.
+    /// IEEE-754 binary32 (4 bytes per element).
     F32,
 }
 
@@ -1379,7 +1421,8 @@ impl WireKvCacheAttentionFamily {
 }
 
 /// Capacity policy of the logical cache. Runtime cursor and allocation/view
-/// state do not belong here; KV-B carries those facts separately.
+/// state do not belong here; the executor-plan surface carries those facts
+/// separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireKvCacheCapacityPolicy {
@@ -1420,11 +1463,12 @@ impl WireKvCacheRopePairing {
 
 /// Version-2 static KV-cache semantic record.
 ///
-/// This is deliberately only the model/cache meaning shared by Gradus and
-/// Radix. It carries distinct K/V dtype facts, dimensions, layout and
-/// attention choices, fixed-capacity semantics, and typed `RoPE` facts. It does
-/// **not** carry a runtime cursor, buffer identity, allocation or view, or
-/// backend binding; those facts belong to KV-B's executor-plan surface.
+/// This is deliberately only the model/cache meaning shared between the
+/// compiler and the session consumer. It carries distinct K/V dtype facts,
+/// dimensions, layout and attention choices, fixed-capacity semantics, and
+/// typed `RoPE` facts. It does **not** carry a runtime cursor, buffer
+/// identity, allocation or view, or backend binding; those facts belong to
+/// the executor-plan surface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireKvCacheSemanticV2 {
@@ -1462,9 +1506,9 @@ pub struct WireKvCacheSemanticV2 {
     pub k_stored_post_rope: bool,
 }
 
-/// The KV reserve policy wire mirror (GI4-1 §3): the declared headroom on
-/// top of the deterministic storage figure — a separate fact, never folded
-/// silently into storage.
+/// The KV reserve policy wire mirror: the declared headroom on top of the
+/// deterministic storage figure — a separate fact, never folded silently
+/// into storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireKvReservePolicy {
@@ -1472,33 +1516,32 @@ pub struct WireKvReservePolicy {
     pub bytes: u64,
 }
 
-/// The typed KV-cache layout carriage (GI4-2; GI4-1 §3 / lane queue §2): the
-/// five layout facts (`slots`, `context_length`, `layer_count`,
-/// `kv_head_count`, `head_dim`) plus `dtype` and `reserve_policy`. The
-/// storage byte figure is the layout's own authority (consumed, never
-/// re-derived from dims — `hosts/crates/host-coordinator/src/partition.rs`).
+/// The typed KV-cache layout carriage: the five layout facts (`slots`,
+/// `context_length`, `layer_count`, `kv_head_count`, `head_dim`) plus
+/// `dtype` and `reserve_policy`. The storage byte figure is the layout's
+/// own authority (consumed, never re-derived from the dims).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireKvCacheLayout {
-    /// The sequence-slot count (GI4 begins with 1).
+    /// The sequence-slot count (the carriage begins with a single slot).
     pub slots: u32,
-    /// The maximum context length per slot (the pinned row: ctx 8192).
+    /// The maximum context length per slot.
     pub context_length: u32,
-    /// The transformer layer count (the pinned row: 32).
+    /// The transformer layer count.
     pub layer_count: u32,
-    /// The KV head count per layer (the pinned row: 5, GQA 15/5).
+    /// The KV head count per layer (with grouped-query attention, fewer
+    /// than the query heads).
     pub kv_head_count: u32,
-    /// The head dimension (the pinned row: 64).
+    /// The head dimension.
     pub head_dim: u32,
-    /// The element dtype (closed to `f32` for GI4).
+    /// The element dtype (closed to `f32`).
     pub dtype: WireKvCacheDtype,
     /// The declared reserve policy.
     pub reserve_policy: WireKvReservePolicy,
 }
 
-/// One declared session/host-input slot (GI4-2; lane queue §2 `HostInput{slot}`):
-/// the program buffer slot the session inputs at, plus its per-invocation
-/// input cadence.
+/// One declared session/host-input slot: the program buffer slot the
+/// session inputs at, plus its per-invocation input cadence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireSessionInput {

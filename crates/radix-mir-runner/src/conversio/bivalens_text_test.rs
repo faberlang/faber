@@ -60,7 +60,7 @@ fn convert(
     let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
     runner.push_frame(MirFunctionId(0), MirBlockId(0));
     runner.convert_to_bivalens(
-        Value::Str(text.to_owned()),
+        Value::Str(text.to_owned().into()),
         recovery.as_ref(),
         Span::default(),
     )

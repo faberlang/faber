@@ -23,7 +23,10 @@ fn serve(route: &str, opener: &Value) -> Result<Vec<Value>, Value> {
 fn ledger_value_to_arg_keeps_insertion_order() {
     let mut ledger = LedgerValue::new();
     for (key, text) in [("b", "2"), ("a", "1"), ("c", "3")] {
-        ledger.insert(MapKey::Str(key.to_owned()), Value::Str(text.to_owned()));
+        ledger.insert(
+            MapKey::Str(key.to_owned()),
+            Value::Str(text.to_owned().into()),
+        );
     }
     let arg = value_to_arg(&Value::Ledger(Rc::new(RefCell::new(ledger))));
     let Some(Arg::Map(fields)) = arg else {
@@ -57,11 +60,11 @@ fn solum_funde_writes_a_nested_signed_int_byte_list() {
         std::env::temp_dir().join(format!("radix-routes-test-{}-int.bin", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
     let opener = lista(vec![
-        Value::Str(path_text.clone()),
+        Value::Str(path_text.clone().into()),
         lista(vec![Value::Int(0x6f), Value::Int(0x6b)]),
     ]);
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
-    let read = serve("solum:hauri", &Value::Str(path_text));
+    let read = serve("solum:hauri", &Value::Str(path_text.into()));
     std::fs::remove_file(&path).expect("remove scratch file");
     assert_eq!(read, Ok(vec![Value::Octeti(vec![0x6f, 0x6b])]));
 }
@@ -78,12 +81,9 @@ fn solum_funde_does_not_convert_a_non_byte_int_list() {
     let path_text = path.to_string_lossy().into_owned();
     for data in [
         lista(vec![Value::Int(300), Value::Int(0x6b)]),
-        lista(vec![
-            Value::Int(0x6f),
-            Value::Str("not an integer".to_owned()),
-        ]),
+        lista(vec![Value::Int(0x6f), Value::Str("not an integer".into())]),
     ] {
-        let opener = lista(vec![Value::Str(path_text.clone()), data]);
+        let opener = lista(vec![Value::Str(path_text.clone().into()), data]);
         assert!(
             serve("solum:funde", &opener).is_err(),
             "non-byte list must be refused"
@@ -100,9 +100,9 @@ fn solum_funde_round_trips_a_nested_byte_list() {
     let path = std::env::temp_dir().join(format!("radix-routes-test-{}.bin", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
     let data = [0x68_u8, 0x69, 0x00, 0xff];
-    let opener = lista(vec![Value::Str(path_text.clone()), byte_list(&data)]);
+    let opener = lista(vec![Value::Str(path_text.clone().into()), byte_list(&data)]);
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
-    let read = serve("solum:hauri", &Value::Str(path_text));
+    let read = serve("solum:hauri", &Value::Str(path_text.into()));
     std::fs::remove_file(&path).expect("remove scratch file");
     assert_eq!(read, Ok(vec![Value::Octeti(data.to_vec())]));
 }
@@ -110,8 +110,8 @@ fn solum_funde_round_trips_a_nested_byte_list() {
 #[test]
 fn leaf_failure_data_is_a_kind_path_record() {
     const PATH: &str = "/nonexistent/radix-error-channel/x";
-    let failure =
-        serve("solum:lege", &Value::Str(PATH.to_owned())).expect_err("a missing file must fail");
+    let failure = serve("solum:lege", &Value::Str(PATH.to_owned().into()))
+        .expect_err("a missing file must fail");
     let Value::Map(entries) = &failure else {
         panic!("leaf failure data must be a kind/path map: {failure:?}");
     };
@@ -123,11 +123,11 @@ fn leaf_failure_data_is_a_kind_path_record() {
     );
     assert_eq!(
         entries.get(&MapKey::Str("kind".to_owned())),
-        Some(&Value::Str("NotFound".to_owned()))
+        Some(&Value::Str("NotFound".into()))
     );
     assert_eq!(
         entries.get(&MapKey::Str("path".to_owned())),
-        Some(&Value::Str(PATH.to_owned()))
+        Some(&Value::Str(PATH.to_owned().into()))
     );
 }
 
@@ -136,9 +136,9 @@ fn solum_hauri_reply_reaches_consolum_funde() {
     let path = std::env::temp_dir().join(format!("radix-routes-chain-{}.bin", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
     let data = b"chain\n".to_vec();
-    let opener = lista(vec![Value::Str(path_text.clone()), byte_list(&data)]);
+    let opener = lista(vec![Value::Str(path_text.clone().into()), byte_list(&data)]);
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
-    let read = serve("solum:hauri", &Value::Str(path_text)).expect("read bytes");
+    let read = serve("solum:hauri", &Value::Str(path_text.into())).expect("read bytes");
     std::fs::remove_file(&path).expect("remove scratch file");
     assert_eq!(read, vec![Value::Octeti(data)]);
     // The `solum.read_bytes` reply value is accepted by `consolum` write as a

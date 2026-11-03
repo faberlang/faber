@@ -102,6 +102,7 @@ lege = "اقرأ"
 lineam = "سطرا"
 omnia = "الكل"
 machina = "جهاز"
+idonea = "مؤهل"
 scriptum = "حرر"
 sparge = "انشر"
 ut = "كـ"
@@ -1637,8 +1638,12 @@ message = "لا تستطيع منطقة '{fac} {machina}' تخصيص tensor بع
 help = "خصص الـ tensor قبل المنطقة واستخدمه داخلها"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ التحكم بالحلقات على الجهاز لم يُبنَ بعد"
-help = "اجعل الشروط والحدود والوسائط العددية من قيم معروفة قبل المنطقة، واقرأ نتائج الجهاز بعدها"
+message = "'{construct}' في منطقة '{fac} {machina}' يقرأ قيمة حُسبت على الجهاز؛ مزامنة المضيف داخل المنطقة غير مبنية"
+help = "استخدم قيما معروفة قبل المنطقة واقرأ نتائج الجهاز بعدها"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "التحكم بالحلقات المعتمد على الجهاز في منطقة '{fac} {machina}' غير مبني لهذا الهدف"
+help = "استخدم شرط حلقة معروفا قبل المنطقة أو اختر هدفا يدعم التحكم بالحلقات على الجهاز"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "امتداد القيمة الوسيطة للنواة {extent} يتجاوز مدى الأعداد الصحيحة المحمول"
@@ -1994,10 +1999,6 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "عدم تطابق في intervallum clamp operand type"
-help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "{intra} يتطلب intervallum range"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -3284,6 +3285,10 @@ help = "طابق parameter modes بين caller و callee"
 message = "لا يمكن تمرير `{de}` parameter إلى `{in}` أو `{ex}` position"
 help = "طابق parameter modes بين caller و callee"
 
+[diagnostics.SEM057.issues.kernel_argument_overlap]
+message = "لا يمكن أن يشارك kernel argument {position}{?binding| (`|`)} القابل للكتابة التخزين مع argument {overlap}"
+help = "يكتب kernel وسائطه `{in}` و`{own}` بينما تبقى كل وسيطة حية طوال مدة التشغيل، فلا يجوز أن تسمّي وسيطتان تخزينًا واحدًا؛ مرّر tensors منفصلة، أو اربط نسخة مستقلة بـ `← {copy}` / `materialize()` أولا"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "لا يمكن تمرير قيمة `ref` إلى موضع `mut` أو `own`"
 help = "مرر قيمة `mut` أو `own`، أو اربط عبر `copy`"
@@ -4473,6 +4478,58 @@ help = "أغلق استدعاء `{scriptum}` بـ ')' بعد وسائطه."
 [diagnostics.PKG001]
 message = "فشل بناء الحزمة"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "تكوين المجموعة غير صالح: {detail}"
+help = "تحقق من هويات العمال وفئات الأجهزة وأعداد التقسيمات وميزانيات الموارد."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "فشلت عملية الجهاز {code}: {detail}"
+help = "تحقق من معلومات الجهاز أو العامل أو المورد أو الميزانية المذكورة قبل إعادة المحاولة."
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host لا يدعم المضيف {arch}-{os}"
 help = "يبني llvm-host أصلياً على macOS وLinux بمعمارية aarch64 أو x86_64 فقط؛ ابنِ على مضيف مدعوم أو اختر هدفاً آخر"
@@ -4504,6 +4561,48 @@ help = "ثبّت opt من LLVM بجوار llvm-as أو في PATH، ثم أعد �
 [diagnostics.PKG001.issues.llvm_host_link_failed]
 message = "فشل clang في ربط {path}: {detail}"
 help = "تحقق من أن clang يعمل وأن أرشيف وقت التشغيل يطابق هذا المصرِّف؛ التفاصيل هي مخرجات clang نفسه"
+
+# Device-program failure rows (localized issue families, ruling 2026-10-31):
+# plain source language — the kernel calls and buffers the reader wrote.
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "هذه النوى تعتمد على بعضها البعض: `{writer}` يكتب و`{reader}` يقرأ{?buffer| نفس `|`}."
+help = "{?writer_at|الكتابة عند |. }{?reader_at|القراءة عند |. }امنح القيمة موترًا خاصًا بها بين الاستدعاءين، أو أعد ترتيب الاستدعاءات ليحدث القراءة قبل الكتابة التي تليها."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "تقرأ نواة `{buffer}` قبل تخزين أي قيمة فيها"
+help = "مرر قيمة، أو املأ الموتر باستدعاء نواة سابق قبل قراءته"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "نواة `{kernel}` تستخدم شكلًا لا يمكن لجهاز {device} تشغيله"
+help = "راجع معاملات النواة وجسمها مقابل الأشكال التي يدعمها الجهاز المحدد، أو اختر جهازًا آخر"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "نواة `{kernel}` تخلط عمليات لا يمكن لجهاز {device} تشغيلها منفصلة"
+help = "قسّم النواة بحيث يغطي كل استدعاء عملية واحدة، أو شغّل الحزمة على جهاز يدعم هذا التجميع"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "جهاز {device} يرفض هذا البرنامج: {reason}"
+help = "يحدد السبب ما يقيده الجهاز؛ غيّر البرنامج أو اختر جهازًا آخر"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "فشل جهاز {device} أثناء تشغيل هذا البرنامج: {reason}"
+help = "يحدد السبب ما أعاده الجهاز؛ تحقق من الجهاز ومدخلات النواة ثم أعد التشغيل"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "بناء حزمة C يحتاج إلى مصرِّف C (`cc` أو `gcc` أو `clang`) على PATH، ولم يُعثر على أيٍّ منها"
+help = "ثبِّت GCC أو Clang، أو تأكَّد من أن أحد `cc` أو `gcc` أو `clang` موجود على PATH، ثم أعِد البناء"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "تعذَّر تجهيز runtime C المضمَّن: {detail}"
+help = "هذه الثنائية faber تضمِّن ترويسة runtime C؛ أبلِغ عن هذا الفشل بوصفه عيب تغليف"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "رفض مصرِّف C الوحدة المُصدَّرة؛ التفاصيل هي مخرجات المصرِّف نفسه"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "فشلت خطوة {step} بـ '{compiler}': {detail}"
+help = "تعذَّر على مصرِّف C ربط الثنائية؛ التفاصيل هي مخرجات الرابط نفسه"
 
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
@@ -4566,6 +4665,10 @@ help = "تحقق من السبب واستخدم صيغة نواة يدعمها �
 message = "النواة `{kernel}`: يمكن تجنّب {kind} عبر الأقسام الـ {partitions}: {avoidable} ({reason})"
 help = "اتبع سبب التدقيق للعثور على الاعتمادية. أبقِ القراءات والكتابات المقسمة محلية للخيط، واستخدم تخطيطات مخازن متطابقة حيث أمكن."
 
+[diagnostics.INFO001.issues.device_eligibility]
+message = "الدالة `{function}` (التعريف {function_id}): أهلية الجهاز {status}؛ الأسباب [{reasons}]؛ الاعتماديات [{dependencies}]"
+help = "تصف الأهلية البرهان المخزَّن بصرف النظر عن وضع الترجمة. لا تعمل الدالة المبرهَنة على جهاز إلا حين يسمح بذلك الوضع المختار والنطاق النشط."
+
 [diagnostics.SEM008.issues.region_facts_not_built]
 message = "حقائق مناطق الاستعارة لم تُبنَ بعد لـ '{construct}'؛ مدقق الاستعارة يُغلق بدل التقريب"
 help = "هذه الصيغة تحتاج استنتاج المناطق لقرارات الاستعارة؛ أبلغ عنها لتغطيها محرك المناطق"
@@ -4577,3 +4680,7 @@ help = "استخدم فقط المجموعة الجزئية العددية evm_e
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "لا يوجد تنفيذ لإيجارات الموارد الأصلية على هذا الهدف"
 help = "نفِّذ نطاقات الموارد على المشغِّل أو على Rust المولَّد"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "لم يثبت تساوي أشكال مصادر الموترات في التكرار المتزامن"
+help = "استخدم مصادر موترات ذات رتبة معلومة واحدة وامتداد متساوٍ مثبت على كل محور؛ تساوي عدد العناصر لا يكفي."

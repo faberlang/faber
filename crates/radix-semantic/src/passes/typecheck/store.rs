@@ -1,9 +1,9 @@
-//! Checked stores (d11-6 rulings 2, 5, 17, 21).
+//! Checked stores: every position where a value lands in a typed slot.
 //!
-//! Every position where a value lands in a typed slot applies the slot's
-//! policy. Integer expressions are typed by the range rule, so a store into a
-//! type that contains the expression's type never fails and needs no node. A
-//! store into a narrower integer slot of the same policy family gets an
+//! Every store position applies the slot's policy. Integer expressions are
+//! typed by the range rule, so a store into a type that contains the
+//! expression's type never fails and needs no node. A store into a narrower
+//! integer slot of the same policy family gets an
 //! **implicit store node** (`Conversio` with `implicit: Some(site)`), carrying
 //! the slot as its target type: a trapping slot traps, a `wrapping` slot
 //! reduces, a `saturating` slot clamps. Crossing policy families still needs
@@ -24,6 +24,15 @@
 //! - Type-argument positions never come through here: invariance stands.
 //! - A union slot with several numeric members takes no implicit narrowing;
 //!   with exactly one it narrows into that member.
+//!
+//! FAILURE POLICY
+//! ==============
+//! Every refusal is a named diagnostic; the store then takes the slot's type
+//! (or the error type) so checking continues. Beyond rewriting HIR nodes and
+//! quoting the source text for trap messages, this module has no effects.
+
+// Named issues raised here. Diagnostics are identified by `code` + `issue`;
+// their message text lives in the locale packs.
 
 use super::integer_range::const_int_exact;
 use super::ops::IntFamily;
@@ -37,9 +46,16 @@ const STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
 const OPTIONAL_INTO_PLAIN_CELL: &str = "optional_into_plain_cell";
 const IMPORT_CONVERSION_REQUIRED: &str = "import_conversion_required";
 
-/// One store position of the d11-6 table (ruling 21) as the checker sees it.
+/// One store position as the checker sees it: the syntactic kind of slot a
+/// value lands in, plus the facts a trap message or diagnostic needs. Built
+/// incrementally with the `named`/`optional_slot`/`inferred_from`/
+/// `compile_time` builders.
 #[derive(Clone, Copy)]
 pub(super) struct StoreSite {
+    /// The syntactic position: declaration, assignment, call argument,
+    /// return, field, element, and so on. Selects which implicit-store rules
+    /// apply (an `=` position checks constants at compile time; an optional
+    /// slot accepts an optional value).
     pub(super) kind: HirStoreKind,
     /// Name of the receiving binding, field or parameter, when it has one.
     pub(super) slot: Option<Symbol>,
@@ -53,6 +69,7 @@ pub(super) struct StoreSite {
 }
 
 impl StoreSite {
+    /// A site of `kind` with no name and no flags.
     pub(super) fn new(kind: HirStoreKind) -> Self {
         Self {
             kind,
@@ -63,6 +80,7 @@ impl StoreSite {
         }
     }
 
+    /// Attach the receiving binding, field or parameter name, for messages.
     pub(super) fn named(mut self, slot: Symbol) -> Self {
         self.slot = Some(slot);
         self
@@ -74,6 +92,8 @@ impl StoreSite {
         self
     }
 
+    /// Attach the span of the expression an inferred (`_`) slot's type came
+    /// from, so a later trap can quote it.
     pub(super) fn inferred_from(mut self, from: Option<radix_lexer::Span>) -> Self {
         self.inferred_from = from;
         self
@@ -99,14 +119,20 @@ pub(super) fn argument_site(name: Option<Symbol>) -> StoreSite {
 /// An integer slot: policy family, declared width and its exact range.
 #[derive(Clone, Copy)]
 pub(super) struct IntSlot {
+    /// Policy family of the slot: plain (trapping), `wrapping`, or
+    /// `saturating`. Integer slots are never a named float policy.
     pub(super) family: IntFamily,
+    /// Declared bit width of the carrier.
     width: NumericWidth,
+    /// Exact inclusive bounds the slot holds: the width's full range,
+    /// narrowed by a `lo‥hi` cell when the slot is ranged.
     range: IntRange,
     /// The slot is a ranged cell (`policy<W, lo‥hi>`) narrower than its width.
     pub(super) ranged: bool,
 }
 
 impl IntSlot {
+    /// Whether the exact value lies inside the slot's range.
     fn holds(self, value: i128) -> bool {
         self.range.0 <= value && value <= self.range.1
     }
@@ -120,7 +146,7 @@ impl IntSlot {
                 IntFamily::Saturating => "saturating",
                 IntFamily::Plain | IntFamily::Policy(_) => "trapping",
             };
-            return format!("{word}<{width}, {}…{}>", self.range.0, self.range.1);
+            return format!("{word}<{width}, {} … {}>", self.range.0, self.range.1);
         }
         match self.family {
             IntFamily::Plain => width,
@@ -178,6 +204,12 @@ impl TypeChecker<'_> {
     /// Check `expr` against a slot as a store: the slot's type is the expected
     /// type, and the value is narrowed, reduced or clamped at the slot under
     /// the slot's policy.
+    ///
+    /// The site is parked in `pending_store` for the duration of the
+    /// expression check, so exactly the stored node — not its operands — is
+    /// seen as landing in a slot when `check_expr_with_expected` applies its
+    /// closing store rules. Constants are resolved before that, at compile
+    /// time. A still-open slot (`_`) binds instead of narrowing.
     pub(super) fn check_store_expr(
         &mut self,
         expr: &mut HirExpression,
@@ -203,7 +235,7 @@ impl TypeChecker<'_> {
             }
             let ty = self.check_expr_with_expected(expr, Some(slot_ty));
             // A conditional, `discerne` or block that yields exact decimal
-            // arithmetic rounds at the inferred `d64` slot too (n5b).
+            // arithmetic rounds at the inferred `d64` slot too.
             if self.is_infer(slot_ty) && self.is_decimal_arithmetic(expr, ty) {
                 return self.wrap_implicit_store(expr, ty, ty, site);
             }
@@ -238,8 +270,9 @@ impl TypeChecker<'_> {
                 return ty;
             }
             let ty = self.check_expr(expr);
-            // Need: a thrown, yielded or element-stored optional
-            // does not unwrap silently into a plain slot.
+            // A thrown, yielded or element-stored optional does not unwrap
+            // silently into a plain cell: the same named refusal as a
+            // declaration store.
             if self.reject_optional_into_plain_cell(ty, slot_ty, expr.span) {
                 return slot_ty;
             }
@@ -344,7 +377,7 @@ impl TypeChecker<'_> {
 
     /// Whether `slot` is an aggregate cell, either directly or as the single
     /// non-`nihil` member of a `T ∪ none` cell. Only an authored `↦`
-    /// conversion transfers trust into one of these (need-3).
+    /// conversion transfers trust into one of these.
     fn is_aggregate_slot(&self, slot: TypeId) -> bool {
         let peel = |ty: TypeId| {
             let ty = self.peel_nominal_aliases(ty);
@@ -383,7 +416,7 @@ impl TypeChecker<'_> {
 
     /// Whether `slot` is a `T ∪ none` cell whose single non-`nihil` member is
     /// one of the scalar cells the door admits: only then does a foreign null
-    /// bridge into it. An aggregate member stays refused (need-3).
+    /// bridge into it. An aggregate member stays refused.
     fn bridges_nullable_scalar_slot(&self, slot: TypeId) -> bool {
         let peel = |ty: TypeId| {
             let ty = self.peel_nominal_aliases(ty);
@@ -436,7 +469,8 @@ impl TypeChecker<'_> {
     /// the first word leaf of a `+ - * / % ∧ ∨ ⊻ ⇐ ⇒` / unary `-` `¬` tree. Such
     /// an expression computes exactly, so its type is the range rule's plain
     /// integer type; the word is what a store or an inferred slot reduces or
-    /// clamps it back into (d11-6 ruling 3: no per-operation reduction).
+    /// clamps it back into — there is no per-operation reduction, only one at
+    /// the store.
     pub(super) fn word_origin(&self, expr: &HirExpression) -> Option<TypeId> {
         if let Some((word, slot)) = expr.ty.and_then(|ty| self.store_int_slot(ty))
             && matches!(slot.family, IntFamily::Saturating | IntFamily::Modular)
@@ -551,15 +585,16 @@ impl TypeChecker<'_> {
     }
 
     /// Whether `expr` (of type `ty`) is decimal arithmetic: its value is
-    /// computed exactly (D11.7), so a slot must round and range-check it.
+    /// computed exactly by the decimal model, so a slot must round and
+    /// range-check it.
     fn is_decimal_arithmetic(&self, expr: &HirExpression, ty: TypeId) -> bool {
         self.decimal_slot_type(ty).is_some() && Self::carries_exact_decimal(expr)
     }
 
     /// Whether `expr` can evaluate to an unrounded decimal intermediate:
     /// decimal `+ - * / ÷ %` and unary `-`, or a conditional, `discerne` or
-    /// block that yields one from any branch (n5b). `÷` over decimal
-    /// operands is `/` (d11-6 ruling 15), so its store rounds like one; an
+    /// block that yields one from any branch. `÷` over decimal
+    /// operands is `/` in decimal arithmetic, so its store rounds like one; an
     /// integer `÷` is float-typed and never reaches this gate.
     fn carries_exact_decimal(expr: &HirExpression) -> bool {
         match &expr.kind {
@@ -608,7 +643,7 @@ impl TypeChecker<'_> {
         numeric.next().is_none().then_some(only)
     }
 
-    /// The `d64` slot a computed decimal lands in (D11.7): the slot rounds the
+    /// The `d64` slot a computed decimal lands in: the slot rounds the
     /// exact value half-even to scale 8 and traps outside the carrier range.
     fn decimal_store_target(
         &self,
@@ -639,6 +674,10 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recursion of `mark_word_ring`: record `expr`'s first operand (and
+    /// constant leaves) against `word` while walking only the operators whose
+    /// per-step reduction is unobservable. `Shr` walks only its right operand
+    /// (the value), and a shift count on the left of `Shl` joins the ring.
     fn mark_word_ring_node(&mut self, expr: &HirExpression, word: TypeId) {
         use radix_hir::{HirBinOp, HirUnOp};
         match &expr.kind {
@@ -717,8 +756,8 @@ impl TypeChecker<'_> {
 
     /// An inferred slot (`_`, or no annotation) initialised from `saturating`
     /// arithmetic keeps the word: the slot is `saturating<W>` and the exact
-    /// value clamps at the declaration (ruling 12, "saturating keeps its
-    /// width"). Any other initialiser keeps its own type.
+    /// value clamps at the declaration — `saturating` keeps its width. Any
+    /// other initialiser keeps its own type.
     pub(super) fn word_inferred_slot(
         &mut self,
         init: &mut HirExpression,
@@ -726,7 +765,7 @@ impl TypeChecker<'_> {
         site: StoreSite,
     ) -> TypeId {
         // A decimal computed exactly lands in the inferred `d64` slot rounded
-        // at the store (D11.7): the slot's type is the expression's type.
+        // at the store: the slot's type is the expression's type.
         if self.is_decimal_arithmetic(init, ty) {
             return self.wrap_implicit_store(init, ty, ty, site);
         }
@@ -742,7 +781,7 @@ impl TypeChecker<'_> {
             _ => match self.trapping_float_origin(init) {
                 // Arithmetic over a `trapping` float is a bare float until it
                 // is stored; an inferred slot keeps the cell, so the
-                // declaration is the store that checks it (N7e D1, D4).
+                // declaration is the store that checks it.
                 Some(cell) if is_arithmetic && self.is_plain_float(ty) => {
                     self.wrap_implicit_store(init, ty, cell, site)
                 }
@@ -755,7 +794,7 @@ impl TypeChecker<'_> {
     /// first `trapping` operand of a `+ - * / % ÷` / unary `-` tree. Such an
     /// expression is a number, not a slot, so its type is the bare float `W`
     /// and its value may be non-finite; the cell is what a store checks it
-    /// against (N7e D1, D4: no operation traps).
+    /// against — no operation itself traps.
     pub(super) fn trapping_float_origin(&self, expr: &HirExpression) -> Option<TypeId> {
         if let Some(cell) = expr.ty.and_then(|ty| self.trapping_cell(ty)) {
             return Some(cell);
@@ -828,7 +867,7 @@ impl TypeChecker<'_> {
 
     /// The `trapping<W>` slot a computed float lands in: arithmetic over
     /// `trapping<W>` operands is a bare `W`, and the slot checks the value is
-    /// finite where it is stored (N7e D1). A `trapping<W>` leaf stored into
+    /// finite where it is stored. A `trapping<W>` leaf stored into
     /// its own cell is finite by construction and needs no node, a bare float
     /// or another cell never lands in a `trapping` slot without an authored
     /// `↦`, and a `saturating` slot never gets a node.
@@ -859,9 +898,9 @@ impl TypeChecker<'_> {
 
     /// The expected type handed to the operand of a unary `-` whose own
     /// expected type is a `trapping<W>` cell. A written constant keeps the
-    /// cell (it adopts it, ruling 20); constant arithmetic is hinted the bare
+    /// cell (it adopts it); constant arithmetic is hinted the bare
     /// `W` it will have; any other operand is a value of its own type, so the
-    /// cell is no hint for it (N7e D4).
+    /// cell is no hint for it.
     pub(super) fn unary_float_cell_expected(
         &mut self,
         operand: &HirExpression,
@@ -882,7 +921,9 @@ impl TypeChecker<'_> {
         Some(self.bare_float_type(width))
     }
 
-    /// The bare float type of a width.
+    /// The bare (policy-less) float type of `width`: the default float for
+    /// `f64`, else the sized numeric. This is the type arithmetic over a
+    /// `trapping<W>` cell has before a store checks it.
     pub(super) fn bare_float_type(&mut self, width: NumericWidth) -> TypeId {
         if width == NumericWidth::F64 {
             self.fractus_type()
@@ -938,7 +979,7 @@ impl TypeChecker<'_> {
     }
 
     /// A written numeric constant, or arithmetic over written constants: it
-    /// takes the type of whatever it stands beside (ruling 20).
+    /// takes the type of whatever it stands beside.
     fn is_untyped_float_constant(expr: &HirExpression) -> bool {
         match &expr.kind {
             HirExpressionKind::Binary(
@@ -959,7 +1000,7 @@ impl TypeChecker<'_> {
     }
 
     /// An inferred slot takes an `i64`-typed value at the 64-bit cap as `i64`,
-    /// so the declaration is the store that checks it (ruling 17b, ss6).
+    /// so the declaration is the store that checks it.
     fn capped_inferred_slot(
         &mut self,
         init: &mut HirExpression,
@@ -974,7 +1015,7 @@ impl TypeChecker<'_> {
 
     /// An `i64`-typed expression at the 64-bit cap (`i64 + i64`) stored into an
     /// `i64` slot: the types agree but the value may not fit, so the store
-    /// still needs its check (ruling 17b). `None` when the expression is
+    /// still needs its check. `None` when the expression is
     /// proven to fit or the slot is not a plain `i64`.
     fn capped_store_target(
         &self,
@@ -1007,8 +1048,8 @@ impl TypeChecker<'_> {
             return None;
         }
         // Deliberate: the unbounded `inf` has no range, so it is not a checked
-        // integer slot. A store into it is total (nothing to fit, ruling 38);
-        // a store out of it is the checked narrowing of
+        // integer slot. A store into it is total (nothing to fit); a store
+        // out of it is the checked narrowing of
         // `store_narrowing_target`, which answers it before this lookup.
         let width_range = shape.width.integer_range()?;
         let ranged_parts = self.types.ranged_int_parts(ty);
@@ -1025,8 +1066,9 @@ impl TypeChecker<'_> {
     }
 
     /// The integer type a store into `slot_ty` is checked against: the slot
-    /// itself, or the single numeric member of a union (row 23). A union with
-    /// several numeric members has none (row 24).
+    /// itself, or the single numeric member of a union or optional slot. A
+    /// union with several numeric members has none, so it takes no implicit
+    /// narrowing.
     fn store_int_target(&self, slot_ty: TypeId) -> Option<(TypeId, IntSlot)> {
         if let Some(found) = self.store_int_slot(slot_ty) {
             return Some(found);
@@ -1046,7 +1088,7 @@ impl TypeChecker<'_> {
     /// implicit store node to reach `slot_ty`.
     pub(super) fn store_narrowing_target(&self, ty: TypeId, slot_ty: TypeId) -> Option<TypeId> {
         if self.is_inf_type(ty) {
-            // Ruling 38: an `inf` value into a bounded trapping slot is the
+            // An `inf` value into a bounded trapping slot is the
             // implicit checked narrowing (a trap, never `⇥`). An `inf` slot
             // is total (no node), and a word slot needs an authored `↦`.
             let (dst_ty, dst) = self.store_int_target(slot_ty)?;
@@ -1120,7 +1162,7 @@ impl TypeChecker<'_> {
                 HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) if big_literal(inner)
             );
         if literal_shaped {
-            // Ruling 34: a (negated) literal beyond `u64` fits no bounded
+            // A (negated) literal beyond `u64` fits no bounded
             // slot; the literal rule reports it (`numerus_literal_out_of_range`).
             return None;
         }
@@ -1142,7 +1184,7 @@ impl TypeChecker<'_> {
         }
         // `←` into a `wrapping` or `saturating` slot: the constant follows the
         // slot's policy. A value outside every 64-bit carrier has nothing to
-        // convert from, so the policy is applied here, exactly (ruling 21).
+        // convert from, so the policy is applied here, exactly.
         if !exact
             .to_i128()
             .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
@@ -1171,12 +1213,12 @@ impl TypeChecker<'_> {
     }
 
     /// A constant-only expression that fits a `wrapping` or `saturating` slot
-    /// is computed exactly first (ruling 12a); the slot then takes the value.
+    /// is computed exactly first; the slot then takes the value.
     /// It is folded to the literal of that value, typed as the slot. A bare
     /// literal, a negated literal whose magnitude fits the slot, and any other
     /// slot follow the ordinary path. A negated literal whose magnitude does
     /// not fit but whose value does (`-2⁶³` in `saturating<i64>`) is folded:
-    /// the value is exact (ruling 12), the magnitude alone is not the slot's.
+    /// the value is exact and the magnitude alone is not the slot's.
     fn fold_word_slot_constant(
         &mut self,
         expr: &mut HirExpression,
@@ -1230,7 +1272,8 @@ impl TypeChecker<'_> {
     }
 
     /// The HIR record of a store position, quoting the inferring expression
-    /// when the analysis has the source text (ruling 19(i)).
+    /// when the analysis has the source text, so a trap at the store can name
+    /// the expression the slot's type came from.
     pub(super) fn hir_store_site(&self, site: StoreSite) -> HirStoreSite {
         let inferred_text = site.inferred_from.and_then(|from| {
             let text = self
@@ -1254,6 +1297,12 @@ impl TypeChecker<'_> {
     }
 
     /// Replace `expr` by an implicit store node targeting `target`.
+    ///
+    /// The original expression becomes the node's source (keeping its id and
+    /// span), the node itself gets a fresh id and the target type, and the
+    /// site is lowered into the `HirStoreSite` the emitted trap carries.
+    /// Returns `target`. The source expression's own type is resolved first,
+    /// so the node never captures an open inference variable.
     pub(super) fn wrap_implicit_store(
         &mut self,
         expr: &mut HirExpression,

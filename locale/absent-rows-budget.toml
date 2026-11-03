@@ -12,10 +12,13 @@
 # `locale_pack_completeness_translated_packs_have_no_unbudgeted_absent_rows`
 # in crates/radix-module/src/locale_test.rs.
 
+# The 13 device/cluster PKG001 issue rows now have message and help translations
+# in each of the six reader packs.
+#
 [budget]
-ar = 817
-hi = 883
-"th-TH" = 883
-vi = 889
-"zh-Hans" = 889
-"zh-Hant" = 889
+ar = 813
+hi = 879
+"th-TH" = 879
+vi = 739
+"zh-Hans" = 885
+"zh-Hant" = 885

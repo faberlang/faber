@@ -1,16 +1,22 @@
-//! The `clif-jit` corpus lane: every case through the in-memory JIT.
+//! Corpus execution through isolated `faber run --target clif-jit` children.
 //!
-//! `faber corpus <suite> --target clif-jit` runs each case with
-//! `faber run --target clif-jit`: the same compile route as the `clif` leg,
-//! but the program is defined in a JIT module inside the child process and
-//! run there — no object file, no linker, no runtime archive. Judging reuses
-//! the runner lane's expectations (`parse_case` falls a case without a
-//! `clif-jit` pin back to its `runner` pin), so a case the JIT runs but that
-//! differs from the expected (runner) result is a **fail** — the parity
-//! worklist — while a case the Cranelift lowering refuses never runs: the
-//! refusal is reported in the expected-failure bucket (a `rejects` pin stays
-//! `rejected`), never a pass, because the compile route — and so the refusal
-//! set — is the `clif` leg's own.
+//! This module owns bounded scheduling, compile-refusal classification, and JSON-lines reporting.
+//! The parent `corpus` module supplies immutable, resolved `Case` records and the shared output
+//! judges. Its loader chooses an explicit `clif-jit` expectation before falling back to `runner`
+//! expectations. Actual analysis, validated-MIR lowering, JIT emission, and runtime handoff belong
+//! to `faber_cli::package::cmd_run_clif_jit`; this lane never interprets as a fallback.
+//!
+//! Each applicable case reads its goldens and stdin fixture, then runs this binary at the supplied
+//! executable path with the case's working directory and run timeout. At most four children run
+//! concurrently; rows are buffered and restored to input order. This module creates no workspace
+//! or object files, but the child reads compiler inputs and the executed program may have effects.
+//!
+//! A closing stderr sentinel is treated as a compile refusal, not as executed program output.
+//! Refusals use the expected-failure policy; diagnostic pins must still match, and run-output pins
+//! cannot be satisfied by a refusal. Otherwise the parent's runner judges compare the captured
+//! result. Fixture, launch, and timeout errors fail their case rather than aborting the suite.
+//! Stdout receives case rows and one summary; stderr receives a human summary. A failing or wholly
+//! inapplicable run exits 1; a run with only accepted expected failures can still return normally.
 
 use super::{Case, Judged, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
@@ -24,20 +30,36 @@ use std::time::Instant;
 #[path = "clif_jit_test.rs"]
 mod clif_jit_test;
 
-/// The one stderr line `faber run --target clif-jit` prints after the compile
-/// diagnostics when the lowering refuses the program — and only then: a trap
-/// or a program's own stderr never ends the stream with it.
+/// Closing stderr line emitted by the explicit JIT command's compile-decline path.
+///
+/// This is a text convention, not a structured diagnostic or reserved program-output channel.
+/// Detection does not consult the exit status or prove that compilation, rather than the program,
+/// produced the line; see `refused_at_compile`. Configuration errors need not carry it.
 const REFUSAL_SENTINEL: &str = "compilation failed";
 
+/// Execute resolved cases with the current binary and print ordered case and summary rows.
+///
+/// `faber` must locate the executable independently of each case's working directory; the command
+/// dispatcher supplies `current_exe`. `discover_ms` is already elapsed discovery time in
+/// milliseconds, and `started` anchors total suite time. The cases and their expectations must
+/// come from the parent's loader; no recipe or compiler side tables are consumed here.
+///
+/// Workers claim each index once and buffer results until all workers finish. An empty slice, or
+/// only not-applicable cases, produces `no-applicable-cases`. Any failed case exits the process
+/// with status 1 after reporting; otherwise at least one judged case is needed to return normally.
+/// Expected failures and tested rejections count as judged cases, not unexpected failures.
+///
+/// # Panics
+///
+/// Resumes a worker panic on the calling thread rather than silently omitting that worker's rows.
 pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: Instant) {
     let mut passed = 0;
     let mut rejected = 0;
     let mut expected_failures = 0;
     let mut not_applicable = 0;
     let mut failed = 0;
-    // WHY: mirrors the runner lane — each case is an independent `faber run`
-    // child, so the suite is bound by the sum of its children; rows keep suite
-    // order so the JSONL stream stays stable.
+    // Each child owns its compiler/runtime state. Limit resource contention without letting
+    // completion order determine the JSON-lines order consumed by reporting tools.
     let workers = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(4)
@@ -51,6 +73,8 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
             handles.push(scope.spawn(move || {
                 let mut out = Vec::new();
                 loop {
+                    // The atomic only allocates distinct indices; joining the workers, not this
+                    // counter, synchronizes result collection, so relaxed ordering is sufficient.
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(case) = cases.get(index) else {
                         break;
@@ -107,9 +131,11 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
     }
 }
 
-/// Arguments after the `faber` executable for one clif-jit case. Unlike the
-/// runner lane no `--device` is pinned: the JIT has no device route, and a
-/// device program is refused by the compile step instead.
+/// Build arguments for explicit JIT execution, adding `--` only when program arguments exist.
+///
+/// Pinning the engine prevents the default run command from silently retrying with the interpreter.
+/// Unlike the runner lane, this command supplies no `--device` override; device admission remains
+/// the explicit JIT command's responsibility. `Case::input` is already resolved by the loader.
 fn clif_jit_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
@@ -124,8 +150,11 @@ fn clif_jit_run_args(case: &Case) -> Vec<String> {
     args
 }
 
-/// Whether the child refused the program at compile: the refusal route prints
-/// its diagnostics and then this one closing line.
+/// Recognize the refusal convention by the last nonblank stderr line, with whitespace trimmed.
+///
+/// Lossy UTF-8 decoding keeps arbitrary child output inspectable. Earlier sentinel occurrences do
+/// not count. No exit-code or diagnostic-identity check distinguishes a program printing that same
+/// closing line from the command's compile-decline path.
 fn refused_at_compile(output: &Output) -> bool {
     String::from_utf8_lossy(&output.stderr)
         .lines()
@@ -134,7 +163,10 @@ fn refused_at_compile(output: &Output) -> bool {
         .is_some_and(|line| line.trim() == REFUSAL_SENTINEL)
 }
 
-/// The refusal named for the row: the first compile diagnostic line.
+/// Describe a refusal using the first stderr line beginning exactly with `error`.
+///
+/// If no such line exists, use the closing sentinel as the diagnostic text. This selects a short
+/// explanation for the row, not a structured diagnostic identity or a complete diagnostic stream.
 fn refusal_reason(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let diagnostic = stderr
@@ -144,6 +176,17 @@ fn refusal_reason(output: &Output) -> String {
     format!("clif-jit refuses the program: {diagnostic}")
 }
 
+/// Execute one case and return a schema-1 JSON row without printing it.
+///
+/// Not-applicable cases touch no fixtures and start no child. Applicable cases read both optional
+/// goldens and open optional stdin before launch; unreadable fixtures produce a failing row. The
+/// single child runs in `Case::dir` under `Case::timeout`, including compilation time, and absent
+/// stdin becomes a null stream. The row records argv, cwd, optional numeric exit code, and timings
+/// when those stages complete; early harness errors carry total time only.
+///
+/// A sentinel-marked refusal goes to `judge_refusal`; all other results use the parent's pass or
+/// known-failure judge. Sharing those judges does not include the runner lane's library-shaped
+/// `check --lower` retry: this lane always judges the one explicit JIT attempt.
 fn run_case(case: &Case, faber: &Path) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
@@ -226,13 +269,13 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     })
 }
 
-/// Judge a run the Cranelift lowering refused before any program code ran.
+/// Judge output classified as a compile refusal, returning status and an optional explanation.
 ///
-/// A refusal is never a pass. It lands in the expected-failure bucket — the
-/// compile route is the `clif` leg's, so the `clif` lane's refusal policy
-/// carries over — but a pinned diagnostic must still name it: a case pinned to
-/// fail at run phase (or on its output) did not get that far, so a refusal
-/// there is a divergence, not the pinned failure.
+/// A refusal never returns `pass`. A diagnostic known-failure must name a fragment present on
+/// stderr; a match yields `expected-fail`, or `rejected` for a tested rejection. Missing or changed
+/// fragments fail. A run-output or run-exit failure kind fails outright because execution was not
+/// observed. Other refusals become expected failures with a short explanation, even for pass pins.
+/// `None` in the returned reason means the diagnostic pin matched; it does not mean execution ran.
 fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str, Option<String>) {
     let run_pinned = matches!(
         case.target.failure_kind.as_deref(),
@@ -272,6 +315,10 @@ fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str
     )
 }
 
+/// A case row for trouble that is a fact about the harness or the
+/// environment — a golden that cannot be read, a child that cannot start or
+/// overran its bound — not a verdict about the program. Such a row fails the
+/// run: ignoring it would let a broken fixture pass as green.
 fn case_error(case: &Case, reason: String, started: Instant) -> Value {
     json!({
         "schema": 1, "type": "case", "case": case.id, "target": "clif-jit",

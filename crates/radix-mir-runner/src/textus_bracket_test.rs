@@ -39,14 +39,18 @@ fn bracket(text: &str, at: i64) -> Value {
     runner.push_frame(program.functions[0].id, MirBlockId(0));
     let projection = MirProjection::Index(MirOperand::Constant(MirConstant::Int(at)));
     runner
-        .project(Value::Str(text.to_owned()), &projection, Span::default())
+        .project(
+            Value::Str(text.to_owned().into()),
+            &projection,
+            Span::default(),
+        )
         .expect("bracket projection")
 }
 
 fn get(text: &str, at: i64) -> Value {
     eval_collection(
         MirCollectionOp::Index,
-        vec![Value::Str(text.to_owned()), Value::Int(at)],
+        vec![Value::Str(text.to_owned().into()), Value::Int(at)],
         |types| types.primitive(Primitive::Textus),
     )
     .expect("get")
@@ -55,7 +59,7 @@ fn get(text: &str, at: i64) -> Value {
 fn contains(haystack: &str, needle: Value) -> Value {
     eval_collection(
         MirCollectionOp::Contains,
-        vec![Value::Str(haystack.to_owned()), needle],
+        vec![Value::Str(haystack.to_owned().into()), needle],
         |types| types.primitive(Primitive::Bivalens),
     )
     .expect("contains accepts a bracket projection")
@@ -82,7 +86,7 @@ fn contains_accepts_a_bracket_projection_receiver() {
     assert_eq!(
         eval_collection(
             MirCollectionOp::Contains,
-            vec![bracket("12", 0), Value::Str("1".to_owned())],
+            vec![bracket("12", 0), Value::Str("1".into())],
             |types| types.primitive(Primitive::Bivalens),
         )
         .expect("contains on an ascii receiver"),
@@ -93,11 +97,8 @@ fn contains_accepts_a_bracket_projection_receiver() {
 #[test]
 fn bracket_projection_equals_the_get_result() {
     assert!(values_equal(&bracket("12", 1), &get("12", 1)));
-    assert!(values_equal(&bracket("12", 1), &Value::Str("2".to_owned())));
-    assert!(!values_equal(
-        &bracket("12", 1),
-        &Value::Str("1".to_owned())
-    ));
+    assert!(values_equal(&bracket("12", 1), &Value::Str("2".into())));
+    assert!(!values_equal(&bracket("12", 1), &Value::Str("1".into())));
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn other_text_consumers_accept_the_bracket_projection() {
     // split delimiter and replace pattern are `Str`-only operands too.
     let split = eval_collection(
         MirCollectionOp::Split,
-        vec![Value::Str("a-b".to_owned()), bracket("-", 0)],
+        vec![Value::Str("a-b".into()), bracket("-", 0)],
         |types| types.primitive(Primitive::Textus),
     )
     .expect("split by a bracket projection");
@@ -123,17 +124,13 @@ fn other_text_consumers_accept_the_bracket_projection() {
     };
     assert_eq!(
         *parts.borrow(),
-        vec![Value::Str("a".to_owned()), Value::Str("b".to_owned())]
+        vec![Value::Str("a".into()), Value::Str("b".into())]
     );
     let replaced = eval_collection(
         MirCollectionOp::Replace,
-        vec![
-            Value::Str("a-b".to_owned()),
-            bracket("-", 0),
-            bracket("+", 0),
-        ],
+        vec![Value::Str("a-b".into()), bracket("-", 0), bracket("+", 0)],
         |types| types.primitive(Primitive::Textus),
     )
     .expect("replace by bracket projections");
-    assert_eq!(replaced, Value::Str("a+b".to_owned()));
+    assert_eq!(replaced, Value::Str("a+b".into()));
 }
