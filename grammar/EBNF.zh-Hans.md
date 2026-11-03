@@ -2491,6 +2491,13 @@ integer operand is the `.sqrt()` error), `∛` is the real cube root of the new
 `.cbrt()` (`∛ -8.0` is `-2.0`), and `∜` is `.sqrt().sqrt()` (NaN for negatives,
 as `sqrt`). They are locale-invariant math glyphs with no word twin.
 
+**Tensor edge policies:** `source.shift(offsets).edge<Policy>()` resolves the
+out-of-bounds cells of a shifted tensor view. The policy is a type argument:
+`clamp`, `wrap` and `reflect` are built-ins, and a custom policy class can
+supply a coordinate remap and optional value transform. English spells the
+method `edge`; Latin retains `limes`. This locale projection changes no policy
+semantics.
+
 **Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `且` / `或` / `非` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `兜底` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 否则如果 cos tan` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sinus cosinus tangens`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
