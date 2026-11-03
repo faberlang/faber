@@ -1,63 +1,62 @@
-//! Code-owned readiness map for rank-2 matmul and reduction systems paths.
+//! Descriptive readiness records for rank-two matrix multiplication and reductions.
 //!
-//! These rows are capability facts, not behavior: nothing in lowering or
-//! execution consults them. They record, per operation family and per path,
-//! why inference-shaped tensor work still stops short of a native
-//! systems-target claim, so widening support means moving an explicit gate
-//! here instead of silently changing an emitter. The paths are WGSL text,
-//! LLVM text, and CUDA-directed; the families are rank-2 matmul and
-//! reductions.
+//! The six static rows pair those two operation families with WGSL text, LLVM text, and
+//! CUDA-directed reporting categories. They consume only shared family identities and return
+//! immutable records; they do not inspect MIR, select a compiled-in backend, admit operations,
+//! or launch device work. A path name or status is not an executable product route.
 //!
-//! The matrix is complete by construction: every (family, path) pair has
-//! exactly one row. Tests cross-check each status against the sibling
-//! capability tables — [`crate::tensor_systems_target`],
-//! [`crate::tensor_operation_floor`], [`crate::tensor_placement`], and
-//! [`crate::inference_blocker_matrix`] — so a status cannot move without the
-//! matching evidence moving with it.
+//! `crate::tensor_operation_floor` records broader coverage, `crate::tensor_systems_target`
+//! refines target/rank/layout slices, and `crate::tensor_placement` records transfer policy.
+//! These tables are maintained separately: the status here is a recorded limitation, not a
+//! capability fact derived from those siblings. In particular, selected shader slices can
+//! appear there without updating the broader gaps recorded here. Several stored evidence paths
+//! no longer name files in this layout; the recorded execution claims are not verified here.
 //!
-//! Pure static data: no computation, no allocation, no diagnostics, no I/O.
+//! The current data has one row per family/path pair in presentation order. Coverage tests
+//! live in `radix-module`'s MIR tests; some cross-table assertions are feature-gated. Rust's type
+//! system does not enforce completeness or uniqueness. Reading the table cannot fail and has
+//! no allocation, mutation, diagnostic, file, process, or runtime effects.
 
 use super::TensorOperationFloorFamily;
 
-/// One readiness row: how far one path currently carries one operation
-/// family, and what a stronger claim still has to prove.
+/// One recorded family/path limitation and its supporting explanatory text.
+///
+/// Interpret the fields together: this is reporting data, not a validated capability token.
+/// No lookup or execution is performed to establish the status or resolve its evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rank2ReductionReadinessRow {
-    /// The operation family the row gates (rank-2 matmul or reductions) —
-    /// the same family identity the tensor operation floor table uses.
+    /// Operation category shared with the tensor operation floor; this table selects
+    /// only rank-two matrix multiplication and reductions, not every family variant.
     pub family: TensorOperationFloorFamily,
-    /// The GPU-facing path the row describes.
+    /// Named reporting path, not a guarantee that its backend is present or enabled.
     pub path: Rank2ReductionReadinessPath,
-    /// How far that path currently carries the family; the coarse gate the
-    /// row pins.
+    /// Coarse recorded limitation; does not derive admission from narrower target slices.
     pub status: Rank2ReductionReadinessStatus,
-    /// Free-text label of the surface that owns moving the gate — where the
-    /// missing work would land. Not a resolvable symbol.
+    /// Free-text responsibility label, not a Rust symbol or a backend registration key.
     pub owner: &'static str,
-    /// The blocking facts in prose: what a native or output-checked claim
-    /// still owes.
+    /// Recorded gap before a stronger native or output-checked claim; descriptive prose,
+    /// not a rejection reason produced by lowering or execution.
     pub gap: &'static str,
-    /// Source anchor (repository path plus item name) where the current
-    /// boundary lives; informational for a reader, not machine-read.
+    /// Uninterpreted repository-path/item anchor retained with the row.
+    /// Some paths predate crate separation; this field is not checked or resolved here.
     pub evidence: &'static str,
 }
 
-/// The GPU-facing path a readiness row describes.
+/// GPU-facing reporting categories, independent of target availability and command support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rank2ReductionReadinessPath {
-    /// The WGSL shader-source path.
+    /// WGSL shader-source emission category; source emission is not device execution.
     WgslText,
-    /// The LLVM IR text path.
+    /// LLVM IR text category; naming runtime imports is not linked execution.
     LlvmText,
-    /// The CUDA-directed path: device placement, kernel launch, and
-    /// copy/readback driven by a host provider rather than compiler-emitted
-    /// code.
+    /// Host/provider-directed CUDA placement, launch, and copy/readback category.
+    /// The enum value alone does not supply that provider or an executable route.
     CudaDirected,
 }
 
 impl Rank2ReductionReadinessPath {
     /// Stable lower-case spelling, used in test failure messages and
-    /// reports.
+    /// reports. This fixed label is not localized and does not query backend availability.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -68,27 +67,26 @@ impl Rank2ReductionReadinessPath {
     }
 }
 
-/// How far a path currently carries an operation family. A status names the
-/// class of proof that is still missing; it is not a schedule or a promise.
+/// Recorded class of missing evidence for an operation family/path pair.
+///
+/// No variant grants full readiness, schedules work, or proves an executor supports the family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rank2ReductionReadinessStatus {
-    /// The path has native systems support, but only part of it is proven
-    /// (rank-1 elementwise arithmetic); the family's remaining facts are
-    /// tracked debt.
+    /// Native support is recorded for a narrower slice, with broader systems coverage
+    /// still outstanding. The row's gap text retains the selected baseline, not a live query
+    /// of the current target/rank/layout support table.
     NativeSystemsCheckedDebt,
-    /// The path can name runtime helpers over opaque tensor handles — an
-    /// import/probe boundary — but has no native lowering and no linked,
-    /// output-checked execution.
+    /// Import/probe-only boundary recorded for opaque tensor runtime helpers;
+    /// this status makes no native-lowering or linked, output-checked execution claim.
     RuntimeImportOnly,
-    /// The path is blocked on the host/provider side: device handle
-    /// placement, kernel launch, copy/readback, or provider lifecycle sit
-    /// outside compiler execution.
+    /// Host/provider integration is recorded as blocking device placement,
+    /// launch, copy/readback, or lifecycle evidence for the family.
     HostProviderBlocked,
 }
 
 impl Rank2ReductionReadinessStatus {
     /// Stable lower-case spelling, used in test failure messages and
-    /// reports.
+    /// reports. This fixed label is not localized and does not query backend availability.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -99,9 +97,12 @@ impl Rank2ReductionReadinessStatus {
     }
 }
 
-/// The complete readiness matrix: one row for every (family, path) pair —
-/// rank-2 matmul and reductions, each across WGSL text, LLVM text, and
-/// CUDA-directed. Tests assert the matrix covers every pair.
+/// Six immutable records in stored presentation order, not admission or execution priority.
+///
+/// There is currently one row for each pair of the two selected families and three paths.
+/// Other `TensorOperationFloorFamily` variants are outside this table, not implicitly ready.
+/// Coverage tests check pair presence; no constructor enforces uniqueness or agreement
+/// with sibling tables.
 pub const RANK2_REDUCTION_READINESS_ROWS: &[Rank2ReductionReadinessRow] = &[
     Rank2ReductionReadinessRow {
         family: TensorOperationFloorFamily::Rank2MatMul,
@@ -153,7 +154,7 @@ pub const RANK2_REDUCTION_READINESS_ROWS: &[Rank2ReductionReadinessRow] = &[
     },
 ];
 
-/// The readiness rows in table order.
+/// Borrow all readiness rows in stored presentation order, without filtering by target or feature.
 ///
 /// Returns a `&'static` slice of [`RANK2_REDUCTION_READINESS_ROWS`]: no
 /// computation and no allocation, so a caller may hold the slice
