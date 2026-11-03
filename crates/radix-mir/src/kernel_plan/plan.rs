@@ -115,7 +115,8 @@ pub enum CollectionKernelPlan {
     ///
     /// The generic 1D launch covers the product of the source's bound extents; the body carries a
     /// `Lane` builtin parameter. Construction requires a positive rank and a written tensor;
-    /// static plan validation does not recheck either fact.
+    /// static plan validation does not recheck either fact. A nested reduction assigns one
+    /// workgroup to each outer coordinate and strides its inner extent across the workgroup.
     ///
     /// - `source_resource`: source ordinal among storage buffers in signature binding order,
     ///   not the first read buffer by convention and not the numeric binding itself.

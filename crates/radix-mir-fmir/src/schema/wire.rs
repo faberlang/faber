@@ -1018,8 +1018,7 @@ pub struct WireSsmScanPlan {
 }
 
 /// Lane-grid plan, the mirror of
-/// `kernel_plan::CollectionKernelPlan::LaneGrid`. Field-for-field; no
-/// extra facts.
+/// `kernel_plan::CollectionKernelPlan::LaneGrid`. Field-for-field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireLaneGridPlan {
@@ -1027,6 +1026,9 @@ pub struct WireLaneGridPlan {
     pub source_resource: u64,
     /// Number of lane-domain axes.
     pub rank: u8,
+    /// Width of a nested cooperative reduction workgroup; absent for an ordinary lane grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested_workgroup: Option<u32>,
 }
 
 /// Grid-reduce plan, the mirror of

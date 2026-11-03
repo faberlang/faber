@@ -407,7 +407,22 @@ impl KernelLaunchPlan {
         function: &MirFunction,
     ) -> Self {
         let mut launch = Self::from_signature_and_function(signature, function);
-        if let crate::kernel_plan::CollectionKernelPlan::BatchedAttention(attention) = plan
+        if let crate::kernel_plan::CollectionKernelPlan::LaneGrid {
+            nested_workgroup: Some(workgroup),
+            ..
+        } = plan
+        {
+            // Static metadata records one workgroup per outer coordinate. Runtime geometry
+            // recomputes the group count from the bound lane-domain shape.
+            launch.workgroup = MirWorkgroupSize {
+                x: *workgroup,
+                y: 1,
+                z: 1,
+            };
+            launch.workgroup_count.x = launch.dispatch_size.x;
+            launch.workgroup_count.y = 1;
+            launch.workgroup_count.z = 1;
+        } else if let crate::kernel_plan::CollectionKernelPlan::BatchedAttention(attention) = plan
             && let Some(outputs) = attention
                 .decode_outputs_per_workgroup
                 .filter(|outputs| *outputs > 0)
