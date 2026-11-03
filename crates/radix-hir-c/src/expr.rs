@@ -8,11 +8,13 @@
 //! source emission directly from HIR, not HIR-to-MIR lowering.
 //!
 //! Input must come from successful analysis with a matching type table and name catalog
-//! (including its interner). Definition and type IDs are local to that analyzed input.
-//! The emitter's local, function, genus, and import tables must describe the expressions
-//! being emitted; required resolved types and supported value classes are checked at use.
-//! Output is an `Operand`: C source plus representation, folding, sequencing, and store
-//! metadata. Expression construction does not execute the generated C.
+//! (including its interner). Definition and type IDs belong to that analyzed input.
+//! `items.rs` collects function signatures and genus/variant declarations before emitting
+//! constants and bodies; `stmt.rs` registers locals before their uses. Installed import
+//! facts describe calls across translation units, not names to resolve here. Output is an
+//! `Operand`: C source plus representation, folding, sequencing, and store metadata. Its
+//! carrier can differ from the semantic cell type, so enclosing consumers must apply stores
+//! or `settle` and check the resulting tag. Expression construction does not execute the C.
 //!
 //! Ordinary integer operations use runtime helpers rather than overflowing signed C
 //! arithmetic: the usual path computes in `faber_i128` within `[-2^63, 2^64 - 1]`, and
@@ -24,9 +26,11 @@
 //! C's unspecified operand order when the operand effect metadata requires it.
 //!
 //! Unsupported forms, missing required facts, and invalid constant folds return structured
-//! `CodegenError` rejections. Runtime-dependent failures become helper calls that may trap
-//! in the generated program. Emission updates support requirements, temporary names, literal
-//! pools, and requested declarations; errors do not roll those changes back, so callers
+//! `CodegenError` rejections; diagnostic rendering belongs to the caller. This is not a HIR
+//! validator: some type probes discard classification errors, and invalid arena IDs can panic
+//! during lookup. Runtime-dependent failures become helper calls that may trap in the generated
+//! program. Emission updates support requirements, temporary names, literal pools, and requested
+//! declarations without mutating the source HIR. Errors do not roll those changes back, so callers
 //! discard the failed emission. No files are read or written and no tools are launched.
 
 use crate::Emitter;
@@ -59,16 +63,16 @@ type Fold = fn(i128, i128) -> Option<i128>;
 /// a range: that evidence belongs to `Operand::stored` or a folded constant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Value {
-    /// An `int64_t` value, including widened reads of smaller integer cells.
+    /// An integer consumed as an `int64_t` carrier, including narrower C integer expressions.
     Int,
-    /// A `faber_i128` value: usually a capped exact intermediate or a `u64` read.
-    /// Modular operations can also use this carrier before store-time reduction.
+    /// An integer consumed as a `faber_i128` carrier: a capped exact intermediate or
+    /// a full-width unsigned read. Modular operations also use it before store reduction.
     Exact,
-    /// A text value (`const char *`).
+    /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
     /// Statement conditions splice this text verbatim after `if`/`while`, requiring
-    /// producer-supplied parentheses.
+    /// producer-supplied parentheses; the tag does not add or validate them.
     Truth,
     /// No usable expression value. Also used internally for call-argument addresses,
     /// which must not be bound as ordinary temporaries.
@@ -139,7 +143,8 @@ pub(crate) struct Operand {
     /// Carrier used by `text`, not necessarily the eventual cell's storage class.
     pub(crate) value: Value,
     /// Known whole integer value for folding and range checks; `None` means no such
-    /// fact, including for constants of non-integer classes.
+    /// fact, including for constants of non-integer classes. `Some` must not hide
+    /// observable effects: folding and sequencing can omit evaluation of its text.
     pub(crate) constant: Option<i128>,
     /// Whether evaluation is marked as order-observable, for example by a user call,
     /// input read, or assignment. Runtime arithmetic helpers alone do not set this.
@@ -213,6 +218,8 @@ impl Operand {
 
     /// Replace the sequencing flag without altering source or other metadata.
     /// Enclosing expressions normally pass the disjunction of their children's flags.
+    /// Setting it does not clear `constant` or `narrow`; callers must separately remove
+    /// those facts if the text is no longer safe to fold or speculatively re-evaluate.
     pub(crate) fn with_effect(mut self, effect: bool) -> Self {
         self.effect = effect;
         self
@@ -242,13 +249,19 @@ impl Emitter<'_> {
     /// Emit one expression using this emitter's analyzed IDs, types, and binding tables.
     ///
     /// Returns source and metadata for the enclosing consumer, not a C statement or
-    /// translation unit. Store nodes include their own narrowing in that source.
+    /// translation unit. Store nodes include their own narrowing in that source; ordinary
+    /// arithmetic can still yield an exact intermediate needing a store or fit check.
     /// Required runtime support and synthesized declarations are recorded on the emitter.
+    /// Recursive emission does not imply eager runtime evaluation: the logical, optional,
+    /// and conditional routes keep branch-dependent work inside the generated C branches.
     ///
     /// # Errors
     /// Returns a named rejection for unsupported HIR, missing required semantic facts,
     /// incompatible carriers, or an invalid constant operation. Recursive errors propagate;
     /// partial emitter state must not be reused as successful output.
+    ///
+    /// # Panics
+    /// Type and symbol lookups can panic if IDs do not belong to the supplied arenas.
     pub(crate) fn expr(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.path_expression(expr, *def_id),
@@ -340,7 +353,12 @@ impl Emitter<'_> {
         }
     }
 
-    /// A path read, including function values and guard-narrowed optionals.
+    /// Read a path as a named function pointer, registered cell, or unit variant.
+    ///
+    /// Named functions require an analyzed function type on `expr`; other paths use the
+    /// registered storage class. An optional cell read whose analyzed type is its payload
+    /// is unwrapped without a runtime presence check, relying on the upstream guard proof.
+    /// Missing definitions and missing or unsupported function-value types reject.
     fn path_expression(
         &mut self,
         expr: &HirExpression,
@@ -371,6 +389,9 @@ impl Emitter<'_> {
     /// Interpret literals using their analyzed numeric or collection type where available.
     /// Decimal text is parsed as a fixed-point carrier rather than through binary64;
     /// absent or unclassifiable numeric types otherwise leave ordinary literal dispatch.
+    /// A JSON-object-to-map probe propagates classification errors instead of discarding
+    /// them. Nil uses its contextual optional type when present. All symbols must resolve
+    /// in the name catalog's interner; literal payloads are not re-read from source files.
     fn typed_literal(
         &mut self,
         expr: &HirExpression,
@@ -531,7 +552,9 @@ impl Emitter<'_> {
 
     /// Emit a type-ascribed value, settling it to the classified target representation.
     /// An unbounded list ascription temporarily makes a literal growable; the previous
-    /// literal policy is restored even when recursive emission returns an error.
+    /// literal policy is restored even when recursive emission returns an error. A none
+    /// literal instead gets the target's absent representation. Classification, operand,
+    /// and settling errors propagate; like `settle`, this is not a final carrier check.
     fn ascribed_expression(
         &mut self,
         source: &HirExpression,
@@ -555,7 +578,13 @@ impl Emitter<'_> {
         self.settle(value?, class)
     }
 
-    /// Dispatch a method call by the receiver class.
+    /// Select a namespace call or a receiver-class method implementation.
+    ///
+    /// `method` belongs to this module's interner. Namespace paths are checked against
+    /// installed import facts before any receiver evaluation. Value receivers dispatch
+    /// on their analyzed storage class, with a list-method fallback for other or missing
+    /// classes. Decimal methods reject here; individual method emitters own arity, access,
+    /// and result checks. This helper does not resolve names or load an imported module.
     fn method_expression(
         &mut self,
         expr: &HirExpression,
@@ -605,8 +634,13 @@ impl Emitter<'_> {
         self.list_method(expr.ty, receiver, method, args)
     }
 
-    /// `c ✓ a ✗ b`, and `if` in value position: C's `?:`, which also runs
-    /// only the branch taken. Each arm is a block holding just its value.
+    /// Emit a conditional value using C's lazy `?:` expression.
+    ///
+    /// Both arms must have no statements and exactly one tail expression. `expr.ty` must
+    /// be resolved and classifiable, the condition must emit a truth carrier, and both
+    /// arms must settle to the result carrier. Violations and recursive emission errors
+    /// reject even for an arm that would not run. Both arms contribute support requests
+    /// and effect flags at emission time, but only the selected arm evaluates at runtime.
     fn conditional(
         &mut self,
         expr: &HirExpression,
@@ -640,6 +674,8 @@ impl Emitter<'_> {
         if then_value.value != Value::from(class) || else_value.value != Value::from(class) {
             return Err(unsupported("conditional arms of different value classes"));
         }
+        // Leave arm expressions inside `?:`: sequencing them together would evaluate
+        // both branches and move effects or traps out of their conditional context.
         let effect = test.effect || then_value.effect || else_value.effect;
         Ok(Operand::new(
             format!(
@@ -675,10 +711,16 @@ impl Emitter<'_> {
     }
 
     /// Emit a call through a local function pointer with a signature in this type table.
+    /// `name` is a valid C callee expression; `id` must name the classified `Type::Func`.
     /// The arena argument is present only when the emitter's arena mode is enabled.
     /// Given positional arguments are settled to parameter classes; extra, named, spread,
-    /// and unsupported access-marker arguments are rejected. This path does not synthesize
-    /// omitted arguments or an error channel, so callers must supply a compatible call.
+    /// and unsupported access-marker arguments are rejected. Too few arguments are not
+    /// diagnosed here: analysis must establish full arity. Defaults, omitted slots, scalar
+    /// caller-cell borrowing, and error channels are not synthesized on this route.
+    /// Calls are marked effectful even when the signature has no result.
+    ///
+    /// # Panics
+    /// Panics on an out-of-range signature or recursively visited type ID.
     fn call_function_value(
         &mut self,
         name: &str,
@@ -804,9 +846,11 @@ impl Emitter<'_> {
         Ok(Operand::new(format!("{call}(faber_a)"), Value::Opt(Inner::Text)).with_effect(true))
     }
 
-    /// The address a `ref`/`mut` scalar argument passes: the caller's own cell,
-    /// the pointer a borrowing parameter already holds, or a genus field. The
-    /// argument must be a place this subset can address.
+    /// Form a scalar borrow's address from a registered local or a genus field.
+    /// A borrowing parameter already holds the address and is forwarded unchanged;
+    /// another local uses `&`, while a field uses the emitted genus pointer. Unsupported
+    /// places, unknown locals, and field lookup failures reject. The result is C source
+    /// only: it carries neither a type tag nor an effect flag for evaluating a field base.
     fn caller_address(&mut self, expr: &HirExpression) -> Result<String, CodegenError> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
@@ -830,12 +874,17 @@ impl Emitter<'_> {
     /// A call to a function or method the program defines. Arguments are
     /// checked and narrowed to their parameters; the receiver, when there is
     /// one, heads the sequenced operand list and is passed after the optional arena.
-    /// `None` is valid only for functions without a receiver. Records non-self calls
-    /// for declaration reachability; errors do not undo that record.
+    /// Receiver presence is checked against the signature; the caller must supply the
+    /// correct receiver carrier. `None` is valid only for functions without a receiver.
+    /// Records non-self calls for declaration reachability; errors do not undo that record.
     ///
     /// # Errors
-    /// Rejects unknown or generic callees, a receiver mismatch, unsupported arguments,
-    /// and any recursive emission or signature conversion failure.
+    /// Rejects unknown or generic callees, a receiver-presence mismatch, unsupported
+    /// arguments, and any recursive emission or signature conversion failure.
+    ///
+    /// # Panics
+    /// Panics if recorded omission metadata has fewer entries than parameters, or type
+    /// and symbol IDs reached during argument emission are outside their arenas.
     pub(crate) fn invoke(
         &mut self,
         def_id: DefId,
@@ -947,13 +996,17 @@ impl Emitter<'_> {
         )
     }
 
-    /// The call text both routes share: arguments checked and narrowed to
-    /// their parameters, the arena first when the package or program takes
-    /// one, an error channel last when the callee declares one.
-    /// `ret = None` means no normal value; `err = None` means no error channel.
+    /// Emit the shared direct-call ABI for local functions, methods, and imports.
+    ///
+    /// Arguments are checked against parameter carriers, with the arena first when
+    /// enabled and an error channel last when declared. `params` excludes the receiver.
+    /// `ret = None` means no normal value; `err = None` means no error channel. The error
+    /// payload class is not inspected here: the generated ABI uses `faber_chan`.
     /// `omissions` must have one entry per parameter (indexed directly); a missing
     /// `pointees` entry means by-value. Defaults are emitted in the caller, and the
     /// receiver, when present, precedes explicit arguments in the sequencing list.
+    /// All calls are marked effectful, including void calls. Excess or unfillable
+    /// arguments reject; recursive argument and channel-binding errors propagate.
     #[allow(clippy::too_many_arguments)]
     fn emit_call(
         &mut self,
@@ -1039,6 +1092,13 @@ impl Emitter<'_> {
     /// `expr = None` is an omitted optional slot, filled with none; `pointer` selects
     /// scalar borrowing. A borrowed value without a caller cell uses a compound literal
     /// whose lifetime covers the call. Unsupported places and class mismatches reject.
+    /// By-value sized integers get an `argument` store label; optional values settle to
+    /// their payload representation before wrapping. Other by-value carriers must already
+    /// match, rather than relying on implicit C conversions.
+    ///
+    /// Address operands use `Value::Void` and start without an effect flag; `sequence`
+    /// leaves them inline. This path therefore supplies no ordering guarantee for effects
+    /// in an address or compound-literal initializer.
     fn invoke_argument(
         &mut self,
         param: Ty,
@@ -1048,11 +1108,9 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let shared = matches!(param, Ty::List(_) | Ty::Genus(_));
         match marker {
-            // `ref` / `mut` alias the caller's pointer: a list or a genus
-            // always has one, and a scalar parameter (one this signature
-            // spelled as a pointer) borrows the caller's cell. `copy`
-            // (deep) and `own` (transfer) apply to any value; a scalar
-            // copies by assignment either way.
+            // Lists and genera already alias through their pointer representation; scalars
+            // require a pointer parameter to expose the caller's cell. `copy_value` only
+            // duplicates its supported list/genus forms; `own` adds no copy.
             Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut)
                 if !shared && !pointer =>
             {
@@ -1185,7 +1243,8 @@ impl Emitter<'_> {
     /// in slice order. The caller must supply source order and emit the returned prelude
     /// with those rewritten texts, normally through `wrap`. An empty string means no
     /// declarations were needed; this is not a claim that the operands cannot trap.
-    /// Void and function carriers are left untouched by `bind`.
+    /// Void and function carriers are left untouched by `bind`. The prelude must stay
+    /// in the same lazy branch as its operands: hoisting it would make that work eager.
     ///
     /// # Errors
     /// Propagates C type lookup failures from binding; earlier operands may already have
@@ -1206,9 +1265,11 @@ impl Emitter<'_> {
     /// Return a fresh temporary declaration and rewrite `operand` to read that cell.
     ///
     /// Clears the speculative form because its leaves no longer describe the rewritten
-    /// expression. Other metadata is retained. Void and function carriers are unchanged
-    /// and return an empty declaration. Temporary names and runtime type support are
-    /// recorded in this emitter.
+    /// expression. The constant, effect, and store facts are retained; an effect flag can
+    /// therefore conservatively trigger another enclosing sequencing step. Void and function
+    /// carriers are unchanged and return an empty declaration. Temporary names and runtime
+    /// type support are recorded in this emitter. A truth temporary remains parenthesized
+    /// so statement conditions can consume it without another syntax wrapper.
     ///
     /// # Errors
     /// Returns a rejection if a collection, optional, or genus C type cannot be spelled.
@@ -1236,8 +1297,8 @@ impl Emitter<'_> {
                 Err(error) => return Err(error),
             },
             Value::Genus(def_id) => self.c_type(Ty::Genus(def_id))?,
-            // A bare `void` has no value to bind, and a function value never
-            // carries an effect, so neither is given a temporary.
+            // `Void` also represents call-argument addresses, not a C value to declare.
+            // Function carriers are left inline; this path has no function declarator.
             Value::Void | Value::Func(_) => return Ok(String::new()),
         };
         let name = format!("faber_t{}", self.temps);
@@ -1252,10 +1313,11 @@ impl Emitter<'_> {
         Ok(declaration)
     }
 
-    /// A folded integer constant. Inside `i64` it is an `int64_t` literal;
-    /// between `2^63` and the cap it is an exact intermediate that only a
-    /// print or a wider store can take. Records required runtime types, a folded value,
-    /// and a pure fast-form leaf only for the signed-width case.
+    /// Emit an integer constant within the ordinary exact representation cap.
+    /// Values in signed 64-bit range use an `int64_t` literal; larger values stay exact
+    /// for subsequent arithmetic, comparison, display, or a suitable unsigned store.
+    /// This records required runtime types and a fold fact, with a pure fast-form leaf
+    /// only for the signed-width case. It performs no destination-specific store check.
     ///
     /// # Errors
     /// Rejects values outside the inclusive representation cap.
@@ -1285,7 +1347,9 @@ impl Emitter<'_> {
         })
     }
 
-    /// A `d64` integer literal: an exact carrier at scale 0.
+    /// A `d64` integer literal: an exact carrier at scale 0, not yet a checked store.
+    /// All `u64` payloads fit the decimal's `i128` intermediate; scale-eight storage
+    /// range checks happen at a later decimal store rather than during this construction.
     fn decimal_int_literal(&mut self, value: u64) -> Operand {
         self.support.need(Helper::Decimal);
         let text = if let Ok(narrow) = i64::try_from(value) {
@@ -1321,15 +1385,19 @@ impl Emitter<'_> {
         ))
     }
 
-    /// `-x` over an exact decimal.
+    /// Negate an exact decimal carrier and preserve its effect flag.
+    /// The caller must provide `Value::Decimal`; the runtime helper traps on `i128`
+    /// negation overflow rather than overflowing signed C arithmetic.
     fn decimal_negate(&mut self, value: &Operand) -> Operand {
         self.support.need(Helper::Decimal);
         Operand::new(format!("faber_dec_neg({})", value.text), Value::Decimal)
             .with_effect(value.effect)
     }
 
-    /// An operand as an exact decimal: a decimal is itself; an integer is a
-    /// scale-0 carrier (`a + 1`, `d64 ≻ int`).
+    /// Lift an integer arithmetic carrier to an exact decimal at scale zero.
+    /// Decimal operands pass through unchanged. Integer fold, fast-form, and store facts
+    /// are discarded, while effects are preserved; other carriers reject. This does not
+    /// round or range-check a `d64` store.
     fn as_decimal(&mut self, value: Operand) -> Result<Operand, CodegenError> {
         match value.value {
             Value::Decimal => Ok(value),
@@ -1397,8 +1465,12 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &call), Value::Decimal).with_effect(effect))
     }
 
-    /// `x ∈ xs` / `x ∉ xs`: the list family's `contains`, with the member on
-    /// the value side. `left_is_list` says which operand is the collection.
+    /// Emit list membership with operands still in their original source order.
+    /// `left_is_list` identifies which already-emitted operand has the supplied element
+    /// family. Sequencing happens before the operands are rearranged to the runtime's
+    /// `(list, member)` call order. The member must match the element read carrier;
+    /// genus elements and unsupported element suffixes reject. `negated` complements
+    /// the single truth result, not the element equality rule.
     fn list_membership(
         &mut self,
         negated: bool,
@@ -1555,6 +1627,8 @@ impl Emitter<'_> {
     /// Read a registered local, parameter, module constant, or unit enumeration variant.
     /// Scalar borrowing parameters are dereferenced; known immutable integer constants
     /// retain their fold fact. Function paths are handled separately by `path_expression`.
+    /// An optional read here keeps the optional cell representation; only `path_expression`
+    /// applies guard-based payload narrowing. Reading records no support requirements.
     ///
     /// # Errors
     /// Rejects definitions absent from both local and unit-variant tables.
@@ -1657,6 +1731,9 @@ impl Emitter<'_> {
     /// Raw-bits complement is width-preserving and handled before integer promotion;
     /// other raw-bits unary operations reject. Integer negation and complement fold when
     /// known, otherwise use capped or modular-wide helpers rather than signed C overflow.
+    /// Decimal and float negation delegate to their carrier helpers. Logical negation
+    /// requires a truth carrier. All successful runtime forms preserve the operand effect;
+    /// bad carriers, unsupported bits operations, and out-of-cap integer folds reject.
     fn unary(&mut self, op: HirUnOp, operand: &HirExpression) -> Result<Operand, CodegenError> {
         let bits_width = operand
             .ty
@@ -1848,8 +1925,12 @@ impl Emitter<'_> {
 
     /// Emit width-preserving raw-bits logic, shifts, and unsigned comparisons.
     /// Non-shift operands must have the same bits width; shifts require a bits left
-    /// operand and an integer count. Runtime shift helpers avoid C's undefined shifts.
-    /// Arithmetic and all other operators reject before entering integer arithmetic.
+    /// operand and an integer count. Runtime shift helpers trap on negative counts and
+    /// return zero for counts at least the bits width, avoiding undefined C shifts.
+    /// Missing widths are represented by `None`; the caller enters this route only when
+    /// at least one operand has a bits width. Arithmetic and other operators reject
+    /// before entering ordinary integer handling. Results keep the bits read carrier,
+    /// or a truth carrier for the supported unsigned comparisons.
     fn bits_binary(
         &mut self,
         op: HirBinOp,
@@ -1950,8 +2031,9 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &body), value).with_effect(effect))
     }
 
-    /// Whether a type classifies to an 8- or 16-bit integer, the widths the
-    /// runner's `÷` computes in `f32`.
+    /// Probe the 8- and 16-bit sized integer classes refused by true-division dispatch.
+    /// Missing types and classification errors give `false`, not a diagnostic; this
+    /// probe is not a general validation of either operand's numeric class.
     fn narrow_width(types: &radix_types::TypeTable, ty: Option<radix_types::TypeId>) -> bool {
         matches!(
             ty.and_then(|ty| classify(types, ty).ok()),
@@ -1963,7 +2045,10 @@ impl Emitter<'_> {
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
     /// `wide` selects modular intermediate helpers only on the runtime path; folded results
-    /// still pass through `int` and its cap. Zero constant divisors and failed folds reject.
+    /// still pass through `int` and its cap. With two constants, zero divisors, `i128`
+    /// overflow, and results outside the cap reject. A constant zero divisor with a dynamic
+    /// dividend instead reaches a runtime helper. Both operands must be integer carriers;
+    /// earlier dispatch owns text concatenation, decimal operations, and float arithmetic.
     fn arithmetic(
         &mut self,
         op: HirBinOp,
@@ -2016,7 +2101,9 @@ impl Emitter<'_> {
     /// an integer range when `a <= x` and, per the range's kind, `x` is below
     /// or at most `b`. `∉` negates the whole test. Requires an `Intervallum` HIR node
     /// without a step and integer value/endpoints; other forms reject. The sequencing
-    /// list places the tested value before the start and end expressions.
+    /// list places the tested value before the start and end expressions. The value text
+    /// occurs in both comparisons unless sequencing binds it; this helper does not force
+    /// a temporary when all operands lack effect flags.
     fn range_membership(
         &mut self,
         negate: bool,
@@ -2045,6 +2132,7 @@ impl Emitter<'_> {
         let prelude = self.sequence(&mut operands)?;
         let effect = operands.iter().any(|operand| operand.effect);
         let [x, low, high] = operands;
+        // Comparing endpoints directly avoids an overflowing range-length subtraction.
         let lower = format!("({} <= {})", low.text, x.text);
         let upper = match kind {
             radix_hir::HirRangeKind::Exclusive => format!("({} < {})", x.text, high.text),
@@ -2057,8 +2145,10 @@ impl Emitter<'_> {
 
     /// Emit relative-tolerance equality (`≈` / `≉`), not exact value equality (`≅`).
     /// Integer pairs use the exact integer tolerance helper; float pairs use the left
-    /// carrier's width. Mixed integer/float pairs cast the integer to the float width,
-    /// relying on analyzed numeric operands. Helpers implement the relative `1e-9` rule.
+    /// carrier's width, not a general promotion rule. Mixed integer/float pairs cast the
+    /// integer to the float width. Analysis must already establish numeric operands:
+    /// the mixed branch tests for an integer, not the other operand's float class.
+    /// Helpers implement the relative `1e-9` rule; only `FuzzyNotEq` negates the result.
     fn fuzzy(
         &mut self,
         op: HirBinOp,
@@ -2113,7 +2203,9 @@ impl Emitter<'_> {
     /// Bitwise `∧ ∨ ⊻` and the shifts `⇐ ⇒`. All of them are exact and
     /// range-checked on the ordinary integer path, so there is no `int64_t` fast path:
     /// two's complement on the exact window can leave the cap. `wide` selects modular
-    /// runtime helpers; a constant pair still folds through the capped backstop.
+    /// runtime helpers; a constant pair still folds through the capped backstop. Failed
+    /// folds reject at emission time; dynamic bad counts and out-of-cap ordinary results
+    /// trap in runtime helpers. Non-integer carriers and unrelated operators reject.
     fn bitwise(
         &mut self,
         op: HirBinOp,
@@ -2254,8 +2346,12 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Int).with_effect(value.effect))
     }
 
-    /// `exact`, or the fast `int64_t` form of `value` with `exact` as the
-    /// overflow fallback when `value` has one.
+    /// Evaluate a speculative `int64_t` form, using `exact` only after overflow.
+    /// `exact` is already-emitted C source including the consumer's store or fit check.
+    /// The local `faber_o` flag accumulates overflow across the fast-form tree; the C
+    /// conditional prevents eager evaluation of the fallback. This is safe only under
+    /// the operand's no-visible-effects invariant, since overflowing work is re-evaluated.
+    /// Without a fast form, returns `exact` unchanged and requests no extra helpers.
     fn fast_or(&mut self, value: &Operand, exact: String) -> String {
         let Some(narrow) = &value.narrow else {
             return exact;
@@ -2360,10 +2456,8 @@ impl Emitter<'_> {
         {
             format!("({} {glyph} {})", l.text, r.text)
         } else {
-            // A helper, not a bare operator: a sized or word read compared
-            // with a negative constant can be provably constant (`u8 > -1`),
-            // which `-Wtype-limits` rejects; the helper is the exact model's
-            // too.
+            // A helper hides the call-site width from `-Wtype-limits` while comparing
+            // both values in the signed exact carrier, including a full-width `u64`.
             let helper = match op {
                 HirBinOp::Lt => "faber_int_lt",
                 HirBinOp::Gt => "faber_int_gt",
@@ -2389,8 +2483,10 @@ impl Emitter<'_> {
         }
     }
 
-    /// `and` / `or` short-circuit, as C's `&&` / `||` do, and C sequences the
-    /// left operand before the right, so no temporaries are needed.
+    /// Emit `And` or `Or` using C's lazy `&&` or `||` operator.
+    /// The caller supplies one of those operators; any other tag would select `||`.
+    /// Non-truth operands reject. C sequences the left before the conditional right,
+    /// so eager sequencing temporaries would be incorrect. Effects include both sides.
     fn logical(op: HirBinOp, l: &Operand, r: &Operand) -> Result<Operand, CodegenError> {
         if l.value != Value::Truth || r.value != Value::Truth {
             return Err(unsupported("logical operator on a non-boolean"));
@@ -2418,8 +2514,10 @@ impl Emitter<'_> {
 
     /// Apply a store's destination representation and checks, preserving source effects.
     ///
-    /// `site` supplies the user-facing runtime failure label. Sized integers use range
-    /// helpers or a known in-range constant; exact-to-`int` uses `store_exact`. Words
+    /// Returns an expression yielding the stored read carrier; this does not assign a C
+    /// cell. The enclosing declaration, assignment, or call owns that write. `site` supplies
+    /// the user-facing runtime failure label. Sized integers use range helpers or a known
+    /// in-range constant; exact-to-`int` uses `store_exact`. Words
     /// reduce or clamp, bits cast after rejecting known out-of-range constants, decimals
     /// round to scale eight, and present optionals wrap their payload. Float widths use
     /// C casts. Some already-matching carriers pass through without adding store metadata.
@@ -2427,6 +2525,9 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects incompatible classes, out-of-range bits constants, or text labels that
     /// cannot be emitted. Dynamic integer and decimal range failures trap at runtime.
+    ///
+    /// # Panics
+    /// Panics if a named store label contains a symbol outside the name catalog's interner.
     pub(crate) fn store(
         &mut self,
         value: Operand,
@@ -2526,8 +2627,10 @@ impl Emitter<'_> {
     }
 
     /// Store an integer value in a raw-bits cell. C's unsigned conversion is
-    /// modulo 2^N, but a folded out-of-range value is a rejected lowering, not
-    /// a constant that this backend silently masks.
+    /// modulo 2^N, but a folded out-of-range value is rejected at emission time rather
+    /// than silently masked. Dynamic values cast without an additional range check.
+    /// `value` must have an integer carrier. Records the bits class in `stored`, retains
+    /// its constant and effects, and drops the speculative form; requests no support.
     fn store_bits(value: &Operand, width: BitsWidth) -> Result<Operand, CodegenError> {
         let class = Ty::Bits(width);
         let (low, high) = int_width_of_bits(width).range();
@@ -2699,11 +2802,12 @@ impl Emitter<'_> {
     }
 }
 
-/// `prelude` and `expr` as one GNU statement expression when the prelude
-/// declared temporaries, else `expr`. `__extension__` keeps `-pedantic`
-/// quiet; the outer parentheses keep a truth operand self-parenthesized.
-/// Both arguments must already be valid C fragments; the prelude must separate itself
-/// from the final expression. This does not sequence or validate them on its own.
+/// Returns `expr` unchanged for an empty prelude, otherwise a GNU statement expression.
+/// `__extension__` suppresses pedantic warnings for this extension; outer parentheses
+/// also supply the grouping required by truth operands. Both arguments must already be
+/// valid C fragments: `prelude` must end with its own statement separators, and the final
+/// fragment `expr` determines the result (possibly void). This function does not sequence,
+/// validate, record runtime support, or claim temporary names on its own.
 pub(crate) fn wrap(prelude: &str, expr: &str) -> String {
     if prelude.is_empty() {
         expr.to_owned()
@@ -2754,6 +2858,8 @@ fn floor_mod(a: i128, b: i128) -> Option<i128> {
 /// left operand shifted by more than 64, or an unrelated operator. Zero left-shifts
 /// remain zero for any nonnegative count; large right-shifts sign-extend to -1 or 0.
 /// This is the backstop when analyzed HIR still contains an unfolded constant pair.
+/// `a` and `b` must stay within the ordinary representation cap. These are integer
+/// shifts, not the width-limited unsigned operations emitted by `bits_binary`.
 fn fold_bitwise(op: HirBinOp, a: i128, b: i128) -> Option<i128> {
     let value = match op {
         HirBinOp::BitAnd => a & b,
@@ -2794,6 +2900,9 @@ impl Emitter<'_> {
     /// One static per distinct content: a repeated literal reuses the index.
     /// The caller supplies decoded UTF-8, not Faber source escapes. Byte and Unicode
     /// scalar counts are recorded for `lib.rs` to emit the static later; no file is written.
+    /// The empty string is a normal pooled literal with both counts zero. This function
+    /// returns a counted-text reference, unlike `c_string`'s bare C literal, and does not
+    /// itself request runtime support; the enclosing text consumer must do that.
     ///
     /// # Errors
     /// Rejects embedded NUL through `c_string` before updating the literal pool.
@@ -2822,6 +2931,9 @@ impl Emitter<'_> {
 /// A NUL is rejected because the string is NUL-terminated and printed with
 /// `%s`, which would stop there. The returned source includes both double quotes;
 /// UTF-8 is preserved byte-for-byte rather than re-encoded as C character escapes.
+/// Empty input produces two double quotes. Unlike `text_literal`, this is a bare
+/// NUL-terminated C literal with no counted-text header; it must not be used where runtime
+/// text operations expect that header. This function updates no emitter state.
 ///
 /// # Errors
 /// Returns a named rejection for an embedded NUL, without returning partial source.
