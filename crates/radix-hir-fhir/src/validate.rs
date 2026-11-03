@@ -5441,7 +5441,10 @@ pub(crate) fn validate_referential_integrity(
         {
             return Err(HirArtifactError::MalformedSnapshot {
                 kind: "tensor edge policies",
-                detail: format!("call row for HirId({}) has no limes context", row.call.0),
+                detail: format!(
+                    "call row for HirId({}) has no edge-policy context",
+                    row.call.0
+                ),
             });
         }
     }
@@ -5517,7 +5520,7 @@ pub(crate) fn validate_referential_integrity(
         if !limes_contexts.insert(*call) {
             return Err(HirArtifactError::MalformedSnapshot {
                 kind: "tensor edge policies",
-                detail: format!("duplicate limes context HirId({})", call.0),
+                detail: format!("duplicate edge-policy context HirId({})", call.0),
             });
         }
     }

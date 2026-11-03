@@ -504,14 +504,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes has no generic template owner",
+                    "deferred tensor edge resolution has no generic template owner",
                 ));
                 continue;
             };
             let Some(source) = template.source else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes template has no source identity",
+                    "deferred tensor edge resolution template has no source identity",
                 ));
                 continue;
             };
@@ -521,21 +521,21 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             let Some(policy_symbol) = tensor_edge_policy_param_symbol(self.types(), policy_type) else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes policy is not a generic type parameter",
+                    "deferred tensor edge resolution policy is not a generic type parameter",
                 ));
                 continue;
             };
             let Some(parameters) = self.generic_param_order.get(&source) else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes template has no generic parameter metadata",
+                    "deferred tensor edge resolution template has no generic parameter metadata",
                 ));
                 continue;
             };
             let Some(policy_type_argument) = typus_param_ordinal(parameters, policy_symbol) else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes policy does not name a typus parameter",
+                    "deferred tensor edge resolution policy does not name a typus parameter",
                 ));
                 continue;
             };
@@ -544,7 +544,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes template result has no static tensor rank",
+                    "deferred tensor edge resolution template result has no static tensor rank",
                 ));
                 continue;
             };
@@ -1409,7 +1409,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let Some(params) = self.generic_param_order.get(&key.source).cloned() else {
             self.lowerer.errors.push(MirError::unsupported(
                 span,
-                "deferred tensor limes has no generic parameter metadata",
+                "deferred tensor edge resolution has no generic parameter metadata",
             ));
             return false;
         };
@@ -1427,7 +1427,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             let Some(symbol) = tensor_edge_policy_param_symbol(self.types(), policy_type) else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes policy is not a generic type parameter",
+                    "deferred tensor edge resolution policy is not a generic type parameter",
                 ));
                 return false;
             };
@@ -1437,7 +1437,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes policy has no concrete specialization argument",
+                    "deferred tensor edge resolution policy has no concrete specialization argument",
                 ));
                 return false;
             };
@@ -1454,7 +1454,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             else {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "deferred tensor limes placeholder changed during specialization",
+                    "deferred tensor edge resolution placeholder changed during specialization",
                 ));
                 return false;
             };
@@ -1479,14 +1479,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let Some(call_return_ty) = deferred_limes_placeholder_return_ty(function, pending.destination) else {
             self.lowerer.errors.push(MirError::unsupported(
                 pending.span,
-                "deferred tensor limes placeholder is missing from its concrete instance",
+                "deferred tensor edge resolution placeholder is missing from its concrete instance",
             ));
             return None;
         };
         let Some((element_type, rank)) = tensor_element_and_rank(self.types(), call_return_ty.semantic_id()) else {
             self.lowerer.errors.push(MirError::unsupported(
                 pending.span,
-                "deferred tensor limes result is not a ranked tensor",
+                "deferred tensor edge resolution result is not a ranked tensor",
             ));
             return None;
         };
@@ -1506,7 +1506,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let [provider] = providers.as_slice() else {
             self.lowerer.errors.push(MirError::unsupported(
                 pending.span,
-                "generic tensor limes specialization has no unique checked policy provider",
+                "generic tensor edge resolution specialization has no unique checked policy provider",
             ));
             return None;
         };
@@ -1520,7 +1520,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 let Some(remap) = callback_ids.get(&remap).copied() else {
                     self.lowerer.errors.push(MirError::unsupported(
                         pending.span,
-                        "generic tensor limes remap callback has no lowered function",
+                        "generic tensor edge resolution remap callback has no lowered function",
                     ));
                     return None;
                 };
@@ -1531,7 +1531,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         } else {
                             self.lowerer.errors.push(MirError::unsupported(
                                 pending.span,
-                                "generic tensor limes transform callback has no lowered function",
+                                "generic tensor edge resolution transform callback has no lowered function",
                             ));
                             return None;
                         }
@@ -1543,7 +1543,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             radix_hir::ResolvedTensorEdgePolicy::Deferred { .. } => {
                 self.lowerer.errors.push(MirError::unsupported(
                     pending.span,
-                    "generic tensor limes provider remained deferred after specialization",
+                    "generic tensor edge resolution provider remained deferred after specialization",
                 ));
                 return None;
             }
