@@ -1,8 +1,5 @@
-//! Need, ruling B10: the list window `xs[lo‥hi]` is executed only by
-//! the MIR runner and re-printed by the Faber emitter. Every other emitter
-//! rejects a module that takes one with the named
-//! `list_window_unsupported_on_target` diagnostic instead of mis-emitting a
-//! scalar read or failing with an unnamed error.
+//! The list window `xs[lo‥hi]` is copied by the Faber emitter, MIR runner,
+//! Cranelift and sexp backend. Other targets reject it by name before emission.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
@@ -67,8 +64,8 @@ fn python_admits_the_list_window() {
 
 #[cfg(feature = "mir-sexp")]
 #[test]
-fn sexp_rejects_the_list_window_before_emission() {
-    assert_rejected(Target::MirSexp);
+fn sexp_admits_the_list_window() {
+    assert!(issues(Target::MirSexp).is_empty());
 }
 
 #[cfg(feature = "mir-llvm")]
