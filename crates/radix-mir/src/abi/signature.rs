@@ -1,7 +1,32 @@
-//! Derive target-neutral kernel signatures and resource bindings from MIR and layout facts.
+//! Recognize MIR compute-kernel entry forms and assign their target-neutral resource ABI.
 //!
-//! Kernel form selection preserves shared resource and dispatch contracts; backend emission and
-//! device execution remain the consumers' responsibility.
+//! Inputs are a `MirFunction` and its matching `MirValidationContext`: semantic/index/layout IDs
+//! must belong to those tables, local IDs to that function, and type aliases must be acyclic.
+//! Named constructors also require the interner that owns the parameter symbols. This is ABI
+//! admission, not whole-program MIR validation or a check of the function's shader-stage marker.
+//!
+//! Successful synthesis returns a `MirKernelSignature` with data bindings, builtin dependencies,
+//! launch defaults, and any scratch, extent, or fault channels required by the recognized body.
+//! Indexed resources retain declaration positions; returned tuple fields get distinct outputs.
+//! In-place lane kernels alias the primary input/output slot. Auxiliary bindings follow the data
+//! bindings, with fault metadata last. Iteration order is not necessarily binding order.
+//!
+//! Counts describe cells, not bytes. `RUNTIME_SHAPED_ELEMENT_COUNT` marks a launch-time count;
+//! a dispatch extent of one can be a placeholder rather than a one-element tensor. Scan resources
+//! can retain zero-length shapes, and prefix scratch uses zero for dispatcher-sized capacity.
+//! Synthesis checks the supplied limit only for resources of kind `StorageBuffer`.
+//!
+//! Unsupported forms, missing required metadata, and checked size failures return `MirAbiError`
+//! without emitting diagnostics or returning a partial signature. Optional recognizers distinguish
+//! inapplicable forms from errors. Invalid arena IDs or interned symbols can panic on lookup.
+//! The routines only construct in-memory metadata; they do not mutate MIR/arenas, access files,
+//! launch processes, allocate device buffers, or execute kernels. Parameter-copy facts are cached
+//! within each `ParameterAliases` value, not globally.
+//!
+//! `abi/resource.rs` owns view/layout admission; `abi/contract.rs` owns collection launch laws.
+//! `abi/reflection.rs` and `abi/launch.rs` turn signatures into host-facing descriptions, while
+//! `device_program` and `kernel_plan` assemble execution plans. Backend emission and actual
+//! launch remain separate consumer responsibilities.
 
 use crate::{
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirFunction, MirIntrinsic,
@@ -31,10 +56,18 @@ use super::{
     result_tuple_count, storage_buffer_limit_error, vector_param_layout,
 };
 
+/// Shared inputs for indexed-view construction after outputs and builtins are classified.
+///
+/// Output positions are measured only among resource-bearing parameters; trailing invocation
+/// builtins consume no binding. The borrowed tables and optional interner must match the function.
 struct IndexedViewKernelContext<'a> {
+    /// Type/layout and validation-side facts from the same MIR snapshot.
     validation: &'a MirValidationContext<'a>,
+    /// Already classified invocation parameters; empty for an implicit single-lane body.
     builtin_inputs: Vec<MirKernelBuiltinInput>,
+    /// Owning symbol table, or `None` when source names are unavailable.
     interner: Option<&'a Interner>,
+    /// Admit host-owned, host-locus tensors at a target entry, without moving their data.
     allow_host_owned_tensor_entry: bool,
     /// Declared position of the output among the resource-bearing params.
     /// Every input resource binds at its declared position, skipping this
@@ -47,8 +80,10 @@ struct IndexedViewKernelContext<'a> {
     extra_output_positions: Vec<u32>,
 }
 
-/// Binding index of input `ordinal`: the `ordinal`-th declared position that
-/// is not an output position (`output_position` and `extra_output_positions`).
+/// Find input `ordinal`'s declared slot, skipping the primary and additional output positions.
+///
+/// The caller supplies zero-based input order and output slots from one declaration. Rejects an
+/// ordinal or resulting slot that does not fit `u32`; no resource or builtin is allocated here.
 fn input_binding(
     ordinal: usize,
     output_position: u32,
@@ -110,13 +145,12 @@ fn require_indexed_element_compatibility(
     }
 }
 
-/// K7c: whether `param` is the row-gather ids operand of this function — a
-/// rank-1 `tensor<u32, [n]>` kernel input that is `args[1]` of the function's
-/// `TensorGather` statement. The ids index the table's rows; they do not flow
-/// elementwise into the result, so unlike every other tensor input they are
-/// bound to neither the output's element type nor its element count. The
-/// resource still comes from the ordinary device-view law (element `u32`,
-/// count `n`), and the gather plan cross-checks `n` against the result rows.
+/// Recognize a direct `u32` tensor parameter used as the second operand of `TensorGather`.
+///
+/// Gather IDs select table rows rather than flow elementwise into the result, so these parameters
+/// bypass the output-element compatibility check. This predicate checks the direct tensor element
+/// type and a whole-local operand match, not rank, count, or aliases; the gather plan owns shape
+/// validation. Any matching gather statement in stored block order suffices.
 fn is_gather_ids_param(
     function: &MirFunction,
     param: &MirParam,
@@ -155,19 +189,16 @@ fn is_gather_ids_param(
         })
 }
 
-/// Well-known resource name for the runtime-extent count channel.
+/// Host-visible name of the whole-dispatch `u32` count channel.
 ///
-/// The host contract populates the extent binding with a `u32` element count
-/// before dispatch (CTO #4 option b — well-known binding, `combineMetadata`
-/// runtime-param precedent). L8/L9 dtype/stride headroom: the extent is
-/// count-typed (`u32`) with no f32-width assumption; payload element types
-/// stay per-resource.
+/// The count is independent of payload cell width; each data resource retains its own element
+/// type. It has no source local because the host, not a declared parameter, supplies the value.
 const RUNTIME_EXTENT_RESOURCE_NAME: &str = "runtime_extent";
 
-/// CXO F2: extents are `Vec`-capable from day one — one entry per extent
-/// channel, appended to `extra_inputs`; Wave 1 populates at most one. The
-/// binding is caller-assigned as the next free binding from the positional
-/// allocator.
+/// Build a read-only, count-one extent channel at the caller's selected free binding.
+///
+/// `extent_ty` must name the existing scalar `u32` type in the signature's type table; this helper
+/// does not check it. The synthetic channel is carried in `extra_inputs`, not as a MIR parameter.
 fn runtime_extent_resource(binding: u32, extent_ty: TypeId) -> MirKernelResource {
     MirKernelResource {
         group: DEFAULT_KERNEL_RESOURCE_GROUP,
@@ -183,9 +214,11 @@ fn runtime_extent_resource(binding: u32, extent_ty: TypeId) -> MirKernelResource
     }
 }
 
-/// The next free binding index: one past the highest binding the signature
-/// already holds (real signatures always carry at least the input and the
-/// output, so the maximum exists).
+/// Return one past the highest binding exposed by `resources()`, or zero for an empty iterator.
+///
+/// Callers must leave room in `u32`: the increment is unchecked, unlike `input_binding`'s checked
+/// positional allocator. Bindings are compared without regard to group; synthesized groups are
+/// zero.
 fn next_free_binding(signature: &MirKernelSignature) -> u32 {
     signature
         .resources()
@@ -194,6 +227,10 @@ fn next_free_binding(signature: &MirKernelSignature) -> u32 {
         .map_or(0, |binding| binding + 1)
 }
 
+/// Read a scan's tensor rank without requiring literal axis extents.
+///
+/// A tuple contributes its axis count; a scalar index expression denotes rank one. `None` means
+/// an inferred or unspecified shape, so the caller cannot cross-check the declared scan rank.
 fn scan_tensor_rank(shape: radix_types::IndexId, types: &TypeTable) -> Option<usize> {
     Some(match types.get_index(shape) {
         radix_types::IndexExpr::Tuple(axes) => axes.len(),
@@ -206,6 +243,10 @@ fn scan_tensor_rank(shape: radix_types::IndexId, types: &TypeTable) -> Option<us
     })
 }
 
+/// Find a tensor shape through access markers and type aliases.
+///
+/// Returns `None` for a non-tensor leaf. IDs must belong to `validation.types`, and alias chains
+/// must be acyclic; this structural query neither evaluates extents nor validates storage.
 fn scan_tensor_shape(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -218,9 +259,12 @@ fn scan_tensor_shape(
     }
 }
 
-/// Scan signatures preserve a literal empty shape in their resources, but
-/// keep a nonzero placeholder dispatch extent. The device session returns the
-/// empty output before allocating scratch or launching a stage.
+/// Count scan cells while preserving empty and runtime-shaped tensors.
+///
+/// A literal zero axis yields zero even when another axis is dynamic. Otherwise an unresolved
+/// extent, inferred shape, or unspecified shape yields `RUNTIME_SHAPED_ELEMENT_COUNT`. Non-tensors,
+/// invalid dimension expressions, and a literal product overflowing `u64` return `MirAbiError`.
+/// The signature keeps a nonzero dispatch placeholder separately from this resource count.
 fn scan_tensor_element_count(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -258,71 +302,31 @@ fn scan_tensor_element_count(
         .ok_or_else(|| MirAbiError::new("scan tensor element count overflows u64"))
 }
 
-/// Append a runtime-extent count resource when the kernel is scalar-shaped
-/// or a run-time-shaped whole-tensor elementwise body.
+/// Attach an optional whole-dispatch count channel for host-sized elementwise launches.
 ///
-/// "Where the runtime extent applies" (U2): a kernel whose static IO element
-/// count is 1 has `dispatch_size = (1, 1, 1)`, so a guard over the static
-/// count culls every host-dispatched thread past the first. The extent
-/// channel fixes that: the host supplies the element count at dispatch and
-/// the guard reads the binding. Kernels with statically-known multi-element
-/// shapes keep the static limit (correct), and collection-op contracts
-/// (reduction/matmul) stay static per the U2 non-goals.
+/// Without a collection operation, primary input/output counts of one qualify. Runtime-shaped
+/// whole-tensor output-parameter bodies also qualify when no collection launch contract applies.
+/// A static bound of one would otherwise discard all but the first host-dispatched invocation.
+/// Whole-grid reductions and scans are excluded even for singleton inputs: their dispatcher owns
+/// scratch and launch geometry, so an inserted count channel would shift collective bindings.
 ///
-/// The same hazard applies to a run-time-shaped whole-tensor elementwise
-/// output-parameter kernel (`o ⇇ a + b` over a `size N` extent,
-/// [`MirKernelSignature::is_elementwise_output_form`]): its buffers carry the
-/// [`RUNTIME_SHAPED_ELEMENT_COUNT`] marker, the one-lane dispatch is the
-/// placeholder, and the per-call launch geometry rounds the real count up to
-/// whole workgroups — so the emitted bounds guard must read the per-call
-/// count channel exactly like the decomposed elementwise emission signature
-/// ([`crate::device_program_plans::append_runtime_extent_count_channel`]).
-/// Without the channel the Metal emitter refuses the kernel fail-closed
-/// (`mir_metal_runtime_shaped_elementwise_extent_missing`). `TensorAdd` and
-/// friends are collection ops, but they carry NO dispatch contract — the
-/// contract-bearing kernels (reduction, matmul, transpose, ...) stay static
-/// per the U2 non-goals. Lane-form and sequential single-lane bodies are
-/// excluded from the runtime rule: the lane domain carries its own
-/// axis-extent guard and a single-lane body runs one invocation, so neither
-/// dispatches per element — and a run-time-shaped surface outside the
-/// elementwise rule keeps the pre-U2 skip. A whole-grid reduction
-/// ([`MirIntrinsic::FilumReduce`] in its grid form) and a whole-source scan
-/// ([`MirIntrinsic::Scan`]) are the contract-bearing collectives of that
-/// law in their lane-form spellings, not `Collection` intrinsics: they are
-/// excluded here by their node, because a singleton source (`[1] -> [1]`)
-/// reads as scalar-shaped to the count gate below, and the channel would
-/// sit between the declared parameters and the dispatcher-owned scratch,
-/// shifting every later positional binding.
-///
-/// The count type (`numerus<u32>`, L8/L9) must already exist in the frozen
-/// type table; when it cannot be resolved the kernel keeps the static
-/// dispatch-axis fallback (pre-U2 behavior) — the guard still fires, but at
-/// the static `oob_guard_limit` instead of the host-supplied count.
-/// PRODUCTION INVARIANT: the GPU builtin registry interns `numerus<u32>`
-/// for every kernel program, so real kernels always carry the extent; only
-/// hand-built unit tables may lack it (`abi_test` pins the fallback).
+/// Only an existing `numerus<u32>` type is used; if absent, leave the signature unchanged. This
+/// fallback is deliberate here, unlike required tensor-axis/fault channels, which return errors.
+/// The type table is never extended, and callers must not invoke this twice on one signature.
 fn maybe_append_runtime_extent(
     function: &MirFunction,
     signature: &mut MirKernelSignature,
     validation: &MirValidationContext<'_>,
 ) {
-    // The contract-bearing collectives (the U2 non-goals) in their lane-form
-    // spellings: a whole-grid reduction or a whole-source scan carries the
-    // reduction contract whatever its element counts are, so the scalar
-    // shape gate below must not admit a singleton `[1] -> [1]` collective.
+    // Collective binding order must not depend on whether a source happens to have one cell.
     if grid_reduce_node(function).is_some() || scan_node(function).is_some() {
         return;
     }
     let runtime_shaped = signature
         .resources()
         .any(MirKernelResource::is_runtime_shaped);
-    // The whole-tensor elementwise output-parameter rule (below): a
-    // run-time-shaped `o ⇇ a + b` body whose collection op carries NO
-    // dispatch contract. Everything else keeps the pre-existing guard
-    // story — collection-op contracts stay static (U2 non-goal), lane-form
-    // bodies guard at the lane domain's axis extents, a sequential
-    // single-lane body runs one invocation, and statically-shaped
-    // multi-element kernels keep the honest static limit.
+    // Elementwise collection statements need a per-call bound, but a recipe with its own
+    // launch contract must not be reinterpreted as a generic elementwise dispatch.
     let elementwise_runtime = runtime_shaped
         && matches!(collection_op_contract(function, validation), Ok(None))
         && MirKernelSignature::is_elementwise_output_form(function, validation);
@@ -346,8 +350,10 @@ fn maybe_append_runtime_extent(
         .push(runtime_extent_resource(binding, extent_ty));
 }
 
-/// The whole-grid reduction node of a lane-form function (C4-8): the node
-/// facts and its source parameter local (alias-resolved).
+/// Find the first whole-grid reduction with a local-place source in stored statement order.
+///
+/// Returns its node and alias-resolved source local, or `None` if no such call exists. This does
+/// not itself prove lane form, parameter membership, or absence of projections on the source.
 pub(crate) fn grid_reduce_node(
     function: &MirFunction,
 ) -> Option<(&crate::MirFilumReduceOp, MirLocalId)> {
@@ -375,11 +381,23 @@ pub(crate) fn grid_reduce_node(
         })
 }
 
-/// Kernel tensor parameters with unproven reads in whole-grid reduction
-/// helpers, in operand order (term first, then each key), each once. Each owns
-/// an index fault slot and element-count resource, after the grouped-key slots.
-/// Validated MIR supplies per-helper index summaries; without a visible helper
-/// body, conservatively reserve every tensor capture.
+/// Collect tensor parameters needing bounds metadata for whole-grid reduction helper reads.
+///
+/// Uses the reduction's term capture run followed by grouped-key capture runs, retaining each
+/// alias-resolved parameter local once in encounter order. The IDs belong to `function`, not to
+/// the helper. `validation` must contain the same type arena and `grid_reduce_helper_indexes` facts
+/// as the function's analysis. A known helper summary filters out captures not listed as indexed;
+/// a missing summary or indirect helper conservatively retains every direct tensor capture.
+///
+/// Only unprojected local-place captures whose resolved parameter has a direct `Type::Tensor`
+/// are retained. Multiple reduction calls are not disambiguated: capture counts come from the
+/// recognized grid node, while operands come from the first reduction call. The result is empty
+/// when no qualifying grid reduction/capture is found. This is metadata discovery, not validation
+/// of the helper or a guarantee that every read is in bounds.
+///
+/// # Panics
+///
+/// Invalid semantic type IDs panic during arena lookup. Supply the function's matching tables.
 #[must_use]
 pub fn grid_reduce_helper_tensors(
     function: &MirFunction,
@@ -464,7 +482,10 @@ pub fn grid_reduce_helper_tensors(
     tensors
 }
 
-/// The whole-source scan node and its source parameter (alias-resolved).
+/// Find the first scan call with a local-place source in stored statement order.
+///
+/// Returns its node and alias-resolved source local, or `None` if no such call exists. Parameter
+/// membership and source shape are checked by the signature constructor, not this query.
 pub(crate) fn scan_node(function: &MirFunction) -> Option<(&MirScanOp, MirLocalId)> {
     function
         .blocks
@@ -487,8 +508,11 @@ pub(crate) fn scan_node(function: &MirFunction) -> Option<(&MirScanOp, MirLocalI
         })
 }
 
-/// Layout used by each scan summary. Count and boolean scans carry a u32
-/// summary; extrema carry the output value plus the existing `seen` flag.
+/// Derive scratch-cell packing for a scan's operation and rank.
+///
+/// Count and boolean scans require an existing `u32` summary carrier; other operations use the
+/// result element. Missing/non-scalar layouts return errors. An unsupported scalar byte-width
+/// query currently falls back to four bytes; extrema packing adds the layout's `seen` state.
 pub(crate) fn scan_partial_layout(
     scan: &MirScanOp,
     validation: &MirValidationContext<'_>,
@@ -514,9 +538,13 @@ pub(crate) fn scan_partial_layout(
     ))
 }
 
-/// Append the dispatcher-owned prefix and summary scratch resources after
-/// declared parameters and before runtime extents. Every scan stage uses the
-/// same binding order.
+/// Append prefix then summary scratch after the scan's declared resources.
+///
+/// No scan leaves the signature unchanged. Group capacity is the checked product of literal axis
+/// extents; zero groups, overflow, missing carriers, or non-scalar result layouts are errors.
+/// Prefix capacity zero means the dispatcher must size it from the launch source; summary capacity
+/// is the fixed partials cap multiplied by group count. Every scan stage must use this binding
+/// order.
 fn append_scan_scratch_resources(
     function: &MirFunction,
     signature: &mut MirKernelSignature,
@@ -590,6 +618,10 @@ fn append_scan_scratch_resources(
     Ok(())
 }
 
+/// Choose an existing summary carrier without interning a new type.
+///
+/// Count, all, and any require `numerus<u32>` or return an ABI error; other scans carry their
+/// result element type, whose layout is checked separately by the scratch-layout caller.
 fn scan_partial_type(
     scan: &MirScanOp,
     validation: &MirValidationContext<'_>,
@@ -607,6 +639,11 @@ fn scan_partial_type(
     Ok(scan.result_element_ty)
 }
 
+/// Compute whole-grid reduction scratch packing from operation, coordinate rank, and carrier.
+///
+/// Grouped sum uses the grouped result element; grouped count requires an existing `u32`; other
+/// forms use the term type. Rank above 255 or a missing count carrier returns an error. Missing,
+/// non-scalar, or unsupported-width carrier layouts currently fall back to a four-byte value.
 pub(crate) fn grid_reduce_partial_layout(
     filum: &crate::MirFilumReduceOp,
     validation: &MirValidationContext<'_>,
@@ -639,9 +676,11 @@ pub(crate) fn grid_reduce_partial_layout(
     ))
 }
 
-/// C4-8: append the dispatcher-owned partials scratch of a whole-grid
-/// reduction after every declared parameter resource (and before the tensor
-/// extents, which stay last). A function with no grid reduction is untouched.
+/// Append dispatcher-owned whole-grid reduction partials after declared data resources.
+///
+/// No grid reduction leaves the signature unchanged. Capacity is the fixed partials cap times the
+/// checked bucket-count product. Overflow or a missing grouped-count carrier returns an ABI error;
+/// tensor-axis and fault metadata are appended afterward by the coordinating constructor.
 fn append_partials_scratch_resource(
     function: &MirFunction,
     signature: &mut MirKernelSignature,
@@ -694,14 +733,19 @@ fn append_partials_scratch_resource(
     Ok(())
 }
 
-/// Collects the distinct `(tensor operand local, axis)` pairs a kernel body
-/// reads through `MirValueKind::TensorExtent`.
+/// Collect local/axis operands of explicit `TensorExtent` values for later alias resolution.
+///
+/// Repeated reads are retained here; `append_tensor_extent_resources` deduplicates after resolving
+/// locals to parameters. Any non-whole-local operand sets a rejection flag rather than guessing.
 struct TensorExtentReads {
+    /// Encounter-order reads; parameter membership has not yet been established.
     reads: Vec<(MirLocalId, u32)>,
+    /// An operand cannot be represented by a whole local, even before alias resolution.
     non_parameter_operand: bool,
 }
 
 impl crate::visit::MirVisitor for TensorExtentReads {
+    /// Record explicit extent operands, then keep walking so nested operands remain visible.
     fn visit_value(&mut self, value: &crate::MirValue) {
         if let crate::MirValueKind::TensorExtent { tensor, axis } = &value.kind {
             match tensor {
@@ -720,33 +764,40 @@ impl crate::visit::MirVisitor for TensorExtentReads {
     }
 }
 
-/// How the statements of one function write a local, for
-/// [`ParameterAliases`].
+/// Assignment-only write classification for one local, used by `ParameterAliases`.
 #[derive(Clone, Copy)]
 enum AliasWrites {
     /// Exactly one assignment, a whole copy of this other local.
     Copy(MirLocalId),
-    /// Any other write pattern: several assignments, a projected store, or a
+    /// Any other assignment pattern: several assignments, a projected store, or a
     /// value that is not a whole-local copy.
     Other,
 }
 
-/// The parameter alias facts of one function: which parameter a local is a
-/// single-assignment copy chain of. Composition (rule 12.7 inlining) binds a
-/// callee parameter by `callee_param = caller_value`; a tensor or genus
-/// parameter copied that way is one storage, so everything that asks which
-/// buffer a local names resolves through the copy.
+/// Lazy whole-local copy-chain facts for one borrowed MIR function.
 ///
-/// The per-local write facts are indexed from one pass over the function the
-/// first time a non-parameter local is resolved, so a caller that resolves
-/// many locals holds one `ParameterAliases` and pays for one scan, and a
-/// caller that only ever resolves parameters pays for none.
+/// Composition can bind helper parameters by copying caller locals. Resolving those copies back
+/// to an entry parameter lets resource and bounds analyses associate them with one ABI binding.
+/// Only `Assign` statements contribute write facts: exactly one whole-local copy is followed;
+/// multiple assignments, projected destinations, and other assigned values stop a chain. This is
+/// not general alias analysis, control-flow/dominance analysis, or a proof about writes by calls,
+/// constructors, or indirect mutation. Consumers must establish any stronger immutability facts.
+///
+/// Locals are function-scoped. The immutable borrow keeps the cached scan tied to that function
+/// snapshot. The first non-parameter query scans all block statements once; direct parameter
+/// queries do not initialize the cache. No external state, MIR, or type table is mutated.
 pub struct ParameterAliases<'a> {
+    /// Function snapshot that defines the local namespace and bounds copy-chain walks.
     function: &'a MirFunction,
+    /// Lazily computed assignment facts, shared by repeated queries on this value only.
     writes: std::sync::OnceLock<handroll::FxHashMap<MirLocalId, AliasWrites>>,
 }
 
 impl<'a> ParameterAliases<'a> {
+    /// Borrow `function` for copy-chain queries without scanning it yet.
+    ///
+    /// The cache is initially empty. No type/layout/interner companion is needed, since only local
+    /// identities and assignment shapes are inspected.
     #[must_use]
     pub fn new(function: &'a MirFunction) -> Self {
         Self {
@@ -755,6 +806,11 @@ impl<'a> ParameterAliases<'a> {
         }
     }
 
+    /// Cache assignment-only write facts across every stored block, including unreachable blocks.
+    ///
+    /// A second assignment invalidates a copy regardless of control-flow order. Other statement
+    /// kinds are deliberately not modeled by these facts, so callers cannot treat them as a full
+    /// write set.
     fn writes(&self) -> &handroll::FxHashMap<MirLocalId, AliasWrites> {
         self.writes.get_or_init(|| {
             let mut writes = handroll::FxHashMap::default();
@@ -786,13 +842,20 @@ impl<'a> ParameterAliases<'a> {
         })
     }
 
-    /// The parameter local `local` is a single-assignment copy chain of, or
-    /// the end of the chain when it does not reach a parameter.
+    /// Follow whole-local copy assignments until a parameter or an unresolvable local is reached.
+    ///
+    /// Parameters return unchanged without scanning. Missing write facts, multiple assignments, and
+    /// non-copy assignments stop at the current local, which need not be the original argument. The
+    /// walk is bounded by the number of declared locals plus parameters: a cycle returns the local
+    /// at that bound, not a distinguished failure value or a guaranteed canonical cycle member.
+    /// Callers requiring a parameter must check membership in `function.params` after resolution.
+    /// Unknown local IDs are not rejected and can simply return unchanged.
     #[must_use]
     pub fn resolve(&self, local: MirLocalId) -> MirLocalId {
         let function = self.function;
         let mut current = local;
-        // Bounded by the number of locals: a copy chain cannot be longer.
+        // Acyclic chains fit within the declared local/parameter count; the same bound also
+        // guarantees termination for malformed or cyclic copy graphs without a visited set.
         for _ in 0..function.locals.len() + function.params.len() {
             if function.params.iter().any(|param| param.local == current) {
                 return current;
@@ -806,14 +869,16 @@ impl<'a> ParameterAliases<'a> {
     }
 }
 
-/// gpu-reset C4-2e-a: append one count-one `u32` input resource per distinct
-/// `(tensor parameter, axis)` the kernel body reads through `TensorExtent`.
+/// Append count-one `u32` channels for parameter axes needed by the body and collective helpers.
 ///
-/// Appended after every declared parameter resource (and the Lane builtin,
-/// which is not a resource), ordered by tensor parameter declaration order
-/// then axis ascending, deduplicated. Each carries
-/// [`MirKernelResourceKind::TensorAxisExtent`] so the host knows which tensor
-/// resource and axis it is. A kernel with no `TensorExtent` read is untouched.
+/// Includes explicit `TensorExtent` reads, implicit dynamic axes used by matmul/gather/softmax,
+/// and all scan source/capture axes. Resolve copies before sorting by parameter declaration order
+/// and ascending axis, then deduplicate. Each `TensorAxisExtent` identifies the data binding and
+/// axis it describes. No reads and no scan leave the signature unchanged.
+///
+/// Non-local explicit operands, unresolved parameter/storage bindings, invalid scan capture
+/// shapes, or a missing `u32` carrier return errors. The coordinating constructor discards the
+/// partially extended signature on failure. Scratch resources must already have been appended.
 fn append_tensor_extent_resources(
     function: &MirFunction,
     signature: &mut MirKernelSignature,
@@ -928,9 +993,11 @@ fn append_tensor_extent_resources(
     Ok(())
 }
 
-/// Scan helper captures can read tensor parameters through the generated term
-/// and key functions. Bind their axis extents in the enclosing kernel so the
-/// Metal helper can receive the same buffer and shape facts as its caller.
+/// Collect all tensor axes needed by a scan term/key capture into the enclosing kernel ABI.
+///
+/// Non-tensor captures need no channel. Tensor captures must resolve to declared parameters with
+/// known rank; missing local/temp types, non-parameter tensors, or inferred rank return errors.
+/// The ordered set merges repeated axes with those required by the scan's own source.
 fn append_scan_capture_extents(
     operand: &MirOperand,
     function: &MirFunction,
@@ -1007,11 +1074,11 @@ fn append_scan_capture_extents(
     Ok(())
 }
 
-/// Rule 11: appends the run-time axis extent resources of a row-gather
-/// signature — the table's live axes (`table_binding`) and the ids vector's
-/// (`ids_binding`), in axis order. A subchain emission signature carries the
-/// same resources the whole-function ABI appends, so the emitted header
-/// declares the count-one `u32` extents the body reads.
+/// Append a subchain gather's runtime table axes, then its runtime IDs axes, in axis order.
+///
+/// Uses caller-supplied tensor bindings so the subchain header matches whole-function extent
+/// metadata. Literal dimensions add nothing. Missing `u32` returns an error; earlier appended
+/// channels remain on error. The caller must avoid duplicating existing channels.
 pub(crate) fn append_gather_axis_extent_resources(
     signature: &mut MirKernelSignature,
     table_dims: &[crate::tensor_type::Dim],
@@ -1024,8 +1091,11 @@ pub(crate) fn append_gather_axis_extent_resources(
     append_tensor_axis_extent_resources(signature, ids_dims, ids_binding, validation)
 }
 
-/// Appends one count-one `u32` axis resource for each runtime axis of a
-/// tensor resource. The binding links each extent to its storage buffer.
+/// Append a count-one `u32` channel for each runtime axis, linked to `tensor_binding`.
+///
+/// Literal axes add nothing. The caller supplies valid dimensions and an existing tensor binding;
+/// this helper does not verify that binding or deduplicate channels. Missing `u32` returns an
+/// error after any preceding mutations. Axis ordinals not representable as `u32` are skipped.
 pub(crate) fn append_tensor_axis_extent_resources(
     signature: &mut MirKernelSignature,
     dims: &[crate::tensor_type::Dim],
@@ -1042,8 +1112,10 @@ pub(crate) fn append_tensor_axis_extent_resources(
     Ok(())
 }
 
-/// Appends one count-one `u32` [`MirKernelResourceKind::TensorAxisExtent`]
-/// input after the highest binding the signature already holds.
+/// Append one read-only tensor-axis channel at the next binding after all existing resources.
+///
+/// Requires an existing `numerus<u32>` type or returns an ABI error before mutation. The tensor
+/// binding and zero-based axis are carried unchanged; their validity is the caller's obligation.
 fn push_axis_extent_resource(
     signature: &mut MirKernelSignature,
     tensor_binding: u32,
@@ -1145,9 +1217,10 @@ fn matmul_runtime_axes(
     (runtime(left), runtime(right))
 }
 
-/// A row-softmax recipe consumes its operand's shape without a MIR
-/// `TensorExtent` read. Collect dynamic input axes so the Metal body can
-/// address the corresponding `TensorAxisExtent` resources.
+/// Collect softmax's dynamic input axes even without explicit MIR `TensorExtent` values.
+///
+/// Operands whose local/type/dimensions cannot be recovered are skipped; recipe admission must
+/// diagnose unsupported shapes separately. The enclosing extent pass resolves parameter aliases.
 fn collect_rowop_runtime_reads(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -1185,9 +1258,10 @@ fn collect_rowop_runtime_reads(
     }
 }
 
-/// Design-note item 4: a collection-op matmul with run-time extents consumes
-/// its operands' extents but contains no `TensorExtent` read, so the extents
-/// are collected from the matmul statement itself.
+/// Collect matmul's dynamic operand axes even without explicit MIR `TensorExtent` values.
+///
+/// Only two-argument calls with whole-local operands and recoverable tensor dimensions qualify.
+/// Other forms are skipped here, not admitted; the recipe resolver owns their rejection.
 fn collect_matmul_runtime_reads(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -1232,9 +1306,11 @@ fn collect_matmul_runtime_reads(
     }
 }
 
-/// Design-note item 4: appends the extent resources of a run-time-extent
-/// matmul contract signature (left operand at binding 0, right at binding 1),
-/// after the output. Same shape as [`append_tensor_extent_resources`].
+/// Append runtime matmul axes for left binding zero, then right binding one, in axis order.
+///
+/// The subchain caller must already have assigned those operand bindings. Literal axes need no
+/// channel. Missing `u32` returns an error without rolling back earlier appends; existing channels
+/// are not deduplicated. Whole-function synthesis collects the same axes through statement reads.
 pub(crate) fn append_matmul_runtime_extent_resources(
     signature: &mut MirKernelSignature,
     left_dims: &[crate::tensor_type::Dim],
@@ -1251,19 +1327,18 @@ pub(crate) fn append_matmul_runtime_extent_resources(
     Ok(())
 }
 
-/// gpu-reset U9-2: a guarded lane-form kernel with at least one UNPROVEN
-/// tensor index (see [`super::LaneIndexProof`]) gets, after every other
-/// resource, one count-one `u32` [`MirKernelResourceKind::TensorElementCount`]
-/// per indexed tensor with an unproven index (tensor parameter declaration
-/// order) and then ONE [`MirKernelResourceKind::FaultRecord`] with a slot per
-/// fault site, LAST. Sites are tensor index forms (loads before stores), then
-/// distinct run-time vector index operands in first-use MIR order, then one
-/// grouped-key validity slot per output axis, then one slot per constant throw
-/// (see [`super::throw_sites`]), then ONE `d64` slot when the body does decimal
-/// arithmetic (see [`super::d64_fault_site`]). A whole-grid reduction adds, after its
-/// grouped-key slots, one slot per tensor with an unproven read in a term or key helper
-/// (see [`grid_reduce_helper_tensors`]). A kernel whose every
-/// tensor index is proven and that has no vector index or throw is untouched.
+/// Append tensor counts and a final fault record for dynamic checks not discharged by analysis.
+///
+/// Count channels cover distinct tensors with unproven direct indexes or reduction-helper reads.
+/// Their order follows first occurrence in the index forms, then helper captures. Fault slots
+/// cover tensor indexes, vector indexes, grouped reduction/scan keys, reduction-helper tensors,
+/// constant throws, and decimal arithmetic; the site count must agree with reflection/emission.
+/// Unrecognized throw discovery is treated as no throws. No discovered sites leaves the signature
+/// unchanged. Missing `u32`/tensor bindings or an unrepresentable site count returns an ABI error.
+///
+/// This pass runs last: emitters and the host rely on the fault record following all data,
+/// scratch, and extent bindings. A helper tensor may share an already-added tensor count channel
+/// but still contributes its own fault slot.
 fn append_fault_resources(
     function: &MirFunction,
     signature: &mut MirKernelSignature,
@@ -1409,8 +1484,33 @@ fn indexed_view_output_resource(
 }
 
 impl MirKernelSignature {
+    /// Derive a device-view/scalar kernel ABI without source names, using the default buffer limit.
+    ///
+    /// `function` must have coherent MIR types and locals in `validation`; this routine checks only
+    /// the supported ABI subset, not full MIR validity or compute-stage eligibility. View admission
+    /// requires device storage/locus. Host-owned tensor entry arguments require the separate
+    /// `storage_buffer_kernel_with_interner_for_target_entry` constructor.
+    ///
+    /// Recognizes returned buffers/tuples, explicit indexed outputs, lane forms, and supported
+    /// collectives. Without an interner, source-named builtin suffix recognition is unavailable;
+    /// positional index parameters use global invocation X. Declared parameter names are omitted;
+    /// synthetic channels can still carry fixed names. The signature keeps the function's IDs and
+    /// type handles, with launch defaults and required auxiliary channels. It performs no device
+    /// allocation, execution, or diagnostics.
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Returns [`MirAbiError`] for unsupported entry shapes, matrix or inadmissible resource
+    /// layouts, incompatible input/output types or counts, unresolved required extents/carriers,
+    /// checked size or binding overflow, and storage-buffer count above
+    /// [`DEFAULT_STORAGE_BUFFER_LIMIT`]. Only `StorageBuffer` resources count toward that limit,
+    /// not extent, scratch, fault, or struct channels. A missing optional whole-dispatch `u32`
+    /// carrier instead leaves that channel absent.
+    ///
+    /// # Panics
+    ///
+    /// Invalid type/index IDs can panic in arena lookup. The caller must supply matching tables
+    /// and acyclic type aliases; ABI error handling does not repair corrupt companion state.
     pub fn storage_buffer_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1418,15 +1518,21 @@ impl MirKernelSignature {
         Self::storage_buffer_kernel_with_limit(function, validation, DEFAULT_STORAGE_BUFFER_LIMIT)
     }
 
-    /// Synthesize a storage-buffer kernel ABI against an explicit lane limit.
+    /// Derive an unnamed device-view/scalar ABI with a caller-selected storage-buffer capacity.
     ///
-    /// The shared default remains the conservative minimum across admitted
-    /// lanes. A backend lane that admits a different binding capacity passes
-    /// its own [`StorageBufferLimitRecord`] here.
+    /// Shares [`Self::storage_buffer_kernel`]'s input, output, and no-I/O contract. `limit` is an
+    /// inclusive count policy, not a device query; it counts only resources of kind
+    /// `StorageBuffer`. Other resource kinds and later mutations of the returned signature are not
+    /// capacity-checked.
     ///
     /// # Errors
-    /// Returns an error when validation, type resolution, or the selected
-    /// lane's storage-buffer capacity fails. See [`MirAbiError`].
+    ///
+    /// Returns the ABI/layout/shape errors of [`Self::storage_buffer_kernel`], using `limit` rather
+    /// than the default for capacity refusal. No partial signature is returned.
+    ///
+    /// # Panics
+    ///
+    /// Invalid arena IDs can panic as described by [`Self::storage_buffer_kernel`].
     pub fn storage_buffer_kernel_with_limit(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1435,8 +1541,22 @@ impl MirKernelSignature {
         Self::storage_buffer_kernel_with_names(function, validation, None, false, limit)
     }
 
+    /// Derive a named device-view/scalar ABI using the default storage-buffer limit.
+    ///
+    /// The interner must own `function`'s parameter symbols. Besides copying available source
+    /// names, it enables recognition of trailing source-named invocation builtins; names can
+    /// therefore affect form selection, not just reflection. Unnamed parameters still carry no
+    /// source name. Other preconditions and result guarantees match
+    /// [`Self::storage_buffer_kernel`].
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Returns the ABI/layout/shape/capacity errors of [`Self::storage_buffer_kernel`], plus
+    /// invalid or repeated builtin requirements discovered by named-suffix classification.
+    ///
+    /// # Panics
+    ///
+    /// Invalid arena IDs or out-of-range symbols can panic during lookup.
     pub fn storage_buffer_kernel_with_interner(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1450,12 +1570,21 @@ impl MirKernelSignature {
         )
     }
 
-    /// Synthesize a named storage-buffer kernel ABI against an explicit lane
-    /// limit.
+    /// Derive a named device-view/scalar ABI with an explicit storage-buffer capacity.
+    ///
+    /// Shares [`Self::storage_buffer_kernel_with_interner`]'s symbol ownership and form-recognition
+    /// contract. `limit` replaces the default inclusive count policy and counts only
+    /// `StorageBuffer` resources, not every physical launch argument. No device capacity is
+    /// queried.
     ///
     /// # Errors
-    /// Returns an error when validation, type resolution, or the selected
-    /// lane's storage-buffer capacity fails. See [`MirAbiError`].
+    ///
+    /// Returns the named constructor's ABI/layout/shape/builtin errors or a refusal under `limit`.
+    /// No partial signature is returned.
+    ///
+    /// # Panics
+    ///
+    /// Invalid arena IDs or out-of-range parameter symbols can panic during lookup.
     pub fn storage_buffer_kernel_with_interner_and_limit(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1465,8 +1594,23 @@ impl MirKernelSignature {
         Self::storage_buffer_kernel_with_names(function, validation, Some(interner), false, limit)
     }
 
+    /// Derive a named target-entry ABI that also admits host-owned, host-locus tensor views.
+    ///
+    /// Uses [`DEFAULT_STORAGE_BUFFER_LIMIT`]. All other view requirements still apply, including
+    /// contiguity, supported rank, and element layout. This opt-in only describes the entry
+    /// boundary: it neither copies data to a device nor changes MIR types or ownership. The caller
+    /// must arrange actual argument materialization. Symbol/table coherence and named builtin
+    /// recognition follow [`Self::storage_buffer_kernel_with_interner`].
+    ///
     /// # Errors
-    /// Returns an error when validation or type resolution fails. See [`MirAbiError`].
+    ///
+    /// Returns the named constructor's errors, except that eligible host-owned views are admitted
+    /// rather than refused for their storage/locus. Unsupported forms still fail without a
+    /// signature.
+    ///
+    /// # Panics
+    ///
+    /// Invalid arena IDs or out-of-range parameter symbols can panic during lookup.
     pub fn storage_buffer_kernel_with_interner_for_target_entry(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1480,12 +1624,21 @@ impl MirKernelSignature {
         )
     }
 
-    /// Synthesize a target-entry storage-buffer ABI against an explicit lane
-    /// limit.
+    /// Derive a named, host-owned-view-capable target-entry ABI with an explicit buffer capacity.
+    ///
+    /// Shares [`Self::storage_buffer_kernel_with_interner_for_target_entry`]'s
+    /// entry-materialization and companion-table obligations. `limit` replaces the default and
+    /// counts only `StorageBuffer` resources. It does not check the total launch-argument count or
+    /// query device capabilities.
     ///
     /// # Errors
-    /// Returns an error when validation, type resolution, or the selected
-    /// lane's storage-buffer capacity fails. See [`MirAbiError`].
+    ///
+    /// Returns target-entry ABI/layout/shape/builtin errors or a capacity refusal under `limit`.
+    /// No partial signature is returned.
+    ///
+    /// # Panics
+    ///
+    /// Invalid arena IDs or out-of-range parameter symbols can panic during lookup.
     pub fn storage_buffer_kernel_with_interner_for_target_entry_and_limit(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1495,6 +1648,12 @@ impl MirKernelSignature {
         Self::storage_buffer_kernel_with_names(function, validation, Some(interner), true, limit)
     }
 
+    /// Coordinate form selection, auxiliary-resource ordering, and the final storage-buffer check.
+    ///
+    /// Specific in-place, tuple, scan, and grouped-reduction forms precede named/positional
+    /// fallback. `None` for the interner disables named-suffix recognition and declared parameter
+    /// spellings. The host-owned view flag affects admission only. All mutation is on a fresh
+    /// signature discarded on error.
     fn storage_buffer_kernel_with_names(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1502,14 +1661,12 @@ impl MirKernelSignature {
         allow_host_owned_tensor_entry: bool,
         limit: StorageBufferLimitRecord,
     ) -> Result<Self, MirAbiError> {
-        // Unit B: stable shape before arity matching so matrix kernel IO does not
-        // fall through to the generic "one buffer parameter" message.
+        // Diagnose unsupported matrices before arity matching can obscure the actual cause.
         reject_kernel_matrix_abi(function, validation)?;
 
-        // S3-A1: a result-tuple return (a non-empty tuple of device views) is
-        // the multi-output contract — every param is an input and the tuple
-        // elements are DISTINCT output resources. Checked before the
-        // single-output arms, which would reject the tuple as an aggregate.
+        // In-place lane storage must remain one physical slot. Other structured result forms
+        // precede generic buffers: in particular, tuples must be split into distinct output
+        // resources rather than rejected as an aggregate by a single-output constructor.
         let signature = if let [field, lane] = function.params.as_slice()
             && is_lane_form(function)
             && field.mode == MirParamMode::MutRef
@@ -1571,17 +1728,15 @@ impl MirKernelSignature {
             )?
         };
         let mut signature = signature;
+        // Collectives share scratch positions across stages. Axis channels follow that scratch,
+        // and the fault record stays last so launch binding and site metadata agree.
         append_scan_scratch_resources(function, &mut signature, validation)?;
         append_partials_scratch_resource(function, &mut signature, validation)?;
         append_tensor_extent_resources(function, &mut signature, validation)?;
         append_fault_resources(function, &mut signature, validation)?;
-        // The per-kernel storage-buffer binding maximum (the active
-        // per-lane `StorageBufferLimitRecord`; the shared default is the
-        // minimum capacity across admitted lanes): a signature over
-        // it cannot be emitted as one kernel, so the synthesis refuses it
-        // fail-closed — the callers (the faber whole-function path, the
-        // emitters' whole-kernel cross-check, the image input resolution)
-        // fall through to the decomposition split.
+        // Apply capacity to ordinary data buffers, not to every auxiliary launch argument.
+        // Whole-function admission may fail while a consumer's decomposition can still succeed;
+        // this routine returns the refusal rather than choosing a decomposition itself.
         let buffer_count = signature
             .resources()
             .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
@@ -1592,10 +1747,17 @@ impl MirKernelSignature {
         Ok(signature)
     }
 
-    /// A scan returns one value per source cell. Its output keeps the source
-    /// shape but may have a different element type (count returns numerus;
-    /// all/any return bivalens), so it must be selected before the generic
-    /// same-element return-buffer rules.
+    /// Recognize a scan before generic equal-element return-buffer admission.
+    ///
+    /// `Ok(None)` means no scan with a local source was found. A recognized scan requires a
+    /// read-only source parameter, the same source/return shape and count, and a matching known
+    /// rank; captures must also be read-only. Result elements may differ from source elements, as
+    /// for count/all/any. Vacuum and lane parameters consume no buffer binding; struct captures use
+    /// by-value resources.
+    ///
+    /// Empty and runtime source counts remain on resources but use a one-invocation dispatch
+    /// placeholder. Scratch/axis/fault channels are added by the coordinator, not this recognizer.
+    /// Invalid recognized forms return errors instead of falling through to another ABI.
     fn scan_return_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1759,10 +1921,14 @@ impl MirKernelSignature {
         }))
     }
 
-    /// A grouped grid reduction returns one value per literal bucket. Its
-    /// output extent is the grouped result shape, independent of the reduced
-    /// source length, so it uses a fresh output resource instead of the
-    /// elementwise equal-count return-buffer contract.
+    /// Recognize a grid reduction returning a literal bucket-shaped tensor.
+    ///
+    /// `Ok(None)` means no grouped grid reduction or no direct tensor return type was found. Once
+    /// recognized, return dimensions must equal the declared bucket dimensions and non-lane
+    /// parameters must be nonempty and read-only. Inputs keep their independent counts; the fresh
+    /// output has one cell per bucket rather than obeying elementwise input/output count equality.
+    /// Scratch and other auxiliary bindings are attached later. Shape/layout/count failures return
+    /// errors.
     fn grouped_grid_reduce_return_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -1882,22 +2048,20 @@ impl MirKernelSignature {
         }))
     }
 
-    /// The single-input / multi-input / indexed-view kernel shape dispatch —
-    /// the non-tuple, non-named-param arms of the storage-buffer synthesis.
+    /// Try non-tuple forms after specialized collectives and named-suffix recognition.
+    ///
+    /// Scalar-return reductions take precedence over generic scalar buffers. Output-parameter
+    /// bodies are classified next as sequential or elementwise; remaining arities select returned
+    /// buffers or positional `input*/output/index`. An unsupported shape returns an error, not a
+    /// guessed ABI.
     fn fallback_kernel_signature(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
         interner: Option<&Interner>,
         allow_host_owned_tensor_entry: bool,
     ) -> Result<Self, MirAbiError> {
-        // S3-A5: a kernel whose body carries a Reduction contract and whose
-        // return is a scalar (the mean/sum result) synthesizes the
-        // indexed-view reduction signature WITHOUT explicit output/index
-        // parameters: every tensor param becomes a read input and the output
-        // is the per-workgroup partials buffer from the resolved contract.
-        // The scalar return is the host-combined reduction result; the
-        // emitter's reduction arm writes the per-workgroup partials (the
-        // S3-B1 mul-mean forward `simple_loss(x, w) → f32` shape).
+        // A scalar reduction result is host-combined from per-workgroup partials, not a
+        // one-cell elementwise output. Select that contract before generic returned buffers.
         if let Some(signature) = Self::reduction_scalar_return_kernel(
             function,
             validation,
@@ -1976,6 +2140,18 @@ impl MirKernelSignature {
         }
     }
 
+    /// Separate a trailing builtin suffix from declared data parameters and locate mutable outputs.
+    ///
+    /// Lane-mode parameters and recognized names form the suffix. `Ok(None)` means no applicable
+    /// suffix/arity was found; a malformed recognized suffix returns an error. With no mutable
+    /// parameter, the last data parameter is the output; otherwise its declared position is
+    /// retained. Several mutable outputs are allowed only for lane form. A single mutable data
+    /// tensor plus a lane suffix uses the in-place ABI. Builtins must have `u32` layouts and
+    /// distinct identities.
+    ///
+    /// A lone tensor input can use the one-input path; scalar/struct inputs and extra outputs
+    /// require the multi-input path so count-one resources are not mistaken for tensor device
+    /// views.
     fn source_named_indexed_view_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -2108,18 +2284,15 @@ impl MirKernelSignature {
         }
     }
 
-    /// Synthesize the storage-buffer ABI for a **result-tuple** kernel
-    /// (S3-A1): a function whose return type is a non-empty tuple of device
-    /// views. Every param becomes a read input buffer; the tuple's elements
-    /// become DISTINCT output resources — one per tuple element, in tuple
-    /// order, each bound to its own slot (the first element is `output`, the
-    /// rest `extra_outputs`).
+    /// Split a nonempty returned tuple of tensor device views into distinct output buffers.
     ///
-    /// This is the device ABI for a backward companion's `(grad_x, grad_w)`
-    /// tuple: N gradient outputs bind to N distinct output slots, and no
-    /// kernel value carries an aggregate type — backend aggregate rejection
-    /// is unreachable through this ABI because tuple outputs are separate
-    /// resources, never an aggregate.
+    /// Every non-vacuum parameter becomes a read input; at least one such resource is required.
+    /// Outputs follow the inputs in tuple order and retain independent types/counts. No aggregate
+    /// resource represents the tuple. Recoverable return-field locals become output provenance for
+    /// cross-kernel producer/consumer joins; unavailable provenance remains `None`.
+    ///
+    /// Dispatch covers the maximum output extent, with per-output bounds handled by consumers.
+    /// Unsupported tuple elements, absent inputs, and checked binding overflow return ABI errors.
     fn multi_output_return_kernel(
         function: &MirFunction,
         inputs: &[MirParam],
@@ -2134,11 +2307,8 @@ impl MirKernelSignature {
             return Err(MirAbiError::new(ERR_KERNEL_RESULT_TUPLE_REQUIRED));
         }
 
-        // Every non-vacuum param becomes a read input; a vacuum "residual"
-        // param (the reverse-AD nil placeholder) carries no device storage
-        // and is skipped (S3-A2 companion shape: `backward(x, w, nil(),
-        // upstream) → (grad_x, grad_w)`). Output bindings start after the
-        // inputs, so each output binds a distinct slot.
+        // Vacuum residuals from differentiation carry no storage. Compact the input bindings
+        // before allocating outputs, so every tuple field gets its own slot after real inputs.
         let (input_resources, next_binding) = input_resources_for_params(
             inputs,
             validation,
@@ -2153,16 +2323,9 @@ impl MirKernelSignature {
             .ok_or_else(|| MirAbiError::new(ERR_KERNEL_RESULT_TUPLE_REQUIRES_INPUT))?;
         let extra_inputs = input_resources.into_iter().skip(1).collect();
 
-        // Tuple elements → distinct output resources (first → `output`).
-        // The output resources carry the return-tuple construct's field
-        // locals as their `MirLocal` origin (the S5-U1 forward-save
-        // identity): a decomposed source's subchain synthetics share the
-        // source local table, so the (function, local) identity fact lets
-        // the faber cross-kernel unification join a producer subchain's
-        // output slot with a consumer subchain's input slot for the SAME
-        // local — without which an elementwise split's intermediate
-        // outputs would mint distinct PerProgram input buffers
-        // (uninitialized reads / missing once-init values).
+        // Decomposed subchains share the source local table. Preserve field locals so the
+        // device program can join producer outputs to consumer inputs for the same value;
+        // separate invented identities would leave intermediate buffers uninitialized.
         let return_fields = Self::return_tuple_field_locals(function);
         let mut outputs = Vec::with_capacity(elements.len());
         for (index, element) in elements.iter().enumerate() {
@@ -2189,11 +2352,8 @@ impl MirKernelSignature {
         }
         let output = outputs.remove(0);
         let extra_outputs = outputs;
-        // R6 (P1): the dispatch must cover EVERY output's extent — the union
-        // (max) over the per-output extents, never the first output's count
-        // alone. A first-output-only dispatch either overruns a smaller
-        // buffer or leaves a larger one incomplete; each output's write is
-        // guarded by its own extent under the union (kernel_plan).
+        // A first-output-only dispatch leaves larger outputs incomplete. Cover the union;
+        // kernel plans retain each output's own write bound for smaller buffers.
         let dispatch_count = extra_outputs
             .iter()
             .fold(output.element_count, |union, extra| {
@@ -2216,14 +2376,13 @@ impl MirKernelSignature {
         Ok(signature)
     }
 
-    /// The ordered field locals of a kernel's return-tuple `Construct` — the
-    /// locals the result-tuple binds at full-tuple index `i` (the
-    /// local-return and the temp-return shapes both resolve). `None` when
-    /// the function does not return an ordered non-spread tuple of plain
-    /// local places. The multi-output ABI carries these as the output
-    /// resources' `MirLocal` origins (the S5-U1 forward-save identity), so
-    /// the decomposition subchains' cross-kernel unification joins a
-    /// producer and a consumer slot for the same local.
+    /// Recover field-local provenance from a single-block returned tuple construction.
+    ///
+    /// Accepts local-place or temporary returns whose base matches an ordered tuple `Construct`.
+    /// Every item must be a non-spread whole-local place. Returns locals in tuple order, or `None`
+    /// when the shape cannot be recovered; callers then omit provenance rather than invent
+    /// identities. This pattern query relies on validated destination/projection consistency, not
+    /// dataflow analysis.
     fn return_tuple_field_locals(function: &MirFunction) -> Option<Vec<MirLocalId>> {
         if function.blocks.len() != 1 {
             return None;
@@ -2267,17 +2426,14 @@ impl MirKernelSignature {
         })
     }
 
-    /// S3-A5: synthesize the indexed-view reduction signature for a kernel
-    /// whose body carries a Reduction contract and whose return is a scalar
-    /// (the mean/sum result — the S3-B1 forward shape
-    /// `simple_loss(x, w) → f32` with `mean(mul(x, w))`).
+    /// Recognize a non-lane scalar-return reduction whose device output is workgroup partials.
     ///
-    /// Every non-vacuum tensor param becomes a read input; the output is the
-    /// per-workgroup partials buffer from the resolved contract (count =
-    /// `partials`), and the workgroup/dispatch come from the contract. The
-    /// emitter's reduction arm writes each workgroup's partial there; the
-    /// scalar return is the host-combined reduction result. `None` when the
-    /// body carries no Reduction contract or the return is not a scalar.
+    /// `Ok(None)` means lane form, no reduction contract, or a non-scalar/unavailable return
+    /// layout. Every non-vacuum input must be an admitted tensor device view. The output uses the
+    /// first input's element type and the contract's partial count; the scalar result is combined
+    /// by the host rather than written as a single device cell. Launch geometry comes from the
+    /// contract. Missing inputs or inadmissible views/counts return errors once this form is
+    /// selected.
     fn reduction_scalar_return_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -2343,10 +2499,8 @@ impl MirKernelSignature {
             extra_outputs: Vec::new(),
             accumulation_buffers: Vec::new(),
             builtin_inputs: Vec::new(),
-            // The reduction recipe's grid-stride loop starts from the GLOBAL
-            // thread index (the header's first builtin selects the index
-            // expression); the tree + partial write add `local_id.x`/
-            // `workgroup_id.x` via the emitter's C5 builtins.
+            // Put global X first because the grid-stride loop needs a global starting index.
+            // Emitters may add local/workgroup dependencies for the tree and partial writes.
             called_builtins: {
                 let mut builtins = vec![MirKernelBuiltin::GlobalInvocationX];
                 builtins.extend(called_builtins_for_function(function));
@@ -2367,6 +2521,14 @@ impl MirKernelSignature {
         Ok(Some(signature))
     }
 
+    /// Build binding-zero input and binding-one returned output for a one-parameter kernel.
+    ///
+    /// Vector parameters are one packed cell and bypass tensor element/count equality. Other inputs
+    /// must match the output element type; tensor returns also require equal flat counts. Without a
+    /// collection operation or scalar/vector exception, semantic parameter/return types must match.
+    /// A scalar return may consume a larger input. Resolved collection launch contracts replace the
+    /// generic one-dimensional defaults after resource construction; failures discard the
+    /// signature.
     fn return_buffer_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -2449,24 +2611,19 @@ impl MirKernelSignature {
             dispatch_size: dispatch_size_for_1d_elements(return_element_count),
         };
         maybe_append_runtime_extent(function, &mut signature, validation);
-        // PRP-004 U3 (D1-A): collection-op kernels (Transpose, Reduction,
-        // MatMul) carry their dispatch/workgroup/output-buffer contract even
-        // through the single-input return-buffer arm (shared ABI law, all
-        // compute targets). A rank-2 transpose `[M,N] → [N,M]` keeps the
-        // flat `M·N` element counts but must advertise the transpose
-        // workgroup/dispatch contract, not the generic 1D one.
+        // Equal flat counts do not imply elementwise geometry: a rectangular transpose keeps
+        // its cell count while still needing the collection's workgroup and dispatch contract.
         apply_collection_op_contract(function, &mut signature, validation)?;
         Ok(signature)
     }
 
-    /// Synthesize the storage-buffer ABI for a multi-input device kernel
-    /// entry (C3): every param becomes a read input buffer and the tensor
-    /// return becomes the write output buffer. A scalar return instead uses
-    /// the same full-size inputs with a one-element output and one invocation.
+    /// Bind declared inputs consecutively, followed by a fresh returned-output buffer.
     ///
-    /// Shared ABI law for every compute lane: tensor returns require equal
-    /// element counts across every input and the return, so a host can assume
-    /// one elementwise shape across bindings.
+    /// Vectors and scalars are count-one inputs independent of tensor extents. Tensor inputs must
+    /// match the return element type and, for a non-scalar return, its flat element count. A scalar
+    /// return owns a one-cell output even when tensor inputs are larger. Optional runtime count and
+    /// collection launch contracts refine the generic defaults; layout/count/binding failures
+    /// return errors rather than an approximate ABI.
     fn multi_input_return_buffer_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -2555,16 +2712,16 @@ impl MirKernelSignature {
             dispatch_size: dispatch_size_for_1d_elements(return_element_count),
         };
         maybe_append_runtime_extent(function, &mut signature, validation);
-        // PRP-004 U3 (D1-A): collection-op kernels carry their contract
-        // through this arm too — the dispatch/workgroup/output-buffer shape
-        // is a property of the resolved collection op, not of the arity that
-        // picked the ABI arm (shared ABI law, all compute targets).
+        // Collection geometry is a property of the body, not of the input arity that selected
+        // this constructor. Keep it identical to the one-input and indexed-view paths.
         apply_collection_op_contract(function, &mut signature, validation)?;
         Ok(signature)
     }
 
-    /// True when `ty` is a device-safe scalar represented as a count-one
-    /// storage resource rather than a tensor device view.
+    /// Recognize a count-one kernel scalar, excluding the default `fractus` representation.
+    ///
+    /// Layout lookup failure returns an ABI error; a resolved non-scalar or unsupported scalar
+    /// yields `false`. This does not admit tensor device views or packed vector parameters.
     fn is_kernel_scalar_type(
         ty: MirType,
         validation: &MirValidationContext<'_>,
@@ -2661,6 +2818,13 @@ impl MirKernelSignature {
         })
     }
 
+    /// Build one read tensor, one mutable-output tensor, and an explicit invocation index.
+    ///
+    /// Requires vacuum return and a `u32` index layout. Input/output element compatibility is
+    /// enforced except for lane form; the first matmul input may use the BF16-to-F32 exception.
+    /// Flat counts are independent, and runtime output count uses a dispatch placeholder of one.
+    /// Binding positions and builtin classification come from `context`; collection contracts can
+    /// replace launch defaults.
     fn indexed_view_kernel(
         function: &MirFunction,
         input: &MirParam,
@@ -2726,13 +2890,21 @@ impl MirKernelSignature {
             ),
         };
         maybe_append_runtime_extent(function, &mut signature, validation);
-        // PRP-004 U3 (D1-A): reduction/matmul kernels carry a corrected
-        // dispatch/workgroup/output-buffer contract (shared ABI law, all
-        // compute targets).
+        // Indexed tensor shapes alone cannot determine a reduction or matmul launch; use the
+        // body's resolved collection contract rather than the generic output-length default.
         apply_collection_op_contract(function, &mut signature, validation)?;
         Ok(signature)
     }
 
+    /// Build indexed/lane or implicit output-parameter storage with independent input resources.
+    ///
+    /// Requires vacuum return and validates an explicit index, when supplied, as `u32`. `None`
+    /// selects either a per-element output body or a sequential single-invocation body,
+    /// distinguished by MIR statement shape. Lane/sequential inputs need no shared output element
+    /// type; scalar/struct resources are count-one. Extra mutable outputs retain declaration
+    /// positions and the static dispatch covers the largest known output count. Collection
+    /// contracts refine non-sequential launches. Invalid views, incompatible elements, missing
+    /// inputs, or binding failures return errors.
     fn multi_input_indexed_view_kernel(
         function: &MirFunction,
         inputs: &[MirParam],
@@ -2836,12 +3008,18 @@ impl MirKernelSignature {
             signature.dispatch_size = MirKernelDispatchSize { x: 1, y: 1, z: 1 };
             return Ok(signature);
         }
-        // PRP-004 U3 (D1-A): reduction/matmul kernels carry a corrected
-        // dispatch/workgroup/output-buffer contract (shared ABI law, all
-        // compute targets).
+        // Indexed tensor shapes alone cannot determine a reduction or matmul launch; use the
+        // body's resolved collection contract rather than the generic output-length default.
         apply_collection_op_contract(function, &mut signature, validation)?;
         Ok(signature)
     }
+    /// Map inputs to declared slots while skipping every output position in `context`.
+    ///
+    /// Direct struct parameters become count-one by-value resources; scalars become count-one
+    /// buffer resources. Tensor views keep their own counts. Unless `per_lane` or a recognized
+    /// gather-IDs input applies, check element compatibility with the output, permitting BF16 only
+    /// for the first matmul input. Layout/admission/compatibility/binding errors return no partial
+    /// resource vector.
     fn multi_input_resources(
         inputs: &[MirParam],
         function: &MirFunction,
@@ -2854,9 +3032,9 @@ impl MirKernelSignature {
         for (binding, input) in inputs.iter().enumerate() {
             let genus = genus_param_layout(input.ty, validation)?;
             let (input_element_ty, input_element_count) = if genus.is_some() {
-                // C4-6b: a genus parameter is a count-one resource whose
-                // element is the struct itself; its layout travels beside the
-                // artifact. It does not take part in tensor compatibility.
+                // A by-value struct is one packed value, not a tensor cell stream. Its
+                // separately resolved layout travels with the artifact, so tensor compatibility
+                // must not compare its aggregate type with the output's element type.
                 (input.ty, 1)
             } else if Self::is_kernel_scalar_type(input.ty, validation)? {
                 // Indexed kernels may carry explicit scalar resources beside
@@ -2917,13 +3095,21 @@ impl MirKernelSignature {
         Ok(input_resources)
     }
 
-    /// Whether `function` is a single-lane kernel (gpu-reset A2 rung 3): a
-    /// void compute function with no `Lane` builtin parameter and no index
-    /// parameter, one `mut` tensor parameter (the output, which the body may
-    /// also read) and at least one other parameter. Such a body has no
-    /// parallel loop, so it is sequential and runs as exactly one lane.
-    /// Positional `input*/output/index` kernels (a trailing `u32`) and every
-    /// shape with a result are not single-lane.
+    /// Classify a vacuum-return output-parameter body that needs one sequential invocation.
+    ///
+    /// Requires at least two parameters, no lane-mode parameter, exactly one mutable direct tensor
+    /// output, and no collection recipe. Every parameter must be a direct tensor, an admitted
+    /// struct, or an admitted scalar whose layout is not `u32`; excluding scalar `u32` avoids
+    /// confusing a positional invocation index with data. The body must not carry the elementwise
+    /// statement shapes recognized by `is_elementwise_output_form`.
+    ///
+    /// This is a shape predicate, not full MIR/ABI validation or a shader-stage check. Failed
+    /// scalar or struct layout queries are treated as non-matches rather than returned errors.
+    ///
+    /// # Panics
+    ///
+    /// Invalid semantic type IDs can panic during arena lookup; use the function's matching
+    /// context.
     #[must_use]
     pub fn is_single_lane_form(
         function: &MirFunction,
@@ -2933,13 +3119,19 @@ impl MirKernelSignature {
             && !body_has_tensor_elementwise(function)
     }
 
-    /// Whether `function` is an elementwise output-parameter kernel: the
-    /// single-lane shape (a void body, no lane loop, no index parameter, one
-    /// `mut` tensor, tensor / scalar / genus inputs, no tensor recipe) whose
-    /// body is a whole-tensor elementwise statement (`out ⇇ a ⊙ b`,
-    /// `out ⇇ w - g * lr`). It is a per-element tensor expression, not a
-    /// sequential body: one invocation per output element, the result stored
-    /// into the `mut` parameter.
+    /// Classify a vacuum-return mutable-output body that runs once per tensor element.
+    ///
+    /// Uses the same parameter and recipe restrictions as [`Self::is_single_lane_form`], but
+    /// requires an elementwise collection call, tensor lift, or whole-local assignment into a
+    /// mutable parameter. The statement test relies on previously validated types; it does not
+    /// typecheck the assignment. A positive result selects per-element dispatch rather than
+    /// sequential single-invocation dispatch. Layout-query failures yield non-matches, and this
+    /// does not validate the complete ABI or stage.
+    ///
+    /// # Panics
+    ///
+    /// Invalid semantic type IDs can panic during arena lookup; use the function's matching
+    /// context.
     #[must_use]
     pub fn is_elementwise_output_form(
         function: &MirFunction,
@@ -2949,6 +3141,11 @@ impl MirKernelSignature {
             && body_has_tensor_elementwise(function)
     }
 
+    /// Check the shared parameter shape for sequential and elementwise output-parameter bodies.
+    ///
+    /// Recipe-bearing collection bodies use dedicated planning instead. Scalar `u32` is excluded to
+    /// avoid accepting positional index parameters as ordinary scalar captures. Body elementwise
+    /// classification is deliberately separate because it changes dispatch, not parameter binding.
     fn is_void_single_output_form(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -2991,9 +3188,12 @@ impl MirKernelSignature {
             })
     }
 
-    /// The single-lane kernel ABI: every parameter in declared order, the
-    /// `mut` tensor the output, no builtin inputs, a 1x1x1 dispatch. The
-    /// caller passes the `mut` parameter's declared position.
+    /// Delegate implicit output-parameter binding while omitting the output from the input list.
+    ///
+    /// `output_position` must be a valid index selected from the one mutable tensor parameter.
+    /// Despite the name, this adapter also handles elementwise output bodies: the delegated
+    /// constructor chooses per-element versus one-invocation dispatch. The context supplies no
+    /// builtin parameters.
     fn single_lane_kernel(
         function: &MirFunction,
         output_position: usize,
@@ -3016,30 +3216,49 @@ impl MirKernelSignature {
         )
     }
 
+    /// Borrow the primary input followed by `extra_inputs` in stored order, never an empty
+    /// iterator.
+    ///
+    /// The list includes synthetic extent, scratch, and fault channels, not only declared read
+    /// inputs; a fault record can even carry output role. No binding sort or filtering by
+    /// kind/access occurs.
     pub fn input_resources(&self) -> impl Iterator<Item = &MirKernelResource> {
         std::iter::once(&self.input).chain(self.extra_inputs.iter())
     }
 
-    /// S3-A1: attach an accumulation-buffer resource — read-write device
-    /// state the kernel accumulates into across the grid. Bound after the
-    /// outputs. The companion-aware materializer (S3-A2) attaches these when
-    /// partial gradients accumulate; the ABI carries them so the plan surface
-    /// and emitters bind them after the result-tuple outputs.
+    /// Append caller-described accumulation state without assigning or validating its binding.
+    ///
+    /// The caller must supply coherent element types/counts, read-write accumulation semantics, and
+    /// an unused binding consistent with its launch plan. This only mutates `accumulation_buffers`:
+    /// it does not check capacity, reorder auxiliary channels, or recompute dispatch/reflection.
+    /// Stored iteration places accumulation state after outputs; binding order uses the supplied
+    /// slot.
     pub fn push_accumulation_buffer(&mut self, resource: MirKernelResource) {
         self.accumulation_buffers.push(resource);
     }
 
-    /// Every output resource (the first plus the extra tuple elements), in
-    /// tuple order — each binds to a distinct slot (S3-A1 result-tuple
-    /// contract).
+    /// Borrow the primary output followed by additional outputs in stored result/declaration order.
+    ///
+    /// Always yields at least one resource. Additional outputs can be returned tuple fields or
+    /// mutable lane parameters, not just tuple fields. Does not include accumulation state or a
+    /// fault record stored in `extra_inputs`. The primary output can alias the primary input in an
+    /// in-place kernel.
     pub fn output_resources(&self) -> impl Iterator<Item = &MirKernelResource> {
         std::iter::once(&self.output).chain(self.extra_outputs.iter())
     }
 
-    /// All physical storage-buffer resources in role order: inputs, then the
-    /// first output, then the extra tuple outputs, then the accumulation
-    /// buffers. A mut-only `LaneGrid` signature's input/output fields may name
-    /// the same read-write binding; that physical slot is emitted once.
+    /// Borrow every stored resource, suppressing the recognized primary in-place input/output
+    /// alias.
+    ///
+    /// Visits the input list, primary output, additional outputs, then accumulation state. This
+    /// includes all resource kinds and is neither strict role order nor binding order: auxiliary
+    /// output-role fault metadata can live in the input list. Empty auxiliary lists add nothing.
+    ///
+    /// Only the primary output is deduplicated: it must match the primary input's binding, nonempty
+    /// source local, storage-buffer kind, read-write access, element type, and count. No general
+    /// binding uniqueness or group check is performed; normal synthesis uses one group.
+    /// Caller-built duplicate slots elsewhere remain visible. Use [`Self::resources_by_binding`]
+    /// for launch-slot order.
     pub fn resources(&self) -> impl Iterator<Item = &MirKernelResource> {
         let output_aliases_input = self.input.binding == self.output.binding
             && self.input.source_local.is_some()
@@ -3056,22 +3275,26 @@ impl MirKernelSignature {
             .chain(self.accumulation_buffers.iter())
     }
 
-    /// [`Self::resources`] ordered by binding index. An indexed-view output
-    /// declared before an input binds at its declared position, so slot
-    /// consumers (the device program's resource list, the dispatcher's
-    /// argument slots) take this order, where slot `i` is parameter `i`.
+    /// Borrow [`Self::resources`] sorted by ascending binding number.
+    ///
+    /// Allocates a temporary vector of references and preserves encounter order for equal bindings.
+    /// Sorting ignores groups and does not validate duplicates or fill gaps. Normal synthesis uses
+    /// group zero; indexed data slots follow declaration positions even when output precedes an
+    /// input. Synthetic channels follow data slots, so not every resulting slot denotes a source
+    /// parameter.
     pub fn resources_by_binding(&self) -> impl Iterator<Item = &MirKernelResource> {
         let mut resources: Vec<&MirKernelResource> = self.resources().collect();
         resources.sort_by_key(|resource| resource.binding);
         resources.into_iter()
     }
 
-    /// The kernel's runtime-extent count resource, when present (U2).
+    /// Find the first whole-dispatch count channel in `extra_inputs`.
     ///
-    /// Both emitters read the guard limit from this binding and fall back to
-    /// the static dispatch-axis limit via [`Self::oob_guard_limit`] when
-    /// absent. Returns the first extent resource (CXO F2: `extra_inputs` is
-    /// `Vec`-capable; Wave 1 populates at most one).
+    /// `None` means no `RuntimeExtent` resource is stored there, not a missing tensor-axis channel.
+    /// Eligible synthesis adds at most one; this accessor neither checks uniqueness nor searches
+    /// other lists. Consumers can use static guard bounds only when their launch form permits that
+    /// fallback; a runtime-shaped elementwise launch needs a host-supplied count rather than a
+    /// placeholder bound.
     #[must_use]
     pub fn runtime_extent(&self) -> Option<&MirKernelResource> {
         self.extra_inputs
@@ -3079,6 +3302,12 @@ impl MirKernelSignature {
             .find(|resource| resource.kind == MirKernelResourceKind::RuntimeExtent)
     }
 
+    /// Merge declared and body-carried invocation builtin requirements in first-seen order.
+    ///
+    /// Declared builtin parameters precede `called_builtins`; duplicate identities are removed
+    /// without sorting. Returns an owned empty vector when both sources are empty, not an implicit
+    /// default builtin. Does not inspect callee bodies or add consumer-specific recipe/header
+    /// requirements.
     #[must_use]
     pub fn header_builtins(&self) -> Vec<MirKernelBuiltin> {
         combined_builtin_dependencies(
@@ -3087,23 +3316,28 @@ impl MirKernelSignature {
         )
     }
 
-    /// Classify which invocation-header params the signature's builtins
-    /// require. Backend-local text mapping stays in each emitter (L2).
+    /// Classify invocation-header requirements from [`Self::header_builtins`].
+    ///
+    /// An empty dependency list requests the conventional global-invocation header through
+    /// `MirKernelBuiltinUsage::from_builtins`; it is not equivalent to that type's all-false
+    /// `Default`. Backend spellings and any additional consumer dependencies remain outside this
+    /// query.
     #[must_use]
     pub fn builtin_usage(&self) -> MirKernelBuiltinUsage {
         MirKernelBuiltinUsage::from_builtins(&self.header_builtins())
     }
 
-    /// Return the dispatch-size axis that corresponds to the first invocation
-    /// builtin.
+    /// Select a static dispatch-axis bound for the consumer's first invocation builtin.
     ///
-    /// F-036/F-049: the OOB guard must compare against the correct dispatch
-    /// axis instead of always using `dispatch_size.x`.
+    /// Y/Z scalar ID variants select their respective axes. X IDs, vector ID variants, and all
+    /// workgroup-size variants use X; workgroup-size values are constants rather than guard
+    /// drivers. The consumer supplies the selected builtin because it can add header dependencies
+    /// beyond the signature. Values above `u32::MAX` saturate to that maximum without returning an
+    /// error.
     ///
-    /// `first_builtin` is an explicit argument (L1) because a lane may
-    /// augment the header builtins with body-required builtins before
-    /// selecting the first one; each emitter supplies its selected first
-    /// builtin.
+    /// This is the raw dispatch extent, not universally a launched-thread count and not a runtime
+    /// extent-channel read. Use [`Self::oob_guard_thread_coverage`] for checked global-ID coverage
+    /// when matmul dispatch dimensions count workgroups rather than threads.
     #[must_use]
     pub fn oob_guard_limit(&self, first_builtin: MirKernelBuiltin) -> u32 {
         match first_builtin {
@@ -3133,23 +3367,20 @@ impl MirKernelSignature {
         }
     }
 
-    /// The launched THREAD count on the first invocation builtin's axis —
-    /// the bound an OOB early-return guard against a GLOBAL invocation id
-    /// must compare with (F-049 successor, ordg).
+    /// Compute a checked global-invocation guard bound from this signature and its MIR body.
     ///
-    /// The shared dispatch law (`collection_op_workgroup_count`) counts
-    /// `dispatch_size` in threads on every contract except the matmul
-    /// family, whose axes are workgroup/tile grids — there the coverage is
-    /// `workgroup × dispatch_size` per axis, exactly the facts the
-    /// one-row dispatch setter knows together. Returning the raw
-    /// matmul-family axis truncated real launches (Review 2 A1/A2: a
-    /// one-row GEMV kept 60 of 960 columns, poisoning the 0.845 t/s
-    /// capture). Non-global builtins keep [`Self::oob_guard_limit`]'s
-    /// static axis bound (workgroup-id guards compare against the
-    /// workgroup grid, which the matmul-family dispatch already is).
+    /// `function` must be the body used to derive the signature and its current workgroup/dispatch.
+    /// Global X/Y/Z IDs select that axis; vector global ID selects X. A body containing
+    /// `TensorMatMul`, `TensorQuantizedMatMul`, or `TensorGroupedMatMul` counts dispatch in
+    /// tiles/workgroups, so global thread coverage is `dispatch_size * workgroup` on the selected
+    /// axis. Other bodies use the raw extent. This distinction prevents a tile-grid bound from
+    /// discarding most launched threads.
     ///
-    /// Returns `None` when the coverage does not fit `u32` — callers must
-    /// fail closed instead of emitting a silently truncated guard.
+    /// Returns `None` if global coverage multiplication overflows `u64` or the result cannot fit
+    /// `u32`; consumers must refuse that guard rather than truncate it. Non-global builtins always
+    /// return `Some` of [`Self::oob_guard_limit`], including its saturating behavior. No runtime
+    /// count channel is read, and per-element or per-output bounds remain separate consumer
+    /// obligations.
     #[must_use]
     pub fn oob_guard_thread_coverage(
         &self,
@@ -3185,10 +3416,12 @@ impl MirKernelSignature {
     }
 }
 
-/// Whether a body carries a whole-tensor elementwise statement: an elementwise
-/// collection op (`TensorAdd`, `TensorMul`, ...), a tensor lift (a scalar
-/// operator applied per element, such as `g * lr`), or a whole-tensor store
-/// of one tensor operand into the `mut` parameter (`out ⇇ a`).
+/// Detect statement shapes that distinguish per-element output bodies from sequential bodies.
+///
+/// Accepts an elementwise collection operation, any tensor lift, or a whole-place operand assigned
+/// to an unprojected mutable parameter local. The assignment arm checks no tensor types itself and
+/// is intended for the parameter shapes already filtered by `is_void_single_output_form`. Scans
+/// stored statements, including unreachable blocks, without inspecting callees or terminators.
 fn body_has_tensor_elementwise(function: &MirFunction) -> bool {
     function
         .blocks
