@@ -867,8 +867,8 @@ fn generate_output(
     radix_codegen_shared::reject_ranged_list_type(&analysis.types, target)?;
     radix_codegen_shared::unsupported::reject_genus_collection_keys(&analysis.types, target)?;
     crate::codegen::reject_unsupported_leaves(analysis, target)?;
-    // A list window `xs[lo‥hi]` likewise has only those two executors; every
-    // other target refuses it by one named issue until its emission lands.
+    // A list window `xs[lo‥hi]` is rejected here unless its target has an
+    // explicit lowering or emission path.
     radix_codegen_shared::reject_list_window(&analysis.hir, &analysis.types, target)?;
     match target {
         #[cfg(feature = "mir-evm")]
