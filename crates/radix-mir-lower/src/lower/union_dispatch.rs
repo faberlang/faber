@@ -21,9 +21,10 @@
 //! block-local value IDs.
 //!
 //! Field writes update the narrowed value and then write it back to the receiver place, preserving
-//! stores when narrowing copies a value. Entry points return nested options so callers distinguish
-//! an unhandled receiver from a selected route with no usable result. Another route may be tried
-//! only for outer `None`; `Some(None)` must be propagated without reevaluating its HIR inputs.
+//! stores when narrowing copies a value. Entry points return specialization probes so callers
+//! distinguish an unhandled receiver from a selected route with no usable result. Another route may be tried
+//! only for outer `None`; a selected failure uses `Some(Err(_))` and must be propagated without
+//! reevaluating its HIR inputs.
 //! Failure or divergence may retain partial MIR and diagnostics; there is no rollback. All effects
 //! here are construction of MIR and builder state, with no I/O or method execution. `lower.rs`
 //! later assembles and validates the resulting CFG.
@@ -192,10 +193,9 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Outer `None` means this route could not select members/targets (including absent receiver
-    /// type), so the caller may try other routes. `Some(None)` means the route was selected but
+    /// type), so the caller may try other routes. `Some(Err(_))` means the route was selected but
     /// receiver, argument, result-type, or arm lowering produced no usable result; do not retry
-    /// another route. This includes child divergence without a diagnostic.
-    /// `Some(Some(value))` is the shared result, or unit for vacuum. Child errors and partial MIR
+    /// another route. `Some(Ok(value))` is the shared result, or unit for vacuum. Child errors and partial MIR
     /// are retained; lookup failures before selection do not themselves add a diagnostic. Methods
     /// use ordinary definition-call error routing inside each arm, so a failable method can add
     /// normal/error CFG edges before its successful result rejoins the dispatch chain.
@@ -206,7 +206,7 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         conversion: Option<DefId>,
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         let receiver_ty = receiver.ty?;
         let members = self
             .nominal_union_dispatch_members(receiver_ty)
@@ -222,13 +222,13 @@ impl FunctionBuilder<'_> {
         }
         let receiver_place = self.union_receiver_place(receiver, receiver_ty);
         let Some(receiver_place) = receiver_place else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let Some(lowered_args) = self.lower_hir_call_args(args) else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let Some(result_ty) = self.expr_ty(expr) else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         // Target order must track member order because the callback consumes one target per arm.
         let mut next_target = targets.into_iter();
@@ -239,7 +239,8 @@ impl FunctionBuilder<'_> {
                 call_args.push(MirOperand::Place(narrowed));
                 call_args.extend(lowered_args.iter().cloned());
                 builder.lower_definition_call(target.def_id, Vec::new(), call_args, conversion, 1, expr)
-            }),
+            })
+            .ok_or(LoweringFailure),
         )
     }
 
@@ -251,8 +252,8 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Outer `None` requests another route for an absent receiver type or unrecognized union.
-    /// `Some(None)` is failure or child divergence after selection; successful `Some(Some(value))`
-    /// reads the joined result. Child diagnostics and partial construction remain. This route reads
+    /// `Some(Err(_))` is failure or child divergence after selection; `Some(Ok(value))` reads the
+    /// joined result. Child diagnostics and partial construction remain. This route reads
     /// the field into joined storage; it does not expose a writable field place that outlives the
     /// narrowing arm.
     pub(super) fn lower_union_field_read(
@@ -260,20 +261,21 @@ impl FunctionBuilder<'_> {
         object: &HirExpression,
         name: Symbol,
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         let object_ty = object.ty?;
         let members = self.nominal_union_dispatch_members(object_ty)?;
         let Some(receiver_place) = self.union_receiver_place(object, object_ty) else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let Some(result_ty) = self.expr_ty(expr) else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         Some(
             self.lower_union_dispatch(&receiver_place, &members, result_ty, expr.span, |_, mut narrowed, _| {
                 narrowed.projections.push(MirProjection::Field(name));
                 Some(MirOperand::Place(narrowed))
-            }),
+            })
+            .ok_or(LoweringFailure),
         )
     }
 
@@ -286,15 +288,14 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Outer `None` means non-field input, absent receiver type, or an unrecognized nominal union.
-    /// `Some(None)` means selected-route failure or child divergence, with partial MIR/errors
-    /// retained. Success returns `Some(Some(Unit))`, an effect-only result rather than the stored
-    /// field value.
+    /// `Some(Err(_))` means selected-route failure or child divergence, with partial MIR/errors
+    /// retained. `Some(Ok(Unit))` is an effect-only result rather than the stored field value.
     pub(super) fn lower_union_field_assign(
         &mut self,
         lhs: &HirExpression,
         rhs: &HirExpression,
         span: Span,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         let HirExpressionKind::Field(object, name) = &lhs.kind else {
             return None;
         };
@@ -302,13 +303,13 @@ impl FunctionBuilder<'_> {
         let members = self.nominal_union_dispatch_members(object_ty)?;
         let Some((receiver_place, _)) = self.lower_assignment_place_with_fallback(object, MirType::semantic(object_ty))
         else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let Some(field_ty) = self.expr_ty(lhs) else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let Some(value) = self.lower_expr_value(rhs) else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         let union_ty = MirType::semantic(object_ty);
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
@@ -325,7 +326,8 @@ impl FunctionBuilder<'_> {
                 // Preserve the whole narrowed value, including every field the RHS did not target.
                 builder.assign(writeback.clone(), MirOperand::Place(narrowed), union_ty, span);
                 Some(MirOperand::Constant(MirConstant::Unit))
-            }),
+            })
+            .ok_or(LoweringFailure),
         )
     }
 }
