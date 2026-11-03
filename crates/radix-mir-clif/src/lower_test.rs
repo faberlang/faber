@@ -5,7 +5,7 @@
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_types::{Primitive, Type, TypeTable};
+use radix_types::{BitsWidth, Primitive, Type, TypeTable};
 
 fn sample_span() -> Span {
     Span::default()
@@ -490,6 +490,171 @@ fn bounded_sermo_string_list_materialization_checks_capacity() {
             "bounded materialization must name {name}"
         );
     }
+}
+
+#[test]
+fn sermo_region_recovery_checks_faults_for_every_reply_kind() {
+    let mut types = TypeTable::new();
+    let textus = types.primitive(Primitive::Textus);
+    let bits = types.bits(BitsWidth::B8);
+    let reply_types = [
+        (
+            ty(&types, Primitive::Numerus),
+            "__faber_clif_v1_sermo_materialize_i64",
+        ),
+        (
+            ty(&types, Primitive::Fractus),
+            "__faber_clif_v1_sermo_materialize_f64",
+        ),
+        (
+            ty(&types, Primitive::Bivalens),
+            "__faber_clif_v1_sermo_materialize_i8",
+        ),
+        (
+            ty(&types, Primitive::Textus),
+            "__faber_clif_v1_sermo_materialize_text",
+        ),
+        (
+            MirType::semantic(types.array(bits)),
+            "__faber_clif_v1_sermo_materialize_bytes",
+        ),
+        (
+            MirType::semantic(types.array(textus)),
+            "__faber_clif_v1_sermo_materialize_strs",
+        ),
+        (
+            ty(&types, Primitive::Valor),
+            "__faber_clif_v1_sermo_materialize_valor",
+        ),
+        (
+            ty(&types, Primitive::Instans),
+            "__faber_clif_v1_sermo_materialize_i64",
+        ),
+    ];
+    for (target_ty, materialize) in reply_types {
+        let (program, types, interner) = region_recovery_program(target_ty, types.clone());
+        let object = emit_program(
+            &program,
+            &types,
+            &interner,
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &StructMeta::default(),
+        )
+        .expect("a region-form sermo recovery lowers");
+        for symbol in [materialize, "__faber_clif_v1_sermo_failed"] {
+            assert!(
+                object
+                    .bytes
+                    .windows(symbol.len())
+                    .any(|window| window == symbol.as_bytes()),
+                "the object names {symbol} for target {target_ty:?}"
+            );
+        }
+    }
+}
+
+fn region_recovery_program(
+    target_ty: MirType,
+    mut types: TypeTable,
+) -> (MirProgram, TypeTable, Interner) {
+    let handle = sermo_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:monotonicum");
+    let temp = MirTemp {
+        id: MirTempId(0),
+        ty: target_ty,
+        span: sample_span(),
+    };
+    let fallback = MirValue {
+        id: MirValueId(0),
+        kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        ty: target_ty,
+        span: sample_span(),
+    };
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![local(0, handle), local(1, target_ty)],
+            temps: vec![temp],
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        runtime_call(
+                            MirIntrinsic::SermoOpen,
+                            vec![MirOperand::Constant(MirConstant::String(route))],
+                            Some(MirPlace::local(MirLocalId(0))),
+                            handle,
+                        ),
+                        runtime_call(
+                            MirIntrinsic::SermoSetOpener,
+                            vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                MirOperand::Constant(MirConstant::Int(0)),
+                            ],
+                            None,
+                            vacuum,
+                        ),
+                        runtime_call(
+                            MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: handle,
+                                target_ty,
+                                params: Vec::new(),
+                                recovery: Some(MirOperand::Temp(MirTempId(0))),
+                                struct_defaults: Vec::new(),
+                            }),
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            Some(MirPlace::temp(MirTempId(0))),
+                            target_ty,
+                        ),
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(1),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(0)),
+                            value: fallback,
+                        },
+                        span: sample_span(),
+                    }],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(2),
+                    statements: Vec::new(),
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+            ],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: sample_span(),
+        }],
+    };
+    (program, types, interner)
 }
 
 #[test]

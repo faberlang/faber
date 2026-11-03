@@ -13,13 +13,15 @@
 //! or [`RunnerError`] at the supplied span. Errors are returned, not printed. Tensor reads
 //! distinguish unavailable cells (`None`) from optional shifted-edge holes (`Some(Value::Nil)`).
 //!
-//! Ordinary clones share aggregate cells and tensor backing storage. Callers maintain
-//! carrier/type compatibility, non-conflicting cell borrows, and coherent tensor layouts;
-//! constructors check only their documented subset. Explicit copying memoizes supported
-//! container identities, but rendering, equality, and key conversion do not detect cycles.
-//! Violating borrow or recursion preconditions can panic or exhaust the stack rather than
-//! return a runner diagnostic. Numeric results need not fit a narrower destination slot:
-//! the store boundary applies that slot's check, wrap, clamp, or rounding policy.
+//! Ordinary clones share aggregate cells, immutable text bytes, and tensor backing storage.
+//! [`Text`] keeps scalar-count and ASCII metadata with its UTF-8 bytes; declared text types
+//! and their bounds remain external. Callers maintain carrier/type compatibility,
+//! non-conflicting cell borrows, and coherent tensor layouts; constructors check only their
+//! documented subset. Explicit copying memoizes supported container identities, but rendering,
+//! equality, and key conversion do not detect cycles. Violating borrow or recursion preconditions
+//! can panic or exhaust the stack rather than return a runner diagnostic. Numeric results need
+//! not fit a narrower destination slot: the store boundary applies that slot's check, wrap,
+//! clamp, or rounding policy.
 //!
 //! Most operations only allocate or mutate memory. Map/set rendering can initialize the
 //! process-wide shuffle seed; tensor access can call device-residency hooks; releasing a
@@ -296,6 +298,184 @@ impl<'a> FieldOrder<'a> {
 
 // Runtime carriers and shared storage
 
+/// Immutable text allocation and metadata kept together so aliases cannot stale the caches.
+/// Construction establishes both facts; concatenation derives them from its operands.
+#[derive(Debug)]
+struct TextData {
+    /// Original UTF-8 payload, without normalization or an ASCII-only restriction.
+    bytes: String,
+    /// Number of Unicode scalars, not bytes or grapheme clusters.
+    scalar_len: usize,
+    /// Whether every payload byte is ASCII; true for the empty string.
+    ascii: bool,
+}
+
+/// Immutable UTF-8 text shared by [`Value::Str`] carriers within one interpreter thread.
+///
+/// Cloning shares the allocation and its cached Unicode-scalar count and ASCII flag; it
+/// does not copy or rescan the bytes. Construction owns valid UTF-8 through `String`, and
+/// the absence of mutable byte access keeps the caches valid for every alias. Declared
+/// text length bounds and ASCII-only types are enforced elsewhere, not by this carrier.
+///
+/// [`Self::scalar_len`] and [`Self::is_ascii`] are constant-time queries. Dereferencing
+/// gives ordinary `str` behavior: `len()` counts bytes, range indexing uses byte boundaries,
+/// and character iteration still scans UTF-8. Scalar indexing belongs to
+/// [`scalar_text_index`]; character-range slicing lives in `text_slice.rs`.
+/// Equality and ordering compare the text contents, not allocation identity or cached facts,
+/// with Rust's lexical string order and no Unicode normalization. `Display` writes the raw
+/// contents, while `Debug` uses the quoted, escaped string representation.
+#[derive(Clone)]
+pub struct Text {
+    data: Rc<TextData>,
+}
+
+impl std::fmt::Debug for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), formatter)
+    }
+}
+
+impl Text {
+    /// Take ownership of UTF-8 text and cache its scalar count and ASCII status in one pass.
+    ///
+    /// The string's bytes are not copied or normalized. Empty text has scalar count zero
+    /// and is ASCII. This does not check any declared text-length or ASCII-only constraint.
+    /// `From<String>` uses this path; `From<&str>` first copies the borrowed bytes.
+    #[must_use]
+    pub fn new(text: String) -> Self {
+        let mut scalar_len = 0;
+        let mut ascii = true;
+        // Valid UTF-8 has exactly one non-continuation byte per scalar. Counting those
+        // bytes computes length alongside ASCII detection without a second scan.
+        for byte in text.bytes() {
+            ascii &= byte.is_ascii();
+            scalar_len += usize::from(byte & 0b1100_0000 != 0b1000_0000);
+        }
+        Self {
+            data: Rc::new(TextData {
+                bytes: text,
+                scalar_len,
+                ascii,
+            }),
+        }
+    }
+
+    /// Concatenate into a fresh allocation, leaving both operands and their aliases intact.
+    ///
+    /// Bytes are copied in operand order without normalization. Scalar counts add even when
+    /// the join places a combining mark after a base character; these are not grapheme counts.
+    /// ASCII status is the conjunction of the operand flags, so neither cached fact needs a
+    /// further scan. Even an empty operand takes this allocation-and-copy path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the combined byte length exceeds the host's string-capacity limit.
+    #[must_use]
+    pub fn concat(&self, other: &Self) -> Self {
+        let mut bytes = String::with_capacity(self.len() + other.len());
+        bytes.push_str(self.as_str());
+        bytes.push_str(other.as_str());
+        Self {
+            data: Rc::new(TextData {
+                bytes,
+                scalar_len: self.scalar_len() + other.scalar_len(),
+                ascii: self.is_ascii() && other.is_ascii(),
+            }),
+        }
+    }
+
+    /// Cached Unicode-scalar count, zero for empty text; not a byte or grapheme count.
+    /// The query does not scan the backing string.
+    #[must_use]
+    pub fn scalar_len(&self) -> usize {
+        self.data.scalar_len
+    }
+
+    /// Cached test that all payload bytes are ASCII, including `true` for empty text.
+    /// When true, byte and scalar positions coincide; no scan occurs here.
+    #[must_use]
+    pub fn is_ascii(&self) -> bool {
+        self.data.ascii
+    }
+
+    /// Borrow the complete UTF-8 payload for this handle's lifetime, without copying.
+    /// `str` operations on the result retain their ordinary byte-boundary requirements.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.data.bytes
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self::new(text.to_owned())
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for Text {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for Text {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<Text> for String {
+    fn eq(&self, other: &Text) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialOrd for Text {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Text {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl Eq for Text {}
+
 /// Interpreter carrier, not a complete semantic type or serialized representation.
 ///
 /// `Clone` shares `Rc` cells; [`Self::copied_register_class`] and [`Self::deep_copy`]
@@ -322,8 +502,8 @@ pub enum Value {
     Float(f64),
     /// Boolean payload; display spelling comes from the printing function's tokens.
     Bool(bool),
-    /// Owned UTF-8 text; one scalar may also use ASCII or character carriers.
-    Str(String),
+    /// Immutable UTF-8 text with cached ASCII and Unicode-scalar metadata.
+    Str(Text),
     /// Compact ASCII scalar (`'x'`, `s[i]`), also used for ASCII `littera` values.
     /// Producers must restrict the byte to `0..=0x7f`; this enum does not check it.
     Ascii(u8),
@@ -587,7 +767,8 @@ impl TensorValue {
         Some(strides)
     }
 
-    /// Share backing, residency, and edge history under a layout that fits the allocation.
+    /// Create a descriptor sharing backing/residency and copying the current edge history.
+    /// The new affine layout must fit the allocation.
     /// `offset` is absolute, not relative to this descriptor's origin. Returns `None` for
     /// rank mismatch, invalid extents/arithmetic, or out-of-backing cells. Empty layouts
     /// may use a one-past-end origin. No lazy inverse is appended: internal callers that
@@ -804,8 +985,8 @@ impl TensorValue {
     /// Add broadcast axes or stretch singleton axes without copying storage.
     /// Globally prefer exact extents; ties select rightmost compatible target axes while
     /// preserving source-axis order. Inserted/stretched axes get zero strides. `None` means
-    /// invalid extents/rank, no compatible embedding, or a rejected layout. History and
-    /// residency remain shared.
+    /// invalid extents/rank, no compatible embedding, or a rejected layout. Backing and
+    /// residency remain shared; the view owns its copied and extended edge history.
     ///
     /// # Panics
     ///
@@ -1449,7 +1630,7 @@ impl MapKey {
             MapKey::UInt(v) => Value::UInt(*v),
             MapKey::Magnus(v) => Value::Magnus(Rc::new(v.clone())),
             MapKey::Bool(v) => Value::Bool(*v),
-            MapKey::Str(v) => Value::Str(v.clone()),
+            MapKey::Str(v) => Value::Str(v.clone().into()),
             MapKey::Instans(nanos, precision) => {
                 Value::Instans(Instans::from_nanos(*nanos, *precision))
             }
@@ -1669,7 +1850,10 @@ impl Value {
     /// This is directional: only `self` is traversed, and tensors, matrices, sets, and
     /// immutable handles are not identity matches here. Visited aggregate identities
     /// prevent cycles from repeating. The frame's implicit-value cache uses this to
-    /// discard copies retaining a released lexical resource graph.
+    /// discard copies retaining a released lexical resource graph. A cached aggregate
+    /// that merely contains the released storage is deliberately kept: its own root
+    /// may back a different, still-live slot whose value ID can be read again, and the
+    /// lease it retains ends when the frame's value cache clears.
     pub(crate) fn shares_storage(&self, candidate: &Value) -> bool {
         // Conversations compare their underlying resource identity, not just view handles;
         // ordinary supported aggregates compare their shared outer cell.
@@ -2114,7 +2298,23 @@ impl Value {
             Value::Char(ch) => display_char(*ch),
             Value::Nil => order.tokens.none.clone(),
             Value::Unit => String::new(),
-            Value::Octeti(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            // A bounded byte buffer is `list<b8, N>` when the operand's static type says
+            // so: the bits hint renders the initialized prefix as the same bit-token list
+            // an unbounded `list<b8>` value prints. Without the hint this is the `octeti`
+            // byte carrier and keeps the lossy text rendering.
+            Value::Octeti(bytes) => match order.bits {
+                Some(_) => display_list(
+                    &bytes
+                        .iter()
+                        .map(|byte| Value::UInt(u64::from(*byte)))
+                        .collect::<Vec<_>>(),
+                    interner,
+                    order,
+                    span,
+                    float_width,
+                )?,
+                None => String::from_utf8_lossy(bytes).into_owned(),
+            },
             Value::Instans(value) => value.to_rfc3339(),
             Value::Regex(program) => program.pattern().to_owned(),
             Value::Match(found) => found.text.clone(),
@@ -2233,7 +2433,7 @@ impl Value {
             // Canonical `Magnus` is always beyond the 64-bit keys above.
             Value::Magnus(v) => Ok(MapKey::Magnus((**v).clone())),
             Value::Bool(v) => Ok(MapKey::Bool(*v)),
-            Value::Str(v) => Ok(MapKey::Str(v.clone())),
+            Value::Str(v) => Ok(MapKey::Str(v.to_string())),
             Value::Instans(value) => Ok(MapKey::Instans(value.nanos(), value.praecisio())),
             Value::Ascii(b) => Ok(MapKey::Str(char::from(*b).to_string())),
             Value::Char(ch) => Ok(MapKey::Str(ch.to_string())),
@@ -3644,13 +3844,19 @@ pub fn numeric_binop(
     }
 }
 
-/// Add numbers, or concatenate two owned text carriers without coercing other text forms.
-/// Decimal widths dispatch before text/numeric matching; other widths use [`numeric_binop`].
+/// Concatenate two full text carriers, or add numbers without coercing other text forms.
+/// Text concatenation creates fresh immutable storage with combined cached metadata; see
+/// [`Text::concat`]. Decimal widths dispatch before text/numeric matching; other widths
+/// use [`numeric_binop`] for every pair other than two `Str` operands.
 ///
 /// # Errors
 ///
 /// Propagates numeric/decimal overflow, resource-limit, or carrier-mismatch errors at `span`.
 /// ASCII and character carriers do not participate in string concatenation here.
+///
+/// # Panics
+///
+/// Text concatenation inherits the capacity limit of [`Text::concat`].
 pub fn add_values(
     left: Value,
     right: Value,
@@ -3661,7 +3867,7 @@ pub fn add_values(
         return decimal_numeric_binop(left, right, MirBinOp::Add, width, span);
     }
     match (left, right) {
-        (Value::Str(left), Value::Str(right)) => Ok(Value::Str(format!("{left}{right}"))),
+        (Value::Str(left), Value::Str(right)) => Ok(Value::Str(left.concat(&right))),
         (left, right) => numeric_binop(left, right, MirBinOp::Add, |a, b| a + b, width, span),
     }
 }
@@ -3902,7 +4108,7 @@ pub fn scalar_text_index(text: &str, index: usize, span: Span) -> Result<Value, 
     if ch.is_ascii() {
         ascii1_from_scalar(ch, span)
     } else {
-        Ok(Value::Str(ch.to_string()))
+        Ok(Value::Str(ch.to_string().into()))
     }
 }
 
@@ -3920,16 +4126,14 @@ pub(crate) fn proven_position(index: &Value) -> Option<usize> {
 }
 
 /// Text of a value a `textus` consumer accepts. A scalar bracket projection
-/// (`s[i]`) carries the compact one-byte `Value::Ascii` because MIR places have
-/// no static type for the runner to widen by; every `Str`-only consumer
-/// can use this helper so both carriers mean the same text. Moves an owned `Str` without
-/// copying; an ASCII carrier allocates one scalar's UTF-8 text. `None` means another
-/// carrier, including `Char`, not an empty string or a failed Unicode conversion.
+/// (`s[i]`) carries compact `Value::Ascii`; consumers get a shared immutable text value
+/// without copying an existing `Str`. An ASCII carrier allocates one scalar's text. `None`
+/// means another carrier, including `Char`, not empty text or failed Unicode conversion.
 #[must_use]
-pub fn as_text_str(value: Value) -> Option<String> {
+pub fn as_text_str(value: Value) -> Option<Text> {
     match value {
         Value::Str(text) => Some(text),
-        Value::Ascii(byte) => Some(char::from(byte).to_string()),
+        Value::Ascii(byte) => Some(char::from(byte).to_string().into()),
         _ => None,
     }
 }

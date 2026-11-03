@@ -4,17 +4,22 @@
 //! source type, destination width or capacity, parameter symbols, recovery operand, and span.
 //! Type/index IDs and symbols must belong to this runner's type table and interner; the runtime
 //! carrier alone cannot distinguish an ordinary integer from a scale-eight decimal. Results are
-//! owned `Value` carriers, not new semantic types. Exact decimal arithmetic lives in `decimal.rs`;
-//! aggregate/dynamic extraction, bit reinterpretation, and unbounded-integer conversion are owned
-//! by neighbouring conversion modules.
+//! owned `Value` carriers, not new semantic types or entries in the type table. Existing integer
+//! inputs must use the canonical carrier convention from `crate::inf`: `Magnus` is reserved for
+//! values outside both 64-bit carriers. Several rejection and truthiness paths rely on that fact.
+//! Exact decimal arithmetic lives in `decimal.rs`; aggregate/dynamic extraction, bit
+//! reinterpretation, and unbounded-integer conversion belong to neighbouring conversion modules.
 //!
 //! Parsing, range, encoding, and capacity failures generally evaluate an optional recovery operand
 //! or return a conversion `RunnerError`. Unsupported carrier/type combinations are internal errors
 //! and do not generally use recovery; individual rows document exceptions. Recovery values are
-//! returned directly, relying on MIR typing rather than re-running the failed conversion. Helpers
-//! allocate strings/collections and compile regex patterns. Conversation reads and recovery can
-//! execute MIR and host effects, and tensor escape can materialize readable storage, but this file
-//! performs no direct file or process I/O. `store.rs` owns subsequent slot-policy enforcement.
+//! returned directly, relying on MIR typing rather than re-running the failed conversion. A
+//! recovery operand must be usable in the active frame, including any deferred recovery region.
+//! Helpers allocate strings/collections and compile regex patterns. Conversation reads, custom
+//! tensor-edge callbacks, and recovery can execute MIR and host effects; tensor reads may also
+//! materialize host storage. This file performs no direct file or process I/O and returns errors
+//! rather than emitting diagnostics. JSON traversal requires acyclic collections and has no
+//! recursion-depth guard. `store.rs` owns subsequent slot-policy enforcement.
 
 #![allow(
     clippy::bool_to_int_with_if,
@@ -79,7 +84,8 @@ fn exact_integer_to_narrow_float(
 ///
 /// Floats round at the requested slot width; `f32`, `f16`, and `bf16` integer targets round
 /// directly from the integer to avoid double rounding. All other widths use an `f64` integer
-/// cast. The result remains `Value::Float` with the rounded value widened to `f64`.
+/// cast; callers must select a supported binary float width, since this helper does not validate
+/// the family. The result remains `Value::Float` with the rounded value widened to `f64`.
 ///
 /// # Errors
 /// Returns a conversion error for any payload other than `Float` or `Int`, including `UInt`.
@@ -129,7 +135,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// `source_ty` determines decimal scaling, declared float display width, and JSON wire output.
     /// JSON requires an object root and uses sorted keys; ordinary booleans use Rust's `true` and
     /// `false` spellings. Byte-valued arrays normalize to bytes before decoding. Conversation text
-    /// concatenates every inbound content item, not just the first.
+    /// concatenates every inbound content item, not just the first; an empty successful reply
+    /// becomes an empty string. The JSON branch recognizes a direct `Primitive::Json` source;
+    /// it does not peel source aliases here. Struct wire keys come from the runner's field-name
+    /// metadata, whereas anonymous-record keys use their interned names.
     ///
     /// # Errors
     /// Invalid UTF-8, non-byte array entries, and non-text conversation content use recovery when
@@ -144,7 +153,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         if let Some(width) = decimal_source_width(self.types, source_ty) {
             if let Value::Dec(carrier, scale) = value {
-                return Ok(Value::Str(crate::decimal::format(carrier, scale)));
+                return Ok(Value::Str(crate::decimal::format(carrier, scale).into()));
             }
             let carrier = match value {
                 Value::Int(value) => decimal_carrier_value(value, width, span)?,
@@ -156,38 +165,37 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     ));
                 }
             };
-            return Ok(Value::Str(format_decimal_carrier(carrier, width)));
+            return Ok(Value::Str(format_decimal_carrier(carrier, width).into()));
         }
         if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Json)) {
             let value = self.prepare_tensor_escape(value, span)?;
-            // Render the JSON document directly from concrete `Value`, mirroring
-            // the prior `value_to_runtime_json_valor` -> `faber::Json::to_wire`
-            // composition without the `Valor`/`Json` middleman.
+            // JSON text needs the wire renderer, not ordinary display: keys must be quoted
+            // and sorted, booleans fixed to JSON spellings, and string leaves escaped.
             if !self.check_json_document(&value, span)? {
                 return Err(RunnerError::conversion(
                     span,
                     "json to textus conversion failed",
                 ));
             }
-            return Ok(Value::Str(self.value_to_json_wire(&value, span)?));
+            return Ok(Value::Str(self.value_to_json_wire(&value, span)?.into()));
         }
         Ok(Value::Str(match value {
             Value::Str(text) => text,
-            Value::Ascii(b) => char::from(b).to_string(),
-            Value::Char(ch) => ch.to_string(),
-            Value::Int(v) => v.to_string(),
-            Value::UInt(v) => v.to_string(),
+            Value::Ascii(b) => char::from(b).to_string().into(),
+            Value::Char(ch) => ch.to_string().into(),
+            Value::Int(v) => v.to_string().into(),
+            Value::UInt(v) => v.to_string().into(),
             // Preserve exact decimal digits and the sign without an intermediate float conversion.
-            Value::Magnus(v) => v.to_string(),
+            Value::Magnus(v) => v.to_string().into(),
             Value::Float(v) => match Self::element_display_width(source_ty, self.types, 0) {
                 // Declared narrower float: same repr as `print`/interpolation.
                 Some(width) if width != NumericWidth::F64 => {
-                    crate::value::display_float_at_width(v, Some(width))
+                    crate::value::display_float_at_width(v, Some(width)).into()
                 }
-                _ => v.to_string(),
+                _ => v.to_string().into(),
             },
-            Value::Bool(v) => v.to_string(),
-            Value::Instans(v) => v.to_rfc3339(),
+            Value::Bool(v) => v.to_string().into(),
+            Value::Instans(v) => v.to_rfc3339().into(),
             Value::Sermo(sermo) => {
                 return self.materialize_sermo_textus(sermo, recovery, span);
             }
@@ -233,7 +241,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         match String::from_utf8(bytes) {
-            Ok(text) => Ok(Value::Str(text)),
+            Ok(text) => Ok(Value::Str(text.into())),
             Err(_) => self.recover_or_fail(recovery, span, trap_text::BYTES_TO_TEXT_FAILED),
         }
     }
@@ -244,7 +252,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// sources round half-even by default; binary floats truncate by default. A recognized rounding
     /// hint overrides that default before range checking. Text parses exactly through `i128`, with
     /// optional radix hints, so all `u64` magnitudes can be checked without an `f64` bridge.
-    /// Successful bounded conversions return `Int` or `UInt` without wrapping or clamping.
+    /// Successful bounded conversions return `Int` or `UInt` without wrapping or clamping. The
+    /// carrier is not uniformly signed or unsigned: a parsed value fitting `i64` uses `Int` even
+    /// for an unsigned destination, whereas an unsigned source may retain `UInt`. The semantic
+    /// destination type, not the carrier variant, determines the stored width.
     ///
     /// # Errors
     /// Malformed text, non-finite/oversized rounded floats, and integer narrowing failures use
@@ -617,12 +628,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Reduce an integer or rounded finite float modulo the destination width's power of two.
     ///
     /// `width` must be an admitted modular-word width. Bignums and large floats retain their exact
-    /// low bits instead of first saturating through `i128`.
+    /// low bits instead of first saturating through `i128`. Binary floats default to truncation;
+    /// decimals default to half-even. A `Float` carrier takes the binary-float path before
+    /// source-type reduction; other admitted carriers use `policy_word_source_value`. Integer
+    /// magnitude alone does not cause failure.
     ///
     /// # Errors
     /// Non-finite floats use recovery or return a conversion error. Decimal reduction failures
-    /// propagate; unsupported source carriers are internal errors. Integer magnitude alone does
-    /// not cause failure.
+    /// propagate; unsupported source carriers are internal errors.
     pub(crate) fn convert_to_modular_word(
         &mut self,
         value: Value,
@@ -687,16 +700,23 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         Ok(saturating_word_result(exact, width))
     }
 
-    /// Convert into the inclusive integer range `(lo, hi)` under the declared policy.
+    /// Convert into the inclusive integer range from `lo` through `hi` under the declared policy.
     ///
     /// The caller must supply an ordered range fitting `width`. Trapping first checks the bare
     /// numeric width, then the range. Wrapping and saturating use whole bignums directly; other
-    /// sources use the bounded `i128` policy carrier before reduction or clamping.
+    /// sources use the bounded `i128` policy carrier before reduction or clamping. Unlike a bare
+    /// modular word, a ranged wrapping destination therefore reduces very large float sources
+    /// only after the float-to-`i128` cast has saturated.
     ///
     /// # Errors
     /// Trapping conversion/range failures and non-finite policy inputs use recovery when supplied.
     /// Decimal reduction errors and unsupported carriers propagate without range recovery. The
     /// wrapping/saturating policies do not make an unsupported or non-finite source infallible.
+    ///
+    /// # Panics
+    /// With arithmetic overflow checks enabled, ranged wrapping can panic if subtracting `lo`
+    /// from the `i128` policy carrier overflows; the delegated range helper uses unchecked
+    /// subtraction. An invalid range can also panic during clamping or modular reduction.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_ranged_int(
         &mut self,
@@ -759,9 +779,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// slot-width rounding. `width` must be a supported binary float width.
     ///
     /// # Errors
-    /// Propagates bare conversion failures. A trapping result evaluates recovery when supplied,
-    /// otherwise returns the internal numeric-overflow trap, not a conversion error. Recovery
-    /// produced by the bare conversion is subject to this final policy check too.
+    /// Propagates bare conversion failures. If the final trapping policy rejects a result, it
+    /// evaluates recovery when supplied; without recovery it returns the internal numeric-overflow
+    /// trap, not a conversion error. Recovery produced by the bare conversion is subject to this
+    /// final policy check too; recovery returned by the final check is not checked again.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_policy_float(
         &mut self,
@@ -840,7 +861,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// The source metadata at that ID is not verified by this wrapper. Callers needing decimal or
     /// unbounded-source behavior must provide the actual semantic source type through the typed
-    /// entry point. Errors and effects are those of `convert_to_fractus_from`.
+    /// entry point. Effects are those of `convert_to_fractus_from`.
+    ///
+    /// # Errors
+    /// Propagates the typed entry point's conversion and internal errors without translation;
+    /// this wrapper does not add a recovery boundary.
     #[allow(dead_code)]
     pub(crate) fn convert_to_fractus(
         &mut self,
@@ -855,11 +880,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Convert an admitted source to a float carried in `f64`, with width-specific handling.
     ///
-    /// Integer-to-`f32` and integer-to-half conversions round directly from the integer. Text parses
-    /// through `f64`, then narrows; existing floats round at slot width. Decimal sources divide the
-    /// scaled carrier in `f64` and use an `f32` round trip for every non-`f64` width on this path.
-    /// Unbounded integer sources delegate to `inf::to_float`. Overflow may produce infinity; a
-    /// trapping destination's policy check belongs to `convert_to_policy_float`.
+    /// Integer-to-`f32` and integer-to-half conversions round directly from the integer. Text
+    /// parses through `f64`, then narrows; existing floats round at slot width. Decimal sources
+    /// divide the scaled carrier in `f64` and use an `f32` round trip for every non-`f64` width;
+    /// this branch does not round decimals to `f16` or `bf16` itself. Unbounded integer sources
+    /// delegate to `inf::to_float`. Overflow may produce infinity; a trapping destination's policy
+    /// check belongs to `convert_to_policy_float`. Rounding hints for float-to-integer conversion
+    /// do not affect these float results; byte sources use the endian hint instead.
     ///
     /// # Errors
     /// Text parse failures and endian byte-width/length failures use recovery when supplied.
@@ -1052,8 +1079,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Parse an exact display-token boolean word or compute numeric truthiness.
     ///
-    /// Text matches this runner's `true_`/`false_` display tokens without whitespace or case folding.
-    /// Numeric zero (including either float zero) is false; other numeric values are true,
+    /// Text matches this runner's `true_`/`false_` display tokens without whitespace or case
+    /// folding. Numeric zero (including either float zero) is false; other numeric values are true,
     /// including NaN. Canonical bignums are nonzero. False numeric values evaluate recovery when
     /// supplied, but a parsed false word or an existing `Bool(false)` returns false directly.
     ///
@@ -1074,9 +1101,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     let tokens = self.display_tokens();
                     (tokens.true_.clone(), tokens.false_.clone())
                 };
-                if text == true_word {
+                if text.as_str() == true_word {
                     Ok(Value::Bool(true))
-                } else if text == false_word {
+                } else if text.as_str() == false_word {
                     Ok(Value::Bool(false))
                 } else {
                     self.recover_or_fail(recovery, span, "text to bivalens conversion failed")
@@ -1128,7 +1155,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Unbounded integer and tensor byte encodings are routed by `convert_to_octeti_from` instead.
     pub(crate) fn convert_to_octeti(&self, value: Value, span: Span) -> Result<Value, RunnerError> {
         Ok(match value {
-            Value::Str(text) => Value::Octeti(text.into_bytes()),
+            Value::Str(text) => Value::Octeti(text.as_bytes().to_vec()),
             Value::Octeti(bytes) => Value::Octeti(bytes),
             Value::Array(items) => {
                 let bytes = items
@@ -1161,7 +1188,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// A direct `Primitive::Octeti` source requires an `Octeti` carrier and becomes a new array of
     /// nonnegative `Int` byte values. Other values pass through unchanged, retaining any shared
-    /// collection identity; this is not a general deep copy or recursive validation.
+    /// collection identity; this is not a general deep copy or recursive validation. An empty
+    /// conversation reply returns `Nil`, not an empty byte array; conversation results bypass the
+    /// semantic-byte-source normalization.
     ///
     /// # Errors
     /// Propagates conversation read failures; a declared byte source with another carrier is an
@@ -1199,7 +1228,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Tensor escape preparation precedes validation. Arrays/maps are rebuilt recursively,
     /// records/structs become text-keyed maps, readable tensors become logical arrays, and instants
-    /// become RFC3339 strings. Scalar leaves otherwise keep their current carriers.
+    /// become RFC3339 strings. Scalar leaves otherwise keep their current carriers. In particular,
+    /// nested opaque bytes stay `Octeti`; only wire rendering later turns them into numeric arrays.
+    /// The input graph must be acyclic, including through shared collection cells.
     ///
     /// # Errors
     /// A non-object root or non-finite number uses recovery or returns a conversion error.
@@ -1303,7 +1334,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             // Normalize instants to wire strings before Faber-side serializers inspect the
             // carrier; an instant object is not itself a JSON string node.
-            Value::Instans(value) => Value::Str(value.to_rfc3339()),
+            Value::Instans(value) => Value::Str(value.to_rfc3339().into()),
             other => other,
         })
     }
@@ -1381,9 +1412,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// The caller must first establish `check_json_document` success, including finite floats.
     /// Map, record, and struct keys are sorted lexicographically to make output independent of
-    /// hash iteration order. Tensors use logical order, decimals retain exact digits, and instants
-    /// render as quoted RFC3339 strings. Unsupported carriers and tensor/key failures still return
-    /// internal errors defensively; cycles are not detected.
+    /// hash iteration order. Struct keys use wire-name metadata; record keys use interned field
+    /// names. Tensors use logical order, decimals retain exact digits, and instants render as
+    /// quoted RFC3339 strings. Unsupported carriers and tensor/key failures still return internal
+    /// errors defensively; cycles are not detected.
     fn value_to_json_wire(&mut self, value: &Value, span: Span) -> Result<String, RunnerError> {
         Ok(match value {
             Value::Nil | Value::Unit => "null".to_owned(),
@@ -1511,8 +1543,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Require that tensor-escape preparation and JSON document validation accept `value`.
     ///
     /// The caller's carrier is not replaced with the prepared clone or a normalized JSON tree.
-    /// Shared tensor preparation can still materialize storage. Success certifies the prepared
-    /// value's object root, supported descendants, and finite floats, not a serialized wire image.
+    /// Preparation can still execute custom-edge callbacks and synchronize shared tensor storage.
+    /// Success certifies the prepared value's object root, supported descendants, and finite
+    /// floats, not a serialized wire image.
     ///
     /// # Errors
     /// Returns a conversion error for a non-object root or non-finite number. Structural and tensor
@@ -1549,7 +1582,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             };
             text.push_str(&part);
         }
-        Ok(Value::Str(text))
+        Ok(Value::Str(text.into()))
     }
 
     /// Format a nonnegative integer as zero-padded digits at a literal ASCII capacity.
@@ -1606,7 +1639,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 } else if width == 1 {
                     Ok(Value::Ascii(digits.as_bytes()[0]))
                 } else {
-                    Ok(Value::Str(format!("{digits:0>width$}")))
+                    Ok(Value::Str(format!("{digits:0>width$}").into()))
                 };
             }
             other => {
@@ -1621,7 +1654,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let byte = digits.as_bytes()[0];
                 Ok(Value::Ascii(byte))
             }
-            Some(digits) => Ok(Value::Str(digits)),
+            Some(digits) => Ok(Value::Str(digits.into())),
             None => self.recover_or_fail(recovery, span, "ascii_pack_width_overflow"),
         }
     }
@@ -1763,9 +1796,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         match value {
             Value::Ascii(b) => Ok(Value::Ascii(b)),
             // Numeric conversion spells decimal digits, not a character with that numeric code.
-            Value::Int(n) => Ok(Value::Str(n.to_string())),
-            Value::UInt(n) => Ok(Value::Str(n.to_string())),
-            Value::Magnus(n) => Ok(Value::Str(n.to_string())),
+            Value::Int(n) => Ok(Value::Str(n.to_string().into())),
+            Value::UInt(n) => Ok(Value::Str(n.to_string().into())),
+            Value::Magnus(n) => Ok(Value::Str(n.to_string().into())),
             Value::Str(text) => {
                 if text.is_ascii() {
                     Ok(Value::Str(text))
@@ -1776,7 +1809,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Octeti(bytes) => {
                 if bytes.is_ascii() {
                     String::from_utf8(bytes)
-                        .map(Value::Str)
+                        .map(|text| Value::Str(text.into()))
                         .map_err(|_| RunnerError::internal(span, "ascii bytes failed UTF-8 decode"))
                 } else {
                     self.recover_or_fail(recovery, span, trap_text::BYTES_TO_ASCII_FAILED)
@@ -1962,6 +1995,9 @@ fn exact_fits_width(v: i128, width: NumericWidth) -> bool {
 
 /// The carrier of an exact integer already range-checked against its width:
 /// `Int` while it fits `i64`, `UInt` for the upper half of `u64`.
+///
+/// Callers must exclude values below `i64::MIN` or above `u64::MAX`. The defensive unsigned
+/// fallback is `u64::MAX`, not an error, so this helper cannot substitute for the range check.
 fn exact_numerus_value(v: i128) -> Value {
     match i64::try_from(v) {
         Ok(v) => Value::Int(v),

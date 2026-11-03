@@ -68,7 +68,7 @@ impl TypeChecker<'_> {
 
     /// Require an integer component with both `0 ≤ component` and `component < bound`.
     /// Missing/incomparable endpoints fail rather than borrowing another axis's proof.
-    fn component_proven(&self, component: &HirExpression, bound: &BoundKey) -> bool {
+    pub(super) fn component_proven(&self, component: &HirExpression, bound: &BoundKey) -> bool {
         if !self.is_integer_expr(component) {
             return false;
         }

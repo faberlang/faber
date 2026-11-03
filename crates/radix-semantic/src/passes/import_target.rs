@@ -5,8 +5,8 @@
 //! is target qualification, not analysis: the import's target word is HIR
 //! data, so it runs wherever the build target is known — over a freshly
 //! analyzed unit during collection (typecheck's `collect_target_import`,
-//! which skips FHIR analysis because an artifact is written for no build
-//! target) and again over the analyzed unit in the module driver's
+//! which defers common checking and FHIR analysis because neither selects
+//! a build target) and again over the analyzed unit in the module driver's
 //! qualification step, which is what refuses a FHIR artifact replayed for a
 //! concrete build target. Both callers fail closed: the refusal is an error
 //! that stops the unit before code generation.

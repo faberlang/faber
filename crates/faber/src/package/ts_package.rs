@@ -1,15 +1,18 @@
-//! Fold an analyzed package's TypeScript modules into one compiler output stream.
+//! Fold analyzed local TypeScript modules into one compiler output stream.
 //!
-//! The emission seam in `package::faber_emission_seams` supplies an `AnalyzedProgram` whose
-//! nodes each retain coherent HIR and analysis tables. This adapter emits all local nodes,
-//! augments namespace imports, wraps exports, then hands entry text, dependency-ordered sibling
-//! text, and internal import specifiers to `merge_package_modules`. The merger owns collision
-//! rejection and assembly; `ts_project` instead plans separate files for Node builds.
+//! The package emission seam supplies an `AnalyzedProgram`; each node's HIR, arenas, and
+//! semantic tables must belong to the same successful analysis. This adapter emits every local
+//! node in application mode, augments bare uses of namespace exports, and wraps module exports.
+//! It passes entry text, dependency-first sibling text, and relative import spellings to the
+//! shared `merge_package_modules` seam, which owns collision rejection and final assembly.
+//! Graph discovery, semantic analysis, and target availability are established upstream or by
+//! shared dispatch, not inferred from the presence of TypeScript text.
 //!
 //! Existing package diagnostics are preserved. Missing entry, dispatch failure, wrong output
 //! family, and merge collisions append diagnostics and return no output, never a partial stream.
-//! This module performs in-memory emission only: no source formatting tools, filesystem writes,
-//! TypeScript checking, or program execution occur here.
+//! Cycles terminate during ordering but are not rejected here. This route neither emits separate
+//! provider files nor installs a runtime, writes files, invokes formatters/`tsc`, or executes code.
+//! `ts_project` and `ts_build` own the separate multi-file Node build route.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -38,7 +41,9 @@ fn failure(diagnostics: Vec<radix::module::diagnostics::Diagnostic>) -> CompileR
 ///
 /// Failures are carried in `CompileResult`: existing diagnostics remain in order, the first
 /// generation/assembly failure is appended, and `output` is `None`. A successful merge retains
-/// existing diagnostics and does not prove host TypeScript acceptance.
+/// existing diagnostics and does not prove host TypeScript acceptance. No provider-source
+/// collection accompanies the folded output: retaining an external import does not establish
+/// that a runtime or library satisfying it has been installed.
 pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path) -> CompileResult {
     let mut diagnostics = package.diagnostics.clone();
 
@@ -51,8 +56,9 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
         return failure(diagnostics);
     };
 
-    // TypeScript is not a localized target; the surface is unused but required
-    // by the shared dispatch seam after reader-locale emit threading.
+    // Source has already been read and analyzed in its reader locale. The shared dispatch
+    // still needs an output surface for intrinsic spellings; this route supplies Latin.
+    // This is not a second reader-locale selection or a translation of the emitted program.
     let latin = radix::module::locale::latin_locale_pack();
     let surface = radix::module::locale::KeywordSurface::new(&latin);
 
@@ -85,8 +91,10 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
                 return failure(diagnostics);
             }
         };
+        // Augmentation needs the unit's original namespace-export facts and local declaration
+        // names. Add those imports before wrapping exports changes the top-level text shape.
         let local_names = top_level_ts_decl_names(unit);
-        let code = augment_namespace_imports(raw, &unit.namespace_exports, &local_names);
+        let code = augment_namespace_imports(&raw, &unit.namespace_exports, &local_names);
         let module_name = unit.module_segments.last().map_or("main", String::as_str);
         let code = wrap_module_exports(code, module_name);
         generated.push((unit, code));
@@ -135,6 +143,8 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
 /// Classification is syntactic (`./` or `../`), not a graph-membership check. The caller relies
 /// on package analysis having resolved those imports as local units. Both the authored path
 /// and that path with `.js` appended are included; external provider specifiers are retained.
+/// The set is global to the fold and compared by spelling, not importer-relative identity.
+/// No path normalization or extension detection is performed here.
 fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
     let mut specifiers = BTreeSet::new();
     for unit in package.nodes.values() {
@@ -145,7 +155,8 @@ fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
             let path = unit.analysis.interner.resolve(import.path);
             if path.starts_with("./") || path.starts_with("../") {
                 specifiers.insert(path.to_owned());
-                // The emitted specifier carries the NodeNext `.js` extension.
+                // The fold may see authored or emitted spellings. Keep both without trying
+                // to resolve them against an individual importing module's directory.
                 specifiers.insert(format!("{path}.js"));
             }
         }
@@ -162,6 +173,8 @@ fn internal_import_specifiers(package: &AnalyzedProgram) -> BTreeSet<String> {
 /// rejected here, so dependency-first order is guaranteed only for acyclic edges. Missing
 /// graph nodes or generated entries are skipped rather than diagnosed by this helper. File
 /// labels flatten module segments with underscores; they identify merge inputs, not disk paths.
+/// The code lookup uses source paths rather than vector positions: the generated list's order
+/// need not match traversal order. Labels and code are cloned for the merger's owned inputs.
 fn ordered_module_units(
     package: &AnalyzedProgram,
     generated: &[(&AnalyzedProgramNode, String)],

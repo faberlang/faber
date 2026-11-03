@@ -7,12 +7,14 @@
 //! assembly, target dispatch, MIR lowering, and code emission live downstream.
 //!
 //! [`analyze_with_cli`] is the execution coordinator; [`passes`] indexes the
-//! individual analyses. Input is a parsed `Program`, its mutable `Interner`, and
-//! caller-supplied [`PassConfig`] context, including portable import interfaces.
-//! Analysis creates one resolver and type/index arena, lowers HIR with its
-//! presentation sidecar, then types it before folds, legality checks, eligible
-//! AIR rewrites, access/region facts, mode/flow checks, and configured lints.
-//! Source-preserving Faber output probes AIR transforms on clones instead.
+//! individual analyses. Input is a parsed `Program`, the mutable `Interner` that
+//! owns its symbols, and caller-supplied [`PassConfig`] context, including portable
+//! import interfaces. Analysis creates one resolver and type/index arena, lowers
+//! HIR with its presentation sidecar, then types it before folds, legality checks,
+//! eligible AIR rewrites, access/region facts, mode/flow checks, and configured
+//! lints. Device-helper eligibility describes original typed bodies; it does not
+//! turn host functions into authored kernels. Faber output probes AIR transforms
+//! on clones so the retained HIR and presentation still describe authored loops.
 //!
 //! Definition-coherence errors stop before lowering. Missing names at use sites
 //! may reach lowering to collect more diagnostics, but any error at the next
@@ -141,6 +143,16 @@ pub use numeric_width::is_tensor_element_type;
 pub use numeric_width::tensor_element_conversio_allowed;
 /// HIR definition identities and annotation carriers owned by `radix-hir`.
 pub use radix_hir::{DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue};
+
+/// Convert a position to the `u32` ordinal stored by HIR position carriers.
+///
+/// # Panics
+///
+/// Panics when `ordinal` exceeds `u32::MAX`; callers must not silently truncate
+/// a position and let unrelated HIR sites acquire the same ordinal.
+pub(crate) fn ordinal_u32(ordinal: usize) -> u32 {
+    u32::try_from(ordinal).expect("HIR ordinal must fit in u32")
+}
 
 /// Diagnostic argument lookup and quoting; schema types come from `radix-diagnostics`.
 pub mod catalog;
@@ -384,7 +396,16 @@ pub struct SemanticResult {
     /// Default-empty if earlier errors skipped kernel legality/requirements;
     /// carrying a report does not establish support for a selected device.
     pub kernel_requirements: passes::kernel_requirements::KernelRequirementsReport,
+    /// Device-helper eligibility inferred from original typed function bodies,
+    /// independently of whether helper admission is enabled in the configuration.
+    /// Early-gate failures leave this empty. Otherwise, definitions lacking an
+    /// original-body proof, including later synthesized callables, are covered
+    /// with unproven rows; absence or an unproven row is never positive evidence.
     pub kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport,
+    /// Structured errors and warnings accumulated in phase execution order,
+    /// without global sorting or deduplication. An empty vector means no findings
+    /// were appended, not by itself that HIR and required facts are present.
+    /// Render messages and apply any warnings-as-errors policy in the caller.
     pub diagnostics: Vec<SemanticError>,
 }
 
@@ -422,6 +443,10 @@ pub struct PassConfig {
     /// Target identity used by target-tagged checks and rewrite policy; it does
     /// not prove a backend feature is compiled in or an output route exists.
     pub target: Target,
+    /// Defer backend-dependent import, availability, and capability refusals.
+    /// Common checking sets this without selecting an execution backend; `target`
+    /// still controls HIR rewrite policy. Declared access/mode checks always run.
+    pub defer_backend_checks: bool,
     /// Select the legacy combined mode/borrow path instead of mode-only checks.
     /// Both consume the same region facts; mode checks are never disabled.
     pub borrow_analysis: bool,
@@ -474,7 +499,12 @@ pub struct PassConfig {
     /// for the later legality and device-requirement analyses.
     pub deny_kernel_tiers: bool,
 
-    /// Bounded test-harness policy for proven local scalar device helpers.
+    /// Admit proven local device helpers to independence, legality, and
+    /// requirement checks. Independence and requirements use a temporary
+    /// kernel-marked proof view; legality receives the eligible identity set.
+    /// Does not change authored roles in retained HIR or enable a device backend.
+    /// Eligibility is still reported when false; unsupported bodies never gain
+    /// a proof merely because this flag is true. Defaults to false.
     pub infer_kernel_helpers: bool,
 }
 
@@ -491,14 +521,16 @@ impl PassConfig {
     ///
     /// Uses Faber as the target tag, enables exhaustiveness and lints with
     /// default complexity budgets, selects mode-only checks, and preserves
-    /// kernel tiers. Float folding is permitted by its flag but remains off
-    /// for this source-preserving target. Optional context is absent and maps
-    /// are empty; callers install their selected target and context explicitly.
-    /// This constructor does not perform target qualification.
+    /// kernel tiers without admitting inferred device helpers. Float folding is
+    /// permitted by its flag but remains off for this source-preserving target.
+    /// Optional context is absent and maps are empty; callers install their
+    /// selected target and context explicitly. This constructor does not perform
+    /// target qualification.
     #[must_use]
     pub fn base() -> Self {
         Self {
             target: Target::HirFaber,
+            defer_backend_checks: false,
             borrow_analysis: false,
             exhaustiveness: true,
             lint: true,
@@ -516,6 +548,21 @@ impl PassConfig {
             deny_kernel_tiers: false,
             infer_kernel_helpers: false,
         }
+    }
+
+    /// Check common semantics without qualifying an execution backend.
+    ///
+    /// Retains authored HIR using the source-preserving rewrite policy, but
+    /// unlike `base` does not treat Faber as the backend for import bindings,
+    /// target-qualified availability, or resource capabilities. Unqualified
+    /// availability and declared access/mode checks remain active. Consumers
+    /// needing backend refusals must explicitly use `for_target` or the driver
+    /// qualification boundary; success here is not an emission guarantee.
+    #[must_use]
+    pub fn for_checking() -> Self {
+        let mut config = Self::base();
+        config.defer_backend_checks = true;
+        config
     }
 
     /// Construct the baseline tagged with `target` for legacy single-shot callers.
@@ -599,6 +646,10 @@ pub fn analyze(program: &Program, config: &PassConfig, interner: &mut Interner) 
 /// CLI metadata participates in HIR lowering because mounts refer to resolved
 /// declarations and become entrypoint metadata. `None` means no external mount
 /// context, not a prohibition on CLI declarations in `program`.
+///
+/// The returned HIR may be rewritten according to the target's analysis policy;
+/// `program` is borrowed and is not rewritten. Access and region facts describe
+/// the retained HIR, not a diagnostic-only clone used to probe a transform.
 ///
 /// Failures are accumulated in [`SemanticResult::diagnostics`], not returned as
 /// `Result::Err`. Definition-coherence or post-lowering errors return an early
@@ -693,9 +744,9 @@ pub fn analyze_with_cli(
             }
         }
         Err(err) => {
-            // Rare: install is skip-unsupported by default. Keep a diagnosable path
-            // if a future hard failure returns Err; fold error detail into issue so
-            // plain `radix check` surfaces the variant (not only Debug via --diagnostics).
+            // Preserve a diagnostic for hard interface-install failures as well
+            // as skipped exports. Sanitize debug detail for the issue argument;
+            // retain the original detail separately for structured consumers.
             let detail = format!("{err:?}")
                 .chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -848,13 +899,13 @@ pub fn analyze_with_cli(
     diagnostics.extend(evm_contract::validate_hir(&hir, &types, interner));
     let refusals = passes::ledger_gate::check(&hir, &types);
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);
-    // The spike proves original typed bodies; it never retypes host functions
-    // under kernel posture. The proof view below serves existing contextual
-    // checkers only, while emitted HIR retains every authored role.
-    let mut kernel_eligibility = if !diagnostics.iter().any(SemanticError::is_error) {
-        passes::kernel_eligibility::infer(&hir, &resolver, &types, interner, &tensor_edge_policies)
-    } else {
+    // Eligibility records proofs for original typed bodies even when helper
+    // admission is disabled. A separate proof view lets contextual checkers see
+    // admitted helpers as kernels without changing authored roles in output HIR.
+    let mut kernel_eligibility = if diagnostics.iter().any(SemanticError::is_error) {
         passes::kernel_eligibility::KernelEligibilityReport::default()
+    } else {
+        passes::kernel_eligibility::infer(&hir, &resolver, &types, interner, &tensor_edge_policies)
     };
     let eligible_helpers = if config.infer_kernel_helpers {
         kernel_eligibility.eligible_helpers()
@@ -904,13 +955,14 @@ pub fn analyze_with_cli(
     // Kernel legality needs trustworthy typed bodies in their original shape,
     // before AIR transforms can erase the constructs it must classify.
     if !diagnostics.iter().any(SemanticError::is_error) {
-        let legality = passes::kernel_legality::check_with_eligible_helpers(
+        let legality = passes::kernel_legality::check_with_eligible_helpers_for_target(
             &hir,
             &resolver,
             &types,
             interner,
             &tensor_edge_policies,
             &eligible_helpers,
+            config.target,
         );
         // Constants are folded on the original HIR between independence and
         // requirements. Refresh the proof view rather than using stale bodies.
@@ -1108,6 +1160,8 @@ pub fn analyze_with_cli(
         ));
     }
 
+    // AIR can synthesize new callable identities after the original-body scan.
+    // Cover them with missing-proof rows instead of inheriting a template's proof.
     kernel_eligibility.cover_synthesized(&hir);
     SemanticResult {
         kernel_eligibility,
@@ -1127,8 +1181,12 @@ pub fn analyze_with_cli(
     }
 }
 
-/// Runs the named AIR unroll then AIR purity, returning their diagnostics.
-/// Purity runs only when unroll admitted, matching the in-place pipeline.
+/// Run named AIR unroll before checking AIR purity, returning their diagnostics.
+///
+/// Purity runs only when unroll reports no error: it expects accepted loops to
+/// have their execution-oriented shape. Rewrites can mutate HIR, presentation,
+/// lanes, and interned names; an error does not roll those mutations back.
+/// Callers preserving authored structure must pass coherent disposable clones.
 fn run_air_passes(
     hir: &mut HirModule,
     presentation: &mut HirPresentation,

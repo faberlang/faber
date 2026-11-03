@@ -113,8 +113,7 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
-            Elem::Sized(width) => width.c_type().to_owned(),
-            Elem::Modular(width) => width.c_type().to_owned(),
+            Elem::Sized(width) | Elem::Modular(width) => width.c_type().to_owned(),
             Elem::Bits(width) => crate::ty::int_width_of_bits(width).c_type().to_owned(),
             Elem::Genus(def_id) => {
                 let genus = self
@@ -135,8 +134,7 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
-            Elem::Sized(width) => width.marker().to_owned(),
-            Elem::Modular(width) => width.marker().to_owned(),
+            Elem::Sized(width) | Elem::Modular(width) => width.marker().to_owned(),
             Elem::Bits(width) => width.faber_marker().to_owned(),
             Elem::Genus(def_id) => self
                 .genera
@@ -682,22 +680,18 @@ impl Emitter<'_> {
         ))
     }
 
-    /// Whether an annotation is ignorable for the active emission route.
+    /// Whether an annotation needs no C representation.
     ///
-    /// Access-control family names in English and Latin are always accepted. Public/export
-    /// markers are accepted only in package mode, where the caller supplies export facts.
-    /// Every other family returns `false`; arguments are not inspected here. Authored family
-    /// spellings survive in some HIR annotations, so both locale spellings are matched.
+    /// Visibility family names in English and Latin are accepted in every emission route.
+    /// Semantic access checks belong to earlier passes; package linkage uses the caller's
+    /// resolved export facts, not these markers. Every other family returns `false`;
+    /// arguments are not inspected here. Authored family spellings survive in some HIR
+    /// annotations, so both locale spellings are matched.
     pub(crate) fn ignorable_annotation(&self, annotation: &radix_hir::HirAnnotation) -> bool {
-        match self.names.resolve_symbol(annotation.family) {
-            // These visibility families require no C representation. Admission here does not
-            // replace the caller's semantic access checks.
-            "private" | "internal" | "privata" | "interna" => true,
-            // Ignoring export markers is sound only on the route that supplies the resolved
-            // export surface. Standalone emission has no corresponding package facts.
-            "public" | "publica" => self.package_mode,
-            _ => false,
-        }
+        matches!(
+            self.names.resolve_symbol(annotation.family),
+            "private" | "internal" | "privata" | "interna" | "public" | "publica"
+        )
     }
 
     /// Resolve and invoke an instance method, passing the receiver after the optional arena.

@@ -240,6 +240,48 @@ impl TypeChecker<'_> {
         );
     }
 
+    /// Materialize nullable carriers for every observed applied struct instance.
+    ///
+    /// Declaration collection can only intern `Option<T>` for an optional
+    /// generic field. LLVM lays out the instantiated field type, so an unread
+    /// field still needs the corresponding concrete carrier in the shared type
+    /// arena. Run after body checking, when local and imported applications have
+    /// been discovered; substitution can intern more types without changing the
+    /// bounded set of applications this pass finalizes.
+    pub(crate) fn finalize_applied_nullable_fields(&mut self) {
+        let application_count = self.types.type_count();
+        let applications = (0..application_count)
+            .filter_map(|index| {
+                let applied = TypeId(u32::try_from(index).expect("type table fits TypeId"));
+                let Type::Applied(base, _) = self.types.get(applied) else {
+                    return None;
+                };
+                let Type::Struct(def_id) = self.types.get(*base) else {
+                    return None;
+                };
+                Some((applied, *def_id))
+            })
+            .collect::<Vec<_>>();
+
+        for (applied, def_id) in applications {
+            let optional_fields = self
+                .structs
+                .get(&def_id)
+                .map(|info| {
+                    info.fields
+                        .values()
+                        .filter(|field| field.optional)
+                        .map(|field| field.ty)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            for field_ty in optional_fields {
+                let payload = self.applied_field_type(applied, def_id, field_ty);
+                self.types.option(payload);
+            }
+        }
+    }
+
     /// Collect an interface's call-site method contracts and ordered type parameters.
     ///
     /// Interface parameters belong to the owner row, not each method signature's
@@ -697,7 +739,7 @@ impl TypeChecker<'_> {
     /// namespace and trust sets before target checking, allowing later interop
     /// checks to admit unchecked member use. A conflicting build target appends
     /// the import-target diagnostic without undoing those entries.
-    /// FHIR analysis defers target binding to the artifact consumer; without an
+    /// Common checking and FHIR analysis defer target binding; without an
     /// interner, the mismatch check is also skipped. No imported module is loaded
     /// or executed here; `import_target.rs` owns target-spelling comparison.
     fn collect_target_import(&mut self, import: &radix_hir::HirImport, span: radix_lexer::Span) {
@@ -705,9 +747,8 @@ impl TypeChecker<'_> {
             self.import_receivers.insert(import_item.def_id);
             self.trusted_imports.insert(import_item.def_id);
         }
-        // A FHIR artifact is written for no build target, so analysis for it
-        // never binds the program; the consumer's qualification does.
-        if self.target == radix_target::Target::HirFhir {
+        // Neither common checking nor artifact production selects a build target.
+        if !self.check_backend || self.target == radix_target::Target::HirFhir {
             return;
         }
         let Some(interner) = self.interner else {

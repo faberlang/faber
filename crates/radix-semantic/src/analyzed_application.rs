@@ -1,27 +1,28 @@
-//! Target-neutral analyzed application contract.
+//! Assembly and target qualification of a target-neutral analyzed HIR snapshot.
 //!
-//! One coherent snapshot owns every compiler fact an application-lane HIR
-//! consumer may rely on. Consumers must not mix HIR, types, resolver, effects,
-//! or identity tables from different analysis runs: the [`AnalysisStamp`]
-//! each snapshot carries is the proof that its fields share one run, and
-//! `require_stamp` is the check that enforces it for borrowed subrecords.
+//! `AnalyzedApplication::build` consumes semantic-pass results, derives function facts, qualified
+//! identities and resolved uses, and reduces the supplied region facts to borrow provenance. It
+//! checks required function/eligibility coverage and rejects error-severity diagnostics or failed
+//! provenance reduction. Resolution, typechecking, region inference and target emission live
+//! elsewhere; construction neither repeats them nor validates every supplied side-table row.
 //!
-//! Ownership: completing the derived fact families at construction — function
-//! facts, qualified identities, resolved uses, and the borrow-provenance
-//! reduction over the run's region facts — and refusing to build from
-//! incomplete or error-carrying parts. The analyses that produce the inputs
-//! live in the pass registry; the consumers live in other crates.
+//! The caller must keep HIR, resolver, type arena, interner and pass results from one analysis
+//! together. Definition/HIR IDs are module-local, type IDs address that run's arena, and symbols
+//! require that run's interner. `AnalysisStamp` labels the assembled result; `require_stamp` checks
+//! label equality, not the origin or contents of arbitrary fields. Public parts, flattened fields,
+//! borrowed views and persisted stamps can all be assembled by callers and retain this obligation.
 //!
-//! Boundary: [`AnalyzedApplicationParts`] arrives from the semantic pipeline
-//! and leaves either as borrowed [`AnalyzedModuleApplicationView`] rows for
-//! MIR lowering, as owned [`AnalyzedApplicationDriverFields`] embedded in the
-//! driver's `AnalyzedModule`, or reconstituted from a persisted FHIR artifact
-//! via [`AnalysisStamp::from_persisted`]. Target-local support decisions
-//! leave separately through [`TargetQualification`].
+//! Successful construction owns the core semantic facts and warning diagnostics. The interner is
+//! borrowed during construction, not stored. The driver moves the result into `AnalyzedModule`,
+//! adding presentation, shape obligations, package/CLI context and display tokens. Its
+//! `AnalyzedModuleApplicationView` lends the required subset to `radix-mir-lower`; HIR artifact
+//! loading restores driver fields separately rather than rerunning this constructor.
 //!
-//! Failure policy: [`AnalyzedApplication::build`] fails closed — an error
-//! constructs no snapshot — and everything here is data assembly: no
-//! diagnostics are emitted, no files or tools are touched.
+//! Failures return `AnalyzedApplicationError`, never a partial snapshot. Construction and
+//! qualification do not emit diagnostics, access files or launch processes; successful construction
+//! does advance a process-local atomic stamp counter. Invalid arena IDs may panic in dependencies.
+//! `TargetQualification` is separate evidence about a target's supported subset, not a rewrite,
+//! backend-availability check, MIR validation token or guarantee of executable output.
 
 use crate::access_facts::AccessFactTable;
 use crate::function_facts::{FunctionFactTable, analyze_function_facts};
@@ -37,40 +38,41 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Supplied by package-aware callers (the CLI compile path, package harnesses)
 /// so MIR lowering can resolve user-code provider imports to their canonical
 /// `(product, module_path, item)` identities instead of raw import spellings,
-/// which carry no meaning across a module boundary. `None` keeps the legacy
-/// provider routing: raw import spelling + interner indices.
+/// which carry no meaning across a module boundary. Absence of this optional record in an
+/// application view keeps legacy provider routing by raw spelling and interner indices. The
+/// default record is merely empty data; no package discovery or identity validation runs here.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PackageImportIdentities {
     /// Package identity: the manifest's `package.name`, or the fallback
     /// derived from the package root directory name.
     pub product: String,
     /// This file's canonical module segments (frontmatter `group`, else the
-    /// source-root-relative path with `.fab`/`main.fab`/`mod.fab`
-    /// normalization) — mirrors `radix_program::modules::module_segments_for_file`.
+    /// source-root-relative path with `.fab`/`main.fab`/`mod.fab` normalization), as supplied
+    /// by package analysis in `radix-program`. An empty vector denotes the root module.
     pub module_segments: Vec<String>,
     /// Resolved target module segments per import binding
     /// (`binding → target file's canonical module segments`) for local sibling
-    /// imports — mirrors `radix_program::import_graph::resolve_import` plus the
-    /// same segment normalization.
+    /// imports. Only loaded local targets participate; absent keys do not establish that an
+    /// import is invalid, since library and target-qualified imports use other routes.
     pub imports: BTreeMap<String, Vec<String>>,
     /// Body-bearing file interface per import binding, for imports whose
     /// target exports at least one device function. Recorded by the same
     /// package-identity pass that fills `imports` and read by the MIR
     /// provider-route seam. Per-unit by construction: the map rides this
-    /// value through the driver's `ModuleCompileRequest` into its analyzed
-    /// application and dies with it, so an interface resolved for one unit
-    /// can never serve another package's or module's unit.
+    /// value through the driver's `ModuleCompileRequest` into its analyzed application. Keep
+    /// it with the matching import map; this public carrier does not prevent cross-unit reuse.
+    /// An empty map means no device-bearing local import interfaces were supplied.
     pub device_interfaces: BTreeMap<String, crate::file_interface::FileInterface>,
 }
 
-/// Borrowed view of the HIR v1 analyzed-application contract consumed by MIR
-/// lowering.
+/// Borrowed analyzed-HIR inputs for MIR lowering, including driver-owned companion facts.
 ///
-/// Every reference must come from one analyzed application; the stamp lets a
-/// consumer verify that with the snapshot's `require_stamp`. The view adds no
-/// facts of its own — package identities, shape obligations, CLI programs,
-/// and display tokens ride along because lowering needs them and must not
-/// re-derive any of them from HIR.
+/// Every reference and optional record must describe the same unit and analysis as `stamp`.
+/// The driver normally builds this view with `AnalyzedModule::application_view`; public-field
+/// construction is allowed but does not validate that invariant. The lifetime bounds the borrows,
+/// and `require_stamp` can compare a label, but neither establishes the provenance of a reference.
+/// Package identities, shape obligations, CLI programs and display tokens accompany HIR because
+/// lowering must not reconstruct them from syntax or independently produced tables.
 #[derive(Clone, Copy)]
 pub struct AnalyzedModuleApplicationView<'a> {
     /// Coherence stamp of the owning snapshot.
@@ -85,7 +87,9 @@ pub struct AnalyzedModuleApplicationView<'a> {
     pub shape_obligations: &'a crate::shape_obligations::ShapeObligationTable,
     /// Per-target device requirements inferred from this same typed-HIR run.
     pub kernel_requirements: &'a crate::passes::kernel_requirements::KernelRequirementsReport,
+    /// Per-callable device proof status; a row may explicitly be unproven or rejected.
     pub kernel_eligibility: &'a crate::passes::kernel_eligibility::KernelEligibilityReport,
+    /// Resolved tensor edge policies and generic forwarding facts from this analysis.
     pub tensor_edge_policies: &'a radix_hir::TensorEdgePolicyTable,
     /// Definition identities for names resolved before lowering.
     pub resolver: &'a Resolver,
@@ -108,9 +112,9 @@ pub struct AnalyzedModuleApplicationView<'a> {
     /// Lane metadata for AIR/MIR items.
     pub radix_lanes: &'a RadixLaneMetadata,
     /// Device vector builtins referenced by the unit, with their definition
-    /// ids.
+    /// IDs. Empty means no builtin rows were supplied, not that a device backend is available.
     pub gpu_builtins: &'a [(radix_hir::DefId, radix_types::MirKernelBuiltin)],
-    /// The parsed CLI surface, when the unit is a CLI entry program.
+    /// The parsed CLI surface for an entry program; `None` selects ordinary non-CLI lowering.
     pub cli_program: Option<&'a crate::cli::CliProgram>,
     /// Locale display words used when rendering runtime values.
     pub display_tokens: &'a radix_runtime_contract::display_tokens::DisplayTokens,
@@ -118,21 +122,22 @@ pub struct AnalyzedModuleApplicationView<'a> {
     pub interner: &'a radix_lexer::Interner,
 }
 
-/// Monotonic stamp proving fields of an [`AnalyzedApplication`] share one run.
+/// Opaque run label used to detect mismatched analyzed-application records.
 ///
-/// Stamps are process-wide and never reused: fresh stamps are allocated
-/// starting at 1, so 0 can serve as an "assembled without an analyzed
-/// application" sentinel, and persisted artifacts reconstruct their original
-/// stamp through [`AnalysisStamp::from_persisted`] without claiming to be a
-/// new analysis.
+/// Fresh construction uses a process-local atomic counter starting at 1. Zero is available
+/// as a convention for synthetic carriers, but is accepted by `from_persisted` like any value.
+/// Persisted values do not reserve counter entries, and the counter wraps on exhaustion; stamps
+/// are not globally unique artifact identities, hashes of content or proof that public fields
+/// have stayed coherent. Equality is useful only when the producer preserved the run association.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AnalysisStamp(u64);
 
 impl AnalysisStamp {
-    /// Allocate the next monotonic stamp for a freshly analyzed unit.
+    /// Allocate a counter label after all fallible construction checks have passed.
     /// Private on purpose: only [`AnalyzedApplication::build`] mints fresh
     /// stamps, keeping every other construction path visibly persisted or
-    /// synthetic.
+    /// synthetic. Relaxed ordering is sufficient for label allocation: this atomic does not
+    /// publish or synchronize the snapshot's fields.
     fn next() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
@@ -142,13 +147,14 @@ impl AnalysisStamp {
     ///
     /// The caller is responsible for the value actually identifying one
     /// coherent run; nothing here re-validates that, which is exactly the
-    /// artifact loader's contract.
+    /// artifact loader's contract. Zero and values equal to existing stamps are accepted;
+    /// this does not advance or synchronize the fresh-analysis counter.
     #[must_use]
     pub fn from_persisted(stamp: u64) -> Self {
         Self(stamp)
     }
 
-    /// The underlying counter value, for persisting alongside a snapshot.
+    /// The raw run-label value, for persisting alongside a snapshot; zero is not rejected.
     #[must_use]
     pub fn get(self) -> u64 {
         self.0
@@ -158,22 +164,25 @@ impl AnalysisStamp {
 /// Incomplete or mixed-snapshot construction failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnalyzedApplicationError {
-    /// Required HIR is missing (hard semantic failure).
+    /// Missing-HIR category for callers assembling a diagnostic. `build` cannot produce this
+    /// variant because `AnalyzedApplicationParts::hir` is not optional.
     AbsentHir,
     /// Function facts were not produced for the function identified by
     /// `def_id`; `build` derives them itself, so this indicates the HIR
     /// declares a function the fact walk could not see.
     IncompleteFunctionFacts { def_id: radix_hir::DefId },
-    /// Caller attempted to mix fields from different analysis stamps:
-    /// `expected` is the snapshot's stamp, `found` the borrowed record's.
+    /// A supplied stamp differs from the snapshot's label; this detects label mismatch, not
+    /// whether the caller actually mixed record contents.
+    /// `expected` is the snapshot's stamp, `found` the supplied record's.
     StampMismatch { expected: u64, found: u64 },
-    /// Required fact family named by `family` is absent from the snapshot.
+    /// Required fact family named by `family` is incomplete or unavailable: currently kernel
+    /// eligibility coverage or borrow provenance. The family is a diagnostic label, not a type ID.
     AbsentRequiredFacts { family: &'static str },
-    /// A borrow-returning function's provenance summary could not be tied to
-    /// the region engine's facts for the function identified by `def_id`.
+    /// Borrow-return reduction found an unrecognized root, unmatched region/parameter, or
+    /// conflicting provenance for the module-local function identified by `def_id`.
     IncoherentProvenance { def_id: radix_hir::DefId },
-    /// `parts.semantic_diagnostics` contains one or more hard (fatal)
-    /// entries; `count` is how many.
+    /// `parts.semantic_diagnostics` contains non-warning entries; `count` is how many satisfy
+    /// `SemanticError::is_error`, before any driver's warning or permissive-check policy.
     HardSemanticErrors { count: usize },
 }
 
@@ -208,8 +217,13 @@ impl std::fmt::Display for AnalyzedApplicationError {
 
 impl std::error::Error for AnalyzedApplicationError {}
 
-/// Inputs produced by the semantic pipeline, including its one fact-table
-/// handoff.
+/// Owned semantic-pass results consumed by [`AnalyzedApplication::build`].
+///
+/// Supply one analyzed module's coherent facts and the matching interner to `build`. The
+/// constructor validates selected completeness conditions, not all type/definition references
+/// or the history of supplied tables. Empty tables must represent an actually empty result for
+/// that module, not a pass skipped by the caller. The interner and driver-only data are not owned
+/// here; keep them available for the resulting driver fields and borrowed application view.
 pub struct AnalyzedApplicationParts {
     /// The unit's lowered HIR; required.
     pub hir: HirModule,
@@ -229,15 +243,19 @@ pub struct AnalyzedApplicationParts {
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
     /// Per-target inferred device requirements from the same typed-HIR run.
     pub kernel_requirements: crate::passes::kernel_requirements::KernelRequirementsReport,
+    /// Device proof rows for every callable; `build` rejects missing rows, not negative statuses.
     pub kernel_eligibility: crate::passes::kernel_eligibility::KernelEligibilityReport,
+    /// Storage-origin and source-death facts derived from the retained HIR after rewrites.
+    /// Empty is allowed; completeness and consistency are the producer's responsibility.
     pub access_facts: AccessFactTable,
     /// Region facts carried from the pipeline's single region-engine run on
     /// this same analysis snapshot; `build` never re-runs the engine.
     ///
-    /// `None` means the engine could not run (unsupported control-flow
-    /// shape); reduction then fails closed for borrow-returning functions.
-    /// Supplying facts from a different run is a snapshot-coherence violation
-    /// and fails closed at the reduction boundary.
+    /// `None` means no engine result is available, not an empty successful analysis. Reduction
+    /// rejects absence when an explicitly borrow-returning function has explicit value returns;
+    /// otherwise it can succeed without regions and supply no local last-use facts. Matching
+    /// numeric IDs do not establish the origin of `Some` facts: cross-run data is invalid even
+    /// when the reducer's structural checks happen to accept it.
     pub region_facts: Option<crate::passes::borrow_region::RegionFacts>,
     /// Every diagnostic from the run; any hard error fails `build`.
     pub semantic_diagnostics: Vec<SemanticError>,
@@ -245,11 +263,11 @@ pub struct AnalyzedApplicationParts {
 
 /// Coherent target-neutral analyzed application snapshot.
 ///
-/// Construction only succeeds through [`AnalyzedApplication::build`], which
-/// stamps every fact family from the same analysis run. There is no optional
-/// escape hatch for required facts. Access is by shared borrow or by moving
-/// into [`AnalyzedApplicationDriverFields`]; the snapshot is never re-analyzed
-/// or mutated afterwards.
+/// Its private fields are initialized only by [`AnalyzedApplication::build`], which derives
+/// additional facts and labels the result after completeness/diagnostic checks. The producer
+/// still must honor the same-run precondition on the input parts. Access is by shared borrow or
+/// by moving into [`AnalyzedApplicationDriverFields`]; no reanalysis or mutable accessor is
+/// provided. The matching interner remains caller-owned.
 pub struct AnalyzedApplication {
     stamp: AnalysisStamp,
     hir: HirModule,
@@ -276,14 +294,23 @@ impl AnalyzedApplication {
     /// Besides stamping the parts, `build` derives the fact families the parts
     /// do not carry — function facts, qualified identities, resolved uses —
     /// and reduces the run's region facts into a provenance table. The region
-    /// engine itself is never re-run here.
+    /// engine itself is never re-run here. `interner` must resolve symbols from `parts`; all
+    /// supplied arenas and facts must describe the same retained HIR. The constructor trusts
+    /// this association and does not stamp or authenticate the individual input tables.
+    /// Warnings survive in the snapshot and do not cause rejection.
     ///
     /// # Errors
     ///
-    /// Returns [`AnalyzedApplicationError`] when any top-level function or
-    /// struct method lacks a function-fact row, when the parts carry a hard
-    /// semantic error, or when the region facts are absent or incoherent for
-    /// a borrow-returning function.
+    /// Returns [`AnalyzedApplicationError`] for missing callable eligibility rows, missing
+    /// top-level function/struct-method facts, error-severity semantic diagnostics, or a
+    /// failed borrow-provenance reduction. Only the first failed construction check is returned;
+    /// the parts are consumed and no partial snapshot is returned. Missing regions are fatal
+    /// only when the reducer needs them for explicit borrow returns.
+    ///
+    /// # Panics
+    ///
+    /// Invalid type/index IDs or interner symbols in the supplied parts may panic in the fact
+    /// analyses; this is not a validator for arbitrary or corrupted semantic input.
     pub fn build(
         parts: AnalyzedApplicationParts,
         interner: &radix_lexer::Interner,
@@ -339,8 +366,8 @@ impl AnalyzedApplication {
 
         // Reduce the region facts carried from the pipeline's single engine
         // run on this same snapshot — `build` never re-runs the engine.
-        // Absent facts (the engine rejected an unsupported shape) and facts
-        // from a foreign run share the one reduction and its fail-closed law.
+        // The reducer checks the borrow-return relationships it can recognize. It does not
+        // authenticate run identity, so the caller's same-snapshot obligation still applies.
         let regions = parts.region_facts;
         let provenance = match crate::passes::borrow_region::reduce(
             &parts.hir,
@@ -379,7 +406,7 @@ impl AnalyzedApplication {
         })
     }
 
-    /// The coherence stamp proving every accessor describes one run.
+    /// The run label attached after successful construction, for comparing companion records.
     #[must_use]
     pub fn stamp(&self) -> AnalysisStamp {
         self.stamp
@@ -464,12 +491,15 @@ impl AnalyzedApplication {
         &self.provenance
     }
 
-    /// The run's diagnostics; free of hard errors by construction.
+    /// The run's retained diagnostics; free of error-severity entries after `build`.
+    /// An empty slice means no diagnostics were supplied, while warnings remain non-fatal.
     #[must_use]
     pub fn semantic_diagnostics(&self) -> &[SemanticError] {
         &self.semantic_diagnostics
     }
 
+    /// Device proof report with a row for every callable covered at construction.
+    /// A present row need not be eligible: rejected and unproven statuses are retained too.
     #[must_use]
     pub fn kernel_eligibility(
         &self,
@@ -485,7 +515,10 @@ impl AnalyzedApplication {
         &self.kernel_requirements
     }
 
-    /// Require that a borrowed subrecord carries this snapshot's stamp.
+    /// Compare a companion record's run label with this snapshot's label.
+    ///
+    /// Success proves equality only; the caller must have associated the supplied stamp with
+    /// the actual record. No HIR, arena, or side-table contents are inspected.
     ///
     /// # Errors
     ///
@@ -505,8 +538,8 @@ impl AnalyzedApplication {
     ///
     /// The flattened fields leave the enforcing type, so the constructor's
     /// guarantees are no longer machine-checked; `stamp` keeps the run
-    /// identity so downstream holders can still verify which run the fields
-    /// describe.
+    /// identity so downstream holders can compare the intended run association. No data is
+    /// cloned or revalidated, and public-field mutation must preserve or rebuild companion facts.
     #[must_use]
     pub fn into_driver_fields(self) -> AnalyzedApplicationDriverFields {
         AnalyzedApplicationDriverFields {
@@ -534,7 +567,9 @@ impl AnalyzedApplication {
 /// Flattened fields for embedding into the driver-owned `AnalyzedModule`.
 ///
 /// The same fields as [`AnalyzedApplication`], moved out of the enforcing
-/// type; the stamp preserves the run identity across the move.
+/// type; the stamp preserves the run label across the move. Public construction/mutation does
+/// not recheck invariants. Driver code must keep the matching interner and additional sidecars
+/// with these fields rather than treating the stamp as independent validation.
 pub struct AnalyzedApplicationDriverFields {
     /// Coherence stamp of the run these fields describe.
     pub stamp: AnalysisStamp,
@@ -556,7 +591,9 @@ pub struct AnalyzedApplicationDriverFields {
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
     /// Per-target device requirements from the same typed-HIR run.
     pub kernel_requirements: crate::passes::kernel_requirements::KernelRequirementsReport,
+    /// Per-callable device proof statuses retained from construction, including negative rows.
     pub kernel_eligibility: crate::passes::kernel_eligibility::KernelEligibilityReport,
+    /// Storage-origin and event-local source-death facts for the retained HIR.
     pub access_facts: AccessFactTable,
     /// Effect, capture, and call-graph facts per function.
     pub function_facts: FunctionFactTable,
@@ -566,7 +603,8 @@ pub struct AnalyzedApplicationDriverFields {
     pub qualified_identities: QualifiedIdentityTable,
     /// Borrow provenance summary per function.
     pub provenance: crate::capability::FunctionProvenanceTable,
-    /// The run's diagnostics; free of hard errors by construction.
+    /// The run's retained diagnostics; free of error-severity entries after `build`.
+    /// An empty slice means no diagnostics were supplied, while warnings remain non-fatal.
     pub semantic_diagnostics: Vec<SemanticError>,
 }
 
@@ -584,17 +622,19 @@ pub struct TargetQualification {
     pub base_stamp: AnalysisStamp,
     /// Overall outcome for the unit on this target.
     pub status: QualificationStatus,
-    /// Stable machine-readable gap slugs; empty when capable. Sorted and
-    /// deduplicated, so callers may compare or log them directly.
+    /// Stable machine-readable gap slugs, sorted and deduplicated by `qualify_for_target`.
+    /// Empty for both supported statuses; absence alone does not establish coverage or
+    /// backend availability.
     pub gap_slugs: Vec<&'static str>,
-    /// Human-readable provenance notes (classifier verdicts, borrow outcomes).
+    /// Human-readable classifier/borrow outcomes. Diagnostic prose is not a stable lookup key.
     pub notes: Vec<String>,
 }
 
 /// Outcome of qualifying an analyzed application for one target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualificationStatus {
-    /// The coverage classifier found no gap for this target.
+    /// The available HIR classifier found no gap, and any Rust borrow check supplied to the
+    /// qualifier did not reject. This does not check whether the backend is compiled in.
     Supported,
     /// The unit proceeds, but the target has no deep coverage classifier, so
     /// the notes — not a gap list — carry the honesty about what was checked.
@@ -611,7 +651,11 @@ pub enum QualificationStatus {
 /// diagnostics when present. A target outside the HIR application-lane
 /// coverage set cannot be classified and yields
 /// [`QualificationStatus::SupportedWithLimitations`] with a note saying so.
-/// Never emits or scans target code: the returned notes are the only evidence.
+/// `borrow_diagnostics` must describe the same analysis; only error severity is inspected,
+/// and only the Rust target uses it to reject. This routine does not run borrow analysis or
+/// apply warning policy. The result retains the base stamp, sorted unique gap slugs and
+/// explanatory notes without mutating the application or emitting/scanning target code.
+/// Backend availability and successful lowering/execution must be checked elsewhere.
 pub fn qualify_for_target(
     application: &AnalyzedApplication,
     target: radix_target::Target,

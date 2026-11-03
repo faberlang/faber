@@ -11,9 +11,16 @@
 //! [`HirArtifact`]. These checks do not rerun semantic analysis, authenticate source,
 //! or establish target support. IDs remain module-local, and carried provider modules
 //! have their own arenas. The shape hash describes the schema, not payload content.
+//! The integrity walk allows missing optional expression types and recovery expressions;
+//! codec acceptance must not be substituted for the driver's successful-analysis boundary.
+//!
+//! Device-role contracts, original typed-body eligibility proofs, and per-target kernel
+//! requirements travel separately. Load-time checks cover references and selected consistency
+//! rules; neither an eligibility row nor a target report certifies runtime permission or launch
+//! success.
 //!
 //! Package envelopes have an independent schema: [`encode_package_msgpack`] and
-//! [`decode_package_msgpack`] implement the live named-field MessagePack format.
+//! [`decode_package_msgpack`] implement the live named-field `MessagePack` format.
 //! [`encode_package`] and [`decode_package`] expose the legacy postcard envelope;
 //! the live decoder does not fall back to it. Package structure and errors live in
 //! [`package`], separately from the unit contract.
@@ -28,11 +35,17 @@
 mod validate;
 
 /// Unit snapshot schema and portable semantic fact records.
+///
+/// Construct records from one coherent analyzed module and its arenas; public fields and serde
+/// deserialization do not themselves establish the integrity checks performed by [`decode()`].
 pub mod artifact;
 mod decode;
 mod error;
 mod msgpack;
 /// Independently versioned package envelope, metadata, and legacy postcard codec.
+///
+/// The live named-field format uses [`encode_package_msgpack`] and [`decode_package_msgpack`];
+/// package-envelope acceptance remains distinct from unit reconstruction and compiler admission.
 pub mod package;
 mod shape;
 
@@ -60,11 +73,12 @@ pub use artifact::*;
 pub use decode::{decode, encode};
 /// Structured unit decode, integrity, and reconstruction failures.
 pub use error::HirArtifactError;
-/// Derived serialized-shape fingerprint implemented in `shape.rs`.
+/// Derived serialized-shape fingerprint implemented in `shape.rs`; see [`wire_shape_hash`]
+/// for its cache, reflection-failure fallback, and coverage limits.
 pub use shape::wire_shape_hash;
 // The MessagePack package codecs are the live `.fhirpkg` wire; the postcard
 // package codec below is the legacy path.
-/// Live named-field MessagePack package codec, implemented in `msgpack.rs`.
+/// Live named-field `MessagePack` package codec, implemented in `msgpack.rs`.
 pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
 /// Package metadata and legacy postcard codec, defined in [`package`].
 pub use package::{

@@ -771,7 +771,7 @@ fn aspect_label(record: &HirAspectRecord) -> &'static str {
 /// Only kinds with a registered generator may reach `generate_lean_source`,
 /// so no kind falls through to the `True := trivial` placeholder as if it
 /// were a proven obligation unless that placeholder *is* its generator.
-/// GatePurity is admitted only with its structural term — bare registration
+/// `GatePurity` is admitted only with its structural term — bare registration
 /// cannot become a proof. The other three kinds are admitted
 /// unconditionally: their recognizers always attach the detail their
 /// generators need (and the generator fallbacks keep hand-built records

@@ -20,12 +20,13 @@
 //! and cancel live cursor handlers; views share all state, so closing one closes the conversation
 //! for every alias.
 //!
-//! Handler alternate exits become error terminals. Whole-stream materialization turns error/cancel
-//! into conversion failures, except unrouted errors become unsupported-operation failures. Internal
-//! execution errors propagate as `RunnerError` without being hidden in a terminal. Starting a route
-//! flushes deferred device work and may execute arbitrary handler/host effects. Database resource
-//! replies can retain one-shot cleanup, run directly on close or final drop; drop discards cleanup
-//! errors. This module constructs diagnostics but does not render them.
+//! Opener extraction failures and handler alternate exits become error terminals. Whole-stream
+//! materialization turns error/cancel into conversion failures, except unrouted errors become
+//! unsupported-operation failures. Other internal execution errors propagate as `RunnerError`
+//! without being hidden in a terminal. Starting a route flushes deferred device work and may
+//! execute arbitrary handler/host effects. Database resource replies can retain one-shot cleanup,
+//! invoked through `faber_leaf::db` rather than `Host` on close or final drop; drop discards errors
+//! returned by cleanup. This module constructs diagnostics but does not render them.
 
 use super::{
     CallOutcome, Host, MapKey, MirBlockId, MirFunctionId, Runner, RunnerError, Value, write_slot,
@@ -60,6 +61,7 @@ pub struct ConversationSlots {
 
 impl ConversationSlots {
     /// Account for a new conversation, updating the high-water mark after incrementing live count.
+    /// Counts use ordinary addition, not saturation; overflow panics when checks are enabled.
     fn take(&self) {
         self.opened.set(self.opened.get() + 1);
         self.live.set(self.live.get() + 1);
@@ -83,8 +85,9 @@ impl ConversationSlots {
     }
 }
 
-/// Conversation counts of one run: how many opened, the most that held a router slot at once, and
-/// how many still held one.
+/// Conversation counts at one snapshot of a runner's shared accounting. Counts are cumulative
+/// across that counter set's lifetime, not across the process. Copying a ledger does not keep a
+/// conversation or router slot alive. The default ledger contains three zero counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConversationLedger {
     /// Number of conversations opened, not the number of view handles created.
@@ -99,7 +102,7 @@ pub struct ConversationLedger {
 /// a separate queue or extend routing ownership with another slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SermoView {
-    /// The `sermo` itself (materialization).
+    /// The `sermo` itself: whole-stream materialization, with finish using the inbound path.
     Whole,
     /// `s.meus<T>()`: the outbound direction.
     Meus,
@@ -133,9 +136,15 @@ pub enum SermoTerminal {
 }
 
 /// One view handle onto a shared conversation (`Value::Sermo`). Cloning or `with_view` retains the
-/// same state rather than duplicating replies or resource cleanup. Callers must not hold a
-/// conflicting `RefCell` borrow while invoking runner operations, or those operations may panic on
-/// borrowing. Treat public lifecycle state as observational, not editable.
+/// same state rather than duplicating replies or resource cleanup. A view does not enforce access
+/// permissions: receive and close operate on shared state regardless of the selected direction.
+/// Treat public lifecycle state as observational, not editable.
+///
+/// # Panics
+///
+/// Runner operations borrow the handle and conversation through `RefCell`; callers must not retain
+/// conflicting borrows across those operations. Derived equality compares conversation state, not
+/// just handle identity, and can also encounter conflicting borrows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SermoValue {
     /// Selected direction; inbound/outbound finish uses it to choose the direction to complete.
@@ -149,7 +158,7 @@ pub struct SermoValue {
 struct ResourceLease {
     /// Expected typed resource family, matched exactly during identifier recovery.
     kind: &'static str,
-    /// Host-issued identity from the first integer reply item.
+    /// Integer from the first reply item, interpreted as a database resource handle.
     id: i64,
     /// Optional one-shot callback; `None` means there is no live cleanup authority. Explicit close
     /// reports its error, while final drop ignores it.
@@ -195,6 +204,18 @@ impl SermoValue {
 /// have unread queued items and no observed inbound terminal. `released` does not mean `closed`.
 /// Public fields expose state for inspection; mutating them can violate slot/terminal invariants. A
 /// database lease can outlive routing release and is cleaned by explicit close or final drop.
+///
+/// The normal lifecycle keeps these distinctions:
+///
+/// - Before routing, `tier` is `None` and the opener is retained with one outstanding slot.
+/// - Plain/built-in/host completion can release the slot while replies and a terminal await reads.
+/// - A cursor producer keeps its slot while its task is parked between pulls.
+/// - Observing a terminal or finishing inbound records `incoming_terminal` and discards the queue.
+/// - Explicit close additionally sets `closed` and detaches resource cleanup; release alone does
+///   neither. `tier`, not `closed` or `released`, is the startup latch used by `sermo_start`.
+///
+/// Final drop can call database cleanup synchronously. Errors returned by cleanup are discarded;
+/// panics are not caught. Equality and debug formatting inspect state, not lifecycle transitions.
 #[derive(Debug, PartialEq)]
 pub struct Conversation {
     /// Runner-local sequential identifier assigned at open; not a persistent or global frame ID.
@@ -225,6 +246,7 @@ pub struct Conversation {
     /// Whether routing ownership was returned; may be true while queued items remain readable.
     pub released: bool,
     /// Whether explicit close ran on this shared conversation, regardless of which view invoked it.
+    /// This flag is not checked by lazy route startup; it is distinct from the selected `tier`.
     pub closed: bool,
     /// Shared close/resource-error mailbox; `None` means no unconsumed error message. Taking either
     /// error clears it, and every close call clears the previous message first.
@@ -270,8 +292,9 @@ impl Conversation {
 }
 
 impl Drop for Conversation {
-    /// Last-reference safety net: an abandoned conversation is released when its final handle goes
-    /// away. Any error it carried is lost.
+    /// Last-reference safety net: release an abandoned conversation and invoke retained database
+    /// cleanup once. Returned cleanup errors and any unobserved terminal error are lost. This can
+    /// run host-side resource work even after the owning runner has finished.
     fn drop(&mut self) {
         self.release();
         if let Some(ResourceLease {
@@ -287,8 +310,9 @@ impl Drop for Conversation {
 /// Build cleanup authority for recognized database creation routes and an integer first reply.
 /// Returns `None` for unsupported routes, missing identity or malformed opener arguments.
 /// Positional opener fields mirror the database route contract; connection identity is retained for
-/// cancellation if cleanup itself fails. This does not call the database until the returned
-/// callback runs.
+/// cancellation if cleanup itself fails. Recognition uses the route/opener/reply shape, not the
+/// answering tier, so static handlers shadowing these routes can also install a lease. This does
+/// not call the database until the returned callback runs.
 fn db_resource_cleanup(
     route: &str,
     opener: &Value,
@@ -379,7 +403,7 @@ fn error_text(data: &Value) -> String {
         return fault_message(&kind, &path);
     }
     match data {
-        Value::Str(text) => text.clone(),
+        Value::Str(text) => text.to_string(),
         Value::Int(value) => value.to_string(),
         Value::Float(value) => value.to_string(),
         Value::Bool(value) => value.to_string(),
@@ -405,11 +429,11 @@ fn leaf_error_facts(data: &Value) -> Option<(String, String)> {
     };
     let entries = entries.borrow();
     let kind = match entries.get(&MapKey::Str("kind".to_owned())) {
-        Some(Value::Str(kind)) => kind.clone(),
+        Some(Value::Str(kind)) => kind.to_string(),
         _ => return None,
     };
     let path = match entries.get(&MapKey::Str("path".to_owned())) {
-        Some(Value::Str(path)) => path.clone(),
+        Some(Value::Str(path)) => path.to_string(),
         _ => return None,
     };
     Some((kind, path))
@@ -423,17 +447,6 @@ fn leaf_error_facts(data: &Value) -> Option<(String, String)> {
 /// carrier. Accepted strings/integers become strings for `RunnerError::args`; downstream
 /// alternate-exit construction reparses known numeric keys.
 pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>> {
-    let Value::Map(entries) = data else {
-        return None;
-    };
-    let entries = entries.borrow();
-    if !matches!(
-        entries.get(&MapKey::Str("operation".to_owned())),
-        Some(Value::Str(_))
-    ) || !entries.contains_key(&MapKey::Str("primary_code".to_owned()))
-    {
-        return None;
-    }
     const KEYS: &[&str] = &[
         "kind",
         "operation",
@@ -446,6 +459,17 @@ pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>
         "extended_code",
         "message",
     ];
+    let Value::Map(entries) = data else {
+        return None;
+    };
+    let entries = entries.borrow();
+    if !matches!(
+        entries.get(&MapKey::Str("operation".to_owned())),
+        Some(Value::Str(_))
+    ) || !entries.contains_key(&MapKey::Str("primary_code".to_owned()))
+    {
+        return None;
+    }
     let mut facts = Vec::with_capacity(KEYS.len());
     for key in KEYS {
         let Some(value) = entries.get(&MapKey::Str((*key).to_owned())) else {
@@ -453,7 +477,7 @@ pub(crate) fn database_error_facts(data: &Value) -> Option<Vec<(String, String)>
         };
         let value = match value {
             Value::Nil => continue,
-            Value::Str(value) => value.clone(),
+            Value::Str(value) => value.to_string(),
             Value::Int(value) => value.to_string(),
             Value::UInt(value) => value.to_string(),
             _ => return None,
@@ -521,8 +545,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// route, `parent_id` the conversation id, `status` is `item`. The runner has no frame id,
     /// clock, source label or trace, so `id`, `created_ms`, `from` and `trace` are `none` (their
     /// `sponte` absence), not invented values. `frame` must identify the declared frame struct in
-    /// the same context; missing struct/status metadata, a nonenum status or unknown field names
-    /// return an internal error rather than constructing placeholder fields.
+    /// the same context; the status enum must have its item variant at position one. Missing
+    /// struct/status metadata, a nonenum status or unknown field names return an internal error
+    /// rather than constructing placeholder fields. Only fields in the supplied schema are built;
+    /// omitted standard fields are not detected here.
     pub(crate) fn sermo_frame(
         &self,
         frame: DefId,
@@ -543,8 +569,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         for (&symbol, ty) in declared {
             let value = match self.interner.resolve(symbol) {
                 "id" | "created_ms" | "from" | "trace" => Value::Nil,
-                "parent_id" => Value::Str(conversation.id.to_string()),
-                "call" => Value::Str(conversation.route.clone()),
+                "parent_id" => Value::Str(conversation.id.to_string().into()),
+                "call" => Value::Str(conversation.route.clone().into()),
                 "data" => data.take().unwrap_or(Value::Nil),
                 "status" => {
                     let Type::Enum(status) = self.types.get(ty.semantic_id()) else {
@@ -626,10 +652,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     /// Select and start the answering tier once: static table, built-ins, host, then error
-    /// terminal. A selected tier is a no-op on later calls. Flushes deferred device work before
-    /// crossing the effect boundary, deep-copies the opener and records terminal/task/lease state
-    /// together. Runner failures propagate; handler alternate exits and host error replies are
-    /// terminal data.
+    /// terminal. A selected tier is a no-op on later calls. `tier` is the sole startup guard:
+    /// releasing or closing an unstarted conversation does not select a tier. Flushes deferred
+    /// device work before crossing the effect boundary, deep-copies the opener and records
+    /// terminal/task/lease state together. Runner failures propagate; handler alternate exits and
+    /// host error replies are terminal data. Deep copy follows `Value::deep_copy`: supported
+    /// containers are copied, but opaque handles retain identity.
     fn sermo_start(
         &mut self,
         sermo: &Rc<RefCell<SermoValue>>,
@@ -690,9 +718,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             (
                 SermoTier::Unrouted,
                 Vec::new(),
-                Some(SermoTerminal::Error(Value::Str(format!(
-                    "unsupported ad route {route}"
-                )))),
+                Some(SermoTerminal::Error(Value::Str(
+                    format!("unsupported ad route {route}").into(),
+                ))),
                 None,
             )
         };
@@ -716,7 +744,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Run a tier-1 handler: a plain handler to completion, a cursor handler as a suspended
     /// generator. Returns queued items, the producer terminal (when already known) and the live
     /// task (`None` for a completed handler). Accepts zero or one opener parameter, dynamically
-    /// extracting the latter with `Valor` missing- field policy. Extraction failures become text
+    /// extracting the latter with the `Valor` missing-field policy. Extraction failures become text
     /// error terminals; too many parameters, kernel refusal/dispatch failures and execution faults
     /// return `RunnerError`. A normal unit result queues no content, and other results/alternate
     /// exits cross as deep copies.
@@ -748,7 +776,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 Err(error) => {
                     return Ok((
                         Vec::new(),
-                        Some(SermoTerminal::Error(Value::Str(error.message))),
+                        Some(SermoTerminal::Error(Value::Str(error.message.into()))),
                         None,
                     ));
                 }
@@ -960,7 +988,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// unit-returning no-op, so this check does not establish that any frame was transmitted. Flush
     /// neither starts routing nor changes the view/terminal state.
     pub(crate) fn sermo_flush(
-        &mut self,
         sermo: &Rc<RefCell<SermoValue>>,
         span: Span,
     ) -> Result<Value, RunnerError> {
@@ -1041,6 +1068,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             state.close_error = Some(error_text(data));
         }
         state.release();
+        // Cleanup can call into the database runtime; do not retain a mutable conversation borrow
+        // across that effect. Taking the lease first prevents aliases from running it twice.
         let cleanup = state.take_resource_lease();
         drop(state);
         let cleanup_error =
@@ -1097,7 +1126,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// lease, kind mismatch or absent cleanup authority. Explicit close removes the lease entirely,
     /// even if cleanup fails; a router-slot release alone leaves it usable.
     pub(crate) fn sermo_resource_id(
-        &self,
         sermo: &Rc<RefCell<SermoValue>>,
         expected_kind: &str,
         span: Span,

@@ -1,30 +1,42 @@
-//! Environment forwarding for the nested runtime-archive builds.
+//! Environment overrides for the runtime archives embedded by `build.rs`.
 //!
-//! Shared between the build script (`build.rs` runs the nested `cargo build`
-//! for the `prebuilt-*-runtime` archives) and the unit tests that pin the
-//! forwarding contract. Everything here is a pure function of the ambient
-//! environment values; the build script reads the process environment into
-//! [`AmbientEnv`] and calls [`nested_runtime_env`].
+//! The build script supplies a snapshot in `AmbientEnv`, clears the nested command's Rust flag
+//! variables, and applies `nested_runtime_env` before launching Cargo. This module only constructs
+//! strings: it neither reads the process environment nor starts a build. Tests in
+//! `build_env_test.rs` use the same implementation through the library target.
+//!
+//! Only path remaps cross the Rust flag boundary; unrelated outer-build flags must not affect
+//! the separately built runtime. C flag overrides preserve inherited settings and append matching
+//! prefix maps. Missing or malformed remap flags are ignored, not diagnosed; an empty override
+//! list means to leave the remaining inherited environment alone.
+
+use std::fmt::Write as _;
 
 /// The ambient environment values the nested env is derived from.
 #[derive(Default)]
 pub(crate) struct AmbientEnv {
+    /// `CARGO_ENCODED_RUSTFLAGS`, separated by U+001F. Even `Some("")` takes precedence over
+    /// `rustflags`; this is Cargo's effective outer-build flag stream.
     pub encoded_rustflags: Option<String>,
+    /// Whitespace-split `RUSTFLAGS`, consulted only when the encoded form is `None`.
     pub rustflags: Option<String>,
+    /// Inherited `CFLAGS`; surrounding whitespace is trimmed when constructing an override.
     pub cflags: Option<String>,
+    /// Inherited `TARGET_CFLAGS`, preserved independently of `cflags`.
     pub target_cflags: Option<String>,
 }
 
-/// The `--remap-path-prefix=OLD=NEW` pairs of the outer build's rustflags,
-/// or an empty vector when the outer build sets none.
+/// Extract the outer build's `--remap-path-prefix=OLD=NEW` pairs in encounter order.
 ///
-/// Cargo does not hand `RUSTFLAGS` itself to build scripts; it exposes the
-/// effective flags as `CARGO_ENCODED_RUSTFLAGS` (flags separated by `\u{1f}`).
-/// Both the `--remap-path-prefix=X` and `--remap-path-prefix X` spellings are
-/// recognized; every other flag stays with the outer build. The encoded form
-/// splits on the separator only, so a remap whose path contains a space stays
-/// one flag; the plain `RUSTFLAGS` form is whitespace-split by cargo itself,
-/// so a spaced path is already unrepresentable there.
+/// Cargo exposes effective flags to build scripts through `CARGO_ENCODED_RUSTFLAGS`; this wins
+/// whenever present, including an empty value. Its U+001F separators preserve spaces within one
+/// flag. Only when it is absent does the whitespace-split `RUSTFLAGS` fallback apply; that fallback
+/// does not interpret shell quotes.
+///
+/// Both `--remap-path-prefix=X=Y` and `--remap-path-prefix X=Y` are recognized. Values split at
+/// their first `=`; empty sides and repeated mappings are preserved without path validation.
+/// Unrelated flags and remap spellings without a value containing `=` are ignored. No matches
+/// produce an empty vector; no environment is mutated.
 pub(crate) fn outer_remap_pairs(ambient: &AmbientEnv) -> Vec<(String, String)> {
     let outer: Vec<String> = if let Some(encoded) = &ambient.encoded_rustflags {
         encoded
@@ -45,33 +57,30 @@ pub(crate) fn outer_remap_pairs(ambient: &AmbientEnv) -> Vec<(String, String)> {
             .and_then(|value| value.split_once('='))
         {
             remaps.push((value.0.to_string(), value.1.to_string()));
-        } else if flag == "--remap-path-prefix" {
-            if let Some(value) = flags.peek().and_then(|next| next.split_once('=')) {
-                remaps.push((value.0.to_string(), value.1.to_string()));
-            }
+        } else if flag == "--remap-path-prefix"
+            && let Some(value) = flags.peek().and_then(|next| next.split_once('='))
+        {
+            remaps.push((value.0.to_string(), value.1.to_string()));
         }
     }
     remaps
 }
 
-/// Environment for a nested runtime-archive build (the `runtime/llvm` and
-/// `runtime/clif` static archives embedded by the `prebuilt-*-runtime`
-/// features).
+/// Construct overrides for a nested runtime-archive build, without applying them.
 ///
-/// The outer build's rustc flags belong to the outer build, so the caller
-/// clears `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` from the nested build —
-/// with one exception: the outer `--remap-path-prefix` flags must reach the
-/// nested build too, because the built archive is embedded byte-for-byte into
-/// the shipped binary and an unremapped checkout or registry path inside it
-/// (a panic location, or a C crate's DWARF) would leak into the release
-/// binary (`scripta/scan-release-leakage`). The remaps are forwarded as
-/// `CARGO_ENCODED_RUSTFLAGS` (the separator form, so a path containing a
-/// space stays one flag) and as `-fdebug-prefix-map`/`-ffile-prefix-map` C
-/// flags for the C and assembly objects the runtime's C crates (for example
-/// `ring`'s pregenerated assembly) compile through their build scripts. The
-/// inherited `CFLAGS`/`TARGET_CFLAGS` (an SDK's `-isysroot`, say) are kept
-/// and the prefix maps are appended. With no outer remaps the nested env is
-/// empty: the nested build is exactly a bare one.
+/// The caller must remove `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` from the nested command first.
+/// Other Rust flags belong to the outer build, but path remaps must survive because the archive
+/// is embedded byte-for-byte in the shipped binary. Otherwise runtime panic locations or native
+/// debug information can disclose the build's source paths.
+///
+/// When remaps exist, returns exactly three entries in order: `CARGO_ENCODED_RUSTFLAGS` containing
+/// only remaps, then `CFLAGS` and `TARGET_CFLAGS` containing their inherited values followed by
+/// `-fdebug-prefix-map` and `-ffile-prefix-map` options. Rust flags use U+001F separators. The C
+/// options are space-joined without quoting; preservation of whitespace-containing paths through
+/// downstream C build scripts is not verified here.
+///
+/// With no remaps this returns an empty vector, not a request to clear C flags: the command keeps
+/// its inherited C environment. This function does not validate compiler support for these flags.
 pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> {
     let remaps = outer_remap_pairs(ambient);
     if remaps.is_empty() {
@@ -84,9 +93,8 @@ pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> 
         if !maps.is_empty() {
             maps.push(' ');
         }
-        maps.push_str(&format!("-fdebug-prefix-map={old}={new}"));
-        maps.push(' ');
-        maps.push_str(&format!("-ffile-prefix-map={old}={new}"));
+        write!(&mut maps, "-fdebug-prefix-map={old}={new}").ok();
+        write!(&mut maps, " -ffile-prefix-map={old}={new}").ok();
     }
     let with_inherited = |inherited: Option<&String>| {
         let mut flags = inherited

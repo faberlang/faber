@@ -1,20 +1,21 @@
-//! Merge analyzed module route exports into the program's static handler table.
+//! Assemble exact-route handler snapshots across the static package link set.
 //!
-//! Semantic `ad_routes` analysis owns per-file legality and duplicates. This module receives its
-//! `RouteExport` snapshots and rejects the same exact route from different module paths with
-//! `SEM005` / `ad_route_duplicate`. Package analysis supplies local modules plus the expanded library
-//! import closure, so merely importing a module links its handlers regardless of symbol use. This
-//! module does not discover that closure or perform runtime routing.
+//! Semantic `ad_routes` analysis owns handler legality and in-file duplicates; this module
+//! expects its already-checked `RouteExport` maps. Package analysis in `analyze` supplies local
+//! modules and the expanded library import closure, so importing a module contributes its
+//! handlers regardless of symbol use. The builder does not discover dependencies, remap
+//! function IDs, or dispatch calls.
 //!
-//! Each module's routes come from its `FileInterface::routes` facts
-//! (per-file legality and in-file duplicates are `passes::ad_routes` work).
-//! This module merges them and reports a route served by two different
-//! modules — in one package or across packages — as `SEM005`
-//! `ad_route_duplicate`, naming both definitions.
+//! Exact route strings key the result; consistently normalized defining paths deduplicate whole
+//! module contributions. Different paths serving one route yield `SEM005` / `ad_route_duplicate`,
+//! and `finish` withholds the table on any conflict. Package labels are attribution, not identity.
+//! `local_route_table` rebuilds snapshots for artifact consumers without a library resolver and
+//! therefore cannot reconstruct library-served routes.
 //!
-//! Merging is in memory except for best-effort source reads when rendering duplicate diagnostics.
-//! Missing source loses line/context information, not the duplicate error. `local_route_table`
-//! rebuilds local snapshots for artifact loading; it does not restore library-served routes.
+//! Merging is in memory except for best-effort source reads on duplicates. Frontmatter offsets
+//! translate body-relative annotation spans into diagnostic locations; missing text loses context,
+//! not the error. Source text is reread, not an analyzed snapshot, so it must remain unchanged for
+//! accurate locations. No files are written, handlers executed, or diagnostics printed here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -23,19 +24,22 @@ use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix_module::file_interface::RouteExport;
 use radix_module::semantic::SemanticErrorKind;
 
-/// Where one route handler is defined.
+/// Provenance of a defining module, independent of the handler's name or linked function ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteOrigin {
     /// Package that owns the defining module (`None` for an unnamed package).
     pub package: Option<String>,
     /// Defining source or library interface path, also the builder's deduplication key.
     ///
-    /// Callers must normalize it consistently; the optional package label does not distinguish keys.
+    /// Callers must normalize it consistently; the optional package label does not distinguish
+    /// keys. The path need not exist for merging to succeed, and is not canonicalized by the
+    /// builder.
     pub path: PathBuf,
 }
 
 impl RouteOrigin {
     /// Human-readable owner label; an absent source line retains package and file attribution.
+    /// A supplied line is one-based and already includes the frontmatter prefix.
     fn display(&self, line: Option<usize>) -> String {
         let location = match line {
             Some(line) => format!("{}:{line}", self.path.display()),
@@ -48,11 +52,13 @@ impl RouteOrigin {
     }
 }
 
-/// One tier-1 route: its handler facts plus the defining module.
+/// One statically served route: portable handler facts plus the defining module's provenance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteEntry {
-    /// Portable handler snapshot: defining-module name, body-relative annotation span, opener/reply
-    /// type snapshots, and calling shape. It contains no remapped linked function identity.
+    /// Portable handler snapshot: handler name within its defining module, body-relative
+    /// annotation span, opener/reply type snapshots, and calling shape. It contains no remapped
+    /// linked function identity; consumers must locate the definition through `origin` rather
+    /// than a bare name alone.
     pub export: RouteExport,
     /// Owner needed to locate the handler module and attribute cross-module duplicates.
     pub origin: RouteOrigin,
@@ -61,9 +67,13 @@ pub struct RouteEntry {
 /// The static Faber handler table: exact route text to its unique handler.
 ///
 /// No prefix matching, normalization, or runtime fallback is performed here. The default table is
-/// empty; nonempty tables returned by the builder contain no conflicting module contributions.
+/// empty; tables returned by the builder contain no conflicting module contributions. Entries
+/// are owned snapshots, not live views of mutable module analyses. Rebuild the table when handler
+/// facts change; querying it neither validates the handler nor proves a runtime can execute it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RouteTable {
+    /// Route keys and snapshots in deterministic string order, hidden to preserve builder
+    /// admission.
     entries: BTreeMap<String, RouteEntry>,
 }
 
@@ -82,6 +92,7 @@ impl RouteTable {
     }
 
     /// Borrow every route and entry in lexicographic route-string order, not import order.
+    /// An empty table yields no items; iteration has no source-file or runtime effects.
     pub fn iter(&self) -> impl Iterator<Item = (&String, &RouteEntry)> {
         self.entries.iter()
     }
@@ -103,22 +114,29 @@ impl RouteTable {
 ///
 /// Start with `Default::default`, merge the static link set, then consume with `finish`. The first
 /// path merged wins ownership internally, but a conflicting table is never returned as success.
+/// Re-merging a path is ignored rather than treated as an update, even if its routes or package
+/// label changed. Build a new builder to reflect changed analyses.
 #[derive(Default)]
 pub struct RouteTableBuilder {
+    /// First owner of each route, returned only when no conflict diagnostics were collected.
     table: RouteTable,
     /// Modules already merged, so a library module reached from several
     /// importers contributes its routes once.
     merged: BTreeSet<PathBuf>,
+    /// Conflicts retained in merge-call order, then lexicographic route order within each call.
     diagnostics: Vec<Diagnostic>,
 }
 
 impl RouteTableBuilder {
     /// Merge already-validated module routes, skipping a path seen before in its entirety.
     ///
-    /// Keys must agree with each export's route text, and spans must be body-relative to `origin`.
-    /// The first module retains each route; each later conflicting module adds a diagnostic. Calls
-    /// can read the two source files for diagnostic context, but never write them. Duplicate errors
-    /// are deferred to `finish`; even an empty contribution marks the path as merged.
+    /// Keys must agree with each export's route text, and spans must be body-relative to
+    /// `origin`. The first module retains each route; each later conflicting module adds a
+    /// diagnostic. Calls can read the two source files for diagnostic context, but never write
+    /// them. Duplicate errors are deferred to `finish`; even an empty contribution marks the
+    /// path as merged. Neither export legality nor agreement between a map key and
+    /// `export.route` is checked here: malformed caller-created snapshots violate this input
+    /// contract. No source reads occur without conflict.
     pub fn merge_module(&mut self, origin: &RouteOrigin, routes: &BTreeMap<String, RouteExport>) {
         if !self.merged.insert(origin.path.clone()) {
             return;
@@ -144,7 +162,8 @@ impl RouteTableBuilder {
     /// On conflict, only the accumulated diagnostics are returned; no partial table escapes.
     ///
     /// # Errors
-    /// Returns the duplicate-route diagnostics when two modules serve one route.
+    /// Returns all collected duplicate-route diagnostics when different module paths serve one
+    /// route. Each names the first retained owner and the later claimant; no partial table escapes.
     pub fn finish(self) -> Result<RouteTable, Vec<Diagnostic>> {
         if self.diagnostics.is_empty() {
             Ok(self.table)
@@ -160,7 +179,10 @@ impl RouteTableBuilder {
 ///
 /// Each `(path, analysis)` must supply a coherent module and a consistently normalized path. The
 /// optional package name is copied into every origin only for attribution. No library discovery or
-/// source loading is performed except best-effort reads for duplicate diagnostic context.
+/// source loading is performed except best-effort reads for duplicate diagnostic context. Input
+/// order determines ownership on conflict. Per-file legality and duplicates must already have been
+/// checked; taking a new snapshot does not repeat semantic admission. Snapshots use no explicit
+/// library identity, matching the local-module reconstruction path.
 ///
 /// # Errors
 /// Stops at the first `route_exports` snapshot failure with `PKG001` / `ad_route_snapshot_failed`.
@@ -201,7 +223,8 @@ where
 }
 
 /// Attribute the error to the later handler while naming both owners. Source snapshots are
-/// optional because artifact consumers may not have source files on disk.
+/// optional because artifact consumers may not have source files on disk. The second export's
+/// route supplies diagnostic text; the builder requires it to agree with the conflicting map key.
 fn duplicate_route_diagnostic(
     first: &RouteEntry,
     second_origin: &RouteOrigin,
@@ -209,12 +232,11 @@ fn duplicate_route_diagnostic(
 ) -> Diagnostic {
     let first_line = source_line(&first.origin.path, first.export.span.start);
     let second_source = read_source(&second_origin.path);
+    let second_line = second_source.as_ref().and_then(|(raw, offset)| {
+        source_byte_offset(*offset, second.span.start).map(|byte| line_of(raw, byte))
+    });
     let first_label = first.origin.display(first_line);
-    let second_label = second_origin.display(
-        second_source
-            .as_ref()
-            .map(|(raw, offset)| line_of(raw, offset + second.span.start as usize)),
-    );
+    let second_label = second_origin.display(second_line);
     let mut diagnostic = Diagnostic::error(format!(
         "route '{}' is served by both {first_label} and {second_label}",
         second.route
@@ -228,13 +250,17 @@ fn duplicate_route_diagnostic(
     .with_arg("second", second_label);
     let file = second_origin.path.display().to_string();
     diagnostic = match &second_source {
-        Some((raw, offset)) => {
-            let span = radix_module::lexer::Span::new(
-                second.span.start + *offset as u32,
-                second.span.end + *offset as u32,
-            );
-            diagnostic.with_source_context(&file, raw, span)
-        }
+        Some((raw, offset)) => match (
+            offset.checked_add(second.span.start),
+            offset.checked_add(second.span.end),
+        ) {
+            (Some(start), Some(end)) => diagnostic.with_source_context(
+                &file,
+                raw,
+                radix_module::lexer::Span::new(start, end),
+            ),
+            _ => diagnostic.with_file(file),
+        },
         None => diagnostic.with_file(file),
     };
     diagnostic
@@ -243,20 +269,30 @@ fn duplicate_route_diagnostic(
 /// Raw file text plus the byte offset of the peeled body (spans are
 /// body-relative). An unreadable/non-UTF-8 file yields `None`; a peeling failure keeps the raw file
 /// with offset zero so diagnostic rendering remains best effort rather than masking the duplicate.
-fn read_source(path: &Path) -> Option<(String, usize)> {
+fn read_source(path: &Path) -> Option<(String, u32)> {
     let raw = std::fs::read_to_string(path).ok()?;
     let offset = radix_module::driver::peel_raw_source(&path.display().to_string(), &raw)
         .ok()
-        .map_or(0, |peeled| peeled.body_byte_offset as usize);
+        .map_or(0, |peeled| peeled.body_byte_offset);
     Some((raw, offset))
+}
+
+/// Add a body-relative span to the peeled-body offset without wrapping the source location.
+fn source_byte_offset(peeled_body_start: u32, body_relative_offset: u32) -> Option<usize> {
+    usize::try_from(peeled_body_start.checked_add(body_relative_offset)?).ok()
 }
 
 /// Convert a body-relative byte position to a one-based raw-source line when text is available.
 fn source_line(path: &Path, body_offset: u32) -> Option<usize> {
-    read_source(path).map(|(raw, offset)| line_of(&raw, offset + body_offset as usize))
+    read_source(path).and_then(|(raw, offset)| {
+        source_byte_offset(offset, body_offset).map(|byte| line_of(&raw, byte))
+    })
 }
 
-/// Count newline bytes through a clamped byte position; no UTF-8 character boundary is required.
+/// Return a one-based line by counting newline bytes before a clamped byte position.
+///
+/// EOF and out-of-range positions use the final line; an empty source is line one. Byte slicing
+/// avoids requiring a UTF-8 character boundary merely to locate a diagnostic's line.
 fn line_of(raw: &str, byte: usize) -> usize {
     raw.as_bytes()[..byte.min(raw.len())]
         .split(|&b| b == b'\n')

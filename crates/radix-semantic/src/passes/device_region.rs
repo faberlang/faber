@@ -7,18 +7,23 @@
 //! module. A marked trailing-condition loop excludes its synthesized loop test from the device
 //! body.
 //!
-//! `kernel_legality::check` invokes the checking path through `check_regions`. Violations
-//! accumulate in its diagnostic sink; a nested region reports its nesting error instead of running
-//! its own checks again. Device taint only grows; selected loop forms rescan bodies to a fixed
-//! point. These are check-time restrictions, not an execution or target-lowerability certificate.
+//! `kernel_legality` invokes the checking path through `check_regions`. Violations accumulate in
+//! its deduplicating diagnostic sink. The checking callback reports only a nesting error for a
+//! nested region instead of launching another set of checks; the outer region's scans still
+//! traverse its subtree.
+//! Device taint only grows; selected loop forms rescan bodies to a fixed point. The loop-condition
+//! exception is specifically `Target::MirStepper`, not every CPU-capable target. These are
+//! check-time restrictions, not an execution or target-lowerability certificate.
 //!
 //! Separately, `kernel_requirements` uses `for_each_region` and `region_facts` to classify typed
 //! outer bindings and count syntactic launch sites for device reports. Capture IDs and type IDs
 //! remain local to the analyzed module. Counts assume legality has admitted the call shapes: they
 //! do not resolve every callee, estimate iteration counts, or count calls below the first loop
-//! nesting level. Target requirements and MIR lowering own the next boundaries. All input arenas
-//! and HIR are read-only; only local scan state and the supplied diagnostic sink change. No files
-//! are read, processes launched, or device work executed.
+//! nesting level. Both discovery and reporting use structural walks, including closure bodies;
+//! their order does not prove execution or lexical visibility. Target requirements and MIR
+//! lowering own the next boundaries. All input arenas and HIR are read-only; only local scan state
+//! and the supplied diagnostic sink change. No files are read, processes launched, or device work
+//! executed.
 
 use super::kernel_legality::{Env, Sink};
 use super::kernel_legality_body::check_region_body;
@@ -30,6 +35,7 @@ use radix_hir::{
     HirModule, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol};
+use radix_target::Target;
 
 /// Diagnostic issue for a `fac machina` block nested inside another region.
 /// Reported through the kernel-legality sink as a lowering error, not a target capability verdict.
@@ -43,15 +49,19 @@ pub const ISSUE_LANE_LOOP_NOT_BUILT: &str = "nucleum_region_lane_loop_not_built"
 /// Diagnostic issue for tensor construction in the region's visited HIR subtree. Recognized forms
 /// are array, empty-value, type-ascription, and struct expressions typed as tensors.
 pub const ISSUE_ALLOC_NOT_BUILT: &str = "nucleum_region_alloc_not_built";
-/// Diagnostic issue for device-tainted scalar control, stores, or call arguments.
-/// This check rejects the modeled reads that would require host synchronization inside a region;
-/// it does not measure synchronization performed by a backend.
+/// Diagnostic issue for device-dependent scalar loop conditions, except on `Target::MirStepper`.
+/// Other device-read restrictions still apply there; this is not a general CPU-target exemption.
+pub const ISSUE_LOOP_CONTROL_NOT_BUILT: &str = "nucleum_loop_control_not_built";
+/// Diagnostic issue for device-tainted conditions, bounds, scalar stores, and call arguments;
+/// loop conditions have a separate target-specific issue.
 pub const ISSUE_DEVICE_READ_NOT_BUILT: &str = "nucleum_region_device_read_not_built";
 
 /// Borrowed executable contents of one region, excluding any synthesized trailing loop test.
 ///
 /// This view carries no arenas: consumers must use the enclosing module's semantic state. A
 /// `fac machina … dum c` view contains the body only, because the loop test remains host control.
+/// Public construction alone proves neither region marking nor legality; `region_body` extracts
+/// this view from the expected HIR shape without running the semantic checks.
 pub struct RegionBody<'a> {
     /// Statements in HIR order; empty is a valid region body.
     pub statements: &'a [HirStatement],
@@ -139,10 +149,18 @@ impl HirVisitor for RegionFinder<'_> {
 /// regions; callbacks run in preorder with depth zero for an outermost region, one for its child,
 /// and so on. Names are those encountered before descent into that region, reset for each enclosing
 /// callable or entry. There is no early-stop result and no legality check in discovery itself.
+/// The trailing host test is omitted only from the body view: discovery still descends through the
+/// full marked expression, so its nesting depth is structural, not an execution phase.
 ///
 /// Views and name maps are borrowed only for the callback invocation. Copy IDs or owned report data
 /// if they must survive traversal; keep the module's arenas with any copied semantic identities.
-/// This walk does not mutate HIR, access files, or execute the represented code.
+/// This walk does not mutate HIR, access files, or execute the represented code. A callback can
+/// mutate its own captured state.
+///
+/// # Panics
+///
+/// Callback panics propagate to the caller. Nesting depth uses ordinary `u32` arithmetic and can
+/// panic on overflow when overflow checks are enabled; the counter is not a depth-limit check.
 pub fn for_each_region<'f>(hir: &HirModule, on_region: &'f mut RegionCallback<'f>) {
     let mut finder = RegionFinder {
         depth: 0,
@@ -367,7 +385,7 @@ impl HirVisitor for ShapeScan<'_> {
 }
 
 // ---------------------------------------------------------------------------
-// Device reads (the host-sync rule)
+// Device-dependent scalar reads and loop control
 // ---------------------------------------------------------------------------
 
 /// Tensor method spellings exempt from being immediate device-content read sources.
@@ -461,6 +479,8 @@ fn is_void(ty: TypeId, types: &TypeTable) -> bool {
 ///
 /// Taint is never killed by a later host-known assignment. Branches share the same growing set,
 /// and selected loop bodies repeat until no binding is added; there is no per-element alias model.
+/// The ordinary scan follows nested closure bodies as syntax, unlike `TaintProbe`, which excludes
+/// them when asking whether a closure *value* itself reads device data.
 struct TaintScan<'a, 'e> {
     env: &'a Env<'e>,
     sink: &'a mut Sink,
@@ -494,10 +514,22 @@ impl TaintScan<'_, '_> {
         );
     }
 
-    /// Tensor handles can remain on device; scalar values cannot drive host-side decisions here.
+    /// Tensor handles can remain on device; scalar reads in other contexts need a host sync.
     fn check_scalar(&mut self, expr: &HirExpression, construct: &str) {
         if self.scalar(expr) && self.is_tainted(expr) {
             self.read(expr.span, construct);
+        }
+    }
+
+    /// Use the loop-control issue rather than the ordinary read issue. Only the stepper route is
+    /// exempted here; scalar stores, arguments, and non-loop conditions retain their checks.
+    fn check_loop_condition(&mut self, expr: &HirExpression) {
+        if self.scalar(expr) && self.is_tainted(expr) && self.env.target != Target::MirStepper {
+            self.sink.report(
+                ISSUE_LOOP_CONTROL_NOT_BUILT,
+                expr.span,
+                &[("construct", "condition")],
+            );
         }
     }
 
@@ -554,13 +586,13 @@ impl HirVisitor for TaintScan<'_, '_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Dum(cond, body) => {
-                self.check_scalar(cond, "condition");
+                self.check_loop_condition(cond);
                 self.visit_expr(cond);
                 self.loop_body(body);
                 // The condition is evaluated again after each iteration, so
                 // writes in the body can make a previously host-known value
                 // a device read on the next test.
-                self.check_scalar(cond, "condition");
+                self.check_loop_condition(cond);
             }
             HirExpressionKind::Loop(body) => self.loop_body(body),
             HirExpressionKind::Itera {
@@ -651,7 +683,8 @@ pub struct RegionBinding {
     /// Name resolved with the analyzed module's interner; not qualified for cross-module lookup.
     pub name: String,
     /// Source-style type text. Known runtime tensor extents use their outer binding names;
-    /// unrepresentable or unavailable extent expressions print `_`. Aliases/references are peeled.
+    /// unrepresentable or unavailable extent expressions print `_`. Outer aliases/references are
+    /// peeled; this display is not a round-trip or locale-preserving source representation.
     pub ty: String,
 }
 
@@ -688,7 +721,16 @@ pub struct RegionFacts {
 /// Supply `outer` from discovery and arenas from that same module. Untyped uses are omitted rather
 /// than assigned a guessed type. Every direct `Call` counts; a `MethodCall` counts only for a
 /// module receiver. Kernel legality, not this collector, establishes that those forms are valid
-/// launches. No diagnostics are emitted and no input state is mutated.
+/// launches. Closure bodies are traversed, and conditional/loop depth covers each form's entire
+/// subtree, including its condition or source expressions. Consequently counters describe the walk,
+/// not necessarily launches performed by the enclosing region. Counts use unsaturated `u32`
+/// arithmetic. No diagnostics are emitted and no input state is mutated.
+///
+/// # Panics
+///
+/// Captured type/index handles and symbols must belong to the supplied arenas; report formatting
+/// can panic on invalid handles. Recursive alias/reference chains must terminate. Counter overflow
+/// can panic when overflow checks are enabled.
 pub(super) fn region_facts(
     resolver: &crate::Resolver,
     types: &TypeTable,
@@ -741,11 +783,19 @@ fn scan_facts(scan: &mut FactsScan<'_>, body: &RegionBody<'_>) {
 struct FactsScan<'a> {
     resolver: &'a crate::Resolver,
     outer: &'a OuterNames,
+    /// Record definitions before their initializers, matching the shared visitor. This is enough
+    /// to exclude region-local IDs without reconstructing lexical scopes; `outer` remains a
+    /// separate candidate map from the enclosing discovery walk.
     declared: FxHashSet<DefId>,
+    /// First typed outer uses, keyed by definition rather than display name.
     captured: FxHashMap<DefId, TypeId>,
+    /// Root IDs with syntactically recognized writes; may include IDs not admitted as captures.
     written: FxHashSet<DefId>,
+    /// First-use order, kept separately because hash iteration must not reorder reports.
     order: Vec<DefId>,
+    /// Structural loop depth, counting loop sources/conditions as part of the loop subtree.
     loops: u32,
+    /// Structural `si`/`discerne` depth, not a general control-dependence calculation.
     guards: u32,
     facts: RegionFacts,
 }

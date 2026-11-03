@@ -26,8 +26,8 @@ use super::{
 use crate::lista_tensor_conversio::validate_lista_to_tensor_source;
 use crate::{
     MirAtomicOp, MirBinOp, MirCollectionOp, MirConstant, MirConversion, MirDeviceBlockOp,
-    MirFilumForm, MirGradientOp, MirIntrinsic, MirLayoutKind, MirOperand, MirPlace, MirRuntimeCall,
-    MirSermoOp, MirShapeExpr, MirType,
+    MirFilumForm, MirGradientOp, MirIntrinsic, MirLayoutKind, MirLiftOp, MirOperand, MirPlace,
+    MirRuntimeCall, MirSermoOp, MirShapeExpr, MirType,
 };
 use radix_lexer::Span;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, i64s_from_literal_index};
@@ -775,7 +775,18 @@ impl Validator<'_, '_> {
                     self.validate_operand(scope, arg, span);
                 }
                 if op.returns_tensor() {
-                    if !matches!(self.type_kind(call.return_ty), Type::Tensor(..)) {
+                    let return_type = self.type_kind(call.return_ty);
+                    if !(matches!(return_type, Type::Tensor(..))
+                        || *op == MirLiftOp::Select
+                            && matches!(
+                                return_type,
+                                Type::Primitive(Primitive::Fractus | Primitive::Numerus)
+                                    | Type::SizedNumeric(
+                                        Primitive::Fractus | Primitive::Numerus,
+                                        _
+                                    )
+                            ))
+                    {
                         self.error(span, "tensor lift runtime call does not return a tensor");
                     }
                 } else if !matches!(
@@ -1037,13 +1048,40 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Check sermo operation arities and the represented storage/result constraints.
+    /// Match a direct or applied struct handle against the canonical definition, if known.
     ///
-    /// Storage release requires a temporary or an unprojected place and a `vacuum` result.
-    /// Most operations check only a result category, not the receiver protocol or frame type.
-    /// Drain additionally requires a cursor/async-cursor receiver and an array result whose
-    /// element can receive cursor elements. Receive accepts either `Option` or `Union` without
-    /// proving its members describe a particular frame. No resources are opened or released.
+    /// An absent definition never establishes a match: a validation context without lowering's
+    /// declaration metadata cannot certify an opaque conversation receiver. Aliases are peeled to
+    /// match lowerer's nominal method lookup.
+    fn sermo_receiver_matches(&self, ty: MirType, expected: Option<radix_hir::DefId>) -> bool {
+        let Some(expected) = expected else {
+            return false;
+        };
+        let mut receiver = ty.semantic_id();
+        while let Type::Alias(_, inner) = self.context.types.get(receiver) {
+            receiver = *inner;
+        }
+        match self.context.types.get(receiver) {
+            Type::Struct(def) => *def == expected,
+            Type::Applied(base, _) => {
+                let mut base = *base;
+                while let Type::Alias(_, inner) = self.context.types.get(base) {
+                    base = *inner;
+                }
+                matches!(self.context.types.get(base), Type::Struct(def) if *def == expected)
+            }
+            _ => false,
+        }
+    }
+
+    /// Check sermo operation arities, receiver ownership, and represented storage/result constraints.
+    ///
+    /// Handle-taking operations must receive the corresponding conversation/view struct; finish
+    /// accepts either view. Resource-id lookup also requires a textus kind operand. Storage release
+    /// requires a temporary or an unprojected place and a `vacuum` result. Drain additionally
+    /// requires a cursor/async-cursor receiver and an array result whose element can receive cursor
+    /// elements. Receive accepts either `Option` or `Union` without proving its frame members.
+    /// No resources are opened or released.
     pub(crate) fn validate_sermo_call(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -1052,11 +1090,11 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         let expected_args = match op {
-            MirSermoOp::ReleaseStorage => 1,
-            MirSermoOp::ResourceId => 2,
-            MirSermoOp::ResourceIdFailed | MirSermoOp::ResourceIdError => 1,
-            MirSermoOp::Send => 2,
-            MirSermoOp::ViewMeus
+            MirSermoOp::ResourceId | MirSermoOp::Send => 2,
+            MirSermoOp::ReleaseStorage
+            | MirSermoOp::ResourceIdFailed
+            | MirSermoOp::ResourceIdError
+            | MirSermoOp::ViewMeus
             | MirSermoOp::ViewTuus
             | MirSermoOp::Flush
             | MirSermoOp::Finish
@@ -1072,6 +1110,50 @@ impl Validator<'_, '_> {
             .args
             .first()
             .and_then(|receiver| self.validate_operand(scope, receiver, span));
+        if let Some(receiver_ty) = receiver_ty {
+            let receiver_matches = match op {
+                MirSermoOp::ViewMeus
+                | MirSermoOp::ViewTuus
+                | MirSermoOp::Close
+                | MirSermoOp::CloseFailed
+                | MirSermoOp::CloseError
+                | MirSermoOp::ResourceId
+                | MirSermoOp::ResourceIdFailed
+                | MirSermoOp::ResourceIdError => {
+                    self.sermo_receiver_matches(receiver_ty, self.context.sermo_def)
+                }
+                MirSermoOp::Send | MirSermoOp::Flush => {
+                    self.sermo_receiver_matches(receiver_ty, self.context.meus_def)
+                }
+                MirSermoOp::Finish => {
+                    self.sermo_receiver_matches(receiver_ty, self.context.meus_def)
+                        || self.sermo_receiver_matches(receiver_ty, self.context.tuus_def)
+                }
+                MirSermoOp::Receive { .. } | MirSermoOp::Cursor { .. } => {
+                    self.sermo_receiver_matches(receiver_ty, self.context.tuus_def)
+                }
+                MirSermoOp::ReleaseStorage | MirSermoOp::DrainCursor => true,
+            };
+            if !receiver_matches {
+                self.error(
+                    span,
+                    "sermo operation receiver type does not match its owner",
+                );
+            }
+        }
+        if matches!(op, MirSermoOp::ResourceId)
+            && let Some(kind_ty) = call
+                .args
+                .get(1)
+                .and_then(|kind| self.validate_operand(scope, kind, span))
+        {
+            self.require_exact(
+                kind_ty,
+                self.primitive(Primitive::Textus),
+                span,
+                "sermo resource id kind is not textus",
+            );
+        }
         match op {
             MirSermoOp::ReleaseStorage => {
                 if !matches!(call.args.first(), Some(MirOperand::Temp(_)))
@@ -3467,7 +3549,7 @@ impl Validator<'_, '_> {
     /// result and available argument checks still run. Find requires an optional match, bulk
     /// operations arrays of match/text, offsets `numerus`, and capture lookups optional text.
     /// This checks the optional representation, not whether a match or capture exists.
-    /// MatchGroup accepts `is_numeric_type`, not only integral types; other second arguments
+    /// `MatchGroup` accepts `is_numeric_type`, not only integral types; other second arguments
     /// must be text. No regex is compiled and no index or capture name is resolved.
     fn validate_regex_match_call(
         &mut self,

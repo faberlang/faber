@@ -4,7 +4,9 @@
 //! production `.fab` modules remain available through imports. This selects
 //! source files, not individual test names, suites, or tags within those files.
 //! Patterns match normalized relative-path text, with excludes taking precedence
-//! over includes. Only `*` is special, and it crosses directory separators.
+//! over includes. Only `*` is special, and it crosses directory separators. A
+//! nonempty filter changes the directory loader's seed set to selected test
+//! roots; it does not prevent their production imports from entering the graph.
 //!
 //! No files are read and no diagnostics are produced; patterns have no separate
 //! validation step. Path normalization is lexical and lossy, not a containment
@@ -22,6 +24,8 @@ use std::path::{Component, Path};
 /// Matching is case-sensitive and follows `path_pattern_matches`, not a shell
 /// or filesystem glob API: `*` spans `/`, while `?`, brackets, and escapes have
 /// no special meaning. Bare names can select basenames at any directory depth.
+/// Neither path text nor patterns are case-folded or Unicode-normalized; a
+/// case-insensitive filesystem does not make this string matcher insensitive.
 #[derive(Debug, Clone, Default)]
 pub struct TestSourceFilter {
     /// Alternatives that admit a path; empty means no inclusion restriction.
@@ -36,6 +40,8 @@ pub struct TestSourceFilter {
 impl TestSourceFilter {
     /// Whether both pattern lists are empty, meaning no selection restriction.
     ///
+    /// The directory loader also uses this structural test to choose between
+    /// seeding all production sources and seeding only matching test roots.
     /// This tests stored lists, not whether their patterns happen to allow all
     /// paths. For example, an include list containing `*` is not empty.
     #[must_use]
@@ -84,6 +90,8 @@ impl TestSourceFilter {
     /// whose component-based conversion discards parent components rather than
     /// keeping their text. No filesystem access or extension validation occurs.
     /// Empty text is permitted and obeys the same pattern rules as any other input.
+    /// Both pattern lists are borrowed unchanged; normalized copies are used
+    /// only for this decision, with no caching between calls.
     #[must_use]
     pub fn allows_relative(&self, rel: &str) -> bool {
         let rel = normalize_rel(rel);
@@ -141,9 +149,22 @@ fn relative_display(source_root: &Path, path: &Path) -> String {
 /// occurrences of the same suffix are stripped as well. Bare-name matching is
 /// only a fallback: patterns containing `/` or `*` must match the complete path.
 /// Thus `math` can select `nested/math.proba`, but `math*` cannot skip the leading
-/// `nested/`. No existence or source extension check is implied. Matching uses
-/// recursive backtracking and has no pattern-length or work limit; callers
-/// should supply short path patterns, not unbounded adversarial input.
+/// `nested/`. Representative matches (illustrative text, not filesystem probes):
+///
+/// ```text
+/// pattern       relative path           matches
+/// math          nested/math.proba       yes
+/// math*         nested/math.proba       no
+/// *.proba       nested/math.proba       yes
+/// nested/*      nested/deep/math.fab    yes
+/// math.proba    nested/math             no
+/// ```
+///
+/// The suffix convenience expands the pattern or strips the filename's suffix;
+/// it does not strip a suffix from the pattern itself. No existence or source
+/// extension check is implied. Matching uses recursive backtracking and has no
+/// pattern-length or work limit; callers should supply short path patterns, not
+/// unbounded adversarial input.
 #[must_use]
 pub fn path_pattern_matches(pattern: &str, rel: &str) -> bool {
     let pattern = normalize_rel(pattern);
@@ -178,6 +199,8 @@ pub fn path_pattern_matches(pattern: &str, rel: &str) -> bool {
 fn glob_match(pattern: &str, text: &str) -> bool {
     // Keeping the star in the consuming branch lets it absorb any number of bytes;
     // advancing it first lets the remaining literal suffix decide when to stop.
+    // Each recursive step shortens a slice, so matching terminates on finite inputs, but
+    // recursion depth still grows with pattern/text byte length; there is no stack-depth guard.
     fn rec(p: &[u8], t: &[u8]) -> bool {
         match (p.first(), t.first()) {
             (None, None) => true,

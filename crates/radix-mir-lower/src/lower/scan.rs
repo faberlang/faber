@@ -10,11 +10,17 @@
 //! source expression is lowered once and made addressable; existing source storage is reused,
 //! not snapshotted. Each visited cell contributes one prefix stored at its original coordinate,
 //! even for reverse traversal. A zero-sized source produces an allocated empty result without
-//! executing the term. Group-domain presence is checked, but host state stores only observed keys.
+//! executing the term. Group-domain presence is checked, but host state stores only observed keys;
+//! the recorded domain's extents and minima are not used to lay out that state. A tuple key keeps
+//! group-axis order, whereas scan coordinates follow last-axis-fastest source order.
 //!
-//! Terms pass the structural totality gate below. `stmt.rs` redirects their valued returns into a
-//! local so the loop can combine and store them; `control.rs` owns the shared bucket combination.
-//! Successful host lowering restores outer bindings and return contexts and selects the loop exit.
+//! Terms pass the structural totality gate below; semantic analysis separately owns their effect
+//! restrictions and return-type agreement. `stmt.rs` redirects valued returns into a local so the
+//! loop can combine and store them; `control.rs` owns the shared bucket combination. Coordinates
+//! and the element binder receive locals here, but the scan's `filum` binder is not installed.
+//! A term that reads that binder cannot resolve it as a scan-local value on this path. A completed
+//! host construction restores outer bindings and return contexts and selects the loop exit;
+//! returning an operand does not certify that the builder's error list is empty.
 //!
 //! Unsupported cases append `MirError` values. Missing types or failed child lowering can also
 //! return `None`; construction and temporary bindings are not rolled back on failure. Only MIR and
@@ -39,6 +45,8 @@ use radix_types::i64s_from_literal_index;
 /// Missing key types are omitted from the collected key list, not diagnosed, so this preparation
 /// does not establish that the scan can lower. It prepares maps for both routes and leaves HIR
 /// unchanged; coordinate-list and shape-query types are prepared separately in `lower.rs`.
+/// Repeated requests use type interning rather than creating distinct map identities. The later
+/// builder only looks up these rows because it borrows the arena immutably.
 pub(super) fn ensure_scan_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
     // Separate immutable HIR traversal from the mutable type-table extension pass.
     /// Pending key/result type IDs, all relative to the arena supplied to this pass.
@@ -82,6 +90,12 @@ impl FunctionBuilder<'_> {
     /// is made addressable once; the output has source-axis bounds and one stored prefix per visited
     /// cell. Grouped state is sparse even though a finite `group_domain` is required for admission.
     /// The term type and accumulator type are distinct: a count consumes booleans and stores integers.
+    /// The domain is an admission fact, not a host bucket-allocation recipe. Prefix state is keyed
+    /// by each evaluated key, so recurrent keys resume their own prefix even when visits interleave.
+    /// Terms and keys are not skipped for an already decisive `All`/`Any` prefix: every source
+    /// cell still needs its output. Inclusive/exclusive changes the store's position around the
+    /// fold, not whether the term runs. Descending traversal reverses the flattened visit order,
+    /// not the result tensor's shape or coordinate convention.
     ///
     /// # Errors
     /// Returns `None` for non-scan input, absent required facts, child failure, or a rejected scan.
@@ -194,6 +208,8 @@ impl FunctionBuilder<'_> {
         });
         self.bindings
             .insert(binding.0, LocalBinding { local: element_local, ty: MirType::semantic(element) });
+        // Only redirected value returns in `stmt.rs` initialize the term-result local. The
+        // structural totality gate admits its later read without seeding a default term value.
         let term_local = self.next_local_id();
         self.locals
             .push(MirLocalDecl { id: term_local, name: None, ty: term_ty, mutable: true, span });
@@ -346,6 +362,8 @@ impl FunctionBuilder<'_> {
                     span,
                 )
             };
+            // Membership is the grouped bucket's `seen` bit. Only the accumulator persists in
+            // the map; extrema recover their comparison score from that same stored prefix.
             let already_present = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Contains),
                 vec![state.clone(), key.clone()],
@@ -497,16 +515,22 @@ fn scan_term_type(body: &HirBlock) -> Option<MirType> {
 /// scans, reductions, and closures for that escape check. A value return is recognized directly,
 /// through a statement block, or through an if statement whose two blocks both return. This is
 /// deliberately not general CFG reachability analysis; tail expressions alone do not qualify.
+/// The escape walk and return recognition inspect different scopes: skipping a nested callable
+/// for escapes does not make a return inside it count as the enclosing term's required return.
+/// This gate is also independent of `scan_term_type`, whose visitor does enter nested bodies.
 fn scan_term_is_total(body: &HirBlock) -> bool {
     /// Record explicit loop escapes, excluding the nested callable/collective return scopes below.
     struct Escapes(bool);
     impl HirVisitor for Escapes {
+        /// Reject explicit loop escapes even when an inner loop could consume them.
         fn visit_stmt(&mut self, statement: &HirStatement) {
             if matches!(statement.kind, HirStatementKind::Perge | HirStatementKind::Rumpe) {
                 self.0 = true;
             }
             radix_hir::visit::walk_stmt(self, statement);
         }
+
+        /// Nested callable/collective bodies own their escapes, so do not inspect them here.
         fn visit_expr(&mut self, expr: &HirExpression) {
             if matches!(
                 expr.kind,

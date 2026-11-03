@@ -1,7 +1,9 @@
 //! C2 proof: hand-built MIR fixtures drive the capability classifier
 //! (goal `radix-mir-clif`, unit C2).
 
-use crate::capability::{SLUG_CLIF_POLICY, SLUG_CLIF_SUBSET, classify_with_types};
+use crate::capability::{
+    SLUG_CLIF_POLICY, SLUG_CLIF_SUBSET, classify_with_interner, classify_with_types,
+};
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::*;
 use radix_types::Type;
@@ -365,6 +367,78 @@ fn runtime_call_names_gap() {
     let verdict = classify_with_types(&program, &types);
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(verdict.gaps()[0].shape(), "runtime call ReadLine");
+}
+
+#[test]
+fn provider_call_decline_names_the_package_route() {
+    let mut interner = Interner::new();
+    let module = interner.intern("norma:text");
+    let name = interner.intern("reverse");
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Provider(MirProvider {
+                kind: MirProviderKind::Package,
+                module: vec![module],
+                name,
+            }),
+            Vec::new(),
+            ty(&types, Primitive::Vacuum),
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_interner(&program, &types, &interner);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "provider call package:norma:text::reverse"
+    );
+    // Without the interner the same call keeps the generic family decline.
+    let fallback = classify_with_types(&program, &types);
+    assert_eq!(fallback.gaps().len(), 1);
+    assert_eq!(fallback.gaps()[0].shape(), "runtime call Provider");
+}
+
+#[test]
+fn provider_call_decline_names_the_kernel_route() {
+    let mut interner = Interner::new();
+    let module = interner.intern("processus");
+    let name = interner.intern("argv");
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Provider(MirProvider {
+                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Processus),
+                module: vec![module],
+                name,
+            }),
+            Vec::new(),
+            ty(&types, Primitive::Vacuum),
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_interner(&program, &types, &interner);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "provider call kernel:processus:processus::argv"
+    );
 }
 
 #[test]

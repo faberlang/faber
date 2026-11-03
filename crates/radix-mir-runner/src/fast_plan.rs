@@ -1,95 +1,130 @@
-//! Prepare-time decoding for the runner's conservative scalar and fused-read fast plan.
-//! Keeping the plan builder and its compact operation descriptions separate preserves the
-//! interpreter's semantics while keeping the main execution module below its size gate.
+//! Prepare-time selection of scalar operations and fused tensor reads for the MIR interpreter.
+//!
+//! `RunnerPrepared::new` supplies a function, one of its blocks, its `FunctionSlots`, and width
+//! facts from the same immutable type table. This module builds an optional `FastBlock` parallel
+//! to every statement in that block; it neither rewrites MIR nor executes it. Local/temp numbers
+//! remain function-local slot IDs. Rebuild the plan whenever its MIR or companion tables change.
+//!
+//! Fast and generic entries may interleave. Fusion replaces an adjacent coordinate construction
+//! and tensor read only when a whole-function read scan permits dropping the coordinate temp.
+//! Unsupported operands or type-policy cases remain generic, not errors. `None` means no operation
+//! was selected, including for an empty block. Valid MIR and well-founded type aliases are assumed;
+//! this is an optimization selector, not an independent validation boundary.
+//!
+//! `run_until_depth` in `lib.rs` consults these plans only from a block's beginning, without a
+//! dispatcher or statistics collector. `run_fast_op` still owns runtime reads, arithmetic, value-ID
+//! recording, destination stores and their failures; mutable-reference locals use its usual alias
+//! resolution. Moves retain runtime decimal normalization and float rounding. No host effects or
+//! diagnostics occur during decoding; execution and any tensor-residency synchronization happen
+//! later through the ordinary runner helpers.
 
-use super::*;
+use super::{
+    FunctionSlots, MirAggregateFields, MirAggregateItem, MirBinOp, MirBlock, MirCollectionOp,
+    MirConstant, MirFunction, MirOperand, MirPlaceBase, MirStatement, MirStatementKind, MirValueId,
+    MirValueKind, NumericWidth, Span, TempReads, Type, TypeId, TypeTable, WidthFacts,
+};
 
-/// PERF: one pre-decoded scalar assignment, the fast-path twin of an
-/// `MirStatementKind::Assign` whose value is a move or one of the numeric
-/// binops. All type-ladder decisions (width, decimal/bits/modular policy,
-/// store rounding) are resolved once at prepare time; the executor reads
-/// slots and calls the same arithmetic helpers the generic path calls.
+/// One selected operation with the destination and diagnostic context needed by `run_fast_op`.
+///
+/// Most numeric dispatch choices are resolved here; runtime helpers still check carriers and
+/// perform storage conversion. A fused operation occupies its first statement's plan position.
 pub(super) struct FastOp {
-    /// Source span for the identical error reports the generic path produces.
+    /// Assignment/conversion span, or the tensor-read span for a fused pair.
     pub(super) span: Span,
-    /// `true` stores into a local, `false` into a temp.
+    /// `true` selects a local destination (possibly aliased); `false` selects a temporary.
     pub(super) dest_local: bool,
-    /// Destination slot id.
+    /// Unprojected destination slot ID in the owning function, not a vector position in MIR.
     pub(super) dest: u32,
-    /// `MirValueId` recorded when the frame's function reads value operands;
-    /// `None` for statements the generic path never records (fused reads).
+    /// Assignment value ID, recorded only in frames that read value operands.
+    /// `None` for fused reads and conversions, which do not define assignment value IDs.
     pub(super) value_id: Option<MirValueId>,
+    /// Operation-specific operands and precomputed dispatch choices.
     pub(super) kind: FastOpKind,
 }
 
-/// PERF: the decoded statement shapes. Every variant executes with the
-/// generic path's exact semantics; the ladder decisions were resolved at
-/// decode time.
+/// Statement shapes whose dispatch can bypass the generic statement/type ladder.
+///
+/// The executor uses the ordinary arithmetic and storage helpers; selection here must retain
+/// every type-policy distinction those helpers need or leave the statement generic.
 pub(super) enum FastOpKind {
-    /// Move `operand` to the destination.
+    /// Read `operand`, normalize it at the assignment value's decimal/float type, then store it.
     Move { operand: FastOperand },
-    /// Apply one numeric binop; a float result rounds at `result_float_width`
-    /// exactly as `apply_declared_float_width` does.
+    /// Apply arithmetic or comparison; float results round at `result_float_width` when present.
     Binop {
+        /// One of the arithmetic, equality or ordering operators admitted by `decode_fast_block`.
         op: MirBinOp,
+        /// Effective result width, defaulting to `I64` when no effective width is available.
         width: NumericWidth,
+        /// Left input, evaluated before the right input.
         lhs: FastOperand,
+        /// Right input; constants carry no independent static type here.
         rhs: FastOperand,
+        /// Float rounding width; `None` leaves the computed carrier unchanged before storage.
         result_float_width: Option<NumericWidth>,
     },
-    /// Fused `construct [coords…]` + `tensor_get`: read one element of a
-    /// tensor slot without materializing the index list. `checked` mirrors
-    /// the intrinsic's optional/strict miss contract.
+    /// Fused coordinate construction and tensor read without storing an intermediate list.
     TensorGet {
+        /// Receiver with a declared tensor type after alias peeling; matrices remain generic.
         tensor: FastOperand,
+        /// Coordinates in source order; runtime index-cell checks still apply to every entry.
         coords: Box<[FastOperand]>,
+        /// `true` requests strict bounds failure; `false` requests the optional-miss result.
+        /// Invalid coordinate carriers fail in either mode.
         checked: bool,
     },
-    /// A float-to-f64 runtime conversion: the runner's `Value::Float` already
-    /// carries the widened value, so the conversion is an identity for a
-    /// float carrier. Any non-float runtime value falls back to the generic
-    /// conversion statement.
+    /// Runtime conversion to bare `f64` from a statically floating `operand`.
+    ///
+    /// `Value::Float` already has the widened carrier. A non-float runtime carrier instead
+    /// re-executes the original conversion statement, which owns its destination write.
     IdentityConvert { operand: FastOperand },
 }
 
-/// PERF: a decoded scalar operand: a slot read or an immediate constant.
+/// Slot reference or immediate scalar, with no borrowed MIR or allocated runtime container.
 #[derive(Clone, Copy)]
 pub(super) enum FastOperand {
+    /// Temporary slot ID in the current function; execution still rejects an uninitialized slot.
     Temp(u32),
+    /// Local slot ID in the current function; execution follows mutable-reference aliases.
     Local(u32),
+    /// Signed integer constant, carried as `Value::Int` without a type lookup.
     Int(i64),
+    /// Unsigned integer constant, carried as `Value::UInt` without a type lookup.
     UInt(u64),
+    /// Binary64 carrier for a float constant; assignment/store rounding happens at execution.
     Float(f64),
+    /// Boolean constant.
     Bool(bool),
+    /// Absent optional payload (`Value::Nil`), not an uninitialized slot.
     Nil,
+    /// Unit result (`Value::Unit`).
     Unit,
 }
 
-/// PERF: a leading run of pre-decoded scalar assignments in one block. The
-/// executor runs `ops` and then the generic statement loop continues at
-/// `len` (the remainder was not decodable). `None` per block when no
-/// statement decoded.
+/// Per-statement execution choices for a block containing at least one selected operation.
+///
+/// A nondecodable statement does not end selection: later statements may still use fast helpers.
 pub(super) struct FastBlock {
-    /// PERF: per-statement execution plan, parallel to `MirBlock::statements`.
-    /// `Op` runs a decoded fast operation, `Consumed` belongs to a fused
-    /// two-statement read, `Generic` keeps the generic executor. A block
-    /// plans greedily so fast and generic statements interleave.
+    /// Exactly one entry per original statement, preserving statement order and indices.
+    /// Every `Consumed` entry follows the `Op` that performs its fused pair's work.
     pub(super) plan: Vec<PlanSlot>,
 }
 
+/// Treatment of the corresponding original statement in a prepared block.
 pub(super) enum PlanSlot {
+    /// Execute this decoded operation in place of the original statement (or fused pair).
     Op(FastOp),
-    /// The second statement of a fused construct+read pair; the plan entry at
-    /// the construct's index carries the operation.
+    /// Skip the second statement of a fused construct/read pair; the preceding entry owns it.
     Consumed,
+    /// Execute the original statement through the generic interpreter.
     Generic,
 }
 
-/// PERF: prepare-time static type of a decodable fast operand (temps and
-/// projection-free places). Mirrors the `MirOperand::Temp`/`Place` arms of
-/// `operand_static_type` (param-only locals stay untyped); constants and
-/// value-id operands answer `None`, which leaves the statement to the
-/// generic executor.
+/// Resolve a slot operand's static type without inspecting runtime values.
+///
+/// Projection-free locals/temps use the owning function's slot table. Parameter-only locals
+/// deliberately return `None`, matching `operand_static_type`; constants, value IDs and projected
+/// places also have no type here. Callers decide whether that absence permits a move/immediate or
+/// requires generic dispatch for a type-dependent operation.
 fn fast_operand_type(slots: &FunctionSlots, operand: &MirOperand) -> Option<TypeId> {
     match operand {
         MirOperand::Temp(id) => slots.temp_ty(*id),
@@ -106,11 +141,12 @@ fn fast_operand_type(slots: &FunctionSlots, operand: &MirOperand) -> Option<Type
     }
 }
 
-/// PERF: decode `dest = runtime convert runtime T -> f64(operand)` when the
-/// source's effective width is a float: the runner widens float elements to
-/// `Value::Float` at read, so an f64-target conversion is the identity.
-/// Every other conversion shape (recovery fallback, implicit store site,
-/// parameters, structured or shaped sources) stays generic.
+/// Select a runtime float-to-`f64` conversion that needs no representation change.
+///
+/// Requires one decodable slot operand and an unprojected destination. Policy floats on either
+/// side, recovery, store metadata, hint parameters and struct defaults all require the generic
+/// conversion path. `None` is a selection decline, not a conversion failure; a selected operation
+/// still falls back at execution if the operand's runtime carrier is not `Value::Float`.
 fn decode_identity_convert(
     statement: &MirStatement,
     slots: &FunctionSlots,
@@ -168,13 +204,14 @@ fn decode_identity_convert(
     })
 }
 
-/// PERF: decode the `construct [coords…]` + `runtime collection tensor_get`
-/// pair into one fused read. Requires the construct's destination temp to be
-/// consumed only by this tensor_get (single use, later in the same block),
-/// the receiver operand's declared type to be a tensor (matrices keep the
-/// generic matrix ladder), and every coordinate to be a decodable scalar
-/// operand. Returns the op and how many statements it consumed (0 signals
-/// no fusion at this position).
+/// Fuse an ordered coordinate construction and the immediately following tensor read.
+///
+/// The construction must target an unprojected temp referenced by the next `TensorGet`, with
+/// decodable coordinates/receiver and an unprojected read destination. The receiver's declared
+/// type must peel to a tensor. Any other read or projected write of the coordinate temp anywhere
+/// in the function refuses fusion, since dropping the list write could change a later iteration.
+/// Success returns the read operation and a consumed-statement count of two; `None` leaves both
+/// statements available to ordinary selection. No zero-count success is returned.
 fn decode_fused_tensor_get(
     statement: &MirStatement,
     block: &MirBlock,
@@ -284,13 +321,17 @@ fn decode_fused_tensor_get(
     ))
 }
 
-/// PERF: decode one block's leading scalar assignments. A statement decodes
-/// when it is an `Assign` to an unprojected local or temp whose value is a
-/// move between decodable operands or one of the numeric binops whose whole
-/// type ladder resolves conservatively at prepare time: decimal anywhere,
-/// raw-bits results, modular results, and (for the operators whose probes
-/// matter) modular-origin operands all decline to the generic executor, so
-/// the fast path and the generic path agree by construction.
+/// Build a greedy, statement-aligned execution plan using this function's slots and type facts.
+///
+/// Fusion is attempted before identity conversion, then ordinary assignment decoding. Assignments
+/// require an unprojected destination and decodable inputs. Arithmetic/comparison selection refuses
+/// decimal operands/results, raw-bits or modular results, unresolved slot types, and modular-origin
+/// cases whose runtime probes matter. Moves instead retain runtime normalization. These declines
+/// leave individual entries generic and do not prevent selection later in the block.
+///
+/// All inputs must describe the same immutable function/program snapshot. The returned plan owns
+/// its decoded data but remains meaningful only with that MIR and its slot/type metadata. `None`
+/// means every statement stayed generic (also true for an empty block); no diagnostics are emitted.
 pub(super) fn decode_fast_block(
     function: &MirFunction,
     block: &MirBlock,
@@ -304,8 +345,8 @@ pub(super) fn decode_fast_block(
     let statements = &block.statements;
     while statement_index < statements.len() {
         let statement = &statements[statement_index];
-        // Fused index-list construct + tensor_get: one element read without
-        // materializing the coordinate list.
+        // Try fusion before ordinary decoding: only an adjacent read can absorb the construct
+        // without moving computation across another statement or retaining its temporary list.
         if let Some((op, fused_statements)) =
             decode_fused_tensor_get(statement, block, statement_index, function, slots, types)
         {
@@ -460,7 +501,7 @@ pub(super) fn decode_fast_block(
 }
 
 /// Whether `ty` or an alias of it is a policy float, whose conversion/store
-/// semantics cannot be inferred from its bare numeric width.
+/// semantics cannot be inferred from its bare numeric width. Aliases must be well founded.
 fn has_policy_float(types: &TypeTable, mut ty: TypeId) -> bool {
     loop {
         match types.get(ty) {
@@ -480,8 +521,7 @@ fn fast_operand(operand: &MirOperand) -> Option<FastOperand> {
             MirPlaceBase::Temp(id) => Some(FastOperand::Temp(id.0)),
             MirPlaceBase::Local(id) => Some(FastOperand::Local(id.0)),
         },
-        MirOperand::Place(_) => None,
-        MirOperand::Value(_) => None,
+        MirOperand::Place(_) | MirOperand::Value(_) => None,
         MirOperand::Constant(constant) => match constant {
             MirConstant::Int(value) => Some(FastOperand::Int(*value)),
             MirConstant::UInt(value) => Some(FastOperand::UInt(*value)),

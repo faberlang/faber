@@ -11,10 +11,14 @@
 //! means control was redirected, not that a frame was popped. A caller-frame owner is retained as
 //! `carried_fault` until routing reaches it; a closed owner is ignored.
 //!
-//! A missing owner becomes `RunnerError` with issue `E_DEVICE_KERNEL_FAULT`; fatal dispatcher
-//! failures and invalid frame/marker state also stop execution. This code mutates frame stacks,
-//! error bindings, and the active block, and may complete device work through the dispatcher. Queue
-//! ordering and dropping later faults belong to the dispatcher, not to this routing layer.
+//! A fault without an owner tag becomes `RunnerError` with issue `E_DEVICE_KERNEL_FAULT`; an owner
+//! tag no longer present on the stack is instead ignored. Fatal dispatcher failures and invalid
+//! frame/marker state also stop execution. Routing restores the owner's saved eligibility depth,
+//! because jumping to its handler bypasses ordinary scope-exit markers. This code mutates frame
+//! stacks, error bindings, and the active block, and may complete device work through the
+//! dispatcher. Queue ordering and dropping later faults belong to the dispatcher, not to this
+//! routing layer.
+//! Diagnostics are returned rather than rendered here; host effects already performed are retained.
 
 use crate::Runner;
 use crate::kernel_dispatch::DeviceFault;
@@ -40,12 +44,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// `Enter` requires the first argument to be the error destination place; handler IDs and
     /// place types must come from validated MIR for this frame. Empty-stack exits and deliveries
-    /// are no-ops. A synchronous delivery flushes only when there is an open block.
+    /// are no-ops. A synchronous delivery flushes only when there is an open block. Entry records
+    /// the local eligibility depth as well as the handler; it does not change permission itself.
+    /// The `omnia` bit requests completion and fault delivery at a normal block exit.
     ///
     /// # Errors
     ///
     /// Returns `RunnerError` for a missing frame/error place, dispatcher failure, unhandled fault,
     /// or failed handler-binding store. State changes already made are not rolled back.
+    ///
+    /// # Panics
+    ///
+    /// Launch-owner allocation panics on `u64` overflow when overflow checks are enabled. The
+    /// runner assumes its monotonically increasing owner counter never exhausts during a run.
     pub(crate) fn execute_device_block(
         &mut self,
         op: MirDeviceBlockOp,
@@ -60,6 +71,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         "device block enter without an error place",
                     ));
                 };
+                // Owner tags must not be reused when a block closes: queued launches can outlive
+                // it, and delivery must not mistake their faults for a later block's faults.
                 let id = self.next_block_id;
                 self.next_block_id += 1;
                 let block = OpenBlock {
@@ -174,6 +187,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let frame = self.current_frame_mut(span)?;
         if let Some(index) = frame.blocks.iter().position(|block| block.id == owner) {
             frame.blocks.truncate(index + 1);
+            // The handler edge skips nested lexical exits. Restore only local eligibility;
+            // inherited permission still belongs to this frame's synchronous call context.
             frame
                 .eligibility
                 .restore(frame.blocks[index].eligibility_depth);
@@ -181,7 +196,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 let block = &frame.blocks[index];
                 (block.handler, block.error_place.clone())
             };
-            self.write_place(&error_place, Value::Str(fault.text), span)?;
+            self.write_place(&error_place, Value::Str(fault.text.into()), span)?;
             self.set_active_block(handler, span);
             return Ok(StatementOutcome::FrameReturned);
         }
@@ -261,6 +276,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .deliver_faults()
     }
 
+    /// Borrow the active frame for a marker or fault transition without creating a frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error at `span` when execution has no active frame.
     pub(super) fn current_frame_mut(
         &mut self,
         span: Span,

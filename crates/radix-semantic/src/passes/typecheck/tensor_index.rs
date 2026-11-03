@@ -28,6 +28,8 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
+use super::flow_range::BoundKey;
+
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
@@ -1631,6 +1633,18 @@ fn tensor_axis_extents(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<Vec<
     )
 }
 
+/// Resolve tensor or matrix axes into the identities used by range-flow proofs.
+/// Dynamic components need an exact symbolic bound, not rendered extent equality.
+fn tensor_axis_bounds(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<Vec<Option<BoundKey>>> {
+    let resolved = checker.resolve_inferred_type(ty);
+    let (_, payload) = checker.types.peel_access_marker(resolved);
+    let (Type::Tensor(_, shape) | Type::Matrix(_, shape)) = checker.types.get(payload).clone()
+    else {
+        return None;
+    };
+    checker.axis_bounds(shape)
+}
+
 /// An extent that names one definite size, so equality of two such extents
 /// is a proof (an unsolved hole or an unspecified shape proves nothing).
 fn is_definite_extent(extent: &IndexExpr) -> bool {
@@ -1664,16 +1678,17 @@ pub(super) fn record_coordinate_binder_extents(
 }
 
 /// Warn when `t[i]` inside a kernel indexes a tensor with an index the
-/// checker cannot prove in range using local literal or coordinate-binder evidence.
+/// checker cannot prove in range using current interval facts, literals, or coordinate binders.
 ///
-/// The form stays checked at run time; the warning suggests the range type.
-/// A component is proven when it is an in-range literal, or an `apud`
-/// coordinate binder of a tensor iteration whose same-position axis has the
-/// indexed tensor's extent on that axis. Compile-time expressions accepted by the
-/// static classifier also count as proven; other arithmetic, parameters, runtime
-/// locals, and non-literal list values remain unproven. Tensor and matrix receivers
-/// are considered only in a kernel entry; other contexts are silent. The warning
-/// does not alter a type or remove runtime checks. Never an error.
+/// A component is proven when it is an in-range literal, its interval proves
+/// both `0 ≤ index` and `index <` that axis, or an `apud` coordinate binder of
+/// a tensor iteration has the same extent on that axis. Compile-time expressions
+/// accepted by the static classifier also count as proven. Other expressions
+/// count only when their current interval proves both inequalities; an unbounded
+/// parameter or runtime local remains unproven. Tensor and matrix receivers are
+/// considered only in a kernel entry; other contexts are silent. This diagnostic
+/// does not itself create a runtime proof; `flow_range_index` independently
+/// records accesses that lowering may trust. Never an error.
 pub(super) fn warn_unproven_kernel_index(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -1693,6 +1708,12 @@ pub(super) fn warn_unproven_kernel_index(
     ) {
         return;
     }
+    let Some(axis_bounds) = tensor_axis_bounds(checker, receiver_ty) else {
+        return warn_kernel_index(checker, index.span);
+    };
+    if axis_bounds.len() != extents.len() {
+        return warn_kernel_index(checker, index.span);
+    }
     let components: Vec<&HirExpression> = match &index.kind {
         HirExpressionKind::Array(elements) => {
             let mut parts = Vec::with_capacity(elements.len());
@@ -1709,19 +1730,31 @@ pub(super) fn warn_unproven_kernel_index(
     if components.len() != extents.len() {
         return warn_kernel_index(checker, index.span);
     }
-    let proven = components.iter().zip(&extents).all(|(component, extent)| {
-        if let Some(value) = static_index_value(checker, component) {
-            return matches!(extent, IndexExpr::Literal(bound)
-                if u128::try_from(value).is_ok_and(|v| v < u128::from(*bound)));
-        }
-        let HirExpressionKind::Path(def_id) = &component.kind else {
-            return false;
-        };
-        let Some(binder_extent) = checker.coordinate_binder_extents.get(def_id).copied() else {
-            return false;
-        };
-        is_definite_extent(extent) && checker.types.get_index(binder_extent) == extent
-    });
+    let proven =
+        components
+            .iter()
+            .zip(&extents)
+            .zip(&axis_bounds)
+            .all(|((component, extent), bound)| {
+                if let Some(value) = static_index_value(checker, component) {
+                    return matches!(extent, IndexExpr::Literal(bound)
+                    if u128::try_from(value).is_ok_and(|v| v < u128::from(*bound)));
+                }
+                if bound
+                    .as_ref()
+                    .is_some_and(|bound| checker.component_proven(component, bound))
+                {
+                    return true;
+                }
+                let HirExpressionKind::Path(def_id) = &component.kind else {
+                    return false;
+                };
+                let Some(binder_extent) = checker.coordinate_binder_extents.get(def_id).copied()
+                else {
+                    return false;
+                };
+                is_definite_extent(extent) && checker.types.get_index(binder_extent) == extent
+            });
     if !proven {
         warn_kernel_index(checker, index.span);
     }

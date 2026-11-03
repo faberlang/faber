@@ -1,11 +1,16 @@
 use super::*;
+use radix::module::locale::LocalePack;
 use std::fs;
 
-fn tree_pack_bytes(locale: &str) -> Vec<u8> {
+/// The live workspace definition of one locale, parsed and validated from
+/// `locale/<id>/pack.toml` — the ground truth the build-time images are cut
+/// from.
+fn tree_pack(locale: &str) -> LocalePack {
     let path = radix::module::locale::workspace_locale_root()
         .join(locale)
         .join("pack.toml");
-    fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+    LocalePack::from_toml_path(&path)
+        .unwrap_or_else(|err| panic!("parse {}: {err}", path.display()))
 }
 
 #[test]
@@ -16,24 +21,23 @@ fn embedded_ids_are_the_eight_reader_locales() {
     );
 }
 
+/// The compiled image is semantically the live pack: rows rebuilt from the
+/// embedded bytes equal a fresh parse of the workspace source file. This is
+/// the honesty check on the whole build-time pipeline — validation, row
+/// extraction, postcard, and cache reconstruction.
 #[test]
-fn all_embedded_packs_decompress_to_tree_bytes_and_parse() {
+fn all_embedded_packs_match_the_tree_definition() {
     for locale in EMBEDDED_LOCALE_IDS {
-        let gzip = compressed_pack_bytes(locale)
-            .unwrap_or_else(|| panic!("missing embedded gzip for {locale}"));
-        let decoded =
-            decompress_gzip(gzip).unwrap_or_else(|err| panic!("decompress {locale}: {err}"));
+        let image = pack_image_bytes(locale)
+            .unwrap_or_else(|| panic!("missing embedded image for {locale}"));
+        let embedded = LocalePack::from_postcard(image)
+            .unwrap_or_else(|err| panic!("decode embedded {locale}: {err}"));
+        let from_tree = tree_pack(locale);
         assert_eq!(
-            decoded,
-            tree_pack_bytes(locale),
-            "embedded {locale} must byte-match locale/{locale}/pack.toml"
+            embedded, from_tree,
+            "embedded {locale} image must equal locale/{locale}/pack.toml"
         );
-        let toml = std::str::from_utf8(&decoded).unwrap_or_else(|err| {
-            panic!("embedded {locale} is not UTF-8: {err}");
-        });
-        let pack = LocalePack::from_toml_str(toml)
-            .unwrap_or_else(|err| panic!("parse embedded {locale}: {err}"));
-        assert_eq!(pack.metadata.id, *locale);
+        assert_eq!(embedded.metadata.id, *locale);
     }
 }
 
@@ -47,41 +51,41 @@ fn loader_loads_every_embedded_locale() {
 }
 
 #[test]
-fn load_decompresses_only_the_requested_locale() {
-    reset_decompressions();
+fn load_decodes_only_the_requested_locale() {
+    reset_decodes();
     let pack = parse_embedded_locale_pack("vi").expect("load vi");
     assert_eq!(pack.metadata.id, "vi");
-    assert_eq!(decompressions(), 1, "one locale in, one gzip decode");
+    assert_eq!(decodes(), 1, "one locale in, one image decode");
 
     let pack = parse_embedded_locale_pack("zh-Hant").expect("load zh-Hant");
     assert_eq!(pack.metadata.id, "zh-Hant");
     assert_eq!(
-        decompressions(),
+        decodes(),
         2,
         "second locale is a second decode, not all eight"
     );
 }
 
 #[test]
-fn unknown_locale_does_not_decompress() {
-    reset_decompressions();
+fn unknown_locale_does_not_decode() {
+    reset_decodes();
     match parse_embedded_locale_pack("zz") {
         Err(EmbeddedLocaleError::UnknownLocale(locale)) => assert_eq!(locale, "zz"),
         other => panic!("expected UnknownLocale, got {other:?}"),
     }
-    assert_eq!(decompressions(), 0);
+    assert_eq!(decodes(), 0);
 }
 
 #[test]
 fn loader_needs_no_share_tree_install_prefix_or_checkout() {
     // The carrier takes only a locale id. Payload is include_bytes! of build
-    // artifacts; decompress + from_toml_str never open share/, an install
+    // artifacts; image decode + cache rebuild never open share/, an install
     // prefix, or a sibling stdlib checkout.
     for locale in EMBEDDED_LOCALE_IDS {
-        let gzip = compressed_pack_bytes(locale)
-            .unwrap_or_else(|| panic!("{locale} pack is a 'static gzip blob"));
+        let image = pack_image_bytes(locale)
+            .unwrap_or_else(|| panic!("{locale} pack is a 'static image blob"));
         assert!(
-            !gzip.is_empty(),
+            !image.is_empty(),
             "{locale} embedded payload is in the binary, not read from disk"
         );
         let pack = load_embedded_locale_pack(locale)
@@ -91,15 +95,33 @@ fn loader_needs_no_share_tree_install_prefix_or_checkout() {
 }
 
 #[test]
-fn loader_parses_each_locale_once_per_process() {
-    reset_decompressions();
+fn loader_decodes_each_locale_once_per_process() {
+    reset_decodes();
     let first = load_embedded_locale_pack("hi").expect("first load hi");
-    let after_first = decompressions();
+    let after_first = decodes();
     let second = load_embedded_locale_pack("hi").expect("second load hi");
     assert_eq!(first, second);
     assert_eq!(
-        decompressions(),
+        decodes(),
         after_first,
-        "second load of a cached locale must not decompress again"
+        "second load of a cached locale must not decode again"
     );
+}
+
+/// The handshake must fail loudly on a revision mismatch, not deserialize an
+/// image into rows that no longer mean the same thing.
+#[test]
+fn a_stale_image_revision_is_rejected() {
+    let image = pack_image_bytes("en").expect("en image");
+    let mut stale = image.to_vec();
+    // postcard varint for image_version 1 is a single byte; flip it to a
+    // revision this build cannot accept.
+    stale[0] = 0x7f;
+    match LocalePack::from_postcard(&stale) {
+        Err(err @ radix::module::locale::LocalePackImageError::UnsupportedImageVersion { .. }) => {
+            assert!(err.to_string().contains("rebuild the binary"), "{err}");
+        }
+        Err(err) => panic!("expected UnsupportedImageVersion, got {err}"),
+        Ok(pack) => panic!("stale revision must not load, got {}", pack.metadata.id),
+    }
 }

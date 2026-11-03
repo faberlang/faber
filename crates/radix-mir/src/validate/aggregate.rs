@@ -271,7 +271,9 @@ impl Validator<'_, '_> {
                         }
                         MirAggregateItem::Spread(value) => {
                             let value_ty = self.validate_operand(scope, value, span);
-                            if let Some(value_ty) = value_ty {
+                            if matches!(aggregate.kind, MirAggregateKind::Set) {
+                                self.error(span, "set aggregate spread is unsupported");
+                            } else if let Some(value_ty) = value_ty {
                                 // WHY: a literal containing a spread gets no literal
                                 // capacity, so a bounded-array source never matches the
                                 // plain array type whole; its elements are what flow.

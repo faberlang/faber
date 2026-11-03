@@ -252,6 +252,7 @@ abi_string_family! {
         // change the signature or error policy of an ordinary conversion.
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
+        SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
         SYMBOL_TEXT_PARSE_FLOAT_OR = "__faber_rt_v1_text_parse_float_or",
         SYMBOL_TEXT_TRUTHY = "__faber_rt_v1_text_truthy",
@@ -434,6 +435,7 @@ abi_string_family! {
         SYMBOL_TENSOR_MAX = "__faber_rt_v1_tensor_max",
         SYMBOL_TENSOR_MIN = "__faber_rt_v1_tensor_min",
         SYMBOL_TENSOR_CONVERT = "__faber_rt_v1_tensor_convert",
+        SYMBOL_TENSOR_CONVERT_STORE = "__faber_rt_v1_tensor_convert_store",
         SYMBOL_SPARSE_NEW = "__faber_rt_v1_sparse_new",
         // Sparse values have separate access/materialization rows rather than sharing dense tensor
         // access signatures merely because both return cells.
@@ -594,7 +596,7 @@ pub const TYPE_TAG_TEXTUS: u64 = 2;
 pub const TYPE_TAG_BIVALENS: u64 = 3;
 /// Member tag for a default-width `fractus` value (the f64 carrier).
 pub const TYPE_TAG_FRACTUS: u64 = 4;
-/// High-bit marker ORed with a nominal struct's compiled-program `DefId` in the low 32 bits.
+/// High-bit marker `ORed` with a nominal `struct`'s compiled-program `DefId` in the low 32 bits.
 ///
 /// This is a tag-construction mask, not a complete nominal identity or a pointer ownership bit.
 pub const TYPE_TAG_NOMINAL_FLAG: u64 = 1 << 63;
@@ -609,7 +611,7 @@ pub const TYPE_TAG_IGNOTUM: u64 = 6;
 /// width index is not a bit width or a [`FaberRtValueKindV1`] code; callers must use the compiler's
 /// mapping.
 pub const TYPE_TAG_SIZED_BASE: u64 = 0x100;
-/// Marker ORed with an enum type's compiled-program `DefId` in the low 32 bits.
+/// Marker `ORed` with an `enum` type's compiled-program `DefId` in the low 32 bits.
 ///
 /// This identifies the enum type, not a variant ordinal. A struct-like variant uses its own nominal
 /// definition identity and [`TYPE_TAG_NOMINAL_FLAG`] instead.
@@ -742,8 +744,8 @@ pub const STATUS_CODES: &[(&str, i32)] = &[
     // payload when the failable channel fires (`iace` throw / `⇥` propagation / `fac`/`cape`
     // recovery).
     ("STATUS_FALLIBLE", 5),
-    // A well-formed value that does not fit the target width (a text integer parse past the cell's
-    // range). `STATUS_INVALID_ARGUMENT` stays the malformed-input status.
+    // A well-formed numeric value past the cell's range is its own failure,
+    // worded separately from malformed text by the host's status code.
     ("STATUS_OUT_OF_RANGE", 6),
 ];
 
@@ -758,19 +760,23 @@ abi_diagnostics! {
     ("nota", "double", "__faber_rt_v1_diagnostic_nota_f64"),
     ("nota", "i8", "__faber_rt_v1_diagnostic_nota_i8"),
     ("nota", "i32", "__faber_rt_v1_diagnostic_nota_i32"),
+    ("nota", "d64", "__faber_rt_v1_diagnostic_nota_d64"),
     ("mone", "ptr", "__faber_rt_v1_diagnostic_mone_ptr"),
     ("mone", "text", "__faber_rt_v1_diagnostic_mone_text"),
     ("mone", "ascii", "__faber_rt_v1_diagnostic_mone_ascii"),
     ("mone", "i64", "__faber_rt_v1_diagnostic_mone_i64"),
+    ("mone", "d64", "__faber_rt_v1_diagnostic_mone_d64"),
     ("scribe", "ptr", "__faber_rt_v1_diagnostic_scribe_ptr"),
     ("scribe", "text", "__faber_rt_v1_diagnostic_scribe_text"),
     ("scribe", "i64", "__faber_rt_v1_diagnostic_scribe_i64"),
     ("scribe", "i32", "__faber_rt_v1_diagnostic_scribe_i32"),
     ("scribe", "double", "__faber_rt_v1_diagnostic_scribe_f64"),
+    ("scribe", "d64", "__faber_rt_v1_diagnostic_scribe_d64"),
     ("vide", "ptr", "__faber_rt_v1_diagnostic_vide_ptr"),
     ("vide", "text", "__faber_rt_v1_diagnostic_vide_text"),
     ("vide", "ascii", "__faber_rt_v1_diagnostic_vide_ascii"),
     ("vide", "i64", "__faber_rt_v1_diagnostic_vide_i64"),
+    ("vide", "d64", "__faber_rt_v1_diagnostic_vide_d64"),
 }
 
 #[cfg(test)]

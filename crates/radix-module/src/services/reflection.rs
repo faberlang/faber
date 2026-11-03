@@ -299,11 +299,11 @@ struct WebGpuLaunchAdapterJson {
 #[derive(Serialize)]
 struct WebGpuPipelineLayoutDescriptorJson {
     #[serde(rename = "bind_group_layout_count")]
-    layout_count: usize,
+    count: usize,
     #[serde(rename = "bind_group_layout_indexes")]
-    layout_indexes: Vec<usize>,
+    indexes: Vec<usize>,
     #[serde(rename = "bind_group_layout_index_count")]
-    layout_index_count: usize,
+    index_count: usize,
 }
 
 /// One group's layout descriptors in plan order, retaining ABI group and compact entry indexes.
@@ -856,9 +856,9 @@ fn webgpu_pipeline_layout_descriptor_json(
     layout: &crate::mir::MirWebGpuPipelineLayoutDescriptor,
 ) -> WebGpuPipelineLayoutDescriptorJson {
     WebGpuPipelineLayoutDescriptorJson {
-        layout_count: layout.bind_group_layout_count,
-        layout_indexes: layout.bind_group_layout_indexes.clone(),
-        layout_index_count: layout.bind_group_layout_index_count,
+        count: layout.bind_group_layout_count,
+        indexes: layout.bind_group_layout_indexes.clone(),
+        index_count: layout.bind_group_layout_index_count,
     }
 }
 

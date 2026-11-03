@@ -94,6 +94,7 @@ impl ReductionExtent {
     /// Each subtraction saturates at zero, and the counts are summed in `u128` before conversion
     /// to `f64`. The resulting floating arithmetic can round or overflow to infinity. This
     /// method supplies a formula, not a proof that the caller's reduction satisfies its premises.
+    #[allow(clippy::cast_precision_loss)] // WHY: the stability allowance intentionally approximates the combined count in f64 arithmetic.
     #[must_use]
     pub fn bound(&self) -> f64 {
         // Each count fits u64, but their combined addition count may not.

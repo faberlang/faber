@@ -600,6 +600,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                 MirLayoutKind::Scalar(
                     MirScalarLayout::Bf16
                     | MirScalarLayout::F32
+                    | MirScalarLayout::F64
                     | MirScalarLayout::I32
                     | MirScalarLayout::U32
                     | MirScalarLayout::Bool,
@@ -673,7 +674,8 @@ impl<'a> DeviceSafeClassifier<'a> {
 
     /// Check storage/locus before the dense rank-one device-view representation. Host-owned entry
     /// relaxation returns before rank, density, or element checks. Device handles require zero
-    /// offset and contiguous row-major rank one; record elements use the struct resolver.
+    /// offset, contiguous row-major rank one; `f64` remains excluded from view storage, and record
+    /// elements use the struct resolver.
     fn check_device_view(&mut self, view: crate::MirDeviceViewLayout) {
         // Sparse storage must not pass through either host-entry relaxation or generic handle
         // checks.
@@ -1128,8 +1130,16 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                         ..
                     },
             } if self.literal_indexed_access.is_some() => {
-                classify_literal_indexed_access(self, destination, args);
+                classify_literal_indexed_access(self, destination.as_ref(), args);
             }
+            MirStatementKind::RuntimeCall {
+                call:
+                    MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                        ..
+                    },
+                ..
+            } => crate::visit::walk_stmt(self, stmt),
             MirStatementKind::RuntimeCall {
                 call:
                     MirRuntimeCall {
@@ -1183,7 +1193,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                     | MirCollectionOp::TensorRelu
                                     | MirCollectionOp::TensorGelu
                                     | MirCollectionOp::TensorMath(
-                                        MirMathFunction::Sqrt | MirMathFunction::Exp,
+                                        MirMathFunction::Sqrt | MirMathFunction::Exp
+                                            | MirMathFunction::Sin | MirMathFunction::Cos,
                                     ),
                             )
                             | MirIntrinsic::FilumReduce(_)
@@ -1197,7 +1208,9 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                 | MirLiftOp::Mul
                                 | MirLiftOp::Neg
                                 | MirLiftOp::Div
-                                | MirLiftOp::TrueDiv,
+                                | MirLiftOp::TrueDiv
+                                | MirLiftOp::Gt
+                                | MirLiftOp::Select,
                             ),
                         ..
                     },
@@ -1455,7 +1468,7 @@ fn classify_construct_statement(
 /// carriers.
 fn classify_literal_indexed_access(
     classifier: &mut DeviceSafeClassifier<'_>,
-    destination: &Option<MirPlace>,
+    destination: Option<&MirPlace>,
     args: &[MirOperand],
 ) {
     if let Some(destination) = destination {

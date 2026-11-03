@@ -29,6 +29,7 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{DefId, HirAnnotation, HirFunction, HirItemKind, HirModule, NucleumRole};
 use radix_lexer::{Interner, Span, Symbol};
+use radix_target::Target;
 
 /// A kernel body performs a host operation (I/O, console, conversation).
 pub const ISSUE_HOST_EFFECT: &str = "nucleum_host_effect";
@@ -135,6 +136,8 @@ pub(super) struct Env<'a> {
     /// Resolved `limes` edge policies; the callback scan reads their
     /// custom-method definitions.
     pub tensor_edge_policies: &'a TensorEdgePolicyTable,
+    /// Compilation target, used for checks whose device capability varies by target.
+    pub target: Target,
 }
 
 /// Diagnostic sink that reports each violation once per span.
@@ -210,13 +213,35 @@ pub fn check(
     interner: &Interner,
     tensor_edge_policies: &TensorEdgePolicyTable,
 ) -> KernelLegalityReport {
-    check_with_eligible_helpers(
+    check_with_eligible_helpers_for_target(
         hir,
         resolver,
         types,
         interner,
         tensor_edge_policies,
         &FxHashSet::default(),
+        Target::HirFaber,
+    )
+}
+
+/// Check authored kernels and device regions under the selected compilation target.
+#[must_use]
+pub fn check_for_target(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    tensor_edge_policies: &TensorEdgePolicyTable,
+    target: Target,
+) -> KernelLegalityReport {
+    check_with_eligible_helpers_for_target(
+        hir,
+        resolver,
+        types,
+        interner,
+        tensor_edge_policies,
+        &FxHashSet::default(),
+        target,
     )
 }
 
@@ -231,6 +256,29 @@ pub fn check_with_eligible_helpers(
     tensor_edge_policies: &TensorEdgePolicyTable,
     eligible_helpers: &FxHashSet<DefId>,
 ) -> KernelLegalityReport {
+    check_with_eligible_helpers_for_target(
+        hir,
+        resolver,
+        types,
+        interner,
+        tensor_edge_policies,
+        eligible_helpers,
+        Target::HirFaber,
+    )
+}
+
+/// Check authored kernels and device regions under the selected compilation target, while
+/// admitting independently proved ordinary helpers.
+#[must_use]
+pub fn check_with_eligible_helpers_for_target(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    tensor_edge_policies: &TensorEdgePolicyTable,
+    eligible_helpers: &FxHashSet<DefId>,
+    target: Target,
+) -> KernelLegalityReport {
     let mut facts = collect_facts(hir, interner);
     facts.eligible_helpers.clone_from(eligible_helpers);
     let env = Env {
@@ -239,6 +287,7 @@ pub fn check_with_eligible_helpers(
         types,
         interner,
         tensor_edge_policies,
+        target,
     };
     let mut sink = Sink::default();
     let mut edges: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();

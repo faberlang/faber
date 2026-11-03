@@ -58,6 +58,28 @@ fn a_bounded_list_conversion_with_recovery_takes_the_fallback() {
 }
 
 #[test]
+fn bounded_list_recovery_effects_sequence_sibling_conversions() {
+    let code = emitted(
+        "fn recover_left() → list<int, size 2> {\n    print \"left recovery\"\n    return [7, 8]\n}\nfn recover_right() → list<int, size 2> {\n    print \"right recovery\"\n    return [6, 5]\n}\nfn combine(list<int, size 2> left, list<int, size 2> right) → int {\n    return left.length() + right.length()\n}\nmain {\n    let list<int> left ← [1]\n    let list<int> right ← [2]\n    print combine(left ↦ list<int, size 2> ⊥ recover_left(), right ↦ list<int, size 2> ⊥ recover_right())\n}",
+    );
+    let left = code
+        .find("f_recover_left(faber_a)")
+        .unwrap_or_else(|| panic!("left recovery missing:\n{code}"));
+    let right = code
+        .find("f_recover_right(faber_a)")
+        .unwrap_or_else(|| panic!("right recovery missing:\n{code}"));
+    let combine = code
+        .find("f_combine(faber_a, faber_t2, faber_t3);")
+        .unwrap_or_else(|| panic!("ordered call missing:\n{code}"));
+    assert!(left < right && right < combine, "{code}");
+    assert!(
+        code.contains("faber_list_i64 *faber_t2 = (__extension__")
+            && code.contains("faber_list_i64 *faber_t3 = (__extension__"),
+        "both conversions are bound before the call:\n{code}"
+    );
+}
+
+#[test]
 fn conversion_recovery_effect_is_sequenced_with_its_sibling() {
     let code = emitted(
         "fn recover() → int {\n    print \"recovery\"\n    return 7\n}\nfn sibling() → int {\n    print \"sibling\"\n    return 8\n}\nfn combine(int left, int right) → int {\n    return left\n}\nmain {\n    print combine(\"x\" ↦ int ⊥ recover(), sibling())\n}",

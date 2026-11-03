@@ -882,10 +882,16 @@ impl TypeChecker<'_> {
             HirExpressionKind::Vacua if empty_refused => expected.unwrap_or(self.error_type),
             HirExpressionKind::Vacua => self.check_vacua(expected, expr.span),
             HirExpressionKind::Binary(op, lhs, rhs)
-                if matches!(*op, HirBinOp::Between | HirBinOp::NotBetween) =>
+                if matches!(
+                    *op,
+                    HirBinOp::Between
+                        | HirBinOp::NotBetween
+                        | HirBinOp::InRange
+                        | HirBinOp::NotInRange
+                ) =>
             {
-                // The unified membership operator: the right operand's type
-                // picks range or collection, and the node records the pick.
+                // The right operand's type picks range or collection, including
+                // when a previously resolved range-membership node is rechecked.
                 self.check_membership(op, lhs, rhs)
             }
             HirExpressionKind::Binary(op, lhs, rhs) => self.check_binary(*op, lhs, rhs, expected),
@@ -991,7 +997,7 @@ impl TypeChecker<'_> {
                 body: block,
                 ..
             } => self.check_itera_expr(
-                mode,
+                *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
                 iter,
@@ -1496,7 +1502,7 @@ impl TypeChecker<'_> {
     /// the binder scope, and the loop body. The loop itself is `vacuum`.
     fn check_itera_expr(
         &mut self,
-        mode: &radix_hir::HirIteraMode,
+        mode: radix_hir::HirIteraMode,
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
         iter: &mut Box<HirExpression>,
@@ -1600,7 +1606,7 @@ impl TypeChecker<'_> {
                 self.numerus_type()
             }
         } else {
-            self.itera_element_type(dispatch_ty, *mode, iter.span)
+            self.itera_element_type(dispatch_ty, mode, iter.span)
         };
         self.push_scope();
         for ((def_id, _name), ty) in coordinate_bindings.iter().zip(coordinate_types) {

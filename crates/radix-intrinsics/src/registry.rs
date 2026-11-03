@@ -240,7 +240,7 @@ pub enum IntrinsicMirKind {
     /// Seeded serial prefix scan, expanded by MIR lowering into collection operations.
     HigherOrderCumulata,
     /// No direct MIR operation recorded in this row.
-    /// Consumers may implement specialized lowering (for example numeric operators or SiLU)
+    /// Consumers may implement specialized lowering (for example numeric operators or `SiLU`)
     /// or refuse the method; this tag alone establishes neither support nor refusal.
     CodegenOnly,
     /// A tensor edge-policy operation requiring a resolved policy payload during MIR lowering.

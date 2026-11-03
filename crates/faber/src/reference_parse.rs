@@ -1,38 +1,42 @@
-//! Parse exempla `.fab` files into [`crate::explain::Entry`] values.
+//! Extract reference-entry metadata, prose, and examples from exempla `.fab` source strings.
 //!
-//! An exemplum is a corpus `.fab` file whose `+++` frontmatter documents one
-//! or more terms: the frontmatter supplies the structured fields (kind,
-//! category, summary, syntax, aliases, related, grammar) and the body supplies
-//! the prose header and the Faber example. This module defines that schema
-//! and turns one file into one entry; which file explains which term is
-//! decided by `crate::reference`, and indexing and lookup live in
-//! `crate::explain`.
+//! `crate::reference` supplies a source and an exact term from its ownership table; this module
+//! constructs an owned [`crate::explain::Entry`]. One source can supply several entries, but only
+//! the entry matching its primary `term` receives its aliases. Ownership-table construction and
+//! locale projection live in `crate::reference`; `crate::explain` indexes the resulting entries
+//! and validates their replacement and related keys. No compiler arenas or side tables are used.
+//! Redirect construction takes a parsed target and reuses its syntax and first example without
+//! checking that target's identity or canonical flag.
 //!
-//! Callers supply a path label, UTF-8 source, and selected term; no files are opened. Required
-//! metadata, kind spelling, nonempty syntax/body, and the presence of a `fab` fence are checked.
-//! Failures return `ExplainError` with the path label (or `legacy-redirects.toml:<term>`), never
-//! a partial entry. Optional metadata has defaults; unknown frontmatter keys are ignored.
+//! Inputs are a path label for errors, UTF-8 source with first-line `+++` frontmatter, and a
+//! selected term. Delimiter, TOML, required-field, kind, and local content-shape failures return
+//! `ExplainError`, never a partial entry. Success establishes nonempty syntax/summary/body text
+//! and a recognizable `fab` fence, not nonempty summary prose or valid example code. Unknown
+//! frontmatter keys, including `explains`, are ignored; callers establish term ownership.
 //!
-//! This is help-content extraction, not Faber parsing or Markdown validation. It neither compiles
-//! examples nor verifies grammar IDs, aliases, related terms, or canonical targets. `reference`
-//! supplies ownership and redirect targets; `explain` checks registry-wide integrity afterward.
-//! No diagnostics are printed and no process or external tool is started.
+//! This is not a Faber parser or Markdown validator. Leading blank/`#` lines become prose and
+//! the remaining trimmed text becomes a fenced example. Reassembly discards source offsets and
+//! normalizes line endings. Locale text and embedded fences are not escaped, grammar IDs are
+//! unchecked, and registry references are left for the next phase. These operations only construct
+//! in-memory data: they open no files, print no diagnostics, and compile or execute no examples.
 
 use crate::explain::{Entry, ExplainError, Kind};
 use radix::module::driver::split_frontmatter;
 use serde::Deserialize;
 
-/// The documented keys of an exemplum's frontmatter. Every field's effect
-/// is described below; unknown keys are not rejected here (a corpus file may
-/// carry keys for other tools) but they never reach the entry.
+/// Content metadata decoded separately from the compiler's source-file frontmatter schema.
+///
+/// `Option` lets deserialization accept absent keys so entry construction can report missing
+/// required fields with the source label. Optional scalar defaults are applied there; absent
+/// lists deserialize as empty. Unknown keys can serve other corpus tools but never reach the entry.
 #[derive(Debug, Default, Deserialize)]
 struct ExemplaFrontmatter {
-    /// The exemplum's own primary term; its aliases bind only to it (see
-    /// [`entry_from_exempla`]).
+    /// The exemplum's own primary term; only an exact match with the selected term retains
+    /// aliases. Absence is allowed and discards all aliases (see `entry_from_exempla`).
     term: Option<String>,
-    /// Reference-kind spelling, resolved by `parse_exempla_kind`.
+    /// Required, case-sensitive reference-kind spelling, resolved by `parse_exempla_kind`.
     kind: Option<String>,
-    /// Topic bucket shown in listings.
+    /// Required topic bucket shown in listings; empty strings and whitespace are retained.
     category: Option<String>,
     /// Whether this term is current syntax; absent means `true`.
     canonical: Option<bool>,
@@ -53,7 +57,8 @@ struct ExemplaFrontmatter {
     /// These are copied without checking the grammar.
     #[serde(default)]
     grammar: Vec<String>,
-    /// Alternate queries that resolve to the primary term.
+    /// Alternate queries for the primary term, in authored order; absence means none.
+    /// Dropped unless `term` exactly matches the selected entry identity.
     #[serde(default)]
     aliases: Vec<String>,
     /// Cross-reference keys, copied in authored order. Empty means no related keys; registry
@@ -62,28 +67,34 @@ struct ExemplaFrontmatter {
     related: Vec<String>,
 }
 
-/// Parse one exempla file into an explain registry entry.
+/// Parse one exempla source into an owned reference entry with local shape validation.
 ///
-/// `term_override` is the term being explained, taken from the exemplum's
-/// `explains` list: one file may explain several terms, and the entry's term
-/// is the table's, not necessarily the frontmatter's own `term`. The
-/// frontmatter's aliases are kept only when its `term` equals the override —
-/// aliases belong to the file's primary term and must not attach to every
-/// term the file happens to mention. This function does not require the override to appear in
-/// `explains`, so its caller owns that association. `path_label` is only error context.
+/// `term_override` is the exact identity selected from the ownership table's `explains` list,
+/// not necessarily the frontmatter's primary `term`. The caller must establish that association:
+/// this function ignores `explains` and does not consult an ownership table. Aliases attach only
+/// when the primary `term` equals the override, so parsing one source for several terms does not
+/// duplicate its aliases across entries. `path_label` supplies error context, never a file to read.
 ///
-/// Leading blank/`#` lines become prose; the remainder becomes one fenced source example. A
-/// non-`en` locale is preserved in synthesized example frontmatter, not used to parse the text.
-/// `canonical` defaults to true; absent alias/grammar/related lists are empty. Structured
-/// `examples` and `legacy` lists are always empty because examples live in `Entry::body`.
+/// The `+++` opener must occupy the first line, without a BOM or leading blank lines. Leading
+/// blank/`#` lines after frontmatter become prose; remaining text becomes one fenced example.
+/// An absent or exactly `en` locale adds no example frontmatter; any other locale string is
+/// inserted literally, without loading a reader pack or validating its spelling.
+///
+/// `canonical` defaults to true; absent alias/grammar/related lists are empty; absent
+/// `canonical_term` remains `None`, even for a non-canonical entry. Structured `examples` and
+/// `legacy` lists are always empty because example text lives in `Entry::body`. The result owns
+/// its strings independently of `source`. Summary text is trimmed and period-terminated; syntax,
+/// category, term, and reference keys retain authored whitespace. A whitespace-only summary
+/// becomes `.`, and term/category strings have no nonempty check. Stronger editorial validation
+/// and registry-wide key validation remain the caller's responsibility.
 ///
 /// # Errors
 ///
-/// Returns an error when the frontmatter is missing or cannot be split, when it
-/// does not parse as TOML, when it lacks the `kind`, `category`, `summary` or
-/// `syntax` field, when `kind` is unknown, or when the assembled entry fails
-/// local content checks (nonempty syntax/body and a recognizable example fence). Success
-/// does not prove registry references resolve or that the example compiles.
+/// Returns a path-labelled `ExplainError` for missing or structurally invalid frontmatter,
+/// invalid TOML or field types, absent `kind`/`category`/`summary`/`syntax`, an unknown kind, or
+/// failed local shape checks (empty syntax/body or no recognizable example fence). The fence
+/// check searches the whole assembled body, including prose; it neither requires nonempty code
+/// inside the fence nor proves compiler acceptance. No diagnostics are printed.
 pub fn entry_from_exempla(
     path_label: &str,
     source: &str,
@@ -157,13 +168,17 @@ pub fn entry_from_exempla(
 /// nor the entry's canonical flag is checked here. Category, syntax, and related keys are cloned;
 /// the body uses the first canonical `fab` block, falling back to its whole nonempty body.
 /// The result is non-canonical `Kind::Legacy` with `canonical_term = Some(canonical)` and empty
-/// alias/grammar/structured-example/legacy lists. Inputs are not mutated.
+/// alias/grammar/structured-example/legacy lists. Inputs are not mutated, and the returned entry
+/// owns its copied strings independently of the canonical entry. Redirect guidance is normalized
+/// into the summary, while the body uses a fixed replacement notice rather than that message.
 ///
 /// # Errors
 ///
-/// Returns an error if the constructed entry fails validation: empty syntax or
-/// summary after normalization, an empty body, or a body without a recognizable `fab` fence.
-/// Errors carry `legacy-redirects.toml:<redirect_term>`; registry-wide validation happens later.
+/// Returns a labelled `ExplainError` if the copied syntax is empty after trimming or the body
+/// has no recognizable `fab` fence. The fixed replacement notice makes the body nonempty;
+/// normalization likewise makes the summary nonempty even for an empty `message`, without a
+/// prose-quality check. Errors carry `legacy-redirects.toml:<redirect_term>`. No registry
+/// references are resolved or diagnostics printed here; callers still need registry validation.
 pub fn legacy_entry_from_redirect(
     redirect_term: &str,
     canonical: &str,
@@ -195,7 +210,9 @@ pub fn legacy_entry_from_redirect(
 
 /// Assemble the entry body: the prose from the comment header, then the
 /// example source as a fenced `fab` block. Either part may be absent; the
-/// entry validator later refuses a body that is empty or has no example.
+/// entry validator later refuses a body that is empty or has no recognizable example fence.
+/// The example is trimmed before fencing; the prose converter drops blank header lines. Neither
+/// route preserves source byte offsets or trivia suitable for compiler presentation side tables.
 fn build_entry_body(comment_header: &str, fab_source: &str, locale: Option<&str>) -> String {
     let mut body = String::new();
     let prose = comment_header_to_prose(comment_header);
@@ -226,7 +243,8 @@ fn with_source_locale_frontmatter(source: &str, locale: Option<&str>) -> String 
 }
 
 /// Append a fenced `fab` block, guaranteeing a trailing newline inside the
-/// fence even when `code` does not end in one.
+/// fence even when `code` does not end in one. The delimiter is fixed rather than chosen to
+/// avoid backticks inside `code`; later extraction stops at the first closing substring.
 fn push_fab_block(body: &mut String, code: &str) {
     body.push_str("```fab\n");
     body.push_str(code);
@@ -238,7 +256,8 @@ fn push_fab_block(body: &mut String, code: &str) {
 
 /// The body of a redirect entry: one guidance line plus the canonical entry's
 /// first example (or its whole body when it has no fenced example), so asking
-/// about an old spelling still teaches the current one.
+/// about an old spelling still teaches the current one. The first example's existing locale
+/// frontmatter is retained. Names are interpolated as display text, not Markdown-escaped.
 fn legacy_body(redirect_term: &str, canonical: &str, canonical_entry: &Entry) -> String {
     let mut body =
         format!("`{redirect_term}` is not canonical Faber source. Use `{canonical}`.\n\n");
@@ -253,7 +272,8 @@ fn legacy_body(redirect_term: &str, canonical: &str, canonical_entry: &Entry) ->
 /// Split an exemplum body into its leading prose header (blank and `#`
 /// comment lines) and the Faber source that follows. Everything after the
 /// first non-comment, non-blank line is source, including any comment lines
-/// that appear later.
+/// that appear later. Joining `str::lines` with `\n` normalizes CRLF and removes the body's
+/// final line terminator; this is display extraction, not a lossless source transform.
 fn split_header_and_source(body: &str) -> (String, String) {
     let mut header_lines = Vec::new();
     let mut source_lines = Vec::new();
@@ -273,7 +293,9 @@ fn split_header_and_source(body: &str) -> (String, String) {
 }
 
 /// Unwrap the header's `#` comment markers into plain prose lines, dropping
-/// blank lines and any non-comment text.
+/// blank lines and any non-comment text. Only the first `#` is stripped, so additional `#`
+/// characters remain available as Markdown heading markers. Blank paragraph separators in
+/// the original comment header are not preserved.
 fn comment_header_to_prose(header: &str) -> String {
     let mut lines = Vec::new();
     for line in header.lines() {
@@ -317,8 +339,8 @@ fn normalize_summary(summary: &str) -> String {
 
 /// Resolve the frontmatter `kind` spelling to a [`Kind`]. Some spellings map
 /// onto the same kind (`operator-group` is an operator; `existing-home` a
-/// type; `conversio` a conversion) — corpus synonyms, not distinct kinds —
-/// and anything unknown is an error naming the file.
+/// type; `conversio` a conversion) — corpus synonyms, not distinct kinds. Matching is exact,
+/// with no trimming or case folding; an unknown spelling is an error naming the file.
 fn parse_exempla_kind(path_label: &str, value: &str) -> Result<Kind, ExplainError> {
     match value {
         "keyword" => Ok(Kind::Keyword),
@@ -341,6 +363,8 @@ fn parse_exempla_kind(path_label: &str, value: &str) -> Result<Kind, ExplainErro
 /// checks, not proof of a working example, a nonempty code block, valid metadata references,
 /// or compiler acceptance. Callers normalize summaries before this check.
 fn validate_exempla_entry(path_label: &str, entry: &Entry) -> Result<(), ExplainError> {
+    // This is intentionally a local shape check. Resolving related/canonical keys requires
+    // all entries (and, for localized help, their projected spellings), which are not here yet.
     if entry.syntax.trim().is_empty() {
         return Err(ExplainError::new(format!(
             "{path_label}: syntax must not be empty"
@@ -356,6 +380,8 @@ fn validate_exempla_entry(path_label: &str, entry: &Entry) -> Result<(), Explain
             "{path_label}: body must not be empty"
         )));
     }
+    // Search the complete rendered body, not just the source suffix: this recognizes display
+    // content, and can accept a fence supplied by prose rather than executable example text.
     if first_fab_block(&entry.body).is_none() {
         return Err(ExplainError::new(format!(
             "{path_label}: body must contain a fab code example"

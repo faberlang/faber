@@ -7,10 +7,12 @@
 //! Span-bearing adapters expect body-relative byte offsets into the supplied unit's source. They
 //! reread UTF-8 files and peel frontmatter to attach raw-file spans and physical lines. Read
 //! failure keeps the original span without a line; peeling failure assumes zero body offset. A
-//! default span means no location. Validation only bounds-checks the shifted start, so a location
-//! is not proof of source-file provenance after merging. Runner conversion retains message and exit
-//! class, not the runner's original issue/span/arguments. No constructor writes files or emits
-//! output.
+//! default span means no location. Source freshness is not checked against the analyzed snapshot:
+//! callers must keep files unchanged if they require matching excerpts. Validation only bounds-checks
+//! the shifted start, so a location is not proof of source-file provenance after merging. Runner
+//! conversion retains message and exit class, not the runner's original issue/span/arguments. No
+//! constructor writes files or emits output. `Diagnostic::with_source_context` supplies excerpts;
+//! `radix_module::diagnostics` renders the resulting diagnostic values.
 
 use super::{Diagnostic, DiagnosticPhase, Path, RunnerError};
 use radix_mir_lower::lower::MirError;
@@ -37,10 +39,16 @@ pub(super) fn mir_lowering_diag(path: &Path, message: impl Into<String>) -> Diag
 ///
 /// A nonempty issue becomes an `issue` argument. A definition span is stored unchanged as decimal
 /// `definition_start`/`definition_end` arguments, without source lookup or frontmatter adjustment.
+/// These are named facts, not a rendered secondary source label, and carry no definition filename.
 /// A default primary span leaves the diagnostic spanless and avoids file I/O. Otherwise a readable
 /// source supplies the body offset, physical line, and source line; an unreadable source retains
 /// the original body-relative span without line context. Primary-span bounds/provenance are not
 /// checked here: the caller must supply a span for `path` whose shifted offsets fit `u32`.
+/// Source-context extraction can clamp an invalid start for its excerpt while retaining the
+/// out-of-bounds span; receiving line context is not a validity check.
+///
+/// # Panics
+/// Shifting a nondefault span can panic on `u32` overflow when overflow checks are enabled.
 pub(super) fn mir_error_diag(path: &Path, error: MirError) -> Diagnostic {
     let mut diagnostic = mir_lowering_diag(path, error.message);
     if !error.issue.is_empty() {
@@ -68,7 +76,8 @@ pub(super) fn mir_error_diag(path: &Path, error: MirError) -> Diagnostic {
 ///
 /// Returns `None` on any read/UTF-8 failure. A peeling error still returns the raw text with offset
 /// zero rather than adding a second diagnostic while reporting the original MIR failure. With valid
-/// frontmatter, the offset lets body-relative MIR spans index the physical file.
+/// frontmatter, the offset lets body-relative MIR spans index the physical file. The raw text is a
+/// fresh read for each conversion, not the source buffer retained by an earlier compiler phase.
 fn read_unit_source(path: &Path) -> Option<(String, u32)> {
     let raw = std::fs::read_to_string(path).ok()?;
     let offset = radix_module::driver::peel_raw_source(&path.display().to_string(), &raw)
@@ -95,6 +104,10 @@ fn shift_span(span: Span, offset: u32) -> Span {
 /// The EOF guard exists because merged MIR can carry another module's span, but it checks neither
 /// file identity nor the end offset. In-range foreign spans can still be attributed to `path`.
 /// Callers must ensure shifted offsets fit `u32`; this adapter does not validate malformed ranges.
+///
+/// # Panics
+/// The start-bound check and span shift use ordinary `u32` addition, which can panic on overflow
+/// when overflow checks are enabled, before any out-of-file fallback is possible.
 pub(super) fn mir_validation_diag(path: &Path, error: radix_mir::MirValidationError) -> Diagnostic {
     let mut diagnostic = mir_lowering_diag(path, error.message);
     if !error.issue.is_empty() {
@@ -111,6 +124,8 @@ pub(super) fn mir_validation_diag(path: &Path, error: radix_mir::MirValidationEr
                 shift_span(error.span, offset),
             )
         }
+        // Preserve the original coordinates as facts rather than letting source extraction clamp
+        // a foreign span to this file's last line. In-range spans still lack an origin-file check.
         Some(_) => diagnostic
             .with_arg("span_start", error.span.start.to_string())
             .with_arg("span_end", error.span.end.to_string()),
@@ -140,8 +155,8 @@ pub(super) fn runner_diagnostics(path: &Path, errors: Vec<RunnerError>) -> Vec<D
     errors
         .into_iter()
         .map(|error| {
-            // The run's exit status travels with the diagnostic so the caller
-            // that exits the process applies the failure's sysexits class.
+            // Classify before moving the message: exit_status reads structured code/fault facts
+            // that this package-level conversion otherwise drops, not localized message wording.
             let status = error.exit_status().to_string();
             mir_diag(path, error.message).with_arg("exit_status", status)
         })

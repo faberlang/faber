@@ -1,22 +1,28 @@
 //! Lower declaration syntax into item-shaped HIR before typechecking.
 //!
 //! The item dispatcher in `lower/mod.rs` supplies a statement and its matching declaration
-//! payload, using one program's collected/resolved names, interner, and type table. Helpers here
-//! assemble signatures, member ownership, local binding scopes, and bodies; expression, statement,
-//! type, and annotation normalization live in the sibling lowering modules. Type compatibility,
+//! payload: the statement supplies item annotations and the outer span, while the payload
+//! supplies the declaration itself. Both must belong to the lowerer's program and its
+//! collected/resolved names, interner, and type table. Helpers here assemble signatures,
+//! member ownership, local binding scopes, and bodies; expression, statement, type, and
+//! annotation normalization live in the sibling lowering modules. Type compatibility,
 //! interface conformance, and final target legality belong to later semantic passes.
 //!
 //! Existing item and parent-qualified variant `DefId`s are reused where available. Missing entries
 //! fall back to synthetic IDs; parameters, members, and injected bindings also receive fresh IDs.
 //! IDs and symbols are local to this run and its companion arenas, not persistent source keys.
-//! Generic scopes surround the declarations that need them, and callable body scopes bind
-//! parameters before body lowering. Signature types are lowered where supplied, but HIR
-//! expression types may still be absent.
+//! Generic scopes surround the declarations that need them. Standalone callable parameters
+//! enter a local scope incrementally for dependent signature types; methods instead bind the
+//! completed parameter row for their bodies. Helpers balance the scopes they push, but do not
+//! restore the current diagnostic span. Signature types are lowered where supplied; HIR
+//! expression types may still be absent, and absent return/error clauses stay optional.
 //!
 //! Besides returning items, this file interns types and names, registers shared union fields and
 //! conversion pairs in the resolver, and records trivia and authored forms in `HirPresentation`.
 //! Runtime-provided modifier and shader locals are declarations without initializers, not ordinary
 //! uninitialized source variables. Keep the resulting HIR with its resolver, arenas, and sidecar.
+//! These local scopes belong to `Lowerer`, not the resolver; conversion enrollment uses the
+//! resolver's already-active scope rather than opening a callable scope there.
 //!
 //! Invalid declaration shapes accumulate `LowerError`s; most helpers still return `Some(item)`.
 //! Unsupported top-level patterns return `None`; missing initializers produce error expressions.
@@ -24,7 +30,8 @@
 //! `lower_program` does, and inspect `take_errors`: a returned item is not proof of validity. The
 //! semantic coordinator in `lib.rs` stops on lowering errors before typechecking. This phase
 //! performs no file reads or process execution; compile-time initializers and imports remain HIR
-//! for later consumers.
+//! for later consumers. The next semantic phase is `passes/typecheck`; presentation consumers
+//! must also retain the source-form and trivia records established here.
 
 use super::Lowerer;
 use crate::{CommuneField, IndexExpr, NumericWidth, Primitive, Type, TypeId};
@@ -137,8 +144,10 @@ impl Lowerer<'_> {
     /// Allocate a generic row with unconstrained parameters and lowered optional defaults.
     ///
     /// Does not push the row into scope or resolve its bounds. Callers do that afterward, so
-    /// default types lower in the scope that was already active. Missing defaults stay `None`;
-    /// the parser, not this helper, enforces the default's type-versus-size variant.
+    /// default types lower in the scope that was already active. Sibling parameters in this
+    /// newly allocated row are not yet visible to those defaults. Missing defaults stay `None`;
+    /// the parser, not this helper, enforces the default's type-versus-size variant. Even a
+    /// recovered default type leaves its parameter unconstrained until bounds are applied.
     fn lower_type_params(&mut self, params: &[TypeParam]) -> Vec<HirTypeParam> {
         params
             .iter()
@@ -210,6 +219,8 @@ impl Lowerer<'_> {
     /// Returns `None` with `unknown_interface` when lookup fails. A found symbol yields a
     /// reference even if it is not an interface; later validation checks kind and arity.
     /// Selective interface imports are translated from the local binding to the imported ID.
+    /// This lookup uses the resolver, not callable local bindings; failed lookup skips argument
+    /// lowering entirely, while a found name lowers every argument even if one recovers.
     fn lower_contract_ref(
         &mut self,
         contract: &radix_syntax::ContractRefExpr,
@@ -250,6 +261,8 @@ impl Lowerer<'_> {
     /// Axis mode wins over type-position markers; other explicit type markers win over the
     /// syntax parameter mode. Optionality means `sponte` or an authored default, not nullable
     /// type syntax. Defaults lower in the caller's current local scope, before this binding.
+    /// The returned span is the whole parameter span, even when a body alias supplied its name.
+    /// The binding ID is always fresh; duplicate parameter names are not checked here.
     fn lower_param(
         &mut self,
         param: &Param,
@@ -306,6 +319,8 @@ impl Lowerer<'_> {
     /// Synthesize the first `argumenta` binding as a required owned parameter, if present.
     /// `None` means no such modifier, not missing CLI metadata: absent command metadata instead
     /// gives the parameter an `ignotum` type. Binding it into scope remains the caller's work.
+    /// This parameter lives in `HirFunction::cli_args`, outside the ordinary `params` row and
+    /// its parameter-ordinal map.
     fn lower_cli_args_param(&mut self, decl: &FuncDecl) -> Option<HirParam> {
         command_argument_binding(&decl.modifiers).map(|ident| HirParam {
             def_id: self.next_def_id(),
@@ -322,7 +337,9 @@ impl Lowerer<'_> {
 
     /// Bind named runtime modifiers in the active local scope before lowering the body.
     /// Records presentation kinds by fresh definition ID and returns bindings in source order.
-    /// The caller must have pushed a scope and later materialize these bindings in body HIR.
+    /// The caller must have pushed a scope and materialize these bindings if a body exists.
+    /// Binding still occurs for declaration-only callables, so presentation entries do not by
+    /// themselves prove that a runtime-provided local statement was emitted.
     fn bind_modifier_locals(
         &mut self,
         modifiers: &[radix_syntax::FuncModifier],
@@ -505,7 +522,10 @@ impl Lowerer<'_> {
     ///
     /// Preserve mutability, await posture, and any explicit type (`None` means no annotation).
     /// Compile-time declarations lower their initializer through the compile-time path and
-    /// carry a `statica` marker; other declarations use ordinary expression lowering.
+    /// carry a `statica` marker; other declarations use ordinary expression lowering. This
+    /// builds a `HirConst` even for mutable declarations; the item shape does not itself prove
+    /// compile-time evaluation. Assignment-form await syntax is recorded separately by DefId
+    /// for re-emission, while semantic await posture remains on the constant.
     ///
     /// # Errors
     ///
@@ -572,11 +592,13 @@ impl Lowerer<'_> {
 
     /// Lower a standalone callable, establishing signature and body scopes in declaration order.
     ///
-    /// Earlier runtime parameters are bound after their own types lower, allowing later shapes
-    /// and return/error contracts to reference their IDs. Body aliases determine local names.
-    /// Generic bounds and annotation domains are applied before parameters; CLI arguments and
-    /// named modifiers receive synthetic bindings. Shader annotations inject typed stage locals.
-    /// Parameter ordinals and lexical scopes are restored after body lowering.
+    /// Earlier runtime parameters are bound after their own types and defaults lower, allowing
+    /// later shapes and return/error contracts to reference their IDs. Body aliases determine
+    /// local names. Annotation normalization precedes generic allocation; generic bounds and
+    /// annotation-derived domains are then applied before parameters. CLI arguments and named
+    /// modifiers receive synthetic bindings. Shader annotations inject typed stage locals only
+    /// on this standalone path, not on the class-method path. Parameter ordinals and lexical
+    /// scopes are restored after body lowering.
     ///
     /// Always returns `Some`. Missing body means a declaration-only callable; missing return or
     /// error type means no authored clause, not a typecheck failure. Kernel-head syntax is
@@ -588,6 +610,10 @@ impl Lowerer<'_> {
     /// Bounds, annotation constraints, signature/body lowering, posture conflicts, and conversion
     /// enrollment can record diagnostics without discarding the item. Device-role exclusivity
     /// is not established here; later MIR lowering can still reject conflicting roles.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an ordinary parameter's zero-based ordinal exceeds `u32::MAX`.
     pub fn lower_functio(&mut self, stmt: &Stmt, decl: &FuncDecl) -> Option<HirItem> {
         let def_id = self.def_id_for(decl.name.name);
 
@@ -599,6 +625,8 @@ impl Lowerer<'_> {
         }
 
         let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
+        // The ordinary row gets a separate ordinal namespace from any enclosing callable.
+        // The synthesized CLI argument is not a member of this row.
         let previous_parameter_ordinals = std::mem::take(&mut self.parameter_ordinals);
         let mut type_params = self.lower_type_params(&decl.type_params);
         self.push_type_params(
@@ -614,8 +642,11 @@ impl Lowerer<'_> {
         self.push_scope();
         let mut params = Vec::new();
         for (ordinal, param) in decl.params.iter().enumerate() {
-            let lowered =
-                self.lower_param(param, true, Some(HirTypeSlot::Parameter(ordinal as u32)));
+            let lowered = self.lower_param(
+                param,
+                true,
+                Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
+            );
             self.bind_local(lowered.name, lowered.def_id);
             self.parameter_ordinals
                 .insert(lowered.def_id, u32::try_from(ordinal).unwrap_or(u32::MAX));
@@ -682,7 +713,8 @@ impl Lowerer<'_> {
         let (nucleum_entry, nucleum_fragment) =
             Self::nucleum_role_bits(&annotations, self.interner);
         let mut body = body.map(|body| self.prepend_modifier_locals(body, modifier_locals));
-        // Modifier locals sit innermost; stage I/O is prepended after them.
+        // Fragment declarations are inserted last and therefore appear first. Reversing each
+        // group preserves its internal order; all stage I/O precedes modifiers and source locals.
         if let Some(ref mut body) = body {
             self.prepend_runtime_provided_locals(body, vertex_locals.into_iter().rev());
             self.prepend_runtime_provided_locals(body, fragment_locals.into_iter().rev());
@@ -736,11 +768,13 @@ impl Lowerer<'_> {
 
     /// Derive a directed type pair from an annotated standalone callable and enroll it.
     ///
-    /// Validation order is generic-row rejection, one ordinary parameter plus an explicit
-    /// return type, syntactic mutation rejection, self-pair rejection, orphan ownership, then
-    /// registry enrollment. A missing body skips the mutation check; this does not prove that
-    /// called functions are effect-free. Any failure diagnoses and returns without adding a row.
-    /// Duplicate and builtin-shadow conflicts retain both spans. Enrollment does not remove or
+    /// Validation order is generic-row rejection, exactly one ordinary-row parameter plus an
+    /// explicit return type, syntactic mutation rejection, self-pair rejection, orphan ownership,
+    /// then registry enrollment. The separate CLI parameter is not counted; parameter mode,
+    /// optionality, and error/posture flags are not checked here. A missing body skips the
+    /// mutation check; this does not prove that called functions are effect-free. Any failure
+    /// diagnoses and returns without adding a row. Duplicate and builtin-shadow conflicts
+    /// retain both spans. Enrollment uses the resolver's current scope and does not remove or
     /// rewrite the ordinary callable, whether it succeeds or fails.
     fn enroll_conversio_function(
         &mut self,
@@ -794,13 +828,20 @@ impl Lowerer<'_> {
     /// Field defaults use compile-time initializer lowering regardless of field modifier;
     /// member trivia and authored field types are recorded on the presentation sidecar.
     /// The `annotatio` marker is omitted from item annotations because contract collection has
-    /// already consumed it. Empty member lists remain valid empty HIR collections here.
+    /// already consumed it. Other class annotations lower directly, without item-level
+    /// authored annotation-type capture. Empty member lists remain empty HIR collections here.
+    /// Fields and methods retain source order within their separate rows, not a combined
+    /// interleaving; trivia ownership uses their individual definition IDs.
     ///
     /// # Errors
     ///
     /// Always returns `Some`, including after diagnostics for unsupported type-declaration
     /// bounds, unknown contract names, or member lowering failures. Unknown contracts are
     /// omitted from `implements`; contract validity and conformance wait for typechecking.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a method parameter's zero-based ordinal exceeds `u32::MAX`.
     pub fn lower_gens(&mut self, stmt: &Stmt, decl: &ClassDecl) -> Option<HirItem> {
         let def_id = self.def_id_for(decl.name.name);
         // Every class method has an implicit receiver, even when no source
@@ -912,6 +953,9 @@ impl Lowerer<'_> {
     ///
     /// A fresh method ID owns merged member/function trivia and any kernel-head witness.
     /// Modifier locals are materialized only when a body exists; no CLI parameter is generated.
+    /// This helper neither populates a method-specific parameter-ordinal map nor injects shader
+    /// locals, even if normalized annotations set shader-stage flags on the resulting function.
+    /// Return/error types use signature lowering without authored-type presentation capture.
     fn lower_gens_method(
         &mut self,
         struct_def_id: DefId,
@@ -933,10 +977,13 @@ impl Lowerer<'_> {
             params.push(self.lower_param(
                 param,
                 true,
-                Some(HirTypeSlot::Parameter(ordinal as u32)),
+                Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
             ));
         }
 
+        // Keep the enclosing class's generic row active across the method signature, but limit
+        // `ego` and parameter name bindings to its body. Free functions use a different scope
+        // order so earlier parameters can appear in later dependent signature positions.
         self.push_scope();
         for param in &params {
             self.bind_local(param.name, param.def_id);
@@ -1007,6 +1054,8 @@ impl Lowerer<'_> {
     /// Discriminants and the authored enumeration form live in `presentation.ordo_enums`, not
     /// in semantic variant fields. Variant IDs prefer the resolver's parent-qualified entries;
     /// variant trivia is attached by those IDs. The generic and shared-field rows are empty.
+    /// Semantic variants carry no discriminant here: consumers reconstructing the authored
+    /// enumeration form need the matching presentation sidecar, not just `HirEnum`.
     ///
     /// # Errors
     ///
@@ -1116,8 +1165,9 @@ impl Lowerer<'_> {
     ///
     /// The generic row encloses both shared-field and variant type lowering. Shared fields are
     /// cloned into the resolver under the union ID and retained separately from variant payloads
-    /// in HIR; neither row is expanded into the other. Source order and member trivia survive.
-    /// This declaration contributes shape only, not conversion registry entries.
+    /// in HIR; neither row is expanded into the other. Source order is preserved in each row,
+    /// and member trivia survives. Shared-field lookup is registered before variant types
+    /// lower. This declaration contributes shape only, not conversion registry entries.
     ///
     /// # Errors
     ///
@@ -1225,7 +1275,11 @@ impl Lowerer<'_> {
                 .iter()
                 .enumerate()
                 .map(|(ordinal, param)| {
-                    self.lower_param(param, false, Some(HirTypeSlot::Parameter(ordinal as u32)))
+                    self.lower_param(
+                        param,
+                        false,
+                        Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
+                    )
                 })
                 .collect(),
             ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
@@ -1239,12 +1293,18 @@ impl Lowerer<'_> {
     ///
     /// Methods receive fresh IDs even without bodies, allowing member trivia to refer to them.
     /// Empty generic/method rows are retained. This constructs the contract shape only;
-    /// implementation conformance is checked later against analyzed types.
+    /// implementation conformance is checked later against analyzed types. Item annotations
+    /// remain on the interface, while method annotations are projected into availability and
+    /// callable posture rather than retained as full records.
     ///
     /// # Errors
     ///
     /// Always returns `Some`. Unsupported type-declaration bounds, annotation/posture conflicts,
     /// and signature-type errors record diagnostics without discarding the interface.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a method parameter's zero-based ordinal exceeds `u32::MAX`.
     pub fn lower_implendum(&mut self, stmt: &Stmt, decl: &InterfaceDecl) -> Option<HirItem> {
         let def_id = self.def_id_for(decl.name.name);
         let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
@@ -1296,7 +1356,9 @@ impl Lowerer<'_> {
 
     /// Lower an alias body with its own generic row in scope and capture its authored type form.
     /// The item retains both the alias name and semantic target type; it is not expanded into
-    /// a nominal struct or enum declaration. An empty row means a non-generic alias.
+    /// a nominal struct or enum declaration. An empty row means a non-generic alias. The target
+    /// is lowered in ordinary type position, so return-slot hole restrictions are not enabled
+    /// merely because this alias may later be used as a callable return type.
     ///
     /// # Errors
     ///
@@ -1366,10 +1428,11 @@ impl Lowerer<'_> {
                     .source_alias
                     .as_ref()
                     .map_or(name, |ident| ident.name);
+                let ordinal = crate::ordinal_u32(order);
                 let ty = self.lower_authored_type(
                     radix_hir::HirTypeSite {
                         owner: radix_hir::HirOwnerRef::Def(def_id),
-                        slot: HirTypeSlot::Field(order as u32),
+                        slot: HirTypeSlot::Field(ordinal),
                     },
                     &column.ty,
                     false,
@@ -1381,7 +1444,7 @@ impl Lowerer<'_> {
                     source,
                     ty,
                     nullable,
-                    order: u32::try_from(order).expect("schema column count exceeds u32::MAX"),
+                    order: ordinal,
                 }
             })
             .collect();
@@ -1408,6 +1471,9 @@ impl Lowerer<'_> {
     /// Kernel-glob imports instead expand a named alias into manifest namespaces and never set
     /// the selective flag. Path, visibility, and optional target spelling are carried verbatim;
     /// no package/provider loading, filesystem access, or target qualification occurs here.
+    /// The caller normally uses `lower_program`, whose kernel-glob pre-scan establishes stable
+    /// `(alias, module)` IDs before imports and qualified uses lower. Calling this helper alone
+    /// without that setup can synthesize bindings without establishing those lookup entries.
     ///
     /// # Errors
     ///
@@ -1576,6 +1642,12 @@ fn command_argument_binding(
 /// foreign. All other carriers, including aliases and applied types, count as non-foreign
 /// here without recursively inspecting their contents. This is an ownership admission check,
 /// not pair selection or equality; it does not mutate the registry or emit diagnostics.
+///
+/// # Panics
+///
+/// Panics if an inspected type ID is outside `types`; the destination is inspected only when
+/// the source is foreign. In-range IDs from a different type table are not detected and can
+/// silently classify the wrong nominal definition.
 pub(crate) fn conversion_pair_is_orphan(
     resolver: &crate::Resolver,
     types: &crate::TypeTable,

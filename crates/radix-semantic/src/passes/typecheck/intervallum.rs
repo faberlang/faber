@@ -24,7 +24,6 @@ const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_u
 const ISSUE_INTERVALLUM_BOUND_REQUIRED: &str = "intervallum_bound_required";
 const ISSUE_INTERVALLUM_TARGET_NOT_RANGE: &str = "intervallum_target_not_range";
 const ISSUE_INTERVALLUM_LONGITUDO_BOUND: &str = "intervallum_longitudo_bound";
-const ISSUE_INTRA_REQUIRES_INTERVALLUM_RANGE: &str = "intra_requires_intervallum_range";
 const ISSUE_RANGE_OPERAND_TYPE_MISMATCH: &str = "range_operand_type_mismatch";
 const ISSUE_RANGE_OPERAND_MUST_BE_NUMERIC: &str = "range_operand_must_be_numeric";
 
@@ -268,29 +267,18 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Validate membership of a value in an interval without computing a result.
+    /// Validate a value against a known interval bound without computing a result.
     ///
-    /// `rhs_ty` must resolve to an interval; otherwise the diagnostic uses
-    /// `rhs_span` and checking stops here. The left operand must be an admitted
-    /// interval bound type (or an inference variable) and is assignment-unified
-    /// with the interval's bound at `lhs_span`. `ops` uses this for `intra` and
-    /// range membership. No stride or dynamic containment test is performed.
-    pub fn check_intra_operand(
+    /// Membership dispatch has already established the right operand's interval
+    /// type and supplies its `bound`. The left operand must be an admitted interval
+    /// bound type (or an inference variable) and is assignment-unified with `bound`
+    /// at `lhs_span`. No stride or dynamic containment test is performed.
+    pub fn check_range_membership_operand(
         &mut self,
         lhs_ty: TypeId,
-        rhs_ty: TypeId,
+        bound: TypeId,
         lhs_span: radix_lexer::Span,
-        rhs_span: radix_lexer::Span,
     ) {
-        let Some(bound) = self.intervallum_bound_type(rhs_ty) else {
-            self.error_issue(
-                SemanticErrorKind::TypeMismatch,
-                ISSUE_INTRA_REQUIRES_INTERVALLUM_RANGE,
-                rhs_span,
-            );
-            return;
-        };
-
         let resolved_lhs = self.resolve_inferred_type(lhs_ty);
         if !self.is_infer(resolved_lhs) && !is_intervallum_bound_type(self.types, resolved_lhs) {
             self.invalid_operand_types(ISSUE_RANGE_OPERAND_MUST_BE_NUMERIC, lhs_span);

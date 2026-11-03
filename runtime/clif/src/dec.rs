@@ -243,6 +243,26 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_binary(
     make(arena, carrier, scale)
 }
 
+/// Exact sum of a decimal list; an empty list returns decimal zero.
+///
+/// # Safety
+///
+/// `list` is a live runtime list whose elements are decimal handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_sum_dec(
+    arena: *const super::Arena,
+    list: *const super::List,
+) -> *const u8 {
+    let mut total = (0, STORED_SCALE);
+    for &(_, bits) in &unsafe { super::list_ref(list) }.items {
+        let value = unsafe { parts(bits as *const u8) };
+        let (left, right, scale) = align(total, value);
+        total = (left.checked_add(right).unwrap_or_else(overflow), scale);
+    }
+    // Keep the wide exact total even when it exceeds a stored d64's range.
+    make(arena, total.0, total.1)
+}
+
 /// `-value`.
 ///
 /// # Safety
@@ -557,3 +577,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_to_int(
     set_status(0);
     i64::try_from(rounded).unwrap_or(0)
 }
+
+#[cfg(test)]
+#[path = "dec_test.rs"]
+mod dec_test;

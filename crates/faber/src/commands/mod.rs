@@ -1,7 +1,22 @@
-//! CLI dispatch and shared command-boundary policy for the `faber` binary.
+//! CLI dispatch, source-inspection adapters, and shared process policy for `faber`.
 //!
-//! Package and radix-delegated commands are dispatched here; Faber-specific
-//! handlers live in [`init`], [`explain`], `run`, and `test`.
+//! `cli` supplies clap-validated argument records. This module selects single-source versus
+//! package routes, checks command/feature restrictions, and adapts arguments to compiler services
+//! or neighbouring command modules. Package discovery/build policy lives in `faber_cli::package`;
+//! parsing, semantic analysis, HIR/MIR construction, and target emission live behind `radix`.
+//! Inspection text and diagnostics arrive as service results, not independently assembled IR or
+//! side tables. HIR inspection is lowering-only; MIR inspection uses analyzed source.
+//!
+//! Dispatch configures process-wide library lookup before invoking a handler. The `-c` evaluation
+//! shortcut in `run` bypasses that dispatch setup and delegates directly to the evaluator. Target
+//! identity, compiled-in availability, and artifact versus in-memory routes are separate checks;
+//! selecting a target alone does not prove build, package, or execution support.
+//!
+//! Handlers print to standard streams and may read/write files, launch tools, or run user code.
+//! Failures normally print diagnostics and terminate with `faber_cli::exit_status` classification;
+//! source inspections may print partial text before a failure exit. `run` returns only on normal
+//! completion, not a reusable compilation result. Source emission continues in `emit`, rewriting
+//! in `format`/`convert`, and execution in the feature-gated `run` module.
 
 mod archive;
 mod check_air;
@@ -254,10 +269,11 @@ pub(super) fn eprint_compile_diagnostics(diagnostics: &[radix::module::diagnosti
     }
 }
 
-/// Render a failed input read as a structured I/O diagnostic and exit with `NO_INPUT`.
+/// Render a failed input read as a structured I/O diagnostic and exit with its classified status.
 ///
-/// `path` is absolutized for diagnostic context; `err` need not be a missing-file error. The
-/// diagnostic carries path facts separately so the plain renderer does not duplicate the location.
+/// `path` is absolutized for diagnostic context; `err` need not be a missing-file error. Ordinary
+/// source reads classify as `NO_INPUT`, but a manifest path can classify as `CONFIG`. Path facts
+/// remain structured so the plain renderer does not duplicate the location.
 pub(super) fn eprint_io_error(path: &std::path::Path, err: &std::io::Error) -> ! {
     let path = package::absolutize_path(path);
     let diagnostic = radix::module::diagnostics::Diagnostic::io_error(&path, err);
@@ -326,6 +342,8 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
 ///
 /// Embedded library fallback is enabled only for commands that opt into it. Individual arms adapt
 /// product arguments to typed services and retain their own feature, input-shape, and exit policy.
+/// This consumes the parsed command once: configuration must precede handlers that may discover
+/// imports, even if they perform no final code generation.
 fn dispatch(command: Command) {
     let (flag, probe) = command.library_home_inputs();
     faber_cli::library::configure_library_home(flag.as_deref(), probe.as_deref());
@@ -446,6 +464,8 @@ fn dispatch(command: Command) {
                 #[cfg(feature = "mir-llvm")]
                 cuda_descriptor: None,
             };
+            // Availability is not a routing decision: even a known target can be absent from this
+            // binary. Refuse it before choosing Faber-source, package, or single-file emission.
             if !package::target_gate::target_compiled_in(emit_command.target) {
                 package::target_gate::exit_target_not_in_this_build(emit_command.target);
             }
@@ -511,8 +531,9 @@ fn dispatch(command: Command) {
 /// Route checking to package analysis or the single-source adapter after validating CLI policy.
 ///
 /// Target, lowering, and device advice require path-backed input. AIR advice keeps regular files on
-/// the single-source route and refuses forced packages or non-file package shapes. JSON output is
-/// passed only to that advisory route. Package compilation and optional target refusals remain in
+/// the single-source route and refuses forced packages or non-file package shapes. AIR JSON output
+/// is passed only to the single-source advisory route; device advice receives its own JSON flag on
+/// the package route. Package compilation and optional target refusals remain in
 /// `faber_cli::package`; this function neither lowers nor executes a program itself.
 fn cmd_check(args: crate::cli::CheckArgs) {
     reject_reader_locale_without_package(args.locale.as_deref(), &args.input, args.package);
@@ -959,6 +980,11 @@ fn single_file_locale_config(input: &[String]) -> radix::module::Config {
 
 /// Check one UTF-8 source and apply warning denial before deciding success.
 ///
+/// Input and rendering policy are not symmetric here: reader selection uses
+/// `single_file_locale_config`, but diagnostic rendering passes no locale pack and does not load
+/// `command.diagnostics_locale`. Warning denial is applied to the service diagnostics before the
+/// final success test; AIR advice, when requested, is a separate analysis invocation.
+///
 /// `air` requests a separate advisory report if its analysis produces rows; `json` selects its
 /// line-delimited representation and has no effect without `air`. Advice does not change semantic
 /// success. Diagnostics go to stderr, advice to stdout, and `ok` goes to stderr only when both the
@@ -998,6 +1024,8 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
             eprint_write_error(std::path::Path::new("<stdout>"), &err);
         }
     }
+    // A successful service flag predates warning denial. Recheck the now-promoted diagnostics so
+    // a denied warning cannot reach the success message.
     let success = result.success
         && !result
             .diagnostics

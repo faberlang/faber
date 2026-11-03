@@ -8,8 +8,8 @@ fn raised_error_is_handed_out_once() {
         current: None,
         pulled: 0,
         read: 0,
-        raised: Some(Value::Str("nulla".to_owned())),
+        raised: Some(Value::Str("nulla".into())),
     })));
-    assert_eq!(cursor.take_raised(), Some(Value::Str("nulla".to_owned())));
+    assert_eq!(cursor.take_raised(), Some(Value::Str("nulla".into())));
     assert_eq!(cursor.take_raised(), None);
 }

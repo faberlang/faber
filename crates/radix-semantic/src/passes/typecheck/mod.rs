@@ -207,6 +207,9 @@ pub mod json_genus;
 pub mod littera_conversio;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
+mod lockstep_shape;
+#[cfg(test)]
+mod lockstep_shape_test;
 /// Lexical binding lookup, diagnostic construction, and semantic type predicates.
 pub mod lookup;
 mod loop_shape;
@@ -638,6 +641,8 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Backend target selected for target-aware availability gates.
     pub target: Target,
+    /// Whether backend-specific refusals apply, independently of rewrite policy.
+    pub check_backend: bool,
 
     /// Enum variant payload types keyed by variant definition.
     pub variant_fields: FxHashMap<DefId, Vec<TypeId>>,
@@ -917,6 +922,7 @@ pub(crate) fn typecheck_with_config(
     tensor_edge_policies: &mut crate::TensorEdgePolicyTable,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
+    checker.check_backend = !config.defer_backend_checks;
     checker.locale_pack = config.locale_pack.as_ref();
     checker.source_text.clone_from(&config.source_text);
     if let Some(lanes) = lanes {
@@ -944,6 +950,10 @@ pub(crate) fn typecheck_with_config(
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
+    // LLVM field layout consumes concrete nullable carriers even when no
+    // expression reads the optional field. Finalize after checking so local and
+    // imported generic applications are both present in the type arena.
+    checker.finalize_applied_nullable_fields();
     // Generic policy forwarding can depend on bodies declared later in the module.
     checker.discharge_tensor_edge_policy_obligations(hir);
     if let Some(presentation) = presentation {
@@ -1056,6 +1066,7 @@ impl<'a> TypeChecker<'a> {
             unavailable_functions: FxHashMap::default(),
             unavailable_methods: FxHashMap::default(),
             target,
+            check_backend: true,
             variant_fields: FxHashMap::default(),
             variant_field_names: FxHashMap::default(),
             variant_parent: FxHashMap::default(),

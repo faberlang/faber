@@ -1246,7 +1246,7 @@ impl Parser {
     ///
     /// Consumes at most one postfix update marker after the expression. The syntax parser
     /// does not establish that the target is an assignable place; analysis must do that.
-    /// Expression errors propagate, and absence of an update marker is an ordinary ExprStmt.
+    /// Expression errors propagate, and absence of an update marker is an ordinary `ExprStmt`.
     pub(super) fn parse_expr_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let expr = self.parse_expression()?;
         match self.peek().kind {

@@ -59,15 +59,26 @@ fn stores(
 ) {
     let mut types = TypeTable::new();
     let slot = types.ranged_int(policy, width, lo, hi);
-    let context = MirValidationContext::new(&types);
+    stores_in(&types, slot, HirStoreKind::Declaration, cases);
+}
+
+fn stores_in(
+    types: &TypeTable,
+    slot: TypeId,
+    kind: HirStoreKind,
+    cases: &[(Value, Result<Value, &str>)],
+) {
+    let context = MirValidationContext::new(types);
     let mut program = MirProgram::new();
     program.functions.push(make_function());
     let mut host = crate::host::BufferHost::default();
     let interner = Interner::new();
-    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    let mut runner = Runner::new(&program, &context, types, &interner, &mut host);
     let function = program.functions.first().expect("the canonical function");
     runner.push_frame(function.id, MirBlockId(0));
-    let conversion = store_convert(slot);
+    let mut conversion = store_convert(slot);
+    conversion.store.as_mut().expect("store site").kind = kind;
+    conversion.source_ty = MirType::semantic(types.ranged_int_base_existing(slot));
     for (index, (input, expected)) in cases.iter().enumerate() {
         runner
             .frames
@@ -212,4 +223,72 @@ fn an_inf_beyond_the_carriers_follows_the_range_policy() {
         (0, 7),
         &[(beyond, Err("trapping<u32, 0‥8>"))],
     );
+}
+
+#[test]
+fn size_witness_range_resolved_affine_end_reaches_every_store_policy() {
+    use radix_syntax::{GenericArgExpr, Ident, RangeArgExpr, RangeBoundExpr, RangeKind};
+    let mut interner = Interner::new();
+    let params = [
+        GenericArgExpr::Name(Ident {
+            name: interner.intern("i32"),
+            span: Span::default(),
+        }),
+        GenericArgExpr::Range(RangeArgExpr {
+            lo: RangeBoundExpr::Literal {
+                value: 1,
+                span: Span::default(),
+            },
+            hi: RangeBoundExpr::Affine {
+                name: Ident {
+                    name: interner.intern("A"),
+                    span: Span::default(),
+                },
+                lifted: false,
+                offset: -1,
+                span: Span::default(),
+            },
+            kind: RangeKind::Exclusive,
+            sized: false,
+            span: Span::default(),
+        }),
+    ];
+    for (policy, cases) in [
+        (
+            IntPolicy::Trapping,
+            vec![
+                (Value::Int(1), Ok(Value::Int(1))),
+                (Value::Int(6), Ok(Value::Int(6))),
+                (Value::Int(7), Err("trapping<i32, 1‥7>")),
+                (Value::Int(0), Err("trapping<i32, 1‥7>")),
+            ],
+        ),
+        (
+            IntPolicy::Wrapping,
+            vec![
+                (Value::Int(7), Ok(Value::Int(1))),
+                (Value::Int(0), Ok(Value::Int(6))),
+            ],
+        ),
+        (
+            IntPolicy::Saturating,
+            vec![
+                (Value::Int(7), Ok(Value::Int(6))),
+                (Value::Int(0), Ok(Value::Int(1))),
+            ],
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let slot = radix_types::lower_ranged_word_with_sizes(
+            policy,
+            &params,
+            &interner,
+            &mut types,
+            &mut |_| Some(8),
+            &mut |issue| panic!("unexpected lowering issue: {issue:?}"),
+        )
+        .expect("ranged syntax");
+        stores_in(&types, slot, HirStoreKind::Declaration, &cases);
+        stores_in(&types, slot, HirStoreKind::Argument, &cases);
+    }
 }

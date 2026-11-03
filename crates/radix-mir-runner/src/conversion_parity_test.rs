@@ -199,7 +199,7 @@ fn conversion_arm_call_runs_once_only_on_propagate_error_path() {
     );
     assert_eq!(
         runner.return_error,
-        Some(Value::Str("raw-source-error".to_owned()))
+        Some(Value::Str("raw-source-error".into()))
     );
 
     runner.push_frame(MirFunctionId(4), MirBlockId(0));
@@ -506,14 +506,14 @@ fn run_bounded_ascii_resize(
         recovery,
         struct_defaults: Vec::new(),
     };
-    runner.eval_runtime_convert(&conversion, Value::Str(text.to_string()), span())
+    runner.eval_runtime_convert(&conversion, Value::Str(text.to_string().into()), span())
 }
 
 /// A bounded ascii grows into a larger capacity with the same text.
 #[test]
 fn bounded_ascii_resize_grows() {
     let result = run_bounded_ascii_resize(8, "ab", None).expect("fits capacity 8");
-    assert_eq!(result, Value::Str("ab".to_string()));
+    assert_eq!(result, Value::Str("ab".to_string().into()));
 }
 
 /// A source over the target capacity takes the `⊥` recovery value.

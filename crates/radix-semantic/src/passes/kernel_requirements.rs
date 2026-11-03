@@ -256,9 +256,9 @@ pub struct KernelTrappingStore {
 }
 
 /// Why a device cannot admit the body under the portable profile. Variants
-/// are facts, not diagnostics: only the subset `language_failure` recognizes
-/// becomes a check-time error; the rest stay per-target capability facts in
-/// the report.
+/// are facts, not diagnostics: only failures that are impossible on every
+/// target become check-time errors; backend width support remains a
+/// per-target capability fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KernelRequirementFailure {
     /// The kernel, or a kernel it transitively calls, sits on a call cycle.
@@ -282,8 +282,7 @@ pub enum KernelRequirementFailure {
         /// The width no lane of this target carries.
         width: NumericWidth,
     },
-    /// The same refusal for a float width the target does not carry; `f64`
-    /// is the language-rule case.
+    /// The same target-specific refusal for a float width the target does not carry.
     UnsupportedFloatWidth {
         /// Where the width is needed.
         span: Span,
@@ -355,8 +354,6 @@ pub enum KernelRequirementFailure {
     },
 }
 
-/// Issue: `f64` is not a kernel value.
-pub const ISSUE_F64: &str = "nucleum_f64";
 /// Issue: an exact intermediate is provably beyond the 64-bit integer range
 /// or, for `d64`, a constant operation is provably beyond the 128-bit carrier.
 pub const ISSUE_WIDE_INTERMEDIATE: &str = "nucleum_wide_intermediate";
@@ -428,15 +425,6 @@ fn language_failure(
     widths: &[KernelWidthRequirement],
 ) -> Option<LanguageDiagnostic> {
     match failure {
-        KernelRequirementFailure::UnsupportedFloatWidth { span, width }
-            if *width == NumericWidth::F64 =>
-        {
-            Some(LanguageDiagnostic {
-                issue: ISSUE_F64,
-                span: *span,
-                args: vec![("width", width.faber_marker().to_string())],
-            })
-        }
         KernelRequirementFailure::IntermediateOutOfRange { span, range } => {
             Some(LanguageDiagnostic {
                 issue: ISSUE_WIDE_INTERMEDIATE,
@@ -1624,9 +1612,9 @@ fn device_target_index(target: Target) -> usize {
 /// [`Target::supports_wide_kernel_values`] holds; wrapping words only where
 /// [`Target::supports_wrapping_kernel_integers`] holds. A saturating width
 /// passes here but is separately refused by the deferred-lowering row
-/// `target_rows` adds. Floats: `f32` everywhere, `f16`/`bf16` on device
-/// targets, `f64` nowhere — it is the [`ISSUE_F64`] language rule. No target
-/// carries a policy float.
+/// `target_rows` adds. Floating point has `f32` everywhere and `f16`/`bf16` on device targets.
+/// There is no `f64` in the current portable AMD/Metal/WGSL rows. It is a legal kernel value;
+/// native CUDA and CPU routes do not use these portable rows. No target carries a policy float.
 fn supports_width(target: Target, requirement: &KernelWidthRequirement) -> bool {
     match requirement.primitive {
         Primitive::Numerus => {
@@ -2386,10 +2374,10 @@ impl BodyFacts<'_> {
                 *op,
                 source,
                 coordinates,
-                group,
-                binding,
-                body,
-                identity,
+                group.as_deref(),
+                binding.as_ref(),
+                body.as_ref(),
+                identity.as_deref(),
             ),
             HirExpressionKind::Scan {
                 op,
@@ -2400,7 +2388,15 @@ impl BodyFacts<'_> {
                 binding,
                 body,
                 ..
-            } => self.evaluate_scan(expr, *op, source, coordinates, group, *binding, body),
+            } => self.evaluate_scan(
+                expr,
+                *op,
+                source,
+                coordinates,
+                group.as_deref(),
+                *binding,
+                body,
+            ),
             HirExpressionKind::Array(elements) => self.evaluate_array_elements(expr.id, elements),
             HirExpressionKind::Si {
                 cond,
@@ -2654,10 +2650,10 @@ impl BodyFacts<'_> {
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
         coordinates: &[(DefId, Symbol)],
-        group: &Option<Box<HirExpression>>,
-        binding: &Option<(DefId, Symbol)>,
-        body: &Option<HirBlock>,
-        identity: &Option<Box<HirExpression>>,
+        group: Option<&HirExpression>,
+        binding: Option<&(DefId, Symbol)>,
+        body: Option<&HirBlock>,
+        identity: Option<&HirExpression>,
     ) -> AbstractRange {
         use radix_hir::HirReductionOp as Op;
         if let Some(identity) = identity {
@@ -2666,7 +2662,7 @@ impl BodyFacts<'_> {
         if let (Some((binding, _)), Some(body)) = (binding, body) {
             // The term's `redde` returns the term, not the kernel result.
             let return_type = self.return_type.take();
-            self.visit_tensor_loop(source, coordinates, *binding, body, group.as_deref());
+            self.visit_tensor_loop(source, coordinates, *binding, body, group);
             self.return_type = return_type;
         } else {
             self.evaluate(source);
@@ -2742,11 +2738,11 @@ impl BodyFacts<'_> {
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
         coordinates: &[(DefId, Symbol)],
-        group: &Option<Box<HirExpression>>,
+        group: Option<&HirExpression>,
         binding: (DefId, Symbol),
         body: &HirBlock,
     ) -> AbstractRange {
-        self.visit_tensor_loop(source, coordinates, binding.0, body, group.as_deref());
+        self.visit_tensor_loop(source, coordinates, binding.0, body, group);
         let declared = expr.ty.map_or_else(AbstractRange::unknown, |ty| {
             AbstractRange::from_type(ty, self.types)
         });

@@ -67,7 +67,7 @@ pub enum Target {
     /// Free Pascal source from analyzed HIR (`pascal`).
     /// The `hir-pascal` feature is outside the consumer `full-targets` sets.
     HirPascal,
-    /// GnuCOBOL free-format source from analyzed HIR (`cobol`).
+    /// `GnuCOBOL` free-format source from analyzed HIR (`cobol`).
     /// The `hir-cobol` feature is outside the consumer `full-targets` sets.
     HirCobol,
     /// Fortran 2008 source from analyzed HIR (`fortran`).

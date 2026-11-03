@@ -1,4 +1,14 @@
-//! Projection of actual worker receipts into product runtime metadata.
+//! Refresh measured worker receipts and project them into product runtime statistics.
+//!
+//! `refresh` inspects endpoints in configuration order, combines native counters, and builds
+//! per-worker, per-partition, and bounded launch-log metadata. Configured resources stay
+//! distinct from worker-reported thread counts. Aggregate field-movement counters come from
+//! coordinator span bookkeeping; per-worker traffic is retained from receipts. This is
+//! observation, not hardware discovery or scheduling.
+//!
+//! Inspection can perform socket I/O or local worker dispatch and returns host errors on
+//! failure. A failed inspection leaves the previous receipt set in place. `DeviceRuntime`
+//! callers apply lifecycle failure policy; its `stats` accessor only clones cached data.
 
 use super::{ClusterRuntime, HostResult, failure};
 use radix_device_core::runtime::{
@@ -6,11 +16,24 @@ use radix_device_core::runtime::{
 };
 
 impl ClusterRuntime {
+    /// Inspect every worker and refresh aggregate counters plus the complete cached receipt set.
+    ///
+    /// Current allocation bytes and native command/wait/allocation counters are summed. Peak
+    /// allocation bytes are the maximum observed sum of worker peaks, not a simultaneous global
+    /// high-water measurement. Logical-call counts and latest module-image digest come from the
+    /// coordinator. Launch logs remain bounded worker receipts, with unlogged counts retained.
+    ///
+    /// # Errors
+    /// Returns worker/transport/receipt errors or configuration/count conversion failures. No new
+    /// receipt vector is installed unless collection and projection both succeed; this method does
+    /// not itself mark the runtime failed.
     pub(super) fn refresh(&mut self) -> HostResult<()> {
         let mut receipts = Vec::new();
         for endpoint in &mut self.endpoints {
             receipts.push(endpoint.inspect().map_err(failure)?);
         }
+        // Gather all receipts first so a failed endpoint inspection cannot produce an
+        // aggregate that mixes newly sampled workers with cached workers from a prior sync.
         self.stats.command_submit_count = receipts
             .iter()
             .map(|receipt| receipt.command_submit_count)

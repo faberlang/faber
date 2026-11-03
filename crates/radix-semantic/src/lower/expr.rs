@@ -1,48 +1,40 @@
-//! Expression lowering: the expression arm of the AST-to-HIR boundary.
+//! AST-to-HIR expression construction and syntax normalization.
 //!
-//! `lower_expr` is the entry point every other lowering module funnels
-//! through (statements, declarations, patterns, and annotations all lower
-//! their embedded expressions here). It converts parsed, name-resolved
-//! expressions into `HirExpression` nodes: one fresh HIR id and one
-//! preserved source span per node, names resolved against the lowerer's
-//! local scopes and the resolver, and surface sugar — ternaries, glyphs,
-//! infix extrema, template application, constructor objects — normalized
-//! into the explicit HIR shapes typecheck and the backends already
-//! understand, so no later phase re-reads surface syntax.
+//! `lower_expr` accepts expressions from the parsed program being lowered with
+//! the same resolver, symbol interner, and semantic type table. Callers in
+//! `lower/stmt.rs`, `lower/decl.rs`, and `lower/annotation.rs` establish the
+//! enclosing local/generic scopes, method self type, and initializer context.
+//! This file consumes those bindings and introduces temporary scopes for
+//! closures, reductions, scans, and sort keys. Pattern bindings and ordinary
+//! statement/declaration construction belong to the sibling lowering modules.
 //!
-//! INVARIANTS
-//! ==========
-//! - Every lowered expression receives a fresh HIR id and its original
-//!   source span (parenthesized expressions widen their inner node's span,
-//!   since parentheses are not HIR nodes). Sub-expressions minted by
-//!   lowering — a receiver invented for a glyph call, an array of extents —
-//!   take fresh ids with the narrowest span known at the mint site.
-//! - Expression lowering does not infer types: the `ty` slot is left `None`
-//!   for typecheck to fill. The exceptions are internal, not authored: type
-//!   syntax that is part of the expression (ascription, `est`, and conversion
-//!   targets) is interned into the shared type table here, and a
-//!   constructor's synthesized `vacua` receiver is pre-typed so method
-//!   checking reads the claimed type.
-//! - Unknown names and unsupported expression shapes become a recorded
-//!   diagnostic plus `HirExpressionKind::Error`; lowering continues, so one
-//!   bad expression does not hide the rest of the tree.
-//! - Sugar is normalized only where the meaning is syntactic. Overload
-//!   resolution, receiver typing, and backend legality stay with typecheck
-//!   and codegen.
+//! A non-parenthesized authored expression receives an allocated `HirId` and
+//! its AST byte span; parentheses reuse the inner identity and widen its span.
+//! Most expression `ty` fields remain `None`, meaning not yet typechecked.
+//! Authored target types are interned here through `lower/types.rs`; the
+//! synthetic tensor-constructor receiver also carries its claimed type.
+//! Normalization preserves semantic operands without choosing overloads,
+//! conversion routes, or target legality. The resulting HIR is not proof of
+//! successful analysis; typecheck and later analyses under `passes` follow it.
 //!
-//! BOUNDARY
-//! ========
-//! Reads the resolver, interner, reader pack, and type table through the
-//! shared `Lowerer`, and mutates all of them: the interner gains marker and
-//! surface spellings, the type table gains lowered type syntax, the
-//! presentation sidecar gains glyph anchors, template holes, variant paths,
-//! tuple-label accesses, and embed paths, and the `capta` form marks a
-//! builtin genus applied on the resolver. Diagnostics are collected on the
-//! lowerer, never printed. Statements are lowered by `lower/stmt.rs`,
-//! declarations by `lower/decl.rs`, patterns by `lower/pattern.rs`, type
-//! syntax by `lower/types.rs`, and annotations by `lower/annotation.rs`;
-//! the consumer of everything here is the typecheck pass family under
-//! `passes/typecheck`.
+//! HIR IDs and synthetic binding IDs belong to this `Lowerer` run. Returned
+//! `TypeId`s and symbols require its matching type table and interner. The
+//! accompanying presentation sidecar records glyphs, authored type sites,
+//! template holes, variant paths, and tuple labels erased by normalization;
+//! delegated embed lowering also records authored paths. Synthesized nodes
+//! use explicit spans or the current lowering span. Constructor arrays reuse
+//! cloned element IDs; see `construct_zero` for that construction limitation.
+//!
+//! Failures accumulate structured diagnostics on the lowerer, usually with an
+//! `Error` expression; some retain recovery structure or an error type instead.
+//! Warnings can accompany a valid node. The semantic coordinator in `lib.rs`
+//! stops before typecheck on error-severity diagnostics. Parser invariants are
+//! still required: unsupported scan operators assert rather than recover.
+//! Mutations affect lowering state, the interner, type table, and resolver
+//! metadata; the reader pack is borrowed read-only. This
+//! phase does not print diagnostics, read embedded files, open streams, execute
+//! templates or compile-time bodies, or launch processes. Initializer admission
+//! and embed construction live in `lower/insere.rs`.
 
 use super::{Lowerer, issue_args};
 use crate::builtins::forma::{self as builtin_forma};
@@ -80,13 +72,36 @@ const GLYPH_TRANSPOSE_MARKER: &str = "__faber_glyph_transpose";
 /// the recorded glyph id keeps re-emission on the authored delimiter.
 const ROUNDING_GLYPH_MARKER: &str = "__faber_glyph_round:";
 
-/// Lower one AST expression into the HIR expression contract.
+/// Lower one resolved AST expression, retaining its source span and semantic operands.
 ///
-/// The entry point owns the cross-cutting guarantees for this file: assign a
-/// fresh HIR id, preserve the AST span for diagnostics, leave final typing to
-/// typecheck, and recover unsupported forms as `Error` nodes after recording a
-/// diagnostic. Nested expression lowerers return only the kind so this wrapper
-/// remains the single place that stamps identity onto expression nodes.
+/// `expr` must use the symbols and resolver metadata of `lowerer`'s program.
+/// The caller establishes enclosing scopes and context before entering here;
+/// item bindings come from resolution, while local reads use lowering's own
+/// synthetic bindings. The returned tree and any presentation records must
+/// travel with that lowerer's interner, type table, and enclosing HIR.
+///
+/// Except for parentheses, the outer node gets a new run-local `HirId`, the
+/// authored byte span, and `ty: None`. Parentheses retain the inner node's ID
+/// and type, widening only its span so side tables still name a surviving node.
+/// Helpers may allocate additional nodes or return only a normalized kind.
+/// `current_span` is mutable diagnostic scratch state: recursive lowering can
+/// leave it at a child's span; callers must not rely on restoration.
+///
+/// # Errors
+///
+/// Returns a tree rather than a `Result`. Missing names, failed template
+/// validation, disallowed initializer forms, and unsupported shapes append
+/// diagnostics available through `Lowerer::take_errors`. Recovery may be an
+/// `Error` node, an error type, or a partially retained expression. A malformed
+/// AST that violates the parser's label invariants can also return `Error`
+/// without a new diagnostic during template reordering. A non-`Error` result
+/// is not a success test; inspect diagnostic severity before continuing to
+/// typecheck. Warnings alone do not invalidate the tree.
+///
+/// # Panics
+///
+/// Panics for a manually constructed scan using `ArgMax`, `ArgMin`, or `First`;
+/// the parser excludes those operators from scan expressions.
 pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
     // Parentheses are not HIR nodes. Lower the inner expression under its own
     // identity so the presentation records keyed to it (an authored `∷`
@@ -207,11 +222,14 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
 /// distinct keeps each consumer's rules simple. Admission and typing are
 /// typecheck's business; this function only builds the node.
 ///
-/// Every name the declaration introduces — the `apud` coordinates, the
-/// optional `filum`, and the optional element `binding` — receives a fresh
-/// synthetic `DefId` bound in a scope pushed for the reduction and popped
-/// after the body lowers, so each name is visible exactly where the surface
-/// makes it visible and nowhere else.
+/// Synthetic `DefId`s distinguish the coordinates, optional `filum`, and
+/// optional element binding from resolver-owned definitions. The source and
+/// optional identity lower in the enclosing scope. Coordinates are then bound
+/// for the group expression; `filum` and the element binding are added only
+/// afterward for the optional body. The temporary scope is popped before
+/// returning. Absent identity, grouping, or body stays `None`, and no
+/// coordinates yields an empty list; typecheck determines which combinations
+/// are valid for the chosen operator.
 fn lower_reducta(
     lowerer: &mut Lowerer,
     reduction: &radix_syntax::ReductaExpr,
@@ -277,14 +295,16 @@ fn lower_reducta(
 
 /// Lower `scande via <Op>` to the source-shaped `Scan` node.
 ///
-/// The binding discipline matches `lower_reducta`: the `apud` coordinates,
-/// the `filum`, and the element `binding` are synthetic `DefId`s in a
-/// scan-local scope. Two differences from a reduction: `filum` and `binding`
-/// are always present (the surface requires them), and the operator set is
-/// smaller — the scan parser admits only value-prefix operators, which the
-/// `unreachable!` below pins. `group_domain` is left `None`: it is a
-/// typecheck product (proof that grouping keys lie in a finite integer
-/// range), not something the surface carries.
+/// The source lowers outside the scan-local scope. Coordinates become visible
+/// to grouping, then fresh synthetic `DefId`s for the required `filum` and
+/// element binding become visible to the body. `group_domain: None` means no
+/// finite grouping-domain fact has been established yet; typecheck owns it.
+/// No grouping expression is represented by `group: None`.
+///
+/// # Panics
+///
+/// Panics for `ArgMax`, `ArgMin`, or `First`. `parse_scan_expr` in the parser
+/// rejects these operators, although the AST shares the reduction operator enum.
 fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpressionKind {
     let source = Box::new(lower_expr(lowerer, &scan.source));
     lowerer.push_scope();
@@ -348,7 +368,10 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
 /// declaration in HIR.
 ///
 /// The optional key body binds its element name in its own scope, as the
-/// reduction body does. Typecheck owns the source and key rules.
+/// reduction body does. The source lowers before that scope is opened;
+/// `binding: None` and `body: None` retain the form without an authored key
+/// body rather than synthesizing an identity key. Typecheck owns the source
+/// and key rules.
 fn lower_sort(lowerer: &mut Lowerer, sort: &radix_syntax::SortExpr) -> HirExpressionKind {
     let source = Box::new(lower_expr(lowerer, &sort.source));
     lowerer.push_scope();
@@ -411,11 +434,10 @@ fn lower_call_default(
 
 /// Lower a literal expression.
 ///
-/// Forma (backtick) templates are the one literal that is not a literal
-/// here: a template with parameters is a capture, so it lowers through the
-/// builtin-forma construction path instead. Every other literal goes through
-/// the pure shared mapping in `lower/literal.rs`, whose two failure messages
-/// become lowering diagnostics here and leave an `Error` expression behind.
+/// Backtick `Forma` literals construct the builtin capture even when unapplied
+/// and given no arguments; they do not become string literals or rendered text.
+/// Every other literal uses `lower/literal.rs`'s shared mapping. A mapping
+/// failure becomes a lowering diagnostic and an `Error` expression.
 fn lower_literal(lowerer: &mut Lowerer, lit: &Literal) -> HirExpressionKind {
     match lit {
         Literal::Forma(template) => lowerer.lower_forma_capture(*template, Vec::new()),
@@ -474,13 +496,12 @@ fn lift_trailing_expression_stmt(lowerer: &mut Lowerer, body: &mut radix_hir::Hi
 impl Lowerer<'_> {
     /// Resolve an expression identifier that must already name something.
     ///
-    /// Pattern and declaration lowering allocate new bindings; expression
-    /// lowering only consumes resolver state. A missing name is therefore a
-    /// recoverable semantic error, not an opportunity to invent a binding.
-    /// Variants no longer occupy the bare scope table: a bare identifier that
-    /// the per-union namespace resolves unambiguously lowers to the variant
-    /// path (exactly today's single-union behavior). An ambiguous bare name is
-    /// an error, never a silent pick.
+    /// Pattern and declaration lowering allocate new bindings; this lookup
+    /// only consumes existing bindings. Lowerer-local names take precedence
+    /// over resolver bindings, followed by lexical or resolved size parameters
+    /// and then an unambiguous bare variant. An absent or ambiguous variant
+    /// records `undefined_name` at the identifier span and returns `Error`;
+    /// this path never invents a definition to make a read succeed.
     fn lower_nomen(&mut self, ident: &radix_syntax::Ident) -> HirExpressionKind {
         if let Some(def_id) = self.lookup_name(ident.name) {
             return HirExpressionKind::Path(def_id);
@@ -585,10 +606,9 @@ impl Lowerer<'_> {
             radix_syntax::BinOp::Shr => HirBinOp::Shr,
             radix_syntax::BinOp::Is => HirBinOp::Is,
             radix_syntax::BinOp::IsNot => HirBinOp::IsNot,
-            radix_syntax::BinOp::InRange => HirBinOp::InRange,
             // WHY: placeholders; the checker retargets `Between` / `NotBetween`
             // to the range forms by right-operand type.
-            radix_syntax::BinOp::Between | radix_syntax::BinOp::Member => HirBinOp::Between,
+            radix_syntax::BinOp::Member => HirBinOp::Between,
             radix_syntax::BinOp::NotMember => HirBinOp::NotBetween,
             radix_syntax::BinOp::Maximum => {
                 return self.lower_extremum_method_call("maximus", lhs, rhs);
@@ -738,7 +758,10 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Record a lowering error when template application carries turbofish.
+    /// Reject explicit generic arguments on string/backtick template application.
+    ///
+    /// Returns `true` after recording `template_type_args`; the caller then
+    /// returns `Error` without lowering actuals. An empty list returns `false`.
     fn reject_template_call_type_args(&mut self, type_args: &[TypeId]) -> bool {
         if type_args.is_empty() {
             return false;
@@ -826,13 +849,15 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Type-expression constructor: the claimed extent type mints a
-    /// zero-filled value. Synthesizes the same HIR shape as the
-    /// corpus surface `seed.create(0.0, [extents])` — a `create` method call
-    /// on a vacua receiver pre-typed with the claimed type — so typing, MIR
-    /// lowering, and the runtime create path all reuse the existing
-    /// machinery. The receiver's pre-lowered `ty` is what
-    /// `check_method_call` reads instead of re-checking the vacua literal.
+    /// Lower a type-expression constructor for a tensor, vector, or matrix.
+    ///
+    /// The authored claimed type is recorded at `owner`'s `TypedZero` site.
+    /// Vectors and matrices become literal zero arrays ascribed to that type;
+    /// tensors become a `crea` method call on a `Vacua` receiver pre-typed with
+    /// the claimed tensor type, passing a fill value and extent array. This
+    /// distinction reuses existing aggregate and method-checking paths rather
+    /// than requiring a separate HIR constructor variant. Other syntax kinds
+    /// report `constructor_requires_extent_type` and return `Error`.
     fn lower_construct(
         &mut self,
         ty: &radix_syntax::TypeExpr,
@@ -865,9 +890,18 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The zero value of a type expression: a scalar zero, a zero vector or
-    /// matrix (a literal array of zeros converted to the claimed type), or a
-    /// tensor created on the zero of its element.
+    /// Build the zero-value expression selected jointly by syntax and `claimed`.
+    ///
+    /// `claimed` must belong to this lowerer's type table. Matching register
+    /// syntax materializes arrays; matching tensor syntax recursively builds
+    /// its element fill and lowers extents as values. All other pairings fall
+    /// back to a scalar literal, so this helper is not type validation.
+    ///
+    /// Array materialization clones the zero expression (and matrix row
+    /// contents) with their existing HIR IDs, without allocating fresh IDs for
+    /// cloned children. Nonliteral register extents diagnose and recover as
+    /// zero lanes; a matrix shape other than a two-element tuple also uses
+    /// zero rows and columns, without a diagnostic in this helper.
     fn construct_zero(
         &mut self,
         ty: &radix_syntax::TypeExpr,
@@ -1009,17 +1043,27 @@ impl Lowerer<'_> {
         }
     }
 
-    /// A vector width or matrix extent that must be a literal: the zero is
-    /// materialised as an array literal of that many zeros.
+    /// Read the literal extent needed to materialize a register's zero array.
+    ///
+    /// Accepts a literal directly or through a literal/parenthesized `size`
+    /// lift. Other forms diagnose and return zero, which is indistinguishable
+    /// from a valid zero extent without consulting diagnostics. Literal `u64`
+    /// values are cast to host `usize` without a range or allocation-size check.
     fn construct_literal_extent(
         &mut self,
         dim: &radix_syntax::FiguraExpr,
         span: radix_lexer::Span,
     ) -> usize {
         match dim {
-            radix_syntax::FiguraExpr::Literal(value) => *value as usize,
+            radix_syntax::FiguraExpr::Literal(value) => {
+                // cast: BLOCKED — u64 literals are not bounded to the host usize range here.
+                *value as usize
+            }
             radix_syntax::FiguraExpr::Lift(extent) => match &**extent {
-                radix_syntax::LiftExtent::Literal(value) => *value as usize,
+                radix_syntax::LiftExtent::Literal(value) => {
+                    // cast: BLOCKED — u64 literals are not bounded to the host usize range here.
+                    *value as usize
+                }
                 radix_syntax::LiftExtent::Paren(term) => self.construct_literal_extent(term, span),
                 _ => self.construct_literal_extent_refusal(span),
             },
@@ -1158,8 +1202,18 @@ impl Lowerer<'_> {
 
     /// Erase named holes and check labeled actuals at a template-call site.
     ///
-    /// Bare (unapplied) literals keep their raw text; only application rewrites
-    /// the template to its positional `§`-form and reorders labeled actuals.
+    /// Returns erased template text, positional HIR actuals, and an optional
+    /// authored-form witness. Symbols use this lowerer's interner; `None` for
+    /// the witness means no text change needs preserving. All actuals lower in
+    /// source order before validation, even if the application is rejected.
+    /// Successful labeled actuals are then placed in template-slot order.
+    /// Bare literals do not use this application-only rewrite.
+    ///
+    /// Mixed labeled/unlabeled actuals, unknown or unfilled labels, gaps in
+    /// addressed positions, and arity mismatches diagnose and return `None`.
+    /// Mixing plain and numbered holes only warns. The final reorder can also
+    /// return `None` without a diagnostic for an unfilled positional slot in an
+    /// AST that violates the parser's argument-label invariants.
     fn lower_template_application(
         &mut self,
         template: radix_lexer::Symbol,
@@ -1304,11 +1358,16 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Place labeled actuals into the positional vector the backends already consume.
+    /// Place labeled actuals into the positional vector the backends consume.
     ///
-    /// Returns `None` only if an actual were unlabeled or its label unknown —
-    /// both are already rejected by the caller before this runs, so the `?`
-    /// operators here are defensive, not a second validation pass.
+    /// `analysis` must come from `analyze_template` for this application's text,
+    /// so its label positions fit the slot vector derived from its holes.
+    /// The parser rejects duplicate actual labels, and the caller checks arity,
+    /// label coverage, and mixing with positional actuals before entering here.
+    /// An unlabeled actual, unknown label, or unfilled slot returns `None`
+    /// without a diagnostic. If given duplicate actual labels, this helper
+    /// overwrites the earlier slot rather than rechecking uniqueness.
+    /// `Some(Vec::new())` is valid for no slots and no actuals.
     fn reorder_labeled_actuals(
         &self,
         analysis: &TemplateHoleAnalysis,
@@ -1554,12 +1613,15 @@ impl Lowerer<'_> {
         HirExpressionKind::Field(Box::new(object), field)
     }
 
-    /// Rewrite `p.gx` on a labeled `iuncta` binding to the same constant-index
-    /// node as `p[0]`. Unknown labels emit `unknown_tuple_element_label`.
+    /// Rewrite `p.gx` on a labeled `iuncta` binding to a constant-index read.
     ///
-    /// The authored label is identity-erased by the rewrite, so it is recorded
-    /// against the rewritten node's `HirId`; emission re-sugars exactly those
-    /// ids back to `.gx`.
+    /// `None` means the object is not a path or has no tuple-label metadata,
+    /// so ordinary field lowering should continue. `Some(Error)` means tuple
+    /// labels exist but this label is absent: `unknown_tuple_element_label`
+    /// has been recorded at `member_span`. A known label produces `Some(Index)`.
+    ///
+    /// The label is erased from semantic HIR, so it is recorded against `id`,
+    /// the rewritten node's presentation anchor, for re-emission as `.gx`.
     fn lower_tuple_label_member(
         &mut self,
         object: &radix_hir::HirExpression,
@@ -1783,11 +1845,17 @@ impl Lowerer<'_> {
 
     /// Lower static type ascription (`∷`) into target-driven HIR.
     ///
-    /// The grammar exposes one conversion operator; later phases dispatch on
-    /// the resolved target type rather than on a source keyword. Object literal
-    /// sources are split into entries so struct and collection construction can
-    /// retain named fields without requiring a dedicated object-expression HIR
-    /// shape.
+    /// `owner` identifies the expression whose authored target type is recorded
+    /// in presentation. The bare-generic-construction permission is temporarily
+    /// set only while lowering the target, then restored before the source.
+    ///
+    /// `entries: Some(fields)` represents construction from a field list;
+    /// `Some(Vec::new())` is an empty construction. Its empty tuple `source` is
+    /// a structural placeholder, not another authored operand. `entries: None`
+    /// retains an ordinary source expression to be checked against the target.
+    /// Direct object sources are always extracted. Empty JSON objects and
+    /// inferred field literals nested under an ascription adopt construction
+    /// shape only for recognized struct targets.
     fn lower_verte(&mut self, verte: &radix_syntax::VerteExpr, owner: HirId) -> HirExpressionKind {
         if matches!(verte.ty.kind, radix_syntax::TypeExprKind::Infer) {
             self.intern_typed_zero_crea_names();
@@ -1878,8 +1946,10 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The field list of a bare field literal `{ f = v }` or `_ { f = v }`:
-    /// the parser's hole constructor, an `Infer`-typed `Verte` over an object.
+    /// Borrow the object fields of a parser-produced inferred constructor.
+    ///
+    /// Recognizes an `Infer`-targeted `Verte` over an `Object`, regardless of
+    /// authored form level; all other shapes return `None` without diagnostics.
     fn ascribed_field_hole(expr: &radix_syntax::Expr) -> Option<&radix_syntax::ObjectExpr> {
         let radix_syntax::ExprKind::Verte(hole) = &expr.kind else {
             return None;
@@ -1893,7 +1963,10 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Whether an ascription target resolved to a genus (bare or applied).
+    /// Whether `target` is a struct or an application with a struct base.
+    ///
+    /// Reads this lowerer's type table without unfolding aliases or wrappers;
+    /// this is a shape test for construction rewriting, not full normalization.
     fn ascription_target_is_genus(&self, target: TypeId) -> bool {
         match self.types.get(target) {
             crate::Type::Struct(_) => true,
@@ -1930,6 +2003,9 @@ impl Lowerer<'_> {
     ///
     /// Type arguments from the source syntax are lowered and preserved so
     /// typecheck can use them when no contextual expected tuple is available.
+    /// Their authored sites use `owner` and zero-based tuple-argument ordinals.
+    /// No explicit arguments becomes `None`, not `Some` of an empty list;
+    /// tuple element expressions themselves may still form an empty list.
     fn lower_iuncta(
         &mut self,
         iuncta: &radix_syntax::IunctaExpr,
@@ -1947,7 +2023,9 @@ impl Lowerer<'_> {
                 self.lower_authored_type(
                     radix_hir::HirTypeSite {
                         owner: radix_hir::HirOwnerRef::Hir(owner),
-                        slot: radix_hir::HirTypeSlot::TupleTypeArgument(ordinal as u32),
+                        slot: radix_hir::HirTypeSlot::TupleTypeArgument(crate::ordinal_u32(
+                            ordinal,
+                        )),
                     },
                     ta,
                     false,
@@ -1999,22 +2077,19 @@ impl Lowerer<'_> {
     /// Lower `finge Variant { fields }` into a constructor call, optionally
     /// wrapped in an ascription when the surface carries a cast.
     ///
-    /// `finge` names must already resolve to variants or type-bearing cast
-    /// symbols. The lowerer records missing resolver information as diagnostics
-    /// because fabricating a constructor or target type here would hide the real
-    /// upstream symbol-table problem. Variants do not occupy the bare scope
-    /// table, so a failed bare lookup falls back to the per-union namespace;
-    /// a multi-union bare name is an error, never a silent pick.
+    /// Resolves the constructor path before lowering field values. Missing or
+    /// ambiguous paths diagnose and return `Error` without lowering the fields.
+    /// A resolver binding wins over the per-union bare-variant namespace; this
+    /// helper does not independently validate the kind of that bare binding.
+    /// Fields retain their names in `HirCallArg`s, unlike ordinary call labels.
     ///
-    /// A two-segment path (`finge pkg.Bonum { … }`) resolves the terminal
-    /// segment against the penultimate segment's union when it names one. A
-    /// path with leading segments (`finge a.A.X { … }`) resolves the leading
-    /// path as a real qualifier first, so a missing prefix never binds a
-    /// same-named local type and a shadowing local enum never captures a
-    /// qualified imported construction. Otherwise (imported variants reached
-    /// through their module alias) the terminal segment resolves through the
-    /// bare table and the per-union namespace, exactly the single-segment
-    /// policy.
+    /// With two segments, a known parent enum's variant is preferred, then
+    /// qualified lookup is tried. Only `NotQualified` allows bare-terminal
+    /// fallback; `UnknownVariant` fails closed. Paths of three or more segments
+    /// require qualified lookup and never fall back to a local terminal name.
+    /// The optional cast lowers as an authored type at `owner`'s conversion
+    /// target site; an error type discards the constructed call and returns
+    /// `Error`. A successful cast wraps the call in `Verte` with no entries.
     fn lower_finge(&mut self, finge: &radix_syntax::FingeExpr, owner: HirId) -> HirExpressionKind {
         let Some(last) = finge.variant.last() else {
             self.error("unknown_finge_variant");
@@ -2044,16 +2119,10 @@ impl Lowerer<'_> {
             {
                 Some(variant_def)
             } else {
-                // The penultimate segment names no visible enum (imported
-                // variants are reached through their namespace, so `pkg.Bonum`
-                // never binds `pkg` as the union). A qualified imported parent
-                // (`a.A.X`) resolves through the imported union's parent link
-                // BEFORE any bare fallback: two imported unions may share the
-                // terminal variant name, and a miss against an identified
-                // variant-bearing parent fails closed instead of binding
-                // through another union. Anything else keeps the terminal
-                // segment's own identity through the bare table and the
-                // per-union namespace — exactly the single-segment policy.
+                // Qualified lookup distinguishes a missing variant from a
+                // path outside its namespace. Only the latter permits the
+                // bare-terminal fallback; an identified parent must not
+                // silently select a variant from another union.
                 let symbols = variant_path_symbols(&finge.variant);
                 match self.resolver.qualified_variant_path(&symbols) {
                     crate::QualifiedVariantPathLookup::Variant(def_id) => Some(def_id),
@@ -2133,10 +2202,12 @@ impl Lowerer<'_> {
 
     /// Lower closures with a temporary scope for their parameters.
     ///
-    /// Parameter bindings are available while lowering the body and disappear
-    /// before the enclosing expression continues. Return and alternate-exit type
-    /// annotations remain optional HIR metadata for typecheck to reconcile with
-    /// the body.
+    /// Each parameter gets a synthetic definition and an authored type site;
+    /// its binding is installed after its own type lowers. Bindings are visible
+    /// while lowering the body and popped before return/error annotations lower.
+    /// Those annotations use `owner` and remain `None` when omitted, leaving
+    /// typecheck to reconcile the signature with the body. This phase neither
+    /// computes captures nor executes the closure.
     fn lower_clausura(
         &mut self,
         closure: &radix_syntax::ClausuraExpr,
@@ -2149,7 +2220,7 @@ impl Lowerer<'_> {
             let ty = self.lower_authored_type(
                 radix_hir::HirTypeSite {
                     owner: radix_hir::HirOwnerRef::Def(def_id),
-                    slot: radix_hir::HirTypeSlot::ClosureParameter(ordinal as u32),
+                    slot: radix_hir::HirTypeSlot::ClosureParameter(crate::ordinal_u32(ordinal)),
                 },
                 &param.ty,
                 true,
@@ -2233,7 +2304,12 @@ impl Lowerer<'_> {
     ///
     /// Conversion hints are symbols, not resolved types. They preserve user
     /// intent for downstream conversion analysis without forcing expression
-    /// lowering to know every target-specific coercion rule.
+    /// lowering to know every target-specific coercion rule. `route: None`
+    /// leaves non-primitive route selection to typecheck; it can remain absent
+    /// for scalar/structural routes. `implicit: None` marks authored conversion,
+    /// not a typecheck-inserted store conversion. `recovery: None` means no
+    /// authored fallback. A rejected `via` hint diagnoses and is omitted from
+    /// `params`, but the conversion node remains.
     fn lower_conversio(&mut self, conversio: &radix_syntax::ConversioExpr) -> HirExpressionKind {
         let source = lower_expr(self, &conversio.expr);
         let mut params = Vec::new();
@@ -2336,10 +2412,11 @@ impl Lowerer<'_> {
 
     /// Lower the right-hand side of an `est` test.
     ///
-    /// The right-hand side is always a type. An enum-variant name is the one
-    /// target the type namespace does not carry: `r est M` targets the
-    /// variant's member type, exactly as the prior value-shaped promotion
-    /// did. Everything else is ordinary authored-type lowering.
+    /// An enum-variant name targets its member type, represented as
+    /// `Type::Struct(variant_def)`, without looking it up as an ordinary type.
+    /// Other targets use authored-type lowering at `owner`'s type-check target
+    /// site. This chooses target identity, not whether the test is meaningful
+    /// for the left-hand operand.
     fn lower_est_target_type(&mut self, tc: &radix_syntax::TypeCheckExpr, owner: HirId) -> TypeId {
         if let Some(variant_def) = crate::passes::resolve::est_target_variant(self.resolver, &tc.ty)
         {
@@ -2358,8 +2435,12 @@ impl Lowerer<'_> {
 
     /// Lower backtick template capture into builtin `forma` genus construction.
     ///
-    /// Backtick application captures template text and parameters; it never routes
-    /// through `scriptum` rendering.
+    /// Backtick application captures template text and positional parameters;
+    /// it never routes through `scriptum` rendering. Empty `args` is the bare
+    /// capture form. The builtin definition and both field symbols must be
+    /// registered in the resolver; missing metadata diagnoses and returns
+    /// `Error` rather than guessing a user-visible field spelling. Construction
+    /// uses `Verte` entries and the same placeholder convention as `lower_verte`.
     fn lower_forma_capture(
         &mut self,
         template: radix_lexer::Symbol,
@@ -2428,9 +2509,14 @@ impl Lowerer<'_> {
         HirExpressionKind::Scriptum(scriptum.template, args)
     }
 
-    /// When resolve recorded a user binding for a builtin-claimed word, emit
-    /// a name load through the lowerer's own scope table. Resolver `DefIds` for
-    /// locals are not the HIR identities later passes walk.
+    /// When resolution records a user binding for a builtin-claimed word,
+    /// perform a fresh lookup through lowering's local scopes and the resolver.
+    /// Resolver IDs for locals are not the synthetic HIR bindings used here.
+    ///
+    /// `None` means the builtin was not shadowed. `Some(Path)` names the user
+    /// binding; `Some(Error)` means shadowing was recorded but lookup failed,
+    /// with `undefined_name` already diagnosed. That failure must not reactivate
+    /// the builtin as a fallback.
     fn lower_shadowed_builtin(
         &mut self,
         node: radix_syntax::NodeId,
@@ -2493,8 +2579,16 @@ impl Lowerer<'_> {
         HirExpressionKind::Call(Box::new(callee), Vec::new(), args, None)
     }
 
-    /// Lower a static's `praefixum { … }` body to `Praefixum(Block)`; the
-    /// driver evaluates it on the MIR runner at build time.
+    /// Build the `Praefixum(Block)` kind for a whole compile-time initializer.
+    ///
+    /// Called by `lower_compile_time_initializer` in `lower/insere.rs`, after it
+    /// establishes initializer depth and allocates the outer expression ID.
+    /// `span` is the whole initializer's source byte range; the block retains
+    /// its own span and structural end, with a fresh local scope. The inner
+    /// block expression remains untyped. This helper neither checks admission
+    /// nor evaluates the body: ordinary `lower_expr` rejects this syntax, and
+    /// build-time evaluation belongs to later phases. Nested lowering errors
+    /// accumulate on the same lowerer without replacing this wrapper kind.
     pub(super) fn lower_praefixum(
         &mut self,
         praefixum: &radix_syntax::PraefixumExpr,
@@ -2643,11 +2737,13 @@ fn call_size_arg(lowerer: &mut Lowerer<'_>, operand: &str) -> TypeId {
     lowerer.types.intern(crate::Type::Param(symbol))
 }
 
-/// Span of an explicit call argument that is a size spelled without the
-/// `size` marker, or `None` when the argument is a type or carries the
-/// marker. A size can only be a natural, a bracketed shape, a dimension
-/// term, or the name of a caller `size` parameter; none of them is a type, so
-/// the callee does not need to be known to refuse the bare spelling.
+/// Detect a size argument that can be rejected before the callee is known.
+///
+/// Non-lift/non-hole `Size` forms use the current span; a bare natural or caller
+/// size parameter in `Type` syntax uses the type span, and a size parameter in
+/// `Name` syntax uses the identifier span. `None` means no missing-marker
+/// diagnostic from this check, not that the argument is valid: explicit lifts,
+/// holes, ranges, and other type/name forms still need ordinary argument lowering.
 fn call_arg_unmarked_size_span(
     lowerer: &Lowerer<'_>,
     arg: &GenericArgExpr,
@@ -2699,9 +2795,11 @@ fn call_arg_bare_name(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
     }
 }
 
-/// True when `name` denotes a caller-owned compile-time size — a lexical
-/// `magnitudo` param or a resolved index param. Typus params keep the type
-/// path so wrong-kind rejection stays intact.
+/// Whether a bare generic-argument name denotes a value binding.
+///
+/// Any lowerer-local binding qualifies, as does a resolved `Local` or `Param`.
+/// No scalar type is checked here despite the helper's name: this is the
+/// value/type namespace guard for `lower_call_generic_arg`, not type inference.
 fn call_arg_names_scalar_value(lowerer: &Lowerer<'_>, name: radix_lexer::Symbol) -> bool {
     // HIR-local and parameter bindings live in the lowerer's scope stack, not
     // the resolver (mirrors the figura Var arm's runtime-extent lookup);
@@ -2789,9 +2887,9 @@ fn lower_conversio_target_type(
                 Some(Primitive::Ascii | Primitive::Octeti | Primitive::Textus)
             ) && !target_params.is_empty() =>
         {
-            // Bounded ascii/octeti/textus are real conversion targets, not
-            // radix hints. Preserve the capacity so typecheck and Rust emit
-            // can enforce the length bound (`len ≤ N`, spare slots unread).
+            // Bounded text/byte targets retain a real capacity rather than
+            // treating their argument as a hint. Dropping it would prevent
+            // downstream conversion checks from enforcing the bound.
             lowerer.lower_type(ty)
         }
         radix_syntax::TypeExprKind::Named(ident, target_params)
@@ -2891,11 +2989,12 @@ fn generic_type_exprs(args: &[GenericArgExpr]) -> Option<Vec<TypeExpr>> {
     args.iter().map(generic_type_expr).collect()
 }
 
-/// Whether a `↦` target can carry a convert hint: the numeric families, the
-/// ascii format pack, `littera` (`Code`), the register windows (`vector<T, size N>`
-/// and `octeti<N>` take `Be`/`Le`), or a generic parameter that a caller
-/// instantiates. Typecheck still decides which (source, target, hint) rows
-/// exist; this only rejects targets no row can ever carry a hint for.
+/// A conservative target-family filter for radix/endian conversion hints.
+///
+/// Unwraps `Option` and `Ref`, accepts the listed primitive/storage families
+/// and numeric array elements, and defers aliases, type parameters, and error
+/// types to typecheck. Range targets return `false`. A `true` result does not
+/// establish that the particular source, target, and hint have a valid route.
 fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> bool {
     let HirConversioTarget::Type(ty) = target else {
         return false;
@@ -2943,10 +3042,12 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
     }
 }
 
-/// Whether a `↦` target can carry a rounding hint (`via Floor|Ceil|HalfEven|
-/// Trunc`): an integer-family target (`numerus`, sized integers, `inf`,
-/// `wrapping<W>`, `saturating<W>`). An alias or generic parameter is left to
-/// the checker, which sees the resolved pairing.
+/// Whether the immediate target type admits a rounding hint at this phase.
+///
+/// Accepts the integer families below, including nondecimal sized integers;
+/// aliases, parameters, and error types defer the pairing decision to typecheck.
+/// Unlike `via_target_takes_hint`, this does not unwrap `Option` or `Ref`.
+/// Range targets and all other type shapes return `false`.
 fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> bool {
     let HirConversioTarget::Type(ty) = target else {
         return false;
@@ -2963,11 +3064,12 @@ fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversioTa
     }
 }
 
-/// Extract a user-written conversion hint from a type expression.
+/// Extract a candidate hint symbol without resolving it as a type.
 ///
-/// Only bare named syntax contributes a hint. More complex type expressions are
-/// still lowered as target types, but they are not collapsed into a single
-/// symbol because that would lose the structure typecheck needs later.
+/// `Name` syntax and the head identifier of `TypeExprKind::Named` contribute
+/// symbols; nested arguments and wrappers on a named type are not inspected.
+/// Other type shapes, sizes, and ranges yield `None`. Callers use `filter_map`,
+/// so this helper silently omits those forms rather than diagnosing them.
 fn conversio_hint_symbol(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
     match arg {
         GenericArgExpr::Name(ident) => Some(ident.name),

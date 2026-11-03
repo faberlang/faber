@@ -147,7 +147,13 @@ fn has_extra_statement(connection: &Connection, sql: &str) -> rusqlite::Result<b
     // SAFETY: `sql` is a NUL-terminated string, all output pointers are valid,
     // and the prepared handle is finalized below.
     let result = unsafe {
-        rusqlite::ffi::sqlite3_prepare_v2(database, sql.as_ptr(), -1, &mut first, &mut tail)
+        rusqlite::ffi::sqlite3_prepare_v2(
+            database,
+            sql.as_ptr(),
+            -1,
+            ptr::addr_of_mut!(first),
+            ptr::addr_of_mut!(tail),
+        )
     };
     if result != rusqlite::ffi::SQLITE_OK {
         // SAFETY: SQLite either left `first` null or returned a handle that is

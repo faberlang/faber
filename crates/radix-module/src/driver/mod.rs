@@ -729,7 +729,7 @@ fn unavailable_target_spanned(target: Target) -> SpannedCodegenError {
 
 /// Join MIR lowering errors, preserving each issue and only the first primary span.
 #[cfg(feature = "mir-core")]
-fn mir_errors_to_spanned(errors: Vec<crate::mir::MirError>) -> SpannedCodegenError {
+fn mir_errors_to_spanned(errors: &[crate::mir::MirError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -745,7 +745,7 @@ fn mir_errors_to_spanned(errors: Vec<crate::mir::MirError>) -> SpannedCodegenErr
 
 /// Join AIR lowering failures, retaining issue order and the first primary span.
 #[cfg(feature = "device")]
-fn air_lower_errors_to_spanned(errors: Vec<crate::air::AirLowerError>) -> SpannedCodegenError {
+fn air_lower_errors_to_spanned(errors: &[crate::air::AirLowerError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -761,7 +761,7 @@ fn air_lower_errors_to_spanned(errors: Vec<crate::air::AirLowerError>) -> Spanne
 
 /// Join AIR validation failures without exposing a partially valid program.
 #[cfg(feature = "device")]
-fn air_validation_errors_to_spanned(errors: Vec<crate::air::AirValidationError>) -> SpannedCodegenError {
+fn air_validation_errors_to_spanned(errors: &[crate::air::AirValidationError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -777,7 +777,7 @@ fn air_validation_errors_to_spanned(errors: Vec<crate::air::AirValidationError>)
 
 /// Join AIR-to-MIR bridge failures, retaining issues and the first source span.
 #[cfg(feature = "device")]
-fn air_to_mir_errors_to_spanned(errors: Vec<radix_air_bridge::AirToMirError>) -> SpannedCodegenError {
+fn air_to_mir_errors_to_spanned(errors: &[radix_air_bridge::AirToMirError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -793,7 +793,7 @@ fn air_to_mir_errors_to_spanned(errors: Vec<radix_air_bridge::AirToMirError>) ->
 
 /// Join MIR validation failures, retaining issues and the first source span.
 #[cfg(feature = "mir-core")]
-fn mir_validation_errors_to_spanned(errors: Vec<crate::mir::MirValidationError>) -> SpannedCodegenError {
+fn mir_validation_errors_to_spanned(errors: &[crate::mir::MirValidationError]) -> SpannedCodegenError {
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
@@ -867,8 +867,8 @@ fn generate_output(
     radix_codegen_shared::reject_ranged_list_type(&analysis.types, target)?;
     radix_codegen_shared::unsupported::reject_genus_collection_keys(&analysis.types, target)?;
     crate::codegen::reject_unsupported_leaves(analysis, target)?;
-    // A list window `xs[lo‥hi]` likewise has only those two executors; every
-    // other target refuses it by one named issue until its emission lands.
+    // A list window `xs[lo‥hi]` is rejected here unless its target has an
+    // explicit lowering or emission path.
     radix_codegen_shared::reject_list_window(&analysis.hir, &analysis.types, target)?;
     match target {
         #[cfg(feature = "mir-evm")]
@@ -1150,15 +1150,16 @@ fn merged_target_entry_roles(
 /// Spanned carrier for an imported-entry merge failure (the `issue` diagnostic arg
 /// keeps the machine-readable identity, e.g. `imported_device_instance_unresolved`).
 #[cfg(feature = "mir-core")]
-fn imported_entry_error_spanned(error: radix_mir::device::MirImportedEntryError) -> SpannedCodegenError {
+fn imported_entry_error_spanned(error: &radix_mir::device::MirImportedEntryError) -> SpannedCodegenError {
     SpannedCodegenError { message: error.message(), args: vec![DiagnosticArg::new("issue", error.issue())], span: None }
 }
 
 /// Lower validated MIR and select host-partition or NVVM device text emission.
 ///
-/// Imported entry roles join local roles before selection; only synthetic
-/// kernel-closure metadata is forwarded separately, so named private helpers
-/// cannot regain launch visibility merely by appearing in composition metadata.
+/// Imported entry roles join local roles before selection. Host partitions retain
+/// the complete visibility metadata required for launch admission; device-module
+/// emission forwards only synthetic metadata so private named helpers cannot
+/// regain launch visibility through their composition roles.
 #[cfg(feature = "mir-llvm")]
 fn generate_llvm_text_output(
     analysis: &mut AnalyzedModule,
@@ -1172,22 +1173,21 @@ fn generate_llvm_text_output(
     // KPC-EMIT target-role handoff: the merged map (local entries plus
     // concrete imported registrations) is what the text paths consume, so
     // an import-only device package no longer reports the zero-entry red.
-    let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(imported_entry_error_spanned)?;
-    // Source metadata is the package constructor's explicit admission
-    // carrier. LLVM's direct device-module route already receives the
-    // launch-filtered `device_roles`; pass only source-less closure rows
-    // here so a private named helper cannot be promoted back into an LLVM
-    // kernel annotation merely because it is a device-composition fact.
-    let llvm_metadata = mir
-        .device_function_metadata
-        .iter()
-        .filter(|(_, metadata)| metadata.origin == crate::mir::MirFunctionOrigin::SyntheticKernelClosure)
-        .map(|(function, metadata)| (*function, *metadata))
-        .collect::<crate::mir::MirDeviceFunctionMetadataMap>();
+    let device_roles =
+        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
     // Default LLVM emission is a CPU module. With device roles it must emit
     // a host partition, not device bodies masquerading as CPU functions. The
     // explicit device-module option instead pairs NVVM text with its descriptor.
     let code = if emit_nvvm_device_module || device_roles.is_empty() {
+        // Named NVVM entries use the launch-filtered role map. Retain only
+        // source-less closure metadata so private named helpers cannot regain
+        // entry status through their composition role.
+        let llvm_metadata = mir
+            .device_function_metadata
+            .iter()
+            .filter(|(_, metadata)| metadata.origin == crate::mir::MirFunctionOrigin::SyntheticKernelClosure)
+            .map(|(function, metadata)| (*function, *metadata))
+            .collect::<crate::mir::MirDeviceFunctionMetadataMap>();
         crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
             device_roles: Some(device_roles),
             device_function_metadata: Some(llvm_metadata),
@@ -1195,12 +1195,15 @@ fn generate_llvm_text_output(
         })
         .map_err(llvm_text_codegen_error)?
     } else {
-        // Run the host-partition rejection gate before exposing output.
         // This route supplies no additional effect-crossing legality facts;
         // the gate can only reject from the MIR and metadata it receives.
+        // The partition constructor admits named entries from explicit
+        // visibility metadata, not the HIR role map. Dropping source rows
+        // would leave their host calls without a prepared region. Private
+        // helpers remain excluded by the constructor's entry-role gate.
         crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
             device_roles: Some(device_roles),
-            device_function_metadata: Some(llvm_metadata),
+            device_function_metadata: Some(mir.device_function_metadata.clone()),
             host_partition: true,
             host_partition_legality: crate::mir::device_semantics::DeviceLegalityFacts::default(),
             ..crate::mir::LlvmEmitRequest::new(&mir.validated, &mir.interner)
@@ -1379,7 +1382,8 @@ fn generate_metal_text_output(
     // KPC-EMIT target-role handoff: concrete imported registrations join
     // the local entry map before the probe — the spike-3 zero-entry red
     // is the omission this merge removes.
-    let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(imported_entry_error_spanned)?;
+    let device_roles =
+        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
     let output = radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
         &device_roles,
         &mir.device_function_metadata,
@@ -1442,7 +1446,9 @@ fn generate_wgsl_text_output(
     let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     // KPC-EMIT target-role handoff: same merged entry map as Metal/LLVM.
-    let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(imported_entry_error_spanned)?;
+    let device_roles =
+        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
+    // Preserve source-backed resource names in WGSL; reflection retains binding identity.
     let output = radix_mir_wgsl::emit_wgsl_text_probe_with_reflection_and_function_metadata(
         &device_roles,
         &mir.device_function_metadata,
@@ -1484,7 +1490,8 @@ fn emit_wgsl_annotated_stage_output(
         ),
         ..crate::mir::MirLoweringOptions::default()
     };
-    let mir = crate::mir::lower_analyzed_unit(analysis.application_view(), options).map_err(mir_errors_to_spanned)?;
+    let mir = crate::mir::lower_analyzed_unit(analysis.application_view(), options)
+        .map_err(|errors| mir_errors_to_spanned(&errors))?;
     let stages: Vec<crate::mir::WgslAnnotatedStage<'_>> = mir
         .validated
         .program()
@@ -1577,7 +1584,7 @@ fn emit_wgsl_graphics_output(
     };
 
     if has_non_empty_vertex && vertex_mir.is_none() {
-        return Err(mir_errors_to_spanned(vec![crate::mir::MirError {
+        return Err(mir_errors_to_spanned(&[crate::mir::MirError {
             message: "MIR lowering produced no vertex function for a non-empty graphics shader body".to_owned(),
             issue: "mir_lower_graphics_body_missing".to_owned(),
             span: crate::lexer::Span::default(),
@@ -1585,7 +1592,7 @@ fn emit_wgsl_graphics_output(
         }]));
     }
     if has_non_empty_fragment && fragment_mir.is_none() {
-        return Err(mir_errors_to_spanned(vec![crate::mir::MirError {
+        return Err(mir_errors_to_spanned(&[crate::mir::MirError {
             message: "MIR lowering produced no fragment function for a non-empty graphics shader body".to_owned(),
             issue: "mir_lower_graphics_body_missing".to_owned(),
             span: crate::lexer::Span::default(),
@@ -3098,7 +3105,7 @@ fn lower_graphics_mir_with_context_for_target(
             ..crate::mir::MirLoweringOptions::default()
         },
     )
-    .map_err(mir_errors_to_spanned)
+    .map_err(|errors| mir_errors_to_spanned(&errors))
 }
 
 /// Run ordinary target lowering with default MIR options and optional AIR companions.
@@ -3133,8 +3140,8 @@ fn lower_mir_with_options_for_target(
     #[cfg(feature = "device")]
     let bundle = prepare_air_backward_bundle(analysis)?;
     #[cfg_attr(not(feature = "device"), allow(unused_mut))]
-    let mut lowered =
-        crate::mir::lower_analyzed_unit(analysis.application_view(), options).map_err(mir_errors_to_spanned)?;
+    let mut lowered = crate::mir::lower_analyzed_unit(analysis.application_view(), options)
+        .map_err(|errors| mir_errors_to_spanned(&errors))?;
     #[cfg(feature = "device")]
     if let Some(bundle) = bundle {
         lowered = apply_air_backward_bundle(lowered, bundle, analysis, no_fuse)?;
@@ -3164,13 +3171,13 @@ fn air_mir_from_analysis(
     analysis: &AnalyzedModule,
 ) -> Result<(crate::air::AirProgram, crate::mir::MirProgram), SpannedCodegenError> {
     let air = crate::air::lower_program(&analysis.hir, &analysis.radix_lanes, &analysis.interner, &analysis.types)
-        .map_err(air_lower_errors_to_spanned)?;
-    crate::air::validate_program(&air).map_err(air_validation_errors_to_spanned)?;
+        .map_err(|errors| air_lower_errors_to_spanned(&errors))?;
+    crate::air::validate_program(&air).map_err(|errors| air_validation_errors_to_spanned(&errors))?;
     let air_mir = radix_air_bridge::to_mir_program(
         &air,
         &radix_air_bridge::AirToMirContext::with_interner_and_types(&analysis.interner, &analysis.types),
     )
-    .map_err(air_to_mir_errors_to_spanned)?;
+    .map_err(|errors| air_to_mir_errors_to_spanned(&errors))?;
 
     Ok((air, air_mir))
 }
@@ -3240,7 +3247,7 @@ fn replace_air_lane_mir(
         })
         .map_err(|error| match error {
             radix_mir::validate::PatchProgramError::Patch(error) => SpannedCodegenError::from(error),
-            radix_mir::validate::PatchProgramError::Validation(errors) => mir_validation_errors_to_spanned(errors),
+            radix_mir::validate::PatchProgramError::Validation(errors) => mir_validation_errors_to_spanned(&errors),
         })
 }
 
@@ -4625,6 +4632,25 @@ pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) 
     load_frontmatter_pack_from_root(root, locale_id)
 }
 
+/// Process-local memo of root-loaded reader packs, keyed by canonical pack
+/// path and validated against the file's mtime and length.
+///
+/// WHY: a corpus-walking process resolves a frontmatter locale per analyzed
+/// file — tens of thousands of resolutions against the same ~300KB pack in
+/// one test binary — and `LocalePack::from_toml_path` re-parses the whole
+/// document each time (~15ms per load; profiled at 80-95% of several corpus
+/// suites). The stamp keeps a rewritten fixture pack visible to the next
+/// load, so dev-file freshness is preserved. Load failures are never cached:
+/// they stay retryable, matching the embedded loader's contract. The map is
+/// bounded by the number of distinct pack paths a process loads.
+static FRONTMATTER_ROOT_PACKS: std::sync::OnceLock<std::sync::Mutex<RootPackMemo>> = std::sync::OnceLock::new();
+
+/// One memoized root pack: the file's mtime and length when loaded, and the pack.
+type RootPackEntry = (std::time::SystemTime, u64, std::sync::Arc<LocalePack>);
+
+/// Root-loaded packs keyed by canonical pack path.
+type RootPackMemo = std::collections::HashMap<std::path::PathBuf, RootPackEntry>;
+
 /// Load `<root>/<locale_id>/pack.toml`, rejecting a proven symlink escape.
 ///
 /// Containment is checked only if both paths canonicalize successfully; failed
@@ -4657,7 +4683,38 @@ fn load_frontmatter_pack_from_root(root: &std::path::Path, locale_id: &str) -> R
         ));
     }
 
-    LocalePack::from_toml_path(&pack_path).map_err(|err| frontmatter_locale_load_failed(locale_id, err.to_string()))
+    // The stamp is taken before parsing, so a file changed mid-parse misses on
+    // the next load and is re-parsed rather than served stale.
+    let cache_key = std::fs::canonicalize(&pack_path).unwrap_or_else(|_| pack_path.clone());
+    let stamp = std::fs::metadata(&pack_path).ok().map(|metadata| {
+        (
+            metadata
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+            metadata.len(),
+        )
+    });
+    let cache = FRONTMATTER_ROOT_PACKS.get_or_init(Default::default);
+    if let Some((mtime, len)) = stamp {
+        let hit = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&cache_key)
+            .filter(|(hit_mtime, hit_len, _)| (*hit_mtime, *hit_len) == (mtime, len))
+            .map(|(_, _, pack)| std::sync::Arc::clone(pack));
+        if let Some(pack) = hit {
+            return Ok((*pack).clone());
+        }
+    }
+    let pack = LocalePack::from_toml_path(&pack_path)
+        .map_err(|err| frontmatter_locale_load_failed(locale_id, err.to_string()))?;
+    if let Some((mtime, len)) = stamp {
+        cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(cache_key, (mtime, len, std::sync::Arc::new(pack.clone())));
+    }
+    Ok(pack)
 }
 
 /// The `LOCALE003` `load_failed` diagnostic for a frontmatter locale whose

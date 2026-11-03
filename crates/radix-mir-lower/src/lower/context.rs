@@ -3,14 +3,18 @@
 //! This module reshapes one coherent `AnalyzedModuleApplicationView` into callable,
 //! aggregate, conversion, and provider lookup tables. The HIR, resolver, type arena,
 //! interner, library registry, and optional package identities must describe the same
-//! analysis. `DefId`, `TypeId`, and `Symbol` keys retain that analysis's namespaces;
-//! this collection step does not remap identities or repeat resolution/typechecking.
+//! analysis. Existing `DefId`, `TypeId`, and `Symbol` keys retain that analysis's
+//! namespaces; recognized package function exports additionally receive synthetic
+//! consumer-local definitions in the provider band. Collection does not remap
+//! producer identities or repeat resolution/typechecking.
 //!
 //! `LoweringContextMaps::collect` records package targets before visiting declarations,
 //! supplements them with resolver-owned imported interfaces, then moves body-facing
 //! maps into shared `Arc`s. Builders receive immutable snapshots; borrowed constants,
-//! fields, and parameter defaults remain tied to the analyzed HIR. Field and variant
-//! vectors preserve declaration/interface order where hash maps cannot.
+//! fields, and parameter defaults remain tied to the analyzed HIR even when the map
+//! collector is dropped. Imported initializers are owned, already-remapped interface
+//! expressions. Field and variant vectors preserve declaration/interface order where
+//! hash maps cannot; imported nominal enumeration itself has no ordering guarantee.
 //!
 //! Collection returns data, not a validation proof or diagnostics. Absent return types
 //! omit signature entries; missing optional metadata stays absent rather than being
@@ -21,8 +25,11 @@
 //! The parent `lower.rs` owns phase order, body construction, and the final handoff.
 //! Its `build_lowering_validation` recollects declaration facts, attaches lowering-owned
 //! types, layouts, symbols, closure and display metadata, and constructs `ValidatedMir`.
-//! `aggregate.rs` and `runtime.rs` consume the body-facing maps; package linking in
-//! `radix-program` consumes the separately transferred imported-device routes.
+//! `aggregate.rs` and `runtime.rs` consume the body-facing maps. `union_dispatch.rs`
+//! uses the collected implementor vectors for static type-test dispatch, not runtime
+//! implementor discovery; collecting a vector does not prove its exhaustiveness.
+//! Package linking in `radix-program` consumes the separately transferred
+//! imported-device routes and canonical external identities.
 
 use super::package_instantiate::ImportedDeviceRoute;
 #[allow(clippy::wildcard_imports)]
@@ -54,8 +61,9 @@ pub(super) struct CallableParamMeta<'a> {
     /// Declared type in the analyzed unit's arena. `None` marks the synthetic
     /// method receiver: callers supply it explicitly, so it needs no omitted value.
     pub ty: Option<TypeId>,
-    /// Whether omission without a default is allowed. Direct-call lowering uses
-    /// this flag to supply an absent optional value rather than report a missing argument.
+    /// Whether omission without a default is allowed. Direct-call lowering tries
+    /// `default` first, then uses this flag to supply an absent optional value;
+    /// `false` with no default requires an explicitly supplied argument.
     pub optional: bool,
     /// HIR initializer to lower at a call site when this argument is omitted.
     /// `None` means no default; `optional` then decides whether omission is valid.
@@ -105,7 +113,8 @@ struct FrozenMaps<'a> {
     /// Folded scalar, text, or list values of imported constants by (module binding, member):
     /// a single-file `module.NAME` read inlines the interface's value.
     imported_constants: Arc<FxHashMap<(DefId, Symbol), InterfaceConstValue>>,
-    /// Producer-side field defaults keyed by the imported struct's consumer-local definition.
+    /// Imported struct → field defaults in interface order. Expressions are owned
+    /// consumer-local copies, not references into the producer's HIR or arenas.
     imported_struct_defaults: Arc<FxHashMap<DefId, Vec<(Symbol, HirExpression)>>>,
     /// Import-item definition → provider route and any package-resolved call targets.
     provider_imports: Arc<FxHashMap<DefId, ProviderImport>>,
@@ -185,7 +194,8 @@ pub struct LoweringContextMaps<'a> {
     imported_type_members: FxHashMap<(DefId, Symbol), MirType>,
     /// Imported nominal methods by canonical and surface names, used if no direct target exists.
     imported_method_providers: FxHashMap<(DefId, Symbol), ImportedMethodProvider>,
-    /// Producer-side field defaults keyed by the imported struct's consumer-local definition.
+    /// Imported struct → owned, consumer-local field defaults in interface order.
+    /// No entry means no initializers were supplied, not that construction is invalid.
     imported_struct_defaults: FxHashMap<DefId, Vec<(Symbol, HirExpression)>>,
     /// Import-item definition → (exported function name → synthetic external definition).
     /// Only nongeneric exports of recognized relative package imports are recorded;
@@ -238,8 +248,12 @@ impl<'a> LoweringContextMaps<'a> {
     ///
     /// Collection is infallible at this boundary: absent optional facts omit entries,
     /// and ordinary map insertion replaces duplicate keys unless noted otherwise.
-    /// It neither emits diagnostics nor certifies that the resulting MIR will pass
-    /// validation. All body-facing scratch maps are drained into `frozen` on return.
+    /// Local items are visited in HIR order; imported nominal enumeration may repeat
+    /// aliases in unspecified order, so no canonical alias spelling is selected for
+    /// display names here. Ordered field/variant vectors retain their own order.
+    /// Collection neither emits diagnostics nor certifies that the resulting MIR
+    /// will pass validation. Body-facing scratch maps are drained into `frozen` on
+    /// return; the validation seed and package-route tables remain owned by `Self`.
     pub(super) fn collect(unit: AnalyzedModuleApplicationView<'a>) -> Self {
         let mut maps = Self {
             interner: unit.interner,
@@ -328,6 +342,9 @@ impl<'a> LoweringContextMaps<'a> {
                 optional_struct_fields: FxHashMap::default(),
                 nullable_struct_fields: FxHashMap::default(),
                 opaque_structs: FxHashSet::default(),
+                sermo_def: None,
+                meus_def: None,
+                tuus_def: None,
                 json_struct_field_keys: FxHashMap::default(),
                 variant_parents: FxHashMap::default(),
                 enum_variants: FxHashMap::default(),
@@ -408,11 +425,14 @@ impl<'a> LoweringContextMaps<'a> {
     /// namespaces; empty tables mean no corresponding declarations or adapter facts.
     /// `cli_adapter_active` selects whether CLI adapter lowering is in progress.
     ///
-    /// The result owns its shared-map references and does not borrow `self`.
+    /// The result owns its shared-map references and does not borrow `self`, but
+    /// retains `'a` borrows of analyzed HIR and the supplied interner. The collector
+    /// may be dropped independently; the borrowed input must remain alive for `'a`.
     /// Shape/index facts and tensor policies initially default to empty, the tensor
-    /// work queue is fresh, and kernel lowering defaults to device mode. The parent
-    /// `MirLowerer::builder_context` replaces these with analyzed facts, its shared
-    /// queue, and the requested kernel mode before lowering a body.
+    /// work queue is fresh, kernel lowering defaults to device mode, and i64 range
+    /// edge guards are enabled. The parent `MirLowerer::builder_context` replaces
+    /// these with analyzed facts, its shared queue, and the requested options before
+    /// lowering a body. This assembly performs no validation or diagnostic emission.
     pub(super) fn builder_context(
         &self,
         interner: &'a Interner,
@@ -579,14 +599,17 @@ impl<'a> LoweringContextMaps<'a> {
         match self.interner.resolve(strukt.name) {
             "sermo" => {
                 self.sermo_def = Some(def_id);
+                self.validation.sermo_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "meus" => {
                 self.meus_def = Some(def_id);
+                self.validation.meus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "tuus" => {
                 self.tuus_def = Some(def_id);
+                self.validation.tuus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "scrinium" => {
@@ -657,7 +680,7 @@ impl<'a> LoweringContextMaps<'a> {
                     .push((def_id, receiver_ty));
             }
             for method in &strukt.methods {
-                self.record_method_item(def_id, receiver_ty, method);
+                self.record_method_item(def_id, strukt.name, receiver_ty, method);
             }
         }
     }
@@ -665,9 +688,11 @@ impl<'a> LoweringContextMaps<'a> {
     /// Mirror resolver-owned imported enum variants into body and validation maps.
     ///
     /// Imported definitions and symbols are already in the consumer's namespaces.
-    /// Variant/interface order is preserved, with common payload fields first.
-    /// This path adds no enum type-parameter or variant-position entries; display
-    /// names use an empty enum prefix if the nominal-name lookup has no entry.
+    /// Each variant/payload vector preserves interface order, with common payload
+    /// fields first; enum enumeration and alias spelling selection are unordered.
+    /// This path copies resolver rows without checking variant usability and adds
+    /// no enum type-parameter or variant-position entries. Display names use an
+    /// empty enum prefix if the nominal-name lookup has no entry.
     fn record_imported_enum_items(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
         let nominal_names = unit.resolver.imported_file_nominal_names();
         for (def, name) in &nominal_names {
@@ -735,9 +760,11 @@ impl<'a> LoweringContextMaps<'a> {
     ///
     /// Field order follows the interface; optional or nonrequired fields may be
     /// omitted, while only optional fields are nullable. Initializers are owned
-    /// interface expressions, and const initializers also feed static-field reads.
-    /// Methods retain canonical and surface-name provider fallbacks for calls that
-    /// have no direct method target. Provider imports must already be collected.
+    /// consumer-local interface expressions, and const initializers also feed
+    /// static-field reads. An entry in `defaults` means an initializer exists,
+    /// independently of the field's omission/nullable flags. Methods retain
+    /// canonical and surface-name provider fallbacks for calls that have no direct
+    /// method target. Provider imports must already be collected.
     fn record_imported_struct_items(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
         for (def_id, imported_fields, _, type_params) in unit.resolver.imported_file_structs() {
             let mut fields = FxHashMap::default();
@@ -835,6 +862,7 @@ impl<'a> LoweringContextMaps<'a> {
         let Some(package_identities) = unit.package_import_identities else {
             return;
         };
+        let nominal_names = unit.resolver.imported_file_nominal_names();
         for item in &unit.hir.items {
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
@@ -847,13 +875,19 @@ impl<'a> LoweringContextMaps<'a> {
                 // up once and use it for both so an aliased import registers
                 // its implementors like the plain spelling does.
                 let binding = import_item.alias.unwrap_or(import_item.name);
-                if !package_identities
+                let Some(target_segments) = package_identities
                     .imports
-                    .contains_key(self.interner.resolve(binding))
-                {
+                    .get(self.interner.resolve(binding))
+                else {
                     continue;
-                }
+                };
                 for (def_id, _, methods, type_params) in unit.resolver.imported_file_structs_for_namespace(binding) {
+                    let Some((_, owner_name)) = nominal_names
+                        .iter()
+                        .find(|(nominal_def, _)| *nominal_def == def_id)
+                    else {
+                        continue;
+                    };
                     let Some((_, declared)) = contracts.iter().find(|(def, _)| *def == def_id) else {
                         continue;
                     };
@@ -865,7 +899,14 @@ impl<'a> LoweringContextMaps<'a> {
                         continue;
                     };
                     for method in &methods {
-                        self.record_imported_method_target(def_id, receiver_ty, method);
+                        self.record_imported_method_target(
+                            def_id,
+                            *owner_name,
+                            receiver_ty,
+                            method,
+                            &package_identities.product,
+                            target_segments,
+                        );
                     }
                     for contract in declared {
                         let implementors = self
@@ -885,13 +926,17 @@ impl<'a> LoweringContextMaps<'a> {
     ///
     /// The owner, receiver type, method definition, and signature must already use
     /// consumer-local identities. Both canonical and surface method names resolve
-    /// to the same definition. The error channel is recorded if present; unlike
+    /// to the same definition. Its owner-qualified external identity matches the
+    /// defining package module. The error channel is recorded if present; unlike
     /// local method recording, this path adds no async/generator posture entries.
     fn record_imported_method_target(
         &mut self,
         owner_def_id: DefId,
+        owner_name: radix_lexer::Symbol,
         receiver_ty: TypeId,
         method: &radix_semantic::scope::ImportedFileInterfaceMethod,
+        product: &str,
+        module_segments: &[String],
     ) {
         let target = MethodTarget { def_id: method.def_id };
         self.method_targets
@@ -903,6 +948,14 @@ impl<'a> LoweringContextMaps<'a> {
                 .insert(method.def_id, MirType::semantic(err_ty));
         }
         self.validation.method_defs.insert(method.def_id);
+        self.validation.external_function_identities.insert(
+            method.def_id,
+            MirExternalFunctionIdentity::new(
+                product.to_owned(),
+                module_segments.to_vec(),
+                format!("{}.{}", self.interner.resolve(owner_name), self.interner.resolve(method.name)),
+            ),
+        );
         let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
             method
                 .sig
@@ -948,11 +1001,15 @@ impl<'a> LoweringContextMaps<'a> {
     fn record_imported_constants(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
         // Discover uses, not every possible export: unlike the declaration
         // collector, this visitor must recurse into bodies and nested expressions.
+        /// Observe qualified constant reads throughout the module, including nested bodies.
         struct Reads<'u> {
+            /// Matching resolver and HIR used to distinguish modules from ordinary fields.
             unit: AnalyzedModuleApplicationView<'u>,
+            /// Observed module/member pairs with cloned canonical interface values.
             found: FxHashMap<(DefId, Symbol), InterfaceConstValue>,
         }
         impl HirVisitor for Reads<'_> {
+            /// Descend into all children so enclosing field/call expressions cannot hide a use.
             fn visit_expr(&mut self, expr: &HirExpression) {
                 if let HirExpressionKind::Field(object, member) = &expr.kind
                     && let HirExpressionKind::Path(module) = &object.kind
@@ -977,9 +1034,11 @@ impl<'a> LoweringContextMaps<'a> {
     ///
     /// `receiver_ty` must name the owning struct in the analyzed arena. The
     /// receiver is required, followed by declared parameters; no signature is
-    /// added without a return type. Async/generator posture and alternate exits
-    /// are still recorded, and a method named `creo` becomes the owner's hook.
-    fn record_method_item(&mut self, owner_def_id: DefId, receiver_ty: TypeId, method: &HirMethod) {
+    /// added without a return type. A package method identity includes its
+    /// owner name so equal method spellings on different classes stay distinct.
+    /// Async/generator posture and alternate exits are still recorded, and a
+    /// method named `creo` becomes the owner's hook.
+    fn record_method_item(&mut self, owner_def_id: DefId, owner_name: Symbol, receiver_ty: TypeId, method: &HirMethod) {
         self.function_async
             .insert(method.def_id, method.func.is_async);
         self.function_generator
@@ -995,6 +1054,22 @@ impl<'a> LoweringContextMaps<'a> {
             self.fault_delivery |= method.func.is_kernel;
         }
         self.validation.method_defs.insert(method.def_id);
+        if let Some(product) = &self.package_product
+            && !self.package_module_segments.is_empty()
+        {
+            self.validation.external_function_identities.insert(
+                method.def_id,
+                MirExternalFunctionIdentity::new(
+                    product.clone(),
+                    self.package_module_segments.clone(),
+                    format!(
+                        "{}.{}",
+                        self.interner.resolve(owner_name),
+                        self.interner.resolve(method.func.name)
+                    ),
+                ),
+            );
+        }
         if let Some(return_ty) = method.func.ret_ty {
             let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
                 method
@@ -1131,7 +1206,10 @@ impl<'a> LoweringContextMaps<'a> {
     /// signature, an optional error channel, and a canonical external identity.
     /// The per-import export map lets body lowering emit a definition call rather
     /// than a provider call; the defining module records the same canonical identity.
-    /// Generic exports stay outside this concrete-target table.
+    /// Generic exports stay outside this concrete-target table. The synthetic-ID
+    /// counter is local to this collection and increments once per recorded export;
+    /// it does not check exhaustion of the reserved provider band. It is not a
+    /// persistent identity: cross-module matching uses the canonical external name.
     ///
     /// After finding a nonempty function-export list, this also preserves any
     /// supplied device routes for the binding, including generic functions. Device
@@ -1319,8 +1397,10 @@ fn function_signature(
 ///
 /// The result is keyed by callable definition and borrows defaults from `unit.hir`.
 /// Free functions may have an empty vector. Methods prepend a required, untyped
-/// receiver placeholder; structs without an arena type are skipped. Imports and
-/// callables without local HIR declarations have no entries; linked-callable
+/// receiver placeholder; structs without an arena type are skipped. `None` for
+/// that slot is not an unknown authored parameter type: method-call lowering must
+/// supply the receiver explicitly, never synthesize an omitted receiver. Imports
+/// and callables without local HIR declarations have no entries; linked-callable
 /// metadata arrives separately through lowering options.
 /// Like declaration collection, this scan assumes coherent analyzed input and does
 /// not diagnose missing types or evaluate defaults.

@@ -1678,8 +1678,12 @@ message = "'{fac} {machina}' 區域暫不能配置 tensor ({construct})"
 help = "在區域之前配置 tensor，再於區域內使用"
 
 [diagnostics.SEM008.issues.nucleum_region_device_read_not_built]
-message = "'{fac} {machina}' 區域中的 '{construct}' 讀取了裝置上計算的值；裝置端迴圈控制尚未實作"
-help = "條件、邊界和純量引數只用區域之前已知的值，並在區域之後讀取裝置結果"
+message = "'{construct}' 在 '{fac} {machina}' 區域中讀取裝置上計算的值；區域內的主機同步尚未實作"
+help = "使用區域前已知的值，並在區域之後讀取裝置結果"
+
+[diagnostics.SEM008.issues.nucleum_loop_control_not_built]
+message = "此目標尚未實作 '{fac} {machina}' 區域中的裝置相依迴圈控制"
+help = "使用區域前已知的迴圈條件，或選擇支援裝置端迴圈控制的目標"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "核心中間範圍 {extent} 超出可攜式整數範圍"
@@ -2035,10 +2039,6 @@ help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
 message = "intervallum clamp 運算元型別不相符"
-help = "使運算式型別符合預期型別"
-
-[diagnostics.SEM010.issues.intra_requires_intervallum_range]
-message = "intra 需要 intervallum 範圍"
 help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.incompatible_tensor_index]
@@ -4331,6 +4331,58 @@ help = "在引數後以 ')' 關閉 `{scriptum}` 呼叫。"
 [diagnostics.PKG001]
 message = "套件建置失敗"
 
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "叢集設定無效：{detail}"
+help = "請檢查工作節點身分、裝置類別、分區數量和資源預算。"
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
 [diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
 message = "llvm-host 不支援主機 {arch}-{os}"
 help = "llvm-host 僅在 aarch64 或 x86_64 的 macOS 與 Linux 上原生建置；請改用受支援的主機或選擇其他目標"
@@ -4481,3 +4533,7 @@ help = "只使用有界的純量 evm_entry 子集；這個實驗性目標沒有�
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "此目標尚未實作原生資源租約"
 help = "用 runner 或產生的 Rust 執行資源作用域"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "無法證明同步遍歷的張量來源形狀相等"
+help = "使用已知秩相同且每個軸的長度均已證明相等的張量來源；僅元素總數相同並不足夠。"
