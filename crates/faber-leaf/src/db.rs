@@ -11,10 +11,14 @@
 //! facade checks arity and delegates mode/token checks to the owner. Opening can touch database,
 //! journal, and shared-memory files. No compiler representation or semantic side table is needed.
 //!
-//! Existing-session commands are serialized through bounded queues. Synchronous callers wait;
-//! asynchronous callers receive provider errors through callbacks, including admission refusals
-//! deferred to a control worker. Transport failure may prevent delivery. Cancellation removes
-//! the handle and interrupts SQLite without joining; reset is blocking, best-effort teardown.
+//! Existing-session commands are serialized through bounded queues. User SQL is checked for extra
+//! statements and cannot control transactions/savepoints through the owner authorizer; `db:begin`
+//! and completion routes own those boundaries. Query metadata is untyped and ordered; the session
+//! checks column-label stability and UTF-8, not an application's declared schema. Synchronous
+//! callers wait; asynchronous callers receive provider errors through callbacks, including
+//! admission refusals deferred to a control worker. Transport failure may prevent delivery.
+//! Cancellation removes the handle and interrupts SQLite without joining; reset is blocking,
+//! best-effort teardown.
 
 #[cfg(test)]
 #[path = "db_test.rs"]
@@ -26,6 +30,7 @@ mod db2_tests;
 
 mod fault;
 mod registry;
+/// Owner-thread SQLite lifetimes and incremental query decoding, separate from facade admission.
 pub(crate) mod session;
 
 use crate::error::LeafError;
@@ -81,6 +86,8 @@ const CACHE_SIZE_KIB: i64 = -8_192;
 /// It can run before the initiating call returns. It must return promptly and must not panic:
 /// callbacks run without panic isolation and can otherwise block or terminate their worker.
 /// `serve` refuses synchronous reentry into the same session to avoid waiting on its own callback.
+/// Asynchronous `start` reentry can still enqueue work, but the callback must not wait for that
+/// work: the owner cannot dequeue another request until the current callback returns.
 pub type ReplyCallback = Box<dyn FnOnce(Result<Reply, LeafError>) + Send + 'static>;
 
 /// Deliver a rejected asynchronous database request through the persistent
@@ -88,9 +95,9 @@ pub type ReplyCallback = Box<dyn FnOnce(Result<Reply, LeafError>) + Send + 'stat
 ///
 /// # Errors
 ///
-/// Returns a transport fault only when the persistent responder has stopped or
-/// its bounded queue is full. In those cases the callback is dropped without invocation.
-/// Callbacks share one process-wide responder and must not block or panic.
+/// Returns a transport fault if the persistent responder cannot spawn, has stopped, or its bounded
+/// queue is full. In those cases the callback is dropped without invocation. A failed responder
+/// is not restarted. Callbacks share one process-wide responder and must not block or panic.
 pub fn defer(reply: ReplyCallback, result: Result<Reply, LeafError>) -> Result<(), LeafError> {
     defer_reply(reply, result)
 }
@@ -151,6 +158,8 @@ pub fn is_route(route: &str) -> bool {
 /// forbidden owner-thread reentry or mode conflicts (`Busy`), provider errors, or a worker that
 /// stops before replying (`Transport`). Queue-drain cancellation/closure can be generic leaf
 /// errors instead of database faults. A recognized route always returns `Some`, even on failure.
+/// Provider effects already performed are not generally undone on error; owned transactions
+/// provide the explicit rollback boundary. Worker panics are not resumed on the waiting caller.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     if !is_route(route) {
         return None;
@@ -189,8 +198,9 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
 /// Open spawns a short-lived opener; accepted existing-session requests run on their owner.
 /// Unsupported routes, malformed arguments, absent handles, and full/disconnected session queues
 /// are normally answered by the deferred worker. Thus `Ok(())` means delivery was arranged, not
-/// that SQL succeeded. Successful close replies remove the registry entry before the caller's
-/// callback runs. A rejected close leaves the live entry intact.
+/// that SQL succeeded. Successful close replies detach the registry entry before the callback but
+/// are not a worker join or universal resource-destruction barrier: transaction-mode close can
+/// reply before the connection is dropped. A rejected close leaves the live entry intact.
 ///
 /// # Errors
 ///

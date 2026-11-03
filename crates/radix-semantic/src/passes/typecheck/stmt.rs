@@ -1,49 +1,30 @@
-//! Statement and block typing for local control surfaces inside HIR bodies.
+//! Lexical statements, local acquisition, and normal-return constraints in HIR bodies.
 //!
-//! This module owns the places where typechecking mutates lexical binding
-//! state: local declarations (including await bindings), block scopes, and
-//! `redde` statements. Expression checking handles most value forms, but
-//! statements decide when a synthesized value is intentionally ignored, when
-//! a local declaration needs a fresh inference variable, and how return
-//! statements contribute to the enclosing function's normal result type.
+//! `item.rs` and expression/control checking supply mutable lowered HIR with resolved definition
+//! identities and the matching checker arenas. Callers establish the current return/error/await
+//! context; `check_block` opens a lexical scope, while direct `check_local` callers must provide
+//! one. Local annotations and initializer types may still contain inference holes. This module
+//! types children, fills absent local types, applies stores (including `await_store` metadata),
+//! and records binding, constant-value, range, namespace, shape, and shifted-view facts.
 //!
-//! Two analyses that read a declaration's initializer also live here because
-//! they are statement-shaped: the deep-`const` sharing rule (a writable name
-//! may not alias state reachable through a `const` binding, a module constant
-//! or a read-only parameter), and the marking that lets an `itera` binder
-//! inherit the read-only-ness of the place it iterates.
+//! The statement layer owns deep-const sharing checks and read-only iteration provenance because
+//! declarations and loop binders introduce new names for existing state. Expression typing is in
+//! `expr.rs`; slot policy and conversion-node construction are in `store.rs`; broader control-flow
+//! and access legality are checked elsewhere. A statement visit is not a reachability proof:
+//! even statements after a return are visited, and a block with no tail has type `vacuum`.
 //!
-//! BOUNDARY
-//! ========
-//! Input: mutable HIR statements from body checking, plus the checker's
-//! scope stack and side tables. Output: the statement's expression nodes
-//! typed in place, new bindings inserted into the innermost scope, and
-//! diagnostics. Side tables written here: `const_locals` and
-//! `read_only_param_roots` (read-only roots), `namespace_aliases`,
-//! `static_size_values` and `const_int_values` (compile-time facts about
-//! declarations), and the tensor edge-policy shifted-binding sets when an
-//! initializer is an unresolved shifted view. Expression typing is delegated
-//! to `expr.rs`, store policies to `store.rs`.
+//! Ordinary locals are installed after initializer checking, except that conversion-directed
+//! initialization exposes the destination early for lvalue resolution. Refused locals still
+//! acquire a recovery type and binding. Explicit returns use the active declared slot or the
+//! caller-enabled inferred-return accumulator; named function bodies do not infer from `redde`.
+//! Blocks restore lexical visibility and assert-refinement frames, not all checker side tables.
 //!
-//! INVARIANTS
-//! ==========
-//! - A local binding is inserted only after its declared or inferred type has
-//!   been established.
-//! - `redde` contributes only to an explicitly declared normal return channel.
-//!   Expression-bodied closures can infer a result from their expression without
-//!   using `redde`. Alternate exits are checked through `current_error` in
-//!   expression/control-flow code.
-//! - Blocks always introduce a lexical scope and type to their trailing
-//!   expression when present, otherwise to `vacuum`.
-//! - Ignored expression statements must not leave unresolved inference variables
-//!   dangling; finalization should only see genuinely unresolved declarations or
-//!   expressions.
-//!
-//! FAILURE POLICY
-//! ==============
-//! Diagnostics are collected and checking continues. A refused declaration
-//! still binds, with the synthesized or error type it settled on, so later
-//! statements see a stable scope.
+//! Source failures append diagnostics and checking continues; some paths retain an annotated
+//! type rather than substituting `error_type`, so returned types do not certify success. Inputs
+//! must use valid arena IDs and the synthetic-ID counters seeded by `check_program`. This module
+//! mutates only HIR and analysis state, never files or processes. `finalize.rs` later resolves
+//! accumulated constraints; post-typecheck analyses and HIR/MIR consumers require the enclosing
+//! analysis to have succeeded.
 
 // Named issues raised here. Diagnostics are identified by `code` + `issue`;
 // their message text lives in the locale packs.
@@ -54,14 +35,23 @@ use super::store::StoreSite;
 use super::*;
 use radix_hir::HirStoreKind;
 
+/// A discarded expression leaves a top-level inference hole with no consumer to constrain it.
 const ISSUE_IGNORED_EXPR_RESULT_INFER: &str = "ignored_expression_result_must_resolve";
+/// A local initializer or awaited payload does not assign to its annotation.
 const ISSUE_INITIALIZER_ANNOTATION_MISMATCH: &str = "initializer_annotation_mismatch";
+/// An await declaration appears outside a context that permits awaiting.
 const ISSUE_AWAIT_BIND_REQUIRES_ASYNC_CONTEXT: &str = "await_bind_requires_async_context";
+/// An await declaration receives neither a plain nor a failable promissum.
 const ISSUE_AWAIT_BIND_REQUIRES_PROMISSUM: &str = "await_bind_requires_promissum";
+/// An awaited alternate channel has no enclosing sink outside the main frame.
 const ISSUE_AWAIT_FAILABLE_REQUIRES_ALTERNATE_EXIT: &str = "await_failable_requires_alternate_exit";
+/// An awaited alternate payload does not assign to the active error sink.
 const ISSUE_AWAIT_FAILABLE_ALTERNATE_TYPE_MISMATCH: &str = "await_failable_alternate_type_mismatch";
+/// Caller-enabled inferred returns fail their symmetric type join.
 const ISSUE_INCOMPATIBLE_RETURN_TYPES: &str = "incompatible_return_types";
+/// An explicit return does not assign to the active declared normal channel.
 const ISSUE_RETURN_TYPE_MISMATCH: &str = "return_type_mismatch";
+/// A writable local would share state rooted in a constant or read-only parameter.
 const ISSUE_CONST_SHARED_INTO_VAR: &str = "const_shared_into_var";
 
 impl TypeChecker<'_> {
@@ -74,14 +64,22 @@ impl TypeChecker<'_> {
     /// and reject `redde` (`redde_requires_return_type`); expression surfaces
     /// that opt into inferred returns still collect the first observed return
     /// type and unify later returns against it
-    /// (`incompatible_return_types`). A bare `redde` contributes `vacuum`.
+    /// (`incompatible_return_types`).
     ///
-    /// A value that is still an unresolved shifted tensor view is refused by
-    /// name: the edge policy must be selected before the value leaves the
-    /// function. For the duration of the value's check the expression is also
-    /// exposed as `current_shape_return_expr` (the runtime shape check reads
-    /// it) and restored afterwards, so nested checks see it and siblings do
-    /// not.
+    /// `None` is a bare return and contributes `vacuum`. The caller must install the
+    /// current function or selector return context first; this method does not enter one.
+    /// It types or rewrites the value and appends diagnostics, including on an absent return
+    /// contract, rather than returning a status. An already marked unresolved shifted view
+    /// is refused by name; this check snapshots the mark before typing the return value.
+    ///
+    /// During checking, `current_shape_return_expr` identifies the value for shape obligations
+    /// and is restored afterwards. Annotated returns do not update `inferred_return`; inferred
+    /// returns retain the first type and join subsequent ones, rather than replacing it with
+    /// the newest branch's type. No control-flow termination fact is recorded here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_return(&mut self, value: Option<&mut HirExpression>, span: radix_lexer::Span) {
         if self.current_return.is_none() && !self.allow_inferred_return {
             if let Some(expr) = value {
@@ -137,13 +135,15 @@ impl TypeChecker<'_> {
         match self.inferred_return {
             None => self.inferred_return = Some(value_ty),
             Some(existing) => {
-                // WHY: inferred returns join peer branches symmetrically, not assignment.
+                // Neither branch is a receiving slot, so use a symmetric join rather than
+                // letting source order choose the direction of assignment compatibility.
                 self.unify_join(value_ty, existing, span, ISSUE_INCOMPATIBLE_RETURN_TYPES);
             }
         }
     }
 
-    /// The initializer's span, or the declaration site when a local has none.
+    /// Use the initializer's span, or the default empty span when no initializer exists.
+    /// A `HirLocal` carries no declaration span to use as a fallback.
     fn local_init_span(local: &HirLocal) -> radix_lexer::Span {
         local
             .init
@@ -156,9 +156,11 @@ impl TypeChecker<'_> {
     /// The four local shapes deliberately map to different inference policies:
     /// annotated initializers are checked bidirectionally (the annotation is
     /// the store's expected type), bare annotations are accepted as-is,
-    /// initializer-only locals synthesize from the expression, and
-    /// declarations without either side receive a fresh inference variable
-    /// that must be resolved before finalization.
+    /// initializer-only locals synthesize from the expression and apply inferred-slot policy,
+    /// and declarations without either side receive a fresh inference variable to resolve
+    /// during subsequent checking. Finalization diagnoses any hole that remains unsolved.
+    /// Existing annotations are retained; `local.ty == None` is filled with the selected type.
+    /// An uninitialized annotated local is not given a fabricated initializer.
     ///
     /// Beyond typing, the declaration records what later statements rely on:
     /// the literal value of a static `const size`, the exact value of an
@@ -167,7 +169,17 @@ impl TypeChecker<'_> {
     /// an unresolved edge view, namespace identity for a direct alias of a
     /// module binding, and the deep-`const` refusal when a writable name
     /// would alias read-only state. Await declarations run the same
-    /// pre-checks and then delegate the binding to `check_await_local`.
+    /// namespace/static-value/type pre-checks and then delegate to `check_await_local`,
+    /// bypassing the rest of ordinary-local acquisition (including deep-const sharing checks).
+    ///
+    /// Provide a live lexical scope, module-local definition/name identities, coherent type
+    /// annotations, and an initializer lowered for this checker. Without a scope the binding
+    /// insertion is a no-op even though HIR and side-table changes still occur. Diagnostics do
+    /// not roll back the declaration; later statements can inspect its recovered type.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_local(&mut self, local: &mut HirLocal) {
         // Preserve namespace identity across a direct local alias. Namespace
         // paths intentionally type as `ignotum`, which would otherwise let an
@@ -285,8 +297,8 @@ impl TypeChecker<'_> {
                 *ty
             }
             (Some(ty), None) => {
-                // Bare-annotation locals carry no own span; the declaration
-                // site is the best available teach location.
+                // Bare-annotation locals carry neither an initializer span nor their own
+                // declaration span, so this warning can only use the default empty span.
                 self.warn_union_annotation_guardrails(*ty, radix_lexer::Span::default());
                 // The same refusal for a declared-but-uninitialized `copy`
                 // slot: the acquisition happens at its first store.
@@ -493,8 +505,9 @@ impl TypeChecker<'_> {
     }
 
     /// The argument places at a callee's `de` parameters whose type matches
-    /// the returned payload. A call argument that is not a place (or is a
-    /// spread) contributes no root.
+    /// the returned payload. Arguments are matched by their current positional index; a
+    /// missing, spread, or non-place argument contributes no root. The returned vector is a
+    /// conservative list of candidates, not an exact alias set, and is not deduplicated.
     fn de_param_alias_roots(
         &self,
         params: &[ParamType],
@@ -688,7 +701,9 @@ impl TypeChecker<'_> {
         Some(self.resolve_inferred_type(ty))
     }
 
-    /// The local at the root of a path/field/index/deref chain.
+    /// Definition at the root of a path/field/index/deref chain, or `None` for non-places.
+    /// The identity may name a local, parameter, or module item; this structural probe does
+    /// not consult bindings, mutability, or the index expression's own roots.
     fn place_root(expr: &HirExpression) -> Option<radix_hir::DefId> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => Some(*def_id),
@@ -705,7 +720,9 @@ impl TypeChecker<'_> {
     /// tails (the `c ✓ a ✗ b` conditional expression and `sin` chains), both
     /// coalesce operands, the inner of a `∷` ascription, and the tail
     /// expression of a block hand their value through unchanged, so every
-    /// root is a candidate source for the binding.
+    /// root is a candidate source for the binding. Calls and other unhandled value forms
+    /// contribute no roots here; call-result borrows have a separate probe. The vector may
+    /// contain duplicates and does not claim to be a complete alias analysis.
     fn place_roots(expr: &HirExpression) -> Vec<radix_hir::DefId> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => vec![*def_id],
@@ -752,8 +769,10 @@ impl TypeChecker<'_> {
     /// annotation is either a store the awaited value narrows into — recorded
     /// on the local as `await_store`, because the awaited value has no
     /// expression node of its own — or an ordinary assignment check. The
-    /// binding is installed like any other local; a declaration without an
-    /// initializer takes the error type.
+    /// selected type and name are installed even after a diagnostic. With no initializer,
+    /// the awaited payload is `error_type`; an authored annotation is still retained as the
+    /// local's type. Only the integer/container narrowing probe sets `await_store`; this path
+    /// does not run all the ordinary expression-store rules or ordinary-local const tracking.
     fn check_await_local(&mut self, local: &mut HirLocal) {
         if !self.current_await_context {
             let span = Self::local_init_span(local);
@@ -810,9 +829,17 @@ impl TypeChecker<'_> {
     ///
     /// `promissum T` yields `T`. A failable promissum yields the success
     /// channel and routes the alternate channel through
-    /// `check_await_alternate_channel`, which requires an active alternate
-    /// exit and checks the channel against it. Any other type is the named
-    /// refusal and yields the error type, so checking continues.
+    /// `check_await_alternate_channel`, which checks an active error sink or applies the
+    /// unhandled-failure exemption for the main frame. Any other type is the named
+    /// refusal and yields the error type, so checking continues. `issue` is the caller's
+    /// diagnostic key for that refusal, and `span` identifies the await site. The type ID must
+    /// belong to this checker's table. A failable promissum still returns its success type
+    /// when the alternate-channel check reports an error; the diagnostic list is authoritative.
+    /// This helper does not itself check whether the current context permits awaiting.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an inspected type ID is outside the checker's type table.
     pub fn await_success_type(
         &mut self,
         future_ty: TypeId,
@@ -845,8 +872,8 @@ impl TypeChecker<'_> {
     fn check_await_alternate_channel(&mut self, alternate: TypeId, span: radix_lexer::Span) {
         let Some(error_ty) = self.current_error.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
-            // UT: an awaited failable's alternate exit accumulates into the
-            // trap hole — same funnel.
+            // A trap sink must accumulate this failure just like an ordinary failable
+            // call; checking it against a fixed type would lose the trap's inferred union.
             ErrorSink::Trap(var) => self.trap_sink_type(var),
         }) else {
             // An unhandled failure directly in `main {}` / `async_main {}`
@@ -876,7 +903,18 @@ impl TypeChecker<'_> {
     /// Most expression-like constructs delegate to expression checking. The
     /// statement layer mainly enforces that discarded values are resolved and
     /// that `redde` is routed through the function-return accumulator instead of
-    /// being treated as an ordinary expression result.
+    /// being treated as an ordinary expression result. The enclosing body context and any
+    /// required lexical scope must already be active. Locals update binding and provenance
+    /// tables, expression statements apply assertion refinements then invalidate facts affected
+    /// by writes, and increment/decrement statements invalidate the target's facts too.
+    ///
+    /// Break/continue/no-op statements require no typing here; thread returns only have their
+    /// optional payload checked. Placement and whole-body control legality are not established
+    /// by this method. It returns no status: consult the accumulated diagnostics after checking.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_stmt(&mut self, stmt: &mut HirStatement) {
         match &mut stmt.kind {
             HirStatementKind::Local(local) => {
@@ -929,12 +967,20 @@ impl TypeChecker<'_> {
     /// Check a lexical block and return its value type.
     ///
     /// Blocks are expression-compatible in Faber, so callers can pass an
-    /// expected type that guides the trailing expression. Non-expression blocks
-    /// produce `vacuum`; this keeps statement-only bodies explicit without
-    /// inventing a bottom type for control-flow statements. The block opens a
+    /// expected type that guides only the trailing expression (`None` requests synthesis).
+    /// The expectation does not establish a return contract or constrain explicit `redde`.
+    /// Blocks without a tail produce `vacuum` even if every path returns; no bottom type is
+    /// invented for control-flow statements. The block opens a
     /// lexical scope and an assert-refinement frame, both popped after the
     /// tail expression is checked, so refinements earned inside do not leak
-    /// past the block.
+    /// past the block. All statements are visited in order, including those after a return.
+    /// The returned type belongs to this checker's arena and can coexist with diagnostics;
+    /// the block itself has no type field to populate. Child HIR IDs and types must belong to
+    /// this analysis, and scope exit does not erase definition-keyed provenance side tables.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_block(&mut self, block: &mut HirBlock, expected: Option<TypeId>) -> TypeId {
         self.push_scope();
         self.push_assert_refinement_frame();

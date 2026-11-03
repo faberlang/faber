@@ -5,7 +5,11 @@
 //! removes it and its children, avoiding unbounded tombstone storage. Tokens are never reused;
 //! `None` from lookup cannot distinguish a closed token from one belonging to another connection
 //! or one never allocated. `prepared` owns SQLite objects and validates route ownership against
-//! this side table. The ledger allocates no SQLite resources and never performs I/O.
+//! this side table. Allocation records a token before its SQLite object is published; callers
+//! remove pending transaction tokens when begin fails and invalidate children on completion.
+//! The ledger does not validate owners, track connection mode, or finalize statements: callers
+//! must keep the table and retained-object maps coherent. Exhaustion returns a transport fault
+//! without wrapping the counter. No SQLite resources, provider calls, or file I/O live here.
 
 use super::super::ROUTE_BEGIN;
 use super::super::fault::{DbFault, fault_error};
@@ -27,9 +31,12 @@ pub(super) enum TokenState {
 /// Per-connection active-token side table, mutated only by that connection's owner thread.
 #[derive(Default)]
 pub(super) struct TokenLedger {
+    /// Only currently live/pending entries; absence carries no issuance or ownership evidence.
     states: HashMap<i64, TokenState>,
 }
 
+// Shared by every owner's ledger, so a live token cannot accidentally resolve in two connections.
+// This counter is deliberately independent of the connection-handle allocator and is never reset.
 static NEXT_RESOURCE_TOKEN: AtomicI64 = AtomicI64::new(1);
 
 impl TokenLedger {
@@ -58,13 +65,17 @@ impl TokenLedger {
     }
 
     /// Forget a transaction and all prepared children with that owner; absent tokens are harmless.
+    /// The caller must drop the actual statements before consuming/dropping the SQLite transaction.
+    /// This updates identity only and does not itself commit, roll back, or finalize anything.
     pub(super) fn close_transaction(&mut self, token: i64) {
         self.states.remove(&token);
         self.states
             .retain(|_, state| *state != (TokenState::Prepared { owner: token }));
     }
 
-    /// Forget one token; the caller is responsible for checking that it denotes a statement.
+    /// Forget one token; the caller is responsible for checking that it denotes a statement and
+    /// removing/finalizing the matching SQLite object. Other tokens, including children, are
+    /// untouched.
     pub(super) fn close_prepared(&mut self, token: i64) {
         self.states.remove(&token);
     }

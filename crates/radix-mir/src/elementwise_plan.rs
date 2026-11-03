@@ -3,22 +3,27 @@
 //! This module turns a single-block device slice and its matching [`MirValidationContext`] into an
 //! [`ElementwisePlan`] or a typed [`ElementwiseBarrierError`]. The plan is a side structure: it
 //! records local-based inputs/output, local and temporary coverage, literal shapes, source spans,
-//! and an expression tree without rewriting MIR or choosing target syntax. Slot IDs remain scoped
-//! to the input function, and semantic/layout handles require the accompanying validation tables.
+//! and a per-result-lane expression tree. It neither rewrites MIR nor selects a kernel recipe or
+//! target syntax. Slot IDs remain scoped to the source function, and semantic/layout handles need
+//! the accompanying validation tables; an expression's input indices instead address its plan.
 //!
-//! Callers must supply well-formed, typed MIR and establish straight-line control flow and effect
-//! legality upstream. The checks here restrict composition, not general MIR validity:
-//! only the block count is checked for control flow, and statements without a read destination can
-//! escape the effect check. Produced slots must have at most one counted read and one recorded
-//! definition; external local inputs can be reused. Shapes are read from direct tensor type rows,
-//! not inferred from element counts; a missing layout is recorded as `None` rather than refused.
+//! Callers must supply well-formed, typed MIR and establish straight-line control flow, effect
+//! legality, and producer-before-consumer ordering upstream. MIR storage is mutable; these
+//! slot-keyed maps do not distinguish successive versions of a slot. These checks restrict
+//! composition, not general MIR validity: only the block count is checked for control flow, and
+//! unsupported statements without a read destination can escape the effect check. Recorded slots
+//! have at most one counted read and one recorded definition; external local inputs can be reused.
+//! Shapes come from direct tensor type rows, not alias normalization or element counts. Queried
+//! tensor axes must be literal, but non-tensor rows yield empty dimensions and layout errors yield
+//! `None`. Successful composition is not a storage-size, target-capability, or device-safety proof.
 //!
 //! Operation admission belongs to [`crate::device_program_plans`] and recipe selection to
 //! [`crate::kernel_plan`]. [`crate::kernel_decomposition`] constructs slices and carries a
-//! successful expression plan as optional subchain metadata; a failed plan does not itself replace
-//! or authorize a collection plan. This module returns barriers without emitting diagnostics, doing
-//! I/O, or launching tools. It allocates plan data and may populate the type table's equality cache
-//! while checking pure forwards. Target emission and execution remain downstream responsibilities.
+//! successful expression plan as optional subchain metadata; a failed plan leaves that payload
+//! absent without changing the collection plan. This module returns barriers without emitting
+//! diagnostics, doing I/O, or launching tools. It allocates plan data and may populate the type
+//! table's equality cache while checking pure forwards. Invalid arena handles can panic through
+//! table accessors. Target emission and execution remain downstream responsibilities.
 
 use crate::device_program_plans::{
     is_admitted_tensor_unary, is_elementwise_collection_op, is_recipe_op,
@@ -37,15 +42,18 @@ use std::fmt;
 
 /// One external local read by an [`ElementwisePlan`].
 ///
-/// Inputs are interned by function-local ID in expression traversal order. Repeated reads share an
-/// input slot; temporaries must resolve to producers or pure forwards, never external inputs.
+/// Inputs are interned by function-local ID in expression traversal order, not parameter order.
+/// Repeated reads share an input slot; temporaries must resolve to producers or pure forwards,
+/// never external inputs. An input may be any declared unproduced local, not just a parameter;
+/// the consumer must provide its value at the slice boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementwiseInput {
     /// Local or parameter slot in the source function; not an index into this plan's input vector.
     pub local: MirLocalId,
     /// Declared type from the source function's parameter/local tables.
     pub ty: MirType,
-    /// Literal tensor axes; empty for a non-tensor type or a rank-zero tensor.
+    /// Literal axes of a direct tensor row; empty for rank zero or a non-tensor row, including an
+    /// alias around a tensor. No alias normalization is performed by the shape reader.
     pub shape: Vec<u64>,
     /// Mapping from a result lane to this input, checked against the plan's final result shape.
     pub index: IndexMapping,
@@ -54,7 +62,9 @@ pub struct ElementwiseInput {
 /// Local destination exposed by an [`ElementwisePlan`].
 ///
 /// A producer may write a temporary internally, but the selected output must name a declared local
-/// or parameter, possibly reached through type-preserving copies.
+/// or parameter, possibly reached through type-preserving copies. Selection follows the return
+/// local or falls back to the last local destination as described by [`plan_elementwise`]; it is
+/// not inferred from the function's return type or a target's output-buffer ABI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementwiseOutput {
     /// Destination local in the original function's ID namespace.
@@ -75,7 +85,8 @@ pub struct ConcreteTensorShape {
     pub dims: Vec<u64>,
     /// Semantic element type for a direct tensor row, otherwise the original result type.
     pub element_ty: MirType,
-    /// Resolved result layout kind; `None` means any layout lookup error, not a scalar sentinel.
+    /// Resolved result layout kind, preferring the type's explicit layout ID when present.
+    /// `None` means any layout lookup error, not a scalar sentinel or proof of an unsized type.
     pub layout: Option<MirLayoutKind>,
 }
 
@@ -89,6 +100,7 @@ pub enum IndexMapping {
     /// Operand dimensions exactly equal result dimensions; use the result lane's index.
     Identity,
     /// Result has exactly one more axis and its trailing dimensions equal the operand dimensions.
+    /// For example, `[N]` can feed `[B, N]`: ignore the result's leading coordinate when reading.
     RankExtension {
         /// Literal input dimensions before adding the leading result axis.
         operand_shape: Vec<u64>,
@@ -102,9 +114,10 @@ pub enum IndexMapping {
 
 /// Numerical transformation permissions attached to a composed expression.
 ///
-/// The builder preserves the original operator tree and operand order. It introduces no widening,
-/// fused multiply-add, or fast-math node; this is a constraint on consumers, not a target execution
-/// or floating-point equivalence proof.
+/// The builder preserves operator nesting and argument order in the dependency tree, not a
+/// schedule of all source statements. It introduces no widening, fused multiply-add, or fast-math
+/// node; this is a constraint on consumers, not a target execution or floating-point equivalence
+/// proof. Effect ordering and any target-specific rounding behavior need separate checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumericalPolicy {
     /// Permission to change the association of operations, independent of target spelling.
@@ -135,13 +148,14 @@ pub struct SourceSpanFact {
     pub op: Option<ElementwiseOp>,
 }
 
-/// Closed expression vocabulary for operations admitted by the shared device classifiers.
+/// Closed expression vocabulary for the supported subset of admitted device operations.
 ///
-/// Collection-op membership is decided by `is_elementwise_collection_op`;
-/// `Relu`/`Gelu` name both their collection and tensor-unary spellings, and
-/// `Tanh`/`Exp`/`Sqrt`/`F16Round` name the admitted tensor unaries
-/// ([`is_admitted_tensor_unary`]) that have no collection spelling. The enum
-/// only names an already-classified op; it never re-derives admission.
+/// Collection candidates must first pass `is_elementwise_collection_op`, but admission alone is
+/// insufficient: reindexing via `TensorExpand` and the sine/cosine collection math operations have
+/// no expression name here and remain barriers. `Relu`, `Gelu`, `Exp`, and `Sqrt` each represent
+/// both a collection spelling and a unary assignment. `Tanh` and `F16Round` represent only admitted
+/// unary assignments. Unary admission comes from [`is_admitted_tensor_unary`]; this enum does not
+/// independently establish it, validate operand types, or guarantee target support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementwiseOp {
     /// Per-element addition from [`MirCollectionOp::TensorAdd`].
@@ -215,7 +229,9 @@ pub enum ElementwiseExpr {
 ///
 /// [`plan_elementwise`] constructs these facts from coherent MIR and validation tables. Public
 /// fields also permit manual construction, which does not establish those checks. Input indices,
-/// source slot IDs, and type/layout handles must retain their original companion data.
+/// source slot IDs, and type/layout handles must retain their original companion data. The tree
+/// contains only output-reachable operations, whereas coverage includes all recorded destinations;
+/// neither coverage nor this carrier is a validation token for replacing the whole source slice.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementwisePlan {
     /// Distinct external local reads, in left-to-right recursive expression traversal order.
@@ -268,6 +284,8 @@ impl ElementwisePlan {
 ///
 /// Spans identify the triggering statement or the whole function when no statement is available.
 /// These are returned planning barriers, not emitted diagnostics or general MIR validation errors.
+/// The planner returns the first barrier it encounters; it does not collect all refusals. Display
+/// text is a human-readable summary and omits spans; consumers should match variants for decisions.
 // `PartialEq` only: the slot carried by `MultiConsumer`/`Redefinition` lacks `Eq`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElementwiseBarrierError {
@@ -375,18 +393,40 @@ impl std::error::Error for ElementwiseBarrierError {}
 
 /// Compose the selected local result of a typed device slice into a per-element expression.
 ///
-/// Classification uses [`is_recipe_op`] / `is_elementwise_collection_op`
-/// (the `kernel_plan/` recipe-authority boundary). Shapes come from the
-/// type table; layout is consulted from the validation layout table; reads
-/// come from `crate::read_analysis`. The expression preserves MIR operand
-/// order and never reassociates.
+/// `validation` must resolve every semantic/layout handle in `function`; slot IDs retain that
+/// function's namespace. Supply typed MIR with correct call arities, producer-before-consumer
+/// ordering, and no reliance on earlier versions of mutable slots. Straight-line terminator
+/// legality and device effects are caller obligations: this function checks only that there is one
+/// block, not that its terminator returns normally or that every ignored statement is harmless.
+/// It does not invoke MIR validation.
+///
+/// The output is the local base returned by `Return` or `ReturnError`, when one exists; otherwise
+/// it is the last local statement destination, skipping temporary destinations. Return projections
+/// are not checked during selection, so a caller using a returned result must establish that the
+/// return reads the whole local. Temporary, constant, and value-ID returns use the fallback rather
+/// than describing those returned operands. The selected local must be declared and resolve through
+/// pure copies to a recorded producer; an identity-only function has no candidate.
+///
+/// Recipe and elementwise classification use [`is_recipe_op`] and
+/// `is_elementwise_collection_op`; the expression vocabulary can refuse an admitted operation.
+/// Reads come from the shared `read_analysis` walkers, including terminator reads but excluding
+/// fill's shape-only receiver. External input shapes are mapped directly to the final output shape;
+/// intermediate producer types and shapes are not rechecked. Literal axes and optional layout come
+/// from the output local's declared type, with no alias normalization by the shape reader.
+///
+/// Success owns its expression and companion facts without modifying the function or emitting
+/// diagnostics. Pure-forward type comparisons may populate the type table's equality cache.
+/// Operator nesting and argument order are preserved, but unrelated source-statement ordering and
+/// whole-slice coverage must be established separately before replacing work with the expression.
 ///
 /// # Errors
 ///
-/// Returns [`ElementwiseBarrierError`] for unsupported or recipe operations with live destinations,
-/// repeated recorded definitions, multiple reads of a produced slot, projections, missing facts,
-/// cycles, unsupported index mappings, or absence of a producer-backed local output. This is a
-/// composition result, not proof that arbitrary unvalidated MIR is safe to execute or emit.
+/// Returns [`ElementwiseBarrierError`] for zero or multiple blocks, unsupported or recipe ops
+/// with live destinations, repeated recorded definitions, multiple reads of a produced/forwarded
+/// slot, projected statement destinations or expanded operands, missing facts, cycles, unsupported
+/// index mappings, or absence of a producer-backed local output. Layout lookup errors alone are
+/// retained as absent metadata. This is a composition result, not proof that arbitrary unvalidated
+/// MIR is safe to execute or emit.
 ///
 /// # Panics
 ///
@@ -528,6 +568,9 @@ pub fn plan_elementwise(
                 );
             }
             StatementRole::Other => {
+                // This is a data-dependency barrier, not an effect classifier: unsupported work
+                // that produces a read value cannot disappear into an external-input leaf. Work
+                // with no read destination is left to the caller's device/effect admission gate.
                 if let Some(slot) = dest_slot
                     && consumer_counts.get(&slot).copied().unwrap_or(0) > 0
                 {
@@ -538,6 +581,10 @@ pub fn plan_elementwise(
             }
         }
     }
+    // Return-local selection is an interface convention, not terminator validation. The shared
+    // helper also recognizes alternate exits and strips projections; those distinctions must
+    // already be settled by the slice producer. The fallback keeps a local output when a slice
+    // has no local return, rather than trying to bind a temporary as an external output.
     let output_local = crate::read_analysis::terminator_return_local(&block.terminator.kind)
         .or_else(|| {
             block
@@ -854,6 +901,8 @@ fn enforce_single_consumer(
 /// This planner is slot-keyed, not a versioned analysis of mutable MIR storage: choosing the first
 /// map hit after a rewrite could silently use an obsolete value. Liveness filtering precedes this
 /// check; if a non-parameter slot has any read, all candidate writes to that slot pass that filter.
+/// This does not check statement order: a slot read before its sole recorded write still resolves
+/// to that producer, so version-independent producer ordering remains an entry precondition.
 fn enforce_single_definition(
     slot: PlanValue,
     producers: &FxHashMap<PlanValue, Producer>,
@@ -934,7 +983,8 @@ fn concrete_shape(
 
 /// Extract direct tensor rows' literal axes, mapping symbolic/unknown shape failures to a barrier.
 /// Non-tensor rows, including aliases, yield an empty list. Unlike the index evaluator in `figura`,
-/// the tensor helper does not fold affine/divide terms or validate positive extents and products.
+/// the tensor helper does not fold affine/divide terms. Neither reader establishes positive extents
+/// or a representable dimension product; this path also retains the full `u64` literal range.
 fn literal_dims(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -1039,7 +1089,8 @@ impl PlanBuilder<'_, '_> {
 
     /// Expand the producer in MIR argument order, preserving its operation, span, and policy.
     /// Missing required operands are shape barriers; extra arguments are not validated here, so
-    /// signature/arity correctness must already hold in the supplied MIR.
+    /// signature/arity correctness must already hold in the supplied MIR. Producer nodes carry no
+    /// separate type or intermediate index mapping: leaves are mapped to the final result shape.
     fn expr_for_producer(
         &mut self,
         value: PlanValue,

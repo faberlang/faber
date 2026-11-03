@@ -1,51 +1,34 @@
-//! Target-neutral multi-device logical execution model.
+//! Target-neutral placement and execution plans above a single-device semantic program.
 //!
-//! This module composes the logical distributed plan **above** the
-//! single-device semantic leaf (`crate::device_program::DeviceProgram`, never
-//! edited here): the declared placement of values across partitions, the
-//! per-device partitions of one program, and the upper execution graph over
-//! launch/transfer/collective/barrier operations.
+//! `types` owns the logical vocabulary: value ownership/replication, partition membership,
+//! launch and communication operations, and completion boundaries. Partition IDs are plan-local
+//! locators, not physical device identities. Buffer, launch, result, and kernel references must
+//! remain coherent with the accompanying `DeviceProgram`; the plan does not own that program
+//! or its semantic type/value tables.
 //!
-//! ```text
-//! DistributedExecutionPlan { declared_placement, partitions, graph, version }
-//! DeviceProgramPartition
-//! DistributedExecutionGraph over ExecutionOperation::{Launch,Transfer,Collective,Barrier}
-//! LogicalPlacement / PlacementConstraint / PlacementObjective
-//! ```
+//! `derive` constructs partitions and a graph from a program and declared placement facts;
+//! `synthesize` instead wraps a single-device program in one partition without communication.
+//! Neither constructor validates its input. `validate` checks plan-local consistency and returns
+//! the first typed failure; correspondence with the underlying program and physical feasibility
+//! are separate obligations. Public records remain mutable, so acceptance is not a proof token.
 //!
-//! Standing facts of the vocabulary (owned by `types.rs`):
-//!
-//! - **Portable and target-neutral**: a plan never references a physical
-//!   device id; `radix-mir` does not depend on the crate that owns them.
-//! - **Stable ids only**: partitions reference the semantic program by
-//!   launch/buffer ids, the program's own kernel index space, and
-//!   `(buffer, version, producing launch)` result triples — never by name,
-//!   order, or binding position (A3).
-//! - **Admissible collectives (v1)**: [`CollectiveKind::Broadcast`] only;
-//!   AllReduce/AllGather/AllToAll/ReduceScatter are declared unsupported and
-//!   fail before launch (T2 §3/§8).
-//! - **Host-staged transfers**: every transfer is labeled
-//!   [`TransportPath::HostStaged`] (T2 §7 — silent host staging forbidden)
-//!   and carries byte count, direction, dtype/layout, producer/consumer
-//!   generations, and a completion boundary.
-//! - **`ExecutionCommitBoundary`**, never "execution generation" (naming
-//!   contract §3).
-//! - **Deterministic derivation**: `derive` is a pure function —
-//!   identical input yields byte-identical output (exit-gate bullet 1).
-//! - **N=1 synthesis**: `synthesize` is a pure constructor — a
-//!   single-device `DeviceProgram` becomes a 1-partition plan with an
-//!   empty communication graph (MD3H-R1 / MD-A15). Run-time only; never
-//!   hashed into A10 program bytes.
-//! - **Canonical encoding**: [`encode_logical_plan`] is the stable
-//!   field-ordered byte substrate behind the FMIR logical-plan identity
-//!   hash.
+//! `canonical` encodes all declared fields in stored order for the separate logical-plan hash
+//! used by `radix-mir-fmir`. Construction, validation, and encoding allocate host memory only:
+//! they emit no diagnostics, perform no I/O, and submit no device work. Broadcast is the only
+//! represented collective and host staging is the only represented transfer path.
 
+/// Field-ordered bytes for logical-plan identity, without sorting or validation.
 pub mod canonical;
+/// Deterministic partition and communication construction from declared placement facts.
 pub mod derive;
+/// Single-partition construction with launches only and no placement declarations.
 pub mod synthesize;
+/// Shared logical records and plan-local identities, independent of physical devices.
 pub mod types;
+/// Fallible plan-local consistency checks; does not establish device feasibility.
 pub mod validate;
 
+// Encoding and construction entry points; record contracts live in `types`.
 pub use canonical::{CANONICAL_MAGIC, CANONICAL_REVISION, encode_logical_plan};
 pub use derive::derive;
 pub use synthesize::synthesize;

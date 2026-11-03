@@ -2,11 +2,12 @@
 //!
 //! Static-shape folding can leave shape-list arrays and tensor seed constructs after their
 //! consumers disappear. This module reads one MIR function and its matching type table and returns
-//! function-local slot sets; it does not remove declarations or statements. `safe` uses them to
-//! bypass artifact type checks, while live aggregates retain the normal refusal path. Parameters
-//! remain live, and statement and terminator reads count. Temporary forwarding uses the limited
-//! copy tracing in `read_analysis`, not a general data-flow analysis. There are no diagnostics,
-//! file accesses, or process effects. Slot eligibility is limited to the types below.
+//! function-local candidate slot sets; it does not remove declarations or statements. `safe` uses
+//! them to bypass artifact type checks, while recorded readers keep aggregates on the normal
+//! refusal path. Parameters remain live. Read detection and one-hop temporary forwarding come from
+//! `read_analysis`, not a CFG liveness proof. The caller must preserve the lowered copy shape
+//! described below; arbitrary MIR forwarding is not verified. No diagnostics, file accesses, or
+//! process effects occur here. Slot eligibility is limited to array and tensor semantic types.
 
 use crate::{MirFunction, MirLocalId, MirPlaceBase, MirTempId, MirType};
 use handroll::FxHashSet;
@@ -39,13 +40,21 @@ impl FoldArtifactSlots {
 /// direct statement or terminator reader is retained. If it has one pure `Local <- Temp` copy, its
 /// target must also be unread and not a parameter; that local is considered independently by the
 /// local scan above. A temporary with no forward target is collected. The local read set excludes
-/// `TensorFill`'s shape-only first operand under `read_analysis`'s policy; temporary direct reads
-/// use the separate temporary scanner.
+/// `TensorFill`'s shape-only first operand under `read_analysis`'s policy; the separate temporary
+/// scanner counts that operand. Local reads in indirect callees and optional-chain links are not
+/// collected by the local scanner; the temporary scanner does cover those positions. All stored
+/// blocks count, regardless of reachability, and writes do not kill earlier reads. This scans slot
+/// identities, not reaching definitions.
 ///
 /// The assumption of at most one pure forward is not verified here. The `temp_forward_local`
-/// helper in `read_analysis` returns `None` both for no forward and for multiple forwards. This
-/// scan proves neither fold origin nor RHS purity. It does not authorize arbitrary writes into
-/// a member slot.
+/// helper in `read_analysis` returns `None` both for no forward and for multiple forwards; both
+/// cases currently insert the temporary, even if one of multiple targets is live. This scan proves
+/// neither fold origin nor RHS purity. It does not authorize arbitrary writes into a member slot.
+///
+/// # Panics
+///
+/// Panics if a local or temporary's semantic type ID is outside `types`. A foreign arena's in-range
+/// IDs are not detected, so matching the function's type arena is a caller obligation.
 pub(super) fn dead_fold_artifact_slots(
     function: &MirFunction,
     types: &TypeTable,
@@ -66,6 +75,8 @@ pub(super) fn dead_fold_artifact_slots(
         {
             continue;
         }
+        // Only a single local forward can be traced. A Temp <- Temp chain remains a direct read,
+        // so it receives no transitive exemption even when its final consumer is unread.
         match crate::read_analysis::temp_forward_local(function, temp.id) {
             None => {
                 dead.temps.insert(temp.id);

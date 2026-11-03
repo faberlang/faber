@@ -1,24 +1,24 @@
-//! C source for binary32/binary64 literals, float operators, and receiver intrinsics.
+//! C expression emission for binary32/binary64 literals, operators, and receiver intrinsics.
 //!
-//! `expr.rs` supplies analyzed operands and dispatches float operations here. Semantic
-//! types and method symbols must belong to the emitter's type table and name catalog;
-//! callers establish compatible operand widths and a float receiver. Results carry the
-//! C `float`/`double` or truth/integer tag and propagated sequencing metadata. Explicit
-//! conversions live in `conversio.rs`, stores in `expr.rs`, and display in `text.rs` and
-//! `stmt.rs`; this module does not typecheck or format runtime float output.
+//! `expr.rs` supplies analyzed numeric operands and dispatches float operations here, without
+//! passing through MIR. Types and method symbols must belong to the emitter's type table and
+//! name catalog; callers establish compatible widths, float receivers, and positional arguments.
+//! Results pair C text with a float, truth, or integer carrier and sequencing metadata. Explicit
+//! conversions live in `conversio.rs`, stores in `expr.rs`, and display in `text.rs` and `stmt.rs`.
+//! This module does not typecheck operands or format run-time float output.
 //!
-//! Basic arithmetic and float comparisons use C operators. `runtime/c/faber.h` supplies
-//! floored remainder, integer true division, exact integer/float comparisons, saturating
-//! rounding, and width-specific value methods. Math intrinsics use the target's libm.
-//! The runtime header disables contraction for GCC and Clang; consumers must not enable
-//! fast-math and may need to link the math library. Cross-platform bit-for-bit libm
-//! agreement is not verified. IEEE widths and the default rounding environment are
-//! assumptions of the generated program, not properties checked by this emitter.
+//! Basic arithmetic and same-family comparisons use C operators. `runtime/c/faber.h` supplies
+//! floored remainder, integer true division, exact integer/float comparisons, saturating rounding,
+//! and width-specific value methods. Scalar math calls target libm. The runtime header disables
+//! contraction for GCC and Clang; consumers must not enable fast-math and may need to link libm.
+//! Cross-platform bit-for-bit libm agreement is not verified. IEEE widths and the default rounding
+//! environment are assumptions of the generated program, not checks made by this emitter.
 //!
-//! Emission records runtime support and sequencing temporaries but performs no program
-//! I/O or tool execution. Unsupported operators, methods, arities, and argument carriers
-//! return structured `CodegenError` rejections; recursive emission failures propagate.
-//! Data-dependent traps and IEEE special results occur only in the generated program.
+//! Emission mutates pass-local runtime requirements and temporary names, but performs no I/O or
+//! tool execution. Unsupported operators, methods, arities, and carriers return `CodegenError`;
+//! delegated failures propagate and the caller discards the failed pass. Out-of-range type IDs
+//! or symbols can panic in arena lookup. Data-dependent traps and IEEE special results belong to
+//! the generated program, not to expression emission.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -101,6 +101,10 @@ impl Emitter<'_> {
     /// comparisons return truth, and integer true division returns binary64. Exact
     /// cross-family equality (`≅` / `≇`) and ordering use integer/float helpers instead
     /// of C's lossy integer promotion. Relative-tolerance equality lives in `expr.rs`.
+    /// Binary32 wins if either carrier is binary32; compatibility is an upstream obligation,
+    /// not a check here. The narrow-integer true-division restriction is enforced by `binary`
+    /// in `expr.rs`, before dispatch. Most paths sequence operands in supplied order; the
+    /// cross-family equality path instead places the integer first, even when it was on the right.
     /// Runtime support and any sequencing prelude are recorded during emission.
     ///
     /// # Errors
@@ -126,8 +130,9 @@ impl Emitter<'_> {
         } else {
             Value::Float
         };
-        // `≅` / `≇` across families compares true values, never rounding the
-        // integer to binary64 first.
+        // The helper's integer-first ABI avoids rounding large integers to binary64 before
+        // comparison. This path also passes that order to sequence, rather than retaining the
+        // original left/right order when the integer was on the right.
         if matches!(op, HirBinOp::ApproxEq | HirBinOp::ApproxNotEq) && (integer(&l) || integer(&r))
         {
             self.support.need(Helper::Approx);
@@ -221,14 +226,20 @@ impl Emitter<'_> {
     ///
     /// `receiver_ty` and `method` use this emitter's type/symbol namespaces; the caller
     /// supplies a float carrier at the matching width and normalized positional arguments.
-    /// Catalog lookup checks name and arity. Rounding returns `Value::Int`: runtime
-    /// helpers saturate to signed 64-bit range and map NaN to zero; nearest uses `rint`
-    /// (ties-to-even in the default rounding mode). Scalar math, power, approximation,
-    /// and float-valued methods keep their own result contracts below.
+    /// Catalog lookup checks name and arity, but this emitter does not inspect argument names,
+    /// spread flags, or access markers: normalization is the caller's responsibility. Rounding
+    /// returns `Value::Int`: runtime helpers saturate to signed 64-bit range and map NaN to zero;
+    /// nearest uses `rint` (ties-to-even in the default rounding mode). Binary32 rounding widens
+    /// exactly to the same double-based helpers. Scalar math, power, approximation, and
+    /// float-valued methods keep their own result contracts below.
     ///
     /// # Errors
     /// Rejects an unknown catalog entry, unsupported method kind, wrong argument arity
     /// or carrier in a delegated path, and recursive argument-emission failures.
+    ///
+    /// # Panics
+    /// Panics if `method` is outside the name catalog's interner or intrinsic lookup visits a
+    /// type ID outside the emitter's type table.
     pub(crate) fn float_method(
         &mut self,
         receiver: Operand,
@@ -277,9 +288,9 @@ impl Emitter<'_> {
 
     /// Map a scalar math operation to libm at the receiver's declared width.
     /// `is32` and `float_value` must agree with the receiver. Includes absolute value,
-    /// square/cube root, exponentials, logarithms, and trigonometry. No domain guard
-    /// is emitted: libm supplies IEEE special results. Preserves the receiver's effect
-    /// flag, without adding one merely for calling a math function.
+    /// square/cube root, exponentials, logarithms, and trigonometry. No domain guard is emitted:
+    /// domain/range behavior comes from the target libm rather than a Faber trap check. Preserves
+    /// the receiver's effect flag, without adding one merely for calling a math function.
     fn float_math(
         &mut self,
         function: MirMathFunction,
@@ -311,7 +322,12 @@ impl Emitter<'_> {
     /// Unlike `≈`, this uses the supplied tolerance, not a relative scale. Exactly two
     /// arguments are required and both must have integer or float carriers; negative
     /// tolerances and NaNs receive no separate guard. Sequences receiver, other value,
-    /// and tolerance in that order when their effect flags require temporaries.
+    /// and tolerance in that order when their effect flags require temporaries. Integer values
+    /// are deliberately converted to double here; this is not exact cross-family equality.
+    ///
+    /// # Errors
+    /// Rejects arity other than two or a nonnumeric argument. Expression and sequencing errors
+    /// propagate; a negative tolerance is left to the emitted comparison, not rejected.
     fn float_approx(
         &mut self,
         receiver: Operand,
@@ -345,8 +361,12 @@ impl Emitter<'_> {
 
     /// Emit `potentia` with one float exponent and a width-specific `pow` wrapper.
     /// `suffix` must be `f32` or `f64` and match `float_value` and the receiver; analysis
-    /// must already have reconciled exponent width. Non-float exponents or wrong arity
-    /// reject. No domain guard is emitted; base precedes exponent in the sequencing list.
+    /// must already have reconciled exponent width. No domain guard is emitted; base precedes
+    /// exponent in the sequencing list, and both effect flags are retained.
+    ///
+    /// # Errors
+    /// Rejects arity other than one and non-float exponents; propagates expression and sequencing
+    /// errors. A mismatched float width is not rejected here.
     fn float_power(
         &mut self,
         receiver: Operand,
@@ -374,7 +394,13 @@ impl Emitter<'_> {
     /// The catalog caller establishes arity; `suffix` and `float_value` must match the
     /// receiver width. Min/max require a float argument and sequence it after the receiver.
     /// Runtime helpers propagate NaN, distinguish signed zero for min/max, and map signed
-    /// zero to signed one for signum. Unknown kinds and non-float min/max arguments reject.
+    /// zero to signed one for signum. Effect flags combine receiver and min/max argument;
+    /// helper calls do not themselves add an ordering effect.
+    ///
+    /// # Errors
+    /// Rejects unknown kinds, missing min/max arguments, or non-float min/max arguments;
+    /// propagates expression and sequencing errors. Extra arguments and width compatibility
+    /// are left to the catalog and analyzed caller, respectively.
     fn float_value_method(
         &mut self,
         kind: IntrinsicMirKind,

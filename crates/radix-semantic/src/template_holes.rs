@@ -9,9 +9,12 @@
 //!
 //! Scanning is total and emits no diagnostics or I/O: malformed named syntax falls back to
 //! a bare automatic marker and continues scanning its suffix; oversized numeric indexes saturate
-//! to `usize::MAX`. Application lowering in `lower::expr` owns labeled-argument validation,
-//! mix warnings, and interning the erased text. This module neither validates value types
-//! nor guarantees that an application supplies enough values.
+//! to `usize::MAX`. It does not decode string escapes: `\u{a7}` stays ordinary text, whereas
+//! an actual marker character always starts a hole. Application lowering in
+//! `lower::expr` owns labeled-argument validation, mix warnings, and interning the erased text.
+//! This module neither validates value types nor guarantees that an application supplies
+//! enough values. Keep the analysis and erased text together; rescanning erased text is not
+//! a substitute for the original label map or a source-presentation witness.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,6 +45,9 @@ pub struct Hole {
 ///
 /// `analyze_template` produces all fields from a single scan. Public fields permit manually
 /// constructed results, but queries read those fields directly and do not repair inconsistencies.
+/// `holes` describes reads, not supplied arguments: repeated reads of a position do not require
+/// repeated actuals. For a hole-free input, both collections are empty and `erased` equals the
+/// input, including any braces or digits that did not follow a marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateHoleAnalysis {
     /// Holes in source order. Explicit indexes do not consume an automatic
@@ -55,6 +61,8 @@ pub struct TemplateHoleAnalysis {
     /// automatic/named occurrence is numbered to preserve its assigned slot; otherwise those
     /// occurrences render as bare `§`. Explicit digit spellings and literal text are retained;
     /// fragments are concatenated without inserting separators before following literal digits.
+    /// For example, `§{x}1` erases to `§1` even though the named hole's recorded position is zero;
+    /// rescanning that output as numbered holes does not preserve the original reads.
     pub erased: String,
 }
 
@@ -119,8 +127,10 @@ impl TemplateHoleAnalysis {
     ///
     /// Searches `0..required`, using the saturating required count from `value_slots`.
     /// Returns the first unaddressed position there, or `None` if every position in that range
-    /// is read (including the empty-template case). The `usize::MAX` slot is outside that
-    /// search range even when an explicit overflowing index addresses it.
+    /// is read (including the empty-template case). For `§0 §2`, this returns `Some(1)`:
+    /// supplying three values would not by itself repair the unread middle slot.
+    /// The `usize::MAX` slot is outside that search range even when an explicit overflowing
+    /// index addresses it.
     #[must_use]
     pub fn first_unread_slot(&self) -> Option<usize> {
         let (required, _) = self.value_slots();
@@ -143,6 +153,16 @@ impl TemplateHoleAnalysis {
 /// a maximal run of ASCII digits only; overflow becomes `usize::MAX` while the erased text
 /// keeps the digits, including leading zeros. Automatic counter increments saturate as well.
 /// No argument-count/type check is performed, and `erased` is not a source round trip.
+/// The owned result does not borrow `template`; byte positions are used only inside the scan.
+///
+/// Positional assignment examples (illustrative text, not Faber programs):
+///
+/// ```text
+/// input             positions      erased
+/// §1 §{x}           [1, 0]         §1 §
+/// §{x} § §{x}       [0, 1, 0]      §0 §1 §0
+/// §{bad label}      [0]            §{bad label}
+/// ```
 #[must_use]
 pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
     let mut holes = Vec::new();
@@ -214,6 +234,8 @@ pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
     }
 
     flush_literal(&mut pieces, &mut literal);
+    // A label repeated anywhere forces positional rendering everywhere. Rendering during
+    // scanning would commit earlier holes to bare markers before that fact was available.
     let erased = render_erased(&pieces, repeated_label);
 
     TemplateHoleAnalysis {
