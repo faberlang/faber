@@ -12,7 +12,9 @@
 //! syntax scan, not execution, alias analysis, or proof that a callback is actually invoked. All
 //! state is local: no HIR mutation, diagnostics, file access, or tool execution occurs here.
 
-use super::*;
+use super::{
+    AnalyzedModuleApplicationView, DefId, FxHashMap, FxHashSet, HirBlock, HirExpression, HirExpressionKind, HirItemKind,
+};
 #[cfg(test)]
 use CallScan as Calls;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local};
