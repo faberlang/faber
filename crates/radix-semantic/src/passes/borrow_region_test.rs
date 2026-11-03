@@ -944,6 +944,25 @@ incipit { }
 }
 
 #[test]
+fn kernel_return_materializes_a_local_tensor_view() {
+    let source = r"
+@ kernel
+@ public
+fn advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    mut tensor<f32, [2, 2]> acc ← x · w
+    return acc.transpose()
+}
+main { }
+";
+    let result = analyze_en(source);
+    assert!(
+        result.is_ok(),
+        "a kernel return writes the tensor result to output storage: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn returned_borrow_with_two_regions_of_different_provenance_is_incoherent() {
     let result = analyze_source(
         r"
