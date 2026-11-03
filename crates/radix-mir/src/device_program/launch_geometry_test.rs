@@ -7,7 +7,7 @@ use crate::device_program::{
     KernelLaunchPlan,
 };
 use crate::kernel_plan::{
-    CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
+    CausalMaskedSoftmaxPlan, CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
     MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,
     MatMulSharedMemory, OobPaddingPolicy, ReduceOp, ReductionPlan, RmsNormalizationPlan, RowOpDims,
     SharedMemoryLayout, TRANSPOSE_WORKGROUP_X, TransposePlan,
@@ -266,6 +266,75 @@ fn rowop_runtime_geometry() {
 }
 
 #[test]
+fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
+    use crate::kernel_plan::RowOpClass;
+    use MirKernelResourceAccess::{Read, Write};
+
+    let runtime = unit(
+        CollectionKernelPlan::CausalMaskedSoftmax(CausalMaskedSoftmaxPlan {
+            dims: RowOpDims::Runtime {
+                class: RowOpClass::Generic1D,
+            },
+            rows: 0,
+            cols: 0,
+        }),
+        vec![resource(0, Read, None), resource(1, Write, None)],
+    );
+    assert_eq!(
+        geometry_for_call(&runtime, &[vec![2, 3], vec![2, 3]]),
+        Ok(CallGeometry {
+            grid: [6, 1, 1],
+            block: [1, 1, 1],
+        })
+    );
+    let mut stale_row_workgroup = runtime.clone();
+    stale_row_workgroup.launch.workgroup = MirWorkgroupSize {
+        x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
+        y: 1,
+        z: 1,
+    };
+    assert_eq!(
+        geometry_for_call(&stale_row_workgroup, &[vec![2, 3], vec![2, 3]]),
+        Ok(CallGeometry {
+            grid: [1, 1, 1],
+            block: [crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X, 1, 1],
+        })
+    );
+
+    let lanes = crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X;
+    let mut reduced = unit(
+        CollectionKernelPlan::CausalMaskedSoftmax(CausalMaskedSoftmaxPlan {
+            dims: RowOpDims::Literal {
+                rows: 36,
+                width: 36,
+            },
+            rows: 36,
+            cols: 36,
+        }),
+        vec![
+            resource(0, Read, Some(vec![36, 36])),
+            resource(1, Write, Some(vec![36, 36])),
+        ],
+    );
+    reduced.launch.workgroup = MirWorkgroupSize {
+        x: lanes,
+        y: 1,
+        z: 1,
+    };
+    let expected = CallGeometry {
+        grid: [36, 1, 1],
+        block: [lanes, 1, 1],
+    };
+    let shapes = [vec![36, 36], vec![36, 36]];
+    assert_eq!(geometry_for_call(&reduced, &shapes), Ok(expected));
+    assert_eq!(
+        launch_stages_for_call(&reduced, &shapes),
+        Ok(LaunchStages::Single(expected))
+    );
+    assert!(geometry_for_call(&reduced, &[vec![36, 36], vec![36, 35]]).is_err());
+}
+
+#[test]
 fn layer_normalization_geometry_tracks_the_per_element_or_row_mapped_body() {
     // The aligned width admits the old cooperative geometry, but the Metal body has no
     // cooperative workgroup reduction. This small tensor stays on the per-element path; the
@@ -397,8 +466,9 @@ fn extent_product_overflow_is_an_error() {
 }
 
 #[test]
-fn uncovered_plan_is_a_named_error() {
+fn rms_normalization_generic_body_has_flat_output_geometry() {
     use MirKernelResourceAccess::{Read, Write};
+
     let plan = CollectionKernelPlan::RmsNormalization(RmsNormalizationPlan {
         dims: RowOpDims::Literal { rows: 3, width: 4 },
         axis: 1,
@@ -415,10 +485,35 @@ fn uncovered_plan_is_a_named_error() {
     );
     assert_eq!(
         geometry_for_call(&unit, &[vec![3, 4], vec![4], vec![3, 4]]),
-        Err(error(
-            GEOMETRY_PLAN_NOT_COVERED,
-            &[("plan", "RmsNormalization")]
-        ))
+        Ok(CallGeometry {
+            grid: [12, 1, 1],
+            block: [1, 1, 1],
+        })
+    );
+}
+
+#[test]
+fn uncovered_plan_is_a_named_error() {
+    use MirKernelResourceAccess::{Read, Write};
+    let plan = CollectionKernelPlan::Rope(crate::kernel_plan::RopePlan {
+        pos: 0,
+        dim: 4,
+        width: 4,
+        per_row: true,
+        rows: 3,
+        rotate_half: false,
+    });
+    let unit = unit(
+        plan,
+        vec![
+            resource(0, Read, Some(vec![3, 4])),
+            resource(1, Read, Some(vec![3, 2, 3])),
+            resource(2, Write, Some(vec![3, 4])),
+        ],
+    );
+    assert_eq!(
+        geometry_for_call(&unit, &[vec![3, 4], vec![3, 2, 3], vec![3, 4]]),
+        Err(error(GEOMETRY_PLAN_NOT_COVERED, &[("plan", "Rope")]))
     );
 }
 

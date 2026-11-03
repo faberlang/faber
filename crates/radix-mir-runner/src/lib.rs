@@ -3,9 +3,10 @@
 //! This file owns run configuration, diagnostic transport, prepared program indexes, call frames,
 //! statement/terminator execution, place access, and scalar operator dispatch. HIR analysis lives
 //! upstream in `radix-semantic`; `radix-mir-lower` produces MIR and `radix-mir` validates it.
-//! Intrinsic implementations live in `runtime` and its siblings, runtime carriers in [`value`],
-//! and process capabilities behind [`Host`] and [`serve_route`]. Product command routing, artifact
-//! loading, diagnostic rendering, and serialization of statistics belong to callers.
+//! `fast_plan` decodes selected statements without replacing the generic executor. Intrinsics live
+//! in `runtime` and its siblings, runtime carriers in [`value`], and process capabilities behind
+//! [`Host`] and [`serve_route`]. Product routing, artifact loading, diagnostic rendering, and
+//! serialization of statistics belong to callers; this crate does not compile target code.
 //!
 //! Public execution APIs borrow a [`ValidatedMir`] together with a mutable host. The token's
 //! program, type table, interner, field maps, closure environments, and display metadata must come
@@ -26,11 +27,14 @@
 //!
 //! [`run_entry`] and [`run_function`] have no step budget or deadline. Bounded variants apply a
 //! default budget when passed `None`; a step counts a basic-block visit in the main execution loop,
-//! not an instruction or a bound on time spent inside a host/intrinsic operation. Deadlines are
-//! cooperative, not preemption. Calls have a separate [`MAX_CALL_DEPTH`] guard. Kernel execution is
-//! refused by default; [`RunnerKernelPolicy`] explicitly selects sequential execution or dispatch.
-//! Statistics APIs retain runtime errors beside their snapshots; setup failures use the outer
-//! `Err`. [`evaluate_function`] instead preserves a returned value or alternate-exit payload.
+//! not an instruction or a bound on time spent inside a host/intrinsic operation. Detached
+//! conversion recovery regions do not consume visits themselves; their nested calls do. Deadlines
+//! are cooperative, not preemption. Calls have a separate [`MAX_CALL_DEPTH`] guard. Ordinary run
+//! wrappers refuse compute-stage roots and calls by default; [`RunnerKernelPolicy`] selects
+//! sequential execution or dispatch. Unannotated dispatch also requires dynamic eligibility
+//! permission and a dispatcher claim. Statistics APIs retain runtime errors beside their snapshots;
+//! setup failures use the outer `Err`. [`evaluate_function`] preserves a returned value or
+//! alternate-exit payload and has a separate root-admission path.
 //!
 //! Execution may print, read input, access files or networks, or launch processes through the
 //! chosen host/routes/dispatcher; it is not a sandbox and does not roll back effects on failure.
@@ -107,11 +111,12 @@ pub use inf::{
 };
 /// Reset shared native-leaf state between independent program executions.
 ///
-/// Delegates to `faber_leaf::reset_execution_state`: resets entropy seeding, argument overrides,
-/// network/database handle registries, and prior machine samples. This is not a reset of a live
-/// runner, host, dispatcher, or the thread's shuffle generator. It affects process-global state;
-/// callers must coordinate with other executions that could still use those resources. Execution
-/// entry points do not call it automatically.
+/// Delegates to `faber_leaf::reset_execution_state`: resets entropy seeding, argument overrides
+/// for this thread and the process, network/database handle registries, and prior machine samples.
+/// Database cleanup can wait for session owners. This is not a reset of a live runner, host,
+/// dispatcher, or the thread's shuffle generator, nor a rollback of files, environment, working
+/// directory, or completed external effects. Resets are not atomic; callers must first quiesce
+/// executions using shared leaf resources. Entry points do not call this automatically.
 pub fn reset_execution_state() {
     faber_leaf::reset_execution_state();
 }
@@ -191,22 +196,24 @@ pub const RUNNER_KERNEL_REFUSED_ISSUE: &str = "runner_kernel_refused";
 ///
 /// Default entry points select [`RunnerKernelPolicy::Refuse`]. `Execute` runs a compute-stage
 /// function with sequential host interpretation, not a parallel device launch. `Dispatch` routes
-/// calls through a supplied dispatcher and can also route plain functions claimed by that
-/// dispatcher. Compute-stage identity comes from MIR metadata, never source spelling or diagnostic
-/// text. This policy does not itself establish a device capability or provide a dispatcher.
+/// calls through a supplied dispatcher. An unannotated synchronous call dispatches only while
+/// eligibility permission is active and the dispatcher claims its evaluated arguments. Explicit
+/// compute-stage identity comes from MIR metadata, never source spelling or diagnostic text. This
+/// policy does not establish device support, supply lane builtins, or provide a dispatcher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RunnerKernelPolicy {
     /// A call to a compute-stage function stops the run with
     /// [`RUNNER_KERNEL_REFUSED_ISSUE`].
     #[default]
     Refuse,
-    /// A compute-stage function runs like any other function.
+    /// Interpret compute-stage calls sequentially on the host, without creating a lane grid.
     Execute,
-    /// A call to a compute-stage function is handed to the run's
+    /// A nested call to a compute-stage function is handed to the run's
     /// [`kernel_dispatch::KernelDispatcher`] instead of being refused or
     /// executed locally. Device completion/fault delivery can be deferred by handled blocks.
     /// The caller must supply a dispatcher through a dispatcher-capable entry point, such as
-    /// [`run_function_with_kernel_dispatcher`].
+    /// [`run_function_with_kernel_dispatcher`]. Selecting this policy does not dispatch the
+    /// directly entered root; use a host root whose body calls the device function.
     Dispatch,
 }
 
@@ -349,7 +356,7 @@ impl RunnerError {
     /// Recoverable conversion failure (`cape`-able): malformed source text or a
     /// value outside the target width.
     ///
-    /// Carries [`RUNNER_CODE_CONVERSION`] so the caller classifies it from the
+    /// Carries `RUNNER_CODE_CONVERSION` so the caller classifies it from the
     /// structured code instead of the message wording.
     pub(crate) fn conversion(span: Span, message: impl Into<String>) -> Self {
         let message = message.into();
@@ -543,6 +550,7 @@ struct PlaceAlias {
 /// One active or suspended function invocation. Slots are function-local and can be rewritten;
 /// cached value IDs support validated same-block reads, not a cross-block SSA guarantee.
 struct Frame {
+    /// Inherited dispatch permission plus lexical scope depth; async/generator calls start fresh.
     eligibility: eligibility::EligibilityPermission,
     function: MirFunctionId,
     /// PERF: the function's prepared slot table, shared by refcount so
@@ -577,7 +585,7 @@ struct Frame {
     /// next push resumes the same call rather than starting a new one.
     resumed: bool,
     /// `true` while this frame runs a `@ cursor` generator whose `cede` parks
-    /// the frame and hands the item to [`Runner::yielded`] rather than awaiting.
+    /// the frame and hands the item to `Runner::yielded` rather than awaiting.
     is_generator: bool,
     /// Handled blocks open in this frame, innermost last (`fac … cape`,
     /// `fac omnia … cape`). Maintained by the device-block markers; empty for
@@ -618,6 +626,7 @@ struct OpenBlock {
     handler: MirBlockId,
     /// Storage receiving the delivered error text before entering the handler.
     error_place: MirPlace,
+    /// Lexical eligibility depth at entry, restored when fault delivery jumps to this handler.
     eligibility_depth: usize,
 }
 
@@ -823,11 +832,12 @@ fn index_slot_types(
     table
 }
 
-/// Whether statement execution may still use the frame that owned the statement.
+/// Whether statement execution may continue at the next statement of the original block.
 enum StatementOutcome {
-    /// The frame remains active and its block can continue.
+    /// The frame and block remain active and execution can continue.
     Continue,
-    /// Recovery/fault delivery already returned or unwound the frame; do not write a destination.
+    /// Recovery returned the frame, or device-fault routing redirected it to a handler. Abandon
+    /// the original block's remaining statements and terminator; the frame need not be popped.
     FrameReturned,
 }
 
@@ -920,6 +930,8 @@ struct WidthFacts {
 }
 
 impl WidthFacts {
+    /// Snapshot all addressable semantic types, keeping nonnumeric types as explicit misses.
+    /// The table must remain unchanged while prepared indexes use these dense facts.
     fn build(types: &TypeTable) -> Self {
         let count = types.type_count();
         let mut effective = Vec::with_capacity(count);
@@ -948,8 +960,8 @@ impl WidthFacts {
         }
     }
 
-    /// Cached [`value::effective_width`]; an out-of-range id falls back to the
-    /// live walk (a `TypeId` foreign to the prepared table).
+    /// Cached `value::effective_width`; an out-of-range ID takes the live walk, which still
+    /// requires that ID to belong to `types`. This fallback does not admit foreign metadata.
     #[inline]
     fn effective(&self, types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
         match self.effective.get(ty.0 as usize) {
@@ -993,9 +1005,12 @@ fn modular_word_aliased(types: &TypeTable, mut ty: TypeId) -> Option<NumericWidt
     }
 }
 
-/// A cached block plus its pre-decoded scalar prefix.
+/// A cloned MIR block and optional per-statement execution plan from `fast_plan`.
+/// `None` keeps the entire block generic; a present plan may interleave decoded and generic slots.
 pub(crate) struct CachedBlock {
+    /// Authoritative statements and terminator, also used for fallback and recovery execution.
     mir: MirBlock,
+    /// Immutable decode decisions aligned with the statements in `mir`.
     fast: Option<Box<FastBlock>>,
 }
 
@@ -1004,9 +1019,17 @@ impl RunnerPrepared {
     ///
     /// `context` and `types` must describe `program`'s IDs, fields, and declarations; callers using
     /// a validation token should pass its program, validation context, and context type table.
-    /// Construction does not validate these relationships or admit execution. Blocks are cloned;
-    /// other indexes retain IDs/types, not mutable run state. Rebuild after any program/metadata
-    /// change. No host calls, files, or processes are involved.
+    /// Construction does not validate these relationships or admit execution. Type IDs must be
+    /// valid in `types`, with well-founded aliases; mismatches are not promised a structured error.
+    /// Blocks are cloned and decoded into optional statement plans; other indexes retain IDs/types,
+    /// not mutable run state. Sparse slot IDs allocate through the largest ID, not just the number
+    /// of declarations. Rebuild after any program/metadata change. No host calls, files, or
+    /// processes are involved.
+    ///
+    /// # Panics
+    ///
+    /// Panics on an out-of-range type ID when consulting `types`. This constructor accepts bare
+    /// MIR, so validation/coherence is a caller obligation rather than enforced by its signature.
     #[must_use]
     pub fn new(
         program: &MirProgram,
@@ -1101,7 +1124,10 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     /// `DEADLINE_CHECK_INTERVAL` steps in `consume_step` so the common case
     /// pays no clock read; program execution (`*_unbounded`) leaves it `None`.
     deadline: Option<Instant>,
+    /// Last normal return awaiting consumption by a caller/wrapper; `None` is no pending value.
+    /// Nested calls take this slot before the outer invocation continues.
     return_value: Option<Value>,
+    /// Pending alternate-return payload; successful normal return clears it, and vice versa.
     return_error: Option<Value>,
     /// Item handed over by `cede` in a generator frame (`Frame::is_generator`).
     /// While set, `run_until_depth` parks the generator frame after the
@@ -1125,11 +1151,12 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     kernel_dispatcher: Option<kernel_dispatch::ResidencyHook>,
     /// Completed outermost kernel-call snapshots; `None` disables capture and downloads.
     kernel_trace: Option<kernel_trace::KernelTrace>,
-    /// How many traced kernel bodies are executing: a kernel called from a
-    /// kernel is part of the outer call and is not a record of its own.
+    /// Nesting depth of locally executing trace-selected calls, including inferred candidates.
+    /// A selected call inside another selected call contributes to the outer record, not its own.
     kernel_trace_depth: usize,
+    /// Caller-supplied, program-local trace candidates; membership alone grants no dispatch right.
     inferred_trace_candidates: FxHashSet<MirFunctionId>,
-    /// Next open-block id (see [`OpenBlock::id`]).
+    /// Next open-block ID (see `OpenBlock::id`).
     next_block_id: u64,
     /// A delivered kernel error whose owner block is open in a caller frame;
     /// it waits there for the caller's next delivery point.
@@ -1146,7 +1173,7 @@ impl<'a, H: Host + ?Sized> Runner<'a, H> {
     ///
     /// The indexes are built for this runner alone; callers that start many
     /// runners on one program build a [`RunnerPrepared`] once and use
-    /// [`Runner::with_prepared`].
+    /// `Runner::with_prepared`.
     pub(crate) fn new(
         program: &'a MirProgram,
         context: &'a MirValidationContext<'a>,
@@ -1926,12 +1953,14 @@ fn run_function_with_explicit_limits<H: Host + ?Sized>(
 /// Run a specific MIR function under [`RunnerKernelPolicy::Dispatch`]: every
 /// call to a compute-stage function is handed to `dispatcher`.
 ///
-/// Calls to unannotated functions claimed by the dispatcher are routed there too. The root body
-/// is entered directly without arguments as in [`run_function`]; select a host entry that calls
-/// kernels, not a device-form root requiring invocation arguments. There is no budget or deadline.
-/// The hook is cloned, not consumed: it must be borrowable during callbacks, and the run calls its
-/// `finish` at program end, even after a recorded runtime error. Mutable arguments are written back
-/// from dispatcher results; unhandled deferred faults become runner errors during final delivery.
+/// Calls to unannotated synchronous functions additionally need active eligibility permission and
+/// a dispatcher claim on their evaluated arguments; this API does not enable eligibility itself.
+/// The root body is entered directly without arguments as in [`run_function`]; select a host entry
+/// that calls kernels, not a device-form root requiring invocation arguments. There is no budget
+/// or deadline. The hook is cloned, not consumed: it must be borrowable during callbacks, and the
+/// run calls its `finish` at program end, even after a recorded runtime error. Mutable arguments
+/// are written back from dispatcher results; unhandled deferred faults become runner errors during
+/// final delivery.
 ///
 /// # Errors
 ///
@@ -2054,7 +2083,14 @@ fn run_function_with_explicit_limits_and_stats<H: Host + ?Sized>(
 /// Run a function unbounded with kernel-call capture enabled and statistics disabled.
 ///
 /// [`RunnerRunOutcome::kernel_trace`] is `Some`, possibly empty. It contains completed outermost
-/// compute-stage calls in call order, not the directly entered root or nested kernel calls.
+/// compute-stage or eligible candidate calls in call order, not the directly entered root or calls
+/// nested inside another captured scope.
+///
+/// `inferred_candidates` contains program-local function IDs supplied by the caller's device
+/// analysis so reference and device runs can select corresponding unannotated calls. A candidate
+/// is traced only when called with active eligibility permission. Empty means only explicit
+/// compute-stage calls; duplicates have no effect. Membership neither checks device support nor
+/// changes dispatch admission, and unknown IDs that are never called have no effect.
 ///
 /// `kernel_policy` is [`RunnerKernelPolicy::Execute`] for the reference run or
 /// [`RunnerKernelPolicy::Dispatch`] (with `dispatcher`) for a device run. Local calls are recorded
@@ -2195,6 +2231,9 @@ pub enum EvaluationFailure {
 /// without arguments; parameter cells are unit as in [`run_function`]. `step_budget` bounds visits
 /// in the main loop, including nested calls: zero permits none, and completion on the last allowed
 /// visit succeeds. No wall-clock deadline, statistics collector, or dispatcher is installed.
+/// Nested compute-stage calls use the default refusal policy. Unlike the ordinary run wrappers,
+/// this path does not check the root's shader stage before entering it; callers selecting a
+/// build-time initializer must establish that the root is appropriate for host evaluation.
 ///
 /// This is not a purity check or sandbox: host effects remain possible. A `mori` reaches
 /// [`Host::abort`]; this function does not catch it. The module driver's `praefixum_run` adapter
@@ -2267,8 +2306,8 @@ fn gelu_f64(x: f64) -> f64 {
     0.5 * x * (1.0 + (alpha * (x + beta * cube)).tanh())
 }
 
-/// The half-precision round trip (the comparator's `kv_f16_round` register
-/// rounding): round f32 to f16 (round-to-nearest-even) and widen back.
+/// Round binary32 to binary16 (nearest, ties to even) and widen back for float evaluation.
+/// This preserves the half-precision result in a carrier that the host can operate on.
 fn f16_round_f32(x: f32) -> f32 {
     half_to_f32(f32_to_f16_rn(x))
 }
@@ -2290,6 +2329,7 @@ pub(crate) fn f16_round_f64(v: f64) -> f64 {
 pub(crate) fn bf16_round_f64(v: f64) -> f64 {
     let bits = round_f64_to_f32(v).to_bits();
     let rounded = if v.is_nan() {
+        // Keep a quiet NaN instead of letting payload rounding carry into a non-NaN exponent.
         (bits >> 16) | 0x0040
     } else {
         bits.wrapping_add(0x7fff + ((bits >> 16) & 1)) >> 16
@@ -2297,8 +2337,8 @@ pub(crate) fn bf16_round_f64(v: f64) -> f64 {
     f64::from(f32::from_bits(rounded << 16))
 }
 
-/// f32 -> f16 round-to-nearest-even (the public faber `f32_to_f16_rn`
-/// algorithm; the IEEE bit-layout shifts/truncations are intentional).
+/// Encode binary16 with round-to-nearest, ties-to-even, including subnormals and infinities.
+/// NaNs use a canonical positive quiet payload; bit-layout shifts and narrowing are intentional.
 #[allow(
     clippy::cast_possible_wrap,
     clippy::cast_possible_truncation,
@@ -2364,8 +2404,7 @@ fn half_to_f32(bits: u16) -> f32 {
         return (mantissa as f32) * 2f32.powi(-24) * if sign == 1 { -1.0 } else { 1.0 };
     }
     if exponent == 0x1f {
-        // Infinity/NaN decode must honor the sign bit so Bits round trips
-        // return the original ±Inf/NaN bits.
+        // Preserve the sign of infinities and NaNs; the original NaN payload is not retained.
         let magnitude = if mantissa == 0 {
             f32::INFINITY
         } else {
@@ -2685,7 +2724,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     /// Interval (in steps) between cooperative wall-clock deadline checks in
-    /// [`Runner::consume_step`] — amortizes the clock read over many steps.
+    /// `Runner::consume_step` — amortizes the clock read over many steps.
     const DEADLINE_CHECK_INTERVAL: u64 = 1024;
 
     /// Count one interpreter step (one MIR basic-block visit). Returns `false`
@@ -2730,9 +2769,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Execute until the stack returns to `min_depth`, a generator yields, or execution fails.
     /// Each visit consumes one shared step, including a resumed generator's partial block. Nested
-    /// ordinary calls re-enter this loop and communicate through the return slots; statements
-    /// that unwind a frame must suppress the old block's terminator. A final argument shape guard
-    /// can instead supply the following `TryCall`'s alternate payload without invoking its callee.
+    /// ordinary calls re-enter this loop and communicate through the return slots. Statements that
+    /// return a frame or redirect it to a handler must suppress the original block's terminator.
+    /// A final argument shape guard can instead supply the following `TryCall`'s alternate payload
+    /// without invoking its callee.
     fn run_until_depth(&mut self, min_depth: usize) {
         while self.frames.len() > min_depth {
             if !self.consume_step(Span::default()) {
@@ -2754,18 +2794,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             let mut frame_returned = false;
             let mut suspended = false;
             let mut try_call_shape_failure = None;
-            // PERF: pre-decoded scalar prefix. Runs only when nothing the
-            // generic loop does around each statement can trigger (no
-            // dispatcher to poll, no statistics, no generator resume, no
-            // mutable-reference aliases); the remainder of the block then
-            // continues through the generic loop below.
-            // PERF: the pre-decoded plan runs statement-by-statement beside
-            // the generic executor; it is consulted only when nothing around a
-            // statement can trigger (no dispatcher to poll, no statistics, no
-            // generator resume, no mutable-reference aliases).
-            // PERF: the plan runs beside the generic executor whenever no
-            // dispatcher/statistics surround statements; alias chains resolve
-            // through the same base readers and writers the generic path uses.
+            // Prepared operations interleave with generic statements; a consumed slot belongs
+            // to a fused pair whose operation already ran. Dispatcher delivery and statistics
+            // need the generic per-statement boundary, so either disables the entire plan.
+            // Resumed generators also stay generic to preserve their saved statement position.
+            // Mutable aliases remain supported through the shared base readers and writers.
             let planned = resume_at == 0
                 && self.kernel_dispatcher.is_none()
                 && self.stats.is_none()
@@ -3041,6 +3074,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             })
     }
 
+    /// Test-only statement execution without a surrounding block or following `TryCall` edge.
     #[cfg(test)]
     fn execute_statement(
         &mut self,
@@ -3065,17 +3099,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         )
     }
 
-    /// Execute one statement in the active frame, preserving recovery and delivery boundaries.
-    /// The two flags are block-context facts, not intrinsic capabilities: they select routing of
-    /// a final shape guard and the mutating posture of a dropped tensor fill. A `FrameReturned`
-    /// result means no destination write or subsequent statement may use the original frame.
-    /// PERF: execute a block's pre-decoded scalar assignment prefix. Reads
-    /// and writes go through the same slot discipline and error texts as the
-    /// generic `Assign` arm, arithmetic goes through the same helpers
-    /// (`add_values`, `numeric_binop`, `compare_values`, `values_equal`), and
-    /// the type-ladder decisions were proven at decode time. Only reachable
-    /// when the frame takes no mutable-reference aliases and no dispatcher or
-    /// statistics collector is installed.
+    /// Execute one prepared operation using the generic arithmetic helpers and base-slot stores.
+    /// Decode has already selected supported operand/type shapes; reads still follow mutable
+    /// aliases, and writes still narrow bare f32 cells and copy register-class storage. Tensor
+    /// fusion avoids an intermediate coordinate list, not the intrinsic's coordinate validation.
+    /// The main loop enables this only without dispatcher/statistics boundaries or generator
+    /// resumption. Unexpected non-float identity-conversion inputs use the original statement.
     fn run_fast_op(&mut self, statement: &MirStatement, op: &FastOp) -> Result<(), RunnerError> {
         let frame_index = self
             .frames
@@ -3227,9 +3256,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// PERF: read one pre-decoded operand with the generic path's error
-    /// texts. Aliases are excluded by the fast-path gate, so a local read is
-    /// a slot clone.
+    /// Read one decoded operand with the generic path's errors and alias resolution. Temporaries
+    /// clone their slots directly; locals follow caller aliases through the shared base reader.
     fn read_fast_operand(
         &self,
         frame_index: usize,
@@ -3259,6 +3287,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Execute one generic statement in the active frame, preserving recovery/delivery boundaries.
+    /// The two flags come from the containing block: the final shape guard may feed its `TryCall`,
+    /// and a dropped tensor fill mutates instead of constructing a fresh result. `FrameReturned`
+    /// means the original block lost control, through a popped frame or handler redirection; the
+    /// caller must not run that block's remaining statements or terminator.
     fn execute_statement_inner(
         &mut self,
         statement: &radix_mir::MirStatement,
@@ -3845,9 +3878,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(CallOutcome::Ok(returned))
     }
 
-    /// Whether a call to `function_id` is a compute-stage kernel call of a
-    /// traced run. Both routes key on the shader stage alone, so the reference
-    /// and the device capture the same calls.
+    /// Whether tracing selects this call: explicit compute-stage metadata always qualifies, while
+    /// a caller-supplied inferred candidate also needs active eligibility permission. The caller
+    /// uses `kernel_trace_depth` to suppress records nested inside another selected scope. This
+    /// selection does not ask whether a dispatcher claims the function or actually dispatches it.
     fn kernel_trace_scope(
         &self,
         function_id: MirFunctionId,
@@ -3861,9 +3895,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             || (self.eligibility_active() && self.inferred_trace_candidates.contains(&function_id)))
     }
 
-    /// Append a kernel-call snapshot after it produces a value: every tensor argument
-    /// (`arg<N>`, as written at the call site), a returned tensor (`return`),
-    /// and a returned scalar.
+    /// Append one post-call snapshot of direct tensor arguments, a direct tensor return, and a
+    /// supported scalar return. Roles describe parameter modes, not pre-call versus post-call
+    /// images; composites are not traversed. Tensor capture can synchronize resident backing
+    /// storage and fail before a record is appended. `physical_stages: None` means no dispatcher
+    /// stage count was supplied, including all locally interpreted calls.
     fn record_kernel_call(
         &mut self,
         function_id: MirFunctionId,
@@ -3960,8 +3996,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             }
         };
         let computed = self.normalize_decimal_value(computed, value.ty.semantic_id(), span)?;
-        // WHY: Value::Float is an f64 carrier. Declared f32 (and other
-        // non-f64 float) width has to land at this store, not at `≡`.
+        // Float operators share an f64 carrier, but a value's declared width can require rounding
+        // before its cached value-ID result and destination store become observable.
         let computed = self.apply_declared_float_width(computed, value.ty.semantic_id());
         if let Some(frame) = self.frames.last_mut()
             && frame.records_values
@@ -4177,9 +4213,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         loop {
             let block = self.block_snapshot(function_id, current)?;
             for statement in &block.mir.statements {
-                // WHY: a region statement that fails through the alternate exit
-                // has already popped this frame; the rest of the region must
-                // not run against the caller's frame.
+                // Recovery can pop this frame or redirect it to a handler. Either way the
+                // detached region has lost control and must not execute its next statement.
                 if matches!(
                     self.execute_statement_inner(statement, false, false)?,
                     StatementOutcome::FrameReturned
@@ -4513,7 +4548,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         self.read_place_at(frame, place, span)
     }
 
-    /// [`Self::read_place`] against an explicit frame: write-backs and other
+    /// `Self::read_place` against an explicit frame: write-backs and other
     /// cross-frame helpers resolve places in the caller, not the top frame.
     #[inline]
     fn read_place_at(
@@ -4553,8 +4588,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         self.write_place_at(frame, place, value, span)
     }
 
-    /// [`Self::write_place`] against an explicit frame. Caller aliases and
-    /// the store-side f32 rounding live in [`Self::write_base_place`], so a
+    /// `Self::write_place` against an explicit frame. Caller aliases and
+    /// the store-side f32 rounding live in `Self::write_base_place`, so a
     /// write-back into a caller local that is itself a `mut` alias keeps
     /// resolving and narrowing like any other store.
     fn write_place_at(
@@ -5164,8 +5199,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 }
             }
             MirUnOp::F16Round => {
-                // The half-precision round trip (the comparator's
-                // `kv_f16_round` register rounding): f32 -> f16 (RN) -> f32.
+                // Retain only precision available in a binary16 register, then widen for the
+                // runner's float carrier; tensors apply the same operation element by element.
                 match value {
                     Value::Float(v) => Ok(Value::Float(f16_round_f64(v))),
                     Value::Int(v) => Ok(Value::Float(f16_round_f64(v as f64))),
@@ -5188,9 +5223,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// A decimal operand as `(carrier, scale digits)`: an exact intermediate
-    /// carries its own scale, a stored carrier is scale 8 when the operand's
-    /// static type is decimal.
+    /// A computed decimal carries its own scale; a stored signed carrier uses its operand's
+    /// declared decimal width. Returns `(carrier, scale digits)`, or `None` when the carrier/type
+    /// pair is not recognized as decimal, not when a scale is pending.
     fn decimal_side(&self, operand: &MirOperand, value: &Value) -> Option<(i128, u32)> {
         match value {
             Value::Dec(carrier, scale) => Some((*carrier, *scale)),
@@ -5372,9 +5407,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirBinOp::Lt | MirBinOp::Gt | MirBinOp::LtEq | MirBinOp::GtEq => {
                 compare_values(left, right, op, span)
             }
-            // WHY: MIR-level And/Or is eager. Short-circuiting is lowered to
-            // Branch terminators before reaching the runner, so both operands
-            // are already side-effect-free values by this point.
+            // MIR-level And/Or has already evaluated both operands above. Source short-circuit
+            // effects must be expressed by Branch edges, not deferred to Rust's && or || here.
             MirBinOp::And => Ok(Value::Bool(left.as_bool(span)? && right.as_bool(span)?)),
             MirBinOp::Or => Ok(Value::Bool(left.as_bool(span)? || right.as_bool(span)?)),
             MirBinOp::Coalesce => {
