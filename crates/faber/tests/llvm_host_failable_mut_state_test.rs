@@ -39,7 +39,7 @@ fn llvm_host_failable_mut_state_matches_runner() {
     let expected = include_bytes!("fixtures/failable-mut-state/stdout.expected").as_slice();
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--target", "runner"])
+            .args(["run", "--device", "reference"])
             .arg(&package)
             .current_dir(dir.path()),
     );
