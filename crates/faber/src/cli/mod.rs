@@ -349,6 +349,7 @@ impl Command {
             Self::Run(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Format(args) => (None, args.paths.first().cloned()),
+            Self::Convert(args) => (None, args.paths.first().cloned()),
             Self::Verify(args) => (None, args.input.first().map(PathBuf::from)),
             Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
@@ -370,7 +371,11 @@ impl Command {
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Emit(_) | Self::Format(_) | Self::Test(_) | Self::Verify(_) => true,
+            Self::Emit(_)
+            | Self::Format(_)
+            | Self::Convert(_)
+            | Self::Test(_)
+            | Self::Verify(_) => true,
             Self::Build(args) => build_runs_a_single_file_lane(args),
             Self::Check(args) => args.air,
             _ => false,

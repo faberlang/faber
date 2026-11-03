@@ -13,6 +13,9 @@
 //! diagnostics nor read files or launch providers. Strings are compared exactly,
 //! without trimming, case folding, or package lookup; display-message helpers
 //! retain diagnostic wording, not a guarantee of executable kernel support.
+//! The only individual-path grammar checks are a nonempty suffix with no `/`
+//! or `:` and special rejection of the exact glob. Other spellings reach manifest
+//! lookup and fail as unknown names; this is not a general identifier validator.
 
 mod manifest;
 
@@ -27,6 +30,9 @@ pub use manifest::{
 ///
 /// Errors own the authored fragments needed for caller-side diagnostics. Glob
 /// imports use a separate expansion path; none is resolved as an individual row.
+/// Classification order is non-kernel prefix, exact glob, empty suffix, nested
+/// separators, then manifest lookup. Callers should match variants rather than
+/// parse `InvalidPath`'s human-readable reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KernelResolveError {
     /// The input does not start with the exact `faber:` prefix.
@@ -35,7 +41,8 @@ pub enum KernelResolveError {
     /// `path` is the complete authored spelling without normalization; `reason`
     /// is a human-readable explanation of the rejected shape.
     InvalidPath { path: String, reason: String },
-    /// A flat, nonempty name has no active manifest row.
+    /// A flat, nonempty name has no active manifest row. This does not prove the
+    /// name satisfies an identifier grammar; only path-shape checks preceded lookup.
     /// `name` is the portion after `faber:`, retained without normalization.
     UnknownModule { name: String },
 }
@@ -74,8 +81,10 @@ pub fn resolve_kernel_module_name(name: &str) -> Option<KernelModule> {
 /// Resolve an individual flat kernel import to an active manifest identity.
 ///
 /// After the exact prefix, only a nonempty name without `/` or `:` is accepted
-/// for lookup. The glob spelling is refused here because semantic import
-/// handling expands it separately. No trimming or provider loading occurs.
+/// for lookup. Whitespace and `*` embedded in a longer name are not separately
+/// validated; with no matching row they are unknown names. The exact glob is
+/// refused here because semantic import handling expands it separately.
+/// No trimming or provider loading occurs.
 ///
 /// # Errors
 ///

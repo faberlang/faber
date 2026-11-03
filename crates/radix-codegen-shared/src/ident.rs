@@ -63,17 +63,6 @@ pub fn sanitize_rust_module_ident(segment: &str) -> String {
     ident
 }
 
-/// Returns the output resource name, avoiding collision with the kernel input
-/// parameter when the parameter happens to be named `output`.
-#[must_use]
-pub fn output_resource_name(param_name: &str) -> &'static str {
-    if param_name == "output" {
-        "output_buffer"
-    } else {
-        "output"
-    }
-}
-
 /// Static local-name candidates for structured value joins, in preference order.
 ///
 /// Selection uses [`unclaimed_name`]; these strings are not globally reserved.

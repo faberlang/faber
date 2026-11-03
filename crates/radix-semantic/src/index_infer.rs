@@ -11,7 +11,8 @@
 //! map and may allocate index terms; a failed constraint does not roll back
 //! bindings already made. Finalization rejects remaining holes and detected
 //! arithmetic errors, but accepts symbolic parameters, runtime extents, and the
-//! unspecified-shape sentinel. It is not a runtime shape proof.
+//! unspecified-shape sentinel. It is not a runtime shape proof: the separate
+//! `shape_obligations` carrier retains dynamic checks for MIR lowering.
 //!
 //! Failures are booleans or `IndexInferError` values, not emitted diagnostics.
 //! There is no file access or process execution. Callers choose where to report
@@ -57,6 +58,8 @@ pub enum IndexConstraint {
 /// The registry identifies allocated root holes; it is not the solved-term map.
 /// `Default` and `new` start both maps empty. Register pre-existing arena holes
 /// with `bootstrap_from_types`; reusing this state with another arena is invalid.
+/// Registration is bookkeeping, not a prerequisite checked by the unifier: it
+/// can bind a valid arena hole even if that variable is absent from the registry.
 #[derive(Debug, Default)]
 pub struct IndexInferState {
     /// Original arena node for each registered variable, even after it is solved.
@@ -122,10 +125,10 @@ impl IndexInferState {
 
     /// Replace a variable's binding with an authoritative witness, unchecked.
     ///
-    /// At function entry, typechecking replaces a formal extent hole's stale
-    /// call-site binding with the formal runtime axis rather than requiring
-    /// equality with that earlier call. This bypasses unification and the
-    /// occurs check: the caller must supply an arena-local, acyclic binding.
+    /// Typechecking uses this to install formal runtime-axis witnesses at function
+    /// entry. Unlike a new equality constraint, replacement does not reconcile any
+    /// existing binding. This bypasses unification and the occurs check: the caller
+    /// must supply an arena-local, acyclic binding, including no self-reference.
     /// It neither allocates a hole nor adds the variable to the registry.
     pub fn rebind(&mut self, var: IndexVar, id: IndexId) {
         self.substitutions.insert(var, id);
@@ -188,7 +191,9 @@ impl IndexInferState {
     ///
     /// An empty list succeeds. Failure does not stop the remaining constraints,
     /// identify the failed relation, or roll back earlier or partial bindings.
-    /// Callers needing a diagnostic must retain the original constraints.
+    /// Callers needing a diagnostic must retain the original constraints. The
+    /// unified broadcast shape is discarded; success alone does not provide the
+    /// resulting shape or a canonicalized copy of either operand.
     ///
     /// # Panics
     /// Has the arena-ID and index-count requirements of the underlying unifier.
@@ -260,6 +265,8 @@ impl IndexInferState {
     /// parameters and runtime extents need not be concrete. `Unspecified` is
     /// accepted, so callers still own any requirement for an explicit shape.
     /// Allocations and substitution compression are retained even on error.
+    /// Only the requested term is finalized: unrelated holes can remain in the
+    /// registry or substitution map without making this call fail.
     ///
     /// # Errors
     ///
@@ -267,6 +274,8 @@ impl IndexInferState {
     /// contains an unresolved inference variable after substitution and
     /// canonicalization. Returns `InvalidArithmetic` first if canonicalization
     /// exposes invalid natural-number arithmetic, even when another hole remains.
+    /// Arithmetic with still-symbolic leaves may defer range or divisibility
+    /// checks; success is not proof that every runtime instantiation is valid.
     ///
     /// # Panics
     /// Has the arena-ID and index-count requirements of `canonicalize`.

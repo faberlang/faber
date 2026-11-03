@@ -9,17 +9,19 @@
 //!
 //! `RegionFacts` owns its CFG. Node IDs and source identities must be interpreted with that same
 //! graph and analysis run; there is no cross-run identity validation here. Each inferred region has
-//! sorted, unique live-node IDs and source-ordered use locations. A tensor view can contribute
-//! several regions for one borrower when its expression may retain several storage roots. Separate
-//! closure and lane components retain their own uses, with enclosing-site anchors for captured
-//! names.
+//! sorted, unique live-node IDs and source-ordered use locations. The solver retains every recorded
+//! use, including unreachable uses; it does not filter by entry reachability or prove dominance of
+//! the binding. A tensor view can contribute several regions for one borrower when its expression
+//! may retain several storage roots. Separate closure and lane components retain their own uses,
+//! with enclosing-site anchors for captured names.
 //!
 //! CFG errors and unlocatable borrow starts return `RegionError`, not partial facts. The
 //! coordinator uses `fail_closed_diagnostic` to report engine gaps; invalid loop transfers defer to
 //! resolver diagnostics. `reduce` later constructs function provenance for the analyzed-application
 //! boundary without rerunning inference or exporting the CFG. All construction is in memory, with
 //! no file or process effects. This engine does not itself validate types, prove borrow legality,
-//! or model calls interprocedurally.
+//! or model calls interprocedurally. Type IDs must be valid in the supplied arena, with acyclic
+//! wrapper chains; arena coherence is assumed, not checked as a `RegionError`.
 
 use super::borrow_region_cfg::{CfgError, CfgLocation, CfgNodeId, HirCfg, build_cfg};
 use crate::{AccessFactTable, AccessMarker, TypeTable};
@@ -130,10 +132,13 @@ impl BorrowRegion {
 /// Owned CFG and inferred local-borrow liveness for one semantic analysis run.
 ///
 /// Keep this with the HIR and arenas used to construct it. It is transient analysis state rather
-/// than the durable function-provenance representation produced by `reduce`.
+/// than the function-provenance representation produced by `reduce`. An empty region list means
+/// no local borrow candidates were recognized, not that all expressions own their storage.
 #[derive(Debug, Clone)]
 pub struct RegionFacts {
+    /// Location namespace and transfer relation used for every contained live-node set.
     cfg: HirCfg,
+    /// One solved row per collected local/source pair; a borrower may appear more than once.
     regions: Vec<BorrowRegion>,
     /// Accounting counter: dead-source row count plus two fact lookups per initialized local.
     /// The initializer and binding classifications are read but do not currently select candidates.
@@ -203,9 +208,11 @@ impl RegionFacts {
 pub enum RegionError {
     /// Graph construction failed; no inference result is returned.
     Cfg(CfgError),
-    /// A borrow candidate could not be anchored in the graph. `hir_id` is the initializer identity
-    /// requested for diagnostic context and `span` is its source range; both belong to the input
-    /// HIR.
+    /// A borrow candidate could not be anchored in the graph.
+    ///
+    /// `hir_id` is the initializer identity requested for diagnostic context, even when the
+    /// statement identity was tried first. `span` is the initializer's source byte range. Both
+    /// describe the input HIR; no partial `RegionFacts` accompanies this failure.
     MissingLocation { hir_id: HirId, span: Span },
 }
 
@@ -241,9 +248,12 @@ pub enum ProvenanceError {
     /// facts are unavailable (unsupported CFG shape or absent engine run).
     /// `function` identifies the function or method whose explicit value returns require facts.
     Unavailable { function: DefId },
-    /// A borrow-returning function's return value cannot be tied to a region
-    /// or a parameter by the region engine's facts, or its region-backed roots disagree.
-    /// `function` identifies the definition whose return summary could not be represented.
+    /// The accumulated return summary disagrees with a region-backed return, or a returned value
+    /// has no root recoverable as a region borrower or parameter.
+    ///
+    /// `function` identifies the function or method whose explicit value-return summary failed.
+    /// Direct parameter fallback overwrites the summary without an agreement check, so absence of
+    /// this error is not a guarantee that all direct parameter returns have the same provenance.
     Incoherent { function: DefId },
 }
 
@@ -275,19 +285,32 @@ impl std::error::Error for ProvenanceError {}
 ///
 /// Only functions whose declared return type has a `ref` or `mut` marker need returned-borrow
 /// provenance. Their explicit `redde value` statements are inspected recursively, excluding closure
-/// bodies. Region-backed returns must agree on one source, classified as a parameter or another
-/// definition. A direct parameter return with no matching region sets parameter provenance.
+/// bodies. Each region-backed return is compared against the accumulated source, classified as a
+/// parameter or another definition. A direct parameter return with no matching region overwrites
+/// that accumulator without comparing its previous value. Thus the current reduction does not
+/// establish agreement across every explicit return; traversal order can affect the summary.
+/// Required relationships contain the immediate source-to-borrower pairs, not a transitive closure
+/// through chains of borrowing locals.
 ///
 /// `regions == None` is an absent engine result, not an empty successful analysis. It is an error
 /// only when a borrow-returning function has explicit value returns; otherwise the returned-borrow
-/// summary stays `None`. Local last-use facts are empty without regions. This reduction does not
-/// establish return-path completeness or prove that returned storage outlives its caller.
+/// summary stays `None`. Local last-use facts are empty without regions. With regions, each
+/// body-local region contributes at most one source-ordered use with a HIR ID; these rows are not
+/// deduplicated across a multi-root borrower. This reduction does not establish return-path
+/// completeness or prove that returned storage outlives its caller. The analyzed-application
+/// builder consumes this table and maps reduction failures to application-construction errors.
 ///
 /// # Errors
 ///
 /// Returns `ProvenanceError::Unavailable` when explicit borrow returns require absent
 /// facts, or `ProvenanceError::Incoherent` when a return has no recognized root, no matching region
-/// or parameter, or conflicting region-backed provenance. No partial table is returned on error.
+/// or parameter, or disagrees with the accumulator at a region-backed return. No partial table is
+/// returned on error.
+///
+/// # Panics
+///
+/// Panics through type-arena lookup if a traversed return type or wrapper refers outside `types`.
+/// Alias/access-wrapper chains must be acyclic; this operation does not detect cycles.
 pub fn reduce(
     hir: &HirModule,
     types: &TypeTable,
@@ -336,8 +359,9 @@ pub fn reduce(
                 }
                 if !region_found {
                     if params.iter().any(|param| param.def_id == root) {
-                        // Returning a borrow-typed parameter re-exports the
-                        // caller's borrow; no intra-body region is created.
+                        // Returning a borrow-typed parameter re-exports the caller's borrow;
+                        // no intra-body region is created. This fallback replaces rather than
+                        // merges the accumulator, unlike the region-backed case above.
                         returned_borrow = ReturnedBorrowProvenance::Parameter(root);
                     } else {
                         return Err(ProvenanceError::Incoherent { function: def_id });
@@ -348,7 +372,8 @@ pub fn reduce(
         required_regions.sort_by_key(|row| (row.from.0, row.to.0));
         required_regions.dedup();
 
-        // Last-use facts: every region whose borrower is a local of this body.
+        // Persist a compact source-location summary rather than the graph. Multiple source
+        // regions for one local can contribute duplicate last-use rows; no set is built here.
         let locals = body_locals(body);
         let last_uses = regions
             .map(|facts| {
@@ -436,10 +461,12 @@ fn collect_returns(block: &HirBlock) -> Vec<Option<DefId>> {
 
 /// Explicit value-return roots in traversal order, keeping unrecognized expressions as `None`.
 struct ReturnCollector {
+    /// One entry per explicit value return; `None` preserves an unrepresentable return as an error.
     roots: Vec<Option<DefId>>,
 }
 
 impl HirVisitor for ReturnCollector {
+    /// Retain returns nested in ordinary control flow instead of inspecting only the outer block.
     fn visit_stmt(&mut self, statement: &HirStatement) {
         if let HirStatementKind::Redde(Some(value)) = &statement.kind {
             self.roots.push(root_def_id(value));
@@ -447,6 +474,7 @@ impl HirVisitor for ReturnCollector {
         walk_stmt(self, statement);
     }
 
+    /// Closure returns belong to another function boundary and must not affect this summary.
     fn visit_expr(&mut self, expression: &HirExpression) {
         if matches!(expression.kind, HirExpressionKind::Clausura(..)) {
             return;
@@ -470,10 +498,12 @@ fn body_locals(body: &HirBlock) -> FxHashSet<DefId> {
 
 /// Local-ID set populated by statement traversal rather than name or scope reconstruction.
 struct LocalCollector<'m> {
+    /// Caller-owned set; lexical names and iteration binders are deliberately not reconstructed.
     locals: &'m mut FxHashSet<DefId>,
 }
 
 impl HirVisitor for LocalCollector<'_> {
+    /// Include nested statement-local definitions, matching the reducer's syntactic body filter.
     fn visit_stmt(&mut self, statement: &HirStatement) {
         if let HirStatementKind::Local(local) = &statement.kind {
             self.locals.insert(local.def_id);
@@ -493,6 +523,10 @@ impl HirVisitor for LocalCollector<'_> {
 /// # Errors
 ///
 /// Returns `RegionError` if CFG construction fails or a collected borrow has no start location.
+///
+/// # Panics
+///
+/// Has the type-arena lookup and acyclic-wrapper requirements of `analyze_with_interner`.
 pub fn analyze(
     hir: &HirModule,
     types: &TypeTable,
@@ -504,9 +538,12 @@ pub fn analyze(
 /// Infer local borrow liveness using canonical intrinsic lookup for tensor-view methods.
 ///
 /// All inputs must describe one typed-HIR snapshot. The supplied access table is borrowed, not
-/// rebuilt or cloned: dead-source rows supply kills, while local candidates come from marked types,
-/// explicit references, and recognized view roots. Unsupported or unrooted initializer expressions
-/// can produce no candidate; this is not a validator for every possible borrowed expression.
+/// rebuilt or cloned: located dead-source rows supply kills, while local candidates come from
+/// marked types, explicit references, and recognized view roots. An absent or unlocatable death
+/// site is not a kill; the engine does not synthesize one at an enclosing statement. Initializer
+/// and binding freshness queries are counted but do not currently affect candidate selection.
+/// Unsupported or unrooted initializer expressions can produce no candidate; this is not a
+/// validator for every possible borrowed expression.
 ///
 /// For each candidate, borrower path uses seed a backward may-live worklist. Propagation stops at
 /// the binding or a dead-source predecessor. Uses in separate components also receive
@@ -518,6 +555,11 @@ pub fn analyze(
 /// Returns `RegionError::Cfg` on graph-construction failure, or
 /// `RegionError::MissingLocation` when a collected borrow cannot be anchored. A failure discards
 /// the whole result, not just that borrow.
+///
+/// # Panics
+///
+/// Panics through type-arena lookup if a traversed type or wrapper ID is out of range. Alias/access
+/// wrapper chains must be acyclic; neither this pass nor intrinsic lookup detects those cycles.
 pub fn analyze_with_interner(
     hir: &HirModule,
     types: &TypeTable,
@@ -594,11 +636,17 @@ pub fn analyze_with_interner(
 /// One local/source pair awaiting liveness solving, with initializer context for failures.
 #[derive(Debug, Clone, Copy)]
 struct BorrowCandidate {
+    /// Local binding that retains the borrow, not the HIR ID of its binding statement.
     borrower: DefId,
+    /// Immediate named storage root, without transitive non-view alias resolution.
     source: DefId,
+    /// Inferred access flavor; legality is checked later by `borrow.rs`.
     kind: RegionBorrowKind,
+    /// Binding or initializer index in the collector's graph.
     start: CfgNodeId,
+    /// Initializer identity retained for a missing-location error.
     hir_id: HirId,
+    /// Initializer byte range, also used if its start cannot be recovered.
     span: Span,
 }
 
@@ -767,17 +815,21 @@ fn tensor_view_roots(
 /// The body of an expression that runs as its own CFG component, plus the
 /// operand expressions that still evaluate in the enclosing flow.
 ///
-/// WHY: a closure body runs on call and a reduction/scan/sort lane body runs
-/// per element; neither belongs to the flow around its definition, but the
-/// names they read must still count as used at the definition site.
+/// The body runs outside the surrounding expression's ordinary sequencing. Its path references
+/// still receive a use anchor at the definition site, while operand expressions retain their
+/// enclosing-flow evaluation locations. The CFG builder must classify the same component shapes.
 struct SeparateComponent<'a> {
+    /// Operands in source evaluation order; empty for closures and compile-time bodies.
     operands: Vec<&'a HirExpression>,
+    /// Executable subtree whose uses need both their own locations and an enclosing anchor.
     body: ComponentBody<'a>,
 }
 
 /// Borrowed body shape used to reuse the HIR visitor without copying executable trees.
 enum ComponentBody<'a> {
+    /// Closure or compile-time expression body, including any nested blocks.
     Expr(&'a HirExpression),
+    /// Statement-bearing reduction, scan, or sort lane body.
     Block(&'a HirBlock),
 }
 
@@ -860,6 +912,7 @@ struct EventCollector<'a> {
     source_kills: FxHashMap<DefId, Vec<CfgNodeId>>,
     /// Ambient graph locations for value subexpressions that do not have dedicated nodes.
     locations: Vec<CfgNodeId>,
+    /// Dead-source row count plus two freshness queries per initialized local, even non-borrowers.
     fact_reads: usize,
     /// First borrow candidate whose start had no CFG location, kept to fail
     /// the whole run closed (SEM008) instead of dropping the candidate.
@@ -905,11 +958,12 @@ impl<'a> EventCollector<'a> {
     /// Walk a separate-component body (a closure or lane body), then anchor
     /// every name it used at the component's definition site.
     ///
-    /// WHY: the component's uses live in a disconnected part of the CFG, so a
-    /// borrow used only inside it would look dead in the enclosing flow even
-    /// between its bind and this site.  Anchoring one use at the site where
-    /// the value escapes keeps the region live up to the creation point —
-    /// exactly the reach the block-scope approximation decided for captures.
+    /// The component's uses live in a separately constructed part of the CFG, so a borrow used
+    /// only inside it would otherwise look dead in the enclosing flow between its binding and
+    /// this site. Anchoring a use at creation keeps that part of the region live without inventing
+    /// interprocedural execution edges. This anchor alone does not track the value after creation
+    /// or extend a capture's lifetime through later calls.
+    ///
     /// The anchor applies to every name whose use count grew, including one
     /// whose first recorded use is inside the component: without that, a
     /// first-use-in-component borrower kept no use in the enclosing flow and
@@ -1027,6 +1081,8 @@ impl<'a> EventCollector<'a> {
 }
 
 impl HirVisitor for EventCollector<'_> {
+    /// Establish candidates before walking initializer uses, then provide the statement as the
+    /// ambient location for children whose value evaluation has been coalesced by the CFG.
     fn visit_stmt(&mut self, statement: &HirStatement) {
         if let HirStatementKind::Local(local) = &statement.kind {
             self.collect_local(statement, local);
@@ -1040,6 +1096,8 @@ impl HirVisitor for EventCollector<'_> {
         }
     }
 
+    /// Prefer an expression's own graph location; a missing value-child node inherits the stack's
+    /// nearest location. Separate components need capture anchoring instead of an ordinary walk.
     fn visit_expr(&mut self, expression: &HirExpression) {
         let node = self
             .cfg
@@ -1071,6 +1129,11 @@ impl HirVisitor for EventCollector<'_> {
 /// previous region) and without passing a dead-source kill. Loop back-edges
 /// therefore keep a condition-resident borrow live around the cycle while a
 /// body-local borrow released before a back-edge stays dead at later writes.
+///
+/// All edge kinds participate. Cutoffs apply to predecessors, not to use seeds: a use at a kill
+/// node is retained, and the binding cutoff takes precedence over a kill at that same node. There
+/// is no reachability or dominance filter. With a finite graph, each non-start node is queued at
+/// most once after its initial use seeds, and the result is sorted for membership queries.
 fn solve_live_nodes(
     cfg: &HirCfg,
     start: CfgNodeId,

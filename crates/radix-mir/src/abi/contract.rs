@@ -690,7 +690,7 @@ pub fn collection_op_contract(
                 | MirCollectionOp::TensorMax
                 | MirCollectionOp::TensorMin => {
                     if let Some(contract) =
-                        reduction_contract(op, function, args, destination, validation)?
+                        reduction_contract(op, function, args, destination.as_ref(), validation)?
                     {
                         return Ok(Some(contract));
                     }
@@ -983,15 +983,13 @@ fn reduction_contract(
     op: MirCollectionOp,
     function: &MirFunction,
     args: &[MirOperand],
-    destination: &Option<MirPlace>,
+    destination: Option<&MirPlace>,
     validation: &MirValidationContext<'_>,
 ) -> Result<Option<CollectionOpContract>, MirAbiError> {
     // An unused stability extremum must not select the launch for a later live recipe.
     // Restrict this skip to Max/Min: Sum/Mean still require their own reduction contract.
     if matches!(op, MirCollectionOp::TensorMax | MirCollectionOp::TensorMin)
-        && destination
-            .as_ref()
-            .is_some_and(|dest| reduction_destination_is_dead(function, dest))
+        && destination.is_some_and(|dest| reduction_destination_is_dead(function, dest))
     {
         return Ok(None);
     }

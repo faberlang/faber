@@ -5,7 +5,7 @@
 //! spellings. Names and spans must belong to the same source/interner as the resolver. New symbol
 //! records have fresh resolver-local `DefId`s, no type, and `mutable == false`; later resolution
 //! and HIR lowering establish declaration details. The accepted type-table argument is not read or
-//! changed here.
+//! changed here. Definition allocation uses the resolver's user-ID counter, not HIR node IDs.
 //!
 //! This is a shallow declaration scan, not a body visitor or import loader. It registers named
 //! declarations, parent-qualified enum/union variants, module import bindings, and selective-import
@@ -15,13 +15,16 @@
 //! machinery.
 //!
 //! Errors accumulate in source traversal order while successfully inserted symbols remain visible;
-//! even failed symbol insertion can consume a definition ID. There is no rollback. Default-name
-//! import ambiguity, duplicate selective aliases, ordinary duplicate definitions, and unsupported
-//! top-level destructuring produce structured semantic errors. Existing module import bindings may
-//! be reused, and the resolver permits module bindings over type names, so not every repeated
-//! spelling is a duplicate. The coordinator stops before HIR lowering on collection errors. This
-//! pass neither reads imported files nor launches tools, and it does not validate other top-level
-//! statement kinds.
+//! even failed ordinary-symbol insertion can consume a definition ID. There is no rollback.
+//! Default-name import ambiguity, duplicate selective aliases, disallowed scope collisions, and
+//! unsupported top-level destructuring produce structured semantic errors. Existing module bindings
+//! may be reused. The resolver also permits modules over type names, and functions/locals over
+//! locale-pack type aliases; collection delegates these namespace exceptions to it.
+//!
+//! Next, `companion_predeclare` reserves generated function names and `resolve` checks AST uses.
+//! The coordinator can gather more diagnostics but stops before HIR lowering on collection errors.
+//! This pass neither reads imported files nor launches tools, and it does not validate other
+//! top-level statement kinds.
 
 use crate::{Resolver, SemanticError, SemanticErrorKind, Symbol, SymbolKind, TypeTable};
 use radix_syntax::{Program, StmtKind};
@@ -46,6 +49,11 @@ use radix_syntax::{Program, StmtKind};
 /// names, repeated selective aliases, or a top-level variable pattern other than one identifier.
 /// Processing continues after errors, retaining earlier and later successful insertions in
 /// `resolver`; callers must not lower this partial state as if collection had succeeded.
+///
+/// # Panics
+///
+/// The resolver's user-ID counter must remain in its allocation band. Its unchecked increment
+/// can panic on `u32` overflow with overflow checks enabled; this pass adds no exhaustion check.
 pub fn collect(
     program: &Program,
     resolver: &mut Resolver,
@@ -55,7 +63,9 @@ pub fn collect(
     // Namespace bindings introduced by this file's imports, with whether each
     // is a default (path- or `regio`-derived) name. Two imports that would
     // bind the same default name are ambiguous; an explicit alias disambiguates them.
-    // This list tracks named/wildcard namespace imports, not selective local imports.
+    // This list tracks named/wildcard namespace imports, not selective local imports. Keep an
+    // attempted binding even if resolver insertion fails: a later default-name collision is still
+    // ambiguous in this source, independently of the earlier scope error.
     let mut import_bindings: Vec<(radix_lexer::Symbol, bool)> = Vec::new();
 
     for stmt in &program.statements {
@@ -246,8 +256,9 @@ pub fn collect(
 /// Whether an import binding repeats an earlier import's name where at least
 /// one of the two is an inferred default rather than an explicitly selected binding.
 ///
-/// Ordinary explicit/explicit duplicates are left to resolver insertion. `earlier` contains only
-/// namespace imports from this collection call; an empty list never collides.
+/// Explicit/explicit repeats do not trigger default-name ambiguity: module bindings may be reused
+/// by `define_import_symbol`. `earlier` contains namespace-import attempts from this collection
+/// call only; an empty list never collides.
 fn default_import_name_collides(
     earlier: &[(radix_lexer::Symbol, bool)],
     name: radix_lexer::Symbol,
@@ -297,7 +308,8 @@ fn define_import_symbol(
 /// Allocate an untyped, initially immutable symbol and attempt current-scope insertion.
 ///
 /// `Some` is the fresh inserted identity. `None` appends a generic duplicate-definition diagnostic
-/// without replacing the existing binding; the allocated ID is still consumed. Declaration-specific
+/// without replacing the existing binding; the allocated ID is still consumed. Successful insertion
+/// may shadow a locale-pack type alias under the resolver's value-name policy. Declaration-specific
 /// type and mutability facts are deferred to resolution rather than inferred from `kind` here.
 fn define_symbol(
     resolver: &mut Resolver,

@@ -860,12 +860,8 @@ pub enum RangeEnd {
 /// the width; `RangedWidthUnsupported` for float, decimal, or `inf`; `RangedUnsignedNegative`
 /// for a negative literal low endpoint on an unsigned width; and `RangedEmpty` for reversed
 /// or empty resolved bounds. Checks occur in that order, with emptiness before the final
-/// width-containment check. No diagnostic is emitted or type interned.
-///
-/// # Panics
-///
-/// With overflow checks enabled, a half-open literal high endpoint of `i128::MIN` panics
-/// when subtracting one, before it can return a range error.
+/// width-containment check. No diagnostic is emitted or type interned. A half-open high
+/// endpoint of `i128::MIN` is empty without subtracting past the endpoint carrier.
 pub fn resolve_ranged_int(
     width: NumericWidth,
     lo: RangeEnd,
@@ -887,7 +883,7 @@ pub fn resolve_ranged_int(
     };
     let hi_value = match hi {
         RangeEnd::Value(value) if inclusive => value,
-        RangeEnd::Value(value) => value - 1,
+        RangeEnd::Value(value) => value.checked_sub(1).ok_or(WidthLowerIssue::RangedEmpty)?,
         _ => width_hi,
     };
     if matches!(lo, RangeEnd::Value(_)) && width_lo == 0 && lo_value < 0 {
@@ -929,13 +925,43 @@ pub fn has_range_arg(params: &[radix_syntax::GenericArgExpr]) -> bool {
 ///
 /// # Panics
 ///
-/// Panics if a visited syntax symbol is outside `interner`. The half-open `i128::MIN`
-/// endpoint limitation of [`resolve_ranged_int`] applies; callback panics propagate.
+/// Panics if a visited syntax symbol is outside `interner`; callback panics propagate.
 pub fn lower_ranged_word(
     policy: IntPolicy,
     params: &[radix_syntax::GenericArgExpr],
     interner: &radix_lexer::Interner,
     types: &mut TypeTable,
+    report: &mut dyn FnMut(WidthLowerIssue),
+) -> Option<TypeId> {
+    lower_ranged_word_with_sizes(policy, params, interner, types, &mut |_| None, report)
+}
+
+/// Lower a ranged policy after size witnesses have concrete, snapshotted values.
+///
+/// This is the resolved-size counterpart of [`lower_ranged_word`]. `size_value` must
+/// return a natural only for a resolved size witness, never for an ordinary value name,
+/// and must return the same snapshot for repeated references. Names and affine names
+/// use that snapshot; affine addition is checked in the signed endpoint carrier before
+/// range inclusivity and width validation. A missing snapshot reports
+/// `RangedBoundNotConstant`; affine overflow reports `RangedOutsideWidth`.
+///
+/// Successful endpoints enter the existing concrete ranged type and store paths, with
+/// the same canonicalization as literal ranges. This does not retain dynamic witness
+/// identity or change source-name admission. Empty ranges retain the literal rejection;
+/// runtime-bound and empty-witness types require a separate representation.
+///
+/// As with [`lower_ranged_word`], no range returns `None` without consulting callbacks.
+/// Invalid ranged syntax reports one issue and returns an error type.
+///
+/// # Panics
+///
+/// Panics if a visited syntax symbol is outside `interner`; callback panics propagate.
+pub fn lower_ranged_word_with_sizes(
+    policy: IntPolicy,
+    params: &[radix_syntax::GenericArgExpr],
+    interner: &radix_lexer::Interner,
+    types: &mut TypeTable,
+    size_value: &mut dyn FnMut(&radix_syntax::Ident) -> Option<u64>,
     report: &mut dyn FnMut(WidthLowerIssue),
 ) -> Option<TypeId> {
     use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind};
@@ -978,16 +1004,26 @@ pub fn lower_ranged_word(
         }
         Err(_) => return Some(fail(shape_issue, types)),
     };
-    let end = |bound: &RangeBoundExpr| match bound {
-        RangeBoundExpr::Literal { value, .. } => Some(RangeEnd::Value(*value)),
-        RangeBoundExpr::Unbounded { negative: true, .. } => Some(RangeEnd::NegInf),
+    let mut end = |bound: &RangeBoundExpr| match bound {
+        RangeBoundExpr::Literal { value, .. } => Ok(RangeEnd::Value(*value)),
+        RangeBoundExpr::Unbounded { negative: true, .. } => Ok(RangeEnd::NegInf),
         RangeBoundExpr::Unbounded {
             negative: false, ..
-        } => Some(RangeEnd::PosInf),
-        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
+        } => Ok(RangeEnd::PosInf),
+        RangeBoundExpr::Name { name, .. } => size_value(name)
+            .map(|value| RangeEnd::Value(i128::from(value)))
+            .ok_or(WidthLowerIssue::RangedBoundNotConstant),
+        RangeBoundExpr::Affine { name, offset, .. } => {
+            let value = size_value(name).ok_or(WidthLowerIssue::RangedBoundNotConstant)?;
+            i128::from(value)
+                .checked_add(*offset)
+                .map(RangeEnd::Value)
+                .ok_or(WidthLowerIssue::RangedOutsideWidth)
+        }
     };
-    let (Some(lo), Some(hi)) = (end(&range.lo), end(&range.hi)) else {
-        return Some(fail(WidthLowerIssue::RangedBoundNotConstant, types));
+    let (lo, hi) = match end(&range.lo).and_then(|lo| end(&range.hi).map(|hi| (lo, hi))) {
+        Ok(ends) => ends,
+        Err(issue) => return Some(fail(issue, types)),
     };
     // `inf` has no width to refine; `trapping<inf, -∞…∞>` is bare `inf`.
     if width.is_unbounded() {
