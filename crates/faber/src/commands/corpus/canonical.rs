@@ -3,8 +3,8 @@
 //! Consumes cases and runtime paths already resolved by the parent loader, plus the current faber
 //! executable. Emits Rust through `faber emit -t rust --format`; cases not settled at emit are
 //! staged as binary member crates, checked with `rustfmt --check`, then batched into one Cargo
-//! workspace. No generated program is executed and no stdout/stderr runtime golden is compared;
-//! execution evidence belongs to a running lane, not this formatting/build check.
+//! workspace. By default no program runs. An explicit passing `phase = "run"` pin also builds
+//! that member and compares its runtime exit/stdout/stderr with the case's oracles after linting.
 //!
 //! Owns staging and phase-specific verdicts, not manifest admission, source analysis, or child
 //! timeout plumbing. The parent module owns `Case`, pin validation, `run_bounded`, and summary
@@ -27,6 +27,9 @@
 //! Child start/timeouts and unexpected phase failures become failing rows. Workspace write errors
 //! exit with `CANT_CREATE`; an unfilled row is an internal error (`SOFTWARE`). Completion returns
 //! normally only for a passing summary; failure or no applicable cases exits 1.
+
+#[path = "canonical_run.rs"]
+mod run;
 
 use super::{Case, Judged, Outcome, SUITE_STEP_TIMEOUT, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
@@ -61,7 +64,7 @@ struct Job<'a> {
 /// dependency directory. Cases must have passed canonical pin admission in the parent loader.
 /// `discover_ms` is discovery time in milliseconds; `started` anchors the whole command, not just
 /// this lane. An empty/all-not-applicable slice produces a nonpassing summary. Case arguments,
-/// stdin, and runtime output goldens are unused because programs never run.
+/// stdin, and runtime output goldens apply only to explicit passing run-phase pins.
 ///
 /// Not-applicable cases become rows immediately. Emit pins stop before staging; formatting
 /// failures or stale format pins stop before Cargo membership. Each remaining job owns one row
@@ -74,7 +77,8 @@ struct Job<'a> {
 /// Child I/O/timeouts and unmet pins become failing rows. Writes create/update persistent workspace
 /// files directly and exit with `CANT_CREATE` on error, without rollback. Missing final rows exit
 /// with `SOFTWARE`. A nonpassing summary exits 1; success returns normally. This function prints
-/// results rather than returning them and launches faber, rustfmt, and at most one Cargo child.
+/// results rather than returning them and launches faber, rustfmt, and one batched Cargo Clippy
+/// child, plus one Cargo build and executable for each passing run-phase pin that survives lint.
 pub(super) fn execute(
     cases: &[Case],
     suite: &Path,
@@ -427,17 +431,21 @@ pub(super) fn execute(
         } else {
             ("pass", None)
         };
-        let mut value = row(
-            job.case,
-            status,
-            "lint",
-            reason,
-            None,
-            lint_exit,
-            job.emit_ms,
-            job.format_ms,
-            job.started,
-        );
+        let mut value = if status == "pass" && job.case.target.phase.as_deref() == Some("run") {
+            run::execute(&job, &workspace)
+        } else {
+            row(
+                job.case,
+                status,
+                "lint",
+                reason,
+                None,
+                lint_exit,
+                job.emit_ms,
+                job.format_ms,
+                job.started,
+            )
+        };
         value["warnings"] = json!(warnings);
         rows[job.index] = Some(value);
     }
@@ -605,8 +613,8 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Construct one schema-1 canonical case row without printing or deciding its verdict.
 ///
-/// `phase` is the observed step (`emit`, `format`, or `lint`), not necessarily the pin's phase:
-/// build pins are reported as lint verdicts. `reason == None` means no failure explanation.
+/// `phase` is the observed step (`emit`, `format`, `lint`, `build`, or `run`), not necessarily the
+/// pin's phase: build pins are reported as lint verdicts. `reason == None` means no failure explanation.
 /// `argv == None` omits a per-case command, since batched lint belongs to the summary. `exit`
 /// is absent for spawn/timeouts or signal termination; lint rows carry the shared Cargo exit, not
 /// a member-specific process code. Timings are milliseconds; total includes the wait for batching

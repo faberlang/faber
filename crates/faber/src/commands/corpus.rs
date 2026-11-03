@@ -279,7 +279,8 @@ struct TargetExpectation {
     outcome: Outcome,
     /// Where the pinned behavior is observed: `emit`, `build`, `run`, or
     /// `format` on the `canonical` lane. `None` means the executor's default
-    /// phase (the run, for the in-memory lanes).
+    /// phase (the run, for the in-memory lanes; lint for canonical). A passing canonical
+    /// pin must explicitly select `run` to build an executable and compare runtime output.
     phase: Option<String>,
     /// What oracle a `known-fail` pin has: `diagnostic` (the default), `stdout-mismatch`,
     /// `nonzero-exit`, or `exit-mismatch`. The last three judge run output/status; `runner` and
@@ -1559,10 +1560,7 @@ fn check_executor_support(
             "failure_kind {kind}; only diagnostic is supported"
         )),
         ("canonical", Outcome::KnownFail) if phase == Some("run") => {
-            unsupported("a known failure in the run phase; it never runs the program")
-        }
-        ("canonical", Outcome::Pass) if phase == Some("run") => {
-            unsupported("a passing case in the run phase; it never runs the program")
+            unsupported("a known failure in the run phase; only passing run pins are supported")
         }
         ("gpu", Outcome::KnownFail) if phase != Some("emit") => {
             unsupported("a known failure outside the emit phase")
