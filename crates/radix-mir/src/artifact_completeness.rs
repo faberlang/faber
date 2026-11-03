@@ -11,9 +11,11 @@
 //! It requires record membership, a callsite row, equal call members/layout, nonempty
 //! emitted symbols, and reflected coverage of declared binding numbers. It does not
 //! compare all fields of those records: names, binding groups, call bindings, effects,
-//! and symbol uniqueness are not established here. Extra rows are ignored. Derivation
-//! copies launch dimensions without validating them; an empty region yields zero
-//! dispatch extent. Preparation consumers must retain the earlier validation proofs.
+//! and symbol uniqueness are not established here. Extra rows are ignored. Matching
+//! uses the first region/entry row, so duplicate keys are not a uniqueness proof.
+//! Derivation copies launch dimensions without validating them; an empty region
+//! yields zero dispatch extent. Preparation consumers must retain the earlier
+//! validation proofs; a serializable bundle is not an unforgeable admission token.
 //!
 //! All work is in-memory. No emitted text is parsed, code loaded, buffers allocated
 //! on a device, files written, diagnostics published, or processes launched. Packet
@@ -46,6 +48,8 @@ pub struct RegionPreparationFacts {
     pub dimensions: Vec<LaunchDimensionFact>,
     /// Number of result rows produced by member launches, saturated to `u32::MAX`.
     /// Zero means no declared readbacks; this is not inferred from kernel count.
+    /// Counts rows, including repeated buffer observations, across all program
+    /// launches of these members rather than one host invocation's runtime trace.
     pub declared_observations: u32,
 }
 
@@ -64,7 +68,8 @@ pub struct PreparedResourceFact {
     pub group: u32,
     /// Second-level binding number within the group, not the resource vector index.
     pub binding: u32,
-    /// Number of elements copied from this resource's buffer-version shape.
+    /// Number of elements copied from this resource's buffer-version shape, including
+    /// zero if that is the recorded count. The gate does not compare it with reflection.
     pub element_count: u64,
     /// Semantic `TypeId` number in the originating arena; not a portable type code.
     pub element_type: u32,
@@ -127,6 +132,7 @@ pub struct ReflectedResourceFact {
     /// Recorded resource name; not consulted by the completeness comparison.
     pub name: String,
     /// Declared binding number checked for membership, independent of row order.
+    /// Repeated numbers do not establish that distinct physical resources exist.
     pub binding: u32,
 }
 
@@ -262,7 +268,9 @@ impl std::error::Error for CompletenessError {}
 /// plans. This helper does not consult a packet or record and does not revalidate
 /// geometry. The argument extent multiplies the first member's x workgroup count
 /// by its x workgroup width, not all three axes. Empty regions keep an extent of
-/// zero; member entry strings are copied verbatim, including empty ones.
+/// zero; member entry strings are copied verbatim, including empty ones. Member lookup
+/// uses the first kernel unit with the requested function ID; duplicate units are not
+/// diagnosed. Resource and dimension rows are copied from that same selected unit.
 ///
 /// # Errors
 ///
@@ -361,7 +369,10 @@ pub fn derive_region_preparation_facts(
 /// # Errors
 ///
 /// Returns the first `CompletenessError` from derivation or these cross-checks; no
-/// partial bundle vector is returned. Errors follow boundary-call and member order.
+/// partial bundle vector is returned. Within each boundary call, derivation runs
+/// first, then record membership/callsite checks, then host-call comparisons, then
+/// symbol/reflection checks in member order. A missing later member can therefore
+/// precede an inconsistent record for that region in the reported error.
 ///
 /// # Panics
 ///
@@ -437,6 +448,8 @@ pub fn check_preparation_completeness(
                 })?;
             // This is intentionally a coverage test, not vector equality. The
             // adapter exposes no group/type information and names are descriptive.
+            // One reflected number can satisfy repeated declarations; this cannot
+            // establish binding uniqueness or distinguish groups sharing a number.
             let declared_bindings: Vec<u32> = bundle
                 .resources
                 .iter()
@@ -464,8 +477,9 @@ pub fn check_preparation_completeness(
 /// Count declared readbacks produced by any launch of a member kernel.
 ///
 /// Count result rows, not kernels or unique buffers: several observations may refer
-/// to one launch. Invalid launch kernel indexes are skipped by `region_launch_ids`;
-/// the result count saturates to `u32::MAX` rather than truncating.
+/// to one launch. All program launches with a member function participate, not only
+/// a dynamically selected host callsite. Invalid launch kernel indexes are skipped
+/// by `region_launch_ids`; the result count saturates to `u32::MAX` rather than truncating.
 fn declared_observations_for(partition: &HostPartition, member_kernels: &[MirFunctionId]) -> u32 {
     let launch_ids = region_launch_ids(partition, member_kernels);
     let count = partition

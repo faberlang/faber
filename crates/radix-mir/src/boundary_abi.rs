@@ -9,9 +9,10 @@
 //!
 //! Validation reads already validated MIR and its matching type/layout context. It
 //! checks recognized direct-call shapes, arity, exact carried element types, known
-//! boundary extents, simple output lifetime/aliasing, and reuse of a kernel's earlier
-//! result as its own input. It returns the first typed `BoundaryAbiError`; it is not
-//! general alias analysis, CFG dataflow, or semantic typechecking. Missing function
+//! total element counts, simple output lifetime/aliasing, and reuse of a kernel's
+//! earlier result as its own input. Equal counts do not prove equal tensor axes or
+//! ranks. It returns the first typed `BoundaryAbiError`; it is not general alias
+//! analysis, CFG dataflow, or semantic typechecking. Missing function
 //! IDs, unresolved operand types, and unknown declared extents are skipped, so the
 //! coherent validated input and derived call-list preconditions matter.
 //!
@@ -81,7 +82,8 @@ pub struct BoundaryCall {
 pub enum BoundaryAbiKind {
     /// A resolved carried element type differs from the declared element type.
     Type,
-    /// Wrong argument count, or a carried extent differs from a known declared extent.
+    /// Wrong argument count, or a carried total element count differs from a known
+    /// declared count. This category does not compare individual tensor axes.
     Shape,
     /// Output storage is a plain host parameter local.
     Lifetime,
@@ -447,8 +449,9 @@ impl CallFailureBehavior {
 
 /// Prefix for call-descriptor bytes, distinguishing their purpose from artifact bytes.
 ///
-/// The versioned prefix participates in hashing; it does not itself prove the rest of
-/// the encoding is injective or make unrelated digest strings type-safe.
+/// The versioned prefix participates in hashing; it does not itself prove the rest
+/// of the encoding is injective or make unrelated digest strings type-safe. Its version
+/// identifies the descriptor encoding independently of `HOST_CALL_ABI_VERSION`.
 const EXECUTION_DESCRIPTOR_DOMAIN_TAG: &[u8] = b"faber.execution-descriptor.v1\0";
 
 /// Preparation-time metadata for one derived boundary region.
@@ -473,7 +476,9 @@ pub struct HostDeviceCall {
     /// Numeric direct-call argument fields fixed from the first member's launch.
     pub argument_layout: RegionArgumentLayout,
     /// Recorded effect-boundary kinds for member launches, preserving record order.
-    /// Empty means no matching recorded rows, not independently proven legality.
+    /// Selection includes all program launches of member functions, not a dynamic
+    /// host-call trace. Repeated kinds remain repeated. Empty means no matching
+    /// recorded rows, not independently proven legality.
     pub effect_boundary: Vec<DeviceEffectBoundaryKind>,
     /// Preparation-miss policy. Derivation selects `PrepareOutsideHotLoop`; execution
     /// and cancellation are outside this data model.
@@ -488,7 +493,9 @@ impl HostDeviceCall {
     /// Integers are little-endian; entry/effect strings have `u32` byte-length prefixes.
     /// Collection lengths are not encoded and `callsite` is excluded. Thus identical
     /// covered fields give identical bytes; this is not general record serialization
-    /// or an identity for every field of `HostDeviceCall`.
+    /// or an identity for every field of `HostDeviceCall`. It is not a self-delimiting
+    /// packet format: collection boundaries have no length or separator. The host-call
+    /// ABI version is also external to these bytes, not encoded alongside the prefix.
     ///
     /// String lengths must fit `u32` for exact prefixes. The helper saturates longer
     /// lengths without truncating the data. This method allocates only an owned vector.
@@ -692,9 +699,12 @@ pub fn derive_host_device_calls(
 /// order, returning the first violation. It does not inspect `TryCall` terminators.
 ///
 /// Exact-type/extent checks skip literal constants and unresolved operand types.
-/// Element types are compared when both resolve; extents are compared only when
-/// the declared extent resolves. Output checks track unprojected locals/temps and
-/// one temp-to-local copy, not arbitrary aliases or CFG-sensitive reaching values.
+/// Element types are compared when both resolve; total element counts are compared
+/// only when the declared count resolves. No rank or per-axis equality is checked.
+/// Place operands use their base slot's type even when projected; this pass does not
+/// resolve the projection's resulting type. Output checks track unprojected locals
+/// and temps with one temp-to-local copy, not arbitrary aliases or CFG-sensitive
+/// reaching values.
 /// Consequently success proves these checks found no violation under the validated
 /// input assumptions, not general lifetime safety or packet completeness.
 ///
@@ -729,7 +739,11 @@ pub fn validate_boundary_abi(
 /// checks; output-holding locals detect reuse as this same kernel's input. These
 /// facts persist across block-vector order, without CFG joins or dominance analysis.
 /// Statement-value type facts are block-local and cleared at each block boundary.
-/// Only plain locals/temps and a direct `Local <- Temp` copy are tracked.
+/// Only plain locals/temps and a direct `Local <- Temp` copy are tracked. A consumed
+/// temp is removed from the pending map; other writes to that temp do not clear it.
+/// Local output provenance is cleared only by a non-output `Assign` into that local,
+/// not by runtime calls or constructions. These are syntactic tracking rules, not
+/// complete overwrite/kill dataflow.
 fn validate_host_calls(
     host: &MirFunction,
     kernel: &MirFunction,
@@ -1025,7 +1039,9 @@ fn element_count_of(ty: MirType, validation: &MirValidationContext<'_>) -> Optio
 /// Unwrap semantic aliases recursively until a tensor supplies its element type.
 ///
 /// Non-tensor types return `None`. This assumes a valid type arena with no alias
-/// cycles; cycle detection is not performed by this boundary helper.
+/// cycles; cycle detection is not performed by this boundary helper. The tensor's
+/// element is returned as a semantic-only `MirType`; the enclosing view's layout
+/// handle must not be reused as the element's physical layout.
 fn tensor_element_type(ty: MirType, validation: &MirValidationContext<'_>) -> Option<MirType> {
     match validation.types.get(ty.semantic_id()) {
         Type::Tensor(element, _) => Some(MirType::semantic(*element)),
@@ -1062,7 +1078,9 @@ fn operand_base_local(operand: &MirOperand) -> Option<MirLocalId> {
 ///
 /// This is not a projection resolver or a mutable value-flow environment.
 struct HostFunctionScope<'a> {
+    /// Source of declared local, parameter, and temporary types; never mutated here.
     function: &'a MirFunction,
+    /// Parameter storage IDs used to recognize writes into caller-owned storage.
     parameter_locals: Vec<MirLocalId>,
 }
 
