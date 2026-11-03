@@ -15,6 +15,13 @@ fn refusal(detail: &str) -> PlanMappingError {
         "device function range loop/control flow cannot decompose into subchain kernels: \
          {detail}; use statically bounded integer ranges or express iteration in a lane-form kernel"
     ))
+    .with_arg("issue", "kernel_range_control_flow_unsupported")
+}
+
+fn expansion_limit(detail: &str) -> PlanMappingError {
+    refusal(detail)
+        .with_arg("reason", "expansion_limit")
+        .with_arg("limit", MAX_EXPANSION.to_string())
 }
 
 /// Trace constant control flow into one block, preserving execution order and versioning writes.
@@ -46,7 +53,7 @@ pub(super) fn expand(
         trace.values.clear();
         for statement in &block.statements {
             if statements.len() >= MAX_EXPANSION {
-                return Err(refusal("static expansion exceeds 4096 statements"));
+                return Err(expansion_limit("static expansion exceeds 4096 statements"));
             }
             if let Some(statement) = trace.statement(statement)? {
                 statements.push(statement);
@@ -62,7 +69,10 @@ pub(super) fn expand(
                 current = match trace.operand(condition)? {
                     MirOperand::Constant(MirConstant::Bool(true)) => *then_block,
                     MirOperand::Constant(MirConstant::Bool(false)) => *else_block,
-                    _ => return Err(refusal("branch condition depends on runtime data")),
+                    _ => {
+                        return Err(refusal("branch condition depends on runtime data")
+                            .with_arg("reason", "runtime_condition"));
+                    }
                 };
             }
             MirTerminatorKind::Return(value) => {
@@ -131,7 +141,9 @@ pub(super) fn expand(
             _ => return Err(refusal("unsupported exit on the static execution path")),
         }
     }
-    Err(refusal("static expansion exceeds 4096 block visits"))
+    Err(expansion_limit(
+        "static expansion exceeds 4096 block visits",
+    ))
 }
 
 struct Trace<'a, 'v> {
@@ -187,9 +199,10 @@ impl Trace<'_, '_> {
             || matches!(place.base, MirPlaceBase::Local(local)
             if self.source.params.iter().any(|param| param.local == local))
         {
-            return Err(refusal(
-                "mutation of parameter or projected storage in a decomposed loop",
-            ));
+            return Err(
+                refusal("mutation of parameter or projected storage in a decomposed loop")
+                    .with_arg("reason", "parameter_or_projected_mutation"),
+            );
         }
         let max = self
             .result

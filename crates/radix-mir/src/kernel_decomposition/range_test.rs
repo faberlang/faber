@@ -173,6 +173,22 @@ fn device_function_range_control_flow_decomposes() {
     }
 }
 
+fn assert_range_refusal(error: &PlanMappingError, reason: &str) {
+    assert!(
+        error.args.iter().any(|(key, value)| {
+            *key == "issue" && value == "kernel_range_control_flow_unsupported"
+        }),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|(key, value)| { *key == "reason" && value == reason }),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn device_function_range_control_flow_runtime_condition_is_refused() {
     let mut types = TypeTable::new();
@@ -192,12 +208,7 @@ fn device_function_range_control_flow_runtime_condition_is_refused() {
     *condition = local(6);
     let error =
         decompose_kernel_function(&function, &MirValidationContext::new(&types)).unwrap_err();
-    assert!(error.message.contains("runtime data"), "{}", error.message);
-    assert!(
-        error.message.contains("lane-form kernel"),
-        "{}",
-        error.message
-    );
+    assert_range_refusal(&error, "runtime_condition");
 }
 
 #[test]
@@ -206,7 +217,14 @@ fn device_function_range_control_flow_expansion_is_bounded() {
     let function = range_function(&mut types, 0, 10000, 1, false);
     let error =
         decompose_kernel_function(&function, &MirValidationContext::new(&types)).unwrap_err();
-    assert!(error.message.contains("4096"), "{}", error.message);
+    assert_range_refusal(&error, "expansion_limit");
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|(key, value)| { *key == "limit" && value == "4096" }),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -286,9 +304,5 @@ fn device_function_range_control_flow_parameter_mutation_is_refused() {
     *destination = Some(MirPlace::local(MirLocalId(0)));
     let error =
         decompose_kernel_function(&function, &MirValidationContext::new(&types)).unwrap_err();
-    assert!(
-        error.message.contains("mutation of parameter"),
-        "{}",
-        error.message
-    );
+    assert_range_refusal(&error, "parameter_or_projected_mutation");
 }
