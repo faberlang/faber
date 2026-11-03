@@ -15,7 +15,11 @@
 //! version and shape, rejects trailing bytes, and runs integrity validation before
 //! returning a snapshot. Reconstruction may reject further arena-structure errors;
 //! successful decoding does not rerun typechecking or establish backend support.
-//! The independently versioned package envelope lives in `crate::package`.
+//!
+//! Authored device roles, original typed-body eligibility proofs, and per-target kernel
+//! requirements are separate facts. None grants runtime permission or proves a compiled-in
+//! backend. The independently versioned package envelope lives in `crate::package`;
+//! downstream source emission and HIR-to-MIR lowering consume reconstructed driver state.
 
 use radix_lexer::{Span, Symbol};
 use radix_types::{
@@ -84,10 +88,16 @@ pub struct RadixBackwardWire {
 /// exports or facts of that family, not a request to rediscover them from files.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileInterfaceSnapshot {
-    /// Closed ordinary-callable proof contracts (schema v63).
+    /// Closed scalar-f32 proof contracts keyed by consumer-visible function symbol. Each key must
+    /// name a function export with the signature required by `EligibilityProofWire::ScalarF32V1`;
+    /// duplicate contract keys are rejected on decode. Empty means no imported proofs are carried.
     pub eligibility_contracts: Vec<(Symbol, EligibilityContractWire)>,
-    /// Imported device contracts, retaining compiled-body policy (schema v66).
+    /// Authored device contracts keyed by consumer-visible function symbol. Decode rejects
+    /// duplicate keys, non-function members, and empty canonical bodies. Empty means no device
+    /// roles are carried.
     pub device_contracts: Vec<(Symbol, DeviceContractWire)>,
+    /// Consumer-visible export names paired with callable, nominal, or resolved-type surfaces.
+    /// Symbols and all nested types belong to this snapshot's importing context.
     pub exports: Vec<(Symbol, FileExportSnapshot)>,
     /// Availability gates keyed by consumer-visible member symbol; absent members have no recorded
     /// gate.
@@ -110,53 +120,92 @@ pub struct FileInterfaceSnapshot {
 /// These strings identify a provider surface; they are not filesystem paths or interned symbols.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterfaceLibraryIdentityWire {
-    /// Provider identifier, such as the provider portion of a library import.
+    /// Provider identifier, such as the provider portion of a library import; must be nonempty for
+    /// acceptance by the unit integrity checker.
     pub provider: String,
     /// Optional package coordinate; `None` means the identity has no package component.
     pub package: Option<String>,
-    /// Ordered module-name segments within the provider/package; empty identifies its root.
+    /// Source-order module-name segments within the provider/package. The unit integrity checker
+    /// requires a nonempty vector; there is no accepted empty-vector root sentinel.
     pub module_path: Vec<String>,
 }
 
-/// Portable imported-device contract.
+/// Authored device role, launch visibility, and body channel for an imported callable.
+///
+/// This preserves the exported declaration's contract independently of inferred eligibility. A
+/// role without a usable body cannot support composition, and public visibility alone does not
+/// prove that a target can launch it. `radix-semantic/src/scope.rs` maps these records to live
+/// interface contracts; this carrier does not decode or execute canonical bodies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceContractWire {
+    /// Compute entry or composition-helper role, not a graphics shader stage.
     pub role: DeviceRoleWire,
+    /// Exporter's launch-surface visibility, independent of its device role.
     pub visibility: DeviceVisibilityWire,
+    /// Body availability and, for compiled bodies, the producing compilation profile.
     pub body: DeviceBodyChannelWire,
 }
 
-/// Independent of authored device role and visibility.
+/// Closed ordinary-callable proof, independent of authored device role or placement mode.
+///
+/// The current proof requires `DeviceBodyChannelWire::Source` and a concrete scalar-f32 function
+/// signature. Integrity checks validate that contract shape, not the exporter's typed body. A
+/// transported proof is neither runtime permission nor a launchability certificate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EligibilityContractWire {
+    /// Versioned proof domain the producer established before exporting the callable.
     pub proof: EligibilityProofWire,
+    /// Body availability; only `Source` is accepted for the current proof domain on decode.
     pub body: DeviceBodyChannelWire,
 }
 
+/// Versioned typed-body proof domains understood by imported ordinary-callable contracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EligibilityProofWire {
+    /// Closed scalar-f32 helper proof. The corresponding function export must be nongeneric,
+    /// synchronous, nongenerator, without an alternate exit, with an f32 result and only required,
+    /// owned f32 parameters without `sponte`. The wire signature does not retain axis flags;
+    /// the semantic producer must establish the narrower body and parameter restrictions.
     ScalarF32V1,
 }
 
+/// Compute-device declaration role, separate from graphics stages and inferred body proofs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceRoleWire {
+    /// Device function that can be a launch entry when public and admitted by the consumer.
     Kernel,
+    /// Composition helper, never a dispatch stage; not the graphics fragment annotation.
     Fragment,
 }
 
+/// Launch-surface visibility of an imported device callable, not general member visibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceVisibilityWire {
+    /// Exported launch-surface entry, still subject to role, body, and target checks.
     Public,
+    /// Module-internal composition helper, not a consumer launch entry.
     Private,
 }
 
+/// Availability route for a callable body, separate from its exported signature.
+///
+/// `Source` is a marker, not embedded HIR; provider carriage is stored separately. Canonical bytes
+/// remain opaque to the unit codec, which only rejects an empty canonical device template. Body
+/// compatibility and availability at the eventual composition site must be checked by the consumer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceBodyChannelWire {
+    /// The exporting interface was built with a source body available to its consumer. Decoding
+    /// does not look up that source or prove that it remains reachable.
     Source,
+    /// Compiled body template and its producing profile. This record omits the live interface's
+    /// derived content digest; resolver reconstruction recomputes it from the retained bytes.
     Canonical {
+        /// Opaque serialized body bytes; must be nonempty in an imported device contract.
         template: Vec<u8>,
+        /// Device compilation profile that produced the template, not the loader's current policy.
         device_mode: radix_types::DeviceMode,
     },
+    /// No usable source or compatible compiled body; a signature alone cannot back composition.
     Missing,
 }
 
@@ -339,8 +388,8 @@ pub enum CliExitWire {
     Fixed(i64),
     /// Exit status read from the named local binding.
     Binding(String),
-    /// Exit status read from `object.field`: `object` names a local binding and `field` names its
-    /// member.
+    /// Exit status read from `object.field`: `object` is the source name of a local binding and
+    /// `field` is its member name. Both are owned text, not symbols in the artifact interner.
     Field { object: String, field: String },
     /// An expression was present but could not be reduced to a supported CLI exit contract;
     /// consumers must not invent a status for it.
@@ -577,57 +626,104 @@ pub struct FunctionFactTableWire {
     pub entry: Option<FunctionFactWire>,
 }
 
-/// Named proof states, independent of authored function role or placement mode.
+/// Proof state for an original typed-HIR body, independent of authored role or placement mode.
+///
+/// Only `Proven` is a positive fact. `Conditional` must not be treated as proven merely because
+/// later specialization could discharge its generic condition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EligibilityStatusWire {
+    /// The producer proved its supported body subset and closed all dependencies; no reasons.
     Proven,
+    /// Generic parameters are the only remaining local uncertainty; reasons are nonempty and
+    /// exclusively `EligibilityReasonWire::Generic`, and all dependencies must be proven.
     Conditional,
+    /// Shared device-legality checks found an error, retained as a structured reason.
     Rejected,
+    /// No complete proof: unsupported forms, missing bodies/analysis, recursion, or dependencies
+    /// can leave an otherwise valid host callable in this state.
     Unproven,
 }
 
+/// Portable identity and arguments of a device-legality diagnostic, without rendered prose.
+///
+/// Stored as evidence for an eligibility refusal rather than emitted during decoding. The unit
+/// integrity checker requires a nonempty code; it does not resolve the diagnostic catalog entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EligibilityDiagnosticWire {
+    /// Diagnostic catalog code copied from the semantic error; must be nonempty.
     pub code: String,
+    /// More specific issue key, or `None` when the semantic error supplied no issue.
     pub issue: Option<String>,
+    /// Primary source byte span in the analyzed module, not a location in the artifact bytes.
     pub span: radix_lexer::Span,
+    /// Owned `(argument name, value)` rows in producer order; empty means no named arguments.
     pub args: Vec<(String, String)>,
 }
 
+/// Why an original callable body lacks an unconditional device proof.
+///
+/// These are retained semantic facts, not codec errors. Definitions use the enclosing module's
+/// identity context, except that an explicitly unresolved dependency may have no registry entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EligibilityReasonWire {
+    /// Shared device-legality failure with stable diagnostic identity and named arguments.
     Legality(EligibilityDiagnosticWire),
+    /// Declaration has no body, including bodyless interface methods.
     MissingBody,
+    /// Definition was synthesized after the original typed-body proof and inherits no proof.
     MissingAnalysis,
+    /// Direct callee has no local proof row. The same identity must appear in `dependencies`;
+    /// it may deliberately be absent from the artifact's definition registry.
     UnresolvedDependency(DefId),
+    /// Generic parameters prevent an unconditional proof before specialization.
     Generic,
+    /// Source byte span of a signature or body form outside the producer's supported proof subset.
     OutsideSupportedSubset(radix_lexer::Span),
+    /// Source byte span of a call for which the producer could not establish a supported target.
     UnknownCall(radix_lexer::Span),
+    /// Callable belongs to a direct or mutual call cycle.
     Recursion,
+    /// Callee's proof is not unconditional; names an existing definition in the artifact context.
     Dependency(DefId),
 }
 
+/// Original typed-body proof and direct dependency inventory for one named callable.
+///
+/// `Proven` requires empty reasons; every other status requires at least one reason. `Conditional`
+/// permits only generic reasons. Proven and conditional rows require proven dependencies and must
+/// not lie on a call cycle. The integrity checker enforces these record/graph constraints but does
+/// not repeat the body proof or rebuild the call graph from HIR. The semantic producer must retain
+/// every direct edge, even in bodies outside its supported subset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionEligibilityWire {
+    /// Producer's proof state, not a backend availability or execution-permission flag.
     pub status: EligibilityStatusWire,
+    /// Refusal or missing-proof evidence in producer order; empty exactly for a proven row.
     pub reasons: Vec<EligibilityReasonWire>,
+    /// Complete direct callee identities, sorted and deduplicated by the semantic producer. Empty
+    /// means no recorded direct edges, not an implicit proof. An absent callee row requires a
+    /// matching `UnresolvedDependency` reason.
     pub dependencies: Vec<DefId>,
 }
 
+/// Original typed-HIR eligibility facts for named callables in one root module.
+///
+/// The serializer sorts rows by definition. Decode rejects duplicate keys and requires a row for
+/// every top-level function, struct method, and interface method, including bodyless declarations.
+/// Synthesized callables without an original proof carry `Unproven` / `MissingAnalysis`; absent
+/// facts never confer eligibility. This is separate from per-target kernel requirements and is not
+/// persisted in the reduced `ProviderUnitWire` carrier.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KernelEligibilityWire {
+    /// Definition-keyed rows using the artifact's identity context. An empty/default table is
+    /// accepted only if the root HIR contains none of the required named callables.
     pub functions: Vec<(DefId, FunctionEligibilityWire)>,
 }
 
-// ---------------------------------------------------------------------------
-// Resolved-use wire DTOs (F20)
-// ---------------------------------------------------------------------------
-//
-// ResolvedUse lives in crate `radix` (semantic/resolved_use). radix-hir
-// owns the wire DTOs per F20. Mapping between radix types and wire types
-// is deferred to U3.2 (emit) / U2.2 (load).
+// Resolved uses carry neutral identities rather than live resolver indexes. The module serializer
+// and loader map these rows to the semantic index in `radix-semantic/src/resolved_use.rs`.
 
-/// Wire resolved-use key (mirrors `radix::semantic::resolved_use::ResolvedUseKey`).
+/// Local definition key or portable nonlocal identity used to group resolved uses.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ResolvedUseKeyWire {
     /// Definition in the enclosing artifact's local identity namespace.
@@ -759,234 +855,21 @@ pub struct FunctionProvenanceTableWire {
 
 /// Exact unit-artifact schema version accepted by this build.
 ///
-/// Breaking serialized changes require a version increment; there is no forward or backward
-/// compatibility decoder. The independent package-envelope version is defined in `package.rs`. The
-/// first two unit fields are this version and `crate::wire_shape_hash()`, allowing rejection before
-/// positional payload decoding.
+/// Both older and newer versions fail closed with `HirArtifactError::UnsupportedSchemaVersion`;
+/// no compatibility decoder migrates them. The version is the first positional unit field,
+/// followed by `crate::wire_shape_hash()`, so the postcard decoder checks both before interpreting
+/// the payload. The package envelope has its own independent version in `crate::package`.
 ///
-/// Old artifacts fail closed by design: `decode.rs` has no compatibility
-/// decoder, so any schema mismatch (v1–v6) is rejected as
-/// `HirArtifactError::UnsupportedSchemaVersion` before the payload is
-/// interpreted — never a confusing field-layout error.
+/// Breaking changes include fields or enum variants anywhere in the directly serialized HIR,
+/// presentation, type/index snapshot, or persisted side tables, not just this module's records.
+/// Such changes require a version increment. The derived shape hash is an additional guard for
+/// reflected structural changes, not a substitute for versioning or an artifact-content checksum.
 ///
-/// v5 (EOT-3W): the unreleased `HirExpressionKind::Transfer` (EOT-3M) and
-/// `FirstMatch` (AFM-2) variants shifted serde ordinals in the directly-
-/// serde'd HIR payload. Version 6 adds resolver conversion-arm rows — both
-/// are wire breaks that ratchet the version rather than inventing a
-/// compatibility decoder. Version 7 (CTR-05) removes the destination-owned
-/// conversion-arm rows and the enum's retired conversion-arm payload from
-/// the directly-serde'd HIR payload, replacing them with coherence-registry
-/// rows keyed by the ordered pair `(source → destination)`. Version 8
-/// (SCR-04) adds the durable capability-provenance summaries
-/// (`FunctionProvenanceTableWire`); older artifacts fail closed at the
-/// schema gate as usual. Version 9 adds `HirPresentation::authored_types`;
-/// this serialized HIR presentation change is a wire break, so there is no
-/// compatibility decoder for schema-v8 artifacts. Version 10 carries the
-/// resolved generic binding vectors (`TypeTable.resolved_generic_calls`) so
-/// decoded modules keep the binder's explicit/inferred/defaulted call facts
-/// instead of only the declaration descriptors. Version 11 carries compiler
-/// lane and backward-companion metadata so rehydrated AIR templates cannot be
-/// mistaken for ordinary HIR-only functions or silently bypass AIR admission.
-/// Version 12 records authored `↢` await-directed binding spellings in the
-/// presentation sidecar. Version 13 preserves imported structs' JSON conversion
-/// opt-in in resolver snapshots. Version 14 carries analyzed provider units
-/// (carriage) for a unit's library/file import edges so loaded-surface HIR
-/// emission maps over carried units exactly as the direct surface does; a
-/// serialized HIR addition is a wire break, so there is no compatibility
-/// decoder for schema-v13 artifacts. Version 15 adds the authored `iuncta`
-/// element label on `HirTypeForm` and `HirPresentation::tuple_label_accesses`
-/// (by-label `p.gw` reads lowered to constant-index nodes): both are
-/// serialized HIR presentation additions, so schema-v14 artifacts fail closed
-/// at the schema gate as usual. Version 16 drops the dead `HirCasuArm::guard`
-/// field (D4.1: `discerne` arms carry no guards), a serialized HIR removal,
-/// so schema-v15 artifacts fail closed at the schema gate. Version 17 drops `HirStruct.extends` and `HirStruct.is_abstract` (class
-/// inheritance removed, DECISIONS D8.1); the serialized struct shape changed,
-/// so schema-v16 artifacts fail closed. Version 18 adds
-/// `HirExpressionKind::Format` (the `¶` operator, D2.1), shifting the serde
-/// ordinal of `Error`; schema-v17 artifacts fail closed. Version 19 carries
-/// contract bounds and generic `implet` (D1.1/D1.2): `HirStruct.implements`
-/// holds contract references with type arguments, `HirTypeParamConstraint`
-/// gains `Implet`, and `HirInterfaceMethod` gains a `def_id`; schema-v18
-/// artifacts fail closed. Version 20 replaces `HirField.is_static` with the
-/// authored field modifier (`fixum` / `varia` / `generis`, D16.1) and carries
-/// it on `StructFieldSnapshot`; schema-v19
-/// artifacts fail closed. Version 21 adds the authored `regio` declaration
-/// (`HirPresentation::region`, D7.7) and the `HirTriviaOwnerKind::Region`
-/// owner that carries the module doc; schema-v20 artifacts fail closed.
-/// Version 22 adds `HirPresentation::insere_exprs` (authored build-time
-/// embed paths, D8.10); schema-v21 artifacts fail closed. Version 23 carries
-/// genus member visibility on `StructFieldSnapshot` (D5.3); schema-v22
-/// artifacts fail closed. Version 24 adds
-/// `HirPresentation::function_modifier_bindings` (which `errors` / `options` /
-/// `exit` signature modifier introduced each runtime-provided binding local);
-/// schema-v23 artifacts fail closed. Version 25 adds
-/// `HirExpressionKind::Insere` (a build-time embed in any `=` position, st1
-/// U4), shifting the serde ordinal of the variants after `Praefixum`;
-/// schema-v24 artifacts fail closed. Version 26 adds
-/// `HirExpressionKind::Widen` (the implicit lossless bounded-integer → `inf`
-/// widening typecheck inserts, inf-wn), shifting the serde ordinal of the
-/// variants after `Conversio`; schema-v25 artifacts fail closed. Version 27 adds
-/// `HirPresentation::glyph_ids` (which transpose calls were authored
-/// with the `ᵀ` glyph); schema-v26 artifacts fail closed. Version 28 adds
-/// `HirPresentation::numeric_twin_ids` (which assignments are desugared
-/// in-place numeric twin method calls); schema-v27 artifacts fail closed.
-/// Version 29 adds `Type::PolicyFloat` (the `trapping<W>` / `saturating<W>`
-/// float cell, N7E-1), shifting the serde ordinal of the `Type` variants after
-/// `SaturatingWord`; schema-v28 artifacts fail closed. Version 30 (IB-1)
-/// converts `HirExpressionKind::Itera` from a positional tuple to named fields
-/// and adds the authored element-binder `mutable` flag to `Itera`,
-/// `IteraLockstep`, `IteraRange` and `Summa`; schema-v29 artifacts fail closed.
-/// Version 31 adds runtime shape-boundary obligations so artifact loading
-/// preserves recoverable tensor extent checks; schema-v30 artifacts fail closed.
-/// Version 32 adds per-target kernel requirements so loaded artifacts retain
-/// the semantic admission contract; schema-v31 artifacts fail closed.
-/// Version 33 adds resolved tensor edge-policy facts and generic provider
-/// obligations; schema-v32 artifacts fail closed. Version 34 carries runtime
-/// shape-boundary obligations inside provider units; schema-v33 artifacts fail
-/// closed because a provider's entry, call, and return guards are required by
-/// Rust code generation just like the root unit's guards. Version 35 carries
-/// imported struct method identities and signatures; schema-v34 artifacts fail
-/// closed because policy callbacks need their imported owner/name route.
-/// Version 36 reshapes `HirExpressionKind::Transfer { sink, payloads }` into
-/// `CopyInto { target, value }` (the `⇇` copy-into statement); schema-v35
-/// artifacts fail closed because the serialized variant payload changed.
-/// Version 37 removes the legacy `HirExpressionKind::Summa` and `Extremum`
-/// variants in favor of `Reduction`; schema-v36 artifacts fail closed because
-/// the serialized enum ordinals changed.
-/// Version 38 adds `HirTypeSlot::TypedZero` (the authored type of a typed zero
-/// `Type {}`); schema-v37 artifacts fail closed because the sidecar registry
-/// gained a slot variant.
-/// Version 39 adds `HirPresentation::empty_dense_ids` (which nodes typecheck
-/// rewrote from `empty` to the typed zero of a dense tensor, vector or matrix
-/// slot, so the Faber re-emitter prints `empty` again); schema-v38 artifacts
-/// fail closed. Version 40 carries `@ nondum` availability gates on imported
-/// free functions and genus methods in the resolver file-interface snapshot
-/// (`FileInterfaceSnapshot::unavailable`, `StructMethodSnapshot::unavailable`)
-/// so a loaded artifact still refuses calls with SEM017; schema-v39 artifacts
-/// fail closed. Version 41 adds `HirPresentation::inferred_constructor_ids`
-/// (which nodes typecheck rewrote from an inferred-constructor hole `_ { … }`,
-/// so the Faber re-emitter prints the hole again); schema-v40 artifacts fail
-/// closed. Version 42 carries a struct's declared `implet` contracts in the
-/// resolver file-interface snapshot (`FileExportSnapshot::Struct::implements`)
-/// so a loaded artifact still admits an imported struct into a contract-typed
-/// slot; schema-v41 artifacts fail closed. Version 43 carries each resolved
-/// use's unit-local `DefId` (`ResolvedUseWire::local`) so a loaded artifact
-/// rebuilds the resolved-use local index exactly like direct analysis instead
-/// of counting every import binding as used; schema-v42 artifacts fail closed.
-/// Version 44 carries the four program display tokens (`true`, `false`,
-/// `none`, `tuple`) of the unit's code locale so a loaded unit prints the
-/// words the author's locale prints; schema-v43 artifacts fail closed.
-/// Version 45 adds `HirPresentation::axis_sugar` (which nodes typecheck
-/// expanded from an authored `t.sum(axis n)` / `t.mean(axis n)`, so the Faber
-/// re-emitter prints the call again); schema-v44 artifacts fail closed.
-/// Version 46 carries `HirArtifact::conversation_constructor`, the
-/// compiler-owned `sermo` definition the authored-form validator needs to pair
-/// a bare carrier witness with the authored `sermo<O, R>` type children;
-/// schema-v45 artifacts fail closed. Version 47 adds the source-shaped
-/// `HirExpressionKind::Scan` node and its proven grouped-key domain; schema-v46
-/// artifacts fail closed because the serialized HIR enum changed.
-/// Version 48 adds `HirPresentation::template_holes` (the authored template
-/// hole spans of interpolated strings) and the derived wire-shape hash
-/// (`HirArtifact::shape_hash`, see [`crate::wire_shape_hash`]) beside the
-/// version. `HirPresentation::radical_quarta_ids` (2026-10-19) was added
-/// without its own bump, so earlier v47 artifacts carry a different
-/// positional layout than this reader; schema-v47 artifacts fail closed. From
-/// version 48 on, a serialized-shape change is also caught mechanically: the
-/// header hash is derived from the live type definitions, so a layout change
-/// that forgot this bump still fails closed on decode.
-/// Version 49 adds `TensorEdgePolicyTableWire::ordo_order`, the resolved
-/// `ordo` order rows (declared discriminants per `≺ ≻ ≤ ≥` comparison site)
-/// that backends read to lower an enum comparison as a rank lookup; schema-v48
-/// artifacts fail closed. Before it the wire carried no order rows, so a loaded
-/// unit lowered an `ordo` comparison as a plain operator and gave wrong results.
-/// Version 50 adds `Type::RangedInt` (a ranged store policy,
-/// `saturating|trapping|wrapping<W, lo‥hi>`) to the type table; schema-v49
-/// artifacts fail closed because the serialized `Type` enum gained a variant.
-/// Version 51 adds the authored raw-bits widths to the serialized type table
-/// (`TypeTableSnapshot::authored_bits`): the arena cannot tell an authored `b8`
-/// from the seeded `octeti` byte list, so a loaded unit reported no authored
-/// `b8` and backend bits gates saw a different type than the direct unit;
-/// schema-v50 artifacts fail closed.
-/// Version 52 adds `FileInterfaceSnapshot::const_values`, the folded values of
-/// imported constants (`ConstValueWire`): a loaded unit re-spelled an imported
-/// constant where the direct unit folded its value, so MIR could not resolve
-/// the projection base. The value is reached through the module binding, so
-/// `ResolverSnapshot::module_bindings` carries each namespace binding's
-/// definition and name too, and `StructFieldSnapshot::init` the initializers
-/// of imported genus fields (a class `const` read folds through one);
-/// schema-v51 artifacts fail closed.
-/// Version 53 adds `ShapeObligationTableWire::stores` and
-/// `ShapeRelationBoundaryWire::Store`: the declaration-store shape pins the
-/// semantic table keeps. The wire dropped them, so code generation from a
-/// loaded unit lowered no runtime shape check where the direct unit lowered
-/// one; schema-v52 artifacts fail closed.
-/// Version 54 adds `CliOptionWire::binding_symbol` and
-/// `CliOperandWire::binding_symbol`. Lowering keys the CLI argument record by
-/// them, and the loader substituted `Symbol(0)`, so a loaded CLI program built
-/// records whose fields did not match the record type in the type table;
-/// schema-v53 artifacts fail closed.
-/// Version 55 adds `HirArtifact::contract_roles`: the ordering, closing and
-/// sinking contract identities (and their import bindings) the type table
-/// records. A loaded unit carried none, so a backend treated an imported
-/// `Orderable` as an ordinary trait and resolved it to
-/// `__faber_unresolved_def`; schema-v54 artifacts fail closed.
-/// Version 56 retires the dedicated first-match expression and adds
-/// `HirReductionOp::First` (`reduce via first`, la `reducta via prima`): the
-/// `HirExpressionKind::FirstMatch` variant is gone, shifting the serde ordinals
-/// of every later expression variant, and the reduction operator enum gained a
-/// variant; schema-v55 artifacts fail closed.
-/// Version 57 adds the `MessagePack` signed-128-bit integer extension
-/// (`fixext 16`, extension type 1, big-endian two's complement): the unit
-/// carries `i128` facts (affine size offsets, ranged-integer bounds) and the
-/// named-field codec had no wire form for them, so a unit holding one could
-/// not be written. Every `i128` field now rides the extension and reads back
-/// only from it; schema-v56 artifacts fail closed.
-/// Version 58 adds authored ranged-policy arguments to `HirTypeFormArg`, so
-/// formatters and loaded HIR preserve the range glyph, infinity endpoints, and
-/// inclusive/exclusive spelling; schema-v57 artifacts fail closed.
-/// Version 59 adds `Type::RangedArray` (a list length range,
-/// `list<T, size lo‥hi>`, need) to the type table; schema-v58
-/// artifacts fail closed because the serialized `Type` enum gained a variant.
-/// Version 60 adds `ShapeObligationTableWire::proven_indexes`: the index
-/// accesses the checker proved in bounds. The wire dropped
-/// them, so MIR lowering from a loaded unit kept the bounds check (a trap on
-/// every backend that emits one) where the direct unit lowered a proven
-/// projection; schema-v59 artifacts fail closed.
-/// Version 61 adds `HirTypeFormHead::ImportedAlias`: an imported alias written
-/// by its authored path (`decl.Quad`). A file-interface import carries the alias
-/// as its resolved body with no `DefId`, so no `Named` head could name it and
-/// the degenerate semantic form over the body failed the validator for every
-/// collection-shaped alias (a sized list among them); schema-v60 artifacts fail
-/// closed because the serialized head enum gained a variant.
-/// Version 62 adds the `UnionSharedField` trivia-owner kind, which records the
-/// shared-field ordinal against its union definition so FHIR can retain those
-/// member comments; schema-v61 artifacts fail closed because the serialized
-/// owner-kind enum gained a variant.
-/// Version 63 adds `const_members` and `canonical_exports` to the file
-/// interface snapshot: the resolver facts the Go selective-import seam reads
-/// (`namespace_file_const`, canonical-to-projected export resolution). Without
-/// them a loaded unit misclassifies a selectively imported constant as a type
-/// member and cannot resolve a canonical library member name at all;
-/// schema-v62 artifacts fail closed because the snapshot struct gained fields.
-/// Version 64 adds `kernel_head_defs` to the presentation: the definitions
-/// authored with the keyword kernel declaration head, which Faber re-emission
-/// preserves instead of re-spelling every kernel as the `@ nucleum` annotation
-/// line; schema-v63 artifacts fail closed because the presentation struct
-/// gained a field.
-/// Version 65 adds `FileInterfaceSnapshot::identity`, the stable library
-/// identity of the exported module. A loaded unit carried none, so a backend
-/// that spells library members natively (the Go console write shims, which
-/// install only when both the import path and the interface identity name
-/// `norma:console`) refused a selectively imported `print`/`write_partial` the
-/// direct unit emits; schema-v64 artifacts fail closed because the snapshot
-/// struct gained a field.
-/// Version 66 carries the kernel-eligibility authority: mandatory
-/// mode-independent proof facts per local callable (`HirArtifact::kernel_eligibility`,
-/// with structured reasons and complete direct call edges), imported device
-/// contracts retaining their compiled-body policy, and closed scalar-f32
-/// source proofs on imported ordinary callables in file-interface snapshots;
-/// schema-v65 artifacts fail closed.
-pub const SCHEMA_VERSION: u32 = 66;
+/// The current schema carries original typed-body eligibility facts for local named callables,
+/// imported authored device contracts with their body channels, closed scalar-f32 source proof
+/// contracts for imported ordinary callables, and test-hook presentation facts alongside their
+/// hook-expanded semantic test bodies.
+pub const SCHEMA_VERSION: u32 = 67;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1170,7 +1053,8 @@ pub struct KernelWidthRequirementWire {
 ///
 /// Shape references use the enclosing artifact's index arena. Parameter terms only make sense when
 /// a launch supplies that kernel argument; this enum records expressions rather than evaluating
-/// them.
+/// them. Integrity checks bound shape indices but do not check parameter-definition terms,
+/// endpoint ordering, or arithmetic domains such as a nonzero divisor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KernelRangeExprWire {
     /// Exact signed integer known during analysis.
@@ -1414,8 +1298,10 @@ pub struct TensorEdgePolicyFunctionRequirementsWire {
 
 /// Concrete validated provider dispatch available to downstream consumers.
 ///
-/// The integrity validator rejects a deferred policy in this concrete catalog and duplicate
-/// `(policy_type, element_type, rank)` identities.
+/// The root-artifact integrity validator rejects a deferred policy in this concrete catalog and
+/// duplicate `(policy_type, element_type, rank)` identities. The reduced provider-carriage walk
+/// checks references but does not apply those catalog-consistency rules; producers must still
+/// supply concrete, unique entries there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TensorEdgePolicyProviderImplWire {
     /// Concrete policy type, including applied generic arguments.
@@ -1473,7 +1359,9 @@ pub struct TensorEdgePolicyTableWire {
 /// Each provider owns a separate HIR, interner, type snapshot, and resolver namespace. Never
 /// interpret its numeric IDs in the root artifact's arenas. Only the emission-facing subset below
 /// is persisted: presentation, diagnostics, and full root-unit metadata are absent. Nested imports
-/// are carried recursively rather than rediscovered from disk.
+/// are carried recursively rather than rediscovered from disk. Decode checks each provider with
+/// its own arena lengths and node/definition inventories, but the reduced edge-policy walk omits
+/// several root-table uniqueness and partner-row checks. It does not rerun provider analysis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderUnitWire {
     /// Provider's analyzed HIR module.
@@ -1546,7 +1434,9 @@ pub struct DisplayTokensWire {
 /// analysis snapshot. Root IDs are module-local, not package-global; carried providers have their
 /// own arenas. Empty fact vectors record no facts, not a request to reanalyze source. Diagnostics,
 /// live caches, graphics-source facts, and some derived driver metadata are not persisted; a round
-/// trip is not a clone of all analysis internals. No source is read or executed here.
+/// trip is not a clone of all analysis internals. Empty eligibility facts are valid only for a root
+/// without named callables, as specified by `KernelEligibilityWire`. No source is read or executed
+/// here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirArtifact {
     /// Exact unit version, required to equal `SCHEMA_VERSION`. First positional wire field;
@@ -1620,10 +1510,12 @@ pub struct HirArtifact {
     /// Per-target semantic device admission reports, not proof of executable device support.
     pub kernel_requirements: KernelRequirementsWire,
 
-    /// Mode-independent original typed-HIR proof facts (schema v66).
+    /// Mode-independent proof facts for original typed-HIR callables. Required even for bodies
+    /// without an authored device role; missing rows cannot be interpreted as positive proofs.
     pub kernel_eligibility: KernelEligibilityWire,
 
-    /// Resolved edge-policy dispatch and generic provider facts (schema v33).
+    /// Resolved edge-policy dispatch and generic provider facts, with shifted-view provenance and
+    /// enum-order comparison rows.
     pub tensor_edge_policies: TensorEdgePolicyTableWire,
 
     /// Program-display words from this module's code locale.

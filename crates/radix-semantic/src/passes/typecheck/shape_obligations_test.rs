@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn runtime_extent_to_fixed_call_is_rejected_with_generic_remedy() {
+    let source = r#"
+@ kernel
+@ public
+fn first(tf32[4] xs) → tf32[4] {
+    return xs * 2.0
+}
+
+main {
+    const size N ← 4
+    let tensor<f32, [size N]> a ← tf32[size N] {}
+    print first(a)
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        !result.is_ok(),
+        "fixed-size kernel call with a runtime extent was accepted"
+    );
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.is_error()
+                && diagnostic.issue() == Some("runtime_extent_fixed_call_unsupported")
+        })
+        .expect("the checker should explain the unsupported runtime-to-fixed call");
+    let help = crate::catalog_semantic::semantic_help(diagnostic.kind, &diagnostic.args)
+        .expect("the fixed-call diagnostic has issue-specific help");
+    assert!(help.contains("<size N>"), "help: {help}");
+    assert!(help.contains("tf32[4]"), "help: {help}");
+}
+
+#[test]
 fn dynamic_call_shape_mismatch_becomes_a_call_obligation() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();

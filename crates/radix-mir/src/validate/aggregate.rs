@@ -1,18 +1,23 @@
 //! Aggregate construction, closure values, and optional call-result destination checks.
 //!
 //! Statement and value validation pass a function scope, MIR operands/types, and an enclosing
-//! span. Checks read the context's type arena, struct/variant schemas, generic parameters,
-//! optional-field sets, and closure-environment metadata. Operand/place validity and generic
-//! instantiation come from `value`; assignability and projection come from `type_checks`.
-//! Construct destinations themselves are compared with the aggregate type by `stmt`.
+//! source span; the runtime-call checks also use the destination helpers here. Checks read the
+//! context's type arena, struct/variant schemas, generic parameters, optional-field sets, and
+//! closure-environment metadata. Operand/place validity and generic instantiation come from
+//! `value`; assignability and projection come from `type_checks`. Construct destinations
+//! themselves are compared with the aggregate type by `stmt`.
 //!
 //! Producers must keep arena IDs and schemas coherent, positional payloads in declared order,
-//! and value operands within the scope established by the current block. These methods append
-//! errors to the validator rather than repairing MIR or returning a proof; only `validator`
-//! decides whether the complete program passed. Independent checks usually continue, but an
-//! unusable shape/schema can stop a subcheck, and the ordered-variant path tolerates absent
-//! payload metadata. No program code executes and no files or processes are accessed. Destination
-//! checks may extend caller-owned generic/shape bindings; program/context data stays read-only.
+//! and value operands within the scope established by the current block. Most aggregate-kind
+//! checks inspect the outer semantic type directly, without peeling aliases or references;
+//! enum parent lookup is an exception. These methods append errors rather than repairing MIR
+//! or returning a proof; only `validator` decides whether the complete program passed.
+//!
+//! Independent checks usually continue, but an unusable shape/schema can stop a subcheck, and
+//! the ordered-variant path tolerates absent payload metadata. No program code executes and no
+//! files or processes are accessed. Destination checks may extend caller-owned generic/shape
+//! bindings, even on failure; program/context structure stays read-only. A successful check
+//! does not establish runtime capacity, nonzero interval steps, or closure capture lifetimes.
 
 use super::{FunctionScope, GenericTypeBindings, Validator};
 use crate::generic::MirShapeBindings;
@@ -33,7 +38,11 @@ impl Validator<'_, '_> {
     /// `span` is used for aggregate and operand failures. Errors accumulate without changing
     /// the aggregate. Unsupported spreads and kind/payload-form mismatches are rejected, but
     /// this is not a general collection-capacity or runtime-shape proof. The caller separately
-    /// checks that the construction destination accepts `aggregate.ty`.
+    /// checks that the construction destination accepts `aggregate.ty`. Element conversions
+    /// are not inserted: collection and nominal-field paths use the common literal exceptions
+    /// (integer range, ASCII-to-character, and policy-float kinds), whereas tuples and structural
+    /// records use ordinary assignability only. Policy-float admission does not prove that the
+    /// literal is finite or exactly representable in the destination width.
     pub(crate) fn validate_aggregate(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -58,6 +67,8 @@ impl Validator<'_, '_> {
                         ),
                     );
                 }
+                // Arity failure must not hide invalid operands, including any excess items.
+                // Only positions with a declared element type can receive a type comparison.
                 for (i, item) in items.iter().enumerate() {
                     match item {
                         MirAggregateItem::Operand(value) => {
@@ -144,6 +155,8 @@ impl Validator<'_, '_> {
                         self.error(span, "vector aggregate type is not vector");
                         (None, None)
                     };
+                // Width must be a literal here: unlike a runtime-length collection, a vector
+                // constructor fixes the number of lanes before any execution consumer sees it.
                 let expected_len = width.and_then(|width| {
                     if let IndexExpr::Literal(value) = self.context.types.get_index(width) {
                         if let Ok(value) = usize::try_from(*value) {
@@ -231,6 +244,8 @@ impl Validator<'_, '_> {
                 MirAggregateKind::Array | MirAggregateKind::Set,
                 MirAggregateFields::Ordered(items),
             ) => {
+                // This shared path checks element types, not collection capacities or set
+                // uniqueness. It admits all the listed collection types for either kind.
                 let element_ty = match self.type_kind(aggregate.ty) {
                     Type::Array(inner)
                     | Type::BoundedArray { element: inner, .. }
@@ -271,10 +286,12 @@ impl Validator<'_, '_> {
                         }
                         MirAggregateItem::Spread(value) => {
                             let value_ty = self.validate_operand(scope, value, span);
-                            if let Some(value_ty) = value_ty {
-                                // WHY: a literal containing a spread gets no literal
-                                // capacity, so a bounded-array source never matches the
-                                // plain array type whole; its elements are what flow.
+                            if matches!(aggregate.kind, MirAggregateKind::Set) {
+                                self.error(span, "set aggregate spread is unsupported");
+                            } else if let Some(value_ty) = value_ty {
+                                // A spread contributes elements, not the source's capacity.
+                                // Comparing whole bounded-array types would reject a compatible
+                                // element stream merely because its literal capacity differs.
                                 let spread_element = match self.type_kind(value_ty) {
                                     Type::Array(inner)
                                     | Type::BoundedArray { element: inner, .. }
@@ -312,6 +329,8 @@ impl Validator<'_, '_> {
                         Some(MirType::semantic(*key)),
                         Some(MirType::semantic(*value)),
                     ),
+                    // Dynamic map-like values have no static key/value contract here; their
+                    // operands still need valid IDs and projections, so keep the common walk.
                     Type::Primitive(Primitive::Valor | Primitive::Json) => (None, None),
                     _ => {
                         self.error(span, "map aggregate type is not map");
@@ -418,6 +437,7 @@ impl Validator<'_, '_> {
     ///
     /// A stride need not match the interval element type. This check appends operand/type
     /// errors but does not prove that a runtime step is nonzero or has the correct direction.
+    /// The stride is not compared with a step encoded in the interval's semantic type.
     fn validate_interval_step(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -437,9 +457,10 @@ impl Validator<'_, '_> {
 
     /// Require one positional operand assignable to the shared cell's content type.
     ///
-    /// `cell_ty` describes content, not a separate semantic wrapper. Fitting integer constants
-    /// are accepted by the common assignment helper. A wrong arity or spread reports an error
-    /// and returns before operand checking; this does not analyze sharing or lifetime safety.
+    /// `cell_ty` describes content, not a separate semantic wrapper. The common assignment
+    /// helper's integer, character, and policy-float literal exceptions apply. A wrong arity or
+    /// spread reports an error and returns before operand checking; this does not analyze
+    /// sharing or lifetime safety.
     fn validate_shared_cell_aggregate(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -505,6 +526,8 @@ impl Validator<'_, '_> {
     /// Every capture is required once with an assignable value type. An unknown ID appends an
     /// error and stops this subcheck; otherwise invalid operands, duplicates, unknown names,
     /// type mismatches, and omissions accumulate. Capture source identity is not checked here.
+    /// Metadata capture names must be unique: collecting them into a map collapses duplicates.
+    /// This check is keyed by environment ID, not by the aggregate's semantic type.
     pub(crate) fn validate_closure_environment_aggregate(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -605,6 +628,8 @@ impl Validator<'_, '_> {
     /// applied generic arguments when known; `None` uses raw declaration types. Caller checks
     /// nominal identity/variant parentage. Errors cover invalid operands, duplicate/unknown/
     /// missing fields, absent metadata, and type mismatches, accepting fitting integer literals.
+    /// Missing schema metadata still permits operand/duplicate checks before one metadata error.
+    /// Optionality permits omission but does not evaluate defaults or populate missing fields.
     pub(crate) fn validate_named_aggregate_fields(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -814,7 +839,8 @@ impl Validator<'_, '_> {
     /// Non-applied types, non-enum bases, or absent parameter metadata return `raw_field_ty`
     /// unchanged. Arity mismatch and existing-type instantiation failures append errors and
     /// return `None`; any size argument also returns `None`, but without a diagnostic here.
-    /// Successful substitution reuses an already-interned type, never extending the arena.
+    /// Successful substitution reuses an already-interned type and returns semantic identity
+    /// only, discarding the raw field's layout annotation. The arena is never extended.
     /// Shape bindings are empty: this helper does not resolve enum size parameters.
     pub(crate) fn instantiate_variant_field_ty(
         &mut self,
@@ -897,6 +923,7 @@ impl Validator<'_, '_> {
     /// Validate an optional result destination with fresh, call-local shape bindings.
     ///
     /// Generic bindings are extended in place; inferred shapes are discarded after this call.
+    /// Use the shape-aware helper when argument-derived size witnesses must constrain the result.
     /// `None` for `expected_ty` means no result contract is known, not necessarily a void result.
     /// See `validate_optional_destination_with_shapes` for destination omission and error rules.
     pub(crate) fn validate_optional_destination(
@@ -922,9 +949,11 @@ impl Validator<'_, '_> {
     ///
     /// Both binding maps are caller-owned and may already contain argument-derived facts;
     /// result inference must agree with them before assignability is checked. A known result
-    /// with no destination is accepted only for vacuum/never. A destination with no known
-    /// result type is checked as a place only; two `None`s need no check. Type/place failures
-    /// append errors. Expression-origin tensor axes may defer equality to the store boundary.
+    /// with no destination is accepted only for the canonical vacuum/never semantic IDs, not
+    /// aliases or other unit-like types. A destination with no known result type is checked as
+    /// a place only; two `None`s need no check. Type/place failures append errors, and binding
+    /// updates are not rolled back. Expression-origin tensor axes may defer equality to the
+    /// store boundary; this method does not check that a guarding instruction exists.
     pub(crate) fn validate_optional_destination_with_shapes(
         &mut self,
         scope: &FunctionScope<'_, '_>,

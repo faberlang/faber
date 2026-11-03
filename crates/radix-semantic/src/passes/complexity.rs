@@ -2,14 +2,17 @@
 //!
 //! A function with a body scores one plus its decision points; `DecisionPointCounter` defines the
 //! counted forms and `complexity_test.rs` pins their scores. Closure bodies contribute to the
-//! enclosing function, not separate findings. This is a structural metric, not a CFG or performance
-//! estimate, and it does not inspect target capabilities or the type arena.
+//! enclosing function, not separate findings. All visited branches and statements count, including
+//! unreachable ones; calls do not pull in callee bodies. This is a structural metric, not a CFG or
+//! performance estimate, and it does not inspect target capabilities or the type arena.
 //!
 //! The semantic coordinator invokes `complexity` under its lint policy after the post-typecheck
-//! checks, choosing separate ordinary and kernel budgets. Input HIR and its interner are read-only;
-//! output is an ordered list of warning diagnostics, with no side table or HIR rewrite. Only a
-//! strictly exceeded budget warns. Warning promotion belongs to the caller; these findings do not
-//! gate kernel admission. No files are read and no tools are run.
+//! checks, choosing separate ordinary and kernel budgets. It measures the HIR left by preceding
+//! rewrites, not the original AST. Input HIR and its interner are read-only; output is an ordered
+//! list of warning diagnostics, with no side table or HIR rewrite. Only a strictly exceeded budget
+//! warns. Warning promotion belongs to the caller; these findings do not gate kernel admission.
+//! Direct queries need only structurally valid HIR, not completed typecheck. No files are read and
+//! no tools are run.
 
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_stmt};
@@ -39,7 +42,13 @@ pub const DEFAULT_KERNEL_COMPLEXITY_BUDGET: u32 = DEFAULT_COMPLEXITY_BUDGET;
 ///
 /// An empty body scores one. Nested closures are traversed and add to this score. Unlike
 /// `complexity`, this helper applies no synthetic-ID or item-kind filter and needs no interner.
-/// Types are not inspected, and the input is not mutated.
+/// Types are not inspected, and the input is not mutated. The body walk includes local initializers
+/// and the tail expression; metadata on the function signature contributes no decision points.
+///
+/// # Panics
+///
+/// Score accumulation uses ordinary `u32` arithmetic. A body whose count or final base-point
+/// addition overflows can panic with overflow checks enabled; scores are not saturated.
 #[must_use]
 pub fn function_complexity(func: &HirFunction) -> Option<u32> {
     func.body
@@ -57,7 +66,8 @@ fn block_decision_points(block: &HirBlock) -> u32 {
 /// Structural counter whose shared HIR walk deliberately crosses closure boundaries.
 ///
 /// Count at the parent before walking children: the construct and decisions nested in its operands
-/// are separate contributions. Match arms do not each add a point.
+/// are separate contributions. Match arms do not each add a point. Unlisted parent forms add
+/// nothing themselves but still expose decisions in their children through the shared walker.
 struct DecisionPointCounter(u32);
 
 impl HirVisitor for DecisionPointCounter {
@@ -118,6 +128,11 @@ impl HirVisitor for DecisionPointCounter {
 /// `function`, `score`, and the selected `budget`; kernel findings additionally carry
 /// `kernel=true`. An empty vector means no considered body exceeded its budget, not that every body
 /// was analyzed. The pass only returns warnings and never mutates input or promotes them to errors.
+///
+/// # Panics
+///
+/// May panic if an over-budget function's name is outside `interner`, or if its score overflows
+/// as described by `function_complexity`. No name lookup occurs for a function within budget.
 #[must_use]
 pub fn complexity(
     hir: &HirModule,

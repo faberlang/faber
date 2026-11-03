@@ -97,9 +97,11 @@ fn guarded_candidates_match_batch_closure_on_branching_cycles_and_missing_edges(
         scalar_function_with_calls(5, ty, &[]),
         scalar_function_with_calls(6, ty, &[2, 5]),
         scalar_function_with_calls(7, ty, &[5, 5]),
+        scalar_function_with_calls(8, ty, &[9]),
+        scalar_function_with_calls(9, ty, &[8, 3]),
     ];
     let program = MirProgram { functions };
-    let initial: FxHashSet<_> = (1..=7).map(MirFunctionId).collect();
+    let initial: FxHashSet<_> = (1..=9).map(MirFunctionId).collect();
     let sources: FxHashMap<_, _> = program
         .functions
         .iter()
@@ -143,6 +145,55 @@ fn guarded_candidates_match_batch_closure_on_branching_cycles_and_missing_edges(
             MirFunctionId(7)
         ])
     );
+    // Every rejected edge is retained, including both sides of a rejected
+    // cycle. Accepted cycles and repeated calls to accepted candidates are quiet.
+    let expected_edges = [(3, 99), (4, 3), (9, 3), (8, 9), (9, 8)];
+    assert_eq!(guarded.rejections.len(), expected_edges.len());
+    for (caller, callee) in expected_edges {
+        assert!(guarded.rejections.contains(&KernelEligibilityRejection {
+            source: Some(DefId(caller)),
+            function: Some(MirFunctionId(caller)),
+            span: Span::default(),
+            reason: KernelEligibilityRejectionReason::Dependency(MirCallee::definition(DefId(callee))),
+        }));
+    }
+}
+
+#[test]
+fn dependency_rejections_retain_unresolved_and_non_candidate_callees() {
+    let (types, ty) = f32_types();
+    let span = Span::new(10, 20);
+    for callee in [
+        MirCallee::definition(DefId(99)),
+        MirCallee::Function(MirFunctionId(99)),
+        MirCallee::definition(DefId(5)),
+        MirCallee::Function(MirFunctionId(5)),
+    ] {
+        let mut caller = scalar_function(1, ty, Some(99));
+        caller.span = span;
+        if let MirStatementKind::Call { callee: target, .. } = &mut caller.blocks[0].statements[0].kind {
+            *target = callee.clone();
+        }
+        let program =
+            MirProgram { functions: vec![caller, scalar_function(5, ty, None), scalar_function(6, ty, None)] };
+        let guarded = guarded_candidates(
+            &types,
+            &program,
+            &MirDeviceFunctionMetadataMap::default(),
+            &FxHashSet::from_iter([DefId(1), DefId(6)]),
+            &FxHashSet::default(),
+        );
+        assert_eq!(guarded.candidates, FxHashSet::from_iter([MirFunctionId(6)]));
+        assert_eq!(
+            guarded.rejections,
+            vec![KernelEligibilityRejection {
+                source: Some(DefId(1)),
+                function: Some(MirFunctionId(1)),
+                span,
+                reason: KernelEligibilityRejectionReason::Dependency(callee),
+            }]
+        );
+    }
 }
 
 #[test]
@@ -197,12 +248,50 @@ fn optional_tensor_failures_are_attributed_while_required_failures_stay_fatal() 
 
     let allocation = inferred_tensor_allocation_failure(false, source, function, span)
         .expect("optional allocation failure is retained");
+    assert_eq!(allocation.source, Some(source));
+    assert_eq!(allocation.function, Some(function));
+    assert_eq!(allocation.span, span);
     assert_eq!(allocation.reason, KernelEligibilityRejectionReason::FunctionIdExhaustion);
     let fatal = inferred_tensor_allocation_failure(true, source, function, span)
         .expect_err("required allocation failure must be fatal");
     assert_eq!(
         fatal[0].issue,
         "unsupported_mir_lowering_inferred_tensor_helper_function_id_exhaustion"
+    );
+}
+
+#[test]
+fn tensor_invariant_exits_retain_identity_and_remain_fatal_when_required() {
+    let source = DefId(88);
+    let function = MirFunctionId(23);
+    let span = Span::new(14, 19);
+
+    let missing_host = inferred_tensor_missing_host_body(false, source, span)
+        .expect("optional missing-host-body invariant is retained");
+    assert_eq!(missing_host.source, Some(source));
+    assert_eq!(missing_host.function, None);
+    assert_eq!(missing_host.span, span);
+    assert_eq!(missing_host.reason, KernelEligibilityRejectionReason::MissingHostBody);
+    let fatal =
+        inferred_tensor_missing_host_body(true, source, span).expect_err("required missing host body must be fatal");
+    assert_eq!(fatal[0].span, span);
+    assert_eq!(
+        fatal[0].issue,
+        "unsupported_mir_lowering_inferred_tensor_helper_has_no_host_mir_body"
+    );
+
+    let missing_return = inferred_tensor_missing_return_type(false, source, function, span)
+        .expect("optional missing-return-type invariant is retained");
+    assert_eq!(missing_return.source, Some(source));
+    assert_eq!(missing_return.function, Some(function));
+    assert_eq!(missing_return.span, span);
+    assert_eq!(missing_return.reason, KernelEligibilityRejectionReason::MissingReturnType);
+    let fatal = inferred_tensor_missing_return_type(true, source, function, span)
+        .expect_err("required missing return type must be fatal");
+    assert_eq!(fatal[0].span, span);
+    assert_eq!(
+        fatal[0].issue,
+        "unsupported_mir_lowering_inferred_tensor_helper_has_no_return_type"
     );
 }
 
@@ -215,7 +304,11 @@ fn demand_clones_only_device_chain_and_preserves_host_calls() {
             scalar_function(1, ty, Some(2)),
             scalar_function(2, ty, None),
             scalar_function(3, ty, Some(1)),
-            scalar_function(4, ty, None),
+            {
+                let mut function = scalar_function(4, ty, None);
+                function.span = Span::new(40, 44);
+                function
+            },
         ],
     };
     let host_originals = program.functions[1..].to_vec();
@@ -227,11 +320,12 @@ fn demand_clones_only_device_chain_and_preserves_host_calls() {
         &FxHashSet::from_iter([DefId(1), DefId(2), DefId(4)]),
     )
     .expect("guarded helpers materialize");
-    assert!(
-        rejections.iter().any(|row| {
-            row.source == Some(DefId(4)) && row.reason == KernelEligibilityRejectionReason::NotRequested
-        })
-    );
+    assert!(rejections.iter().any(|row| {
+        row.source == Some(DefId(4))
+            && row.function == Some(MirFunctionId(4))
+            && row.span == Span::new(40, 44)
+            && row.reason == KernelEligibilityRejectionReason::NotRequested
+    }));
     assert!(!rejections.iter().any(|row| {
         row.source == Some(DefId(4)) && row.reason == KernelEligibilityRejectionReason::UnsupportedRepresentation
     }));
@@ -335,11 +429,89 @@ fn prepared_variant_is_removed_with_an_attributable_rejection() {
     let mut program = MirProgram { functions: vec![parent.clone(), variant] };
     let rejections = materialize_proven(&types, &mut program, &mut metadata, &FxHashSet::default())
         .expect("stale prepared variants are safely removed");
-    assert_eq!(program.functions, vec![parent]);
+    assert_eq!(program.functions, vec![parent.clone()]);
     assert!(!metadata.contains_key(&MirFunctionId(2)));
-    assert!(rejections.iter().any(|row| {
-        row.function == Some(MirFunctionId(1)) && row.reason == KernelEligibilityRejectionReason::NotProven
-    }));
+    assert_eq!(
+        rejections,
+        vec![KernelEligibilityRejection {
+            source: parent.source,
+            function: Some(parent.id),
+            span: parent.span,
+            reason: KernelEligibilityRejectionReason::NotProven,
+        }]
+    );
+}
+
+#[test]
+fn prepared_variant_removal_preserves_each_dependency_reason_without_duplicates() {
+    let (types, ty) = f32_types();
+    let mut invalid = scalar_function(3, ty, None);
+    invalid.blocks[0].terminator.kind = MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::Float(0.0)));
+    let mut originals = vec![
+        scalar_function_with_calls(1, ty, &[2, 99]),
+        scalar_function(2, ty, Some(3)),
+        invalid,
+    ];
+    for function in &mut originals {
+        function.span = Span::new(function.id.0 * 10, function.id.0 * 10 + 5);
+    }
+    let mut program = MirProgram { functions: originals.clone() };
+    let mut metadata = MirDeviceFunctionMetadataMap::default();
+    for (parent, id) in [(1, 4), (2, 5)] {
+        let mut variant = scalar_function(id, ty, None);
+        variant.source = None;
+        metadata.insert(
+            variant.id,
+            MirDeviceFunctionMetadata {
+                identity: MirSyntheticFunctionIdentity { parent: MirFunctionId(parent), ordinal: 0 },
+                role: MirDeviceRole::Fragment,
+                shader_stage: MirKernelShaderStage::Compute,
+                visibility: MirFunctionVisibility::Private,
+                origin: MirFunctionOrigin::InferredKernelHelper,
+                lane_domain_local: None,
+                refused_backends: MirRefusedBackends::default(),
+                tier: KernelTier::Default,
+            },
+        );
+        program.functions.push(variant);
+    }
+    let rejections = materialize_proven(
+        &types,
+        &mut program,
+        &mut metadata,
+        &FxHashSet::from_iter([DefId(1), DefId(2), DefId(3)]),
+    )
+    .expect("rejected prepared variants leave the host chain intact");
+    assert_eq!(program.functions, originals);
+    assert!(metadata.is_empty());
+    let expected = [
+        (
+            &originals[0],
+            KernelEligibilityRejectionReason::Dependency(MirCallee::definition(DefId(99))),
+        ),
+        (
+            &originals[0],
+            KernelEligibilityRejectionReason::Dependency(MirCallee::definition(DefId(2))),
+        ),
+        (
+            &originals[1],
+            KernelEligibilityRejectionReason::Dependency(MirCallee::definition(DefId(3))),
+        ),
+        (&originals[2], KernelEligibilityRejectionReason::UnsupportedRepresentation),
+    ];
+    assert_eq!(
+        rejections.len(),
+        expected.len(),
+        "variant removal must not duplicate guard reports"
+    );
+    for (function, reason) in expected {
+        assert!(rejections.contains(&KernelEligibilityRejection {
+            source: function.source,
+            function: Some(function.id),
+            span: function.span,
+            reason,
+        }));
+    }
 }
 
 #[test]

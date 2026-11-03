@@ -8,8 +8,10 @@
 //!
 //! The result is a C expression `Operand`; routines also claim temporary names, intern literals,
 //! register runtime facilities, and sometimes mark the result as already range-checked in
-//! `Operand::stored`. `helpers.rs` uses allocation requirements to decide whether `lib.rs` must
-//! re-emit with an arena parameter. C runtime operations live in `runtime/c/faber.h`, not here.
+//! `Operand::stored`. `helpers.rs` records allocation requirements; `lib.rs` uses them to decide
+//! whether to re-emit with an arena parameter. C runtime operations live in `runtime/c/faber.h`,
+//! not here. GNU statement expressions keep attempt/status temporaries local to the conversion
+//! while yielding one value that enclosing expression and store emission can consume.
 //!
 //! Total conversions use casts, identity expressions, or allocation helpers. Checked numeric,
 //! ASCII, byte-text, and bounded-list conversions use statement expressions to retain status and
@@ -18,10 +20,20 @@
 //! bounded-text checks and decimal parsing/rounding paths call trapping helpers directly, and
 //! width-changing list conversions refuse recovery. Individual methods describe these differences.
 //!
-//! Unsupported class pairs, unresolved capacities, unsuitable hints, and invalid recovery classes
-//! return structured `CodegenError` values. Emitter mutations are not rolled back on error; the
-//! caller abandons the enclosing emission rather than publishing partial C. No files are written,
-//! external tools launched, or runtime conversions executed by these routines.
+//! Where recovery is supported, its expression is translated during emission even though the
+//! generated C evaluates it only on failure. Its helpers, literals, and possible effects must
+//! therefore be retained even when the source conversion usually succeeds. `Operand::effect`
+//! controls sibling ordering; it is not a promise that an unmarked conversion cannot allocate,
+//! trap, or leave through a decimal error channel. Runtime-support requirements separately drive
+//! arena discovery.
+//!
+//! Unsupported class pairs, missing literal ASCII capacities, unsuitable hints, and invalid
+//! recovery classes return structured `CodegenError` values. Capacity probes for other bounded
+//! types can return no literal without issuing an error themselves; callers must supply resolved
+//! bounds for the corresponding bounded checks to be selected. Type and index IDs must be valid
+//! in the emitter's table (lookups can panic), and alias chains must terminate. Emitter mutations
+//! are not rolled back on error; the caller abandons the enclosing emission rather than publishing
+//! partial C. No files are written, external tools launched, or runtime conversions executed here.
 
 use crate::Emitter;
 use crate::error::{UNSUPPORTED_ISSUE, unsupported};
@@ -212,14 +224,21 @@ impl Emitter<'_> {
     /// this emitter's catalog; empty `params` supplies only the path-specific defaults. A
     /// `Some(recovery)` expression is emitted into a lazy failure branch on paths that support
     /// recovery, not evaluated by the emitter. `None` selects that path's runtime failure policy.
-    /// Total paths need no recovery. Literal bounded targets and byte/list routes are examined
-    /// before general scalar classification so their capacities and representations are retained.
+    /// Total paths need no recovery and can ignore a supplied expression. Literal bounded targets
+    /// and byte/list routes are examined before general scalar classification so their capacities
+    /// and representations are retained. The final bounded-text wrapper applies only to the
+    /// general scalar path; the earlier collection, ASCII, and byte-text paths return directly.
+    /// This dispatch does not enforce every semantic property of a target solely from its `Ty`.
     ///
     /// # Errors
     /// Rejects unsupported types or class pairs, mismatched scalar bit widths, unsupported list
     /// routes, unresolved ASCII capacities, missing required hints, or an incompatible recovery
     /// class. Expression-emission errors propagate. General scalar results inherit the source
     /// effect; path-specific helpers may also combine recovery effects, which callers preserve.
+    ///
+    /// # Panics
+    /// Panics if a type or capacity index reached during dispatch is outside the corresponding
+    /// arena in the emitter's type table. Alias walks require terminating chains.
     pub(crate) fn conversion(
         &mut self,
         source: &HirExpression,
@@ -293,6 +312,9 @@ impl Emitter<'_> {
             return Err(unsupported(construct));
         }
         let source_effect = value.effect;
+        // Helpers can replace the operand with a fresh carrier and can discover an effectful
+        // fallback. Retain both facts: restoring only the source flag would lose ordering of
+        // sibling conversions whose failure branches call user code.
         // Conversions that cannot fail ignore a recovery (typecheck allows
         // one only where the conversion can fail).
         let operand = self.bits_scalar_conversion(value, class, source_class, params, recovery)?;
@@ -317,7 +339,9 @@ impl Emitter<'_> {
     /// necessary because `Value::Int`/`Exact` alone cannot distinguish raw bits from integers.
     /// Unsigned casts preserve integer low bits; runtime copy helpers read signed or floating
     /// representations without C's implementation-defined signed cast or aliasing violations.
-    /// Unmatched cases retain the plain conversion path's hint and recovery policy.
+    /// Unmatched cases retain the plain conversion path's hint and recovery policy. Views do not
+    /// establish a new numeric-range proof: copying a representation is not checked narrowing.
+    /// The outer dispatcher restores the source effect flag on freshly constructed operands.
     fn bits_scalar_conversion(
         &mut self,
         value: Operand,
@@ -453,8 +477,11 @@ impl Emitter<'_> {
     /// The source is evaluated once by `faber_dec_try_store`. With recovery, a decimal-class
     /// fallback is selected only on failure; this method checks its value class but does not
     /// re-store it. Without recovery, `decimal_store_failure` chooses a channel or terminal
-    /// trap. The returned operand is marked stored as `Ty::Decimal` and inherits only
-    /// the source's effect flag. Recovery-emission and wrong-class errors return `CodegenError`.
+    /// trap. The returned operand is marked stored as `Ty::Decimal` and combines source and
+    /// recovery effect flags, including when the recovery branch may not run. Recovery-emission
+    /// and wrong-class errors return `CodegenError`. Marking the result stored assumes that an
+    /// accepted recovery is already a valid decimal storage value; this method checks only its
+    /// `Value::Decimal` carrier, not a second scale/width condition.
     fn decimal_store(
         &mut self,
         value: Operand,
@@ -467,6 +494,8 @@ impl Emitter<'_> {
         let (carrier, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
         let stored = format!("faber_dec_of({carrier})");
         let mut operand = if let Some(recovery) = recovery {
+            // Explicit recovery takes precedence over an enclosing channel. Its expression must
+            // remain inside the conditional so successful stores do not execute the fallback.
             let fallback = self.expr(recovery)?;
             if fallback.value != Value::Decimal {
                 return Err(unsupported("recovery value of a different class"));
@@ -497,7 +526,10 @@ impl Emitter<'_> {
     /// A local channel is marked as needing a handler label, then receives the shared text
     /// payload. Otherwise a named function with an alternate exit writes `faber_e` and jumps to
     /// `faber_fail`; with neither destination, the generated code traps. Literal-emission errors
-    /// propagate, and trap/literal support requirements are registered here.
+    /// propagate, and trap/literal support requirements are registered here. This is generated
+    /// control flow, not an emission error. The active statement/function emitter must provide the
+    /// channel variable and target label. A closure has `current == None`, so it cannot inherit a
+    /// named function's alternate exit merely because its expression was declared inside it.
     fn decimal_store_failure(&mut self) -> Result<String, CodegenError> {
         if let Some(channel) = self.channels.last().cloned() {
             self.channel_handlers.insert(channel.clone());
@@ -595,13 +627,52 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// Convert a same-width raw-bits/float list through the scalar object-representation helper.
+    ///
+    /// The source is bound once and each element is copied into a fresh target-family list. Using
+    /// `faber_bits_of_f32`/`faber_f32_of_bits` and their binary64 twins preserves patterns that a
+    /// numeric cast or a float-width promotion could alter. The destination list's allocation and
+    /// push helpers are recorded here; the scalar helpers are in `faber.h`. `source` must match
+    /// `value`'s list family, and `conversion` must name the scalar helper for that exact pair;
+    /// this routine trusts the dispatcher's fixed mapping rather than validating the helper name.
+    /// Empty lists still produce a fresh list. The result is conservatively marked effectful;
+    /// binding, C element spelling, and helper-family lookup failures propagate.
+    fn bits_float_list_conversion(
+        &mut self,
+        mut value: Operand,
+        source: Elem,
+        target: Elem,
+        conversion: &str,
+    ) -> Result<Operand, CodegenError> {
+        let prelude = self.bind(&mut value)?;
+        let target_suffix = self.elem_suffix(target)?;
+        let target_pointer = self.elem_list_c_pointer(target)?;
+        let target_element = self.elem_c_type(target)?;
+        self.support.need(Helper::List(target, ListOp::New));
+        self.support.need(Helper::List(target, ListOp::Push));
+        let text = format!(
+            "(__extension__ ({{ {source_pointer} faber_bits_src = {source}; \\
+             {target_pointer} faber_bits_out = faber_list_{target_suffix}_new(faber_a, 0); \\
+             for (int64_t faber_bits_i = 0; faber_bits_i < (faber_bits_src)->len; faber_bits_i++) {{ \\
+             {target_element} faber_bits_item = {conversion}((faber_bits_src)->items[faber_bits_i]); \\
+             faber_list_{target_suffix}_push(faber_a, faber_bits_out, faber_bits_item); }} \\
+             faber_bits_out; }}))",
+            source_pointer = self.elem_list_c_pointer(source)?,
+            source = value.text,
+        );
+        Ok(Operand::new(crate::expr::wrap(&prelude, &text), Value::List(target)).with_effect(true))
+    }
+
     /// Emit supported identity and collection conversions, or delegate to numeric parsing.
     ///
     /// Lists and sets convert through newly allocated runtime objects except set identity.
-    /// Same-width bits/unsigned lists copy cells into a fresh target-family list. For maps,
-    /// a target matching the key class selects keys before the value-class arm is considered;
-    /// the analyzed route must resolve any ambiguity. No branch here consumes recovery.
-    /// Element-family lookup and downstream conversion errors propagate.
+    /// Same-width bits/unsigned lists copy cells into a fresh target-family list, while raw-bits
+    /// and float lists convert each cell through the same object-representation helpers as scalar
+    /// conversions. For maps, a target matching the key class selects keys before the value-class
+    /// arm is considered; the analyzed route must resolve any ambiguity. No branch here consumes
+    /// recovery. Element-family lookup and downstream conversion errors propagate. Identity
+    /// preserves the source operand's metadata; fresh copy/conversion paths need not preserve
+    /// folds or a previous store proof, because those describe the source representation.
     fn collection_conversion(
         &mut self,
         value: Operand,
@@ -640,6 +711,37 @@ impl Emitter<'_> {
                 )
             }
             (Value::Set(elem), Ty::Set(slot)) if slot == elem => value,
+            // Float/raw-bits pairs are same-width object-representation views, not numeric
+            // conversions. Convert each item with the scalar memcpy helper so NaN payloads and
+            // signed zero retain their exact bits.
+            (Value::List(Elem::Bits(BitsWidth::B32)), Ty::List(Elem::Float32)) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Bits(BitsWidth::B32),
+                    Elem::Float32,
+                    "faber_f32_of_bits",
+                )?,
+            (Value::List(Elem::Float32), Ty::List(Elem::Bits(BitsWidth::B32))) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Float32,
+                    Elem::Bits(BitsWidth::B32),
+                    "faber_bits_of_f32",
+                )?,
+            (Value::List(Elem::Bits(BitsWidth::B64)), Ty::List(Elem::Float)) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Bits(BitsWidth::B64),
+                    Elem::Float,
+                    "faber_f64_of_bits",
+                )?,
+            (Value::List(Elem::Float), Ty::List(Elem::Bits(BitsWidth::B64))) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Float,
+                    Elem::Bits(BitsWidth::B64),
+                    "faber_bits_of_f64",
+                )?,
             // The unsigned C cells have identical widths, so this list conversion can copy
             // without implementation-defined signed casts. Signed pairings are not admitted.
             (Value::List(Elem::Bits(bits)), Ty::List(Elem::Sized(width)))
@@ -766,6 +868,9 @@ impl Emitter<'_> {
     ///
     /// Access markers are not peeled here. `ty` must be valid in this emitter's table and alias
     /// chains must terminate. `true` does not imply `ascii_capacity` can find a literal bound.
+    ///
+    /// # Panics
+    /// Panics if `ty` or an alias target is outside the emitter's type table.
     pub(crate) fn is_bounded_ascii(&self, ty: TypeId) -> bool {
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.is_bounded_ascii(*inner),
@@ -778,7 +883,11 @@ impl Emitter<'_> {
     ///
     /// `None` means either another type or an unresolved/non-literal capacity, not a zero bound.
     /// A literal zero is returned as `Some(0)`. This lookup uses the same valid-ID and terminating
-    /// alias-chain preconditions as `is_bounded_ascii`.
+    /// alias-chain preconditions as `is_bounded_ascii`. No inference or index-expression
+    /// evaluation is attempted here: only an existing `IndexExpr::Literal` supplies a bound.
+    ///
+    /// # Panics
+    /// Panics for an out-of-range type ID, alias target, or bounded-ASCII capacity index.
     pub(crate) fn ascii_capacity(&self, ty: TypeId) -> Option<u64> {
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.ascii_capacity(*inner),
@@ -796,7 +905,9 @@ impl Emitter<'_> {
     /// are ignored. Negative values and digits exceeding capacity select text recovery or call
     /// `faber_conv_fail`. The recovery must emit `Value::Text`; boundedness is an upstream type
     /// obligation. Returns hint, expression, or recovery-class errors and preserves effects from
-    /// both the source and a potentially effectful recovery.
+    /// both the source and a potentially effectful recovery. Numeric attempt helpers use an
+    /// integer status with zero meaning success; do not substitute the boolean-success convention
+    /// used by bounded-list copying or ASCII resizing.
     fn ascii_pack(
         &mut self,
         value: &Operand,
@@ -848,7 +959,8 @@ impl Emitter<'_> {
     /// The generated temporary evaluates the source once. Capacity is checked in code points
     /// with `faber_text_length`, not a byte count or a fresh ASCII-content validation. A text-class
     /// recovery is evaluated only when too long; absent recovery, the program traps. The result
-    /// preserves source and recovery effects; content guarantees belong to analysis.
+    /// preserves source and recovery effects; content guarantees belong to analysis. Recovery
+    /// capacity is not rechecked here, and no new stored-type proof is attached to the result.
     fn ascii_resize(
         &mut self,
         value: &Operand,
@@ -959,8 +1071,10 @@ impl Emitter<'_> {
     /// The caller has checked that source and target element classes match `elem`. The runtime
     /// helper writes the new pointer only on success. Recovery must be `Value::List(elem)`;
     /// absent recovery, failure traps. The result is marked stored as that list class and carries
-    /// source and recovery effects. Expression and element-spelling errors propagate, and
-    /// fallback-class mismatches reject emission.
+    /// source and recovery effects. The fallback's fixed-capacity property is a caller/typecheck
+    /// obligation: only its element family is checked here. Boolean success is distinct from the
+    /// zero-success status used by numeric parsing. Expression and element-spelling errors
+    /// propagate, and fallback-class mismatches reject emission.
     fn bounded_list(
         &mut self,
         value: &Operand,
@@ -1036,6 +1150,9 @@ impl Emitter<'_> {
     /// or unsigned list. Alias/access peeling applies to both list and element types. The source
     /// is bound once because the byte-view helpers read both its length and items. The fresh
     /// result is conservatively marked effectful, and allocation requirements are registered.
+    /// Decode first copies the byte view and then groups it into target-width cells; encode
+    /// serializes each source cell into requested wire order. The output length is a byte count
+    /// when encoding and an element count when decoding, not the source list's unchanged length.
     ///
     /// # Errors
     /// Refuses recovery, missing source types, unsupported list/element shapes, and inconsistent
@@ -1191,9 +1308,10 @@ impl Emitter<'_> {
     /// float rounding mode, defaulting to floor when absent (the dispatcher normally supplies
     /// it). A `u64` target uses `Value::Exact`; other integer targets use `Value::Int`.
     ///
-    /// Recovery is emitted lazily and settled to the target class, widening an integer fallback
-    /// when the result uses the exact carrier. Without recovery, status failure calls
-    /// `faber_conv_fail`. Success marks the result stored to avoid a second narrowing check. A
+    /// Recovery is emitted as a lazy runtime branch and settled to the target class, widening an
+    /// integer fallback when the result uses the exact carrier. Without recovery, status failure
+    /// calls `faber_conv_fail`. Zero status means success; the result temporary must not be read
+    /// on a failing attempt. Success marks the result stored to avoid a second narrowing check. A
     /// potentially effectful recovery marks the result effectful for sibling sequencing; the
     /// dispatcher adds the source effect. Invalid targets, hint refusals, and incompatible
     /// recovery classes return emission errors.
@@ -1311,7 +1429,10 @@ impl Emitter<'_> {
     /// `float_value` must be `Value::Float` or `Value::Float32`. Parsing supplies a status so
     /// failure selects a same-class lazy fallback or calls `faber_conv_fail`. The narrowing cast
     /// is not a second checked conversion. Wrong recovery classes or expression errors reject
-    /// emission. The dispatcher adds the source effect flag.
+    /// emission. The dispatcher adds the source effect flag. Parsing success need not mean a
+    /// finite result, and binary32 narrowing does not select recovery for a binary64 value that
+    /// rounds to infinity. The runtime parser, not a host Rust parse during emission, owns the
+    /// accepted syntax and status.
     fn text_to_float(
         &mut self,
         value: &Operand,

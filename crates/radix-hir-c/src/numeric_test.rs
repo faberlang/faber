@@ -1,6 +1,6 @@
 //! Pinned-output tests for the integer methods and the bitwise operators.
 
-use crate::test_support::emitted;
+use crate::test_support::{emitted, rejected_construct};
 
 #[test]
 fn bitwise_operators_use_the_exact_helpers() {
@@ -51,6 +51,28 @@ fn integer_methods_use_the_exact_helpers() {
     ] {
         assert!(code.contains(call), "{call:?} missing in {code}");
     }
+}
+
+#[test]
+fn decimal_numeric_methods_are_declined_by_name() {
+    assert_eq!(
+        rejected_construct(
+            "decimal-method.fab",
+            "main {\n    let d64 amount ← 1.5\n    print amount.minimum(2.0)\n}",
+        ),
+        "decimal numeric method"
+    );
+}
+
+#[test]
+fn decimal_formatting_is_declined_by_name() {
+    assert_eq!(
+        rejected_construct(
+            "decimal-format.fab",
+            "main {\n    let d64 amount ← 1.5\n    print amount ¶ \".2\"\n}",
+        ),
+        "decimal format operator"
+    );
 }
 
 #[test]

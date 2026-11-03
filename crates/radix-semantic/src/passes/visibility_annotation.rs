@@ -1,23 +1,26 @@
 //! Visibility marker validation and tier extraction for file namespaces and members.
 //!
-//! Reads parsed declarations and their matching interner; extraction helpers also
-//! accept normalized HIR annotation families. Top-level declarations default to
-//! module-private, while `genus` members default to public. Validation diagnoses
-//! conflicting tiers and reserved `@ protecta`; ordinary member `@ publica` is
-//! redundant, except on contract methods where it selects ABI entries.
+//! Reads parsed declarations and their matching interner; extraction helpers also accept
+//! canonical annotation families produced by HIR lowering. Top-level declarations default to
+//! module-private, while `genus` members default to public. No helper changes annotations or
+//! installs visibility facts: callers copy the extracted tier into their own declaration tables.
 //!
-//! This is an AST scan, not an export resolver or access checker. Export surfaces
-//! are built in `radix-module`'s `program::export_surface` and consumed by package
-//! analysis in `radix-program`. Typecheck's `member_privacy` enforces member access.
-//! Helpers do not make conflicting input valid: their first-match behavior is
-//! recovery, not conflict resolution. Braced and statement carriers are recognized by family
-//! name only; visibility extraction does not validate their payload tokens.
+//! Validation diagnoses conflicting tiers and reserved `@ protecta`. Ordinary member `@ publica`
+//! is redundant, except on methods of a class marked with the `contract` annotation family,
+//! where explicit public visibility selects ABI entries. That class profile is separate from
+//! interface roles named by `@ radix contract` in `radix_contract`.
 //!
-//! `check` returns all findings, including warnings, without mutating syntax or
-//! side tables and without I/O. The semantic coordinator runs it under the lint
-//! configuration gate and decides fatality by diagnostic severity, not `Err` alone.
-//! Disabling that gate skips this validation, not the extraction helpers or access checks.
-//! Invalid interner handles are internal misuse and can panic rather than become diagnostics.
+//! This is an AST scan, not an export resolver or access checker. Export surfaces are built
+//! in `radix-module`'s `program::export_surface` and consumed by package analysis in
+//! `radix-program`. Access enforcement lives in `passes::typecheck::member_privacy`.
+//! Extraction's first-match behavior is recovery, not conflict resolution: it neither rejects
+//! conflicting input nor validates braced/statement payloads beyond their family names.
+//!
+//! `check` scans top-level statements and immediate declaration/member annotation lists, not
+//! bodies. It returns all findings, including warnings, without I/O or shared-state mutation.
+//! The semantic coordinator in `lib.rs` invokes it after typechecking under the lint gate;
+//! diagnostic severity, not `Err` alone, decides failure. Skipping that gate does not skip
+//! extraction or access enforcement. Invalid interner handles can panic as internal misuse.
 
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
 use radix_lexer::{Interner, Span};
@@ -25,6 +28,7 @@ use radix_syntax::{
     Annotation, AnnotationKind, ClassMemberKind, MemberVisibility, Program, Stmt, StmtKind,
 };
 
+/// Stable issue argument for the redundant-public-member warning, independent of rendering.
 const ISSUE_REDUNDANT_MEMBER_PUBLICA: &str = "redundant_member_publica";
 
 /// Canonical visibility marker recognized by the file-namespace model.
@@ -88,7 +92,9 @@ fn tier_spelling(tier: VisibilityTier) -> &'static str {
 /// means there is no export marker: unmarked and explicitly private declarations
 /// are both module-private. This does not inspect declaration kind or resolve
 /// imports. On conflicting input it skips private markers and selects the first
-/// export marker; `check` must diagnose that conflict separately.
+/// export marker; [`check`] must diagnose that conflict separately. In particular, this
+/// helper never returns `Some(VisibilityTier::Privata)`; callers wanting an effective tier
+/// must supply the module-private default themselves.
 ///
 /// # Panics
 ///
@@ -302,18 +308,23 @@ fn check_stmt(stmt: &Stmt, interner: &Interner, errors: &mut Vec<SemanticError>)
 
 /// Scan top-level parsed declarations and their immediate member annotations.
 ///
-/// `interner` must own all symbols in `program`. Does not recurse into bodies,
-/// rewrite markers, or set visibility side tables. `Ok(())` means this scan found
-/// nothing; it does not certify export visibility or member access.
+/// `interner` must own all symbols in `program`. Does not recurse into bodies, rewrite markers,
+/// or set visibility side tables. `Ok(())` means this scan found nothing; it does not certify
+/// export visibility or member access. Declaration and member lists are independent: markers
+/// attached to different lists on one method are not merged for conflict checking. Findings
+/// follow statement/member traversal order, with reserved
+/// markers reported before a list's conflict and redundancy findings.
 ///
 /// # Errors
 ///
 /// Returns a nonempty list of `SemanticError` findings for reserved `@ protecta`,
 /// conflicting tiers on one checked annotation list, and redundant member
 /// `@ publica`. The last is a warning, so `Err` does not necessarily mean semantic
-/// failure. All visited lists are scanned; repeated same-tier markers are silent.
+/// failure. All visited lists are scanned. Repeated same-tier markers do not conflict,
+/// but each ordinary member `@ publica` still contributes its own redundancy warning.
 /// Interface methods are checked only for the reserved marker, and public methods
-/// on contract classes do not receive the redundancy warning.
+/// on classes recognized by `evm_contract::is_contract_annotation` do not receive that warning;
+/// this exemption does not itself validate the class profile's payload or target.
 ///
 /// # Panics
 ///

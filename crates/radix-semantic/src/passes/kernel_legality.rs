@@ -1,22 +1,28 @@
-//! Kernel legality: the host-free subset of `@ nucleum` bodies, decided at
-//! check time.
+//! Coordinate typed-HIR kernel legality, host launch visibility, and device-region checks.
 //!
-//! Boundary: typed-HIR pass after typecheck (and after the literal folds and
-//! `filum_independence`, which leave the tree it walks). It answers *language
-//! legality* only — whether a kernel's meaning needs a host runtime (I/O,
-//! conversations, async, heap-backed values, calls resolvable only at run
-//! time) — and the call legality between kernels and host code. Per-target
-//! capability (portable-profile widths, per-target verdicts, recursion
-//! gating) is a separate requirement inference (`kernel_requirements`, which
-//! consumes this pass's `recursive_kernels` and `kernel_calls`), and the MIR
-//! device-safe gate stays the lowerability authority for shapes device
-//! emission cannot yet express.
+//! Input is one typechecked module with its matching resolver, type/index arenas, interner,
+//! and resolved tensor-edge-policy table. The semantic coordinator runs this after literal and
+//! constant folding and independence checking, before later HIR transformations can erase the
+//! constructs inspected here. Optional helper IDs must already have independent eligibility
+//! proofs; admitting them here does not change their authored roles or host visibility.
 //!
-//! `@ nucleum fragment` bodies keep their own definition check
-//! ([`super::fragment_definition`]); they are callable kernels here but are not
-//! re-walked. The body-level rules live in `kernel_legality_body` and
-//! `kernel_legality_types`; this file owns the module walk, the shared facts
-//! and sink, and the call graph.
+//! This file collects local callable/member facts, dispatches body checks, checks reachable
+//! exact policy callbacks and supplied helpers, and records call cycles. `kernel_legality_body`
+//! owns expression/effect and call classification; `kernel_legality_types` owns recursive type
+//! classification. Fragments retain their separate definition checks in `fragment_definition`:
+//! only their raw-lane-id calls are scanned here. `device_region` adds region-specific checks
+//! and uses the selected target for its loop-control restriction.
+//!
+//! Output is a `KernelLegalityReport` with accumulated errors, warnings, and local call-graph
+//! facts. Errors are structured lowering refusals, not early returns; callers must reject an
+//! error-bearing report. Graph edges reflect the body walk's recognized calls, not arbitrary
+//! dynamic dispatch or every imported body, and regions contribute no graph roots. Input HIR,
+//! arenas, and side tables remain unchanged. No files are accessed, processes launched, or
+//! device work executed.
+//!
+//! `kernel_requirements` consumes the graph and cycle set to infer per-target capability.
+//! A clean legality report is not a target-admission or lowerability certificate; the later
+//! device-safe MIR boundary can still reject an unsupported representation.
 
 use super::kernel_legality_body::{
     check_fragment_lane_ids, check_host_block, check_host_function, check_kernel_function,
@@ -68,29 +74,32 @@ pub const ISSUE_RAW_LANE_ID: &str = "nucleum_raw_lane_id";
 /// selects the builtin in the device ABI, so it is the raw lane id under
 /// another spelling.
 pub const ISSUE_RAW_LANE_ID_PARAM: &str = "nucleum_raw_lane_id_param";
-/// Warning issue: a kernel's trailing `u32` parameter is the compiler-bound
-/// lane id, whatever its name. The positional lane ABI retires in favor of
-/// `filum`.
+/// Warning issue for the legacy positional lane ABI: a non-value-returning kernel with at
+/// least three parameters ends in `u32`, not named as a raw builtin. This signature heuristic
+/// recommends `filum`; a trailing `u32` in other signatures is an ordinary input.
 pub const ISSUE_POSITIONAL_LANE_PARAM: &str = "positional_lane_param";
 
 /// Outcome of the legality pass.
 ///
-/// `errors` are hard refusals; `warnings` are advisory. The two call-graph
-/// sets are inputs to the requirement inference, which alone decides whether
-/// a target may run a recursive kernel or an exact custom-policy callback.
+/// `errors` are hard refusals; `warnings` are advisory. The graph and cycle set feed requirement
+/// inference; neither their presence nor an empty diagnostic list certifies target support.
+/// The default is an empty report and does not prove that a module was checked. Definition IDs
+/// remain local to the input HIR/resolver; this report owns no HIR or type arena.
 #[derive(Debug, Clone, Default)]
 pub struct KernelLegalityReport {
-    /// One structured diagnostic per violation.
+    /// Hard findings, deduplicated by issue, source byte span, and ordered argument encoding.
+    /// Order follows checking order, which can include hash-ordered helper/callback traversal.
     pub errors: Vec<SemanticError>,
     /// Non-fatal findings (the positional lane parameter).
     pub warnings: Vec<SemanticError>,
-    /// Kernels on a call cycle (directly or mutually recursive). Recursion is
-    /// language-legal; whether a target may run it is a capability fact for
-    /// the requirement inference, which reads this set.
+    /// Graph roots on a direct or mutual call cycle, including checked helpers/callbacks.
+    /// Recursion is not itself a legality error here; requirement inference reads this set.
+    /// It describes recognized graph edges, not cycles hidden behind unclassified calls.
     pub recursive_kernels: FxHashSet<DefId>,
-    /// Direct device-body calls collected by the same legality walk. This
-    /// includes exact custom `limes` callbacks as special roots; ordinary
-    /// unmarked callees are still rejected by the body walk.
+    /// Direct device-body calls, in visit order with duplicates retained. Roots include entry
+    /// kernels, reached exact custom `limes` callbacks, and supplied ordinary helpers with local
+    /// bodies/signatures. Fragments and regions have no root rows of their own. An empty vector
+    /// means no edge was recorded; an absent root may simply be outside this walk's coverage.
     pub kernel_calls: FxHashMap<DefId, Vec<DefId>>,
 }
 
@@ -107,14 +116,16 @@ pub(super) struct KernelFact {
 /// Module-level facts shared by the body walk and the type classifier.
 #[derive(Debug, Default)]
 pub(super) struct ModuleFacts {
-    /// Every `@ nucleum` function and method, keyed by definition.
+    /// Local top-level functions and struct methods with a nucleum role, keyed by definition.
     pub kernels: FxHashMap<DefId, KernelFact>,
-    /// Every callable that is not a kernel.
+    /// Top-level functions and struct methods with no nucleum role; interface methods are absent.
     pub host_functions: FxHashSet<DefId>,
+    /// Independently proven helpers admitted in device call position without changing kernel facts.
     pub eligible_helpers: FxHashSet<DefId>,
+    /// Callable names for diagnostics, resolved using this module's interner.
     pub names: FxHashMap<DefId, Symbol>,
-    /// Instance methods by (struct definition, method name): the static
-    /// resolution surface for method calls in kernel bodies.
+    /// Struct methods by (struct definition, method name), without distinguishing receiver mode:
+    /// the static resolution surface used for method calls in kernel bodies.
     pub method_index: FxHashMap<(DefId, Symbol), DefId>,
     /// Struct field types, keyed by the struct's definition.
     pub struct_fields: FxHashMap<DefId, Vec<TypeId>>,
@@ -123,7 +134,9 @@ pub(super) struct ModuleFacts {
     pub enum_fields: FxHashMap<DefId, Vec<TypeId>>,
 }
 
-/// Read-only compiler state a walk needs.
+/// Borrowed state from one typechecked module; handles and symbols must match these arenas.
+/// Recursive alias/reference helpers assume terminating chains. This is trusted analysis input,
+/// not a validator for foreign or corrupt IDs; arena lookups may panic if the association is wrong.
 pub(super) struct Env<'a> {
     /// Definitions of this module.
     pub facts: &'a ModuleFacts,
@@ -136,16 +149,15 @@ pub(super) struct Env<'a> {
     /// Resolved `limes` edge policies; the callback scan reads their
     /// custom-method definitions.
     pub tensor_edge_policies: &'a TensorEdgePolicyTable,
-    /// Compilation target, used for checks whose device capability varies by target.
+    /// Selected target for the device-region loop-control exception, not blanket target admission.
     pub target: Target,
 }
 
-/// Diagnostic sink that reports each violation once per span.
+/// Collect structured diagnostics with deduplication for error identities.
 ///
-/// Error identity is the issue slug plus the span plus the rendered args,
-/// so the same violation found through two facts (for example a type
-/// classification and a body walk) is reported once. Warnings are never
-/// deduplicated: each warns at its own span by construction.
+/// Error identity is the issue slug, byte-range endpoints, and ordered `name=value` arguments
+/// joined by semicolons, not localized diagnostic prose. Identical findings from separate walks
+/// collapse; different argument order does not. Warnings are appended without deduplication.
 #[derive(Debug, Default)]
 pub(super) struct Sink {
     /// Hard refusals, each a `LoweringError` carrying its issue.
@@ -173,8 +185,9 @@ impl Sink {
         self.warnings.push(warning);
     }
 
-    /// Record a hard refusal of `issue` at `span`, unless an identical one
-    /// was already recorded. `args` name the definitions and types involved.
+    /// Record a hard refusal of `issue` at `span`, unless its identity key was already recorded.
+    /// `args` name definitions, types, and sites; argument order participates in deduplication.
+    /// The diagnostic is a `LoweringError` with the issue argument followed by the supplied args.
     pub fn report(&mut self, issue: &'static str, span: Span, args: &[(&'static str, &str)]) {
         let key = (
             issue,
@@ -197,14 +210,15 @@ impl Sink {
     }
 }
 
-/// Check every kernel definition, and every host call site of a kernel, in
-/// one module.
+/// Check authored entry kernels, host launch sites, and device regions without inferred helpers.
 ///
-/// Pure inspection: nothing outside the sink is written. The walk order is:
-/// module facts, every function item (kernels and host functions alike),
-/// the custom `limes` policy callbacks reachable from kernel calls, the
-/// host entry block, the device regions, and finally the kernel call cycle
-/// scan that fills `recursive_kernels`.
+/// Uses `Target::HirFaber` for target-sensitive region rules. All inputs must describe the same
+/// successfully typechecked module; see `check_with_eligible_helpers_for_target` for the full
+/// inspection and failure contract. Fragments receive only the raw-lane-id scan here.
+///
+/// # Panics
+///
+/// Invalid type/index handles or interner symbols may panic in the borrowed analysis tables.
 #[must_use]
 pub fn check(
     hir: &HirModule,
@@ -224,7 +238,14 @@ pub fn check(
     )
 }
 
-/// Check authored kernels and device regions under the selected compilation target.
+/// Check authored kernels and device regions using `target`, without inferred helper admission.
+///
+/// The target affects the region loop-control rule, not every backend capability. Inputs and
+/// accumulated-diagnostic behavior match `check_with_eligible_helpers_for_target`.
+///
+/// # Panics
+///
+/// Invalid type/index handles or interner symbols may panic in the borrowed analysis tables.
 #[must_use]
 pub fn check_for_target(
     hir: &HirModule,
@@ -245,8 +266,15 @@ pub fn check_for_target(
     )
 }
 
-/// Check authored kernels while admitting independently proved ordinary helpers.
-/// Host calls keep their authored visibility and role.
+/// Check authored kernels while admitting independently proven ordinary helper IDs.
+///
+/// Uses `Target::HirFaber`; host calls retain their authored visibility and role. Supply helper
+/// IDs from the same HIR's eligibility report. This wrapper trusts that proof and otherwise has
+/// the contract of `check_with_eligible_helpers_for_target`.
+///
+/// # Panics
+///
+/// Invalid type/index handles or interner symbols may panic in the borrowed analysis tables.
 #[must_use]
 pub fn check_with_eligible_helpers(
     hir: &HirModule,
@@ -267,8 +295,26 @@ pub fn check_with_eligible_helpers(
     )
 }
 
-/// Check authored kernels and device regions under the selected compilation target, while
-/// admitting independently proved ordinary helpers.
+/// Inspect one typed module, admitting independently proven helpers under the selected target.
+///
+/// HIR, resolver, type/index arenas, interner, and resolved policies must come from one analysis.
+/// `eligible_helpers` is trusted proof input, normally selected from that module's eligibility
+/// report; IDs are not re-inferred here. Known helper bodies are rechecked with device rules,
+/// but a supplied ID missing from the local callable map is silently skipped in that recheck.
+/// Empty helper input admits only authored kernels and exact policy callbacks.
+///
+/// Collects facts, checks function items and struct methods, then reached custom callbacks,
+/// supplied ordinary helpers, host entry code, device regions, and call cycles. Violations
+/// accumulate in the returned report; no input is mutated and no error short-circuits this
+/// orchestration. Missing reachable callback definitions produce a lowering error at the default
+/// span. Bodyless functions receive signature checks only. Host namespace calls and imported
+/// callee bodies are not exhaustively checked here; a clean report is not a whole-program proof.
+///
+/// # Panics
+///
+/// Invalid type/index handles or interner symbols can panic in arena accessors. Recursive
+/// alias/reference chains used by body helpers must terminate. Region depth and traversal counters
+/// use ordinary integer arithmetic and may panic on overflow when overflow checks are enabled.
 #[must_use]
 pub fn check_with_eligible_helpers_for_target(
     hir: &HirModule,
@@ -416,6 +462,9 @@ fn check_function(
     }
 }
 
+/// Snapshot local roles, names, method targets, and nominal members without checking bodies.
+/// Interface methods and imported nominal definitions are absent; `eligible_helpers` starts
+/// empty and is installed separately so authored role and inferred proof remain distinct.
 pub(super) fn collect_facts(hir: &HirModule, interner: &Interner) -> ModuleFacts {
     let mut facts = ModuleFacts::default();
     for item in &hir.items {
@@ -491,7 +540,10 @@ fn record_callable(
     }
 }
 
-/// Kernels that can reach themselves through kernel-to-kernel calls.
+/// Return graph keys that reach themselves by one or more recorded edges.
+/// Roots may be kernels, helpers, or callbacks. Missing adjacency is a leaf, not an error, and
+/// duplicates do not affect membership. A fresh reachability walk per root can cost
+/// `O(V * (V + E))`; this is not a single strongly-connected-component traversal.
 pub(super) fn kernels_on_cycles(edges: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
     edges
         .keys()
@@ -500,8 +552,8 @@ pub(super) fn kernels_on_cycles(edges: &FxHashMap<DefId, Vec<DefId>>) -> FxHashS
         .collect()
 }
 
-/// Depth-first reachability over the call edges. The `seen` set makes each
-/// node one visit, so the walk is linear in edges however the cycles run.
+/// Test nonempty-path reachability, so merely starting at `target` is not evidence of a cycle.
+/// Each visited node expands once per query; duplicate edges can still add stack entries.
 fn reaches(edges: &FxHashMap<DefId, Vec<DefId>>, from: DefId, target: DefId) -> bool {
     let mut seen = FxHashSet::default();
     let mut stack: Vec<DefId> = edges.get(&from).cloned().unwrap_or_default();

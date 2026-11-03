@@ -12,7 +12,7 @@
 
 use handroll::FxHashMap;
 use radix_hir::visit::HirVisitor;
-use radix_hir::{DefId, HirItemKind, HirModule};
+use radix_hir::{DefId, HirItemKind, HirModule, HirPresentation};
 use radix_lexer::Symbol;
 
 impl super::FaberCodegen<'_> {
@@ -106,15 +106,24 @@ impl super::FaberCodegen<'_> {
     ///
     /// The collection pass keeps emission deterministic and cheap: expression,
     /// type, pattern, and declaration writers can print resolved references
-    /// without walking surrounding HIR to rediscover names. Folded constants' authored
-    /// initializers are also visited because they can contain locals absent from the folded
-    /// tree. Repeated IDs overwrite earlier entries; uniqueness is an upstream obligation,
-    /// not checked here. An empty module yields an empty map.
-    pub(super) fn collect_names(&self, hir: &HirModule) -> FxHashMap<DefId, Symbol> {
+    /// without walking surrounding HIR to rediscover names. Folded constants'
+    /// authored initializers and presentation hook bodies are also visited
+    /// because they can contain locals absent from the semantic body tree.
+    /// Repeated IDs overwrite earlier entries; uniqueness is an upstream
+    /// obligation, not checked here. An empty module and presentation yield an
+    /// empty map.
+    pub(super) fn collect_names(
+        &self,
+        hir: &HirModule,
+        presentation: &HirPresentation,
+    ) -> FxHashMap<DefId, Symbol> {
         let mut collector = FaberNameCollector {
             names: FxHashMap::default(),
         };
         collector.visit_program(hir);
+        for hook in &presentation.test_hooks {
+            collector.visit_block(&hook.body);
+        }
         collector.names
     }
 

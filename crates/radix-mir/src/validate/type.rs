@@ -16,8 +16,11 @@
 //!
 //! Type admissibility walks selected type children with a visited set, not all
 //! declaration metadata or index expressions. Arena bounds remain a precondition.
-//! These helpers allocate local state and diagnostics, but perform no I/O or MIR
-//! mutation; `validator` owns the public result and proof-token boundary.
+//! `Index` and `ProvenIndex` reach the same type/representation checks from
+//! `value`: this module neither establishes nor consumes a dynamic bounds proof.
+//! Helpers may populate type-query memo caches and the validator's lazy type
+//! substitution index, but never intern a replacement type or rewrite MIR. There
+//! is no I/O; `validator` owns the public result and proof-token boundary.
 
 use super::{FunctionScope, MirValidationError, Validator};
 use crate::generic::MirShapeBindings;
@@ -63,6 +66,8 @@ impl Validator<'_, '_> {
     /// every variant, and handler-message/unknown bases have special treatment.
     /// Applied arguments must all be types: a size argument returns `None`
     /// without a diagnostic here. A key mismatch can still return a value type.
+    /// Unlike variant-parent lookup, this dispatch does not peel aliases or
+    /// references. Producer normalization must supply a supported base directly.
     pub(crate) fn project_field(
         &mut self,
         base_ty: MirType,
@@ -241,8 +246,9 @@ impl Validator<'_, '_> {
     }
 
     /// Resolve a constant cell in a matrix with a supported literal shape.
-    /// Both coordinates are zero-based. Invalid bases, nonliteral/unsupported
-    /// shapes, or out-of-range coordinates append an error and return `None`.
+    /// Both coordinates are zero-based. The shape must contain exactly two literal
+    /// dimensions that each fit in `u8`; the result is semantic-only. Invalid bases,
+    /// unsupported shapes, or out-of-range coordinates diagnose and return `None`.
     pub(crate) fn project_matrix_cell(
         &mut self,
         base_ty: MirType,
@@ -334,6 +340,8 @@ impl Validator<'_, '_> {
     /// Tuples require an in-range integer constant; collections generally check
     /// key/bound types only, leaving live-length and dynamic bounds to execution.
     /// List windows must reuse an existing array type; no arena entry is interned.
+    /// A scalar element type may still be returned after an index-type diagnostic,
+    /// so `Some` is not an independent certificate that the projection is valid.
     pub(crate) fn project_index(
         &mut self,
         base_ty: MirType,
@@ -414,9 +422,9 @@ impl Validator<'_, '_> {
                     }
                 }
             }
-            // A run-time lane select on a vector register value: lane `i` when
-            // `0 <= i < N`, the checked-index failure otherwise (the constant
-            // lane is `VectorLane`).
+            // A dynamic lane select has the vector's scalar element type. This
+            // validates the index type only; unlike VectorLane, it does not compare
+            // even a constant operand with the vector's declared width.
             Type::Vector(element, _) => {
                 self.require_numerus_index(index, span, "vector lane index is not numerus");
                 Some(MirType::semantic(element))
@@ -439,7 +447,7 @@ impl Validator<'_, '_> {
                 }
                 Some(MirType::semantic(value))
             }
-            Type::Primitive(Primitive::Textus) => self.project_textus_index(index, span),
+            Type::Primitive(Primitive::Textus) => Some(self.project_textus_index(index, span)),
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 self.project_octeti_index(base_ty, index, span)
             }
@@ -451,8 +459,8 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// The bound type of an `intervallum` used as a range index, if the index
-    /// is one.
+    /// Return a range index's bound type, or `None` for a non-`Intervallum` type.
+    /// This is a direct kind test: aliases are not peeled and no error is added.
     fn intervallum_bound(&self, ty: MirType) -> Option<TypeId> {
         match self.type_kind(ty) {
             Type::Intervallum(bound, _) => Some(*bound),
@@ -481,7 +489,7 @@ impl Validator<'_, '_> {
         &mut self,
         index: Option<(&MirOperand, MirType)>,
         span: Span,
-    ) -> Option<MirType> {
+    ) -> MirType {
         if let Some((_, index_ty)) = index {
             // Ranges are substring windows rather than scalar integer keys;
             // their bound type must still be integer-assignable.
@@ -492,7 +500,7 @@ impl Validator<'_, '_> {
                     span,
                     "textus index range bounds are not numerus",
                 );
-                return Some(self.primitive(Primitive::Textus));
+                return self.primitive(Primitive::Textus);
             }
             self.require_assignable(
                 index_ty,
@@ -501,7 +509,7 @@ impl Validator<'_, '_> {
                 "textus index is not numerus",
             );
         }
-        Some(self.primitive(Primitive::Textus))
+        self.primitive(Primitive::Textus)
     }
 
     /// Preserve the byte-buffer carrier for a range, or derive a scalar byte type.
@@ -593,6 +601,9 @@ impl Validator<'_, '_> {
     /// matrices, and physical aggregates impose additional form/element checks;
     /// opaque and other unhandled carriers add no restrictions here. A refused
     /// struct device layout is left to device admission, not diagnosed here.
+    /// Semantic projection must run first to supply `result_ty`; this function
+    /// checks neither its derivation nor runtime index bounds. Representation
+    /// failures append diagnostics without discarding the semantic result.
     pub(crate) fn validate_projection_representation(
         &mut self,
         base_ty: MirType,
@@ -864,6 +875,8 @@ impl Validator<'_, '_> {
 
     /// Check semantic type admissibility with a fresh cycle/duplicate guard.
     /// This does not validate the optional layout ID or establish arena bounds.
+    /// Success covers only the children traversed by `validate_type_id`, not all
+    /// nested types or the separate declaration metadata.
     pub(crate) fn validate_mir_type(&mut self, ty: MirType, span: Span) {
         let mut seen = FxHashSet::default();
         self.validate_type_id(ty.semantic_id(), span, &mut seen);
@@ -875,6 +888,8 @@ impl Validator<'_, '_> {
     /// children and applied type arguments are traversed; tuple elements,
     /// interval bounds, index expressions, and nominal declaration fields are not.
     /// A type parameter is permitted, since generic MIR is represented explicitly.
+    /// Revisiting a type stops descent without a diagnostic; the guard prevents
+    /// repeated work, not an independent rejection of cyclic type graphs.
     pub(crate) fn validate_type_id(
         &mut self,
         ty: TypeId,
@@ -1045,7 +1060,7 @@ impl Validator<'_, '_> {
     }
 
     /// Check a literal against an integer, modular, saturating, ranged, or bits slot.
-    /// Signed/unsigned host-sized values are compared without host overflow;
+    /// Integer range comparisons widen signed/unsigned 64-bit payloads to `i128`;
     /// bits slots require a nonnegative fitting pattern. Exact big integers are
     /// accepted only by unbounded `numerus`. Other operands/types return `false`.
     pub(crate) fn integer_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
@@ -1076,8 +1091,8 @@ impl Validator<'_, '_> {
                     (None, None) => false,
                 }
             }
-            // A constant landing in a ranged cell is already folded into its
-            // range; the cell holds exactly [lo, hi].
+            // Use the ranged cell's inclusive interval directly: fitting is a
+            // comparison, never truncation or modular folding of the payload.
             Type::RangedInt { lo, hi, .. } => match (signed, unsigned) {
                 (Some(v), _) => (*lo..=*hi).contains(&i128::from(v)),
                 (_, Some(v)) => (*lo..=*hi).contains(&i128::from(v)),
@@ -1218,6 +1233,10 @@ impl Validator<'_, '_> {
     /// Return an option payload or a union's sole non-null arm, peeling aliases.
     /// `None` means no such inner type is identified, including an alias cycle;
     /// the result has no layout annotation.
+    ///
+    /// # Panics
+    /// The underlying `TypeTable::nullable_inner` can panic on a union containing
+    /// null arms but no non-null arm, rather than returning `None` for that form.
     pub(crate) fn nullable_inner_ty(&self, ty: MirType) -> Option<MirType> {
         self.context
             .types
@@ -1242,7 +1261,7 @@ impl Validator<'_, '_> {
 
 /// Inclusive integer-fitting range in `i128`, including the full `u64` domain.
 /// Noninteger width tags use the `i64` carrier range; `Inf` uses the entire
-/// `i128` range as a sentinel that admits every host-sized MIR integer literal,
+/// `i128` range as a sentinel that admits every 64-bit MIR integer literal,
 /// not as a bound on arbitrary-precision values.
 fn numerus_width_range(width: NumericWidth) -> (i128, i128) {
     match width {

@@ -1,21 +1,28 @@
-//! Kernel resource vocabulary, shape queries, and storage-buffer ABI admission.
+//! Kernel resource records, shape queries, and storage-buffer ABI admission.
 //!
-//! `abi/signature.rs` builds the resource rows defined here from MIR functions. These helpers read
-//! the matching `MirValidationContext` type, index, layout, and struct-field tables; IDs are local
-//! to those tables and source locals belong to the supplied function. Alias walks assume valid,
-//! acyclic types. Resource construction is unchecked; admission and reflection enforce only their
-//! stated subset, not full MIR validity or target support.
+//! After HIR-to-MIR lowering, `abi/signature.rs` uses these helpers to assign resource rows to
+//! MIR functions. This file owns the rows and their element/count/byte-layout interpretation,
+//! not function validation, binding allocation, target capability checks, or execution.
+//! `abi/reflection.rs` combines the rows with entry metadata; `abi/launch.rs` derives host
+//! binding descriptors and launch geometry. Physical record fields are resolved separately by
+//! `crate::resolve_struct_layout`.
 //!
-//! Reflection resolves element layouts and byte lengths for `abi/reflection.rs`. Runtime-shaped
-//! counts use an explicit sentinel, while reflected byte length zero means no static minimum.
-//! Shape queries return `None` for unavailable literal shapes rather than infer dimensions from a
-//! flattened count. Unsupported layouts, nonliteral counts, and checked-size overflow return
-//! `MirAbiError`; the matrix predicate and optional shape queries deliberately suppress some layout
-//! failures. Invalid type/index IDs can panic through arena lookup and are a caller error.
+//! Callers supply the function's matching `MirValidationContext` type, index, layout, and
+//! struct-field tables. Local IDs belong to the function; semantic and index IDs belong to
+//! those arenas. Alias walks require acyclic types. Public records are unchecked, including
+//! after deserialization: constructing one is not proof of ABI admission. Admission checks,
+//! count readers, and reflection each establish only the subset their contracts describe.
 //!
-//! These routines construct metadata without emitting diagnostics, accessing files, or executing
-//! kernels. Binding order and host descriptor assembly belong to `abi/reflection.rs` and
-//! `abi/launch.rs`; physical struct layout belongs to `crate::resolve_struct_layout`.
+//! Literal shape queries preserve axis order and return `None` when dimensions are unavailable;
+//! they do not infer shape from a flat count. Checked count readers refuse zero extents, overflow,
+//! and sentinel collisions. Opt-in readers represent nonliteral extents with
+//! `RUNTIME_SHAPED_ELEMENT_COUNT`; reflection uses zero bytes for their lack of a static minimum.
+//! Unsupported layouts and checked-size failures return `MirAbiError`, not diagnostics. Optional
+//! shape queries and the matrix predicate suppress some layout failures. Invalid type/index IDs
+//! can panic through arena lookup; record packing also requires padded field arithmetic to fit
+//! `u32`. These routines leave MIR and semantic/layout facts unchanged, though semantic equality
+//! can populate the type table's comparison memo. They allocate metadata without emitting
+//! diagnostics, accessing files, launching processes, or executing kernels.
 
 use crate::tensor_type::{Dim, NON_LITERAL_DIM_MESSAGE, dims_product_checked};
 use crate::{
@@ -41,7 +48,9 @@ use super::{
 ///
 /// Layout conversion fills the byte fields but does not validate binding uniqueness or role/access
 /// consistency. Producers that know a declaring parameter may attach `shape` and a stage-I/O role
-/// afterward; ordinary signature reflection leaves these as `None` and `Other`.
+/// afterward; ordinary signature reflection leaves these as `None` and `Other`. Construction and
+/// deserialization do not validate the record. Although the strings and shape vector are owned,
+/// `element_ty` and `source_local` still require the originating context and function.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirKernelResourceReflection {
     /// Declared bind-group number, not a dense launch-plan vector index.
@@ -54,16 +63,23 @@ pub struct MirKernelResourceReflection {
     pub role: MirKernelResourceRole,
     /// Operations the kernel performs on the resource.
     pub access: MirKernelResourceAccess,
-    /// Cell type in the accompanying validation context; may be a vector or struct, not a scalar.
+    /// Cell type in the accompanying validation context; not necessarily scalar.
     pub element_ty: MirType,
     /// Scalar cell layout, vector lane layout, or `U8` placeholder for a struct cell.
     ///
     /// A `U8` row does not alone prove that `element_ty` is a byte scalar. Consumers requiring a
     /// scalar must also inspect the resource kind and semantic type.
     pub element_layout: MirScalarLayout,
-    /// Bytes per whole cell, including all packed vector lanes or the resolved struct size.
+    /// Bytes per reflected cell, including all packed vector lanes or the resolved struct size.
+    ///
+    /// Generic reflection derives this from `element_ty`, except for the carried `GenusParam`
+    /// size. It does not read a scratch kind's `element_bytes`; retain that plan metadata when
+    /// sizing multi-field reduction or scan summaries.
     pub element_byte_width: u16,
     /// Number of cells, or [`RUNTIME_SHAPED_ELEMENT_COUNT`] when determined at launch.
+    ///
+    /// Scan prefix scratch instead uses zero as a launch-sized capacity placeholder; zero is not
+    /// the runtime-shaped sentinel and does not describe an empty scan result.
     pub element_count: u64,
     /// Declaration-order literal tensor dimensions, when a producer can recover them.
     ///
@@ -72,10 +88,13 @@ pub struct MirKernelResourceReflection {
     /// The flattened count cannot distinguish `[4, 4]` from `[16]`; this data type does not check
     /// shape/count agreement.
     pub shape: Option<Vec<u64>>,
-    /// Static byte length; zero for a runtime-shaped resource with no ABI minimum.
+    /// Reflected byte length; zero for a runtime-shaped resource with no ABI minimum.
     ///
     /// The host must size runtime bindings from the actual argument rather than allocate zero
-    /// bytes. For static resources, layout conversion checks the cell-width/count multiplication.
+    /// bytes. For concrete counts, layout conversion checks the reflected cell-width/count
+    /// multiplication, which can also yield zero for a zero count or width. This is not a complete
+    /// scratch-allocation contract: scan prefix capacity and multi-field summary widths belong to
+    /// the operation's plan.
     pub buffer_byte_len: u64,
     /// Originating local in the kernel function, or `None` for a resource without a carried local.
     pub source_local: Option<MirLocalId>,
@@ -92,6 +111,8 @@ pub struct MirKernelResourceReflection {
 /// Signature producers assign slots, roles, access, and cell types. Constructing this record does
 /// not check them. `element_ty` refers to the same type/layout context as its kernel; cell counts
 /// must not be treated as byte lengths. Synthetic launch channels need not have source provenance.
+/// Resource-list order is independent of declared binding numbers; consumers must use the carried
+/// `(group, binding)` pair rather than assume a vector index is an ABI slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelResource {
     /// Declared bind-group number, normally zero for synthesized signatures.
@@ -107,6 +128,9 @@ pub struct MirKernelResource {
     /// Type of one cell: scalar, packed vector, or admitted record in the kernel's context.
     pub element_ty: MirType,
     /// Cell count, or [`RUNTIME_SHAPED_ELEMENT_COUNT`]; test before doing size arithmetic.
+    ///
+    /// Zero is also used for scan prefix scratch whose capacity comes from the launch plan. For
+    /// ordinary tensor buffers, literal count admission requires positive dimensions.
     pub element_count: u64,
     /// Originating function-local ID, when carried; `None` also covers synthetic buffers.
     pub source_local: Option<MirLocalId>,
@@ -140,7 +164,9 @@ impl ReducedProjection {
     /// The exact map is `(flat / (axis_extent * inner_stride)) * inner_stride +
     /// (flat % inner_stride)`. For the last axis it simplifies to `flat / axis_extent`.
     /// The caller must provide a valid source index and an exact, nonzero projection: this method
-    /// checks no bounds and uses saturating multiplication, not an overflow error.
+    /// checks no bounds and uses saturating multiplication, not an overflow error. The quotient
+    /// selects the group before the removed axis, while the remainder preserves the position
+    /// after it; saturating arithmetic does not make an overflowing projection exact.
     ///
     /// # Panics
     ///
@@ -153,6 +179,10 @@ impl ReducedProjection {
 }
 
 /// A kernel parameter supplied by an invocation builtin rather than a buffer binding.
+///
+/// Its local and type must belong to the kernel and its validation context. Signature synthesis
+/// must check that the parameter type can receive the builtin's value; reflection checks only that
+/// a scalar layout is available and does not perform a builtin-specific type conversion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelBuiltinInput {
     /// Parameter's local ID in the kernel function.
@@ -201,9 +231,12 @@ pub enum MirKernelResourceKind {
     /// enumerate the channel alongside data buffers. Unlike [`Self::TensorAxisExtent`], it carries
     /// no identity for a particular tensor or axis.
     RuntimeExtent,
-    /// One tensor parameter's runtime axis extent, consumed by `MirValueKind::TensorExtent`.
+    /// One tensor parameter's axis extent supplied at launch.
     ///
-    /// A count-one `u32` input; the host derives its value from the argument's shape.
+    /// A count-one, read-only `u32` input; the host derives its value from the argument's shape.
+    /// Signature synthesis adds it for explicit `MirValueKind::TensorExtent` reads and for
+    /// collection recipes needing axis facts. Its presence does not imply that the declared
+    /// dimension is nonliteral: scan signatures also carry literal axes.
     TensorAxisExtent {
         /// Declared binding of the tensor parameter's storage-buffer resource.
         tensor_binding: u32,
@@ -219,19 +252,21 @@ pub enum MirKernelResourceKind {
         /// Resolved struct size in bytes; reflection requires it to fit a `u16` cell width.
         size_bytes: u32,
     },
-    /// Dispatcher-owned partial results of a whole-grid reduction.
+    /// Dispatcher-owned partial results of a whole-grid reduction, or scan summary records.
     ///
-    /// Read/write scratch written by the first launch and read by the second. It is not a host
-    /// tensor argument; argument binders must skip it and bind dispatcher storage at this slot.
+    /// Read/write scratch written by an earlier pass and consumed by a later pass. It is not a
+    /// host tensor argument; argument binders must skip it and bind dispatcher storage at this
+    /// slot. The carried record width can include coordinates and flags beyond `element_ty`.
     PartialsScratch {
-        /// Number of partial-result cells reserved by the reduction plan.
+        /// Maximum number of partial-result records reserved across all groups.
         cap: u32,
-        /// Bytes per partial-result cell.
+        /// Plan-defined bytes per record, including any coordinate and `seen` fields.
         element_bytes: u32,
     },
     /// Dispatcher-owned scan prefixes, written in the first pass and read in the third.
     ///
     /// The launch source extent determines the padded chunk allocation, not a host argument.
+    /// Signature synthesis records an element count of zero as a placeholder for that allocation.
     PrefixScratch {
         /// Bytes per prefix cell, including cells padding the final chunk.
         element_bytes: u32,
@@ -379,22 +414,20 @@ pub struct MirKernelWorkgroupCount {
 
 /// Compute launch counts using the function body's dispatch-unit convention.
 ///
-/// The single shared semantics every reflection consumer applies after
-/// `MirKernelReflection::from_signature` via
-/// `MirKernelReflection::apply_effective_workgroup`:
-/// - **matmul** (`TensorMatMul`, `TensorQuantizedMatMul`,
-///   `TensorGroupedMatMul`): `dispatch_size` is the tile grid (one
-///   workgroup per output tile) — the count is `dispatch_size` verbatim;
-///   dividing by the tile under-launches (PRP-004). A packed QMM that
-///   took the generic ceil path wrote only the first `tile` rows / a
-///   `1/tile` strip of columns (vocab-1 all-zero last-row logits).
-/// - **everything else** (reduction, elementwise, non-collection):
-///   `ceil(dispatch_size / effective)` per dimension.
+/// This is a syntactic classification of collection runtime-call statements in any block:
+///
+/// - Dense, quantized, and grouped matrix multiplication interpret `dispatch_size` as an output
+///   tile grid, so the workgroup count is the grid unchanged. Dividing it by the local tile size
+///   would under-launch: a `2 x 2` tile grid needs four workgroups, not one `8 x 8` workgroup.
+/// - All other bodies use componentwise ceiling division of invocation coverage by `effective`.
 ///
 /// The caller must supply the dispatch grid and effective emission workgroup for this function.
-/// This helper classifies statements, not complete kernel validity or target limits. It does not
-/// recurse into called functions. `MirKernelReflection::apply_effective_workgroup` uses it to
-/// reconcile default signature reflection with the emitted launch geometry.
+/// Zero effective components are treated as one for division; zero dispatch components stay zero.
+/// A matching statement selects the tile convention without checking reachability, result liveness,
+/// arguments, or callees. Producers must supply a body and grid with one dispatch convention.
+/// This helper establishes neither kernel validity nor target launch limits.
+/// `MirKernelReflection::apply_effective_workgroup` uses it to reconcile default signature
+/// reflection with the emitted launch geometry.
 #[must_use]
 pub fn collection_op_workgroup_count(
     function: &MirFunction,
@@ -464,10 +497,14 @@ pub(crate) fn ceil_div_dimension(dispatch: u64, workgroup: u32) -> Result<u64, M
 /// Struct parameters use their carried size; record elements use resolved field layout. Both use
 /// `U8` as a raw-byte placeholder, whereas vectors retain the lane layout and widen the cell size.
 /// Shapes and stage-I/O roles are not inferred; runtime-shaped tensors get zero byte length.
+/// `GenusParam` instead always uses checked multiplication and rejects a runtime-shaped count.
+/// Scratch `cap` and `element_bytes` are copied inside `kind` but do not affect this conversion's
+/// width or length calculation; consumers needing their plan-defined allocation must retain them.
 ///
 /// Returns layout refusals, unsupported-element errors, or checked byte-width/length overflow.
 /// Callers must have admitted the resource already: this conversion is not a substitute for view
-/// storage/locus, dimension, role/access, or binding-uniqueness checks.
+/// storage/locus, dimension, role/access, or binding-uniqueness checks. Source provenance and ABI
+/// slots are preserved; reduced-index projection metadata is not part of the reflection record.
 pub(crate) fn reflect_kernel_resource(
     resource: &MirKernelResource,
     validation: &MirValidationContext<'_>,
@@ -498,6 +535,8 @@ pub(crate) fn reflect_kernel_resource(
         .layouts
         .layout_for_type(resource.element_ty)
         .map_err(|error| MirAbiError::new(error.message))?;
+    // Only a genus parameter's carried size is handled specially above. Other kinds, including
+    // scratch, retain their plan metadata in `kind` while this path sizes the semantic cell.
     // A packed vector's scalar layout describes a lane, but buffer sizing must include every lane.
     // Width three is not represented by this packed ABI because its alignment introduces padding.
     let mut lanes_per_cell = 1u16;
@@ -588,10 +627,12 @@ pub(crate) fn kernel_buffer_byte_len(
 /// Read declaration-order literal tensor dimensions for a kernel parameter's local ID.
 ///
 /// `source_local` must refer to `function`, and parameter types and shape indexes must belong to
-/// `validation`. Returns `None` for an absent local, no matching parameter, a non-tensor type, or
-/// any nonliteral dimension. Tensor type aliases are followed; no shape is reconstructed from an
-/// element count. This is metadata extraction, not dimension admission: zero literal dimensions
-/// are copied, and a literal empty shape tuple yields `Some(vec![])`.
+/// `validation`. `None` input means no source parameter; otherwise a missing parameter, non-tensor
+/// type, or any nonliteral dimension returns `None`. Only `function.params` is searched, not the
+/// local or temporary declarations. Tensor type aliases are followed, but index expressions are
+/// not evaluated and no shape is reconstructed from an element count. This is metadata extraction,
+/// not dimension admission: zero literal dimensions are copied, and a literal empty shape tuple
+/// yields `Some(vec![])`.
 ///
 /// # Panics
 ///
@@ -610,9 +651,10 @@ pub fn kernel_param_shape(
 /// Read a tensor shape from a zero-based tuple result slot, or from a non-tuple result.
 ///
 /// For a direct tuple return, `None` means the slot is out of range, not a tensor, or has a
-/// nonliteral dimension. Tensor element aliases are followed. A non-tuple return delegates to
-/// [`kernel_result_shape`] regardless of `index`, including that helper's scalar `Some(vec![])`
-/// result; aliases of an outer tuple are not unwrapped for slot selection.
+/// nonliteral dimension. Aliases around a slot's tensor type are followed. Scalar tuple slots
+/// return `None`, not a rank-zero shape. A non-tuple return delegates to [`kernel_result_shape`]
+/// regardless of `index`, including that helper's scalar `Some(vec![])` result; aliases of an
+/// outer tuple are not unwrapped for slot selection.
 ///
 /// No dimension positivity or product check is performed. Supply the function's own type/index
 /// context; the returned vector is owned and preserves declaration order.
@@ -659,9 +701,11 @@ pub fn kernel_local_shape(
 /// Read literal dimensions of a tensor return, or the empty shape of an admitted scalar return.
 ///
 /// Tensor aliases are followed. `Some(vec![])` represents a rank-zero scalar with one element,
-/// or a tensor whose literal shape tuple is empty. A nonliteral tensor dimension, unsupported
-/// non-tensor result, or unavailable fallback layout yields `None`; layout errors are suppressed.
-/// Literal tensor dimensions are copied without positivity or product checks.
+/// or a tensor whose literal shape tuple is empty. Scalars require an admitted kernel element
+/// layout; the unsized `fractus` default is excluded even though its layout is `F64`. A nonliteral
+/// tensor dimension, unsupported non-tensor result, or unavailable fallback layout yields `None`;
+/// layout errors are suppressed. Literal tensor dimensions are copied without positivity or
+/// product checks, and symbolic index expressions are not evaluated.
 ///
 /// Use the same type/index/layout context as the function. This returns metadata, not proof that
 /// the result has an admitted storage-buffer ABI.
@@ -742,6 +786,7 @@ pub(crate) fn reflect_kernel_builtin_input(
 
 /// Require semantic type equality in the supplied type table, ignoring physical layout IDs.
 /// Returns the shared input/output mismatch error; element counts must be checked separately.
+/// The type table may memoize the comparison, but no semantic types or layout facts are changed.
 pub(crate) fn require_same_element_type(
     input: MirType,
     output: MirType,
@@ -846,8 +891,11 @@ pub(crate) fn vector_param_layout(
 
 /// Select a scalar cell type or admit a tensor view and return its semantic element type.
 ///
-/// Scalars must be kernel buffer elements. Views must meet [`require_kernel_device_view`], with
-/// host-owned host-locus tensors admitted only when explicitly enabled for the entry boundary.
+/// Scalars must be kernel buffer elements; the unsized `fractus` default is refused despite its
+/// inferred `F64` layout. Views must meet `require_kernel_device_view`, with host-owned host-locus
+/// tensors admitted only when explicitly enabled for the entry boundary. This opt-in describes
+/// admission, not an implicit host-to-device transfer.
+///
 /// Vector parameters use their separate recognizer, so standalone vector/matrix layouts and other
 /// unsupported layout families are errors here. Alias traversal applies to tensor element lookup.
 pub(crate) fn buffer_element_type(
@@ -892,7 +940,7 @@ pub(crate) fn buffer_element_type(
 }
 
 /// Require an admitted tensor device view rather than the scalar-or-view buffer ABI.
-/// Uses the same explicit host-owned-entry opt-in as [`buffer_element_type`]. Returns layout,
+/// Uses the same explicit host-owned-entry opt-in as `buffer_element_type`. Returns layout,
 /// view-admission, or missing tensor-element errors instead of guessing a cell type.
 pub(crate) fn device_view_element_type(
     ty: MirType,
@@ -917,9 +965,9 @@ pub(crate) fn device_view_element_type(
 ///
 /// Requires device-handle/device-locus storage, or host-owned/host-locus storage with explicit
 /// entry opt-in; sparse storage is always refused first. Views must be row-major, contiguous,
-/// zero-offset, and rank one through four. Scalar/vector lanes must be admitted device-view
-/// elements; shared scalar-ABI `f64` support does not establish `f64` view storage. Record
-/// elements require a resolvable, nonempty struct layout with a byte size that fits `u16`.
+/// zero-offset, and rank one through four. Scalar/vector lanes must use an admitted transport
+/// layout; backend capability checks remain separate. Record cells require a resolvable, nonempty
+/// struct layout with a byte size that fits `u16`.
 ///
 /// Vector width legality is assumed from layout construction, not rechecked here. The view's
 /// dimension product and target-specific support are separate obligations. Failures return named
@@ -991,7 +1039,9 @@ pub(crate) fn require_kernel_device_view(
 
 /// Count one cell for an admitted scalar or the checked literal product for a tensor view.
 /// Layout lookup and unsupported layout families return ABI errors. This is not view admission:
-/// callers must check storage, locus, contiguity, and element type separately.
+/// callers must check storage, locus, contiguity, and element type separately. In particular, this
+/// scalar-layout test alone does not distinguish the unsized `fractus` default from explicit
+/// `f64`; `buffer_element_type` must make that semantic check.
 pub(crate) fn buffer_element_count(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -1028,8 +1078,9 @@ pub(crate) fn buffer_element_count(
 ///
 /// The storage-buffer ABI has no mapping for register-class matrices. This guard consults layout
 /// facts, not nested semantic types: matrices inside an aggregate are not recursively searched.
-/// Layout lookup failures are treated as non-matrices and must be diagnosed elsewhere. Success is
-/// therefore only absence of a resolved direct matrix, not general ABI admission.
+/// Supply the function's matching layout context; any explicit layout IDs on its types are
+/// honored. Layout lookup failures are treated as non-matrices and must be diagnosed elsewhere.
+/// Success is therefore only absence of a resolved direct matrix, not general ABI admission.
 ///
 /// # Errors
 ///
@@ -1063,7 +1114,8 @@ pub(crate) fn layout_is_device_matrix(ty: MirType, validation: &MirValidationCon
 }
 
 /// Resolve a tensor's literal cell count, following aliases but not performing view admission.
-/// Returns errors for non-tensors, nonliteral dimensions, zero dimensions, or product overflow.
+/// Returns errors for non-tensors, nonliteral dimensions, zero dimensions, product overflow, or
+/// collision with the reserved runtime-shaped marker.
 pub(crate) fn device_view_element_count(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -1083,22 +1135,29 @@ const ERR_RUNTIME_SHAPED_BYTE_LEN: &str =
 
 /// Reserved cell-count marker for a tensor whose extent is known only at launch.
 ///
-/// This is the settled representation: the marker carries the flattened buffer count, while
+/// The marker records that the flattened buffer count is unavailable at compile time; it does not
+/// encode an extent or allocate an associated launch resource.
 /// [`MirKernelResourceKind::RuntimeExtent`], [`MirKernelResourceKind::TensorAxisExtent`], and
-/// [`MirKernelResourceKind::TensorElementCount`] carry the launch-time extent facts. Invariant:
-/// no literal shape product may equal this marker; checked product readers reject that collision
-/// so the marker is exclusive to launch-time extents. Test with
-/// [`MirKernelResource::is_runtime_shaped`] before arithmetic. Byte-length multiplication refuses
-/// the marker; tensor resource reflection instead reports zero bytes as no static minimum, leaving
-/// the host to size the actual binding. The value is reserved, not a literal allocation count. `u64::MAX` remains subject to ordinary
-/// checked byte-length overflow, not this marker.
+/// [`MirKernelResourceKind::TensorElementCount`] carry launch-time extent facts separately.
+///
+/// No literal shape product may equal this marker: checked product readers reject that collision
+/// so the marker remains exclusive to launch-time extents. Public resource construction does not
+/// enforce this rule. Test with [`MirKernelResource::is_runtime_shaped`] before arithmetic.
+/// Byte-length multiplication refuses the marker; ordinary resource reflection instead reports
+/// zero bytes as no static minimum, leaving the host to size the actual binding. By-value
+/// `GenusParam` reflection rejects the marker rather than assigning zero bytes.
+///
+/// The value is reserved, not a literal allocation count. `u64::MAX` is not the marker and remains
+/// subject to ordinary checked byte-length overflow.
 pub const RUNTIME_SHAPED_ELEMENT_COUNT: u64 = u64::MAX - 1;
 
 impl MirKernelResource {
     /// Test whether the count equals [`RUNTIME_SHAPED_ELEMENT_COUNT`].
     ///
     /// This is a sentinel comparison only: it does not inspect the resource kind or semantic type.
-    /// A false result does not prove that a concrete count is valid or fits an allocation.
+    /// A false result does not prove that a concrete count is valid or fits an allocation. In
+    /// particular, zero-count scan prefix scratch returns false even though its capacity is also
+    /// determined at launch.
     #[must_use]
     pub fn is_runtime_shaped(&self) -> bool {
         self.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
@@ -1107,8 +1166,9 @@ impl MirKernelResource {
 
 /// Opt into the runtime-shaped marker only for the literal-count reader's nonliteral error.
 /// Lane-form and runtime-extent signatures use this instead of requiring all extents at compile
-/// time. Zero dimensions, overflow, and non-tensor errors still propagate; they are not runtime
-/// shapes and must not become allocatable sentinel counts.
+/// time. Zero dimensions, overflow, marker collisions, and non-tensor errors still propagate;
+/// they are not runtime shapes and must not become allocatable sentinel counts. Nonliteral
+/// expressions are not evaluated: the caller must arrange valid launch-time shape facts.
 pub(crate) fn device_view_element_count_or_runtime(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -1120,8 +1180,10 @@ pub(crate) fn device_view_element_count_or_runtime(
 }
 
 /// Read a rank-one literal or ordered dimension tuple and multiply with shared checked rules.
-/// An empty tuple has product one. Nonliteral dimensions, zero literals, and `u64` product overflow
-/// are refusals; known zero/overflow failures remain errors even if another dimension is runtime.
+/// An empty tuple has product one. Nonliteral dimensions, zero literals, `u64` product overflow,
+/// and a complete literal product equal to the runtime-shaped marker are refusals. Known
+/// zero/overflow failures take precedence even if another dimension is runtime. Other top-level
+/// index expressions return the nonliteral refusal without attempting to determine rank.
 pub(crate) fn device_view_element_count_from_shape(
     shape: IndexId,
     validation: &MirValidationContext<'_>,

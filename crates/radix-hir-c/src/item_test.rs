@@ -1,7 +1,7 @@
 //! File-scope behavior: storage of uncalled functions, the header a signature
 //! needs, and module constants that are built at run time.
 
-use crate::test_support::{emitted, rejected, rejected_construct};
+use crate::test_support::{emitted, rejected_construct};
 
 #[test]
 fn failable_function_carries_the_channel() {
@@ -151,8 +151,7 @@ fn a_ref_text_parameter_is_the_identity_pointer() {
 
 #[test]
 fn access_control_annotations_are_ignored() {
-    // `@ private` / `@ internal` are access control with no runtime effect;
-    // any other annotation can change meaning and stays rejected.
+    // Visibility metadata has no runtime effect; other annotation families stay refused.
     let code = emitted(
         "class Counter {\n    @ private\n    mut int total = 0\n    @ internal\n    fn add(int value) → void {\n        self.total ← self.total + value\n    }\n}\nmain {\n    print \"ok\"\n}",
     );
@@ -161,14 +160,15 @@ fn access_control_annotations_are_ignored() {
 }
 
 #[test]
-fn export_annotations_refuse_outside_package_emission() {
-    // `@ public` / `@ publica` mark the export surface an importer may name.
-    // A standalone unit has no importer, so the marker keeps its named
-    // refusal here; package emission (whose assembly resolves the surface
-    // into export facts) ignores it.
-    let construct =
-        rejected("@ public\nfn top() → int {\n    return 1\n}\nmain {\n    print top()\n}");
-    assert_eq!(construct, "annotation");
+fn export_annotations_are_ignored_in_standalone_emission() {
+    for annotation in ["@ public", "@ public { }"] {
+        let code = emitted(&format!(
+            "{annotation}\nfn top() → int {{\n    return 1\n}}\nmain {{\n    print top()\n}}"
+        ));
+        // An export marker alone must not select package linkage.
+        assert!(code.contains("static int64_t f_top(void);"), "{code}");
+        assert!(code.contains("f_top()"), "{code}");
+    }
 }
 
 #[test]

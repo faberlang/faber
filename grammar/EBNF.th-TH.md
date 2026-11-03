@@ -920,7 +920,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `REGEX_BODY` | `capture-pending` | scan.rs scan_slash; raw body between slashes, only after the regex type word or `_`; TokenKind::RegexString |
 | `NEWLINE` | `capture-pending` | scan.rs scan_line_break; LF or CRLF; TokenKind::Newline |
 | `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8…u64 (modulus; no d64, no float); every integer width i8…u64 and float width f16…f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
-| `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + WIDTH_MARKER; not a lexer token |
+| `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64: lb8/lb16/lb32/lb64 denote lista<b8>/lista<b16>/lista<b32>/lista<b64>; other collection prefixes do not accept bits widths; not a lexer token |
 | `TENSOR_WIDTH_SUGAR` | `capture-pending` | parser type-position t + WIDTH_MARKER; not a lexer token |
 | `SPARSA_WIDTH_SUGAR` | `capture-pending` | parser type-position s + WIDTH_MARKER; not a lexer token |
 | `VECTOR_WIDTH_SUGAR` | `capture-pending` | parser type-position v + WIDTH_MARKER; not a lexer token |
@@ -1945,7 +1945,7 @@ recoverable (`⇥`, `⊥`, `ดัก`). `⊥` never catches a trap.
 expression is the smallest integer type that holds every possible result,
 computed by interval arithmetic from the operands' declared types and never
 from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
-`-a` and `¬a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
+`-a` and `¬ a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
 `u8`. Only trapping types grow. A `โมดูลัส<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
@@ -2011,9 +2011,9 @@ divisor traps; float operands keep IEEE (`x ÷ 0.0` is ∞). It has no method
 twin. The same result type applies per element on tensors.
 
 **Bit operations and shifts are pure math.** `∧ ∨ ⊻ ¬` and unary `-` compute the
-exact value on infinite two's-complement integers, so `¬x` is `-x - 1` (`¬250`
-is −251, which traps when stored into an unsigned slot; `flags ∧ ¬mask` still
-works). Fixed-width complement is what `wrapping<W>` is for (`¬x` on
+exact value on infinite two's-complement integers, so `¬ x` is `-x - 1` (`¬ 250`
+is −251, which traps when stored into an unsigned slot; `flags ∧ ¬ mask` still
+works). Fixed-width complement is what `wrapping<W>` is for (`¬ x` on
 `wrapping<u8>` 250, stored into a `wrapping<u8>` slot, is 5). `x ⇐ n` is `x * 2ⁿ` and `x ⇒ n` is `⌊x / 2ⁿ⌋`. The
 count is not masked to a receiver width: `x ⇒ n` past the value's size is 0 (or
 −1 for a negative `x`) and never traps, `x ⇐ n` traps only past the 64-bit
@@ -2227,12 +2227,16 @@ only. A bare width marker (no prefix) sugars the scalar
 numeric type; a family prefix sugars a collection of that width. In the grammar,
 `WIDTH_MARKER` is a bare marker; `LISTA_WIDTH_SUGAR`, `TENSOR_WIDTH_SUGAR`,
 `SPARSA_WIDTH_SUGAR`, `VECTOR_WIDTH_SUGAR`, and `MATRIX_WIDTH_SUGAR` are that
-marker prefixed with `l`, `t`, `s`, `v`, and `m`, respectively.
+marker prefixed with `l`, `t`, `s`, `v`, and `m`, respectively. The list prefix
+alone also accepts the raw-bits widths `b8`, `b16`, `b32`, and `b64`:
+`lb8`, `lb16`, `lb32`, and `lb64` denote lists of those types. The bare
+`bN` types and their nonnumeric domain rules are unchanged.
 
 | Sugar | Long form | Bracket rule |
 | ----- | --------- | ------------ |
 | `i8` … `u64`, `f16`/`f32`/`f64`, `d64`, `inf` | none: the bare marker is the type (the wrapped `numerus<W>` / `fractus<W>` long form is rejected, `numeric_wrapper_retired`) | none (bare marker) |
 | `lf32`, `lu32`, `li64`, … | `lista<f32>`, `lista<u32>`, `lista<i64>`, … | none |
+| `lb8`, `lb16`, `lb32`, `lb64` | `lista<b8>`, `lista<b16>`, `lista<b32>`, `lista<b64>` | none |
 | `tf32`, `tf32[2, 3]`, `ti64[N]` | `tensor<f32, _>`, `tensor<f32, [2, 3]>`, `tensor<i64, [N]>` | optional `Figura` |
 | `sf32`, `sf32[2, 3]`, `si64[N]` | `sparsa<f32, _>`, `sparsa<f32, [2, 3]>`, `sparsa<i64, [N]>` | optional `Figura` |
 | `vf32`, `vf32[4]`, `vu32[3]` | `vector<f32, _>`, `vector<f32, ขนาด 4>`, `vector<u32, ขนาด 3>` | optional single width |
@@ -2243,7 +2247,9 @@ the shape (`_`). Matrix requires exactly two dimensions. Sugar never uses `<>`.
 For non-width element types (e.g. `tensor<textus, [3]>`), use the full form.
 
 Sugar is reserved in type syntax only — value identifiers named `tf32`, `lf32`,
-etc. are unchanged. `inf` takes no prefix: `linf`, `tinf`, `sinf`, `vinf` and
+`lb8`, `lb16`, `lb32`, `lb64`, etc. are unchanged. Bits widths take only the
+list prefix: `tb8`, `sb8`, `vb8`, `mb8` (and their other bits-width spellings)
+remain unknown type names. `inf` takes no prefix: `linf`, `tinf`, `sinf`, `vinf` and
 `minf` are not sugar and stay ordinary identifiers (`sinf` and `linf` are
 common names, and a tensor, sparsa, vector or matrix element may not be `inf`).
 
@@ -2491,6 +2497,13 @@ integer operand is the `.sqrt()` error), `∛` is the real cube root of the new
 `.cbrt()` (`∛ -8.0` is `-2.0`), and `∜` is `.sqrt().sqrt()` (NaN for negatives,
 as `sqrt`). They are locale-invariant math glyphs with no word twin.
 
+**Tensor edge policies:** `source.shift(offsets).edge<Policy>()` resolves the
+out-of-bounds cells of a shifted tensor view. The policy is a type argument:
+`clamp`, `wrap` and `reflect` are built-ins, and a custom policy class can
+supply a coordinate remap and optional value transform. English spells the
+method `edge`; Latin retains `limes`. This locale projection changes no policy
+semantics.
+
 **Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `และ` / `หรือ` / `ไม่` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `หรือว่าง` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 ถ้าไม่ก็ cos tan` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sinus cosinus tangens`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
@@ -2655,7 +2668,7 @@ error channel, or the `⊥` default when one is written. Into `โมดูล�
 `saturatus<W>` targets `↦` reduces or clamps and cannot fail. Use `โมดูลัส<W>`
 for wrapping arithmetic.
 
-**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `ผ่านทาง` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `ต่อ` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
+**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `range` value into another range, and a stored `range` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `ผ่านทาง` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `ต่อ` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
 conversion or a failable call fails: `คงที่ numerus n ← "abc" ↦ numerus ⊥ 0`,

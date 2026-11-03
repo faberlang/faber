@@ -4,6 +4,8 @@
 //! `expr.rs` dispatches here with the mutable source expressions and body.
 //! Definition IDs, types, and symbols must belong to the checker's current HIR,
 //! arena, and interner. Sources are checked before the binder scope is installed.
+//! Tensor sources receive an evidence-only equal-shape preflight; they still
+//! retain the carrier refusal until storage and lowering obligations are met.
 //!
 //! Admission requires one binder per source, at most one shared coordinate, and
 //! list carriers after access-marker peeling. Only non-spread array literals in
@@ -14,8 +16,11 @@
 //!
 //! Diagnostics accumulate while source and body checking continue, and the
 //! expression returns `vacuum` even on error. Scope and coordinate range facts
-//! are removed on normal return; expression typing and diagnostics remain. There
-//! is no I/O. `loop_shape.rs` protects named iterated collections in the body.
+//! are removed on normal return; source/body typing, inference changes, and
+//! diagnostics remain. `lockstep_shape.rs` owns the tensor evidence comparison;
+//! `loop_shape.rs` protects named iterated collections in the body. Neither
+//! successful type recovery nor equal tensor shapes authorize emission of a
+//! program with errors. There is no I/O.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -39,6 +44,8 @@ use super::expr::{
 /// pairs are installed for recovery, never a valid partial walk. Returns the
 /// arena's `vacuum` type, not a success token; callers must retain diagnostics.
 /// A temporary scope and loop-shape context are restored before returning.
+/// Excess coordinates are all installed for body recovery after their diagnostic;
+/// neither binder recovery nor the body's tail expression changes the unit result.
 pub(super) fn check_lockstep_expr(
     checker: &mut TypeChecker<'_>,
     sources: &mut [HirExpression],
@@ -72,6 +79,10 @@ pub(super) fn check_lockstep_expr(
     let numerus = checker.numerus_type();
     let mut element_tys = Vec::with_capacity(bindings.len());
     let mut literal_lengths: Vec<Option<u64>> = Vec::with_capacity(sources.len());
+    let mut tensor_shapes = Vec::new();
+    // Source expressions see only the surrounding scope, never the binders
+    // introduced by this head. Keep all element types, including error sentinels,
+    // so a refused carrier does not prevent checking its corresponding binder.
     for source in sources.iter_mut() {
         let source_ty = checker.check_expr(source);
         let dispatch_ty = checker
@@ -98,6 +109,18 @@ pub(super) fn check_lockstep_expr(
                 };
                 (*element, literal)
             }
+            Type::Tensor(_, shape) => {
+                tensor_shapes.push((*shape, source.span));
+                // Shape evidence alone cannot admit tensor walks. Keep the
+                // carrier refusal until storage independence and tensor
+                // lockstep lowering are available together.
+                checker.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA,
+                    source.span,
+                );
+                (checker.error_type, None)
+            }
             _ => {
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
@@ -110,6 +133,10 @@ pub(super) fn check_lockstep_expr(
         element_tys.push(element);
         literal_lengths.push(literal_length);
     }
+
+    // Non-tensor sources have their own carrier diagnostics; only tensor terms
+    // participate in shape comparison, even when the head mixes carrier kinds.
+    super::lockstep_shape::check_tensor_shapes(checker, &tensor_shapes);
 
     // Compare known witnesses even when an earlier source has unknown length.
     // Unknown lengths defer to the MIR admission guard; bounded capacities alone

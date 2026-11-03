@@ -1,20 +1,22 @@
 //! Bulk byte decoding into tensors and numeric tensor encoding into bytes.
 //!
 //! The conversion dispatcher supplies bytes or a tensor, semantic types from the runner's type
-//! table, endian-hint symbols from its interner, and an optional evaluated shape. Literal target
-//! dimensions take precedence over that shape. Decoding requires exactly `product(shape) * width`
-//! bytes and produces a contiguous row-major tensor; encoding walks logical tensor order, including
-//! views. Dense numeric kinds avoid per-element `Value` storage; small signed integers and `u16`
-//! use boxed values. Fixed-layout struct decoding instead retains the owned little-endian row
-//! image, including padding, using field/layout metadata from the validation context. Struct
-//! encoding is not implemented here.
+//! table, endian-hint symbols from its interner, and an optional evaluated shape. Types, symbols,
+//! and validation metadata must describe the same MIR program; aliases must be acyclic. Literal
+//! target dimensions take precedence over that shape. Decoding requires exactly the shape product
+//! times the element byte width and produces a contiguous row-major tensor; encoding walks logical
+//! tensor order, including views. Dense numeric kinds avoid per-element `Value` storage; small
+//! signed integers and `u16` use boxed values. Fixed-layout struct decoding retains the owned
+//! little-endian row image, including padding, using field/layout metadata from the validation
+//! context. Struct encoding is not implemented here.
 //!
 //! Invalid lengths are recoverable conversion errors; unsupported types, missing hints/layouts or
-//! shape operands, and unrepresentable strides are internal errors. Record length errors distinguish
+//! shape operands, and unrepresentable strides are internal errors. Record length errors separate
 //! overflow, partial rows, truncation, and trailing bytes. Recovery may execute MIR; numeric
 //! encoding may request host-readable tensor storage through `TensorValue::logical_values`.
-//! There is no direct file or process I/O here. See `scalar_octeti.rs` for scalar encoding and
-//! `dense.rs` for typed storage and record layout resolution.
+//! Recovery values bypass decoding and tensor construction; MIR typing must make them suitable
+//! for the destination. There is no direct file or process I/O here. See `scalar_octeti.rs` for
+//! scalar encoding and `dense.rs` for typed storage and record layout resolution.
 
 use crate::dense::{DenseKind, DenseStorage, RecordLayout, dense_kind_of_type};
 use crate::value::{TensorValue, Value};
@@ -111,11 +113,15 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// `target_ty` must directly name a tensor in this runner's type table. Literal dimensions
     /// override `shape`; `None` is valid only when the type supplies literal dimensions. An empty
-    /// shape denotes a rank-zero tensor containing one element. An extent of zero requires empty
-    /// bytes.
+    /// shape denotes a rank-zero tensor containing one element, not an empty-tensor sentinel.
+    /// A zero extent requires empty bytes. For runtime dimensions the caller must supply the
+    /// intended rank and extents: this row checks their product, not agreement with symbolic
+    /// dimensions in the type, and never infers a shape from the byte count.
+    ///
     /// One-byte numeric elements need no endian hint; wider elements need `Le` or `Be`, and record
-    /// elements need `Le` and fixed layout metadata. Success owns new tensor storage, reusing the
-    /// byte allocation for `u8` and records.
+    /// elements need `Le` and fixed layout metadata. Success owns new tensor storage with zero
+    /// offset, no view history, and no device residency, reusing the byte allocation for `u8` and
+    /// records. Float images are decoded without rejecting NaN or infinity.
     ///
     /// # Errors
     /// A negative extent, size overflow, or byte-count mismatch uses conversion recovery (evaluate
@@ -165,6 +171,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "list<b8> tensor conversio needs a Be or Le hint",
             ));
         };
+        // The byte count also establishes the backing-length invariant that the tensor
+        // constructor does not check. Decode only after this proof, since chunk readers ignore
+        // an incomplete trailing element rather than returning an error.
         let expected = shape
             .iter()
             .try_fold(element.width(), |acc, dim| {
@@ -188,8 +197,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// `RecordLayout::resolve` uses this runner's validation context to determine row size,
     /// offsets, and field representations. Extent/count failures may evaluate recovery; layout
-    /// refusals and wrong byte order are internal errors. Successful storage owns the input bytes
-    /// and decodes a struct only when a row is read.
+    /// refusals and wrong byte order are internal errors. Without recovery, count failures carry
+    /// `record_bytes` (padded row size), `actual` (input bytes), and `expected` (required bytes or
+    /// the string `overflow`) arguments. A negative extent uses the overflow issue as well.
+    /// Successful storage owns the input bytes, preserves padding without inspecting its contents,
+    /// and decodes a struct only when a row is read. Record storage assumes a nonzero row size;
+    /// this helper does not independently reject a zero-size resolved layout.
     fn convert_octeti_to_record_tensor(
         &mut self,
         bytes: Vec<u8>,
@@ -219,6 +232,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 RECORD_LAYOUT_REFUSED_ISSUE,
             )
         })?;
+        // Row stride includes layout padding: summing encoded field widths instead would
+        // misclassify row boundaries and corrupt the retained record image.
         let size = layout.size();
         let rows = shape.iter().try_fold(1_usize, |acc, dim| {
             usize::try_from(*dim).ok().and_then(|d| acc.checked_mul(d))
@@ -269,13 +284,17 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// `source_ty` may be an alias, but must resolve to a tensor whose element type agrees with
     /// the supplied values. Each element occupies its semantic width, using its low integer bits
-    /// or float bits at that width. This implementation requires an explicit endian hint even for
-    /// one-byte elements. An empty tensor produces empty bytes; records and booleans are refused.
+    /// or float bits at that width. Multi-byte elements require an endian hint; one-byte elements
+    /// preserve their sole byte without one. An empty tensor produces empty bytes; records and
+    /// booleans are refused. Runtime shape and view strides come from `tensor`, not the type's
+    /// declared shape. Logical reads may synchronize device storage; a view is serialized without
+    /// its unrelated backing elements or padding. Integer carriers are not range-checked before
+    /// selecting low bits.
     ///
     /// # Errors
-    /// Returns an internal error for a non-tensor source type, missing hint, unsupported element
-    /// type, unreadable tensor storage, or a runtime carrier inconsistent with the element type.
-    /// There is no conversion-length failure or recovery operand on this path.
+    /// Returns an internal error for a non-tensor source type, a missing multi-byte endian hint,
+    /// unsupported element type, unreadable tensor storage, or a runtime carrier inconsistent with
+    /// the element type. There is no conversion-length failure or recovery operand on this path.
     pub(crate) fn convert_tensor_to_octeti(
         &self,
         tensor: &TensorValue,
@@ -293,14 +312,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "tensor list<b8> conversio source is not a tensor",
             ));
         };
-        let Some(endian) = hints::endian_hint(params, |param| {
-            hints::classify(self.interner.resolve(*param))
-        }) else {
-            return Err(RunnerError::internal(
-                span,
-                "tensor list<b8> conversio needs a Be or Le hint",
-            ));
-        };
         let Some(element) = self.octeti_tensor_element(*element_ty) else {
             return Err(RunnerError::internal(
                 span,
@@ -308,6 +319,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             ));
         };
         let width = element.width();
+        let endian = hints::endian_hint(params, |param| {
+            hints::classify(self.interner.resolve(*param))
+        })
+        .or_else(|| (width == 1).then_some(EndianHint::Le))
+        .ok_or_else(|| {
+            RunnerError::internal(span, "tensor list<b8> conversio needs a Be or Le hint")
+        })?;
         let float = match effective_width(self.types, *element_ty) {
             Some(NumericWidth::F32) => Some(true),
             Some(NumericWidth::F64) => Some(false),
@@ -322,10 +340,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let mut bytes = Vec::with_capacity(values.len() * width);
         for value in &values {
             let bits: u64 = match (value, float) {
-                (Value::Float(v), Some(true)) => {
-                    // cast: f32 tensor encoding requires the IEEE binary32 rounded pattern.
-                    u64::from((*v as f32).to_bits())
-                }
+                (Value::Float(v), Some(true)) => u64::from(crate::round_f64_to_f32(*v).to_bits()),
                 (Value::Float(v), Some(false)) => v.to_bits(),
                 (Value::Int(v), None) => u64::from_le_bytes(v.to_le_bytes()),
                 (Value::UInt(v), None) => *v,
@@ -344,8 +359,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(Value::Octeti(bytes))
     }
 
-    /// Select a primitive decoding strategy; `None` excludes booleans and nonnumeric layouts.
+    /// Select a primitive decoding strategy; `None` excludes booleans and unsupported layouts.
     ///
+    /// Native dense kinds cover `u8`, 32-/64-bit integers, and `f32`/`f64`; `i8`, `i16`, and `u16`
+    /// need boxed carriers. No strategy is supplied for half floats, decimals, or `inf`.
     /// Structs are handled separately on input and have no corresponding output strategy here.
     fn octeti_tensor_element(&self, element_ty: TypeId) -> Option<Element> {
         match dense_kind_of_type(self.types, element_ty) {

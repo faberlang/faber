@@ -3,10 +3,12 @@
 //! Host adapters supply positional [`Arg`] values and receive owned [`Reply`] values or
 //! [`LeafError`]. Direct argv routes use `Command` without a shell; the two `exsequi` aliases
 //! intentionally use `sh -c`, requiring `sh` on PATH. Commands inherit the host environment and
-//! working directory.
+//! working directory. This is a host-effect boundary, not a compiler phase or a sandbox: route
+//! recognition does not check executable availability or authorize the command.
 //! Spawned children are owned here until `exspecta` removes and waits for them; dropping a language
-//! handle or resetting execution state does not reap them. Detached children instead have a
-//! best-effort background reaper and cannot be waited for through this table.
+//! handle or resetting execution state does not reap them. The caller of `genera` therefore takes
+//! on a wait obligation even after `neca` succeeds. Detached children instead have a best-effort
+//! background reaper and cannot be waited for through this table.
 //!
 //! Argv overrides have thread-local precedence over a process-wide worker fallback. Environment,
 //! working directory, and child state are process-wide; changing the directory affects other
@@ -57,8 +59,10 @@ thread_local! {
 
 /// Install the program arguments, which the caller must supply without executable or script paths.
 ///
-/// No elements are stripped here. These values affect `processus:argumenta`, not the argv passed
-/// to child commands; those routes receive a separate list containing the executable and arguments.
+/// No elements are stripped here; this is a caller convention, not a checked invariant. These
+/// values affect `processus:argumenta`, not the argv passed to child commands; those routes receive
+/// a separate list containing the executable and arguments. No arguments from an earlier
+/// installation are appended, even if `args` is empty.
 ///
 /// The calling thread receives its own copy, which takes precedence over the process-wide copy
 /// used by workers without an override. An empty vector is an explicit empty argv, not permission
@@ -113,7 +117,10 @@ pub(crate) const ROUTES: &[&str] = &[
     "processus:neca",
 ];
 
-/// Whether `route` belongs to this leaf. Pure name lookup; spawns nothing.
+/// Whether `route` is an exact, case-sensitive registered process name; spawns nothing.
+///
+/// This tests dispatch ownership only, not argument validity or host command availability.
+/// `processus:exi` is deliberately absent because the runtime host owns process termination.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
@@ -130,9 +137,9 @@ pub fn is_route(route: &str) -> bool {
 /// differ. `sedes`, `identitas`, and `argumenta` take no arguments and return the directory,
 /// current pid, and program argv. `muta` takes a path and changes the process-wide directory.
 /// `exspecta` consumes a tracked pid and returns its exit code, or -1 when no code is available;
-/// `neca` attempts to kill a tracked child, retaining it for a later wait. Side-effect-only routes
-/// return `Reply::Unit`. Indexed text arguments may have unused trailing values; no-argument and
-/// pid routes require exact arity.
+/// `neca` attempts to kill a tracked child, retaining it for a later wait. It targets that child,
+/// not a process group or its descendants. Side-effect-only routes return `Reply::Unit`. Indexed
+/// text arguments may have unused trailing values; no-argument and pid routes require exact arity.
 ///
 /// Attempts to spawn and capture are not transactional: a child may have run even if later output
 /// collection fails. A tracked pid is an OS process id, not a transferable ownership token; only
@@ -240,6 +247,8 @@ fn expect_pid(route: &'static str, args: &[Arg]) -> Result<i64, LeafError> {
 fn wait(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:exspecta";
     let pid = expect_pid(ROUTE, args)?;
+    // The registry lock must be released before waiting: otherwise a slow child would also
+    // prevent killing any other tracked child. Removal makes wait a one-shot claim on ownership.
     let mut child = with_children(|map| map.remove(&pid))
         .ok_or_else(|| LeafError::invalid_argument(ROUTE, "unknown pid"))?;
     let status = child
@@ -269,7 +278,8 @@ fn kill(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// `processus:genera` — start the command on inherited stdio and keep the pid
-/// tracked, so `exspecta` / `neca` can reach it.
+/// tracked, so `exspecta` / `neca` can reach it. Returning the pid proves only successful OS spawn,
+/// not successful program completion. No pipe is retained for later output capture.
 fn spawn(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:genera";
     let child_argv = expect_argv(ROUTE, args)?;
@@ -313,7 +323,9 @@ fn detach(args: &[Arg]) -> Result<Reply, LeafError> {
 /// `processus:captura` — run the command without a shell and report
 /// `{status, stdout, stderr}`; a non-zero status is data, not an error.
 /// Stdin is closed, outputs are buffered without a size bound, and invalid UTF-8 is replaced.
-/// A status without a numeric exit code is represented by -1.
+/// A status without a numeric exit code is represented by -1. Unlike `spawn`, this uses
+/// `Command::output`'s private child and never adds a pid to `CHILDREN`; `exspecta` cannot retrieve
+/// captured results.
 fn capture(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:captura";
     let child_argv = expect_argv(ROUTE, args)?;
@@ -373,6 +385,8 @@ fn exec(args: &[Arg]) -> Result<Reply, LeafError> {
 /// Preserve absent versus present-empty environment values in `{present, value}`.
 /// The Norma wrapper can therefore return an option without reserving any string as a sentinel.
 /// Non-Unicode values fail as invalid arguments; this route never changes the environment.
+/// When `present` is false, `value` is an empty placeholder and must not be read as a present
+/// value. With `present` true, the same empty string is legitimate data.
 fn read_env(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:lege";
     let name = expect_str(ROUTE, args, 0, "name")?;

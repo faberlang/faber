@@ -10,7 +10,9 @@
 //! Annotation symbols and queried labels must share their interner, and recorded `DefId`s
 //! must belong to that resolver run. Recognition uses the canonical `iuncta` spelling, not
 //! alias resolution. Nonmatching annotations return `None` or leave the table unchanged;
-//! no diagnostics, file access, or processes are produced here.
+//! no diagnostics, file access, or processes are produced here. A missing resolver row and
+//! a recorded vector of unlabeled positions are distinct: member lowering falls back to
+//! ordinary fields for the former, but reports an unknown tuple label for the latter.
 
 use crate::Resolver;
 use radix_hir::DefId;
@@ -26,6 +28,9 @@ use radix_syntax::{GenericArgExpr, TypeExpr, TypeExprKind};
 /// Symbols must come from `interner`; labels are not normalized or deduplicated here.
 /// Only the annotation's direct `Named` form is inspected; a qualified name or alias spelling
 /// is not resolved even if it would denote a tuple. The separate type-mode field is ignored.
+/// Nested tuple annotations contribute only their outer `iuncta_label`: their internal labels
+/// are not flattened into the containing tuple. Returned symbols are copied handles, not owned
+/// label strings, so the original interner is still required to recover their spellings.
 ///
 /// # Panics
 /// Panics if the directly named annotation's name symbol is out of range for `interner`.
@@ -56,6 +61,9 @@ pub fn from_type_expr(ty: &TypeExpr, interner: &Interner) -> Option<Vec<Option<S
 /// is a no-op: it does not remove a previous row. The caller must supply the binding's
 /// definition identity and annotation symbols from the same resolver/interner context.
 /// Inner `None` slots mean unlabeled positions, not absent analysis for the whole binding.
+/// Because nonmatching annotations do not clear old rows, callers that reuse a definition
+/// identity for a replacement annotation must manage stale metadata themselves; this helper
+/// is not a general-purpose annotation-update operation.
 ///
 /// # Panics
 /// Panics under the same invalid-name-symbol condition as `from_type_expr`.

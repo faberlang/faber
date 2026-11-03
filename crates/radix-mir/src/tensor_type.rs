@@ -9,8 +9,10 @@
 //! Callers must supply valid type/index IDs. Failures are stable message strings, mapped by
 //! each consumer to its own error type. In particular the nonliteral-dimension message lets
 //! ABI/plan readers distinguish runtime-shaped counts from zero extents and overflow; those
-//! latter failures must not become runtime-count sentinels. No arena mutation, diagnostics,
-//! file access, or execution occurs here. Target capability checks follow these shared facts.
+//! latter failures must not become runtime-count sentinels. A returned dimension list alone
+//! does not establish a valid buffer: callers must separately count it and classify its
+//! element layout. No arena mutation, diagnostics, file access, or execution occurs here.
+//! Target capability checks follow these shared facts.
 
 use crate::{MirScalarLayout, MirType, MirValidationContext};
 use radix_types::{IndexExpr, Type};
@@ -23,6 +25,7 @@ pub(crate) enum Dim {
     /// Literal extent, including zero; positivity is checked separately when counting.
     Literal(u64),
     /// Any nonliteral tuple entry, including symbolic, inferred, or runtime-bound indices.
+    /// The original expression/binding identity is discarded; this cannot bind launch arguments.
     Runtime,
 }
 
@@ -41,13 +44,16 @@ pub(crate) const DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE: &str =
 
 /// Read axis-ordered extents of a direct tensor type without evaluating index expressions.
 ///
-/// A top-level literal is rank one; a tuple supplies its entries in order, including an empty
-/// tuple for rank zero. Every nonliteral tuple entry becomes `Dim::Runtime`. Literal zero
-/// and large values are retained: this reader alone proves neither positivity nor count fit.
+/// A top-level literal or runtime extent is rank one; a tuple supplies its entries in order,
+/// including an empty tuple for rank zero. Every nonliteral tuple entry becomes `Dim::Runtime`.
+/// Literal zero and large values are retained: this reader alone proves neither positivity nor
+/// count fit.
 ///
 /// # Errors
 /// Returns a stable message for a non-tensor type or a top-level shape that is neither a
-/// literal nor a tuple. A top-level runtime expression is rejected rather than assumed rank one.
+/// literal, runtime extent, nor tuple. A top-level runtime extent is a rank-one dimension;
+/// other symbolic expressions are not assumed to have a known rank. Tuple entries are
+/// classified without recursion, so a nested tuple is nonliteral rather than extra axes.
 ///
 /// # Panics
 /// Panics when a type or referenced index ID is outside the supplied validation arenas.
@@ -60,6 +66,7 @@ pub(crate) fn tensor_dims(
     };
     match validation.types.get_index(*shape) {
         IndexExpr::Literal(count) => Ok(vec![Dim::Literal(*count)]),
+        IndexExpr::Runtime(_) => Ok(vec![Dim::Runtime]),
         IndexExpr::Tuple(dims) => Ok(dims
             .iter()
             .map(|&dim| match validation.types.get_index(dim) {
@@ -76,7 +83,8 @@ pub(crate) fn tensor_dims(
 ///
 /// # Errors
 /// Propagates `tensor_dims` failures or returns `NON_LITERAL_DIM_MESSAGE` for any nonliteral
-/// tuple entry. No symbolic index arithmetic is evaluated.
+/// dimension, whether a top-level runtime extent or a nonliteral tuple entry. No symbolic
+/// index arithmetic is evaluated.
 ///
 /// # Panics
 /// Panics under the same invalid-arena-ID conditions as `tensor_dims`.
@@ -107,6 +115,8 @@ pub(crate) fn tensor_literal_dims(
 pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     let mut product: u64 = 1;
     let mut has_runtime_dim = false;
+    // A runtime extent does not hide a known invalid literal extent. Scan all known factors
+    // before returning the runtime refusal that ABI callers may convert into their sentinel.
     for dim in dims {
         match dim {
             Dim::Runtime => has_runtime_dim = true,
@@ -152,17 +162,21 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
 
 /// Whether a scalar layout is admitted as the element of a device tensor view.
 ///
-/// The shared scalar ABI can describe native `f64` values, but the device-view
-/// transport has not proved their storage and target handling. Keep that path
-/// closed until it has an end-to-end representation.
+/// Explicit `f64` uses the same eight-byte cell representation as the shared scalar ABI. This is
+/// target-neutral transport admission; selected backends still enforce their own native-width
+/// capability and must refuse rather than narrow or emulate unsupported `f64`.
 pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
-    layout != MirScalarLayout::F64 && is_kernel_element_layout(layout)
+    is_kernel_element_layout(layout)
 }
 
 /// Whether a semantic type is the unsized `fractus` default, following aliases.
 ///
 /// Its inferred `f64` layout is not an explicit f64 representation and must not
-/// be treated as a supported kernel storage scalar.
+/// be treated as a supported kernel storage scalar. This follows aliases only; an explicitly
+/// sized numeric type, option, or tensor containing `fractus` is not the bare default.
+///
+/// # Panics
+/// Panics for type IDs outside the validation arena. Followed alias chains must terminate.
 pub(crate) fn is_default_fractus_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     let mut semantic = ty.semantic_id();
     loop {

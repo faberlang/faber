@@ -1,7 +1,8 @@
 //! Hand-built artifact fixtures shared by this crate's codec and integrity tests.
 //!
 //! Constructors allocate fresh owned HIR, type snapshots, symbol strings, and side tables with the
-//! current unit version/shape header. They do not lex, parse, analyze, read files, or launch tools.
+//! current unit version/shape header; obtaining the shape hash may initialize its process-wide
+//! cache. They do not lex, parse, analyze, read files, or launch tools.
 //! Identity numbers are fixture-local and must remain coherent when a test mutates a table. The
 //! fixtures are structurally valid inputs to the format checks, not evidence of typechecked or
 //! executable programs; content hashes, paths, spans, and analysis stamps are synthetic.
@@ -9,7 +10,9 @@
 //! Positive round trips and deliberately corrupted copies in the companion artifact, decode,
 //! MessagePack, package, and validation tests exercise the actual codec/validator boundaries.
 //! Constructors do not run those checks themselves; the copy-into fixture deliberately panics if
-//! the base fixture stops placing a function first.
+//! the base fixture stops placing a function first. Use `crate::encode` followed by `crate::decode`
+//! to exercise header and integrity gates: a direct serde round trip alone proves only field
+//! serialization, not reference validity or reconstructed compiler behavior.
 
 #![cfg(test)]
 
@@ -29,14 +32,17 @@ use std::collections::BTreeMap;
 ///
 /// The item has `HirId(0)` and `DefId(0)` and its name is `Symbol(0)` in the returned interner.
 /// `None` return/error types, body, and entry describe absent fixture syntax, not completed
-/// semantic typing. Presentation retains only a synthetic module-end anchor; all analysis tables
-/// start empty or at their defaults. `TypeTable::new()` supplies the normal initial types before
-/// snapshotting.
+/// semantic typing. Presentation retains only a synthetic module-end anchor. Most analysis tables
+/// start empty or at their defaults, but the function has a required eligibility row recording
+/// `Unproven` with reason `MissingBody` and no dependencies. This satisfies the table's coverage
+/// requirement without claiming a kernel proof. `TypeTable::new()` supplies the normal initial
+/// types before snapshotting.
 ///
 /// The `"abc123"` content hash, `"test.faber"` path, default spans, and stamp 42 are fixed
 /// placeholders, not a digest or analysis run. The header uses `SCHEMA_VERSION` and
 /// `wire_shape_hash()` rather than pinning an obsolete format version. Returns a fresh value for
-/// callers to mutate independently.
+/// callers to mutate independently. The second interner string, `"test"`, is spare fixture data;
+/// there is no executable module entry, CLI program, conversation constructor, or entry fact row.
 pub(crate) fn stub_artifact() -> HirArtifact {
     let item = HirItem {
         annotations: Vec::new(),
@@ -100,6 +106,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let types = TypeTable::new();
@@ -140,6 +147,8 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         contract_roles: crate::artifact::ContractRolesWire::default(),
         kernel_requirements: crate::artifact::KernelRequirementsWire::default(),
         kernel_eligibility: crate::KernelEligibilityWire {
+            // Eligibility coverage is checked even for bodiless functions. Absence of a row is
+            // malformed carriage, whereas an explicit unproven row records the missing evidence.
             functions: vec![(
                 DefId(0),
                 crate::FunctionEligibilityWire {
@@ -165,9 +174,10 @@ pub(crate) fn stub_artifact() -> HirArtifact {
 /// The first imported member has an alias and the second has none, so round trips can distinguish
 /// member names, binding names, ordering, and the `selective` marker. `target == None` marks an
 /// ordinary compiler-resolved import rather than a target-native one. Symbols use this interner;
-/// the import item and member definitions use distinct user-range IDs. No library is resolved or
-/// acquired. This constructs the current schema only and makes no older-schema compatibility
-/// guarantee.
+/// the import item and member definitions use distinct user-range IDs. Replacing the interner
+/// retains the base function's name at `Symbol(0)`; callers adding further symbols must extend this
+/// same table. No library is resolved or acquired. This constructs the current schema only and
+/// makes no older-schema compatibility guarantee.
 pub(crate) fn selective_import_artifact() -> HirArtifact {
     use radix_hir::HirImportItem;
     use radix_types::USER_DEF_ID_BASE;
@@ -217,6 +227,9 @@ pub(crate) fn selective_import_artifact() -> HirArtifact {
 /// Statement/expression IDs are distinct; expression types deliberately remain `None`. This pins
 /// serialization and recursive identity validation for both operands, not the semantic legality or
 /// runtime behavior of copying a string into a function path. The block has no tail expression.
+/// The base fixture's eligibility row remains `Unproven`/`MissingBody` even after adding this body;
+/// no eligibility analysis or typechecking recomputes semantic facts here. Tests needing analyzed
+/// behavior must obtain a real analyzed module rather than treating this fixture as one.
 ///
 /// # Panics
 ///

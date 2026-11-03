@@ -15,6 +15,8 @@
 //! detail names the broken rule; this module performs no I/O and mutates
 //! nothing.
 
+use std::collections::HashSet;
+
 use super::SHA256_IDENTITY_PREFIX;
 use super::device::FmirSessionSection;
 use super::distributed::FmirDistributedExecutionSection;
@@ -636,8 +638,9 @@ fn validate_wire_graph(
         })
         .map(|launch| launch.id)
         .collect();
+    let reachable = wire_reachable_from_roots(wire);
     for producer in &producers {
-        if !wire_reachable_from_root(wire, *producer) {
+        if !reachable.contains(producer) {
             return Err(wire_invalid(format!(
                 "launch {producer} produces a value but is not reachable from any root (missing dependency)"
             )));
@@ -646,23 +649,21 @@ fn validate_wire_graph(
     Ok(())
 }
 
-/// Whether a launch is reachable from some declared root by following the
-/// carried dependency edges (worklist traversal over the edge list).
-fn wire_reachable_from_root(wire: &WireDeviceProgram, launch: u32) -> bool {
-    let mut seen = wire.roots.clone();
-    let mut frontier = wire.roots.clone();
+/// The launches reachable from some declared root by following the carried
+/// dependency edges (worklist traversal over the edge list). Computed once
+/// for every producer: a per-producer traversal rescans the whole edge list
+/// per frontier node, which is quadratic in the edge count on large programs.
+fn wire_reachable_from_roots(wire: &WireDeviceProgram) -> HashSet<u32> {
+    let mut seen: HashSet<u32> = wire.roots.iter().copied().collect();
+    let mut frontier: Vec<u32> = wire.roots.clone();
     while let Some(current) = frontier.pop() {
-        if current == launch {
-            return true;
-        }
         for edge in &wire.dependencies {
-            if edge.producer == current && !seen.contains(&edge.consumer) {
-                seen.push(edge.consumer);
+            if edge.producer == current && seen.insert(edge.consumer) {
                 frontier.push(edge.consumer);
             }
         }
     }
-    false
+    seen
 }
 
 /// Depth-first back-edge detection over the carried dependency edges.

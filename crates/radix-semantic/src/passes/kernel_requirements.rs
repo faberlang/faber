@@ -1,41 +1,37 @@
-//! Per-target kernel requirements: the integer-range proofs and capability
-//! rows that decide whether a `@ kernel` body or a `fac machina` region
-//! (en `do device`) may run on each portable device backend.
+//! Infer portable-device numeric requirements beside one module's typed HIR.
 //!
-//! Ownership: this pass records admission facts beside the typed HIR of one
-//! module. Per device target it infers which numeric carriers a body uses,
-//! which exact ranges its integer arithmetic can produce, which stores and
-//! intermediates are proven to fit, and which kernels it reaches, and derives
-//! one verdict per target from those facts. It deliberately does not own
-//! language legality — host effects, kernel-call legality, and the recursion
-//! and call-graph facts consumed here live in `kernel_legality` — nor region
-//! enumeration and capture classification (`device_region`), nor the numeric
-//! model itself: the pass never changes Faber arithmetic and never lowers a
-//! runtime check. The device emitters and the MIR device metadata read the
-//! report and refuse by name.
+//! This pass owns width and store-policy rows, integer interval propagation,
+//! launch-time range conditions, and per-target refusals for kernel functions,
+//! kernel methods, and outermost `fac machina` (`do device`) regions. It does
+//! not rewrite HIR, implement arithmetic, lower guards, or establish host-free
+//! legality. `kernel_legality` supplies the local kernel call graph and cycle
+//! set; `device_region` owns region discovery and capture classification.
 //!
-//! Boundary: input is a typechecked module — the HIR tree, type table,
-//! resolver, and interner of one file — plus the legality pass's
-//! recursive-kernel set and kernel call graph, and the typechecker's tensor
-//! edge-policy table (a custom `limes` policy names callback kernels whose
-//! bodies are folded into the caller's rows). Output is a
-//! `KernelRequirementsReport` — one `KernelTargetRequirement` row per
-//! kernel and per region for each entry of `DEVICE_TARGETS` — and, through
-//! `language_errors`, the small failure subset that is a language rule
-//! rather than a capability fact. The pass only constructs data: it mutates
-//! no input, performs no I/O, and never fails; every refusal is a recorded
-//! row.
+//! `check` expects typechecked HIR with folded module constants, its matching
+//! resolver, type/index arenas and interner, and the tensor edge-policy table
+//! from that analysis. All `DefId`, `TypeId`, `IndexId`, `HirId`, and `Symbol`
+//! values remain local to those inputs. Custom `limes` callbacks are analyzed
+//! with call-site coordinate ranges; private helpers may be reanalyzed with
+//! constant arguments before call-graph requirements are propagated.
 //!
-//! The numeric contract being checked is the device scope of
-//! `docs/design/numeric-model.md`: exact integer arithmetic computes the
-//! exact value, and every intermediate must fit the host's 64-bit integer
-//! range on every target; a `d64` intermediate rides a 128-bit carrier and
-//! traps beyond it at run time. Sixty-four-bit integers and `d64` are legal
-//! kernel values, so a device that cannot carry them refuses the kernel as a
-//! per-target capability fact, never as a check error. A trapping store that
-//! is not statically proven safe stays recorded as an explicit requirement:
-//! its device lowering must be a guarded store whose error flag the host
-//! reads, and until that lowering exists the device path stays closed.
+//! The output is a side table, including rows for refused bodies. Each body
+//! gets one row per `DEVICE_TARGETS` entry in that order, with `admitted` equal
+//! to `failures.is_empty()`. Admission is only this pass's numeric/call-graph
+//! verdict, conditional on recorded extent obligations: it proves neither
+//! backend availability, complete device lowerability, nor a successful launch.
+//! Unknown ranges are not guessed. Checks record a launch condition or refusal
+//! where a bound is required; `language_errors` separately projects selected
+//! failures into structured semantic errors, including unproven exact stores.
+//!
+//! The semantic coordinator in `crate::analyze_with_cli` runs this after
+//! typechecking, constant folding, and the legality walk, before execution-
+//! oriented HIR transforms. Analyzed-HIR artifact assembly in `radix-module`
+//! carries kernel rows but not region rows. `radix-mir-lower` copies denied
+//! backend verdicts into MIR device metadata; later consumers still own their
+//! own validation and capability checks. This pass borrows inputs read-only,
+//! constructs local data, and performs no file I/O, process launch, or device
+//! execution. Invalid arena handles are compiler contract violations, not
+//! recoverable source diagnostics.
 
 use crate::{
     NumericWidth, Primitive, ResolvedTensorEdgePolicy, Resolver, SemanticError, SemanticErrorKind,
@@ -53,30 +49,33 @@ use radix_target::Target;
 use radix_types::{IndexExpr, IndexId, evaluate_index_dimension};
 use serde::{Deserialize, Serialize};
 
-/// The device backends every kernel and device region is reported for.
-/// Owned by [`Target`], in the load-bearing report order; every
-/// `target_reports` list in this module follows it, and `device_target_index`
-/// relies on the membership.
+/// Device policy targets, in report order: AMD, Metal, then WGSL.
+///
+/// Mirrors [`Target::DEVICE_TARGETS`]. `check` emits all three rows regardless
+/// of compiled-in backend features or available hardware; membership is not
+/// an availability check. Internal target-index lookups require this order.
 pub const DEVICE_TARGETS: [Target; 3] = Target::DEVICE_TARGETS;
 
 /// Full analysis result for the kernels and device regions of one source
 /// module: one [`KernelRequirement`] per kernel function or kernel method, in
 /// module item order, and one [`DeviceRegionRequirement`] per `fac machina`
-/// block.
+/// block outside another device region, in discovery order.
 ///
 /// The report is a side table: nothing in it rewrites the HIR or the types,
 /// and rows exist for refused bodies too — `admitted` carries the verdict.
 /// The analysis runs for every compilation target, not only device ones: the
-/// verdicts name device backends, not the configured output. The `Default`
-/// value is the empty report a module gets when earlier analysis failed and
-/// this pass was skipped.
+/// verdicts name device backends, not the configured output. An empty report
+/// can mean that the module contains no kernels or regions, or that the
+/// coordinator skipped this pass after an earlier error. `Default` does not
+/// distinguish those cases and is not evidence of successful analysis.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KernelRequirementsReport {
     /// The module's kernels, in module item order.
     pub kernels: Vec<KernelRequirement>,
-    /// One row per `fac machina` (en `do device`) region of the module's host
-    /// code. A local fact: the module artifact and the FHIR wire read
-    /// `kernels` only.
+    /// One row per outermost `fac machina` (`do device`) region of the
+    /// module's host code, in discovery order. Nested regions get no separate
+    /// row; legality diagnoses them. Analyzed-HIR artifact serialization
+    /// carries `kernels` only, so loaded artifacts have an empty region list.
     pub regions: Vec<DeviceRegionRequirement>,
 }
 
@@ -94,8 +93,9 @@ pub struct DeviceRegionRequirement {
     /// `device_region` module; carried here beside the rows because the
     /// `faber check --device` report prints both.
     pub facts: super::device_region::RegionFacts,
-    /// Host syncs the block performs. Zero for every region that checks: a
-    /// device read at the top of the block is refused by name.
+    /// Reserved host-synchronization count, currently always set to zero.
+    /// This pass does not count synchronizations or certify the absence of
+    /// device reads; the separate region-legality walk diagnoses those reads.
     pub host_syncs: u32,
 }
 
@@ -103,8 +103,9 @@ pub struct DeviceRegionRequirement {
 /// target. A kernel can be legal Faber while a particular device rejects it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelRequirement {
-    /// The kernel's definition. Module-local: it indexes this module's HIR
-    /// and type arenas, and is remapped when a module artifact is loaded.
+    /// The kernel's definition in the accompanying HIR and resolver, not a
+    /// vector index or persistent identity. Artifact loading remaps it with
+    /// the other definition references.
     pub def_id: DefId,
     /// The function's (or method's) source name, resolved through the
     /// module's interner.
@@ -117,34 +118,44 @@ pub struct KernelRequirement {
     pub target_reports: Vec<KernelTargetRequirement>,
 }
 
-/// Target-local facts used by reports and product admission: what one body
-/// needs and why this target can or cannot run it.
+/// Target-local numeric and call-graph facts used by reporting and admission.
 ///
-/// `admitted` is exactly `failures.is_empty()`; producers keep that identity
-/// and consumers may rely on it.
+/// `check` and the row-merging helpers set `admitted` to
+/// `failures.is_empty()`. Callers constructing or mutating these public fields
+/// must preserve that identity. An admitted row still requires its extent
+/// conditions to hold and is not a backend availability or lowering proof.
+/// Fact lists are deduplicated by value while retaining first-seen order,
+/// not sorted; spans may originate in a transitive callee's body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelTargetRequirement {
     /// The device backend this row describes.
     pub target: Target,
-    /// Whether the body can run on this target: true exactly when `failures`
-    /// is empty.
+    /// Whether this pass found no refusal on this target: true exactly when
+    /// `failures` is empty, conditional on all `extent_conditions` holding.
     pub admitted: bool,
     /// Whether this kernel, or any kernel it transitively calls, sits on a
     /// call cycle. Recursion is language-legal; every device row refuses it.
     pub recursive: bool,
-    /// Direct and transitive kernel callees. Their individual rows retain
-    /// argument-dependent extent conditions without flattening foreign axes.
+    /// Direct and transitive kernel callees, in call-graph traversal order,
+    /// excluding definitions used as custom policy callbacks. Empty for
+    /// region rows, which do not receive call-graph propagation.
     pub callees: Vec<DefId>,
-    /// Numeric carriers the signature and body use, with each one's store
-    /// policy.
+    /// Numeric carriers observed in the signature, body, and propagated
+    /// callees, with their store policies. Empty means none were recorded,
+    /// not that the body is lowerable without further checks.
     pub widths: Vec<KernelWidthRequirement>,
-    /// Launch-time obligations: ranges over tensor extents (or bound kernel
-    /// parameters) that a launch must satisfy for the proven facts to hold.
+    /// Launch-time obligations over tensor extents or kernel parameters.
+    /// Callee conditions are also copied here without substituting actual
+    /// arguments for formal IDs; consumers must retain their definition and
+    /// index context. Empty means no condition was recorded, not that an
+    /// unconditional execution proof was produced.
     pub extent_conditions: Vec<KernelExtentCondition>,
-    /// Stores not proven to fit and not reduced by a word policy; each needs
-    /// the guarded-store device lowering.
+    /// Stores not proven to fit and not reduced by a word policy; each
+    /// records a guarded-store requirement. Specialized-row merging unions
+    /// these facts independently of its failure intersection.
     pub trapping_stores: Vec<KernelTrappingStore>,
-    /// Why this target refuses the body, one row per reason.
+    /// Distinct recorded refusal reasons. Empty makes this row admitted;
+    /// it does not imply that other compiler phases accepted the body.
     pub failures: Vec<KernelRequirementFailure>,
 }
 
@@ -152,7 +163,8 @@ pub struct KernelTargetRequirement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelWidthRequirement {
     /// Where the requirement came from: a parameter, local, expression, or
-    /// the synthesized row of a lane-coordinate binder.
+    /// synthesized lane-coordinate row. A declaration without an initializer
+    /// or body can use `Span::default()`; propagated rows retain callee spans.
     pub span: Span,
     /// Value family: `Numerus` (integer) or `Fractus` (float).
     pub primitive: Primitive,
@@ -168,28 +180,28 @@ pub struct KernelWidthRequirement {
 /// and part of the per-target lane capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KernelNumericPolicy {
-    /// A trapping (exact) cell: arithmetic computes the exact value and the
-    /// store checks it against the slot's range.
+    /// An ordinary numeric cell without a word or policy-float modifier.
+    /// For integers, the computed exact value must fit the destination range.
     Exact,
     /// A `wrapping<W>` modular word: the exact value reduces modulo the
     /// carrier once, at the store.
     Wrapping,
-    /// A `saturating<W>` word: the exact value clamps to the carrier bounds
-    /// at the store. Its device store lowering is not built, so every target
-    /// row defers it.
+    /// A `saturating<W>` word whose store clamps to the carrier bounds.
+    /// This pass records deferred lowering for every target row using one.
     Saturating,
-    /// A policy-float cell (`Type::PolicyFloat`): a float store with its own
-    /// rounding policy. No device target carries one.
+    /// A policy-float cell (`Type::PolicyFloat`), recorded separately from
+    /// an ordinary float so consumers can retain its rounding-policy origin.
     PolicyFloat,
 }
 
-/// A launch-time obligation: `range` — which names at least one symbolic
-/// extent or kernel parameter — must lie inside `[minimum, maximum]` for the
-/// kernel's proven facts to hold on that target.
+/// A launch-time obligation: `range` must lie inside the inclusive interval
+/// `[minimum, maximum]` for the kernel's range proof to hold on that target.
+/// Conditions produced by `check` name a symbolic extent or kernel parameter;
+/// constructing this public carrier does not validate that property.
 ///
-/// Recording the condition is this pass's whole job: enforcing it (refusing
-/// a violating launch) belongs to the launcher. A body no launch can satisfy
-/// is not admitted at all.
+/// Recording the condition is this pass's whole job: enforcing it belongs to
+/// the launcher. This value does not bind formal parameters to actual launch
+/// arguments and does not record whether a condition has been enforced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KernelExtentCondition {
     /// The source span the condition protects: an index, a store, a shift,
@@ -203,8 +215,11 @@ pub struct KernelExtentCondition {
     pub maximum: i128,
 }
 
-/// Inclusive bounds over exact values. Symbolic terms point into the same
-/// type-table index arena as the module's tensor shapes.
+/// Inclusive bounds over exact integer values, including symbolic endpoints.
+/// `Shape` terms refer to the module's type-table index arena; `Parameter`
+/// terms refer to a kernel's formal definitions in the same semantic state.
+/// These IDs are not portable without arena/definition remapping. This public
+/// carrier performs no ordering or range validation on construction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KernelValueRange {
     /// Inclusive lower bound.
@@ -229,14 +244,17 @@ pub enum KernelRangeExpr {
     Subtract(Box<Self>, Box<Self>),
     /// Product of the endpoints.
     Multiply(Box<Self>, Box<Self>),
-    /// Floor division, matching Faber `/`.
+    /// Floor division of the left term by the right, matching Faber `/`.
+    /// The producer must establish a nonzero divisor where a bound is used;
+    /// constructing this expression does not enforce that requirement.
     FloorDivide(Box<Self>, Box<Self>),
     /// The smaller endpoint (a `minimus` join or an interval merge).
     Minimum(Box<Self>, Box<Self>),
     /// The larger endpoint (a `maximus` join or an interval merge).
     Maximum(Box<Self>, Box<Self>),
-    /// A kernel parameter named by its definition. The value is unknown at
-    /// check time; the term only makes sense inside a launch-time condition.
+    /// A kernel parameter named by its module-local definition, not its
+    /// positional argument index. Launch-time evaluation must supply the
+    /// corresponding actual value; no default value is implied.
     Parameter(DefId),
 }
 
@@ -244,9 +262,10 @@ pub enum KernelRangeExpr {
 ///
 /// The requirement is explicit because the device must lower such a store as
 /// a guarded one — raising the implicit-store trap through the error flag the
-/// host reads at the launch boundary — instead of wrapping silently. This
-/// pass only records the row; the guarded store is not part of the built
-/// device surface, so such a body keeps every device target closed.
+/// host reads at the launch boundary — instead of wrapping silently. Ordinary
+/// body analysis pairs it with `OptionFRequired`, which closes every target
+/// and projects to a semantic error. Specialization merging unions these
+/// requirements separately from its intersection of failure reasons.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelTrappingStore {
     /// The store's source span.
@@ -255,10 +274,11 @@ pub struct KernelTrappingStore {
     pub width: NumericWidth,
 }
 
-/// Why a device cannot admit the body under the portable profile. Variants
-/// are facts, not diagnostics: only failures that are impossible on every
-/// target become check-time errors; backend width support remains a
-/// per-target capability fact.
+/// Refusal reasons recorded by this pass, not pre-rendered diagnostics.
+/// `language_errors` promotes intermediate/range failures and unproven exact
+/// stores to semantic errors; width support, recursion, guard capability,
+/// and deferred policies remain per-target facts. A refusal can reflect a
+/// conservative interval rather than a failure on every concrete execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KernelRequirementFailure {
     /// The kernel, or a kernel it transitively calls, sits on a call cycle.
@@ -270,12 +290,11 @@ pub enum KernelRequirementFailure {
         /// The refused kernel's definition.
         callee: DefId,
     },
-    /// The target's emitter does not carry this integer or `d64` width, or an
-    /// expression needs a lane of that width. A capability refusal by name
-    /// (never a check error): 64-bit integers and `d64` are legal kernel
-    /// values. Metal carries them (`long` / `ulong` lanes, and `d64` in a
-    /// 128-bit carrier); WGSL and AMD refuse them until their emitters
-    /// emulate 64-bit lanes.
+    /// An integer or `d64` width is outside this target's portable policy,
+    /// or an expression needs a wider lane that is not accepted as native.
+    /// This is a capability refusal, not a language error. The target policy
+    /// permits wide values on Metal but not AMD or WGSL; the row does not
+    /// inspect compiled-in emitters or hardware support.
     UnsupportedIntegerWidth {
         /// Where the width is needed.
         span: Span,
@@ -289,27 +308,31 @@ pub enum KernelRequirementFailure {
         /// The width no lane of this target carries.
         width: NumericWidth,
     },
-    /// The exact range of an integer intermediate is provably beyond the
-    /// host's 64-bit integer range — or, for `d64`, a constant operation is
-    /// provably beyond its 128-bit carrier. A language rule: no target
-    /// computes it.
+    /// An integer intermediate's interval exceeds the host's 64-bit
+    /// envelope, generated address arithmetic exceeds its device envelope,
+    /// or a constant `d64` operation overflows its 128-bit carrier. Projected
+    /// as a language error; this is not necessarily an always-failing value.
     IntermediateOutOfRange {
         /// The offending expression.
         span: Span,
-        /// The proven-too-wide range.
+        /// The rejected interval. For a constant `d64` carrier overflow,
+        /// this is the diagnostic marker `[-i128::MAX, i128::MAX]`, not the
+        /// unrepresentable computed value.
         range: KernelValueRange,
     },
-    /// A store's value is provably outside the destination cell. A language
-    /// rule: the store traps on every path, so the body is refused.
+    /// A store's interval is disjoint from its destination range, or has a
+    /// fixed endpoint outside it. An interval endpoint outside the slot does
+    /// not prove that every concrete store traps. Projected as a language
+    /// error when a matching-span width row is available.
     StoreOutOfRange {
         /// The store.
         span: Span,
         /// The proven-not-fitting range.
         range: KernelValueRange,
     },
-    /// An integer extent has neither a proof that it fits the envelope nor a
-    /// refutation, and names nothing a launch could check — so the body is
-    /// refused rather than admitted on faith. A language rule.
+    /// An integer range cannot be proven within the required envelope and
+    /// supplies no usable launch-time bound. Covers unknown ranges as well
+    /// as arithmetic whose bound cannot be established; a language error.
     UnsupportedIntegerRange {
         /// The unprovable expression.
         span: Span,
@@ -340,38 +363,45 @@ pub enum KernelRequirementFailure {
     /// device must lower it as a guarded store that raises the implicit-store
     /// trap through the host-read error flag. That lowering is not part of
     /// the built device surface, so the requirement stays explicit and the
-    /// device path stays closed.
+    /// device path stays closed. `language_errors` also projects this
+    /// requirement as an unproven trapping-store error.
     OptionFRequired {
         /// The store.
         span: Span,
         /// The destination cell's width.
         width: NumericWidth,
     },
-    /// A generic limes callback is unresolved until a concrete specialization.
+    /// A generic `limes` callback is unresolved until a concrete specialization.
     TensorEdgePolicyDeferred {
         /// The policy call.
         span: Span,
     },
 }
 
-/// Issue: an exact intermediate is provably beyond the 64-bit integer range
-/// or, for `d64`, a constant operation is provably beyond the 128-bit carrier.
+/// Diagnostic issue for a rejected integer intermediate or address range,
+/// or a constant `d64` carrier overflow. `language_errors` supplies `extent`.
 pub const ISSUE_WIDE_INTERMEDIATE: &str = "nucleum_wide_intermediate";
-/// Issue: an integer extent has no proof that it fits the envelope.
+/// Diagnostic issue for an integer range lacking a usable envelope proof.
+/// `language_errors` supplies `extent = "unknown"`.
 pub const ISSUE_EXTENT_UNPROVEN: &str = "nucleum_extent_unproven";
-/// Issue: a store is neither provably in range nor a wrapping/saturating cell.
+/// Diagnostic issue for a rejected or unproven exact store.
+/// `language_errors` supplies the destination's Faber width marker as `width`.
 pub const ISSUE_TRAPPING_STORE: &str = "nucleum_trapping_store";
 
-/// The language-rule subset of the requirement report as check-time
-/// diagnostics. Every other failure kind stays a per-target capability fact:
-/// the report still describes what each device refuses, while these rules are
-/// refused on every path (`faber check`, `run`, and every emit target).
+/// Project selected requirement failures into structured semantic errors.
 ///
-/// Each kernel's and each region's first target row supplies the rows;
-/// per-target widths, wrapping policy, and recursion are not language rules
-/// and stay in the report. Diagnostics are deduplicated by `(issue, span)`,
-/// and each carries its `issue` identity and named arguments rather than
-/// message prose.
+/// Reads only the first target row of each kernel, then each region. Reports
+/// from `check` share the relevant failures across targets; manually assembled
+/// reports must preserve that agreement. Missing first rows are skipped, and
+/// a report with no projectable failures returns an empty vector.
+///
+/// Intermediate/range failures and unproven trapping stores are projected;
+/// `StoreOutOfRange` needs a width row at the same span and is skipped without
+/// one. Other failures remain capability facts. Each result is a
+/// `SemanticErrorKind::LoweringError` with an `issue` and named arguments,
+/// deduplicated by `(issue, span.start, span.end)` in first-seen order.
+/// Different arguments at the same issue/span do not produce another error.
+/// The report is not mutated, and this function performs no I/O.
 #[must_use]
 pub fn language_errors(report: &KernelRequirementsReport) -> Vec<SemanticError> {
     let mut errors = Vec::new();
@@ -409,10 +439,13 @@ pub fn language_errors(report: &KernelRequirementsReport) -> Vec<SemanticError> 
     errors
 }
 
-/// One language-rule diagnostic row: issue, span, and its named arguments.
+/// One language-rule diagnostic row before conversion to `SemanticError`.
 struct LanguageDiagnostic {
+    /// Stable issue identity, also used in diagnostic deduplication.
     issue: &'static str,
+    /// Source byte range reported to the caller.
     span: Span,
+    /// Named rendering inputs; empty means the issue requires no extra data.
     args: Vec<(&'static str, String)>,
 }
 
@@ -470,8 +503,9 @@ fn store_width(span: Span, widths: &[KernelWidthRequirement]) -> Option<NumericW
         .map(|row| row.width)
 }
 
-/// Render a value range as the diagnostic `extent`: exact endpoints print as
-/// digits, a symbolic axis prints as `shape`, and anything else is `unknown`.
+/// Render the diagnostic `extent`: fully constant endpoints as `min..max`,
+/// any symbolic axis or parameter as `shape`, and other unevaluable arithmetic
+/// as `unknown`. The label is not a serialization of the endpoint expression.
 fn extent_label(range: &KernelValueRange) -> String {
     if let (Some(minimum), Some(maximum)) = (constant(&range.minimum), constant(&range.maximum)) {
         return format!("{minimum}..{maximum}");
@@ -486,7 +520,15 @@ fn extent_label(range: &KernelValueRange) -> String {
 /// keyed by definition. A kernel with no tier word maps to
 /// [`KernelTier::Default`]. The module-artifact loader re-derives this from
 /// the loaded HIR annotations, because the serialized requirement wire
-/// carries no tier.
+/// carries no tier. Only top-level kernel functions and struct kernel methods
+/// are collected; a module without them returns an empty map. `interner`
+/// must resolve the symbols in the supplied HIR. No input is mutated and no
+/// annotations are validated or diagnosed here.
+///
+/// # Panics
+///
+/// Panics if an annotation symbol resolved by the tier reader is out of
+/// bounds for `interner`.
 #[must_use]
 pub fn declared_kernel_tiers(
     hir: &radix_hir::HirModule,
@@ -518,25 +560,31 @@ pub fn declared_kernel_tiers(
 }
 
 impl KernelRequirementsReport {
-    /// Record each kernel's declared tier on its row. The walk itself is
-    /// tier-blind (every row starts at `KernelTier::Default`), so the caller
-    /// stamps tiers afterwards — both after `check` and when a module
-    /// artifact is loaded.
+    /// Stamp each existing kernel row with its tier from `tiers`.
+    ///
+    /// Keys must use this report's definition namespace. A missing key resets
+    /// the tier to `KernelTier::Default`; extra keys are ignored. This does
+    /// not add rows or recompute admission, because the numeric walk is
+    /// tier-blind. Used after `check` and after artifact reconstruction.
     pub fn apply_tiers(&mut self, tiers: &FxHashMap<DefId, KernelTier>) {
         for kernel in &mut self.kernels {
             kernel.tier = tiers.get(&kernel.def_id).copied().unwrap_or_default();
         }
     }
 
-    /// One kernel's row, by definition. `None` when this module declares no
-    /// such kernel — a host function, or a definition from another module.
+    /// Borrow the first row matching a definition from this report's module.
+    /// `None` means there is no row: the definition may be a host function,
+    /// foreign, or absent because analysis was skipped. Lookup is linear and
+    /// does not consult or mutate HIR.
     #[must_use]
     pub fn kernel(&self, def_id: DefId) -> Option<&KernelRequirement> {
         self.kernels.iter().find(|kernel| kernel.def_id == def_id)
     }
 
-    /// One kernel's row on one device target; `None` when the kernel is
-    /// unknown or the target is not a device backend.
+    /// Borrow a kernel's first row matching `target`.
+    /// `None` means the kernel or its target row is absent; reports produced
+    /// by `check` have rows only for `DEVICE_TARGETS`. The lookup does not
+    /// check whether a target backend is compiled in or usable.
     #[must_use]
     pub fn target(&self, def_id: DefId, target: Target) -> Option<&KernelTargetRequirement> {
         self.kernel(def_id)?
@@ -546,21 +594,35 @@ impl KernelRequirementsReport {
     }
 }
 
-/// Infer the requirement report for one typechecked module.
+/// Infer the requirement report for one typechecked module without rewriting it.
 ///
-/// `hir` is the module's typed HIR (an expression without a type is treated
-/// as an unknown range, never an error); `resolver`, `types`, and `interner`
-/// are the module's arenas. `recursive_kernels` and `kernel_calls` come from
-/// the legality pass, which already computed the complete local kernel call
-/// graph and its cyclic definitions. `tensor_edge_policies` carries the
-/// resolved `limes` policies, whose custom callbacks are analyzed with their
-/// caller.
+/// Supply coherent HIR, resolver, type/index arenas, interner, and tensor
+/// edge-policy facts from the same analysis. Module constants should already
+/// be folded. `recursive_kernels` and `kernel_calls` are the legality pass's
+/// cycle set and complete local kernel call graph. Type and alias projections
+/// followed here must terminate. Missing expression types are tolerated but
+/// may lose a range proof; they are not permission to bypass typechecking.
 ///
-/// The walk never fails: every kernel function and kernel method, and every
-/// top-level `fac machina` region, gets one target row per
-/// [`DEVICE_TARGETS`] entry, refusals included. Inputs are not mutated. A
-/// module with no kernels produces an empty report. Cost is one walk per
-/// kernel body plus the transitive closure of the kernel call graph.
+/// Every top-level kernel function, struct kernel method, and outermost
+/// device region gets a row for every [`DEVICE_TARGETS`] entry, including
+/// refusals. Nested regions receive no separate row. With neither kernels
+/// nor regions the result is empty. Kernel rows retain module item/method
+/// order, and regions retain discovery order. Tiers are read from the HIR
+/// annotations after numeric analysis; this function does not apply safe-mode
+/// tier policy itself.
+///
+/// Refusals are returned as data, not a `Result` or emitted diagnostics;
+/// call `language_errors` to obtain the semantic-error subset. Inputs are
+/// read-only and no external tools or files are used. Bodies can be walked
+/// again for constant-argument specializations and custom policy callbacks;
+/// call-graph propagation computes reachability separately for each kernel.
+///
+/// # Panics
+///
+/// Invalid type/index handles or symbols can panic in their accompanying
+/// arenas. Region reporting uses unsaturated `u32` counts, which can panic
+/// on overflow when overflow checks are enabled. These are not recovered
+/// into requirement failures.
 #[must_use]
 pub fn check(
     hir: &radix_hir::HirModule,
@@ -687,9 +749,9 @@ pub fn check(
         tensor_edge_policies,
         recursive_kernels,
     );
-    // Custom policy callbacks were folded into their callers' rows with
-    // call-site coordinates above; the call-graph summary below must not
-    // summarize them again from their context-free kernel rows.
+    // Call-site callback analysis has already contributed coordinate-seeded
+    // facts. Callback identities are excluded from the published callee list;
+    // the propagation step also receives them to classify missing summaries.
     let callback_defs: FxHashSet<DefId> = tensor_edge_policies
         .calls
         .values()
@@ -753,9 +815,13 @@ fn imported_int_const(resolver: &Resolver, object: &HirExpression, member: Symbo
     }
 }
 
-/// Exact integer value of a call argument used to seed an inlined private
-/// kernel callee, including an imported `module.CONST` value folded from its
-/// file interface. `resolver` supplies that imported value.
+/// Exact integer value recognized for private-kernel argument seeding.
+///
+/// Handles literals, folded module/imported constants, implicit conversions,
+/// negation, and checked `i128` arithmetic. `None` means unsupported input,
+/// missing imported data, division by zero, or arithmetic overflow. This
+/// helper currently uses Rust's truncating `checked_div`/`checked_rem`, unlike
+/// the floor-division transfer used by `binary_range`.
 fn kernel_constant_argument(
     expr: &HirExpression,
     const_values: &FxHashMap<DefId, i128>,
@@ -854,13 +920,16 @@ impl HirVisitor for KernelCallCollector<'_, '_> {
     }
 }
 
-/// Only kernels carrying the `publica` launch marker are launchable; a
-/// private kernel helper is inlined at its call sites, so a call with
-/// constant arguments proves the callee's parameter ranges. A callee is
-/// analyzed once per distinct constant argument tuple and those
-/// specializations are merged into its conservative row; a call site with a
-/// non-constant argument for an integer parameter keeps the conservative row
-/// instead.
+/// Seed private, nonrecursive helpers from direct path calls in kernel bodies.
+///
+/// Host bodies and method-call syntax are not scanned for seed tuples. A
+/// `publica` marker prevents seeding because host launches are not bounded by
+/// the local kernel call sites. Every recognized site must supply constants
+/// for all integer parameters; one incomplete site retains the original row.
+/// Each distinct complete tuple is reanalyzed, then `merge_seeded_target_report`
+/// replaces the original per-target facts. A helper with no recognized sites
+/// is unchanged; seeding is a single collection/reanalysis step, not an
+/// interprocedural constant-propagation fixed point.
 #[allow(clippy::too_many_arguments)]
 fn seed_constant_kernel_arguments(
     kernels: &mut [KernelRequirement],
@@ -982,14 +1051,19 @@ fn seed_constant_kernel_arguments(
     }
 }
 
-/// Merges the per-specialization reports of one private kernel callee that was
-/// analyzed once per distinct constant argument tuple.
+/// Merge the constant-argument specializations of one private kernel target row.
 ///
-/// A failure survives only when every seeded call shape produced it: a failure
-/// avoided by one tuple is an artifact of that tuple, not a property of the
-/// callee. Requirements are the union of what any call shape needs, and the
-/// conservative row keeps its identity and call graph, extended by any callee
-/// only the specialized shapes reached.
+/// Callers must supply rows for the same kernel and target; this is not
+/// validated. An empty `seeded` slice returns `conservative` unchanged. With
+/// seeds, failures are intersected using `same_seeded_failure`: range-bearing
+/// failures match by variant and span even when their payloads differ. The
+/// surviving payloads and requirement lists are deduplicated unions in seed
+/// order. A blocker found in only some specializations is therefore dropped.
+///
+/// Target identity, recursion, and the initial callee list come from the
+/// conservative row; seeded callees are appended if absent. Admission is
+/// recomputed from the intersected failures, independently of the unioned
+/// trapping-store facts. The inputs are not mutated.
 pub(super) fn merge_seeded_target_report(
     conservative: &KernelTargetRequirement,
     seeded: &[KernelTargetRequirement],
@@ -1189,11 +1263,10 @@ fn target_rows(
             if recursive {
                 target_failures.push(KernelRequirementFailure::RecursiveCall);
             }
-            // An exact intermediate beyond the portable 32-bit envelope needs
-            // a 64-bit lane, and a 32-bit lane would silently wrap it. A
-            // target whose emitter carries 64-bit integers computes one that
-            // is its expression's own type natively (`long` / `ulong`); every
-            // other intermediate, and every other target, refuses by name.
+            // A wide intermediate is accepted only when its expression type
+            // already holds the whole range and the target permits wide
+            // values. Do not assume that lowering widens a narrower source
+            // type merely because the mathematical result needs another lane.
             for (span, range, native) in wide_intermediates {
                 if *native && target.supports_wide_kernel_values() {
                     continue;
@@ -1322,7 +1395,7 @@ fn analyze_limes_callbacks(
     );
 }
 
-/// [`analyze_limes_callbacks`] with a descent guard: `active_callbacks`
+/// `analyze_limes_callbacks` with a descent guard: `active_callbacks`
 /// holds the callback definitions currently being analyzed, so a callback
 /// that reaches a policy already on the stack is recorded as a
 /// `RecursiveCall` instead of recursing forever.
@@ -1598,6 +1671,9 @@ impl HirVisitor for PolicyCallCollector<'_> {
 }
 
 /// Index of a kernel report's target within [`DEVICE_TARGETS`].
+///
+/// Panics for a non-device target. Callers use rows created by `target_rows`,
+/// which guarantees membership regardless of compiled-in backend features.
 fn device_target_index(target: Target) -> usize {
     DEVICE_TARGETS
         .iter()
@@ -1612,9 +1688,10 @@ fn device_target_index(target: Target) -> usize {
 /// [`Target::supports_wide_kernel_values`] holds; wrapping words only where
 /// [`Target::supports_wrapping_kernel_integers`] holds. A saturating width
 /// passes here but is separately refused by the deferred-lowering row
-/// `target_rows` adds. Floating point has `f32` everywhere and `f16`/`bf16` on device targets.
-/// There is no `f64` in the current portable AMD/Metal/WGSL rows. It is a legal kernel value;
-/// native CUDA and CPU routes do not use these portable rows. No target carries a policy float.
+/// `target_rows` adds. Floating point accepts `f32` everywhere and `f16`/`bf16`
+/// on device targets, without inspecting `requirement.policy` in that branch.
+/// There is no `f64` in these portable rows. These are policy-table decisions,
+/// independent of backend build features; they do not prove device execution.
 fn supports_width(target: Target, requirement: &KernelWidthRequirement) -> bool {
     match requirement.primitive {
         Primitive::Numerus => {
@@ -1680,9 +1757,16 @@ fn width_failure(requirement: &KernelWidthRequirement) -> KernelRequirementFailu
     }
 }
 
-/// Copy target blockers through the complete local kernel call graph. Extent
-/// requirements themselves stay attached to each callee's report row: a
-/// caller's actual arguments determine how the callee's formal axes bind.
+/// Propagate summaries over the complete local kernel call graph.
+///
+/// A snapshot of the pre-propagation rows makes the result independent of
+/// kernel iteration order. A DFS computes each kernel's distinct reachable
+/// definitions, then copies their widths, conditions, and trapping stores and
+/// records `CalleeNotAdmitted` for any refused or missing summary. Conditions
+/// retain formal parameter/index IDs; no call-argument substitution occurs.
+/// Callback definitions are omitted from `callees`; a missing callback summary
+/// is tolerated because call-site callback analysis already contributed facts.
+/// An existing callback summary still participates in the snapshot lookup.
 fn propagate_callee_requirements(
     kernels: &mut [KernelRequirement],
     calls: &FxHashMap<DefId, Vec<DefId>>,
@@ -1771,10 +1855,11 @@ fn propagate_callee_requirements(
     }
 }
 
-/// The portable 32-bit device envelope: tensor addressing, launch extents and
-/// the lane-coordinate carrier. A target without 64-bit lanes also refuses an
-/// exact integer intermediate beyond it.
+/// The smallest value in the portable device envelope: the `i32` minimum.
+/// Address and launch proofs use this envelope independently of wide values.
 const DEVICE_INTEGER_MIN: i128 = -2_147_483_648;
+/// The largest value in the portable envelope: the `u32` maximum. Signed
+/// coordinate contexts cap it further at `i32::MAX`.
 const DEVICE_INTEGER_MAX: i128 = 4_294_967_295;
 /// The host's 64-bit integer intermediate range, the union of the `i64` and
 /// `u64` value ranges: every exact integer intermediate must lie in it, on
@@ -1789,7 +1874,8 @@ const D64_STORE_SCALE: u32 = 8;
 /// only from constants, by `constant_d64`.
 #[derive(Debug, Clone, Copy)]
 enum D64Constant {
-    /// The value is `mantissa / 10^scale`, with `scale <= D64_STORE_SCALE`.
+    /// The value is `mantissa / 10^scale`. Multiplication can retain a scale
+    /// above `D64_STORE_SCALE` when no trailing zeros can be removed.
     Value(i128, u32),
     /// A constant operation provably exceeds the 128-bit carrier, so check
     /// time reports it instead of leaving the trap to the device.
@@ -1862,11 +1948,15 @@ fn normalize_d64_constant(mut value: i128, mut scale: u32) -> D64Constant {
 }
 
 /// The flow-sensitive walk over one kernel body or one device-region block.
-/// It computes an [`AbstractRange`] per binding (refined by conditions,
+/// It computes an `AbstractRange` per binding (refined by conditions,
 /// merged at joins), records the widths the body names, and turns every
 /// store and integer intermediate into a proof, a launch condition, or a
 /// refusal row. One instance owns the facts of exactly one body; shared
 /// module state (`types`, `facts`, `const_values`, …) is borrowed read-only.
+/// Only the scalar `ranges` map is cloned and joined at branches/backedges;
+/// coordinate vectors, parameter aliases, and range-only classifications are
+/// separate walk state, not components of those joins. This is a structural
+/// HIR walk, not a control-flow graph or a reachability analysis.
 struct BodyFacts<'a> {
     /// The module's type table.
     types: &'a TypeTable,
@@ -1926,7 +2016,9 @@ struct BodyFacts<'a> {
 }
 
 impl BodyFacts<'_> {
-    /// Walk a block's statements, then its tail expression if any.
+    /// Walk statements in HIR order, then the optional tail. Return and
+    /// break statements do not stop this structural scan, and the tail is
+    /// evaluated without an implicit return-slot check at this level.
     fn visit_block_stateful(&mut self, block: &HirBlock) {
         for stmt in &block.statements {
             self.visit_statement_stateful(stmt);
@@ -2062,6 +2154,12 @@ impl BodyFacts<'_> {
     /// Evaluate one expression: recurse over its operands, compute its
     /// abstract range, and record every requirement it creates — widths,
     /// intermediate checks, store checks, extent conditions, refusals.
+    ///
+    /// Families such as wrapping/saturating words reduce to their slot
+    /// interval here without claiming anything about exact intermediate
+    /// values. An observer triggers separate operand-tree checks before
+    /// ordinary evaluation; that ordering prevents a store-range abstraction
+    /// from hiding a wider intermediate used in a comparison or division.
     ///
     /// The returned range is the value as it exists *after* any store policy
     /// applied at this position (a checked narrowing returns the sub-range it
@@ -2374,10 +2472,10 @@ impl BodyFacts<'_> {
                 *op,
                 source,
                 coordinates,
-                group,
-                binding,
-                body,
-                identity,
+                group.as_deref(),
+                binding.as_ref(),
+                body.as_ref(),
+                identity.as_deref(),
             ),
             HirExpressionKind::Scan {
                 op,
@@ -2388,7 +2486,15 @@ impl BodyFacts<'_> {
                 binding,
                 body,
                 ..
-            } => self.evaluate_scan(expr, *op, source, coordinates, group, *binding, body),
+            } => self.evaluate_scan(
+                expr,
+                *op,
+                source,
+                coordinates,
+                group.as_deref(),
+                *binding,
+                body,
+            ),
             HirExpressionKind::Array(elements) => self.evaluate_array_elements(expr.id, elements),
             HirExpressionKind::Si {
                 cond,
@@ -2416,8 +2522,9 @@ impl BodyFacts<'_> {
                 })
             }
             HirExpressionKind::Dum(cond, body) => {
-                // A loop body may run zero or many times: only facts the
-                // body leaves unchanged survive the backedge.
+                // Loop-exit facts retain only unchanged incoming intervals.
+                // The body is scanned once here; it is not reanalyzed to a
+                // fixed point after a changed binding becomes unknown.
                 self.evaluate(cond);
                 let before = self.ranges.clone();
                 self.refine_condition(cond, true);
@@ -2633,19 +2740,21 @@ impl BodyFacts<'_> {
     /// - rank-1 `argmax` / `argmin`: `[0, E0 - 1]` (a symbolic `E0` becomes an
     ///   extent condition at the store, like a lane binder bound);
     /// - `count`: `[0, E0 * ... * Ek]`;
-    /// - `all` / `any`: a bool, the type range;
-    /// - every other operation (and a rank above one, a tuple, or a grouped
-    ///   reduction): the result type's range, which proves nothing narrower.
+    /// - `all` / `any`: no integer interval, because the result is boolean;
+    /// - every other operation (including higher-rank arg-extrema, tuples,
+    ///   and grouped results): the declared type's range. A grouped `count`
+    ///   also checks its result element stores against the source's total
+    ///   extent, without changing that declared result range.
     fn evaluate_reduction(
         &mut self,
         expr: &HirExpression,
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
         coordinates: &[(DefId, Symbol)],
-        group: &Option<Box<HirExpression>>,
-        binding: &Option<(DefId, Symbol)>,
-        body: &Option<HirBlock>,
-        identity: &Option<Box<HirExpression>>,
+        group: Option<&HirExpression>,
+        binding: Option<&(DefId, Symbol)>,
+        body: Option<&HirBlock>,
+        identity: Option<&HirExpression>,
     ) -> AbstractRange {
         use radix_hir::HirReductionOp as Op;
         if let Some(identity) = identity {
@@ -2654,7 +2763,7 @@ impl BodyFacts<'_> {
         if let (Some((binding, _)), Some(body)) = (binding, body) {
             // The term's `redde` returns the term, not the kernel result.
             let return_type = self.return_type.take();
-            self.visit_tensor_loop(source, coordinates, *binding, body, group.as_deref());
+            self.visit_tensor_loop(source, coordinates, *binding, body, group);
             self.return_type = return_type;
         } else {
             self.evaluate(source);
@@ -2730,11 +2839,11 @@ impl BodyFacts<'_> {
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
         coordinates: &[(DefId, Symbol)],
-        group: &Option<Box<HirExpression>>,
+        group: Option<&HirExpression>,
         binding: (DefId, Symbol),
         body: &HirBlock,
     ) -> AbstractRange {
-        self.visit_tensor_loop(source, coordinates, binding.0, body, group.as_deref());
+        self.visit_tensor_loop(source, coordinates, binding.0, body, group);
         let declared = expr.ty.map_or_else(AbstractRange::unknown, |ty| {
             AbstractRange::from_type(ty, self.types)
         });
@@ -2766,7 +2875,10 @@ impl BodyFacts<'_> {
         declared
     }
 
-    /// Evaluate an array literal's elements and record its per-axis ranges.
+    /// Evaluate an array literal's elements and record their per-axis ranges.
+    /// Spreads are visited but prevent vector recording; inference elements
+    /// also make the vector unrepresentable. The scalar result is always
+    /// unknown, including for an empty or fully representable vector.
     fn evaluate_array_elements(
         &mut self,
         id: HirId,
@@ -2796,8 +2908,9 @@ impl BodyFacts<'_> {
     /// Evaluate a tensor index. A coordinate vector (`t[[a, b, …]]`) is
     /// generated address arithmetic, not a stored kernel value, so its own
     /// element type places no value-width requirement on the kernel; the
-    /// per-axis coordinates are still evaluated and the address range check
-    /// decides whether the access is proven or needs a runtime guard.
+    /// per-axis coordinates are still evaluated. The caller checks the
+    /// generated address range against its carrier; that representation check
+    /// is distinct from a runtime guard against out-of-bounds tensor access.
     fn evaluate_index_coordinates(&mut self, index: &HirExpression) -> AbstractRange {
         match &index.kind {
             HirExpressionKind::Array(elements) => self.evaluate_array_elements(index.id, elements),
@@ -2865,10 +2978,10 @@ impl BodyFacts<'_> {
         })))
     }
 
-    /// Bind one loop's coordinate binders to `[0, extent)` per axis
-    /// (symbolic where the extent is), mark them range-only, and prove the
-    /// lane coordinate itself fits the signed 32-bit carrier — the largest
-    /// coordinate is `extent - 1`.
+    /// Bind loop coordinates to `[0, extent - 1]` per axis, symbolic where
+    /// the extent is symbolic, and mark them range-only. The checked interval
+    /// extends through `extent`, not just the largest coordinate, so the loop
+    /// bound itself must also fit the signed 32-bit carrier.
     fn bind_tensor_coordinates(
         &mut self,
         iter: &HirExpression,
@@ -2984,9 +3097,10 @@ impl BodyFacts<'_> {
         self.ranges = merge_loop_ranges(before, &after);
     }
 
-    /// Narrow binding ranges under a condition known to hold (`truth`) or
-    /// not hold: descend through `∧`, `∨`, and `¬`, then refine comparisons
-    /// against constant bounds.
+    /// Refine conjunctions known true, disjunctions known false, and negated
+    /// conditions, then ordering comparisons against singleton constant
+    /// bounds. Other truth/operator combinations leave the state unchanged;
+    /// this does not model short-circuit evaluation or prove reachability.
     fn refine_condition(&mut self, cond: &HirExpression, truth: bool) {
         match &cond.kind {
             HirExpressionKind::Binary(HirBinOp::And, lhs, rhs) if truth => {
@@ -3229,7 +3343,7 @@ impl BodyFacts<'_> {
         );
     }
 
-    /// [`Self::check_value_intermediate`] with the narrow-lane bounds outside
+    /// `check_value_intermediate` with the narrow-lane bounds outside
     /// of which a 32-bit lane would wrap.
     fn check_value_intermediate_in(
         &mut self,
@@ -3289,10 +3403,10 @@ impl BodyFacts<'_> {
         }
     }
 
-    /// A `d64` intermediate is admitted unless compile-time constants prove
-    /// that one of its carrier operations overflows. Bounds based on the full
-    /// stored `i64` range are deliberately not a refusal: the Metal helpers
-    /// propagate the carrier-overflow flag to the existing device fault slot.
+    /// Refuse a `d64` intermediate only when the constant evaluator proves
+    /// carrier overflow. Dynamic operations and unsupported constant forms
+    /// produce no refusal here; target width support is checked separately
+    /// by `target_rows`.
     fn check_d64_intermediate(&mut self, expr: &HirExpression) {
         if !matches!(self.constant_d64(expr), Some(D64Constant::Overflow)) {
             return;
@@ -3604,6 +3718,11 @@ impl BodyFacts<'_> {
         self.record_type_inner(ty, span, &mut seen_types, &mut seen_defs);
     }
 
+    /// Follow one type graph for `record_type`, retaining the originating
+    /// span through containers, named fields, and applied type arguments.
+    /// The seen sets are local to one recording request, not global caches;
+    /// recursive named fields terminate without suppressing later source uses.
+    /// A named definition absent from `TypeFacts` contributes no field widths.
     fn record_type_inner(
         &mut self,
         ty: TypeId,
@@ -3615,9 +3734,9 @@ impl BodyFacts<'_> {
             return;
         }
         match self.types.get(ty) {
-            // An unsized `int` is the 64-bit exact carrier; an unsized
-            // `float` is `f64`, the width device kernels refuse by language
-            // rule.
+            // Untyped source numeric cells still name their default carrier.
+            // Float-only literal expressions are exempted by `evaluate`, not
+            // here; recorded `f64` is a portable-target capability refusal.
             Type::Primitive(Primitive::Numerus) => self.widths.push(KernelWidthRequirement {
                 span,
                 primitive: Primitive::Numerus,
@@ -3744,10 +3863,10 @@ impl BodyFacts<'_> {
         }
     }
 
-    /// A rank-1 `argmax` / `argmin` or a `count`: the result is an index or a
-    /// tally whose range the reduction arm of [`Self::evaluate`] bounds by the
-    /// source extent, so its `int` type is not a 64-bit device value; only the
-    /// store that consumes it names a width.
+    /// A rank-1 `argmax` / `argmin` or a non-scalar `count` without grouping.
+    /// `evaluate_reduction` derives a source-extent bound for these results,
+    /// so the nominal `int` result need not record a 64-bit value lane; a
+    /// consuming store still has its own width and range checks.
     fn range_proven_reduction(&self, expr: &HirExpression) -> bool {
         use radix_hir::HirReductionOp as Op;
         let HirExpressionKind::Reduction {
@@ -4018,11 +4137,10 @@ fn is_tensor_type(ty: TypeId, types: &TypeTable) -> bool {
     }
 }
 
-/// Numeric operators on tensor-like values execute elementwise. Project the
-/// container type to its element before deriving the lane range, storage
-/// policy, or modular arithmetic family. Keeping this projection in one place
-/// makes a `TensorDiv` divisor use the range of its elements rather than
-/// treating the whole tensor as an untyped value.
+/// Project elementwise numeric types before deriving lane ranges or policies.
+/// Follows tensors, vectors, matrices, sparse tensors, refs, and aliases;
+/// lists are not projected here. Keeping this in one place makes a `divisa`
+/// divisor use its element range rather than an unknown aggregate range.
 fn numeric_scalar_type(ty: TypeId, types: &TypeTable) -> TypeId {
     match types.get(ty) {
         Type::Alias(_, target) => numeric_scalar_type(*target, types),
@@ -4102,12 +4220,13 @@ fn unary_range(op: HirUnOp, value: AbstractRange) -> AbstractRange {
     }
 }
 
-/// Interval transfer for binary operators. Sound but deliberately
-/// incomplete: any case it cannot bound returns unknown rather than a guess.
-/// Division and remainder need a divisor range that excludes zero (both
-/// endpoints the same sign); `⇐`/`⇒` need a constant count; `∧` bounds by a
-/// constant non-negative mask; `∨`/`⊻` bound only when both operands share
-/// one range.
+/// Interval transfer for the modeled binary operators; unhandled forms or
+/// missing input bounds return unknown. Division and ordinary remainder need
+/// constant divisor endpoints excluding zero. A symbolic nonnegative extent
+/// divisor also bounds remainder, with the zero guard checked separately.
+/// Shifts require a singleton constant count in `0..127`. Bitwise AND uses a
+/// nonnegative constant upper endpoint for the right operand; OR/XOR reuse
+/// the interval only when the two abstract intervals compare equal.
 fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> AbstractRange {
     let (Some(lhs), Some(rhs)) = (lhs.0, rhs.0) else {
         return AbstractRange::unknown();
@@ -4271,8 +4390,8 @@ fn binary_range(op: HirBinOp, lhs: AbstractRange, rhs: AbstractRange) -> Abstrac
                 maximum: KernelRangeExpr::Constant(mask),
             }
         }
-        // A value ored or xored with itself keeps its range; other shapes
-        // have no useful bound here.
+        // This test compares intervals, not the identity of the operands;
+        // no correlation between distinct source values is retained here.
         HirBinOp::BitOr | HirBinOp::BitXor if lhs == rhs => lhs,
         _ => return AbstractRange::unknown(),
     };
@@ -4334,8 +4453,10 @@ fn multiply(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> KernelRangeExpr {
     }
 }
 
-/// Division constructor: constants fold with floor semantics; a zero or
-/// overflowing constant divisor yields `None` (no bound).
+/// Division constructor: two constant operands fold with floor semantics,
+/// yielding `None` for division by zero or quotient overflow. Otherwise the
+/// expression stays symbolic; callers must establish divisor legality before
+/// using it as a bound.
 fn floor_divide(lhs: KernelRangeExpr, rhs: KernelRangeExpr) -> Option<KernelRangeExpr> {
     if let (Some(lhs), Some(rhs)) = (constant(&lhs), constant(&rhs)) {
         return checked_floor_quotient(lhs, rhs).map(KernelRangeExpr::Constant);
@@ -4440,8 +4561,8 @@ fn merge_ranges(
     merged
 }
 
-/// The hull of several ranges; any unknown among them makes the result
-/// unknown.
+/// The hull of several ranges; an empty slice or any unknown input makes
+/// the result unknown. This does not represent an unreachable/empty interval.
 fn merge_abstract_ranges(ranges: &[AbstractRange]) -> AbstractRange {
     let Some(mut ranges) = ranges
         .iter()
@@ -4481,9 +4602,9 @@ fn merge_loop_ranges(
         .collect()
 }
 
-/// Concrete interval bounds for one symbolic endpoint. `None` on a side
-/// means *no bound known* — not zero and not a neutral element; combining it
-/// with anything stays unknown.
+/// Concrete bounds for one symbolic endpoint. `None` means that side has
+/// no known bound, not zero. Arithmetic normally propagates missing bounds;
+/// the asymmetric `min`/`max` rules can retain a bound from just one operand.
 #[derive(Debug, Clone, Copy)]
 struct SymbolicBounds {
     /// Least value the endpoint can take, if bounded.
@@ -4633,7 +4754,9 @@ fn scale_bounds(bounds: SymbolicBounds, scale: i128) -> SymbolicBounds {
     }
 }
 
-/// The tightest bounds over known corner values.
+/// Tightest bounds over a nonempty slice of known corner values. The caller
+/// supplies four products; an empty slice would retain the initial inverted
+/// sentinel `[i128::MAX, i128::MIN]`, not an unknown range.
 fn bounds_of_values(values: &[i128]) -> SymbolicBounds {
     let (minimum, maximum) = values
         .iter()

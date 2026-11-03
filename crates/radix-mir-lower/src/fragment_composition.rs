@@ -1,17 +1,19 @@
 //! Bounded composition of concrete device calls into device-side MIR callers.
 //!
 //! This pass runs after specialization and shape finalization. The caller supplies functions,
-//! monomorphization records, source-definition roles, synthetic-function metadata, and the source
-//! definitions that must remain launchable. All IDs must belong to the same program; cloned types
-//! and symbols keep their existing arenas. Signature and effect checking belongs to
-//! `fragment_instantiation`, not to this rewriting pass.
+//! monomorphization records, source-definition roles, explicit device-function metadata, and the
+//! source definitions that must remain launchable. All IDs must belong to the same program;
+//! cloned types and symbols keep their existing arenas. Metadata identifies synthetic closures
+//! and inferred kernel variants that source roles alone cannot distinguish. Signature, context,
+//! and effect checking belongs to `fragment_instantiation`, not to this rewriting pass.
 //!
 //! Resolvable device-call cycles are rejected before mutation. Expansion then binds arguments,
 //! renames function-local IDs, and connects normal and error exits to the caller. Host callers
 //! are not expanded: their calls remain launch boundaries. Successful composition leaves no
 //! recognized device-to-device `Call` or `TryCall`; it prunes previously inlined, unreferenced
-//! compute helpers, but retains launch definitions and fragment bodies needed by package linking.
-//! This is not general indirect-call elimination or a reachability analysis.
+//! compute helpers, but retains launch definitions, inferred entries, and fragment bodies needed
+//! by package linking. Only top-level statement calls and failable terminators participate in
+//! discovery; this is not general indirect-call elimination or a reachability analysis.
 //!
 //! Budget, unresolved-call, lane-binding, and splice failures return structured diagnostics with
 //! source spans. Budget exhaustion never falls back to an unexpanded call. Failure after cycle
@@ -49,9 +51,12 @@ pub const ISSUE_EXPANSION: &str = "nucleum_fragment_expansion";
 /// A fresh account is used for each expanded kernel, synthetic kernel, or remaining fragment
 /// body. Despite the field names, an account is not restricted to public launch entries.
 /// Zero is a real limit, not an unlimited sentinel; a call exceeding any limit is rejected.
+/// Charges describe bodies as seen when cloned: a helper already expanded by an earlier root
+/// contributes its current body size, not a replay of that earlier root's accounting history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExpansionBudget {
     /// Maximum nested call depth; the caller's original statements start at depth zero.
+    /// The first inline has depth one. Sibling calls do not increase one another's depth.
     pub max_depth: u32,
     /// Maximum charged nodes across all inlines in one expansion account.
     ///
@@ -185,29 +190,38 @@ fn nucleum_fragment_expansion_message(reason: &str, args: &[DiagnosticArg]) -> S
 
 /// Compose recognized device calls in place, preserving public launch definitions.
 ///
-/// Supply concrete, shape-finalized MIR whose calls have passed signature and effect checking.
-/// Function IDs must be unique; local, temporary, block, and value IDs must be coherent within
-/// each function and leave room for fresh `u32` IDs. `monomorphizations`, `roles`, and `metadata`
-/// must describe this same program. A kernel role includes private compute helpers, not just
-/// launch entries. Synthetic kernels are recognized by their explicit origin metadata, never
-/// by an absent source definition or a compute shader stage alone.
+/// Supply concrete, shape-finalized MIR whose calls have passed context, signature, and effect
+/// checking. Function IDs must be unique; local, temporary, block, and value IDs must be coherent
+/// within each function and leave room for fresh `u32` IDs. `monomorphizations`, `roles`, and
+/// `metadata` must describe this same program. Each callee's first block is its entry; argument
+/// counts and parameter types must already agree, and each function must have at most one lane
+/// parameter.
+///
+/// A kernel role includes private compute helpers, not just launch entries. Synthetic closures
+/// and inferred kernel variants are recognized by explicit origin metadata, never by an absent
+/// source definition or a compute shader stage alone.
 ///
 /// `launch_entries` contains source `DefId`s that must not be pruned. Previously inlined compute
 /// helpers and synthetic kernels are removed only if the ordinary-call reference scan finds no
-/// remaining reference. Fragment bodies stay available for the package body sidecar. If generic
-/// templates outside `functions` still refer to helpers, use [`compose_keeping_template_callees`].
-/// `interner` supplies diagnostic labels; `None` falls back to numeric definition/function IDs.
+/// remaining reference. Inferred kernel entries are retained independently of `launch_entries`.
+/// Fragment bodies stay available for the package body sidecar. If generic templates outside
+/// `functions` still refer to helpers, use [`compose_keeping_template_callees`]. `interner` must
+/// own the functions' name symbols; `None` falls back to numeric definition/function IDs.
 ///
 /// This mutates bodies and may remove functions, but does not remap types or symbols, update
-/// the borrowed side tables, or validate the result. Non-lane arguments bind once; bare-local
-/// `MutRef` arguments alias the caller slot, while other `MutRef` places use a mutable copy written
-/// back on normal return. Pass `budget` explicitly; to honor the thread-local override, obtain
-/// it with [`active_budget`].
+/// the borrowed side tables, or validate the result. Callers must account for pruned functions
+/// and promoted lane parameters before reusing signature/identity indexes. Non-lane arguments
+/// bind once; bare-local `MutRef` arguments alias the caller slot, while other `MutRef` places
+/// use a mutable copy written back on normal return only. Lane parameters share the caller's
+/// iteration binding and consume no argument. Pass `budget` explicitly; to honor the thread-local
+/// override, obtain it with [`active_budget`].
 ///
 /// # Errors
 /// Returns an empty vector on success, or cycle, expansion, or lane-binding diagnostics on
-/// rejection. Cycles are checked before rewriting; later errors do not roll back earlier
-/// splices or lane promotion. A nonempty result must prevent emission of the mutated program.
+/// rejection. A projected call destination is refused because this pass cannot recover its
+/// result type; an empty callee body or incompatible lane binding is also refused. Cycles are
+/// checked before rewriting; later errors do not roll back earlier splices, added storage, or
+/// lane promotion. A nonempty result must prevent emission of the mutated program.
 /// Success proves absence of the device call sites recognized by this module, not general MIR
 /// validity or backend support. Unclassified or indirect callees require other checks.
 ///
@@ -408,9 +422,9 @@ impl CompositionPass<'_> {
     }
 
     /// Remove only previously inlined kernel/synthetic helpers with no recorded reference.
-    /// Launch definitions, fragment bodies needed by package linking, and functions never
-    /// inlined all stay. References are collected once from Call/TryCall targets in both
-    /// executable functions and retained templates, by function ID or source definition.
+    /// Launch definitions, inferred entries, fragment bodies needed by package linking, and
+    /// functions never inlined all stay. References are collected once from Call/TryCall targets
+    /// in both executable functions and retained templates, by function ID or source definition.
     /// This is conservative rather than transitive dead-code elimination; closure/value
     /// references are not part of the scan.
     fn prune_composed_helpers(&mut self) {
@@ -569,8 +583,12 @@ impl CompositionPass<'_> {
                 nesting.insert(block.id, BlockNesting::root(block.statements.len(), &root));
             }
         }
+        // Never retain a body reference across a splice: expansion mutates both the caller
+        // and the function set that resolution searches. Re-resolve against the current MIR.
         let mut steps = 0;
         loop {
+            // This guard bounds rescans even if a successful splice failed to remove its site;
+            // Account::instances separately limits completed inline operations.
             steps += 1;
             if steps > self.budget.max_concrete_instances.saturating_add(2) {
                 let span = self
@@ -825,6 +843,9 @@ impl CompositionPass<'_> {
         // any other place, e.g. an indexed `buf[i]`, binds a fresh *mutable*
         // local that writes back to the caller place once the callee body
         // finishes.
+        // Argument operands and destinations already belong to the caller. Do not pass the
+        // binds through Alpha: a numerically identical callee ID denotes different storage.
+        // Arity was checked before composition; zip is not an arity check or default binding.
         let mut mut_writebacks: Vec<(MirPlace, MirLocalId, MirType)> = Vec::new();
         for (param, arg) in callee
             .params
@@ -873,8 +894,9 @@ impl CompositionPass<'_> {
         Self::emit_inline(target, site, callee, &mut alpha, &mut ids, binds, &mut_writebacks)
     }
 
-    /// Alpha-rename the callee's lane binding, then every callee local and
-    /// temp the argument binding pass did not already map.
+    /// Reuse prepared parameter bindings so their mappings win over declarations in
+    /// `callee.locals`. A lane maps to the already checked caller binding; every other unmapped
+    /// local and every temporary receives fresh caller-owned storage.
     fn rename_inline_locals(
         target: &mut MirFunction,
         alpha: &mut Alpha,
@@ -971,6 +993,8 @@ impl CompositionPass<'_> {
             block.statements.extend(tail);
             return Some(InlineBlocks { cloned: Vec::new(), continue_id: None });
         }
+        // Seed every block mapping before copying any terminator: forward edges and back
+        // edges must both refer to the cloned graph, never to numerically matching caller IDs.
         for block in &callee.blocks {
             alpha.blocks.insert(block.id, ids.next_block());
         }
@@ -1084,6 +1108,8 @@ impl CompositionPass<'_> {
         self.errors.push(diagnostic);
     }
 
+    /// Join interned or numeric function labels for diagnostics; missing IDs stay visible as
+    /// `fn#N` rather than disappearing from an expansion chain.
     fn chain_labels(&self, ids: &[MirFunctionId]) -> String {
         ids.iter()
             .map(|id| {
@@ -1138,11 +1164,9 @@ impl Resolver<'_> {
         !self.device_sites(function).is_empty()
     }
 
-    /// Device call sites in one function: calls whose callee resolves to a
-    /// device function (`@ nucleum` compute or fragment sugar, entry or
-    /// helper). Collected regardless of the containing function's role; the
-    /// pass only expands device callers, so host-boundary call sites stay
-    /// untouched.
+    /// Find direct calls with resolved device identity, also retaining unmatched explicit
+    /// specializations when a same-source body proves that identity. The containing function's
+    /// role is not tested here: callers of this helper exclude host launch boundaries.
     fn device_sites(&self, function: &MirFunction) -> Vec<CallSite> {
         Self::all_callees(function)
             .into_iter()
@@ -1150,7 +1174,9 @@ impl Resolver<'_> {
             .collect()
     }
 
-    /// Every call site in one function, device or not (prune reference scan).
+    /// Collect only top-level `Call` statements and `TryCall` terminators, in traversal order.
+    /// Calls inside optional-chain values or captured intrinsic bodies are not discovery sites.
+    /// The same restricted scan supplies pruning references and cycle-graph edges.
     fn all_callees(function: &MirFunction) -> Vec<CallSite> {
         let mut sites = Vec::new();
         for (block_index, block) in function.blocks.iter().enumerate() {
@@ -1184,6 +1210,8 @@ impl Resolver<'_> {
         sites
     }
 
+    /// Keep unresolved explicit specializations discoverable when a same-source body proves
+    /// device identity. A role-table entry without any body is insufficient for this scan.
     fn is_device_callee(&self, callee: &MirCallee) -> bool {
         let is_device = |function: &MirFunction| {
             matches!(
@@ -1278,6 +1306,7 @@ struct BlockNesting {
 }
 
 impl BlockNesting {
+    /// Initialize original code at depth zero, sharing one immutable diagnostic chain.
     fn root(statements: usize, root: &Rc<Vec<MirFunctionId>>) -> Self {
         let at_root = Nesting { depth: 0, chain: Rc::clone(root), root_site: 0 };
         Self { statements: vec![at_root.clone(); statements], terminator: at_root }
@@ -1390,11 +1419,12 @@ impl Account {
     }
 }
 
+/// Call-graph classification, not public visibility or a backend-admission decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoleKind {
-    /// Any source with the kernel role; this alone does not prove launch visibility.
+    /// A source kernel or inferred kernel entry/helper; not necessarily a launch entry.
     Entry,
-    /// A source with the fragment role, whose body must survive helper pruning.
+    /// A source fragment or inferred fragment-role helper; its body survives helper pruning.
     Fragment,
     /// A source-less synthetic kernel closure: device-side for composition
     /// (its direct call composes into kernel callers, and it composes its
@@ -1402,11 +1432,16 @@ enum RoleKind {
     /// explicit metadata carrier — never from `source: None`, a name, or the
     /// compute stage.
     SyntheticKernel,
+    /// No device role established by the supplied source roles or recognized origin metadata.
     Other,
 }
 
-/// Prefer a source role, then explicit synthetic-kernel origin metadata; otherwise stay host-side.
-/// A shader stage or missing source alone is insufficient evidence of a device role.
+/// Recognize inferred entries first, then source roles, synthetic closures, and inferred helpers.
+/// Inferred helpers use their metadata role. Without a source role, an unrecognized origin
+/// supplies no device identity.
+/// This precedence must agree with `fragment_instantiation::InstantiationChecker::role_of_function`
+/// so the checker and rewriter select the same device call graph. A shader stage, visibility,
+/// name, or missing source alone is insufficient evidence of a device role.
 fn role_of(
     function: &MirFunction,
     roles: &FxHashMap<DefId, MirDeviceRole>,
@@ -1481,14 +1516,18 @@ fn normalize_cycle(cycle: &[MirFunctionId]) -> Vec<MirFunctionId> {
     rotated
 }
 
+/// Both explicit and inherited lanes are implicit call bindings, not positional arguments.
 fn is_lane_param(param: &MirParam) -> bool {
     matches!(param.mode, MirParamMode::Lane | MirParamMode::LaneInherited)
 }
 
+/// Recover the single iteration binding expected by composition. Multiple lane parameters
+/// are not diagnosed here: input qualification must have established uniqueness.
 fn lane_param(function: &MirFunction) -> Option<&MirParam> {
     function.params.iter().find(|param| is_lane_param(param))
 }
 
+/// Start a diagnostic without a secondary site; callers with a known callee/lane attach it.
 fn error(issue: &'static str, reason: &'static str, span: Span, args: Vec<DiagnosticArg>) -> FragmentCompositionError {
     FragmentCompositionError { issue, reason, span, definition_span: None, args }
 }
@@ -1558,6 +1597,8 @@ struct IdGen {
 }
 
 impl IdGen {
+    /// Seed counters from caller declarations and top-level assignments. The counters reserve
+    /// no IDs in a side table; the surrounding splice must publish every generated declaration.
     fn from_function(function: &MirFunction) -> Self {
         let mut r#gen = Self { local: 0, temp: 0, block: 0, value: 0 };
         for param in &function.params {
@@ -1620,10 +1661,14 @@ impl Alpha {
         self.blocks.get(&id).copied().unwrap_or(id)
     }
 
+    /// Allocate one value identity per clone, even when an operand is encountered before the
+    /// corresponding definition. This keeps references consistent; it does not prove use order.
     fn value(&mut self, id: MirValueId, ids: &mut IdGen) -> MirValueId {
         *self.values.entry(id).or_insert_with(|| ids.next_value())
     }
 
+    /// Rename local uses recursively; constants retain their program-wide types, symbols,
+    /// and function identities rather than entering the function-local renaming maps.
     fn operand(&mut self, operand: &MirOperand, ids: &mut IdGen) -> MirOperand {
         match operand {
             MirOperand::Place(place) => MirOperand::Place(self.place(place, ids)),
@@ -1716,6 +1761,7 @@ impl Alpha {
         }
     }
 
+    /// A field link contains only global identity; index and call links also contain local uses.
     fn link(&mut self, link: &MirOptionChainLink, ids: &mut IdGen) -> MirOptionChainLink {
         match link {
             MirOptionChainLink::Index(operand) => MirOptionChainLink::Index(self.operand(operand, ids)),
@@ -1761,6 +1807,8 @@ impl Alpha {
         }
     }
 
+    /// Intrinsic descriptors can hide local operands too, so renaming only `args` is insufficient.
+    /// Return types remain in the unchanged semantic arena.
     fn runtime(&mut self, call: &MirRuntimeCall, ids: &mut IdGen) -> MirRuntimeCall {
         MirRuntimeCall {
             intrinsic: self.intrinsic(&call.intrinsic, ids),
@@ -2004,10 +2052,13 @@ fn remap_and_connect(
     mapped
 }
 
-/// Where a failable call site continues: its `ok` block and its error edge.
+/// Where a failable call site continues, expressed entirely in the caller's namespace.
 struct TryRoute {
+    /// Existing success continuation; no fresh ordinary-call join is needed.
     ok_block: MirBlockId,
+    /// Error destination kept only when the handler cannot be bypassed.
     error_place: MirPlace,
+    /// Existing handler or propagation block; may have other incoming edges.
     error_block: MirBlockId,
     /// The error block only returns the error place, so a callee throw can
     /// leave the caller directly.

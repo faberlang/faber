@@ -196,7 +196,7 @@ Teaching exemplar: `corpus/operatores/numerus-widening.fab`.
 - **Untyped constants** are exact values that join the other operand's range (`x + 10` is the same operation at every `x`); in an annotated slot a constant must fit at compile time; `_` slots take the range type (or `int` for constants alone).
 - **Division.** `/` floors, `%` takes the divisor's sign (`-7 / 2` is `-4`, `-7 % 2` is `1`); `÷` is true division (`f32` for an 8/16-bit widest operand, else `f64`; `7 ÷ 2` is `3.5`).
 - **Families.** Implicit integer widening is lossless only, and `u64` has no implicit widening: a typed `u64` with a typed signed operand is a compile error (fix with `↦`); constants are exempt. Crossing integer / decimal (`d64`) / float needs `↦`; comparisons across families are exact and need none (`i64 ≺ f64` is legal).
-- **Bits.** On numbers shifts are unmasked (`x ⇐ n` is `x·2ⁿ`); `¬x` is `-x - 1`; for fixed-width complement or hashing use `wrapping<W>`. The raw-bits markers `b8 b16 b32 b64` are not numbers: each operation acts at the type's own width (`0xF0 ⇐ 4` on a `b8` is `0x00`, `¬0xF0` is `0x0f`, a shift by N or more gives zeros, a negative count is an error); a bN has equality, unsigned-pattern ordering and `∧ ∨ ⊻ ¬ ⇐ ⇒` only, with explicit `↦` to numbers.
+- **Bits.** On numbers shifts are unmasked (`x ⇐ n` is `x·2ⁿ`); `¬ x` is `-x - 1`; for fixed-width complement or hashing use `wrapping<W>`. The raw-bits markers `b8 b16 b32 b64` are not numbers: each operation acts at the type's own width (`0xF0 ⇐ 4` on a `b8` is `0x00`, `¬ 0xF0` is `0x0f`, a shift by N or more gives zeros, a negative count is an error); a bN has equality, unsigned-pattern ordering and `∧ ∨ ⊻ ¬ ⇐ ⇒` only, with explicit `↦` to numbers.
 - **Float to integer.** A float or `d64` source needs a rounding choice: `x ↦ int via Floor|Ceil|HalfEven|Trunc`; the bare `x ↦ int` is `SEM016 float_to_integer_requires_rounding`, and `⊥ default` / `⇥` follow the `via` as for any failable conversion (`corpus/conversio/float-to-int-via.fab`). The glyph `⌊x⌉` (nearest) is the short form of `via HalfEven`.
 - **Local constant.** `const T x = e` is a compile-time local (evaluated by the compiler, must fit `T`); a runtime store is `let T x ← e`, and `const T x ← e` is `PARSE010 runtime_const_retired`.
 - **AIR lane.** In an `@ radix lane "air"` function every integer store and operation must be proven to fit by the range rule; otherwise it is a compile error (declare a wider slot or use `↦ T ⊥ default`).
@@ -392,9 +392,13 @@ Type forms:
 - type holes: `_` infers one inhabitant; standalone `∪` infers a finite union
 - inferred constructor: `_ { x = 1 }` builds the cell's class, `_ [1, "a"]` its tuple or list; a bare `{ x = 1 }` or `[1, "a"]` takes the cell's type (sugar for `_ shape`); with no typed cell a bare `{ x = 1 }` defaults to `record<*>`, while `_ { … }` is `SEM016 inferred_constructor_no_expected_type` (`corpus/genus/inferred-constructor*.fab`, `inferred-literals.fab`)
 - labeled tuple forms: `tuple` (la `iuncta`) type arguments, construction, and member access
-- width / shape sugar (type position only, identical to the long form): `lu32` = `list<u32>`, `tf32[2, 3]` =
+- width / shape sugar (type position only, identical to the long form): `lu32` = `list<u32>`;
+  `lb8`, `lb16`, `lb32`, `lb64` = `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`;
+  `tf32[2, 3]` =
   `tensor<f32, [2, 3]>`, `sf32` = `sparsa<f32, _>`, `vf32[4]` = `vector<f32, size 4>`, `mf32[4, 4]` =
-  `matrix<f32, [4, 4]>` (matrix needs both extents); `inf` takes no prefix (`linf` is an identifier)
+  `matrix<f32, [4, 4]>` (matrix needs both extents); bits widths take only the list prefix
+  (`tb8`, `sb8`, `vb8`, `mb8` stay unknown); value identifiers named `lb8` etc. are unchanged;
+  `inf` takes no prefix (`linf` is an identifier)
 - `list<∪>` / `map<K, ∪>` infer a heterogeneous union element; `list<_>` the single inhabitant
 - inline intersection `A ∩ B` (nominal; binds tighter than `∪`); `class G implements A ∩ B` is the same as `implements A, B`
 - contract bounds: `fn larger<T implements C<T>>(T a, T b) → T` — one keyword, `implements` (la `implet`), on a `class`
@@ -557,7 +561,7 @@ Grounded in `EBNF.md` and probes against the built binary.
   `x ∈ list` is collection membership and `x ∈ lo ‥ hi` is range containment; `x ∉ …` negates either. Membership over a
   range checks and emits on Rust, Go, Swift, and TS, but `faber run` fails with `unsupported MIR lowering: binary operator
   without a MIR primitive` (no MIR lowering for range containment yet) — do not rely on running it.
-  A char-range form such as `x ∈ '0'…'9'` is not supported (a known gap).
+  A char-range form such as `x ∈ '0' … '9'` is not supported (a known gap).
 - `a ⤒ b` / `a ⤓ b` — max / min (additive tier, left-associative). `↑` / `↓` — postfix increment / decrement
   statements (checked store of the slot's policy).
 - `x ∷ T` — static ascription (compile-time fact; a numeric narrowing through `∷` is `SEM016

@@ -5,7 +5,12 @@
 //!
 //! The single-file runner must install AIR backward companions just like the
 //! package MIR path. This pins an annotated mean-of-product primal and its
-//! interprocedural unit residual through the public source runner.
+//! interprocedural unit residual through the public source runner, and the
+//! batched `·` contraction receipt below runs a rank-3 matmul primal plus its
+//! companion on the same runner, checking the forward and both operand
+//! gradients against an independent f64 oracle. The reshape/transpose receipt
+//! likewise checks the chained view gradients against an explicit permutation
+//! oracle.
 //!
 //! # Front-end admission gap: indexed gather/scatter gradients
 //!
@@ -186,9 +191,10 @@ incipit {
     sit tensor<f32, [2, 8]> x ← flat ↦ tensor<f32, [2, 8]>
     sit lista<f32> table_flat ← [8.0, -0.1455000338, 0.9893582466, 0.4498730602, 0.9005023096, 0.434851228, 0.0252982213, 0.9996800171, 0.0252955229, 0.0014226235, 0.9999989881, 0.001422623, 8.0, -0.1455000338, 0.9893582466, 0.4498730602, 0.9005023096, 0.434851228, 0.0252982213, 0.9996800171, 0.0252955229, 0.0014226235, 0.9999989881, 0.001422623]
     sit tensor<f32, [2, 4, 3]> rope_table ← table_flat ↦ tensor<f32, [2, 4, 3]>
-    sit [gx, gt] ← rope_backward(x, rope_table, unitas(), 1.0)
-    nota gx
-    nota gt
+    nota rot(x, rope_table)
+    sit iuncta<tf32[2, 8], tf32[2, 4, 3]> gs ← rope_backward(x, rope_table, unitas(), 1.0)
+    nota gs[0] ↦ lista<f32>
+    nota gs[1] ↦ lista<f32>
 }
 "#;
 
@@ -206,6 +212,109 @@ fn gt19_rope_backward_companion_compiles() {
         names.iter().any(|name| name == "rope_backward"),
         "rope backward companion must be installed; got functions: {names:?}"
     );
+}
+
+/// Independent adjoint of consecutive-pair rotation for `mean(rope(x))`.
+/// Derive the angles in f64 rather than calling the compiler's VJP or runner.
+fn gt19_rope_mean_reference() -> (f64, Vec<f64>) {
+    let x = [
+        0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, -1.5,
+    ];
+    let mut loss = 0.0;
+    let mut dx = Vec::with_capacity(x.len());
+    for row in x.chunks_exact(8) {
+        for (pair, values) in row.chunks_exact(2).enumerate() {
+            let pair = f64::from(u32::try_from(pair).expect("four pinned pairs"));
+            let theta = 8.0 * 100_000.0_f64.powf(-2.0 * pair / 8.0);
+            let (sin, cos) = theta.sin_cos();
+            loss += (values[0] * cos - values[1] * sin + values[0] * sin + values[1] * cos) / 16.0;
+            dx.extend([(cos + sin) / 16.0, (cos - sin) / 16.0]);
+        }
+    }
+    (loss, dx)
+}
+
+#[test]
+fn gt19_rope_backward_runs_on_runner_path() {
+    let (expected_loss, expected_dx) = gt19_rope_mean_reference();
+    // A non-unit seed also pins the companion's upstream scaling.
+    for seed in [1.0, -1.75] {
+        let source = GT19_ROPE_SOURCE.replace("unitas(), 1.0)", &format!("unitas(), {seed:.2})"));
+        let stdout = run_gt19_la("gt19_rope_backward.fab", &source);
+        assert_eq!(stdout.len(), 3, "primal and both gradient slots should be printed");
+        let loss = stdout[0]
+            .parse::<f64>()
+            .expect("rope loss should be numeric");
+        gt19_check_close("rope loss", &[loss], &[expected_loss]);
+        let expected_dx: Vec<f64> = expected_dx.iter().map(|dx| seed * dx).collect();
+        gt19_check_close("rope grad_x", &parse_fractus_list(&stdout[1]), &expected_dx);
+        // The table is caller-owned, non-differentiated data, not a trainable
+        // angle tensor. Its explicit companion slot remains exactly zero.
+        assert_eq!(parse_fractus_list(&stdout[2]), vec![0.0; 24]);
+    }
+}
+
+#[test]
+fn gt19_softmax_backward_runs_on_runner_path() {
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "soft_backward"
+functio soft(tf32[2, 3] x, tf32[2, 3] weights) → fractus {
+    sit tf32[2, 3] probabilities ← x.activatio_softmax()
+    sit tf32[2, 3] weighted ← probabilities ⊙ weights
+    redde weighted.media()
+}
+
+incipit {
+    sit lista<f32> x_flat ← [1.0, 2.0, 3.0, -1.0, 0.5, 0.0]
+    sit lista<f32> weights_flat ← [2.0, 1.0, 0.0, -0.5, 3.0, 1.5]
+    sit tf32[2, 3] x ← x_flat ↦ tf32[2, 3]
+    sit tf32[2, 3] weights ← weights_flat ↦ tf32[2, 3]
+    nota soft(x, weights)
+    sit iuncta<tf32[2, 3], tf32[2, 3]> gs ← soft_backward(x, weights, unitas(), 1.0)
+    nota gs[0] ↦ lista<f32>
+    nota gs[1] ↦ lista<f32>
+}
+"#;
+
+    // Nonuniform row weights avoid the identically-zero derivative of
+    // mean(softmax(x)); distinct rows distinguish last-axis from global softmax.
+    let x = [1.0_f64, 2.0, 3.0, -1.0, 0.5, 0.0];
+    let weights = [2.0, 1.0, 0.0, -0.5, 3.0, 1.5];
+    let mut expected_loss = 0.0;
+    let mut expected_dx = Vec::new();
+    let mut expected_dw = Vec::new();
+    for (row, weights) in x.chunks_exact(3).zip(weights.chunks_exact(3)) {
+        let maximum = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let exps: Vec<f64> = row.iter().map(|x| (x - maximum).exp()).collect();
+        let denominator: f64 = exps.iter().sum();
+        let probabilities: Vec<f64> = exps.iter().map(|x| x / denominator).collect();
+        let weighted_sum: f64 = probabilities.iter().zip(weights).map(|(p, w)| p * w).sum();
+        expected_loss += weighted_sum / 6.0;
+        // dL/dx_i = p_i (w_i - sum_j p_j w_j) / 6; dL/dw_i = p_i / 6.
+        expected_dx.extend(
+            probabilities
+                .iter()
+                .zip(weights)
+                .map(|(p, w)| p * (w - weighted_sum) / 6.0),
+        );
+        expected_dw.extend(probabilities.iter().map(|p| p / 6.0));
+    }
+    for seed in [1.0, -1.75] {
+        let source = source.replace("unitas(), 1.0)", &format!("unitas(), {seed:.2})"));
+        let stdout = run_gt19_la("gt19_softmax_backward.fab", &source);
+        assert_eq!(stdout.len(), 3, "primal and both gradients should be printed");
+        let loss = stdout[0]
+            .parse::<f64>()
+            .expect("softmax loss should be numeric");
+        gt19_check_close("softmax loss", &[loss], &[expected_loss]);
+        let dx: Vec<f64> = expected_dx.iter().map(|dx| seed * dx).collect();
+        let dw: Vec<f64> = expected_dw.iter().map(|dw| seed * dw).collect();
+        gt19_check_close("softmax grad_x", &parse_fractus_list(&stdout[1]), &dx);
+        gt19_check_close("softmax grad_weights", &parse_fractus_list(&stdout[2]), &dw);
+    }
 }
 
 #[test]
@@ -280,6 +389,200 @@ incipit {
     for (observed, expected) in grad_b.iter().zip([1.0, 2.0]) {
         assert!((observed - expected).abs() < 1e-6, "grad_b: {grad_b:?}");
     }
+}
+
+// ── Reshape + transpose: the source-runner value receipt ────────────────
+//
+// Forma changes the view from [6] to [2, 3], transpose changes it to [3, 2],
+// and a nonuniform weight tensor makes the backward permutation observable.
+// The expected gradient is built by explicitly undoing those two layout maps,
+// rather than by evaluating compiler-generated AIR or MIR.
+#[test]
+fn gt19_reshape_transpose_backward_runs_on_runner_path() {
+    const X: [f64; 6] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    const WEIGHTS: [f64; 6] = [1.0, -2.0, 0.5, 3.0, -1.0, 2.0];
+    const SEED: f64 = 1.5;
+
+    // Row-major reshape [2,3] followed by transpose [3,2] gives this order.
+    let transposed = [X[0], X[3], X[1], X[4], X[2], X[5]];
+    let expected_loss = transposed
+        .iter()
+        .zip(WEIGHTS)
+        .map(|(x, w)| *x * w)
+        .sum::<f64>()
+        / 6.0;
+    // The VJP first transposes the cotangent back to [2,3], then Forma
+    // flattens that row-major cotangent to the original [6] input.
+    let expected_dx: Vec<f64> = [WEIGHTS[0], WEIGHTS[2], WEIGHTS[4], WEIGHTS[1], WEIGHTS[3], WEIGHTS[5]]
+        .into_iter()
+        .map(|weight| SEED * weight / 6.0)
+        .collect();
+    let expected_dw: Vec<f64> = transposed.iter().map(|value| SEED * value / 6.0).collect();
+
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "reshape_transpose_backward"
+functio reshape_transpose(tf32[6] x, tf32[3, 2] weights) → fractus {
+    sit tf32[2, 3] reshaped ← x.forma([2, 3])
+    sit tf32[3, 2] transposed ← reshaped.transpone()
+    sit tf32[3, 2] weighted ← transposed ⊙ weights
+    redde weighted.media()
+}
+
+incipit {
+    sit lista<f32> x_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    sit lista<f32> weights_flat ← [1.0, -2.0, 0.5, 3.0, -1.0, 2.0]
+    sit tf32[6] x ← x_flat ↦ tf32[6]
+    sit tf32[3, 2] weights ← weights_flat ↦ tf32[3, 2]
+    nota reshape_transpose(x, weights)
+    sit iuncta<tf32[6], tf32[3, 2]> gradients ← reshape_transpose_backward(x, weights, unitas(), 1.5)
+    nota gradients[0] ↦ lista<f32>
+    nota gradients[1] ↦ lista<f32>
+}
+"#;
+
+    let stdout = run_gt19_la("gt19_reshape_transpose_backward.fab", source);
+    assert_eq!(stdout.len(), 3, "primal and both gradients should print");
+    let loss = stdout[0]
+        .parse::<f64>()
+        .expect("reshape/transpose loss should be numeric");
+    gt19_check_close("reshape/transpose loss", &[loss], &[expected_loss]);
+    gt19_check_close("reshape/transpose grad_x", &parse_fractus_list(&stdout[1]), &expected_dx);
+    gt19_check_close("reshape/transpose grad_weights", &parse_fractus_list(&stdout[2]), &expected_dw);
+}
+
+// ── Batched matmul: the source-runner value receipt ───────────────────────
+//
+// The bridge tests (`reverse_ad_ops_test.rs`) inspect the generated batched
+// attention/matmul companion structurally; here the rank-3 `·` contraction
+// runs from Faber source through the installed companion on the public
+// source runner, and every gradient slot is matched against an f64 oracle
+// computed by plain loops in this file.
+
+/// Batch extents of the pinned fixture: `[H, M, K] · [H, K, N] → [H, M, N]`
+/// with all four extents distinct, so a gradient with swapped axes cannot
+/// match the oracle's element counts or values.
+const GT19_BMM_H: usize = 3;
+const GT19_BMM_M: usize = 2;
+const GT19_BMM_K: usize = 4;
+const GT19_BMM_N: usize = 3;
+
+/// Pinned `[3, 2, 4]` left operand, batch-major and row-major within each
+/// batch. The three batches carry distinct data, so a companion that
+/// broadcast one batch's contraction cannot match the oracle.
+const GT19_BMM_A_ROW_MAJOR: [f32; GT19_BMM_H * GT19_BMM_M * GT19_BMM_K] = [
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, // batch 0
+    9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, // batch 1
+    0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, // batch 2
+];
+
+/// Pinned `[3, 4, 3]` right operand, same layout.
+const GT19_BMM_B_ROW_MAJOR: [f32; GT19_BMM_H * GT19_BMM_K * GT19_BMM_N] = [
+    1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, // batch 0
+    2.0, 1.0, 0.0, 0.0, 2.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, // batch 1
+    1.0, 1.0, 1.0, 0.5, 0.0, 1.5, 2.5, 1.5, 0.5, 0.0, 2.0, 1.0, // batch 2
+];
+
+/// Pinned non-uniform `[3, 2, 3]` upstream cotangent. A uniform seed would
+/// hide index and axis-order bugs the non-uniform one exposes.
+const GT19_BMM_UP_ROW_MAJOR: [f32; GT19_BMM_H * GT19_BMM_M * GT19_BMM_N] = [
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, // batch 0
+    0.5, 1.5, 2.5, 3.5, 4.5, 5.5, // batch 1
+    2.0, 0.0, 1.0, 0.5, 1.0, 1.5, // batch 2
+];
+
+/// Independent f64 oracle for the pinned batched contraction and its VJP:
+/// per batch `C[h] = A[h] · B[h]`, and for a cotangent `up` of `C`,
+/// `dA[h] = up[h] · B[h]ᵀ` and `dB[h] = A[h]ᵀ · up[h]`. Plain triple loops
+/// over the pinned constants — nothing here routes through the compiler
+/// under test.
+fn gt19_batched_matmul_backward_reference() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let a = |h: usize, i: usize, k: usize| {
+        f64::from(GT19_BMM_A_ROW_MAJOR[h * (GT19_BMM_M * GT19_BMM_K) + i * GT19_BMM_K + k])
+    };
+    let b = |h: usize, k: usize, j: usize| {
+        f64::from(GT19_BMM_B_ROW_MAJOR[h * (GT19_BMM_K * GT19_BMM_N) + k * GT19_BMM_N + j])
+    };
+    let up = |h: usize, i: usize, j: usize| {
+        f64::from(GT19_BMM_UP_ROW_MAJOR[h * (GT19_BMM_M * GT19_BMM_N) + i * GT19_BMM_N + j])
+    };
+    let mut forward = vec![0.0; GT19_BMM_H * GT19_BMM_M * GT19_BMM_N];
+    let mut grad_a = vec![0.0; GT19_BMM_H * GT19_BMM_M * GT19_BMM_K];
+    let mut grad_b = vec![0.0; GT19_BMM_H * GT19_BMM_K * GT19_BMM_N];
+    for h in 0..GT19_BMM_H {
+        for i in 0..GT19_BMM_M {
+            for j in 0..GT19_BMM_N {
+                let mut cell = 0.0;
+                for k in 0..GT19_BMM_K {
+                    cell += a(h, i, k) * b(h, k, j);
+                }
+                forward[h * (GT19_BMM_M * GT19_BMM_N) + i * GT19_BMM_N + j] = cell;
+            }
+        }
+        for i in 0..GT19_BMM_M {
+            for k in 0..GT19_BMM_K {
+                let mut cell = 0.0;
+                for j in 0..GT19_BMM_N {
+                    cell += up(h, i, j) * b(h, k, j);
+                }
+                grad_a[h * (GT19_BMM_M * GT19_BMM_K) + i * GT19_BMM_K + k] = cell;
+            }
+        }
+        for k in 0..GT19_BMM_K {
+            for j in 0..GT19_BMM_N {
+                let mut cell = 0.0;
+                for i in 0..GT19_BMM_M {
+                    cell += a(h, i, k) * up(h, i, j);
+                }
+                grad_b[h * (GT19_BMM_K * GT19_BMM_N) + k * GT19_BMM_N + j] = cell;
+            }
+        }
+    }
+    (forward, grad_a, grad_b)
+}
+
+/// The batched `·` gradient receipt at the product boundary: the rank-3
+/// primal `bmm(a, b) = a · b` runs on the source runner, and its installed
+/// companion returns both operand gradients for a pinned non-uniform
+/// upstream cotangent. Every slot of the forward and both gradients is
+/// matched against the f64 oracle above.
+#[test]
+fn gt19_batched_matmul_backward_runs_on_runner_path() {
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "bmm_backward"
+functio bmm(tf32[3, 2, 4] a, tf32[3, 4, 3] b) → tf32[3, 2, 3] {
+    redde a · b
+}
+
+incipit {
+    sit lista<f32> a_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
+    sit lista<f32> b_flat ← [1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 0.0, 0.0, 2.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0, 1.5, 2.5, 1.5, 0.5, 0.0, 2.0, 1.0]
+    sit lista<f32> up_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 2.0, 0.0, 1.0, 0.5, 1.0, 1.5]
+    sit tf32[3, 2, 4] a ← a_flat ↦ tf32[3, 2, 4]
+    sit tf32[3, 4, 3] b ← b_flat ↦ tf32[3, 4, 3]
+    sit tf32[3, 2, 3] up ← up_flat ↦ tf32[3, 2, 3]
+    sit tf32[3, 2, 3] c ← bmm(a, b)
+    nota c ↦ lista<f32>
+    sit iuncta<tf32[3, 2, 4], tf32[3, 4, 3]> gs ← bmm_backward(a, b, unitas(), up)
+    nota gs[0] ↦ lista<f32>
+    nota gs[1] ↦ lista<f32>
+}
+"#;
+
+    let stdout = run_gt19_la("gt19_batched_matmul_backward.fab", source);
+    assert_eq!(stdout.len(), 3, "forward and both operand gradients should print");
+    let forward = parse_fractus_list(&stdout[0]);
+    let grad_a = parse_fractus_list(&stdout[1]);
+    let grad_b = parse_fractus_list(&stdout[2]);
+    let (expected_forward, expected_grad_a, expected_grad_b) = gt19_batched_matmul_backward_reference();
+    gt19_check_close("batched matmul forward", &forward, &expected_forward);
+    gt19_check_close("batched matmul grad_a", &grad_a, &expected_grad_a);
+    gt19_check_close("batched matmul grad_b", &grad_b, &expected_grad_b);
 }
 
 #[test]
