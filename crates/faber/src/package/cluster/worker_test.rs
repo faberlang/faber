@@ -579,10 +579,10 @@ fn worker_bidirectional_tls_halos_can_write_disjoint_ranges_of_leased_inputs() {
                 .unwrap();
             serve_channel(
                 channel,
-                left_config.clone(),
+                &left_config,
                 build,
-                left.clone(),
-                Arc::new(AtomicBool::new(false)),
+                &left,
+                &Arc::new(AtomicBool::new(false)),
             )
             .unwrap();
         });
@@ -596,10 +596,10 @@ fn worker_bidirectional_tls_halos_can_write_disjoint_ranges_of_leased_inputs() {
                 .unwrap();
             serve_channel(
                 channel,
-                right_config.clone(),
+                &right_config,
                 build,
-                right.clone(),
-                Arc::new(AtomicBool::new(false)),
+                &right,
+                &Arc::new(AtomicBool::new(false)),
             )
             .unwrap();
         });
@@ -674,7 +674,7 @@ fn worker_channel_reports_typed_stale_handle_faults_and_cleans_up() {
             let channel = listener
                 .accept(&server_tls, wire::Limits::default(), Duration::from_secs(2))
                 .unwrap();
-            serve_channel(channel, server_config, build, state.clone(), stop.clone()).unwrap();
+            serve_channel(channel, &server_config, build, &state, &stop).unwrap();
         });
         let client_tls = wire::TlsClientConfig::new(
             coordinator_files.credentials().unwrap(),

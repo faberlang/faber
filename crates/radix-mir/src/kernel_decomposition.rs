@@ -1,4 +1,6 @@
-//! Decompose straight-line device MIR into recipe or elementwise kernel subchains.
+//! Decompose device MIR into recipe or elementwise kernel subchains.
+//! Statically decidable integer range control flow is specialized to a bounded straight-line
+//! snapshot first; runtime-dependent branches remain unsupported on this path.
 //!
 //! The shared planner in `device_program_plans` resolves one collection recipe per kernel. This
 //! module chooses statement groups, records local-based producer/consumer edges and output sets,
@@ -6,13 +8,15 @@
 //! differentiate programs, choose a target runtime, or emit device code.
 //!
 //! Callers provide a device candidate and the matching `MirValidationContext`: local, temp, and
-//! semantic type IDs must belong to those inputs. Exactly one block is required. Collection
+//! semantic type IDs must belong to those inputs. Multi-block bodies require statically
+//! decidable control flow within the expansion budget. Collection
 //! operations must be recognized by the shared recipe/elementwise classifiers; other statements
 //! are grouped by their reads, not independently proven device-safe here. Device classification
 //! and emission remain separate gates.
 //!
-//! Outputs retain source statement indices and local/temp IDs. Groups are ordered, but need not
-//! be contiguous: dead recipes may be omitted and constant definitions copied into their readers.
+//! Outputs retain local/temp IDs for straight-line sources; expanded sources version definitions
+//! and own their new statement snapshot (available through `source_function`). Groups are ordered,
+//! but need not be contiguous: dead recipes may be omitted and constant definitions copied into their readers.
 //! Every `consumes` index points backward. Multi-output reconstruction needs tuple types interned
 //! in a mutable copy of the matching type table before using `subchain_function`; reconstructed
 //! functions reuse the source function ID and are not independently validated program members.
@@ -23,6 +27,8 @@
 //! interning helper alone mutates its supplied type table. There are no diagnostics, files,
 //! processes, or launches here. The `device_program` constructor consumes these subchains, while
 //! `device::safe` uses the structural result-aggregation slot analysis.
+
+mod range;
 
 use crate::abi::{DEFAULT_STORAGE_BUFFER_LIMIT, StorageBufferLimitRecord};
 use crate::device_program_plans::{
@@ -49,13 +55,13 @@ const PD18_MAX_CANDIDATES: usize = 25;
 
 /// One ordered group of source statements and the data-flow facts needed to emit it.
 ///
-/// A group resolves to one recipe plan or `Elementwise`. Indices refer to the same source
-/// function's sole block; constant sinking and dead-recipe removal can make them non-contiguous.
+/// A group resolves to one recipe plan or `Elementwise`. Indices refer to the straight-line
+/// source snapshot's sole block; constant sinking and dead-recipe removal can make them non-contiguous.
 /// Public fields can be constructed or changed by callers, so these invariants describe derived
 /// values, not validation enforced by the type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KernelSubchain {
-    /// Source-block statement indices, in source order; constants can appear in multiple groups.
+    /// Source snapshot statement indices, in order; constants can appear in multiple groups.
     pub statements: Vec<usize>,
     /// Shared collection classification; `Elementwise` does not itself prove device-safe
     /// emission.
@@ -99,20 +105,38 @@ impl KernelSubchain {
 
 /// Ordered subchain plan for one source function; empty when no statements survive grouping.
 ///
-/// It stores indices rather than an owned source copy. Reconstruct using the same source snapshot
-/// and compatible type table; editing the source invalidates those indices and facts.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// It stores statement indices into the source or an owned static-expansion snapshot.
+/// Reconstruct using the same original source and compatible type table.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct KernelDecomposition {
     /// Groups in derived order; each dependency in `consumes` refers to an earlier position. An
     /// empty vector is not a refusal: empty bodies and bodies containing only skipped dead
     /// recipes can produce it. The constructor decides how to materialize such a body.
     pub subchains: Vec<KernelSubchain>,
+    // Static range expansion owns the statement snapshot indexed by the subchains.
+    expanded_source: Option<Box<MirFunction>>,
+}
+
+impl Eq for KernelDecomposition {}
+
+/// Whether recipe-bearing control flow must be specialized before choosing a whole-body plan.
+/// Lane-form loops without collection recipes retain their existing structured lowering.
+#[must_use]
+pub fn requires_static_expansion(function: &MirFunction) -> bool {
+    function.blocks.len() != 1
+        && function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                crate::collection_ops::statement_collection_op(statement).is_some_and(is_recipe_op)
+            })
 }
 
 /// Group one device candidate using the shared conservative storage-buffer limit.
 ///
 /// Delegates to [`decompose_kernel_function_with_limit`]. The context must resolve this source's
-/// types and layouts; single-block shape is checked here, but device safety is not revalidated.
+/// types and layouts; static control flow is specialized here, but device safety is not revalidated.
 /// No source statements or context tables are changed.
 ///
 /// # Errors
@@ -141,7 +165,8 @@ pub fn decompose_kernel_function(
 ///
 /// # Errors
 ///
-/// Returns [`PlanMappingError`] for zero or multiple blocks, unsupported collection operations,
+/// Returns [`PlanMappingError`] for missing blocks, runtime-dependent or oversized control-flow
+/// expansion, unsupported collection operations,
 /// unresolved recipe contracts/plans, packed-operation refusal, unsupported mutable-output use,
 /// or an oversized elementwise body with no admitted split. The splitter examines at most 25
 /// candidate ends per cut; refusal need not mean that no possible partition exists.
@@ -221,11 +246,10 @@ pub fn decompose_kernel_function_with_limit(
     }
 
     if function.blocks.len() != 1 {
-        return Err(PlanMappingError::mapping(
-            "device function body contains multi-block control flow (for example, a range loop), \
-             which cannot be decomposed into subchain kernels; keep device-function bodies \
-             straight-line or express iteration in a lane-form kernel",
-        ));
+        let expanded = range::expand(function, validation)?;
+        let mut decomposition = decompose_kernel_function_with_limit(&expanded, validation, limit)?;
+        decomposition.expanded_source = Some(Box::new(expanded));
+        return Ok(decomposition);
     }
     let block = &function.blocks[0];
 
@@ -544,7 +568,10 @@ pub fn decompose_kernel_function_with_limit(
         later_inputs.extend(inputs_by[position].iter().copied());
     }
 
-    Ok(KernelDecomposition { subchains })
+    Ok(KernelDecomposition {
+        subchains,
+        expanded_source: None,
+    })
 }
 
 /// Split only a single elementwise group when its whole-function buffer count exceeds `limit`.
@@ -1156,6 +1183,13 @@ fn return_tuple_field_locals(function: &MirFunction) -> Option<Vec<MirLocalId>> 
 }
 
 impl KernelDecomposition {
+    /// The straight-line snapshot indexed by this plan, after static range expansion if needed.
+    /// Otherwise borrows the caller's unchanged source snapshot.
+    #[must_use]
+    pub fn source_function<'a>(&'a self, source: &'a MirFunction) -> &'a MirFunction {
+        self.expanded_source.as_deref().unwrap_or(source)
+    }
+
     /// Reconstruct one synthetic function from this decomposition and the original source.
     ///
     /// Retains source function/block IDs, flags, and full local/temp declarations, while
@@ -1183,6 +1217,7 @@ impl KernelDecomposition {
         index: usize,
         types: &TypeTable,
     ) -> MirFunction {
+        let source = self.source_function(source);
         let is_last = index + 1 == self.subchains.len();
         let plan_is_elementwise = matches!(
             self.subchains[index].plan,
@@ -1208,6 +1243,7 @@ impl KernelDecomposition {
     /// This changes only the supplied table, not the source, statements, or decomposition.
     /// Missing local types use the same source-return-type fallback as reconstruction.
     pub fn intern_output_tuple_types(&self, source: &MirFunction, types: &mut TypeTable) {
+        let source = self.source_function(source);
         for (position, subchain) in self.subchains.iter().enumerate() {
             let is_last = position + 1 == self.subchains.len();
             if !needs_synthetic_tuple_return(&subchain.outputs, is_last, source) {
@@ -1233,7 +1269,7 @@ impl KernelDecomposition {
     /// a field local through [`Self::producer_position`] to find an exposed output slot.
     #[must_use]
     pub fn return_tuple_fields(&self, source: &MirFunction) -> Option<Vec<MirLocalId>> {
-        source_return_tuple_fields(source)
+        source_return_tuple_fields(self.source_function(source))
     }
 
     /// Find the first exposed output for `local` as `(subchain index, output index)`.

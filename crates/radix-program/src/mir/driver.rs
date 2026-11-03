@@ -8,8 +8,10 @@
 //!
 //! Successful preparation lends a `LoweredMirUnit` and, for entry-based routes, a
 //! `PreparedPackageMir` to a higher-ranked callback. References to preparation-owned data cannot
-//! escape through its result. Test linking instead uses explicit roots and a named remapping
-//! anchor, returning original-source-to-MIR function identities without requiring a package entry.
+//! escape through its result. The MIR proof covers structural/type validation, not a consumer's
+//! backend subset or host/device capabilities. Test linking instead uses explicit roots and a
+//! named remapping anchor, returning original-source-to-MIR function identities without requiring
+//! a package entry.
 //!
 //! Errors stop before the callback and return file-attributed diagnostics; callback errors on
 //! prepared routes propagate unchanged. Source analysis and library resolution can read files,
@@ -43,7 +45,8 @@ struct PackageMirPreparation<'a> {
     loaded_links: Option<&'a BTreeMap<PathBuf, BTreeMap<String, PathBuf>>>,
     /// The cache the package analysis filled. Link and lowering reuse it when
     /// it analyzes libraries exactly as `library_cache_for_config(config)`
-    /// would (same target, same locale loader); otherwise they start fresh.
+    /// would (same target, device mode, and locale-loader callback); otherwise they start fresh.
+    /// `None` means no analysis cache is available, as on reconstructed-package routes.
     analysis_library_cache: Option<LibraryInterfaceCache>,
 }
 
@@ -55,9 +58,10 @@ thread_local! {
         const { std::cell::Cell::new(false) };
 }
 
-/// Reuse analysis results only when `analyzes_like` accepts their target and locale-loader
-/// policy as equivalent to a freshly constructed cache. `None`, incompatible policy, or the
-/// test override selects the fresh cache; construction through the seam occurs even on reuse.
+/// Reuse analysis results only when `analyzes_like` accepts their target, device mode, and
+/// locale-loader callback as equivalent to a freshly constructed cache. `None`, incompatible
+/// policy, or the test override selects the fresh cache; construction through the seam occurs even
+/// on reuse, so the product supplies the comparison policy rather than this module guessing it.
 fn library_cache_for_preparation(
     config: &Config,
     seams: &MirSeams,
@@ -78,18 +82,26 @@ fn library_cache_for_preparation(
 ///
 /// `input` must be an absolute source-file, package-directory, or `faber.toml` path; discovery
 /// and source analysis read the package from disk. `seams` supplies product resolution policy.
-/// The caller's target is preserved. Local imports are linked, but external library
-/// calls remain provider-backed rather than pulling library bodies into the program. Concrete
-/// CLI planning receives an empty argument vector, so required operands can reject a probe.
+/// Analysis uses the caller's target without invoking the effective-execution-target callback.
+/// Source-preserving targets are subsequently qualified as `MirStepper` to prepare literals for
+/// lowering; this is lowering preparation, not backend admission. Local imports are linked, but
+/// external library calls remain provider-backed rather than pulling library bodies into the
+/// program. Concrete CLI planning receives an empty argument vector, so required operands can
+/// reject a probe.
 ///
 /// On success, `run` is called once with the merged, validated unit and its lowering metadata;
 /// its result is returned as `Ok(R)`. The callback may return owned observations but cannot
 /// retain borrows of the unit. This function does not execute the entry or enforce an external
-/// backend's emission capabilities. Callback and seam panics are not caught.
+/// backend's emission capabilities. Device manifest configuration is resolved before the callback
+/// even though this wrapper exposes only the lowered carrier, not `PreparedPackageMir`.
 ///
 /// # Errors
 /// Returns analysis, qualification, CLI, linking, specialization, lowering, validation, or
-/// device-configuration diagnostics without invoking `run`.
+/// device-configuration diagnostics without invoking `run`. If `R` itself is a `Result`, it stays
+/// nested inside `Ok(R)`; a callback's `Err` is not a preparation failure.
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
 pub fn with_lowered_package_mir<R>(
     config: &Config,
     input: &Path,
@@ -111,18 +123,21 @@ pub fn with_lowered_package_mir<R>(
 ///
 /// Unlike `with_lowered_package_mir`, this resolves the effective execution target through
 /// `seams` before analysis and links external library imports into the merged program. This
-/// lets a callback inspect the same library and device metadata used by package execution,
-/// without executing the entry. `input` has the absolute-path discovery contract of
-/// `with_lowered_package_mir`. Concrete CLI planning still receives no runtime arguments.
+/// lets a callback inspect the interpreted library bodies and lowering sidecars used by package
+/// execution, without executing the entry. It does not expose the separate prepared device policy.
+/// `input` has the absolute-path discovery contract of `with_lowered_package_mir`. Concrete CLI
+/// planning still receives no runtime arguments.
 ///
 /// `run` is invoked once after validation and device-configuration resolution; `Ok(R)` contains
 /// its unchanged result. Borrows of the lowered unit cannot escape; owned observations may.
-/// Source/library reads and compile-time evaluation can occur before the callback. Panics from
-/// the callback or seams propagate.
+/// Source/library reads and compile-time evaluation can occur before the callback.
 ///
 /// # Errors
 /// Returns target-resolution, analysis, execution-contract, preparation, or device-configuration
-/// diagnostics. The callback is not invoked on any such failure.
+/// diagnostics. The callback is not invoked on any such failure; its own result is not flattened.
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
 pub fn with_interpreted_lowered_package_mir<R>(
     config: &Config,
     input: &Path,
@@ -149,11 +164,14 @@ pub fn with_interpreted_lowered_package_mir<R>(
 /// `with_interpreted_lowered_package_mir`; file reads and compile-time evaluation may occur.
 ///
 /// On success `run` is called once and its result becomes `Ok(R)`; no unit borrows may escape.
-/// Callback and seam panics propagate. No entry execution is performed here.
+/// A result returned by `run` is not flattened. No entry execution is performed here.
 ///
 /// # Errors
 /// Returns effective-target, analysis, qualification, check-only CLI planning, linking,
 /// specialization, lowering, validation, or device-configuration diagnostics before `run`.
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
 pub fn with_check_lowered_package_mir<R>(
     config: &Config,
     input: &Path,
@@ -178,17 +196,25 @@ pub fn with_check_lowered_package_mir<R>(
 /// and `scope.remap_anchor` are retained. The anchor must name an analyzed node and supplies the
 /// merged identity/type space, not a required executable entry. External library bodies are
 /// linked under interpreted policy, potentially reading library sources through the cache.
-/// No package-source reanalysis, package target qualification, or CLI planning occurs here.
+/// No package-source reanalysis, package target qualification, or CLI planning occurs here. The
+/// execution-contract gate checks every supplied node before scope pruning, including nodes that
+/// the roots will not retain. The caller's `config` must match the already-qualified analysis;
+/// this route does not resolve an effective target or read device manifest configuration.
 ///
-/// Every requested `(path, original DefId)` in `scope.functions` must identify exactly one
-/// function after remapping and lowering. An empty request yields an empty lookup. `run` is
-/// called once on success, its result becomes `Ok(R)`, and its borrows cannot escape. This
-/// wrapper neither invokes a test function nor catches callback/seam panics.
+/// Every requested `(path, original DefId)` in `scope.functions` must name a function in the
+/// retained graph and identify exactly one function after remapping and lowering. This is a caller
+/// obligation: lookup does not revalidate path ownership when no source rewrite exists. An empty
+/// request yields an empty lookup. `run` is called once on success, its result becomes `Ok(R)`
+/// without flattening a nested result, and its borrows cannot escape. This wrapper does not invoke
+/// a test function.
 ///
 /// # Errors
-/// Returns existing package errors, execution-contract mismatches, invalid root/anchor scope,
-/// linking/lowering/validation diagnostics, or missing/ambiguous requested function identities.
-/// The callback is not invoked on failure.
+/// Returns existing package errors, execution-contract mismatches, empty roots or a missing
+/// anchor, linking/lowering/validation diagnostics, or missing/ambiguous requested function
+/// identities. The callback is not invoked on failure.
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
 pub fn with_linked_test_package_mir<R>(
     package: AnalyzedProgram,
     scope: &TestPackageScope,
@@ -208,11 +234,15 @@ pub fn with_linked_test_package_mir<R>(
 /// validated program does not carry all device-function metadata required for image assembly.
 /// The callback receives both carriers from the same lowering run; neither borrow may escape.
 /// It is invoked only after final validation and exact requested-function lookup. Library
-/// resolution can read files; this function performs no runtime execution itself.
+/// resolution can read files; this function performs no runtime execution itself and does not
+/// construct `PreparedPackageMir` or load device manifest policy.
 ///
 /// # Errors
 /// Returns the package, contract, scope, link, lowering, validation, and identity-map failures
-/// described by `with_linked_test_package_mir`; callback and seam panics are not caught.
+/// described by `with_linked_test_package_mir`.
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
 pub fn with_linked_test_package_lowered_mir<R>(
     package: AnalyzedProgram,
     scope: &TestPackageScope,
@@ -437,10 +467,12 @@ pub(super) fn with_prepared_package_mir_with_cli_mode_and_consumer<R>(
 /// Lowering merges arenas, then direct-call canonicalization and validation finish the program
 /// before runtime requirements or device configuration are exposed to consumers.
 ///
-/// Consumes/mutates package analysis and may fill library caches. `device_config` is called only
-/// after MIR succeeds: source callers read manifest policy, loaded callers provide defaults.
-/// Error diagnostics prevent the callback; warning-only package diagnostics do not stop this gate.
-/// The final callback's diagnostic result is returned unchanged.
+/// Consumes package analysis and may fill library caches; lowering removes sibling nodes while
+/// merging. Failures return no partially prepared carrier. `device_config` is called only after
+/// MIR succeeds: source callers read manifest policy, loaded callers provide defaults. Error
+/// diagnostics prevent the callback; warning-only package diagnostics do not stop this gate and
+/// are not separately returned on success. The final callback's diagnostic result is returned
+/// unchanged, unlike the convenience wrappers' nested `Ok(R)`.
 fn prepare_package_mir<R>(
     mut package: AnalyzedProgram,
     preparation: PackageMirPreparation<'_>,
@@ -517,6 +549,8 @@ fn prepare_package_mir<R>(
                 "internal invariant: entry id is a program node",
             )]
         })?;
+    // Lowering removes sibling nodes while merging their arenas. Capture package source paths
+    // first; inspecting the remaining graph afterward would omit those files from image metadata.
     let source_paths = package
         .nodes
         .values()
@@ -581,7 +615,10 @@ fn prepare_package_mir<R>(
 ///
 /// Device configuration is empty because no source manifest is consulted on this route.
 /// Library-cache construction still uses `seams`; `Some(loaded_links)` selects explicit local
-/// linking rather than filesystem import discovery, even when the table is empty.
+/// linking rather than filesystem import discovery, even when the table is empty. The caller must
+/// supply all required edges and target nodes: the linker skips absent entries rather than
+/// recovering them from disk or diagnosing table completeness at this boundary. Library-cache
+/// work and qualification may still read files; this is not a general no-I/O route.
 ///
 /// # Errors
 /// Returns preparation or callback diagnostics; no callback runs after a preparation failure.
@@ -615,6 +652,8 @@ pub(super) fn with_prepared_package_mir_from_loaded<R>(
 /// Resolves the anchor by path before pruning and returns its `ModuleId`. Adding an anchor does
 /// not add its own import closure unless it is already reachable from the roots. An empty root
 /// list or missing anchor returns diagnostics; no filesystem scan or entry inference repairs it.
+/// Only `package.nodes` is pruned: the recorded import graph, roots, and entry selection are left
+/// intact. Their coherence and the membership of requested functions are caller obligations.
 fn apply_test_link_scope(
     package: &mut AnalyzedProgram,
     scope: &TestPackageScope,
@@ -688,7 +727,9 @@ fn reserve_test_scope_sources(
 /// A missing rewrite means the original identity is retained (normally an anchor definition).
 /// Require exactly one MIR function per request: generic instances cannot be selected by source
 /// identity alone. Empty requests produce an empty map; the first missing/ambiguous request stops
-/// lookup with a diagnostic attributed to the supplied anchor path.
+/// lookup with a diagnostic attributed to the supplied anchor path. Duplicate identical requests
+/// overwrite the same map entry. This helper checks source equality, not path membership: requests
+/// must already have been restricted to the retained analyzed graph.
 fn linked_test_function_ids(
     lowered: &LoweredMirUnit<'_>,
     links: &PackageMirLinks,

@@ -2374,10 +2374,10 @@ impl BodyFacts<'_> {
                 *op,
                 source,
                 coordinates,
-                group,
-                binding,
-                body,
-                identity,
+                group.as_deref(),
+                binding.as_ref(),
+                body.as_ref(),
+                identity.as_deref(),
             ),
             HirExpressionKind::Scan {
                 op,
@@ -2388,7 +2388,15 @@ impl BodyFacts<'_> {
                 binding,
                 body,
                 ..
-            } => self.evaluate_scan(expr, *op, source, coordinates, group, *binding, body),
+            } => self.evaluate_scan(
+                expr,
+                *op,
+                source,
+                coordinates,
+                group.as_deref(),
+                *binding,
+                body,
+            ),
             HirExpressionKind::Array(elements) => self.evaluate_array_elements(expr.id, elements),
             HirExpressionKind::Si {
                 cond,
@@ -2642,10 +2650,10 @@ impl BodyFacts<'_> {
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
         coordinates: &[(DefId, Symbol)],
-        group: &Option<Box<HirExpression>>,
-        binding: &Option<(DefId, Symbol)>,
-        body: &Option<HirBlock>,
-        identity: &Option<Box<HirExpression>>,
+        group: Option<&HirExpression>,
+        binding: Option<&(DefId, Symbol)>,
+        body: Option<&HirBlock>,
+        identity: Option<&HirExpression>,
     ) -> AbstractRange {
         use radix_hir::HirReductionOp as Op;
         if let Some(identity) = identity {
@@ -2654,7 +2662,7 @@ impl BodyFacts<'_> {
         if let (Some((binding, _)), Some(body)) = (binding, body) {
             // The term's `redde` returns the term, not the kernel result.
             let return_type = self.return_type.take();
-            self.visit_tensor_loop(source, coordinates, *binding, body, group.as_deref());
+            self.visit_tensor_loop(source, coordinates, *binding, body, group);
             self.return_type = return_type;
         } else {
             self.evaluate(source);
@@ -2730,11 +2738,11 @@ impl BodyFacts<'_> {
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
         coordinates: &[(DefId, Symbol)],
-        group: &Option<Box<HirExpression>>,
+        group: Option<&HirExpression>,
         binding: (DefId, Symbol),
         body: &HirBlock,
     ) -> AbstractRange {
-        self.visit_tensor_loop(source, coordinates, binding.0, body, group.as_deref());
+        self.visit_tensor_loop(source, coordinates, binding.0, body, group);
         let declared = expr.ty.map_or_else(AbstractRange::unknown, |ty| {
             AbstractRange::from_type(ty, self.types)
         });

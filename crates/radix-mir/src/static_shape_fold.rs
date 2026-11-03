@@ -506,7 +506,7 @@ fn fold_statement(
         }
         MirCollectionOp::TensorFromFlat => fold_tensor_from_flat(
             statement,
-            destination,
+            destination.as_ref(),
             call,
             temp_to_local,
             validation,
@@ -520,13 +520,13 @@ fn fold_statement(
 /// folded shape fact for the destination local.
 fn fold_tensor_from_flat(
     statement: &MirStatement,
-    destination: &Option<MirPlace>,
+    destination: Option<&MirPlace>,
     call: &MirRuntimeCall,
     temp_to_local: &BTreeMap<MirTempId, MirLocalId>,
     validation: &MirValidationContext<'_>,
     facts: &mut Vec<FoldedShapeFact>,
 ) -> Result<MirStatement, ShapeFoldError> {
-    let Some(local) = destination_local_traced(destination.as_ref(), temp_to_local) else {
+    let Some(local) = destination_local_traced(destination, temp_to_local) else {
         return Err(ShapeFoldError::new(
             ShapeFoldKind::NonStaticShapeDestination,
             "tensor_from_flat destination is not a local; cannot fold its shape",

@@ -13,13 +13,14 @@ use super::{
     MirRuntimeAbiKind, MirVaryingInterpolation, MirVaryingReflection, MirVertexInputFormat, MirVertexInputReflection,
     MirWebGpuVertexStepMode, MirWorkgroupSize,
 };
+use crate::hir::DefId;
 use crate::lexer::Interner;
 use crate::mir::{
-    MirBlock, MirBlockId, MirCollectionOp, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand, MirParam,
-    MirParamMode, MirRuntimeCall, MirScalarLayout, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind,
-    MirType, MirValidationContext,
+    MirBlock, MirBlockId, MirCollectionOp, MirDeviceViewLayout, MirFunction, MirFunctionId, MirIntrinsic,
+    MirLayoutKind, MirLocalId, MirOperand, MirParam, MirParamMode, MirRuntimeCall, MirScalarLayout, MirStatement,
+    MirStatementKind, MirTerminator, MirTerminatorKind, MirType, MirValidationContext,
 };
-use crate::semantic::{NumericWidth, Primitive, TypeTable};
+use crate::semantic::{NumericWidth, Primitive, Type, TypeTable};
 use crate::test_support::test_span;
 
 #[test]
@@ -1765,6 +1766,9 @@ fn indexed_tensor_view_kernel_abi_binds_and_reflects_scalar_resources() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let scalar_ty = f32_type(&mut types);
+    let default_fractus = fractus_type(&types);
+    let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), default_fractus.semantic_id())));
+    let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
     let index_ty = u32_type(&mut types);
     let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
     let mut function = multi_input_indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
@@ -1804,13 +1808,14 @@ fn indexed_tensor_view_kernel_abi_binds_and_reflects_scalar_resources() {
     assert_eq!(launch.bind_groups[0].resource_kinds[1], MirKernelResourceKind::StorageBuffer);
     assert_eq!(launch.bind_groups[0].resource_roles[1], MirKernelResourceRole::Input);
 
-    // The former indexed-view rejection still applies to scalar layouts that
-    // are not device-safe kernel elements; accepting f32 must not make f64
-    // inputs fail open as count-one resources.
-    function.params[1].ty = fractus_type(&types);
-    let error = MirKernelSignature::storage_buffer_kernel_with_interner(&function, &validation, &interner)
-        .expect_err("unsupported scalar input remains outside the indexed ABI");
-    assert_eq!(error.issue, "mir_indexed_kernel_resource_not_device_view");
+    // Bare fractus is not an explicit f64 scalar cell, even though both
+    // resolve to the same physical layout. Aliases must preserve that refusal.
+    for ty in [default_fractus, alias, alias_chain] {
+        function.params[1].ty = ty;
+        let error = MirKernelSignature::storage_buffer_kernel_with_interner(&function, &validation, &interner)
+            .expect_err("unsupported scalar input remains outside the indexed ABI");
+        assert_eq!(error.issue, "mir_indexed_kernel_resource_not_device_view");
+    }
 }
 
 #[test]
@@ -1838,15 +1843,51 @@ fn multi_input_return_buffer_kernel_binds_scalar_resources_without_tensor_count_
 
 #[test]
 fn kernel_abi_rejects_default_fractus_layout() {
-    let types = TypeTable::new();
+    let mut types = TypeTable::new();
     let ty = fractus_type(&types);
+    let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), ty.semantic_id())));
+    let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
     let validation = validation_with_device_tensor_layouts(&types);
-    let function = kernel_function(ty);
-    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
-        .expect_err("bare fractus should not become a storage-buffer kernel ABI");
+    for ty in [ty, alias, alias_chain] {
+        assert_eq!(
+            validation
+                .layouts
+                .layout_for_type(ty)
+                .expect("fractus layout")
+                .kind,
+            MirLayoutKind::Scalar(MirScalarLayout::F64)
+        );
+        let function = kernel_function(ty);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("bare fractus should not become a storage-buffer kernel ABI");
 
-    assert_eq!(error.issue, "mir_kernel_scalar_layout_unsupported");
-    assert_eq!(error.detail.as_deref(), Some("f64"));
+        assert_eq!(error.issue, "mir_kernel_scalar_layout_unsupported");
+        assert_eq!(error.detail.as_deref(), Some("f64"));
+    }
+}
+
+#[test]
+fn kernel_abi_reflects_explicit_f64_scalar_cells() {
+    let mut types = TypeTable::new();
+    let scalar = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let alias = types.intern(Type::Alias(DefId(100), scalar));
+    let alias_chain = types.intern(Type::Alias(DefId(101), alias));
+    let validation = validation_with_device_tensor_layouts(&types);
+    for ty in [scalar, alias, alias_chain].map(MirType::semantic) {
+        let function = kernel_function(ty);
+        let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect("explicit f64 scalar cells have a shared ABI");
+        let reflection = MirKernelReflection::from_signature("identity", &signature, &validation)
+            .expect("explicit f64 scalar cells reflect");
+        assert_eq!(reflection.resources.len(), 2);
+        for resource in &reflection.resources {
+            assert_eq!(resource.element_ty, ty);
+            assert_eq!(resource.element_layout, MirScalarLayout::F64);
+            assert_eq!(resource.element_byte_width, 8);
+            assert_eq!(resource.element_count, 1);
+            assert_eq!(resource.buffer_byte_len, 8);
+        }
+    }
 }
 
 #[test]
@@ -1923,21 +1964,33 @@ fn kernel_abi_admits_64_bit_integer_device_view_elements() {
 
 #[test]
 fn kernel_abi_rejects_unsupported_scalar_device_view_elements() {
-    for (primitive, width, expected) in [
-        (Primitive::Numerus, NumericWidth::I16, "i16"),
-        (Primitive::Fractus, NumericWidth::F64, "f64"),
+    for (primitive, width, element, expected) in [
+        (Primitive::Numerus, NumericWidth::I16, MirScalarLayout::I16, "i16"),
+        (Primitive::Fractus, NumericWidth::F64, MirScalarLayout::F64, "f64"),
     ] {
         let mut types = TypeTable::new();
         let tensor_ty = rank1_tensor_type(&mut types, primitive, width);
+        let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
+        let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
         let index_ty = u32_type(&mut types);
         let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
         let validation = validation_with_device_tensor_layouts(&types);
-        let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
-        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
-            .expect_err("unsupported scalar device view should remain outside kernel ABI");
+        for tensor_ty in [tensor_ty, alias, alias_chain] {
+            assert_eq!(
+                validation
+                    .layouts
+                    .layout_for_type(tensor_ty)
+                    .expect("device view layout")
+                    .kind,
+                MirLayoutKind::DeviceView(MirDeviceViewLayout::device_handle_row_major(element, 1))
+            );
+            let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
+            let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+                .expect_err("unsupported scalar device view should remain outside kernel ABI");
 
-        assert_eq!(error.issue, "mir_kernel_device_view_element_unsupported");
-        assert_eq!(error.detail.as_deref(), Some(expected));
+            assert_eq!(error.issue, "mir_kernel_device_view_element_unsupported");
+            assert_eq!(error.detail.as_deref(), Some(expected));
+        }
     }
 }
 
