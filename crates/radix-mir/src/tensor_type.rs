@@ -162,11 +162,11 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
 
 /// Whether a scalar layout is admitted as the element of a device tensor view.
 ///
-/// The shared scalar ABI can describe native `f64` values, but the device-view
-/// transport has not proved their storage and target handling. Keep that path
-/// closed until it has an end-to-end representation.
+/// Explicit `f64` uses the same eight-byte cell representation as the shared scalar ABI. This is
+/// target-neutral transport admission; selected backends still enforce their own native-width
+/// capability and must refuse rather than narrow or emulate unsupported `f64`.
 pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
-    layout != MirScalarLayout::F64 && is_kernel_element_layout(layout)
+    is_kernel_element_layout(layout)
 }
 
 /// Whether a semantic type is the unsized `fractus` default, following aliases.
