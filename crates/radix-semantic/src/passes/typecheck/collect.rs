@@ -1,9 +1,11 @@
-//! Declaration-table construction before HIR body typechecking.
+//! Declaration metadata for HIR body checking and nullable-carrier completion.
 //!
 //! Reads resolved, lowered HIR without mutating it. Definition IDs, type handles,
 //! and symbols must belong to the checker's resolver, type table, and optional
 //! interner. The coordinator in `mod.rs` seeds imported aggregate/interface and
 //! companion-signature rows before calling `collect_items` once for local HIR.
+//! Collection is not an incremental update: maps may replace rows, while pending
+//! clauses and auxiliary sets are retained rather than cleared.
 //!
 //! Builtins and local declarations populate callable, field, variant, generic,
 //! availability, import-trust, and kernel metadata. Signatures expose call-site
@@ -14,11 +16,16 @@
 //!
 //! After all local rows exist, collection folds eligible integer constants to a
 //! fixed point for `axis` arguments and validates declared `implet` references and
-//! method conformance via `contract_bound.rs`. Diagnostics accumulate in the
-//! checker; failure neither rolls back tables nor certifies invalid declarations.
-//! Collection performs no file access or tool execution. It does not validate
-//! initializers or bodies: `item.rs` and `call.rs` consume these tables under the
-//! appropriate local scopes and return/error contexts.
+//! method conformance via `contract_bound.rs`. These folds do not typecheck whole
+//! initializers or run user calls. `item.rs` and `call.rs` consume the collected
+//! tables under their local scopes and return/error contexts. After body checking
+//! and HIR type finalization, `finalize_applied_nullable_fields` interns carriers
+//! for the applied struct types then present, without repeating body analysis.
+//!
+//! Diagnostics accumulate without rolling back tables; populated rows are not a
+//! success certificate. This module performs no file access or tool execution.
+//! Malformed arena handles can panic in accessors; the integer pre-fold also
+//! inherits the wrapping-store overflow limitation described on `collect_items`.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -81,7 +88,9 @@ impl TypeChecker<'_> {
     ///
     /// `axis` becomes the owned semantic mode; its distinct call-site restrictions
     /// are retained separately by `record_axis_params` or the interface axis row.
-    /// An empty parameter iterator produces an empty signature parameter list.
+    /// `optional` permits omission (for example, a default); `sponte` separately
+    /// permits an optional value. Neither flag is inferred from the parameter's
+    /// payload type. An empty iterator produces an empty signature parameter list.
     fn param_types<'b>(params: impl IntoIterator<Item = &'b HirParam>) -> Vec<ParamType> {
         params
             .into_iter()
@@ -143,13 +152,23 @@ impl TypeChecker<'_> {
     /// records method identities, instance receivers, visibility overrides,
     /// availability gates, generic parameter names, instance-field count, JSON
     /// marking, and kernel roles. Missing method-visibility overrides mean public.
+    /// An absent interner leaves spelling-based JSON/visibility/availability
+    /// probes inactive.
     /// Fields keep their declared payload types: `sponte` makes a field optional,
     /// while a nonoptional field is required only if it has no initializer.
+    /// Constant (`is_static`) fields remain in the field map; the separate
+    /// instance count excludes them. Duplicate member names replace earlier rows;
+    /// this helper is not the declaration-uniqueness check.
     ///
     /// Interns optional carriers even for unread fields. Queues the `implet`
     /// clause for validation after all local interfaces exist; it does not check
     /// conformance, field initializers, or method bodies itself. Call once per
     /// declaration: the pending clause list is appended, not deduplicated.
+    ///
+    /// # Panics
+    ///
+    /// Spelling-based annotation probes panic on out-of-range symbols in the
+    /// supplied interner. In-range foreign symbols are not detected here.
     pub fn collect_struct(
         &mut self,
         def_id: DefId,
@@ -243,12 +262,27 @@ impl TypeChecker<'_> {
     /// Materialize nullable carriers for every observed applied struct instance.
     ///
     /// Declaration collection can only intern `Option<T>` for an optional
-    /// generic field. LLVM lays out the instantiated field type, so an unread
-    /// field still needs the corresponding concrete carrier in the shared type
-    /// arena. Run after body checking, when local and imported applications have
-    /// been discovered; substitution can intern more types without changing the
-    /// bounded set of applications this pass finalizes.
+    /// generic field. Complete the shared type arena so downstream consumers can
+    /// find the concrete carrier even if no expression accesses that field. The
+    /// coordinator runs this after body checking and HIR type finalization, when
+    /// local and imported applications have been discovered. Only direct
+    /// `Applied(Struct, ...)` arena entries present at entry are selected, with
+    /// fields from `structs` and owner parameters from `type_params_by_def`;
+    /// missing struct rows add no carriers.
+    ///
+    /// Substitution may intern types, but newly created applications are not
+    /// revisited in this invocation. This is a bounded snapshot pass, unlike the
+    /// integer-constant fixed point in `collect_items`. It changes only type and
+    /// inference state, not the declared field rows, and emits no diagnostics.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an arena index cannot fit in `u32`, or if a collected field or
+    /// applied base contains an out-of-range type handle.
     pub(crate) fn finalize_applied_nullable_fields(&mut self) {
+        // Freeze the work list before substitution grows the arena. Iterating a
+        // live type count could recursively discover an unbounded sequence of
+        // generic applications from fields whose types reapply their own owner.
         let application_count = self.types.type_count();
         let applications = (0..application_count)
             .filter_map(|index| {
@@ -287,7 +321,10 @@ impl TypeChecker<'_> {
     /// Interface parameters belong to the owner row, not each method signature's
     /// generic descriptors. Axis bitmaps, availability, and method spans accompany
     /// signatures so calls and conformance checks need not rediscover HIR details.
-    /// Role recognition is a separate step after this row has been installed.
+    /// Only the signature and span participate in conformance; axis/availability
+    /// metadata is for call paths that explicitly consult it. Method-name maps
+    /// replace duplicate names rather than diagnosing them. Role recognition is
+    /// a separate step after this row has been installed.
     fn collect_interface(&mut self, def_id: DefId, interface_item: &radix_hir::HirInterface) {
         let mut methods = FxHashMap::default();
 
@@ -551,6 +588,15 @@ impl TypeChecker<'_> {
     /// An absent constant-type entry can mean an unannotated declaration, not
     /// failed analysis. An absent integer-value entry can mean an unsupported
     /// initializer, a cycle, or an ineligible/noninteger store; it is not zero.
+    /// Integer pre-folding can populate a value before later initializer checking
+    /// reports errors, so presence in the value map is not proof of validity.
+    ///
+    /// # Panics
+    ///
+    /// Panics on out-of-range type/symbol handles inspected by collection. With
+    /// overflow checks enabled, `stored_const_int` can also panic when shaping
+    /// a wrapping store whose `i128` intermediate overflows; that limitation is
+    /// not converted into a semantic diagnostic here.
     pub fn collect_items(&mut self, hir: &HirModule) {
         self.collect_builtin_scrinium();
         self.collect_builtin_status();
@@ -624,7 +670,9 @@ impl TypeChecker<'_> {
         // `statica` pass folds their values. Iterate to a fixed point so forward
         // references and chains work regardless of declaration order. Record the
         // stored integer, not the raw initializer: width and word policies apply
-        // at the declared cell. Cycles and unsupported expressions remain absent.
+        // at the declared cell. Each productive scan adds at least one previously
+        // absent definition, so this loop terminates even when cyclic or
+        // unsupported initializers never acquire values.
         loop {
             let mut progressed = false;
             for item in &hir.items {
