@@ -10,7 +10,9 @@
 //! Apply default import names before building either map. Public imports expose
 //! a namespace binding, and backward companions inherit their function's tier.
 //! These are syntax inventories, not validated interfaces: duplicate keys are
-//! overwritten in traversal order, and malformed annotations are ignored here.
+//! overwritten in traversal order, and annotation payloads are not validated
+//! here. Visibility conflicts must be diagnosed by semantic annotation checks,
+//! not resolved by treating these inventories as authoritative access decisions.
 //! No files are read and no diagnostics are produced; `program::compile` builds
 //! the corresponding typed import interfaces.
 
@@ -27,6 +29,10 @@ use crate::syntax::{AnnotationKind, BindingPattern, ImportKind, Program, Stmt, S
 /// the consumer's package-access policy. An empty map means no recognized
 /// importable names, not necessarily an empty or valid program. Symbols must
 /// belong to `interner`; the returned map is independent of its lifetime.
+///
+/// # Panics
+///
+/// Panics if an inspected name or annotation symbol is outside `interner`.
 #[must_use]
 pub fn program_export_surface(program: &Program, interner: &Interner) -> BTreeMap<String, VisibilityTier> {
     let mut surface = program_declaration_surface(program, interner);
@@ -34,17 +40,27 @@ pub fn program_export_surface(program: &Program, interner: &Interner) -> BTreeMa
     surface
 }
 
-/// Every named top-level declaration with its effective tier, including
-/// module-private names (tier `VisibilityTier::Privata`).
+/// Recognized top-level names with their effective tiers, including private names.
+///
+/// Unmarked and explicitly private declarations use `VisibilityTier::Privata`.
 ///
 /// Recognizes named declarations, identifier variable bindings, public namespace
 /// imports, and annotated backward companion names. Destructuring bindings and
-/// non-public imports contribute no names. The program must use `interner`, and
-/// inferred import names must already be rewritten to match their providers.
+/// non-public imports contribute no names; schemas, size declarations, and
+/// declarations nested in blocks are also outside this inventory. The program
+/// must use `interner`, and inferred import names must already be rewritten to
+/// match their providers.
 ///
-/// Keys are sorted spellings, not definition identities. Later insertions win
+/// Keys are sorted interned spellings, not source slices or definition identities.
+/// Later insertions win
 /// collisions; this function neither diagnoses duplicates nor validates the
-/// companion annotation's full argument list.
+/// companion annotation's full argument list. For non-imports, the first public
+/// or internal statement annotation wins; private markers are skipped by tier
+/// extraction, so conflicting private/public input can still appear importable.
+///
+/// # Panics
+///
+/// Panics if an inspected name or annotation symbol is outside `interner`.
 #[must_use]
 pub fn program_declaration_surface(program: &Program, interner: &Interner) -> BTreeMap<String, VisibilityTier> {
     let mut surface = BTreeMap::new();
@@ -62,8 +78,11 @@ pub fn program_declaration_surface(program: &Program, interner: &Interner) -> BT
     surface
 }
 
-/// Effective tier of a top-level statement: its explicit annotation, else
-/// module-private. Non-`publica` imports declare nothing and yield `None`.
+/// First non-private statement tier, falling back to module-private.
+///
+/// Import visibility comes from the declaration instead of the annotation list:
+/// non-`publica` imports declare nothing here and yield `None`. Conflicting
+/// annotations are recovery input, not a request to choose the strictest tier.
 fn statement_tier(stmt: &Stmt, interner: &Interner) -> Option<VisibilityTier> {
     if let StmtKind::Import(decl) = &stmt.kind {
         return (decl.visibility == Visibility::Publica).then_some(VisibilityTier::Publica);
@@ -98,7 +117,8 @@ fn declared_name(stmt: &Stmt, interner: &Interner) -> Option<String> {
 /// Return the local namespace binding of a re-export, preferring its alias.
 ///
 /// Selective imports return `None`: their members are value locals rather than
-/// one namespace. The symbols must come from `interner`.
+/// one namespace. The symbols must come from `interner`; an out-of-range
+/// selected name or alias panics during resolution.
 pub(crate) fn import_binding(interner: &Interner, kind: &ImportKind) -> Option<String> {
     match kind {
         ImportKind::Named { name, alias, .. } => Some(
@@ -115,7 +135,8 @@ pub(crate) fn import_binding(interner: &Interner, kind: &ImportKind) -> Option<S
 
 /// Companion names from `@ radix backward "name"` annotations on a function
 /// statement. Companions have no source statement of their own, so their
-/// names are derived from the annotation.
+/// names are derived from the annotation. Both statement and declaration
+/// annotation lists are scanned, without deduplication or trailing-token checks.
 fn backward_companion_export_names(stmt: &Stmt, interner: &Interner) -> Vec<String> {
     let StmtKind::Func(decl) = &stmt.kind else {
         return Vec::new();

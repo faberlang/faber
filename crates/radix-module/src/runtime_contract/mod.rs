@@ -6,6 +6,8 @@
 //! into owned `DisplayTokens` for analyzed output/runtime consumers. Missing
 //! rows fall back independently to Latin; this is not diagnostic localization.
 //! No pack is loaded or validated here, and there is no I/O or execution.
+//! The result is a snapshot of the selected reader pack, not a live link to
+//! later pack edits or a request to change runtime equality or parsing.
 
 /// Shared runtime definitions; each re-exported module owns its own contract.
 pub use radix_runtime_contract::{display, display_tokens, frame, instans, sparsa, tensor, trap};
@@ -21,6 +23,8 @@ use display_tokens::DisplayTokens;
 /// Latin word. Only the canonical spelling is copied; aliases are not output
 /// spellings. The pack need not contain every row, and the returned tokens do
 /// not borrow it. This function does not validate the pack or report errors.
+/// A present empty canonical spelling stays empty: fallback tests row presence,
+/// not spelling validity, distinctness, or whether the reader accepts that word.
 #[must_use]
 pub fn display_tokens_from_pack(pack: &LocalePack) -> DisplayTokens {
     let latin = DisplayTokens::latin();
@@ -32,6 +36,8 @@ pub fn display_tokens_from_pack(pack: &LocalePack) -> DisplayTokens {
     DisplayTokens {
         true_: keyword("verum", latin.true_),
         false_: keyword("falsum", latin.false_),
+        // Printed absence follows the type word; a value-literal alias can be
+        // different and must not change the runtime display contract.
         none: pack
             .types
             .get("nihil")

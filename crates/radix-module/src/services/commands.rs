@@ -12,6 +12,8 @@
 //! input vectors and `-` denote stdin on single-source routes, not package input.
 //! Optional fields request overrides; absence leaves the consuming route's
 //! default policy in control, rather than implying a globally fixed default.
+//! Additional command options can live in product dispatch rather than these
+//! carriers; these values are not a lossless record of the command line.
 
 use std::path::PathBuf;
 
@@ -32,6 +34,8 @@ pub enum DiagnosticMode {
 ///
 /// The carrier does not execute the request. Consumers must combine service
 /// success with any errors introduced by `deny_warnings` or `deny_codes`.
+/// This request has no backend field: target-specific refusal probes are
+/// separate product inputs, not inferred from the diagnostic or reader locale.
 #[derive(Debug)]
 pub struct CheckCommand {
     /// Compile-time admission policy for device functions.
@@ -50,7 +54,7 @@ pub struct CheckCommand {
     /// Promote all warning diagnostics to errors.
     pub deny_warnings: bool,
 
-    /// Catalog codes whose diagnostics should be promoted to errors.
+    /// Catalog codes whose warning diagnostics should be promoted to errors.
     /// An empty vector requests no code-specific promotion.
     pub deny_codes: Vec<String>,
 
@@ -128,7 +132,8 @@ pub struct EmitCommand {
 /// Request source verification and aspect coverage reporting.
 ///
 /// This is not a request to execute a program or invoke a target compiler;
-/// package handling is the dispatcher's responsibility.
+/// package handling is the dispatcher's responsibility. Verification services
+/// may use an external aspect checker; constructing this request launches nothing.
 #[derive(Debug)]
 pub struct VerifyCommand {
     /// Input arguments; single-source routes use the first path, `-`, or an
@@ -176,7 +181,7 @@ pub struct BuildCommand {
     /// Promote all warning diagnostics to errors.
     pub deny_warnings: bool,
 
-    /// Catalog codes whose diagnostics should be promoted to errors.
+    /// Catalog codes whose warning diagnostics should be promoted to errors.
     /// An empty vector requests no code-specific promotion.
     pub deny_codes: Vec<String>,
 
