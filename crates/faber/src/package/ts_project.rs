@@ -8,8 +8,10 @@
 //!
 //! Provider emission separately consults the graph's expanded imports and library resolver,
 //! with a product analysis cache initialized from the caller's config. It emits flat dash-joined
-//! paths and skips three single-segment Norma imports. Both plans trust source identities and
-//! path/name conventions; they do not reject destination collisions or validate containment.
+//! paths and skips three single-segment Norma imports. Provider files live at the generated source
+//! root even when local files are nested; this module does not rewrite the imports in those files.
+//! Both plans trust source identities and path/name conventions; they do not reject destination
+//! collisions or validate containment.
 //!
 //! Results contain text and paths, not files or host-checked JavaScript. Missing entry or an
 //! emission failure returns diagnostics without a partial plan. Existing package diagnostics are
@@ -30,8 +32,10 @@ use radix::program::analyze::{AnalyzedProgram, ModuleId};
 /// and rejects unsupported analyzed input before returning source.
 pub(crate) const TS_TARGET: Target = Target::HirTypeScript;
 
-/// One generated file of the Node project: a path relative to `src/` and its
-/// TypeScript text.
+/// One generated ES-module source and its intended destination relative to `src/`.
+///
+/// This carrier does not enforce path safety or destination uniqueness; producers and the writer
+/// must agree on those conventions before a plan is persisted.
 pub(crate) struct TsProjectFile {
     /// Destination under the generated `src/` directory, including the `.ts` extension.
     /// Writers trust this path; it must be relative and must not escape that directory.
@@ -68,6 +72,8 @@ pub(crate) struct TsProjectFiles {
 /// # Errors
 /// Returns one diagnostic when the package has no entry, dispatch fails, or dispatch returns
 /// a non-TypeScript output. Emission stops at the first failure and returns no partial plan.
+/// Existing graph edges to absent nodes are skipped by the traversal consumer, not diagnosed;
+/// callers must supply the complete analyzed graph rather than using this as graph validation.
 pub(crate) fn generate_ts_project_files(
     package: &AnalyzedProgram,
 ) -> Result<TsProjectFiles, Vec<radix::module::diagnostics::Diagnostic>> {
@@ -186,11 +192,12 @@ fn common_unit_root(package: &AnalyzedProgram) -> PathBuf {
     root.unwrap_or_default()
 }
 
-/// Emit every provider module the package reaches (`norma:*` and locked
-/// libraries) as its own library-mode ES module `<provider>-<module>.ts` at
-/// the project's `src/` root, matching the specifiers the importing units
-/// emit (`./norma-console.js`). Single-segment `norma:math`, `norma:time`, and `norma:json`
-/// imports are excluded from this file plan rather than emitted as provider modules.
+/// Emit provider modules listed in the package's expanded imports as library-mode ES modules.
+///
+/// Destinations use `<provider>-<dash-joined-module-path>.ts` at the generated `src/` root; for
+/// example, `norma:console` yields `norma-console.ts`. This plan supplies files, not import
+/// rewriting. Single-segment `norma:math`, `norma:time`, and `norma:json` imports are excluded from
+/// this file plan rather than emitted as provider modules.
 ///
 /// Uses `config` to initialize the product library cache and each expanded import's package
 /// resolver identity to obtain analyzed state. Deduplicates by provider plus full module path
