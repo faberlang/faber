@@ -1,34 +1,30 @@
-//! Admission and pure term laws for the closed reduction family, plus the
-//! two method-call forms that desugar into it.
+//! Reduction expression typing, term-body restrictions, and tensor axis-call normalization.
 //!
-//! Three concerns live here:
+//! `expr.rs` dispatches lowered `Reduction` nodes here and probes axis-marked sum, mean, and
+//! softmax calls before ordinary method checking. Source admission, grouping rank, identities,
+//! optional selection results, and term types live here. Scans share the structural body-law
+//! walk but own their shape and finite grouping-domain rules in `scan.rs`. General arithmetic,
+//! call compatibility, and fragment-definition validation remain in their respective passes.
 //!
-//! - **Reduction admission** ([`check_reduction_expr`]): the `reducta via
-//!   <op> ex <source> apud [coords] [pro keys] [filum f] [sit s] { … }`
-//!   node — source shape, the shared `apud` arity law, group-key rank,
-//!   identity elements, kernel placement for the distributed `filum` carry,
-//!   and the term type the body must produce.
-//! - **Pure term laws** ([`check_reducta_body_laws`]): exactly one valued
-//!   `redde`, and a body restricted to the fragment-compatible effect
-//!   subset. The scan checker reuses this walk for its own bodies.
-//! - **Desugaring**: `t.sum(axis n)` / `t.mean(axis n)` expand to the grouped
-//!   reduction ([`TypeChecker::desugar_axis_reduction`]), and `t.softmax(axis
-//!   n)`'s explicit marker is validated and cleared
-//!   ([`TypeChecker::desugar_softmax_axis`]). The expansion rewrites the
-//!   node in place; the softmax probe only clears its marker. Both run in
-//!   `check_expr` before the ordinary method-call check.
+//! Inputs are resolved HIR plus the same analysis's type arena, interner, resolver, function
+//! roles, constant values, and lexical/range state. Lowering supplies a body and element binder
+//! together, or neither. Coordinate and lane bindings use `i32` in a kernel and `numerus` on
+//! the host; a grouped reduction needs an expected tensor bucket shape. Axis sum/mean probes
+//! also need the synthetic coordinate spellings interned by `numeric_twin.rs`.
 //!
-//! Input is the lowered node handed over by the expression checker in
-//! `expr.rs`; output is a result `TypeId` plus collected diagnostics, all
-//! fail-closed and named. Arithmetic keeps its exact intermediate type;
-//! only a consuming store narrows. The coordinate names the axis expansion
-//! binds are shared with the interner pre-pass in `numeric_twin.rs`, and the
-//! authored-call facts the expansions record feed the presentation sidecar
-//! so re-emission prints the method call again.
+//! Checking annotates child HIR, interns result types, seeds and releases scoped coordinate
+//! ranges, and records coordinate extents in tensor edge policies. Axis expansion allocates
+//! synthetic HIR/definition IDs, records provisional bucket types in `axis_reduction_results`,
+//! and appends `axis_sugar` witnesses for later presentation re-emission. The receiver cache
+//! prevents a probe's child check from being repeated by ordinary expression dispatch.
 //!
-//! Prefix scans (`scan via …`) are the sibling family in `scan.rs`; the
-//! device-effect vocabulary used by the body walk is owned by
-//! `fragment_definition.rs`.
+//! Failures append structured diagnostics and recover with an error or provisional result
+//! type; a non-error type alone does not prove admission. Temporary scopes and term return
+//! state are restored, but diagnostics, HIR rewrites, and arena/side-table additions are not
+//! rolled back. No files are read and no processes are launched. Later semantic passes,
+//! including `filum_independence`, establish additional legality facts before analyzed HIR
+//! can reach source emission or HIR-to-MIR lowering.
+
 use super::expr::{ApudArity, ISSUE_ITERA_APUD_ARITY_MISMATCH, apud_arity};
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -62,22 +58,25 @@ const ISSUE_REDUCTA_BODY_EFFECT: &str = "reducta_body_effect";
 /// A callee the fragment subset cannot call (entry kernels, host
 /// callables), with the reason as a named argument.
 const ISSUE_REDUCTA_BODY_CONTEXT: &str = "reducta_body_context";
-/// Group keys must be written as literal expressions.
+/// Group syntax must be a nonempty array of plain key expressions or one scalar key.
 const ISSUE_REDUCTA_GROUP_KEYS_NOT_LITERAL: &str = "reducta_group_keys_not_literal";
 /// The group's key count must equal the result bucket's rank.
 const ISSUE_REDUCTA_GROUP_RANK_MISMATCH: &str = "reducta_group_rank_mismatch";
-/// `first` selects a position, so it needs a term body to admit elements.
+/// `first` selects the first source element admitted by a predicate, so it requires a body.
 const ISSUE_REDUCTA_FIRST_REQUIRES_BODY: &str = "reducta_first_requires_body";
 
-/// Coordinate names the axis expansion binds; interned before typecheck. A
-/// rank-N source binds the first N names, so `MAX_AXIS_REDUCTION_RANK` is the
-/// length of this list.
+/// Synthetic coordinate spellings shared by axis expansion and the interning pre-pass.
+///
+/// A rank-N expansion uses the first N names in source-axis order. `numeric_twin.rs` must
+/// intern the whole list before checking because the checker only borrows the interner;
+/// missing any entry makes the expansion probe return `NotApplicable`. These spellings are
+/// not user binding identities: each expansion allocates fresh definition IDs.
 pub(crate) const AXIS_REDUCTION_COORDINATES: [&str; MAX_AXIS_REDUCTION_RANK] = [
     "__axis0", "__axis1", "__axis2", "__axis3", "__axis4", "__axis5", "__axis6", "__axis7",
 ];
 
 /// Highest source rank the axis sugar expands: the length of
-/// [`AXIS_REDUCTION_COORDINATES`], which provides one binder name per axis.
+/// `AXIS_REDUCTION_COORDINATES`, which provides one binder name per axis.
 const MAX_AXIS_REDUCTION_RANK: usize = 8;
 
 /// A receiver whose rank is outside 2 to 8, or a call that would remove
@@ -97,34 +96,48 @@ const ISSUE_AXIS_REDUCTION_MEAN_REQUIRES_FLOAT: &str = "axis_reduction_mean_requ
 /// `softmax` normalizes over the last axis only; any other named axis.
 const ISSUE_SOFTMAX_AXIS_NOT_LAST: &str = "softmax_axis_not_last";
 
-/// Outcome of the `t.sum(axis n)` / `t.mean(axis n)` expansion probe.
+/// Dispatch outcome of an axis-marked sum or mean probe.
+///
+/// The expression checker proceeds with the current node unless the probe returns `Refused`.
+/// Even a non-expanding outcome can leave child annotations, diagnostics, or a receiver cache.
 pub(super) enum AxisReduction {
-    /// Not an axis reduction call: checked as written.
+    /// No expansion matched; retain ordinary checking of the call as written.
+    /// The receiver may already have been checked and cached.
     NotApplicable,
-    /// A named diagnostic was reported; the node is typed as an error.
+    /// A recognized form failed an axis, rank, element, or extent check and appended an error.
+    /// The caller returns its error type rather than checking the original call again.
     Refused,
-    /// The call was rewritten to the grouped reduction.
+    /// The node now contains a grouped sum, or a mean built around one.
+    /// The replacement still needs ordinary expression checking; its bucket and authored-form
+    /// witnesses have been recorded in checker side tables.
     Expanded,
 }
 
 impl TypeChecker<'_> {
-    /// On a rank-N tensor (2 to 8), `t.sum(axis n)` is `reducta via summa
-    /// ex t apud [c0, .., cN-1] pro [kept coordinates]` — the coordinates
-    /// other than `n` in order — and `t.mean(axis n)` is that grouped sum
-    /// divided by the extent of the removed axis. The axis is a compile-time
-    /// constant in `0..rank`; the result is the receiver shape with that axis
-    /// removed. Several axes ride the rest form (`t.sum(axis n0, axis n1,
-    /// ...)`), each numbered in the source tensor; order does not matter, a
-    /// repeated axis is refused, and `mean` divides by the product of the
-    /// removed extents. A `mean` over an integer element sums exactly in the
-    /// element family and converts the summed tensor to `fractus` before the
-    /// division, matching the scalar `.mean()`; a float element keeps its
-    /// own width.
+    /// Normalize axis-marked tensor sum/mean calls before ordinary expression checking.
     ///
-    /// The call node is rewritten in place; the expansion's result type is
-    /// recorded as the expected bucket shape the synthesized reduction is
-    /// checked against, and the authored axis and method are recorded for
-    /// presentation re-emission.
+    /// Recognizes a method call with no type arguments or conversion and a nonempty list of
+    /// unnamed, non-spread `Axis` arguments. Locale canonicalization selects `summa` or `media`.
+    /// Only tensors with tuple-shaped rank two through eight qualify; each constant axis must
+    /// be distinct and in the source rank, and at least one axis must remain. Missing interner
+    /// or synthetic coordinate names, a different call, or a non-tensor returns `NotApplicable`.
+    ///
+    /// The grouped sum keys are the kept coordinates in source order, independent of axis
+    /// argument order. Mean divides by the checked literal product of removed extents; integer
+    /// sums convert to a `fractus` tensor before division, while floating elements keep their
+    /// family. A kept single axis uses its dimension directly rather than a one-element tuple.
+    ///
+    /// Consumes the receiver into synthesized HIR, preserving the outer node ID and span.
+    /// Records the provisional result's bucket shape for `check_reduction_expr` and one authored
+    /// axis/method witness per argument for presentation. The receiver, if checked, is cached in
+    /// `twin_probed_receiver` even when the call falls through to ordinary checking.
+    ///
+    /// # Diagnostics
+    ///
+    /// Recognized invalid ranks, nonconstant/out-of-range/repeated axes, unsupported mean element
+    /// types, and unknown or overflowing mean extent products append errors and return `Refused`.
+    /// Child checking can also diagnose. No changes to child typing or arenas are rolled back;
+    /// `Expanded` describes a rewrite, not successful typing of the replacement.
     pub(super) fn desugar_axis_reduction(&mut self, expr: &mut HirExpression) -> AxisReduction {
         let HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) =
             &mut expr.kind
@@ -198,9 +211,9 @@ impl TypeChecker<'_> {
             );
             return AxisReduction::Refused;
         };
-        // Every axis is numbered in the source tensor. Order does not matter
-        // and a repeated number is a named error; the removed set is kept in
-        // source order only for the extent product.
+        // Axes are numbered in the source tensor, not the progressively reduced shape.
+        // Retain argument order for extent multiplication and presentation; the kept-coordinate
+        // list below is independently built in source-axis order.
         let mut axes: Vec<usize> = Vec::with_capacity(args.len());
         for arg in args.iter() {
             // A named compile-time integer binding (an immutable `const int`
@@ -411,22 +424,34 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Outcome of the `t.softmax(axis n)` marker probe.
+/// Dispatch outcome of probing a softmax call with one explicit axis argument.
+///
+/// A checked receiver may remain cached on every outcome; only `Cleared` removes arguments.
 pub(super) enum SoftmaxAxis {
-    /// Not an explicit-axis softmax call: checked as written.
+    /// Not a supported explicit-axis softmax shape; retain ordinary call checking.
+    /// This does not assert that the receiver was left unchecked.
     NotApplicable,
-    /// A named diagnostic was reported; the node is typed as an error.
+    /// The explicit axis failed a constant, range, or last-axis check and appended an error.
+    /// The caller returns the error type without continuing ordinary call checking.
     Refused,
-    /// The marker was consumed; the call continues as the bare form.
+    /// The validated axis argument was removed; check the remaining bare call normally.
     Cleared,
 }
 
 impl TypeChecker<'_> {
-    /// `t.softmax(axis n)` may name the axis explicitly, as `laminatio` /
-    /// `rms_norm` do, but softmax normalizes over the last axis only. The
-    /// axis is a compile-time constant in `0..rank` and must equal `rank -
-    /// 1`; the marker is then cleared so every later pass sees the bare
-    /// `t.softmax()` and the pipeline is unchanged.
+    /// Validate and erase an explicit last-axis argument from a tensor softmax call.
+    ///
+    /// Recognizes exactly one unnamed, non-spread `Axis` argument, no type arguments/conversion,
+    /// and the locale-canonical method `activatio_softmax`. The receiver must be a tensor with
+    /// a tuple-shaped rank one through eight; other forms return `NotApplicable` unchanged apart
+    /// from possible receiver checking and caching. This probe does not replace the call node.
+    ///
+    /// # Diagnostics
+    ///
+    /// A nonconstant, out-of-range, or non-last axis appends a named error and returns `Refused`.
+    /// On `Cleared`, the argument vector is empty and ordinary checking validates the bare call.
+    /// The checked receiver's cached type prevents duplicate child checking. No authored-axis
+    /// presentation witness is recorded here, and unrelated call contracts are not established.
     pub(super) fn desugar_softmax_axis(&mut self, expr: &mut HirExpression) -> SoftmaxAxis {
         let HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) =
             &mut expr.kind
@@ -503,25 +528,39 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Type one `reducta` node and produce its result type.
+/// Type a reduction, returning an arena-local result or recovery type.
 ///
-/// `expected` is the store's expected type when one is in scope, or the
-/// precomputed result of an axis-sugar expansion; a grouped reduction reads
-/// its result bucket shape from it, because the group keys — not the source
-/// — determine that shape. Admission: the source must be a shaped tensor or
-/// matrix, the coordinate count must satisfy the shared `apud` arity law, a
-/// `filum` carry needs a kernel, and group keys must be literal integers
-/// whose count matches the bucket rank. The term (a body's `redde`
-/// expression, else the element) must be a numeric scalar, or `bivalens`
-/// for the boolean operators.
+/// The source must resolve through access markers to a tensor or matrix. Coordinates use
+/// source-axis order, and `apud_arity` checks their count when present. Lowering must supply
+/// `binding` and `body` jointly; without the pair, the source element is the term. A supplied
+/// body is checked with isolated return inference and then the shared structural body laws.
+/// Coordinate interval facts are released and the local scope is popped before result typing.
 ///
-/// The result is operator-dependent (boolean operators yield `bivalens`,
-/// `argmax`/`argmin` over a rank-N source yield the coordinate tuple,
-/// `count` the coordinate integer, `sum`/`product` the widened sum type).
-/// An ungrouped `first` or extremum over a possibly-empty source yields
-/// `option<result>` and requires the expected type to accept an optional
-/// (a coalesced store); a grouped reduction yields the bucket tensor shape.
-/// Every refusal is a named diagnostic; nothing silently coerces.
+/// `group: None` selects a scalar reduction. A present group needs coordinates and nonempty
+/// plain-expression keys with integer types; these need not be compile-time constants.
+/// `expected` is a contextual store type or an axis expansion's provisional type. Only its
+/// tensor shape serves as the grouped bucket, and its extents must be known nonnegative
+/// literals. Group-key count must match bucket rank. No expected type means no inferred bucket.
+/// `filum: Some` binds a lane integer and requires both kernel placement and a body.
+///
+/// Boolean terms serve all/any/count/first; other operators need plain numeric scalars.
+/// All/any return `bivalens`, count returns the coordinate integer, argmax/argmin return one
+/// integer or a rank-sized coordinate tuple, and sum/product use `summa_result_type`.
+/// First selects the source element, not its predicate term. Grouped results use the bucket
+/// shape and the operator's computed element, not the expected bucket's element type.
+///
+/// `identity: Some` is checked outside the local scope against the result and is admitted
+/// only for extrema. Without an identity, ungrouped first is always optional; ungrouped
+/// extrema are optional when literal dimensions do not prove a nonempty source. A supplied
+/// expectation on that path must be an option or union. Grouped positional operators are
+/// refused, and grouped min/max need an explicit identity to initialize empty buckets.
+///
+/// # Diagnostics
+///
+/// Appends named admission and child errors. An invalid source returns the error type before
+/// checking the remaining children; no bucket also returns it. Most other refusals continue
+/// checking and return a provisional type, so callers must inspect diagnostics. HIR, inferred
+/// types, coordinate-extent policies, and arena allocations are not rolled back on failure.
 pub(super) fn check_reduction_expr(
     checker: &mut TypeChecker<'_>,
     op: HirReductionOp,
@@ -553,9 +592,8 @@ pub(super) fn check_reduction_expr(
     };
     let element = checker.resolve_inferred_type(element);
     let dimensions = crate::i64s_from_literal_index(shape, checker.types);
-    // The rank decides the `argmax`/`argmin` tuple; a shape whose rank is
-    // not a literal tuple falls back to the coordinate count, which the
-    // arity law has already matched against it.
+    // Positional results need a rank even during recovery. If shape rank is unknown,
+    // retain at least one coordinate; the separate arity check can still diagnose below.
     let rank = match super::expr::tensor_shape_rank(checker.types, shape) {
         Some(n) => {
             let Ok(rank) = usize::try_from(n) else {
@@ -624,9 +662,8 @@ pub(super) fn check_reduction_expr(
         checker.insert_binding(id, integer);
     }
     let expected_group = expected.and_then(|ty| {
-        // Only a tensor-shaped expectation can serve as the bucket: the
-        // grouped result takes its element and shape from it, so anything
-        // else leaves the group without a provable bucket (reported below).
+        // Keys select buckets but cannot determine their extents. Only a tensor expectation
+        // supplies that shape; its element is not used to override the operator's result.
         let ty = checker.resolve_inferred_type(ty);
         match checker.types.get(ty) {
             Type::Tensor(element, shape) => Some((*element, *shape)),
@@ -690,6 +727,8 @@ pub(super) fn check_reduction_expr(
     }
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
         checker.insert_binding(binding.0, element);
+        // A term's `redde` infers the fold value, not the enclosing function's return type.
+        // Restore these channels before checking an identity in the outer scope.
         let prev_return = checker.current_return.take();
         let prev_inferred = checker.inferred_return.take();
         let prev_allow = checker.allow_inferred_return;
@@ -763,9 +802,9 @@ pub(super) fn check_reduction_expr(
     } else if (op == HirReductionOp::First && !grouped)
         || (extremum && !grouped && dimensions.is_none_or(|d| d.is_empty() || d.contains(&0)))
     {
-        // An ungrouped `first` or extremum may find nothing to select (an
-        // empty or zero-extent source), so the result is optional and the
-        // receiving store must coalesce it rather than unwrap blindly.
+        // First can reject every element even in a nonempty source. Extrema need an
+        // optional result only when nonemptiness is not proven; an option/union expectation
+        // preserves that possibility instead of silently unwrapping the selection.
         let nullable = checker.types.option(result);
         if let Some(expected) = expected {
             let expected = checker.resolve_inferred_type(expected);
@@ -797,10 +836,13 @@ pub(super) fn check_reduction_expr(
     result
 }
 
-/// Type-check the keys of a grouped reduction's `pro [i, j]` coordinate list.
+/// Validate the syntax and integer types of an already-checked reduction group.
 ///
-/// `pro k` is the one-key case of `pro [k]`. Returns the key count when the
-/// group is an admitted key list, `None` after a named refusal.
+/// Accepts a nonempty array of plain expressions or one non-collection expression (`pro k`).
+/// Spreads, holes, empty arrays, and collection-valued non-array spellings diagnose and return
+/// `None`. Returns the source-ordered key count even after diagnosing a noninteger key;
+/// `Some` proves the list shape, not that every key typed successfully. Missing key types
+/// use the error type and therefore fail the integer test. Finite domains are not proved here.
 fn check_group_keys(
     checker: &mut TypeChecker<'_>,
     group: &HirExpression,
@@ -851,8 +893,11 @@ fn check_group_keys(
     Some(keys.len())
 }
 
-/// Whether `ty` is a numeric scalar (`numerus` or `fractus`, sized or not):
-/// the term type a non-boolean reduction or scan term must have.
+/// Recognize plain `numerus`/`fractus` primitives and their sized variants for fold terms.
+///
+/// `ty` must already be resolved in `types`; this predicate does not peel aliases, access
+/// markers, or policies and emits no diagnostic. Containers and other numeric families do
+/// not qualify. Shared with scan typing, rather than a general numeric-convertibility test.
 pub(super) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
@@ -861,24 +906,33 @@ pub(super) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
     )
 }
 
-/// Walk state for one reduction or scan body: which bindings the body owns
-/// (so writes to anything else are captured-state mutation), and how many
-/// `redde` statements — valued or not — the body tree holds.
+/// Structural effect and return-count state for one already-typechecked term body.
+///
+/// Ownership here means eligibility for local writes, not language-level ownership analysis.
+/// The set grows across lexical blocks because definition IDs are unique within the analysis.
+/// This walk counts syntax, including nested branches; it does not prove a return on every path.
 struct ReductionBodyState {
-    /// Bindings the body owns: coordinates, term binder, filum binder, and
-    /// body-declared locals. Writes to any other binding are captured-state
-    /// mutation (impure) — `captured_mut_host` in the fragment vocabulary.
+    /// Coordinates, lane and element binders, plus encountered local declarations.
+    /// Writes through other root definitions diagnose `captured_mut_host`. This set does not
+    /// add match or nested-loop binders merely because they occur in a nested construct.
     own_ids: FxHashSet<DefId>,
-    /// Total `redde` statements in the body tree.
+    /// Visited ordinary `redde` statements, whether valued or not; lane exits do not count.
     redde_count: usize,
-    /// `redde` statements carrying a value.
+    /// Visited ordinary `redde` statements with a value; must equal one along with the total.
     valued_redde: usize,
 }
 
-/// Enforce the pure term laws on one already-checked reduction or scan body:
-/// the walk below reports fragment-incompatible effects and call contexts as
-/// it goes, and this entry point adds the single-`redde` law — exactly one
-/// `redde`, carrying a value. Shared by the reduction and scan checkers.
+/// Check structural term-body laws shared by reductions and scans.
+///
+/// Call only after ordinary body checking has annotated expressions and resolved call roles;
+/// `coordinates`, optional `filum`, and `binding` identify the initial local-write roots.
+/// The HIR is borrowed read-only. Diagnostics are appended for incompatible effects/callees,
+/// forbidden exits, and anything other than one visited ordinary `redde` carrying a value.
+/// A tail expression or `redde filum` cannot satisfy that count.
+///
+/// This is a syntactic walk, not control-flow or termination proof: returns in branches and
+/// closure bodies are counted when visited, while nested folds/scans/sorts are refused without
+/// descent. It does not re-type the body or roll back the checker's preceding mutations.
 pub(super) fn check_reducta_body_laws(
     checker: &mut TypeChecker<'_>,
     coordinates: &[(DefId, Symbol)],
@@ -935,9 +989,8 @@ impl ReductionBodyState {
                 }
             }
             HirStatementKind::ReddeFilum(value) => {
-                // `redde filum` updates the scan carry, not the term: it is
-                // walked for its effects but does not count toward the
-                // single-`redde` law.
+                // A lane exit is not the term's value-return statement. Inspect its payload
+                // for effects without letting it satisfy the single ordinary `redde` law.
                 if let Some(value) = value {
                     self.walk_expr(checker, value);
                 }
@@ -959,9 +1012,12 @@ impl ReductionBodyState {
         }
     }
 
-    /// Walk one expression classifying every effect and callee it contains
-    /// against the fragment-compatible subset. Pure leaves do nothing; each
-    /// other arm reports or descends as its comment says.
+    /// Classify effects and callees in the fragment-compatible subset without re-typing HIR.
+    ///
+    /// Pure leaves do nothing. Rejected constructs generally retain child traversal to collect
+    /// independent diagnostics; nested reduction/scan/sort nodes are the deliberate exception.
+    /// Their ordinary checks own child traversal, so this outer walk only refuses the nested
+    /// operation itself.
     fn walk_expr(&mut self, checker: &mut TypeChecker<'_>, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(_)
@@ -1351,10 +1407,11 @@ impl ReductionBodyState {
         }
     }
 
-    /// Callee classification shared with the fragment definition rules:
-    /// device intrinsics, `@ nucleum fragment` calls and inlinable kernels
-    /// (public or private) are admitted; async or fallible kernels, graphics
-    /// stages, and ordinary host callables are not.
+    /// Classify a resolved path using the collected device builtin, role, and inlining tables.
+    ///
+    /// Device builtins, fragment functions, and kernels in `inlinable_kernels` pass here. Other
+    /// entry kernels diagnose `entry_callee`; a missing role diagnoses `host_callable`. This
+    /// function trusts precomputed inlining eligibility rather than inspecting the callee body.
     fn classify_callee(checker: &mut TypeChecker<'_>, def_id: DefId, span: Span) {
         if checker.resolver.gpu_builtin(def_id).is_some() {
             return;
@@ -1371,7 +1428,8 @@ impl ReductionBodyState {
     }
 }
 
-/// Fragment-compatible effect rejection (`reducta_body_effect`).
+/// Append a `TypeMismatch` with issue `reducta_body_effect` and its machine-readable reason.
+/// Used for both reduction and scan bodies; it neither stops the walk nor changes HIR.
 fn effect(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
     checker.errors.push(
         SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
@@ -1380,7 +1438,8 @@ fn effect(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
     );
 }
 
-/// Fragment-compatible call-context rejection (`reducta_body_context`).
+/// Append a `TypeMismatch` with issue `reducta_body_context` and its call-context reason.
+/// Used for both reduction and scan bodies; rejected callees do not prevent argument traversal.
 fn context(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
     checker.errors.push(
         SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
@@ -1389,9 +1448,11 @@ fn context(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
     );
 }
 
-/// Resolve a method call's nucleum role via the method role table. Methods
-/// without a nucleum role fall through to the device-intrinsic and
-/// host-callable checks in [`ReductionBodyState::walk_method_call`].
+/// Look up a method's device role using the receiver's annotated nominal struct type.
+///
+/// Returns `None` for a missing receiver type, non-struct receiver, or absent table entry.
+/// The caller then tests the approved device-intrinsic subset before reporting a host call;
+/// `None` alone is not rejection. This lookup does not perform method typechecking.
 fn resolve_method_role(
     checker: &TypeChecker<'_>,
     receiver: &HirExpression,
@@ -1405,9 +1466,11 @@ fn resolve_method_role(
         .copied()
 }
 
-/// A method kernel the filum pass inlines into its caller: the receiver
-/// type names the class statically, so the method definition is the one the
-/// type checker resolves the call to.
+/// Test whether the statically identified method belongs to `inlinable_kernels`.
+///
+/// Requires an annotated nominal receiver and a `(class, method)` definition-table entry;
+/// missing metadata returns false. Does not establish body independence itself: the later
+/// `filum_independence` pass owns that proof.
 fn is_inlinable_method(
     checker: &TypeChecker<'_>,
     receiver: &HirExpression,

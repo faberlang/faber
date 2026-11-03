@@ -2023,7 +2023,7 @@ pub fn validate_per_output_domains(program: &DeviceProgram) -> Result<(), Device
 /// Cooperative row reductions are the exception: one
 /// `ROW_REDUCTION_WORKGROUP_X`-lane workgroup owns one full row, so the write
 /// coverage is workgroups × row width, not lanes. Keyed on the plans whose
-/// bodies have that cooperative contract; LayerNormalization is deliberately
+/// bodies have that cooperative contract; `LayerNormalization` is deliberately
 /// excluded because its per-element/row-mapped body does not use a workgroup
 /// reduction. An under-rowed cooperative launch still under-fills and fails closed.
 fn dispatched_lanes(kernel: &KernelUnit) -> u64 {

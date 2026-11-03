@@ -1,22 +1,26 @@
-//! Reusable package-to-C builder.
+//! Package-wide coordination of independent HIR-to-C translation units.
 //!
-//! Package C emission is compiler-owned like the Wasm builder: the builder
-//! writes one C translation unit per package module under `target/faber/c`
-//! and returns the unit set. Compiling the units and linking the binary is
-//! the product's job (`faber build`), never this builder's.
+//! `build_package_c` discovers and analyzes sources through `analyze`; the graph
+//! entry point instead borrows an existing `AnalyzedProgram`. Each node's HIR,
+//! interner, type arena, resolver signatures, and display tokens must describe the
+//! same analysis. This module resolves local namespace calls into importer-local
+//! signature facts and exporter symbol names; `radix_module::codegen::c` owns C
+//! syntax and subset rejection. No HIR or type IDs are merged between units.
 //!
-//! MODEL: every unit is emitted independently with the C leaf's package
-//! facts. The entry unit carries `main`; the others are library units (no
-//! entry). A namespace function import becomes a call to the exporting
-//! unit's symbol, declared with an `extern` prototype; an exported function
-//! defines with external linkage. Translation units stay independent — no
-//! text concatenation — so text literals, private names and per-unit helpers
-//! never collide, and two units may share a private function name.
+//! The selected node emits `main`; other nodes use the leaf's module-only mode.
+//! Only functions found through namespace-call candidates are marked for external
+//! linkage. Separate translation units keep private names and helpers local, while
+//! cross-unit calls use agreed C symbols and external prototypes. If any unit
+//! allocates, every unit is re-emitted with the same hidden arena parameter ABI.
 //!
-//! FAIL-CLOSED: a construct the C target cannot express across units refuses
-//! by name at the use site (the leaf's `c_target_unsupported`), a member
-//! that is not a plain function refuses where it is read, and two units
-//! exporting the same C symbol refuse before anything is written.
+//! Existing analysis errors, conflicting exported symbols, filename aliases,
+//! and leaf rejections stop before output writes. Successful emission creates the
+//! caller's output directory, overwrites the planned `.c` files, then removes
+//! unmatched `.c` entries directly in that directory. The directory must be
+//! dedicated to this package. Missing-entry and filesystem failures can occur
+//! after writes; there is no rollback or synchronization with concurrent builds.
+//! Diagnostics are returned, not printed. The product's C build orchestration
+//! owns runtime-header delivery, C compilation, linking, and execution.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,50 +36,80 @@ use radix_module::driver::Config;
 use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode, ModuleId, analyze_package};
 use crate::artifact_plan::plan_or_reject;
 
-/// Options for a package-to-C build.
+/// Destination policy for source emission, not C compiler or linker options.
+///
+/// Paths are used as supplied; relative destinations are relative to process CWD.
 #[derive(Debug, Clone)]
 pub struct CPackageOptions {
-    /// Directory that receives one `.c` translation unit per package unit.
+    /// Dedicated directory for this package's generated translation units.
+    /// Created if absent. Existing planned files are overwritten and unmatched
+    /// immediate entries ending in `.c` are removed, regardless of their origin.
+    /// The caller must prevent unrelated files and concurrent writes here.
     pub output_dir: PathBuf,
 }
 
 impl CPackageOptions {
-    /// Options writing the unit set under `output_dir`.
+    /// Retain `output_dir` without normalization, validation, or filesystem access.
+    ///
+    /// Directory creation and destructive cleanup occur only during a build.
     #[must_use]
     pub fn new(output_dir: PathBuf) -> Self {
         Self { output_dir }
     }
 }
 
-/// One written translation unit.
+/// One generated C source file paired with its originating analyzed module.
+///
+/// Records paths only: it neither retains the source text nor owns file cleanup.
 #[derive(Debug, Clone)]
 pub struct CPackageUnit {
-    /// The analyzed unit this translation unit was emitted from.
+    /// Source path copied from the analyzed node, not the generated C path.
     pub unit_path: PathBuf,
+    /// Ordered logical module segments copied from analysis; empty means the
+    /// source-root module, independently of whether this is the entry node.
     pub module_segments: Vec<String>,
-    /// The package's entry unit: the only unit whose program has a `main`.
+    /// Whether this node was selected to emit `main` rather than a library unit.
+    /// This follows the node's `is_entry` flag, not a fresh scan of its HIR.
     pub is_entry: bool,
-    /// The written `.c` file.
+    /// Written `.c` path under the requested output directory; not canonicalized.
     pub path: PathBuf,
 }
 
-/// The package-to-C artifact: the unit set the product compiles and links.
+/// Written translation-unit set for the product to compile and link together.
+///
+/// Success proves source emission and the cleanup pass returned without a
+/// reported error, not that a host compiler accepts the files. Cleanup skips
+/// unreadable directory entries. Runtime includes must be supplied by the consumer.
+/// Dropping or cloning this record does not remove or copy files.
 #[derive(Debug, Clone)]
 pub struct CPackageBuild {
+    /// Output directory exactly as supplied in the build options.
     pub output_dir: PathBuf,
-    /// One translation unit per package unit, in package analysis order.
+    /// One translation unit per graph node in `ModuleId` order, not dependency
+    /// or analysis execution order. Successful builds have at least an entry.
     pub units: Vec<CPackageUnit>,
-    /// The entry unit's translation unit (`main.c`).
+    /// The selected entry's written translation unit (`main.c`), also in `units`.
     pub entry_path: PathBuf,
-    /// Non-error diagnostics of the package analysis (warnings, notes) under
-    /// the caller's warn policy: the product prints them on a successful
-    /// build instead of dropping them.
+    /// Non-error package diagnostics, in their original order, for the product
+    /// to report. Empty means none were retained. The path-based builder applies
+    /// warning policy; the graph-based builder preserves the caller's policy.
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Analyze the package at `input`, then build its C unit set.
+/// Analyze `input`, apply warning policy, and write the package's C source set.
+///
+/// Supply a discoverable package path and a `config` selecting `Target::HirC`
+/// with the intended reader and warning policy. This wrapper does not override
+/// the configured analysis target. `seams` supplies product-owned manifest,
+/// locale, and library resolution policy. Analysis reads sources and metadata;
+/// output writes and cleanup follow `build_package_c_from_graph`.
+///
 /// # Errors
-/// Returns the analysis, planning, or emission diagnostics.
+///
+/// Returns discovery/loading/analysis diagnostics, including errors promoted by
+/// warning policy, or the planning/emission/filesystem failures documented by
+/// `build_package_c_from_graph`. No partial build record is returned; output
+/// files may already have changed on a write-stage failure.
 pub fn build_package_c(
     config: &Config,
     input: &Path,
@@ -83,17 +117,49 @@ pub fn build_package_c(
     seams: &crate::analyze::AnalysisSeams,
 ) -> Result<CPackageBuild, Vec<Diagnostic>> {
     let mut package = analyze_package(config, input, seams)?;
-    // The C lane answers the same warn policy every package lane answers at
-    // its compile boundary (`finalize_package_compile_result`): a warning
-    // the policy denies is an error before any unit is planned, and the
-    // surviving warnings travel with the build for the product to print.
+    // Analysis alone has not applied compile-boundary warning policy. Promote
+    // denied warnings before planning so they cannot produce output files;
+    // surviving diagnostics travel with the build for the product to report.
     radix_module::apply_warn_policy(&mut package.diagnostics, &config.warn_policy);
     build_package_c_from_graph(&package, options)
 }
 
-/// Build the package-to-C artifact from an already-analyzed package graph.
+/// Emit and write C units from a coherent, C-qualified analyzed package graph.
+///
+/// The caller must preserve each node's HIR, interner, types, resolver, and
+/// display facts together and apply any desired warning policy beforehand.
+/// Error-bearing package diagnostics are rejected unchanged. This route calls
+/// the C leaf directly, not the module driver's shared qualification gates.
+/// All graph nodes are emitted in identity order, irrespective of `roots` or
+/// import reachability. Exactly one node must have `is_entry`; `package.entry`
+/// is not consulted. Filename collision checks reject multiple flagged entries.
+///
+/// Namespace signatures are read from each importer's resolver, where their
+/// types have already been remapped into that importer's arena. Local providers
+/// must be present with the module segments recorded by their file interfaces.
+/// Reached unsupported imported signatures are rejected by the leaf; this does
+/// not provide general library-package linking.
+///
+/// All emission passes finish in memory before directory creation. The builder
+/// then writes planned files and removes unmatched immediate `.c` entries from
+/// `options.output_dir`. Use a dedicated directory and serialize access. I/O is
+/// not transactional: failure may leave a partially replaced or cleaned set.
+/// Cleanup skips individual directory-entry read errors, but reports failure to
+/// open the directory or remove a stale entry. The graph is borrowed without
+/// mutation; diagnostics are never rendered here.
+///
 /// # Errors
-/// Returns the planning or emission diagnostics.
+///
+/// Returns package errors, planner refusal, missing local export homes,
+/// cross-unit export-symbol or filename collisions, and leaf codegen errors.
+/// Also returns directory creation, file write, missing-entry, and stale-file
+/// cleanup diagnostics. A missing entry is diagnosed after unit writes, not in
+/// the in-memory planning pass. No partial `CPackageBuild` is returned.
+///
+/// # Panics
+///
+/// Incoherent symbol or type IDs can panic in resolver, interner, or leaf arena
+/// lookups. A caller-constructed graph must uphold the analyzed-state contract.
 pub fn build_package_c_from_graph(
     package: &AnalyzedProgram,
     options: &CPackageOptions,
@@ -132,17 +198,20 @@ pub fn build_package_c_from_graph(
 /// What one unit's emission needs: its C file name, the exports other units
 /// call, and the namespace facts its call sites resolved to.
 struct UnitPlan {
+    /// Basename only; collision validation runs before any emission or writes.
     file: String,
+    /// Node selection copied from analysis, not inferred from call reachability.
     is_entry: bool,
     /// Exported function spellings other units import (external linkage).
     exports: FxHashSet<String>,
-    /// Namespace function facts keyed by the importer-local binding and
-    /// member symbol.
+    /// Namespace function facts keyed by importer-local binding and member
+    /// symbol. Signature type IDs also belong to this importer, not the exporter.
     facts: FxHashMap<(radix_module::hir::DefId, radix_module::lexer::Symbol), CImportedFunction>,
     /// Import bindings whose member reads refuse by name.
     module_bindings: FxHashSet<radix_module::hir::DefId>,
 }
 
+/// Identity-ordered plans; keys are taken directly from the enclosing graph.
 type Plans = BTreeMap<ModuleId, UnitPlan>;
 
 /// The interned namespace symbol a shadowed binding spells, when the binding
@@ -163,6 +232,12 @@ fn namespace_symbol_by_spelling(
 /// Resolve every unit's namespace call uses through that unit's resolver:
 /// each fact names the exporting unit's C symbol, and each exporter learns
 /// which of its functions define with external linkage.
+///
+/// Candidate uses are bare-path method calls, not all member reads or exports.
+/// The resolver supplies canonical signatures already in the importer's type
+/// arena. Ordinary value receivers are left to leaf method dispatch. Missing
+/// local providers and conflicting C symbols return one diagnostic immediately;
+/// unsupported call signatures are recorded for the leaf to reject at a use.
 fn unit_plans(package: &AnalyzedProgram) -> Result<Plans, Vec<Diagnostic>> {
     // Export names per exporting unit, accumulated while the importers are
     // read; joined onto the exporter's own plan afterwards.
@@ -206,14 +281,15 @@ fn unit_plans(package: &AnalyzedProgram) -> Result<Plans, Vec<Diagnostic>> {
                 // refuses where it is read, not here. A shadowed binding is
                 // a value first: a member its namesake interface does not
                 // export is the value's own method call, which emission
-                // types from the receiver, so it refuses nowhere.
+                // types from the receiver instead of a namespace signature.
                 if resolved.is_some() {
                     plan.module_bindings.insert(binding);
                 }
                 continue;
             };
-            // The export's home module: package emission links only local
-            // package modules; a library interface refuses at the read.
+            // Only local providers have a linkable home in this unit set. A
+            // non-local identity gets a fallback member refusal, not a guessed
+            // signature; the leaf can also reject its import declaration first.
             let identity = unit
                 .analysis
                 .resolver
@@ -294,7 +370,11 @@ fn unit_plans(package: &AnalyzedProgram) -> Result<Plans, Vec<Diagnostic>> {
     Ok(plans)
 }
 
-/// Emit one unit's translation unit with the package arena decision applied.
+/// Emit one unit with matching importer-local facts and the package arena choice.
+///
+/// Returns provisional source and allocation discovery; `arena = false` output
+/// must be discarded if any unit allocates. All leaf passes use fresh contexts.
+/// Leaf failures become a single located codegen diagnostic without partial text.
 fn emit_unit(
     unit: &AnalyzedProgramNode,
     plan: &UnitPlan,
@@ -324,7 +404,12 @@ fn emit_unit(
         .map_err(|error| vec![codegen_diagnostic(error, &unit.path)])
 }
 
-/// Write the unit set, replacing any stale unit file a previous build owned.
+/// Write the fully emitted set, then prune unowned `.c` entries in its directory.
+///
+/// `plans` and `emitted` come from the same graph; every emitted ID has a node
+/// and plan. Entry existence is checked only after writes. The first I/O error
+/// stops processing with no rollback; successful diagnostics retain only the
+/// graph's non-errors. No host compiler or linker runs here.
 fn write_unit_set(
     package: &AnalyzedProgram,
     options: &CPackageOptions,
@@ -415,9 +500,12 @@ fn reject_unit_file_collisions(
     Ok(())
 }
 
-/// Delete `.c` files a previous build of this package wrote that the current
-/// unit set no longer owns: a renamed module must not linger on the link
-/// line.
+/// Remove unmatched immediate entries ending in `.c` to retire renamed units.
+///
+/// Ownership is inferred only from the current basenames, not recorded history:
+/// unrelated `.c` entries are also removed. Other suffixes and nested contents
+/// are not scanned. Directory-entry read errors are skipped; directory-open and
+/// removal errors stop cleanup. Callers must reserve the whole output directory.
 fn remove_stale_units(output_dir: &Path, units: &[CPackageUnit]) -> Result<(), Vec<Diagnostic>> {
     let owned: FxHashSet<&str> = units
         .iter()
@@ -450,7 +538,7 @@ fn remove_stale_units(output_dir: &Path, units: &[CPackageUnit]) -> Result<(), V
 }
 
 /// The C file name of one unit: `main.c` for the entry, `<module>.c` for a
-/// sibling (`util.c` from `src/util.fab`), `lib.c` for a root-less unit.
+/// sibling (`util.c` from `src/util.fab`), `lib.c` for a non-entry root module.
 fn unit_file_name(unit: &AnalyzedProgramNode) -> String {
     if unit.is_entry {
         "main.c".to_owned()
@@ -459,7 +547,9 @@ fn unit_file_name(unit: &AnalyzedProgramNode) -> String {
     }
 }
 
-/// The unit's C-safe module key, shared with the artifact plan's file names.
+/// Flatten logical segments with `_` and apply the shared ASCII module sanitizer.
+/// Empty segments use `lib`. Lossy flattening requires the separate file collision
+/// check; this key is not the package's structured `ModuleId`.
 fn module_key_of(unit: &AnalyzedProgramNode) -> String {
     if unit.module_segments.is_empty() {
         "lib".to_owned()
@@ -468,7 +558,9 @@ fn module_key_of(unit: &AnalyzedProgramNode) -> String {
     }
 }
 
-/// The leaf's named rejection as a located codegen diagnostic.
+/// Preserve leaf messages and named arguments in a file-located `CODEGEN001`.
+/// This adapter adds codegen phase and path, but no source span or line context;
+/// it does not render the message or invent a package-level issue.
 fn codegen_diagnostic(error: CodegenError, path: &Path) -> Diagnostic {
     let mut diagnostic = Diagnostic::codegen_error(&error.message)
         .with_file(path.display().to_string())

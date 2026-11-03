@@ -1,32 +1,51 @@
 //! Backend-facing classification of gradient-storage calls.
 //!
-//! [`crate::MirGradientOp`] is the operation stored in [`crate::MirIntrinsic::Gradient`]; this
-//! module supplies only matching dispatch tags for code generation, not operands or runtime state.
-//! Call recognition and ABI emission belong to consumers, while `validate/intrinsic.rs` owns MIR
-//! argument checks and `radix-abi` names the runtime symbols. Selecting a tag neither validates a
-//! call nor proves target support. This data-only module has no diagnostics, mutation, or I/O.
+//! [`crate::MirGradientOp`] is stored in [`crate::MirIntrinsic::Gradient`]; [`MirGradientCall`]
+//! supplies the corresponding dispatch vocabulary without operands, arena IDs, or runtime state.
+//! Consumers recognize the intrinsic on a [`crate::MirRuntimeCall`] and retain its arguments and
+//! result type, plus the enclosing statement's destination and span. This module provides no
+//! recognizer or automatic conversion.
+//!
+//! A tag neither validates a call nor proves target support. MIR argument checks live in
+//! `validate/intrinsic.rs` and are partial, not a complete host ABI or handle-liveness proof.
+//! `radix-abi` owns runtime symbol names; consumers own ABI selection and failure handling.
+//! `crates/radix-mir-runner/src/runtime.rs` implements interpretation separately. No side tables
+//! accompany these tags, and constructing or copying one has no allocation, diagnostics, or I/O.
 
 /// Operation family for a recognized gradient runtime call during backend dispatch.
 ///
 /// Variants correspond one-for-one to [`crate::MirGradientOp`], but carry no handle, shape,
-/// element kind, argument list, or error status. Consumers must validate the original call and
-/// select its concrete ABI; this enum does not define handle ownership or a wire encoding.
+/// element kind, argument list, or error status. Choose the variant matching the original intrinsic
+/// and keep its `MirRuntimeCall` available for emission. Validation and selection of a supported
+/// concrete ABI remain the consumer's responsibility.
+///
+/// This is an in-memory dispatch tag, not a serialized MIR operation or a stable wire encoding.
+/// Copying or dropping a tag does not retain, release, read, or modify gradient storage. There is
+/// no absent-operation or failed-operation sentinel; failure is reported outside this enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirGradientCall {
-    /// Create zero-filled gradient storage for a requested shape and element kind.
+    /// Classify creation of zero-filled gradient storage.
     ///
-    /// The call produces an opaque storage handle; the tag itself allocates nothing.
+    /// Shape and element-kind information must come from the original call. Interpreting the kind,
+    /// allocating storage, returning an opaque handle, and reporting failure belong to the chosen
+    /// runtime; selecting this tag does none of them.
     Create,
-    /// Add incoming gradient cells to existing storage with a compatible shape.
+    /// Classify addition of incoming gradient cells into existing storage.
     ///
-    /// Runtime checks and mutation belong to the selected execution implementation.
+    /// The original call must supply a live handle and compatible incoming data under the selected
+    /// runtime's contract. Shape checks, mutation, scale interpretation, and failure handling are
+    /// not encoded in this tag.
     Accumulate,
-    /// Obtain access to the accumulated cells and their shape without resetting the storage.
+    /// Classify reading accumulated cells and their shape without resetting the storage.
     ///
-    /// Whether the result is a view or a copy is a consumer/runtime contract, not part of this tag.
+    /// The original call supplies the handle. Whether the result is a view or a copy, and how an
+    /// invalid handle is reported, are consumer/runtime contracts rather than properties of this
+    /// tag.
     Read,
-    /// Reset existing gradient cells to zero while preserving the handle and shape.
+    /// Classify resetting existing gradient cells to zero, preserving their handle and shape.
     ///
-    /// This is not a release or a new storage allocation.
+    /// The original call supplies the handle; the runtime checks it and performs the reset. This
+    /// operation is not a release or a new storage allocation, and selecting the tag alone does
+    /// not mutate storage.
     Zero,
 }

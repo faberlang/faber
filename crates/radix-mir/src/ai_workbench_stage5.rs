@@ -1,20 +1,26 @@
 //! Static discovery metadata relating batched cosine scoring to MIR tensor support.
 //!
-//! The described workload uses fixed-width `f32` dot products over L2-normalized
-//! vectors. Rows distinguish a recorded product oracle, existing operation families,
+//! Rows describe rank-one `f32` products and reductions associated with cosine
+//! scoring. They distinguish a recorded product oracle, existing operation families,
 //! and unclaimed native dot-batch support; they do not select or execute a backend.
-//! No HIR/MIR, arenas, or runtime capabilities are inspected, and no I/O occurs.
+//! Accessors and labels return static borrowed data without diagnostics or I/O.
+//! No HIR/MIR, arenas, normalization witnesses, or runtime capabilities are inspected.
 //!
 //! `crate::tensor_operation_floor` and `crate::tensor_systems_target` own the referenced
-//! support tables. Evidence strings below are legacy provenance labels, not paths
-//! resolved by this module; their external claims are not verified here. Consumers
-//! must not treat a row or the fixed native status as an executable-support proof.
+//! support tables. This module does not recompute a row's status from those tables:
+//! individual supported operation slices do not establish a complete batched route.
+//! Evidence strings below are legacy provenance labels, not paths resolved by this
+//! module; their current destinations and external claims are not verified here.
+//! Consumers must not treat a row or the fixed native status as an executable-support
+//! proof. Backend admission belongs to the selected consumer of validated MIR.
 
 use super::{TensorOperationFloorFamily, TensorSystemsTargetStatus};
 
 /// One declared workload facet and its relationship to the tensor support tables.
 ///
-/// This is descriptive data, not a computed verdict about an input program.
+/// This is descriptive data, not a computed verdict about an input program. No
+/// vector width, normalization proof, batch layout, accumulation order, or tolerance
+/// is carried, so a row cannot establish numeric equivalence with an oracle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AiWorkbenchStage5Row {
     /// The part of cosine-batch scoring described by this row.
@@ -22,6 +28,7 @@ pub struct AiWorkbenchStage5Row {
     /// The kind of support assertion recorded, not a runtime probe result.
     pub status: AiWorkbenchStage5Status,
     /// Related tensor operation family; `None` denotes the product-only oracle row.
+    /// `Some` records a dependency, not a check that every target implements it.
     pub required_family: Option<TensorOperationFloorFamily>,
     /// Opaque recorded provenance; not opened or validated by this module.
     pub evidence: &'static str,
@@ -108,6 +115,9 @@ pub const AI_WORKBENCH_STAGE5_ROWS: &[AiWorkbenchStage5Row] = &[
 ];
 
 /// Borrow the full static table in declaration order without filtering or probing.
+///
+/// The returned slice is nonempty and includes all four facets, including the native
+/// support non-claim. It is not filtered by target features or by requested workload.
 #[must_use]
 pub fn ai_workbench_stage5_rows() -> &'static [AiWorkbenchStage5Row] {
     AI_WORKBENCH_STAGE5_ROWS

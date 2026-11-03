@@ -1,29 +1,27 @@
-//! Final semantic lint pass over typed HIR.
+//! Identity, mutation, reachability, and style diagnostics over analyzed HIR.
 //!
-//! Linting is the last non-codegen semantic pass. It runs after collection,
-//! resolution, lowering, typechecking, and any target-enabled borrow and
-//! exhaustiveness checks. Its job is to turn fully resolved HIR identity and
-//! `TypeTable` facts into user-facing diagnostics for suspicious but often
-//! recoverable code: unused declarations, unreachable statements, redundant
-//! casts, and explicit `ignotum` annotations.
+//! `lint` reads the retained post-typecheck tree, resolver, type arena, interner,
+//! and optional reader-locale pack from one analysis. It builds transient
+//! definition/use, lexical-scope, mutation-family, and method-write summaries;
+//! it returns diagnostics without rewriting HIR or semantic tables. AST spelling
+//! warnings live in `leading_underscore`, complexity measurement in `complexity`,
+//! and initialization/write legality in `definite_assignment`.
 //!
-//! The pass is target-configurable through `PassConfig`. When enabled, it
-//! returns both warning-kind diagnostics and hard semantic errors through the
-//! same vector because the semantic result owns final severity policy. In
-//! particular, shadowing is intentionally a hard error here: resolved `DefId`s
-//! make the program unambiguous to the compiler, but the source remains
-//! misleading enough that the language rejects it.
+//! The semantic coordinator calls this suite under `PassConfig::lint` after
+//! flow, coverage, return-path, and cursor checks, even if earlier diagnostics
+//! remain. Missing optional expression types skip type-dependent checks. This
+//! pass does not select a target or apply warning promotion itself. Ordinary
+//! binding shadowing is a hard `ShadowedVariable` error; unused declarations,
+//! keyword-shadowing findings, redundant casts, and style advice use warning
+//! kinds. Callers must inspect diagnostic severity rather than vector emptiness.
 //!
-//! INVARIANTS
-//! ==========
-//! - Usage is tracked by `DefId`, never by spelling, so imports, functions, and
-//!   locals follow the resolver's identity model.
-//! - Scope shadowing checks use a lightweight lexical stack local to this pass;
-//!   they do not mutate resolver scopes or type information.
-//! - The `TypeTable` is read-only and used only where lint policy needs type
-//!   facts, such as redundant `verte` casts or explicit `ignotum` annotations.
-//! - Warnings produced here should not block compilation unless the surrounding
-//!   diagnostic policy promotes warning-kind diagnostics.
+//! Usage is keyed by `DefId`, not spelling; spelling is used for the local
+//! scope stack and suggestions. Reachability is a statement-sequence heuristic,
+//! not the MIR CFG: unreachable statements after a recognized terminator are
+//! warned about but not inspected for uses. Mutation tracking follows selected
+//! place roots and plain-bind aliases, not arbitrary interprocedural effects.
+//! Empty findings are therefore not a global liveness or purity proof. No files
+//! are read, no tools are launched, and no side table leaves the pass.
 
 use super::method_receiver_mutation::{self, MutatingMethods};
 use crate::{
@@ -58,12 +56,28 @@ const ISSUE_VALUE_LITERAL_SHADOWING: &str = "value_literal_shadowing";
 /// `nihil` is the transitional alias of the `nulla` null literal.
 const VALUE_LITERAL_KEYS: [&str; 5] = ["verum", "falsum", "nulla", "nihil", "nonnumerus"];
 
-/// Run the target-enabled semantic lint suite.
+/// Run the HIR lint suite using the caller's coherent analysis state.
 ///
-/// Returns shadowing, unused declarations, and other lint findings as a list
-/// of [`SemanticError`]s. Warning-kind diagnostics are non-fatal: they are
-/// carried as [`SemanticErrorKind::Warning`] and callers decide fatality via
-/// [`SemanticError::is_error`]. Shadowing remains a hard semantic error.
+/// `hir` should have passed through typechecking and the earlier semantic
+/// analyses; `resolver`, `types`, and `interner` must describe that same tree.
+/// Type/index wrapper chains must be valid and acyclic. `locale_pack` controls
+/// reader-keyword shadowing, not diagnostic message translation; `None` uses
+/// canonical Latin keyword spellings. A target-native import suppresses the
+/// `ignotum` slot warning because inferred foreign values use that type too.
+///
+/// Returns findings for shadowing, unused bindings/imports/functions, unnecessary
+/// mutability/casts, unreachable statements, and string style. Warning findings
+/// carry `SemanticErrorKind::Warning`; ordinary binding shadowing remains a hard
+/// error. Callers use `SemanticError::is_error` and their own warning policy to
+/// decide admission. Findings accumulated in the error vector precede converted
+/// warnings; output is not globally source-sorted. Empty output means no finding
+/// under this traversal's heuristics, not whole-program absence of dead code.
+/// All inputs remain unchanged, and the function does not check `PassConfig`.
+///
+/// # Panics
+///
+/// Panics if a traversed type/index ID or resolved symbol is outside its arena,
+/// or if the runtime-index arena cannot be enumerated with `u32` IDs.
 pub fn lint(
     hir: &HirModule,
     resolver: &Resolver,
@@ -103,7 +117,7 @@ pub fn lint(
 /// Spellings the active reader surface claims as value-literal keywords.
 ///
 /// Mirrors the parser's keyword claim: with a pack, only spellings the pack
-/// declares for one of [`VALUE_LITERAL_KEYS`] claim; without one, the Latin
+/// declares for one of `VALUE_LITERAL_KEYS` claim; without one, the Latin
 /// registry spellings do (the `nihil` alias is a type row there, so it is out).
 fn value_literal_spellings(locale_pack: Option<&LocalePack>) -> FxHashSet<String> {
     let Some(pack) = locale_pack else {
@@ -131,27 +145,44 @@ fn value_literal_spellings(locale_pack: Option<&LocalePack>) -> FxHashSet<String
     spellings
 }
 
+/// Per-invocation diagnostic buffers and structural approximations of uses/writes.
+///
+/// Module-wide identity sets coexist with a lexical name stack: scope exit drops
+/// shadowing state, not accumulated use/mutation evidence. No resolver scope is
+/// entered or mutated by these helpers.
 struct LintContext<'a> {
     /// Whether the module has a target-native import.
     target_bound: bool,
+    /// Import namespace-use facts established during resolution.
     resolver: &'a Resolver,
     /// Read-only semantic type facts for lints that need more than identity,
     /// such as redundant casts and explicit `ignotum` annotations.
     types: &'a TypeTable,
+    /// Companion spellings for names, literals, and canonical intrinsic lookup.
     interner: &'a Interner,
+    /// Kind, issue, source span, and optional approximate source suggestion.
     warnings: Vec<(WarningKind, &'static str, Span, Option<String>)>,
+    /// Already-built findings, including the warning-kind value-literal case.
     errors: Vec<SemanticError>,
+    /// Observed path, namespace, conversion-route, and type-extent references.
     used: FxHashSet<radix_hir::DefId>,
+    /// Written family roots, normalized through `alias_of` when recorded.
     mutated: FxHashSet<radix_hir::DefId>,
+    /// Declaration-order candidates for unused-binding findings.
     defs: Vec<(radix_hir::DefId, Span, WarningKind)>,
+    /// Mutable declarations eligible for unnecessary-mutability advice.
     mutable_locals: Vec<(radix_hir::DefId, Span)>,
+    /// All mutable locals, including ref slots excluded from that advice.
     mutable_local_defs: FxHashSet<radix_hir::DefId>,
     /// Class methods whose body changes the receiver in place.
     mutating_methods: MutatingMethods,
     /// Per declared function: which parameter positions are `mut` (`in`).
     mut_param_positions: handroll::FxHashMap<radix_hir::DefId, Vec<bool>>,
+    /// Imported member candidates, each anchored at its import statement.
     imports: Vec<(radix_hir::DefId, Span)>,
+    /// Local function candidates after route/export/unavailable exemptions.
     functions: Vec<(radix_hir::DefId, Span)>,
+    /// Outermost-to-innermost maps for names introduced by checked bindings.
     scope: Vec<handroll::FxHashMap<radix_lexer::Symbol, radix_hir::DefId>>,
     /// Declaration names by `DefId`, so suggestions can render path operands
     /// back to their source spellings.
@@ -164,6 +195,7 @@ struct LintContext<'a> {
     /// operand belongs to the enclosing `+` chain and must not evaluate the
     /// chain itself.
     inside_add_left_child: bool,
+    /// Whether bare break/continue terminate the current statement sequence.
     in_loop: bool,
     /// A binding whose plain bind initialized it from another place's state:
     /// `varia T b ← a` over a shareable `T` shares `a`'s object, so a write
@@ -179,6 +211,7 @@ struct LintContext<'a> {
 }
 
 impl<'a> LintContext<'a> {
+    /// Select reader keyword spellings and start with no inferred use/write facts.
     fn new(
         resolver: &'a Resolver,
         types: &'a TypeTable,
@@ -220,6 +253,9 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Collect callable/import candidates before bodies so forward references count.
+    /// Exported, route-bound, unavailable, and synthetic functions are not unused
+    /// candidates; top-level function parameter modes support later call tracking.
     fn collect_items(&mut self, hir: &HirModule) {
         for item in &hir.items {
             if let HirItemKind::Function(func) = &item.kind {
@@ -291,6 +327,9 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Visit selected item bodies and entry, then diagnose missing uses/writes.
+    /// Delaying findings until after traversal lets later references satisfy
+    /// earlier declarations and lets alias-family writes affect every candidate.
     fn check_program(&mut self, hir: &HirModule) {
         for item in &hir.items {
             self.check_item(item);
@@ -347,11 +386,13 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Inspect functions, methods, and constant initializers; other item payloads
+    /// are outside this lint entry path rather than implicitly proven clean.
     fn check_item(&mut self, item: &HirItem) {
         match &item.kind {
             HirItemKind::Function(func) => {
-                // em1: a function named like the marker does not shadow it, so
-                // the declaration no longer warns; params, locals and consts do.
+                // Function names do not enter the keyword-shadowing check;
+                // parameters, locals, and constant bindings do.
                 self.check_function(func);
             }
             HirItemKind::Struct(strukt) => {
@@ -367,6 +408,9 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Introduce parameters in their own scope, then check the optional body.
+    /// Bodyless signatures still check names/types but cannot use their parameters,
+    /// so those parameters are excluded from unused-variable candidates.
     fn check_function(&mut self, func: &HirFunction) {
         self.push_scope();
         for param in &func.params {
@@ -379,6 +423,8 @@ impl<'a> LintContext<'a> {
         self.pop_scope();
     }
 
+    /// Give a block its own shadowing scope while retaining module-wide use facts.
+    /// A tail expression is checked even after a terminating statement sequence.
     fn check_block(&mut self, block: &HirBlock, in_loop: bool) {
         self.push_scope();
         self.check_statements(&block.statements, in_loop);
@@ -413,9 +459,11 @@ impl<'a> LintContext<'a> {
         terminator
     }
 
-    /// Ruling R3: `perge` in a `fac … dum` body lands on the synthesized
-    /// `si non c { rumpe }` test. A terminated body leaves the test reachable
-    /// when any `perge` before the terminator targets this loop.
+    /// Preserve reachability of the synthesized test in a trailing-condition loop.
+    ///
+    /// `perge` in a `fac … dum` body lands on its synthesized `si non c { rumpe }`
+    /// test. A terminated body therefore leaves that test reachable when a
+    /// preceding `perge` targets this loop, including one in a nested branch.
     fn check_fac_dum(&mut self, body: &[HirStatement], test: &HirStatement) {
         self.push_scope();
         let terminator = self.check_statements(body, true);
@@ -439,6 +487,8 @@ impl<'a> LintContext<'a> {
         self.pop_scope();
     }
 
+    /// Dispatch statement-specific effects without walking unreachable siblings.
+    /// Only the terminators recognized by `check_statements` cut off a sequence.
     fn check_stmt(&mut self, stmt: &HirStatement, in_loop: bool) {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.check_local(local, stmt.span),
@@ -462,6 +512,8 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Register the declared name before its initializer and record mutation/alias
+    /// candidates. Ref slots can be repointed, but are excluded from `varia` advice.
     fn check_local(&mut self, local: &HirLocal, span: Span) {
         self.declare_binding(local.name, local.def_id, span, true);
         if let Some(ty) = local.ty {
@@ -560,6 +612,7 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Temporarily set loop posture for visitor-driven recursive descent.
     fn check_expr(&mut self, expr: &HirExpression, in_loop: bool) {
         let previous = self.in_loop;
         self.in_loop = in_loop;
@@ -567,6 +620,9 @@ impl<'a> LintContext<'a> {
         self.in_loop = previous;
     }
 
+    /// Warn at active reader-keyword bindings without changing lexical resolution.
+    /// An unavailable symbol spelling is skipped here; other lint paths still
+    /// require a coherent interner. Value-literal findings add the keyword argument.
     fn warn_on_shadowed_keyword(&mut self, name: radix_lexer::Symbol, span: Span) {
         let Some(spelling) = self.interner.strings().get(name.0 as usize) else {
             return;
@@ -590,6 +646,8 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Reject a distinct definition with the same spelling in any active scope.
+    /// Reobserving the same `DefId` is not a new shadowing declaration.
     fn check_shadowing(&mut self, name: radix_lexer::Symbol, def_id: radix_hir::DefId, span: Span) {
         for scope in self.scope.iter().rev() {
             if let Some(existing) = scope.get(&name) {
@@ -604,6 +662,7 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Record a name only when a checked lexical scope is active.
     fn insert_name(&mut self, name: radix_lexer::Symbol, def_id: radix_hir::DefId) {
         if let Some(scope) = self.scope.last_mut() {
             scope.insert(name, def_id);
@@ -638,6 +697,9 @@ impl<'a> LintContext<'a> {
         self.scope.pop();
     }
 
+    /// Check the exact resolved slot type, not an authored-annotation witness.
+    /// Target-native imports suppress this check for the entire module; aliases
+    /// and access wrappers are not peeled by this predicate.
     fn warn_on_explicit_ignotum(&mut self, ty: crate::TypeId, span: Span) {
         if !self.target_bound && matches!(self.types.get(ty), Type::Primitive(Primitive::Ignotum)) {
             self.warnings.push((
@@ -674,6 +736,7 @@ impl<'a> LintContext<'a> {
         }
     }
 
+    /// Attribute a projected write to its structural root, if recognizable.
     fn mark_place_mutated(&mut self, expr: &HirExpression) {
         if let Some(def_id) = root_place_def_id(expr) {
             self.mark_mutated(def_id);
@@ -729,7 +792,7 @@ impl<'a> LintContext<'a> {
     }
 
     /// Flag a string-typed `+` chain of 3+ operands that contains at least one
-    /// string-literal operand (threshold B). The outermost node of the chain
+    /// string-literal operand. The outermost node of the chain
     /// evaluates it once; left-child nodes of a `+` defer to their enclosing
     /// node via `is_add_left_child`.
     fn check_string_concat_chain(&mut self, expr: &HirExpression, is_add_left_child: bool) {
@@ -807,7 +870,8 @@ impl<'a> LintContext<'a> {
         ));
     }
 
-    /// Render one operand back to approximate source text for a suggestion.
+    /// Render an operand approximately; unknown definitions and unsupported
+    /// expression shapes become `_`, so this is advice, not a source rewrite.
     fn render_operand(&self, expr: &HirExpression) -> String {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.def_names.get(def_id).map_or_else(
@@ -829,7 +893,8 @@ impl<'a> LintContext<'a> {
     }
 }
 
-/// Flatten a `+` chain into its operand list in source order.
+/// Flatten only the left spine of a `+` chain in source order.
+/// A right-hand nested addition remains one operand and can receive its own advice.
 fn add_chain_operands<'x>(expr: &'x HirExpression, operands: &mut Vec<&'x HirExpression>) {
     match &expr.kind {
         HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
@@ -856,8 +921,7 @@ fn has_escaped_quote(raw: &str) -> bool {
     false
 }
 
-/// Whether an operand is a string or ascii literal (threshold-B trigger and
-/// suggestion-folding candidate).
+/// Whether an operand can trigger concatenation advice and fold into its template body.
 fn is_string_literal(expr: &HirExpression) -> bool {
     matches!(
         &expr.kind,
@@ -868,6 +932,8 @@ fn is_string_literal(expr: &HirExpression) -> bool {
 impl HirVisitor for LintContext<'_> {
     fn visit_param(&mut self, param: &HirParam) {
         self.warn_on_shadowed_keyword(param.name, param.span);
+        // Visitor-reached parameters (for example closure parameters) still
+        // contribute default-expression uses even without `check_function`.
         if let Some(default) = &param.default {
             self.visit_expr(default);
         }
@@ -893,8 +959,8 @@ impl HirVisitor for LintContext<'_> {
             HirExpressionKind::Path(def_id) => {
                 self.used.insert(*def_id);
             }
-            // D9.3: an explicit `↦` through a registered `@ conversio` pair
-            // calls that function.
+            // An explicit conversion through a registered function is a use
+            // even though its HIR node is not an ordinary call expression.
             HirExpressionKind::Conversio {
                 route: Some(radix_hir::HirConversioRoute::Function { def_id, .. }),
                 ..
@@ -1032,6 +1098,9 @@ impl HirVisitor for PergeFinder {
     }
 }
 
+/// Find a name under supported place projections, or `None` for a computed value.
+/// Optional/non-null projections preserve roots here; aliases are resolved later
+/// through `alias_of`, not by following definition initializers recursively.
 fn root_place_def_id(expr: &HirExpression) -> Option<radix_hir::DefId> {
     match &expr.kind {
         HirExpressionKind::Path(def_id) => Some(*def_id),

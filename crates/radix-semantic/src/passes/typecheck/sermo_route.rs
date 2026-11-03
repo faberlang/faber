@@ -1,33 +1,25 @@
-//! `sermo<O, R>` conversation typing.
+//! Static conversation payloads for route calls, views, and assignment checks.
 //!
-//! A route served by a Faber `@ ad` handler visible to this module (its own
-//! handlers plus those of the files it imports) types its `ad` call site as
-//! `sermo<O, R>`: `O` is the handler's one parameter (`nihil` when it takes
-//! none) and `R` is its item type (the return type, the yielded type for a
-//! cursor, `vacuum` for no return). Every other route — host routes and
-//! handlers outside the import closure — keeps bare `sermo`, which means
-//! `sermo<valor, valor>`.
+//! Before body checking, `collect_ad_route_types` combines resolver-provided imported handlers
+//! with local HIR function annotations in `TypeChecker::ad_routes`; local entries win. Route
+//! symbols, definition identities, and payload types must use the checker's matching interner,
+//! resolver, and type table. Handler legality and route exports belong to `passes::ad_routes`,
+//! not this table: collection takes the first parameter and declared return type without
+//! revalidating the handler's shape.
 //!
-//! RULES
-//! =====
-//! - The opener must be assignable to `O`; supplying one to an `O = nihil`
-//!   handler, or omitting it when `O ≠ nihil`, is an error.
-//! - `↦ T` on `sermo<O, R>` requires `T = R` or `T = lista<R>`.
-//! - `s.tuus<T>()` requires `T = R` and `s.meus<T>()` requires `T = O`; an
-//!   omitted `T` is inferred.
-//! - Handlers cannot read later frames (two-way handlers are deferred), so
-//!   `meus.sink` toward a Faber handler is an error; `meus.fini()` stays legal.
-//! - `sermo<O, R>` assigns to bare `sermo`; the reverse is an error.
+//! Known routes produce the checking-only `sermo<O, R>` type: the opener is the parameter type
+//! (or `nihil`), and each reply is the declared result/yield type (or `vacuum`). Unknown routes
+//! retain bare `sermo`, whose opener is checked against `valor`. The helpers enforce opener
+//! presence, exact view/materialization payloads, and typed-conversation assignment constraints;
+//! `call.rs`, `convert.rs`, and `infer.rs` own the surrounding checks. A typed outbound `meus`
+//! view is marked closed to further handler sends; `call.rs` enforces that restriction.
 //!
-//! The type arguments are compile-time only. Finalization erases them
-//! ([`crate::builtins::frame_types::erase_conversation_type`]), so the HIR
-//! every backend reads carries the unchanged `sermo` carrier and frames still
-//! carry `valor` on the wire.
-//!
-//! Input is the module's HIR items plus the resolver's imported-route table;
-//! route collection runs once before body checking, and the call, conversion
-//! and inference checkers then query the shapes through the helpers below.
-//! Failures are named diagnostics; nothing here reads files or runs tools.
+//! Checks append named diagnostics and return recovery types or explicit decline values rather
+//! than stopping traversal. They may intern types, type the opener in place, and record an
+//! inferred view payload in a call's type arguments. `finalize.rs` erases conversation arguments
+//! and the closed-view marker from the types it canonicalizes; the payload recorded on a view
+//! call remains available to consumers. These are static facts, not a route lookup against a
+//! running host: this module performs no file, process, or conversation I/O.
 
 use super::TypeChecker;
 use crate::builtins::frame_types;
@@ -54,12 +46,18 @@ pub(super) const ISSUE_SERMO_TYPED_FROM_UNTYPED: &str = "sermo_typed_from_untype
 /// Two typed conversations whose `O`/`R` arguments disagree.
 pub(super) const ISSUE_SERMO_TYPE_ARGUMENTS_MISMATCH: &str = "sermo_type_arguments_mismatch";
 
-/// Conversation types of one tier-1 route, as the caller sees them.
+/// Caller-visible payload types of a statically known Faber route handler.
+///
+/// Both IDs belong to the type table accompanying the route registry. This is a signature
+/// snapshot, not proof of handler legality or of runtime route availability. It carries neither
+/// an alternate-exit type nor the number of replies a handler may produce.
 #[derive(Debug, Clone, Copy)]
 pub struct AdRouteTypes {
-    /// What the caller sends: the handler parameter, or `nihil`.
+    /// Handler's first parameter type, or the table's `nihil` type for no parameter.
+    /// The call checker treats that sentinel as requiring the opener to be omitted.
     pub opener: TypeId,
-    /// Each item frame back.
+    /// Declared normal result or yielded-item type, or `vacuum` for no return annotation.
+    /// This describes one reply payload, not a cursor or promissum wrapper.
     pub reply: TypeId,
 }
 
@@ -76,6 +74,11 @@ pub(super) enum SermoView {
 impl TypeChecker<'_> {
     /// Record the conversation types of every route this module can see:
     /// imported handlers first, then this module's own (which win).
+    ///
+    /// Called by `check_program` before any body is checked, so forward route calls see
+    /// signatures too. Imported types must already have been restored into this type table.
+    /// Without an interner, only imported entries are recorded. This does not clear existing
+    /// entries or diagnose duplicates; handler validation is a separate pass.
     pub(super) fn collect_ad_route_types(&mut self, hir: &HirModule) {
         for route in self.resolver.imported_ad_routes() {
             self.ad_routes.insert(
@@ -118,6 +121,11 @@ impl TypeChecker<'_> {
     /// opener (when written) is checked against `valor` under the stream
     /// opener issue. When the `sermo` builtin itself is not registered the
     /// call reports a missing annotation and types as `ignotum`.
+    ///
+    /// `None` means no opener was written, not an expression whose value is `nihil`.
+    /// Even an unexpected opener is checked for its own diagnostics. Opener errors do not
+    /// suppress construction of the known route's typed conversation, allowing later checks
+    /// to use its signature. The route symbol and all HIR IDs must belong to this analysis.
     pub(super) fn check_ad_expr(
         &mut self,
         route: Symbol,
@@ -186,6 +194,10 @@ impl TypeChecker<'_> {
 
     /// Whether `ty` is the typecheck-only closed `meus<T, marker>` view (two
     /// applied args) that a `meus` toward a Faber handler yields.
+    ///
+    /// This recognizes the registered base and arity only, not the marker's value. Callers
+    /// rely on the checked view constructor to supply the marker. Missing registration or
+    /// any other outer type returns `false` without a diagnostic.
     pub(super) fn is_closed_meus(&self, ty: TypeId) -> bool {
         let Some(meus_def) = frame_types::meus_def_id(self.resolver) else {
             return false;
@@ -201,6 +213,10 @@ impl TypeChecker<'_> {
     /// Write an inferred `s.tuus()` / `s.meus()` payload onto the HIR call,
     /// so backends that read the call's type arguments see the same `T` a
     /// written `s.tuus<T>()` would carry.
+    ///
+    /// Invoke after method checking has canonicalized `name` and established `receiver.ty`
+    /// and `view_ty`. An existing argument list is never changed. Missing registration,
+    /// receiver type, interner, or recognized payload leaves the empty list unchanged.
     pub(super) fn record_inferred_sermo_view_type_arg(
         &mut self,
         receiver: &HirExpression,
@@ -233,14 +249,22 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Bare or typed conversation shape of `ty`, if it is a `sermo`.
+    /// Classify an inference-resolved outer type as a bare or typed conversation.
+    ///
+    /// `None` means missing builtin registration or an unrecognized shape, not a diagnostic.
+    /// Outer aliases and substitutions are resolved first, but access markers and applied
+    /// alias bodies are not normalized by this probe.
     pub(super) fn sermo_shape(&self, ty: TypeId) -> Option<SermoShape> {
         let sermo_def = frame_types::sermo_def_id(self.resolver)?;
         frame_types::sermo_shape(self.types, sermo_def, self.resolve_inferred_type(ty))
     }
 
-    /// `sermo<O, R> ↦ T`: `T` must be `R` or `lista<R>`. `None` for a bare
-    /// conversation, which keeps the materializer policy alone.
+    /// Check the additional payload constraint on `sermo<O, R> ↦ T`.
+    ///
+    /// `Some(true)` accepts exactly `R` or the unbounded `lista<R>` carrier after inference
+    /// resolution; it does not prove the surrounding materialization route is supported.
+    /// `Some(false)` records a reply-type diagnostic. `None` declines bare conversations and
+    /// non-conversations, leaving ordinary materialization policy to `convert.rs`.
     pub(super) fn check_typed_sermo_materialize(
         &mut self,
         source_ty: TypeId,
@@ -266,7 +290,9 @@ impl TypeChecker<'_> {
 
     /// Payload type of `s.tuus<T>()` / `s.meus<T>()` on a typed conversation:
     /// the explicit `T` must be the conversation's `R` / `O`, and an omitted
-    /// `T` is inferred. `None` for a bare conversation.
+    /// `T` is inferred. Returns the expected payload without mutating the argument list.
+    /// `Some(error_type)` records a mismatched explicit payload; `None` declines a bare or
+    /// non-conversation receiver, or more than one explicit argument, for the caller to handle.
     pub(super) fn typed_sermo_view_payload(
         &mut self,
         receiver_ty: TypeId,
@@ -303,7 +329,9 @@ impl TypeChecker<'_> {
     /// Named errors for conversation assignability: bare `sermo` does not
     /// flow into `sermo<O, R>`, and two typed conversations must agree.
     /// Typed-to-bare falls through to ordinary struct acceptance. Returns
-    /// the error type when a diagnostic was emitted.
+    /// `Some(error_type)` when a diagnostic was emitted; `None` means this precheck found no
+    /// refusal, not that general assignment has succeeded. Payload agreement resolves inference
+    /// and uses type equality, not directional assignability or store narrowing.
     pub(super) fn sermo_assign_precheck(
         &mut self,
         from: TypeId,

@@ -6,10 +6,11 @@
 //! `crate::device` uses failure to recognize this restricted shape as an admission
 //! refusal; ABI signature and reflection construction consume the recognized sites.
 //!
-//! Each `ReturnError` must contain a string literal or read a projection-free slot
-//! whose sole write is a string-literal assignment. The whole-function scan is not
-//! a dominance or reachability proof: callers must supply well-formed MIR. Site order
-//! is block-vector order, not block-ID order; equal messages remain separate sites.
+//! Each `ReturnError`, including one in an unreachable block, must contain a string
+//! literal or read a projection-free slot whose sole write is a string-literal
+//! assignment. The whole-function scan is not a dominance or reachability proof:
+//! callers must supply well-formed MIR. Site order is block-vector order, not
+//! block-ID order; equal messages remain separate sites.
 //! These are throw ordinals, not absolute fault-record slots. `abi/signature.rs`
 //! reserves the preceding index/group/helper slots, and `abi/reflection.rs` attaches
 //! recoverable messages. This analysis only allocates local collections; it emits no
@@ -30,6 +31,8 @@ use super::lane_index::BaseKey;
 /// One recognized constant-text `ReturnError`, scoped to the inspected function.
 ///
 /// The list position is its throw ordinal; it is not the final fault-record slot.
+/// Several sites may share a text symbol or supplying slot. This record owns no
+/// interner, so retain the originating interner to recover the message bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThrowSite {
     /// Function-local block whose terminator reports this error.
@@ -53,6 +56,13 @@ pub struct ThrowSite {
 /// constructions, and both `TryCall` destinations. It does not propagate copies,
 /// resolve `MirValueId` operands, or prove a defining assignment dominates its use.
 /// Invalid arena IDs are outside this helper's contract; validation is separate.
+/// Recognition does not certify other uses of a text slot or make arbitrary text
+/// operations device-safe. The device classifier checks the rest of the body.
+///
+/// # Panics
+///
+/// Panics if the declared error type's semantic ID is outside `types`. No type
+/// lookup occurs when the function has no declared error channel.
 #[must_use]
 pub fn throw_sites(function: &MirFunction, types: &TypeTable) -> Option<Vec<ThrowSite>> {
     let error_ty = function.error_ty?;
@@ -113,6 +123,8 @@ pub fn throw_sites(function: &MirFunction, types: &TypeTable) -> Option<Vec<Thro
         let (text, slot) = match operand {
             MirOperand::Constant(MirConstant::String(text)) => (*text, None),
             other => {
+                // Only a base slot has a whole-function write history above. A
+                // projected place or block-local value needs a different proof.
                 let key = super::lane_index::operand_key(other)?;
                 if multi.contains(&key) {
                     return None;

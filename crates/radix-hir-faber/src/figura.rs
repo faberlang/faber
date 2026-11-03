@@ -1,17 +1,23 @@
 //! Shape, vector-width, and bounded-capacity spelling for Faber source types.
 //!
-//! Type writers in `types.rs` pass `IndexId`s from the generator's type table;
-//! parameter symbols use its matching interner. Runtime scalar leaves additionally
-//! need the definition-name map installed by module generation or the enclosing
-//! function's parameter-ordinal map installed by declaration emission. All reachable
-//! index IDs must be valid and acyclic. These writers do not evaluate arithmetic,
-//! solve holes, or check natural-number bounds and exact division.
+//! `types.rs` supplies `IndexId`s from the generator's type table and receives
+//! owned strings for type arguments and fused heads. This module chooses size-lift
+//! markers and grouping; semantic index construction, inference, and arithmetic
+//! validation live in `radix-types` and semantic analysis. Reachable index edges
+//! must be valid and acyclic, and parameter symbols need the matching interner.
 //!
-//! Output uses the supplied keyword surface for size lifts, preserves tuple order
-//! (including rank-zero `[]`), and spells inference/unspecified leaves as `_`.
-//! Runtime origins without a recoverable scalar name record a `CodegenError` and
-//! yield internal `<error>` text; `FaberCodegen::generate` refuses the whole result.
-//! Only that deferred error state is mutated; no files or processes are involved.
+//! Runtime scalar origins need emission-local names: `module.rs` installs binding
+//! names for the analyzed module, and `decl.rs` installs zero-based formal names
+//! while rendering a function. Other runtime-origin forms have no spelling here.
+//! Shape tuples retain axis order, including rank-zero `[]`; inference holes and
+//! the unspecified-shape sentinel both spell `_`, losing that semantic distinction.
+//!
+//! Writers do not evaluate terms, solve holes, or check bounds and exact division.
+//! An unspellable runtime origin records the first deferred `CodegenError` and
+//! contributes `<error>` text, possibly inside a larger term. `FaberCodegen::generate`
+//! discards the source on that error, so returned strings alone are not proof of
+//! success. Only deferred error state is mutated; no arenas, files, or processes
+//! are changed. Invalid arena handles can panic; recursive cycles are not detected.
 use radix_codegen_shared::CodegenError;
 use radix_diagnostics::DiagnosticArg;
 use radix_lexer::TokenKind;
@@ -31,7 +37,13 @@ impl super::FaberCodegen<'_> {
     /// Inference and unspecified terms both print `_`. An unspellable runtime
     /// leaf records a deferred emission error rather than guessing a dimension;
     /// returned text must not be published before generation checks that state.
-    /// Invalid index IDs panic through the type-table lookup.
+    /// Arithmetic remains symbolic even when all leaves are literals. The result
+    /// is a term only: no type head, angle brackets, or trailing separator is added.
+    ///
+    /// # Panics
+    ///
+    /// Out-of-range index IDs or parameter symbols panic through their arena
+    /// lookups. All traversed index edges must be acyclic; no cycle check runs.
     pub(super) fn format_figura(&self, index_id: IndexId, surface: &impl KeywordSurface) -> String {
         match self.types.get_index(index_id) {
             IndexExpr::Tuple(dims) if dims.is_empty() => "[]".to_owned(),
@@ -54,6 +66,8 @@ impl super::FaberCodegen<'_> {
                 format!("{} {name}", surface.keyword(TokenKind::Magnitudo))
             }
             _ => {
+                // Runtime origin is a property of the whole arithmetic term:
+                // lifting each leaf separately would change the extent grammar.
                 let term = self.format_figura_term(index_id, surface);
                 format!("{} ({term})", surface.keyword(TokenKind::Magnitudo))
             }
@@ -64,8 +78,16 @@ impl super::FaberCodegen<'_> {
     ///
     /// The inference/unspecified `_` stays bare; tuple shapes and runtime terms
     /// delegate to `format_figura`, so an existing lift is not doubled. Other
-    /// counts take a size marker, with compound terms parenthesized. The same
-    /// arena, acyclicity, and deferred-error contract as `format_figura` applies.
+    /// counts take a size marker, with compound terms parenthesized. This differs
+    /// from a general Figura argument, where a literal or parameter stays bare.
+    /// The caller owns the vector head and must supply a semantically valid width;
+    /// the tuple arm preserves input shape rather than checking scalarity.
+    ///
+    /// Deferred errors and arena/acyclicity preconditions follow `format_figura`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on out-of-range visited index IDs or parameter symbols.
     pub(super) fn vector_width_to_faber(
         &self,
         width: IndexId,
@@ -93,8 +115,14 @@ impl super::FaberCodegen<'_> {
     /// The capacity is a scalar maximum length supplied by type emission, not a
     /// current element count. Inference/unspecified terms print bare `_`; runtime
     /// terms reuse `format_figura` to avoid a second lift. Other terms follow the
-    /// marker without additional grouping. This does not validate scalar shape or
-    /// capacity bounds, and inherits `format_figura`'s arena/error preconditions.
+    /// marker without additional grouping, unlike the vector-width writer. This
+    /// does not validate scalar shape or capacity bounds, and inherits
+    /// `format_figura`'s deferred-error and arena/acyclicity preconditions. The
+    /// result omits the collection head and its delimiters.
+    ///
+    /// # Panics
+    ///
+    /// Panics on out-of-range visited index IDs or parameter symbols.
     pub(super) fn list_count_to_faber(
         &self,
         capacity: IndexId,
@@ -116,6 +144,8 @@ impl super::FaberCodegen<'_> {
     ///
     /// This structural test includes tuple dimensions and does not consult the
     /// name maps: an unspellable runtime leaf still requires runtime grouping.
+    /// `Infer` and `Unspecified` return false, not proof of a compile-time value.
+    /// The walk does not memoize shared terms or diagnose invalid index graphs.
     fn index_has_runtime(&self, index_id: IndexId) -> bool {
         match self.types.get_index(index_id) {
             IndexExpr::Runtime(_) => true,
@@ -133,8 +163,11 @@ impl super::FaberCodegen<'_> {
     ///
     /// Signed affine offsets and division stay symbolic, without folding or
     /// checking divisibility. Division groups its numerator to retain its tree
-    /// shape. Tuples delegate to the shape writer; holes and unspecified terms
-    /// collapse to `_`. Runtime lookup may record a deferred error.
+    /// shape; an affine offset is appended to the rendered base without folding,
+    /// including `+ 0`. Negative offsets use unsigned magnitude so the minimum
+    /// `i128` offset can be spelled without overflowing signed negation. Tuples
+    /// delegate to the shape writer; holes and unspecified terms collapse to `_`.
+    /// Runtime lookup may record a deferred error even inside a compound term.
     fn format_figura_term(&self, index_id: IndexId, surface: &impl KeywordSurface) -> String {
         match self.types.get_index(index_id) {
             IndexExpr::Literal(value) => value.to_string(),
@@ -163,11 +196,16 @@ impl super::FaberCodegen<'_> {
 
     /// Recover a runtime scalar's source name from emission-local name maps.
     ///
-    /// Binding IDs address the current module's names; parameter ordinals address
-    /// the enclosing function's declaration-order parameters. A missing entry or
-    /// any carrier-axis/expression/call-origin form has no spelling here: record
-    /// `runtime_extent_unrepresentable_in_source` and return `<error>`. Inventing
-    /// a constant or an axis access would discard the origin's semantic identity.
+    /// Binding IDs address the current module's names; parameter ordinals are
+    /// zero-based positions in the enclosing function's declaration-order formals.
+    /// Only `ScalarBinding` and `ScalarParameter` consult those maps. A missing
+    /// scalar entry or any other runtime-origin variant records
+    /// `runtime_extent_unrepresentable_in_source` and returns `<error>`; later
+    /// failures do not replace the generator's first recorded error. Inventing a
+    /// constant or axis access would discard the origin's semantic identity.
+    ///
+    /// A recovered symbol keeps its spelling and is not evaluated or checked for
+    /// visibility here. The caller adds the localized size lift, if required.
     fn format_runtime_extent(&self, source: &RuntimeExtentId) -> String {
         let symbol = match source {
             RuntimeExtentId::ScalarBinding(def_id) => {

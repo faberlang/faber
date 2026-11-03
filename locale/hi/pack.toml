@@ -2017,6 +2017,10 @@ help = "अभिव्यक्ति का प्रकार अपेक्
 message = "इंडेक्स आकार असंगत हैं"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "रनटाइम tensor extent, call parameter के निश्चित extent से मेल नहीं खा सकता"
+help = "callee को `<size N>` generic parameter के साथ घोषित करके `tf32[N]` उपयोग करें, या `tf32[4]` जैसे literal extent वाला tensor दें"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "अमान्य cast"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"

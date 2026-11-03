@@ -1,19 +1,21 @@
-//! Statement-exit legality for one `filum` loop body.
+//! Exit-statement legality within one typed-HIR `filum` lane body.
 //!
-//! The parallel-lane admission proof lives in `filum_independence.rs`; this
-//! visitor owns the narrower question of which exit statements a lane body
-//! may contain. Run in order, `rumpe` and `redde` stop every later iteration;
-//! run in parallel only the lane that reached them stops. Placement would
-//! change the result, so both are refused by name. `perge` skips one lane
-//! and stays legal, as do `rumpe`/`perge` aimed at a sequential loop inside
-//! the lane and a `redde` inside a closure or a reduction term body (both
-//! return a value of their own, not from the enclosing function).
+//! The parent `filum_independence` proof owns storage and coordinate independence;
+//! this visitor separately refuses `rumpe` aimed at a lane loop and ordinary
+//! `redde` from the enclosing function. Sequential execution would end the loop
+//! or function for every later iteration, whereas parallel execution would stop
+//! only one lane. `perge` and breaks aimed at nested sequential scopes stay legal.
 //!
-//! Input is the typed-HIR block of one lane body (the parent pass runs this
-//! after the independence proof of the same body). Output is `Ends::errors`:
-//! one structured [`SemanticError`] per refusal, which the caller extends
-//! its own error list with. Nothing is mutated and no other phase is
-//! consulted.
+//! The parent creates a fresh `Ends`, visits the lane's block after its independence
+//! proof, and appends `errors` to the pass diagnostics. The stack begins at that
+//! lane, not at any loop outside it. Nested lane bodies establish new thread
+//! targets; breakable blocks and sequential loops establish local break targets.
+//! Closures, reductions, scans, and sorts are skipped as complete expression
+//! subtrees by this visitor. Placement of `redde filum` belongs to the parent's
+//! separate `ThreadReturns` walk, not this ordinary-return check.
+//!
+//! Refusals are accumulated structured `TypeMismatch` errors at statement spans.
+//! HIR is never mutated, and no files, processes, resolver, or type arena are used.
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_stmt};
@@ -42,13 +44,16 @@ pub(super) struct Ends {
     /// Innermost exit scope around the cursor, innermost last. A `rumpe` is
     /// judged against the top of this stack.
     targets: Vec<Target>,
-    /// Refusals found so far, in source order. The caller merges these into
-    /// the pass-level error list.
+    /// Refusals found so far, in traversal order, with one entry per refused
+    /// statement. Empty means no illegal exit was found in visited subtrees;
+    /// it says nothing about the parent's other admission checks.
     pub(super) errors: Vec<SemanticError>,
 }
 
 impl Ends {
-    /// Starts inside the body of the thread loop being checked.
+    /// Start with one thread target and no diagnostics.
+    /// Visit exactly the lane body to be checked, rather than its enclosing
+    /// iteration expression, so surrounding sequential scopes cannot capture its breaks.
     pub(super) fn new() -> Self {
         Self {
             targets: vec![Target::Thread],
@@ -98,7 +103,8 @@ impl HirVisitor for Ends {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            // A closure or a term body returns its own value.
+            // These constructs have their own return boundaries. Skip the entire
+            // node here rather than applying the enclosing lane's return rule.
             HirExpressionKind::Clausura(..)
             | HirExpressionKind::Reduction { .. }
             | HirExpressionKind::Scan { .. }
