@@ -615,7 +615,8 @@ pub fn is_standalone_width_name(name: &str) -> bool {
 ///
 /// Includes bare bits markers and removed `d32` through [`is_standalone_width_name`].
 /// Prefixed forms (`tf32`, `vf32`, `mf32`, `sf32`, `lf32`) require a live numeric marker
-/// other than `inf`; bits and removed markers are not accepted after a prefix.
+/// other than `inf`; list forms also accept raw-bits markers (`lb8` … `lb64`).
+/// Removed markers are not accepted after any prefix.
 /// This classifies names only, not shape arguments or target support.
 #[must_use]
 pub fn is_numeric_width_type_sugar(name: &str) -> bool {
@@ -624,7 +625,7 @@ pub fn is_numeric_width_type_sugar(name: &str) -> bool {
         || width_prefixed_sugar_marker(name, 'v').is_some()
         || width_prefixed_sugar_marker(name, 'm').is_some()
         || width_prefixed_sugar_marker(name, 's').is_some()
-        || width_prefixed_sugar_marker(name, 'l').is_some()
+        || lista_sugar_width_marker(name).is_some()
 }
 
 /// Borrow the numeric marker after `t` in width sugar, such as `tf32`.
@@ -667,13 +668,17 @@ pub fn sparsa_sugar_width_marker(name: &str) -> Option<&str> {
     width_prefixed_sugar_marker(name, 's')
 }
 
-/// Borrow the numeric marker after `l` in width sugar, such as `lf32`.
+/// Borrow the numeric or raw-bits marker after `l`, such as `lf32` or `lb8`.
 ///
-/// Returns `None` for a missing prefix, unknown or removed marker, raw-bits marker, or
-/// `inf`. The returned slice belongs to `name`; no dimensions or other type arguments
-/// are checked here. Decimal `d64` is recognized as well as integer and float markers.
+/// Returns `None` for a missing prefix, unknown or removed marker, or `inf`.
+/// The returned slice belongs to `name`; no other type arguments are checked here.
+/// Decimal `d64` is recognized as well as integer, float, and raw-bits markers.
 #[must_use]
 pub fn lista_sugar_width_marker(name: &str) -> Option<&str> {
+    let marker = name.strip_prefix('l')?;
+    if BitsWidth::from_marker(marker).is_some() {
+        return Some(marker);
+    }
     width_prefixed_sugar_marker(name, 'l')
 }
 

@@ -1,9 +1,11 @@
 //! HIR-to-C source emission for one analyzed module at a time.
 //!
 //! This leaf owns C naming, type representations, runtime requirements, and translation-unit
-//! assembly. It does not analyze source, lower through MIR, resolve package imports, write files,
-//! or invoke a C compiler. `radix-module` codegen dispatch supplies checked HIR and display tokens;
-//! `radix-program`'s C builder supplies cross-module call facts and coordinates package emission.
+//! assembly. It consumes analyzed HIR directly, not MIR: a traversable HIR tree alone does not
+//! establish the semantic facts required here. It does not analyze source, resolve package imports,
+//! write files, or invoke a C compiler. `radix-module` codegen dispatch supplies checked HIR and
+//! display tokens; the C builder in `radix-program/src/c.rs` supplies cross-module call facts and
+//! coordinates package emission.
 //!
 //! HIR, type IDs, definition IDs, symbols, and installed import facts must belong to the same
 //! analysis and its matching arenas. Construction does not certify that invariant. The entry
@@ -19,11 +21,13 @@
 //! `main` owns the root arena when one is required; absent entry HIR emits a program that traps.
 //!
 //! Output uses the header-only runtime in `runtime/c/faber.h`, selected by `helpers`, plus
-//! program-specific declarations and synthesized functions. Downstream builds must provide its
-//! include directory and a compatible C toolchain; successful emission is not a host-compilation
-//! or execution proof. Exact integer intermediates and checked stores are implemented jointly by
-//! `numeric`, `expr`, and that runtime. `items` and `genus` own declarations; `expr` and `stmt` own
-//! executable text. All emitter state is in memory and fresh for each emission pass.
+//! program-specific declarations and synthesized functions. Reached imports receive `extern`
+//! prototypes; non-exported source functions have internal linkage. Downstream builds must provide
+//! the runtime include directory and support GNU statement expressions and `__int128`; successful
+//! emission is not a host-compilation or execution proof. Exact integer intermediates and checked
+//! stores are implemented jointly by `numeric`, `expr`, and that runtime. `items` and `genus` own
+//! declarations; `expr` and `stmt` own executable text. All emitter state is in memory and fresh
+//! for each emission pass.
 
 mod closure;
 mod conversio;
@@ -45,7 +49,10 @@ mod set;
 mod stmt;
 mod switch;
 
-/// Shared C export-symbol spelling; see `sanitize_export_name` in `items.rs` for the policy.
+/// Shared C export-symbol spelling, also used by package import resolution.
+///
+/// See `sanitize_export_name` in `items.rs` for the prefix and replacement policy. This re-export
+/// does not add collision detection; exporters and importers must agree on the resulting symbol.
 pub use items::sanitize_export_name;
 mod text;
 mod textops;
@@ -93,6 +100,8 @@ mod numeric_test;
 mod octeti_test;
 #[cfg(test)]
 mod option_test;
+#[cfg(test)]
+mod optional_list_test;
 #[cfg(test)]
 mod package_test;
 #[cfg(test)]
@@ -153,9 +162,11 @@ pub struct CImportedParam {
 ///
 /// The package caller resolves the use site and supplies types in the importer's arena. The C
 /// symbol must agree with the exporting definition and be unique across the linked program.
-/// Installation does not validate or resolve these facts. At a reached call, the leaf rejects
-/// unsupported signatures, including error channels, optional parameters, and genus-bearing
-/// parameter or return classes; unused facts do not undergo those signature checks.
+/// Installation does not validate or resolve these facts. Facts sharing a C symbol must describe
+/// the same signature: prototypes are deduplicated by symbol and keep the first reached signature,
+/// without comparing later facts. At a reached call, the leaf rejects unsupported signatures,
+/// including error channels, optional parameters, and genus-bearing parameter or return classes;
+/// unused facts do not undergo those signature checks.
 #[derive(Debug, Clone)]
 pub struct CImportedFunction {
     /// Exact C symbol of the exporting definition, normally produced by `sanitize_export_name`.
@@ -194,7 +205,9 @@ pub struct CPackageUnit {
 /// Retains the name catalog and package facts, not generated text or typechecking results. Each
 /// emission creates fresh mutable state, so discovery passes do not leak names or requirements
 /// into later passes. Use the same HIR identities and interner used by `new` on every call.
-/// The borrowed interner must outlive this context; setters replace facts without validating them.
+/// The name catalog is a construction-time snapshot: rebuild this context if declaration symbols
+/// or binding kinds change. The borrowed interner must outlive this context; setters replace facts
+/// without validating them.
 pub struct CCodegen<'a> {
     /// Declaration spellings, lexical binding kinds, and installed runtime display words.
     names: NameCatalog<'a>,
@@ -234,7 +247,8 @@ impl<'a> CCodegen<'a> {
     /// Replace the words used to display booleans and none values at run time.
     ///
     /// Supply the analyzed module's `DisplayTokens`; no locale selection or consistency check
-    /// happens here. Source identifier spellings and package mode are unchanged.
+    /// happens here. Source identifier spellings and package mode are unchanged. Tokens are escaped
+    /// when used in generated literals, so an unsupported payload can fail emission later.
     pub fn set_display_tokens(&mut self, tokens: DisplayTokens) {
         self.names.set_display_tokens(tokens);
     }
@@ -305,7 +319,10 @@ impl<'a> CCodegen<'a> {
     /// `arena = true` adds the hidden arena parameter even if this module does not allocate.
     /// With `false`, inspect [`CPackageUnit::allocates`]: if any package module reports `true`,
     /// discard discovery output and re-emit every module with `true` so cross-module ABIs agree.
-    /// This method does not repeat emission or check agreement with other modules itself.
+    /// This method does not repeat emission or check agreement with other modules itself. The
+    /// allocation flag is conservative helper discovery, not a reachability analysis: even an
+    /// uncalled emitted body can require the arena. A failed pass leaves this configuration usable
+    /// for another call, because its mutable emitter state is discarded.
     ///
     /// # Errors
     ///
@@ -376,7 +393,9 @@ impl Codegen for CCodegen<'_> {
 /// Pairs are receiver `DefId` and member `Symbol` in `hir`'s identity space. Results follow first
 /// encounter in HIR visitor order, with duplicate pairs removed; an empty vector means there were
 /// no matching call shapes. Field reads and calls through more complex receivers are not reported.
-/// The HIR is borrowed and no I/O occurs.
+/// The visitor descends into nested bodies, including uncalled functions and closure bodies; the
+/// result is a syntactic candidate set, not a set of runtime-reachable imports. The HIR is borrowed
+/// and no I/O occurs.
 #[must_use]
 pub fn namespace_function_uses(hir: &HirModule) -> Vec<(DefId, radix_lexer::Symbol)> {
     use radix_hir::{
@@ -585,7 +604,9 @@ impl Emitter<'_> {
     /// Consume pass state and assemble source plus allocation discovery.
     ///
     /// Collect items before entry execution, then flush synthesized functions before selecting
-    /// includes and literal statics. Unsupported input aborts assembly with no source result.
+    /// includes and literal statics. The final text puts declarations and prototypes before their
+    /// uses even though helper requirements are discovered while writing bodies. Unsupported input
+    /// aborts assembly with no source result; module-only output still includes synthesized bodies.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
         if hir.entry_is_async || !hir.entry_annotations.is_empty() {
             return Err(unsupported("async entry or entry annotations"));
@@ -711,8 +732,8 @@ impl Emitter<'_> {
         }
         out.push_str(&body);
         if hir.entry.is_none() {
-            // A module with no entry block has nothing to run: `faber run`
-            // reports it and exits 1, and so does this program.
+            // Match the no-entry refusal at the executable boundary rather than silently
+            // producing a successful empty program. The runtime owns the trap's exit behavior.
             out.push_str("    faber_trap(\"no entry function in MIR program\");\n}\n");
         } else {
             out.push_str("    return 0;\n}\n");

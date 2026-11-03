@@ -247,6 +247,7 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
         CollectionKernelPlan::LaneGrid {
             source_resource: 0,
             rank: 2,
+            nested_workgroup: None,
         },
         CollectionKernelPlan::SingleLane,
         CollectionKernelPlan::GridReduce {

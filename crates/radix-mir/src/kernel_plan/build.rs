@@ -2,11 +2,14 @@
 //!
 //! Inputs must describe the same function: the applied `CollectionOpContract`, kernel resource
 //! signature, operand shapes, and `MirValidationContext` type/layout tables cannot be mixed
-//! across independently lowered programs. Runtime calls must already have validated arity and
-//! types. Literal dimension products used by matmul must fit `u64`; not all arithmetic here is
-//! checked. Statement helpers use the first matching call in stored block/statement order;
-//! whole-function classification and decomposition enforce the single-recipe boundary outside
-//! this file, in `device_program_plans` and `kernel_decomposition`.
+//! across independently lowered programs. These borrowed APIs do not require a `ValidatedMir`
+//! token themselves: callers must establish runtime-call arity, operand types, and producer/use
+//! sequencing first, with all referenced type/index IDs in bounds. Element counts and tensor
+//! dimensions are logical values, not packed bytes; shared-memory layouts record byte widths
+//! separately. Literal dimension products used by matmul must fit `u64`; not all arithmetic here
+//! is checked. Statement helpers use the first matching call in stored block/statement order,
+//! without filtering dead calls; whole-function classification and decomposition enforce the
+//! single-recipe boundary outside this file, in `device_program_plans` and `kernel_decomposition`.
 //!
 //! Constructors return owned plans without changing the input MIR or signature. `None` means
 //! that no recipe was established, not that elementwise execution is safe. The mapping caller
@@ -48,8 +51,10 @@ use crate::{
 /// Check that output resources are write-only storage buffers with distinct binding numbers.
 ///
 /// Only the primary output and extra tuple outputs participate; inputs and accumulation
-/// buffers are excluded. Success establishes no allocation identity, extent, or input/output
-/// aliasing fact beyond those binding numbers. The signature always has a primary output.
+/// buffers are excluded. Distinctness compares `binding` alone, not `(group, binding)`, and
+/// resource roles and element types are not checked. Success establishes no allocation
+/// identity, extent, or input/output aliasing fact beyond those binding numbers. The signature
+/// always has a primary output, so a single-output signature is checked by the same rules.
 #[must_use = "the result-tuple contract is either coherent or not; callers must act on it"]
 pub fn multi_output_contract_valid(signature: &MirKernelSignature) -> bool {
     use crate::abi::{MirKernelResourceAccess, MirKernelResourceKind};
@@ -69,8 +74,9 @@ pub fn multi_output_contract_valid(signature: &MirKernelSignature) -> bool {
 ///
 /// The vector is nonempty and is not sorted by binding number. Counts are copied as stored,
 /// including zero or a runtime-shape marker; this helper neither validates the signature nor
-/// resolves launch-bound extents. A consumer using a union dispatch must guard each output
-/// with its own resolved extent.
+/// resolves launch-bound extents. A marker is not an allocatable length: callers must resolve
+/// runtime resource counts before using these values as bounds. A consumer using a union
+/// dispatch must guard each output with its own resolved extent.
 #[must_use]
 pub fn multi_output_output_extents(signature: &MirKernelSignature) -> Vec<u64> {
     signature
@@ -83,7 +89,9 @@ pub fn multi_output_output_extents(signature: &MirKernelSignature) -> Vec<u64> {
 ///
 /// The primary output always participates; zero is returned when all output counts are zero.
 /// This is not a sum: one launch covers the largest output, and each smaller output needs an
-/// independent write guard. Runtime-shape markers are not resolved by this helper.
+/// independent write guard. Runtime-shape markers are not resolved by this helper and compete
+/// in the numeric maximum just like literal counts; its result is a concrete dispatch extent
+/// only after every participating output count is concrete.
 #[must_use]
 pub fn multi_output_dispatch_extent(signature: &MirKernelSignature) -> u64 {
     multi_output_output_extents(signature)
@@ -107,6 +115,15 @@ impl CollectionKernelPlan {
     /// matmul starts with the tiled class and zero dormant literal dimensions. The checks are
     /// recipe-specific: success does not establish every resource fact or static plan invariant.
     /// Call [`Self::validate`] separately. This method never selects an elementwise fallback.
+    ///
+    /// The checks are intentionally narrower than complete signature validation. Reduction checks
+    /// launch geometry and partial-output count, but does not compare the input count with
+    /// `length`. Literal matmul derives batches from input/right/output counts; runtime matmul
+    /// needs an extent resource and at least one runtime-shaped matrix resource, without checking
+    /// dispatch. Grouped matmul requires exactly one extra input; dense matmul permits a fused
+    /// elementwise tail's later inputs. Attention checks output dispatch and a 64-lane workgroup,
+    /// then copies the contract's axes, layout, and scale. State-space recipes compare only the
+    /// primary input/output extent and 1D launch, not their extra operand resources.
     ///
     /// # Panics
     /// Matmul dimension products that overflow can panic when overflow checks are enabled.
@@ -414,16 +431,17 @@ impl CollectionKernelPlan {
 
     /// Construct a declared distributed-sum recipe with a shared-memory tree fallback.
     ///
-    /// Like the transformer recipes, the filum sum has **no**
-    /// `CollectionOpContract` variant: the declaration facts come from the
-    /// `MirIntrinsic::FilumReduce` runtime call the module lowering emitted
-    /// (filum metadata, term-body MIR, coordinate binders), and `length` is
-    /// the source buffer's element count resolved from the kernel signature
-    /// — never guessed from the body. The tree-floor facts
-    /// (`workgroup_x`, `shared_memory`, `barriers`, `oob_padding`) mirror
-    /// the [`CollectionKernelPlan::TreeReduction`] recipe exactly, so a
-    /// backend with no native collective arm emits the shared-memory tree
-    /// floor by construction (the plan law of this module).
+    /// There is no `CollectionOpContract` variant for this declaration. The caller supplies the
+    /// `MirFilumReduceOp` captured by lowering (including term-body MIR and coordinate binders)
+    /// and resolves `length` from the declaration's source resource, not from its body. The
+    /// constructor clones the declaration unchanged; referenced identities must remain coherent
+    /// with the originating MIR. It does not check the declaration's form or captured body.
+    ///
+    /// The tree fields use the same shared-memory and barrier builders as
+    /// [`CollectionKernelPlan::TreeReduction`], with `ceil(length / lane_width)` partials. This
+    /// retains a portable algorithm for consumers without a native collective; it does not
+    /// establish that any particular backend emits it.
+    /// A lane width of one is valid and needs only the post-load barrier.
     ///
     /// Returns `None` for zero length or a lane width that is zero or not a power of two.
     /// The constructor does not enforce the shared-memory limit; call [`Self::validate`] before
@@ -468,8 +486,13 @@ impl CollectionKernelPlan {
     ///
     /// Runtime row recipes require runtime-shaped input/output resources and reject a temporary
     /// input. They retain a shape class instead of concrete row extents; launch-time checks are
-    /// still needed. Epsilon bits are stored at f32 precision; zero marks a dynamic epsilon,
-    /// though literal zero is also accepted for layer norm.
+    /// still needed. `RowMapped` additionally requires the call to write the signature's whole
+    /// output local with no same-kernel consumer beyond plain forwarding and return; an unread
+    /// result also qualifies. Other accepted bodies keep `Generic1D`. Epsilon bits are stored at
+    /// f32 precision; zero marks a dynamic epsilon, though literal positive zero is also accepted
+    /// for layer norm (negative zero retains its sign bit). Explicit axes and `RoPE` position/width
+    /// must be direct integer constants; epsilon also accepts the uniquely materialized temporary
+    /// recognized by [`literal_const_operand`].
     ///
     /// Returns `None` for unsupported operations, absent facts, or failed recipe-specific checks.
     /// That is a refusal, not an elementwise fallback. Success is not static validation; call
@@ -477,7 +500,8 @@ impl CollectionKernelPlan {
     ///
     /// # Panics
     /// Malformed runtime calls with missing operands can panic at direct argument indexing;
-    /// validated call arity is a precondition.
+    /// validated call arity is a precondition. Type or shape-index IDs outside the supplied
+    /// validation arenas can also panic during tensor-shape lookup.
     #[must_use]
     pub fn from_transformer_op(
         signature: &MirKernelSignature,
@@ -682,14 +706,21 @@ impl CollectionKernelPlan {
     /// `validate.rs` owns per-recipe checks: reduction/matmul barrier and memory facts, literal
     /// extent floors, batch laws, and selected recipe constraints. Grid reduction checks a
     /// power-of-two workgroup, nonzero partial capacity, a nonempty optional group shape, and
-    /// checked group/slot products. Scan also checks nonzero groups and element width, and that
-    /// summary slots fit `u32` and their byte count fits `u64`.
+    /// checked group/slot products. `group_shape: None` counts as one scalar group; `Some([])`
+    /// is rejected, but zero extents inside a nonempty shape are not independently rejected.
+    /// Scan also checks nonzero groups and element width, and that summary slots fit `u32`
+    /// and their byte count fits `u64`. Neither check binds the source-resource index or rank.
     ///
     /// This is not MIR, signature, or emitted-control-flow validation. Axis, operand, epsilon,
     /// and resource compatibility facts established during construction are not reconstructed.
+    /// Public payloads can be edited independently: success does not cross-check duplicated
+    /// dimensions, bind resource indices, or prove that a plan still describes its source MIR.
+    /// Barrier checks inspect phase order/counts, not CFG dominance or uniform execution, and
+    /// shared-memory sizing bounds each buffer separately rather than their combined allocation.
     /// `Elementwise`, `LayerNormalization`, `LaneGrid`, and `SingleLane` return success without
-    /// additional checks. Runtime RMS norm and causal softmax also skip literal extent checks;
-    /// launch-bound shapes remain the launch caller's responsibility.
+    /// additional checks. Unbatched row softmax also has no static checks. Runtime RMS norm and
+    /// causal softmax skip literal extent checks; launch-bound shapes remain the launch caller's
+    /// responsibility.
     ///
     /// # Errors
     /// Returns the first [`PlanValidationError`] produced by the selected recipe's checks.
@@ -802,10 +833,13 @@ impl CollectionKernelPlan {
     }
 }
 
-/// The batched-attention plan's row-major output strides (the last element of
-/// each tuple is the contiguous axis). The projection and score families
-/// stride over `[rows, cols, ...]`; the sequence-major context keeps the
-/// `hidden`-wide contiguous vector.
+/// Build row-major element strides for the selected attention output shape.
+///
+/// Projection Q uses `[kv_heads, q_per_kv, seq, head_dim]`; K/V use
+/// `[kv_heads, seq, head_dim]` with an unused final stride of one. Scores and softmax use
+/// `[kv_heads, q_per_kv, seq, seq]`. Sequence-major context uses `[seq, hidden]`, padded with
+/// two ones. These are logical element strides, not byte offsets. Products saturate on
+/// overflow; this helper alone does not prove that an output allocation is representable.
 fn attention_output_strides(
     kind: BatchedAttentionKind,
     q_per_kv: u64,
@@ -973,10 +1007,8 @@ fn rms_norm_plan(
             },
         ));
     }
-    // Literal RMSNorm resolves dimensions from the operand tensor,
-    // axis from the trailing const operand (must be the last
-    // axis for the v1 row-wise recipe), epsilon from the const
-    // operand, and the affine gamma peer width cross-checked.
+    // Literal RMS norm resolves the last-axis width from operand types and
+    // epsilon from its literal or scalar-local source; gamma must match that width.
     let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
     let count = dims_product(&dims)?;
     if !signature_matches_transformer_counts(signature, count, count) {
@@ -1306,10 +1338,15 @@ fn signature_matches_transformer_counts(
     signature.input.element_count == input_count && signature.output.element_count == output_count
 }
 
-/// Resolve the run-time row-op class only after the typed shape and resource
-/// signatures agree that both ends are launch-shaped. A row-mapped body is
-/// admitted only when the recipe writes the signature's whole output local
-/// and that result is returned without an intervening consumer.
+/// Resolve the runtime row-op class after checking both primary resource markers.
+///
+/// A temporary input is refused because these bodies need a raw operand buffer. Otherwise,
+/// `RowMapped` is selected only when the recipe writes the signature's whole output local
+/// and `result_only_returned` finds no consumer beyond plain forwards and return (or no reads).
+/// That helper also checks at-most-once writes along the forwarding chain. Failure of the
+/// optimization test selects `Generic1D`, not `None`. This helper does not resolve typed axes,
+/// inspect extent resources, or prove that the primary input resource is the call's operand;
+/// its caller supplies those coherent shape and signature facts.
 fn runtime_rowop_dims(
     signature: &MirKernelSignature,
     function: &MirFunction,
@@ -1332,6 +1369,9 @@ fn runtime_rowop_dims(
         .flat_map(|block| &block.statements)
         .find(|statement| crate::collection_ops::statement_collection_op(statement) == Some(op))
         .and_then(crate::read_analysis::statement_destination_place);
+    // Assigning a whole row to one lane changes when other lanes can observe its stores.
+    // Without synchronization, only a result with no same-kernel computation reading it
+    // can use that mapping; all other admitted results retain the per-element body.
     let row_mapped = signature.output.source_local.is_some_and(|output_local| {
         destination.as_ref().is_some_and(|destination| {
             destination.projections.is_empty()
@@ -1453,7 +1493,15 @@ fn batched_softmax_mask_facts(
 /// Returns `None` for an absent add, nonlocal base data, unsupported/ambiguous expansion, or
 /// incompatible/overflowing mask shape. `mask_count` is positive on success. This helper
 /// establishes operand geometry only, not read-only resource bindings or reaching-definition
-/// order; callers must provide well-formed producer/use sequencing.
+/// order; callers must provide well-formed producer/use sequencing. Addend order matters:
+/// the first argument is scores and the second is the mask; commuted additions are not
+/// retried. The add producer is the first matching destination base, not a unique-writer
+/// proof. In particular, single-block expansion admission still assumes initialization before
+/// use rather than checking statement order.
+///
+/// # Panics
+/// Type or shape-index IDs outside the supplied validation arenas can panic during tensor
+/// shape or expansion lookup; callers must supply valid IDs from the matching arenas.
 #[must_use]
 pub fn softmax_additive_mask_locals(
     function: &MirFunction,
@@ -1608,7 +1656,6 @@ pub(crate) fn transformer_recipe_shape(
             let dims = transformer_operand_dims(function, &args[0], validation)?;
             let rank = dims.len();
             if rank == 0 || rank > 2 {
-                // v1: rank 1-2 only (the runner's constraint).
                 return None;
             }
             let axis = const_non_negative(args.get(1)?)?;
@@ -1637,8 +1684,8 @@ pub(crate) fn transformer_recipe_shape(
                 return None;
             }
             let axis = (rank - 1) as u64;
-            // v1: layer norm normalizes over the last axis; the const axis
-            // must agree so the recipe never normalizes a different axis.
+            // The row recipe has only a last-axis width; accepting another axis would
+            // give the same launch geometry a different normalization meaning.
             if const_non_negative(args.get(1)?)? != axis {
                 return None;
             }
@@ -1698,7 +1745,7 @@ pub(crate) fn transformer_recipe_shape(
     }
 }
 
-/// Read row-recipe dimensions while retaining [`Dim::Runtime`] and resolve the last axis.
+/// Read row-recipe dimensions while retaining `Dim::Runtime` and resolve the last axis.
 ///
 /// Softmax admits ranks 1-4, layer norm/RMS norm ranks 1-2 with an agreeing const axis, and
 /// causal softmax rank 2. Layer norm also checks epsilon and affine operands. Other recipes
@@ -1730,7 +1777,7 @@ pub(crate) fn transformer_recipe_shape_typed(
                 return None;
             }
             let axis = (rank - 1) as u64;
-            // v1: the const axis must name the last (normalization) axis.
+            // A runtime extent changes the width's value, not which axis is normalized.
             if const_non_negative(args.get(1)?)? != axis {
                 return None;
             }
@@ -1738,8 +1785,7 @@ pub(crate) fn transformer_recipe_shape_typed(
             Some((dims, axis))
         }
         MirCollectionOp::TensorRmsNorm => {
-            // The v1 RMSNorm recipe is row-wise like layer norm: the const
-            // axis must agree with the last axis.
+            // Keep the same last-axis law as the literal RMS norm recipe.
             let args = transformer_statement_args(function, MirCollectionOp::TensorRmsNorm)?;
             let dims = transformer_operand_dims_typed(function, &args[0], validation)?;
             let rank = dims.len();
@@ -1887,6 +1933,10 @@ fn terminator_writes_whole_temp(terminator: &MirTerminatorKind, temp: MirTempId)
 /// The scan does not establish dominance, initialization at the use, or absence of projected
 /// writes into the temporary. Callers must already know that the unique whole-temp assignment
 /// is the operand's value, as for frontend literal materialization. IDs are function-local.
+/// A direct constant is cloned immediately, without inspecting `function`; an otherwise
+/// eligible temporary with no writer returns `None`. Only a direct constant RHS is recognized:
+/// chains of temporary copies and arithmetic are not followed. All constant kinds are returned
+/// as stored; numeric range and operation-specific constraints belong to the caller.
 #[must_use]
 pub fn literal_const_operand(function: &MirFunction, operand: &MirOperand) -> Option<MirConstant> {
     if let MirOperand::Constant(constant) = operand {
@@ -2037,8 +2087,10 @@ fn rope_plan_facts(
     Some((pos, dim, width, true, expected_rows))
 }
 
-/// A non-negative integer const operand (the pos/dim consts of `RoPE` and the
-/// axis consts of the transformer recipes).
+/// Read a direct nonnegative integer constant as a tensor axis or rotary-embedding fact.
+///
+/// Negative signed constants, noninteger constants, and every nonconstant operand return
+/// `None`. Unlike epsilon resolution, this does not follow a materialized temporary.
 fn const_non_negative(operand: &MirOperand) -> Option<u64> {
     match operand {
         MirOperand::Constant(MirConstant::Int(value)) => u64::try_from(*value).ok(),
@@ -2098,12 +2150,13 @@ fn plan_dim(dim: Dim) -> PlanDim {
     }
 }
 
-/// Whether a gather signature resource's element count is the count its own
-/// plan extents produce: the runtime-shaped marker when any of them is bound
-/// at launch, the literal product otherwise. The signature builder marks each
-/// resource independently from the extents it is sized from, so the planner
-/// cross-checks each resource the same way rather than demanding that every
-/// resource be launch-shaped because one extent is.
+/// Check one gather resource against the axes that determine its element count.
+///
+/// Any runtime extent requires the runtime-shaped marker; otherwise the count must equal
+/// the literal product. Each resource is classified independently, just as in signature
+/// construction: one runtime table axis need not make a literal id vector runtime-shaped.
+/// The literal product saturates on overflow, so this is a count cross-check, not proof
+/// that a literal allocation size is representable.
 fn gather_count_matches_extents(
     resource: &crate::abi::MirKernelResource,
     extents: &[PlanDim],
@@ -2200,11 +2253,15 @@ fn transformer_operand_dims(
         .collect()
 }
 
-/// Resolve tensor dimensions through local or temporary types, retaining [`Dim::Runtime`].
+/// Resolve tensor dimensions through local or temporary types, retaining `Dim::Runtime`.
+///
+/// Nonliteral shape entries are preserved as runtime-classified dimensions, not evaluated;
+/// this classification alone does not prove that a launch extent resource exists.
 ///
 /// IDs must belong to `function`, and `validation` must contain its type arena.
 /// Missing base types or a failed tensor-type lookup return `None`. This uses
-/// the base slot's type, not a separately derived projected-place type.
+/// the base slot's type, not a separately derived projected-place type. Constants and
+/// statement-defined `MirOperand::Value` inputs are not resolved by this helper.
 pub(crate) fn transformer_operand_dims_typed(
     function: &MirFunction,
     operand: &MirOperand,

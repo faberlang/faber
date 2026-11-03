@@ -7,16 +7,29 @@
 //! wrappers; consumers that reconstruct structured control flow use the descriptors.
 //!
 //! The first block in vector order is treated as entry; callers must place `bb0` first. IDs in a
-//! result belong to that same function, not to vector positions. Indexed forms require at least
-//! three parameters and interpret the last two locals as output and index; their types and access
-//! modes are not checked here. Assignments are generally checked by destination, not by the
-//! computation on the right-hand side.
+//! result belong to that same function, not to vector positions. Recompute a descriptor after
+//! changing the function. Indexed forms require at least three parameters and interpret the last
+//! two locals as output and index; their types and access modes are not checked here. An output
+//! write must use exactly one `Index` or `ProvenIndex` projection with the whole index local as its
+//! operand. Recognizing either spelling does not establish an index-bounds proof.
+//!
+//! The recognizers distinguish arms that return, arms that write output directly, and arms that
+//! assign a local consumed at a common join. Loop forms track one mutable local, not an induction
+//! variable proved to make progress. The `nested` forms contain another conditional inside the
+//! loop body, not a second loop. Most forms resolve edges by ID; the fixed nested forms instead
+//! require the exact block-vector order documented on their entry points.
+//!
+//! Assignment restrictions describe destinations and ordering, not expression semantics. In
+//! particular, a state update need not read the previous state, and a loop test need not refer to
+//! that local. Branch/switch entry statements and some join statements are deliberately unchecked;
+//! callers must still inspect them. A name containing `scalar` does not certify scalar types.
 //!
 //! An unsupported shape, missing target, or cycle in a forwarded path returns `None` (or `false`),
 //! without diagnostics or mutation. Matchers account for all blocks, allowing empty `Unreachable`
-//! remnants only in the forms documented below. Fixed nested-loop forms additionally require the
-//! exact block-vector order. These recognizers neither rewrite MIR nor perform I/O; general CFG
-//! structuring lives in `crate::structurize`, and structural validation in `crate::validate`.
+//! remnants only in the forms documented below. A refusal is not proof that MIR is invalid or that
+//! another lowering route cannot handle it. These recognizers neither rewrite MIR nor perform I/O;
+//! general CFG structuring lives in `crate::structurize`, and structural validation in
+//! `crate::validate`.
 
 use super::{
     MirBlock, MirConstant, MirFunction, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
@@ -93,6 +106,9 @@ pub struct StructuredValueJoinBranch {
 
 /// A nonempty scalar switch with value-returning arms resolved through empty gotos.
 ///
+/// Cases and default may share a target. Labels are preserved, not checked for uniqueness or
+/// compatibility with the switch operand. MIR validation rejects duplicate labels; this descriptor
+/// does not establish operand/label compatibility.
 /// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructuredScalarSwitch {
@@ -104,7 +120,9 @@ pub struct StructuredScalarSwitch {
 
 /// A nonempty switch whose resolved arms write the output element and share a return.
 ///
-/// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
+/// Cases and default may share a writing arm. Case order and label values are retained, not sorted
+/// or deduplicated. All IDs refer to the recognized function. Constructing this descriptor directly
+/// proves nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructuredIndexedWriteSwitch {
     /// Cases in original MIR order, with cloned constants and resolved output-writing targets.
@@ -157,6 +175,7 @@ pub struct StructuredNestedLoopControl {
 
 /// A loop with an optional inner state update before an unconditional updating tail.
 ///
+/// Temps may surround a local initialization or update; they are not included in this descriptor.
 /// All IDs refer to the recognized function. Constructing this descriptor directly proves nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredNestedScalarLoop {
@@ -270,8 +289,9 @@ pub fn is_structured_scalar_return_goto(function: &MirFunction) -> bool {
 /// Resolve an empty goto chain ending in one indexed output write and a valueless return.
 ///
 /// Requires the indexed parameter convention described at module level. The final block may compute
-/// temps before its one output write, but nothing may follow that write. Every block must lie on
-/// the acyclic chain; any mismatch returns `None`.
+/// temps before its one output write, but nothing may follow that write. At least one goto is
+/// required: a write/return block alone is not this shape. Every block must lie on the acyclic
+/// chain; any mismatch returns `None`.
 #[must_use]
 pub fn structured_indexed_write_goto(function: &MirFunction) -> Option<super::MirBlockId> {
     let terminals = indexed_kernel_terminals(function)?;
@@ -327,6 +347,8 @@ fn scalar_return_target<'a>(
     branch_blocks: &mut BTreeSet<super::MirBlockId>,
 ) -> Option<&'a MirBlock> {
     let mut block = function.blocks.iter().find(|block| block.id == block_id)?;
+    // Coverage is shared across arms, but cycle detection must be local to this path: two arms
+    // may legitimately converge on the same forwarding chain or return block.
     let mut visited = BTreeSet::new();
     loop {
         if !visited.insert(block.id) {
@@ -391,9 +413,11 @@ pub fn is_structured_indexed_write_branch(function: &MirFunction) -> bool {
 /// Recognize an entry branch whose arms each write one output element and goto a common join.
 ///
 /// Empty forwarding blocks are skipped. Each write arm permits temp assignments only before the
-/// write. The join must return no value, but its statements are not inspected here. Empty
-/// unreachable remnants are allowed; other unaccounted blocks or mismatches return `None`. Uses the
-/// indexed parameter convention described at module level.
+/// write. The join must return no value, but its statements are not inspected here. Neither are
+/// entry statements. The returned arm IDs omit the join and any forwarding blocks, so consumers
+/// needing those statements must consult the function. Empty unreachable remnants are allowed;
+/// other unaccounted blocks or mismatches return `None`. Uses the indexed parameter convention
+/// described at module level.
 #[must_use]
 pub fn structured_indexed_write_branch(
     function: &MirFunction,
@@ -459,8 +483,9 @@ pub fn is_structured_indexed_write_switch(function: &MirFunction) -> bool {
 /// Requires nonempty boolean, signed-integer, or unsigned-integer cases and the indexed parameter
 /// convention described at module level. Empty forwarding blocks are skipped; resolved case order
 /// is preserved. Arm temps must precede the one output write. The common join must return no value;
-/// its statements are not inspected. Empty unreachable remnants are allowed. Any other shape
-/// returns `None`.
+/// its statements and entry statements are not inspected. Different cases may resolve to the same
+/// arm, including the default. Empty unreachable remnants are allowed. Any other shape returns
+/// `None`.
 #[must_use]
 pub fn structured_indexed_write_switch(
     function: &MirFunction,
@@ -539,7 +564,8 @@ pub fn is_structured_indexed_value_join_branch(function: &MirFunction) -> bool {
 /// Each resolved arm assigns the selected local once, with optional temp assignments before it, and
 /// jumps to the common join. The join must contain exactly the output write from that local and
 /// return no value. Requires the indexed parameter convention described at module level. Empty
-/// forwarding chains are allowed; any extra block or mismatch returns `None`.
+/// forwarding chains are allowed; any extra block or mismatch returns `None`. Entry statements
+/// are not inspected, and both branch edges may resolve to the same assigning arm.
 #[must_use]
 pub fn structured_indexed_value_join_branch(
     function: &MirFunction,
@@ -858,6 +884,8 @@ pub fn structured_nested_indexed_write_loop_continue(
 pub fn structured_nested_scalar_loop_branch(
     function: &MirFunction,
 ) -> Option<StructuredNestedScalarLoop> {
+    // These positions are part of this restricted shape, unlike the ID-based lookup used by
+    // the non-nested loop matchers. Do not infer support for arbitrary reordered CFGs here.
     let [entry, condition, body, exit, then_block, continuation] = function.blocks.as_slice()
     else {
         return None;
@@ -1472,6 +1500,9 @@ fn block_writes_output(block: &MirBlock, output: MirLocalId, index: MirLocalId) 
 }
 
 /// Find a common immediate goto successor for all targets; an empty target set has no join.
+///
+/// Unlike arm resolution, this does not skip forwarding blocks. Each caller inspects this exact
+/// successor for the return or output-copy contract, so a later return is not interchangeable.
 fn shared_output_join<'a>(
     function: &'a MirFunction,
     targets: &[super::MirBlockId],
@@ -1544,7 +1575,9 @@ fn join_writes_output_from_local(
 
 /// Find exactly one unprojected local initialization distinct from the supplied parameter.
 ///
-/// Temp assignments may surround it; source operands and mutability are checked elsewhere.
+/// Temp assignments may surround it. The right-hand side is not inspected here; callers check the
+/// selected local's mutability. The supplied parameter is excluded so the shape has separate state
+/// storage rather than treating the scalar input or invocation index as its mutable loop local.
 fn entry_loop_local(entry: &MirBlock, param: MirLocalId) -> Option<MirLocalId> {
     let mut assigned_local = None;
     for statement in &entry.statements {
@@ -1628,6 +1661,9 @@ fn body_writes_output_and_updates_loop_local(
 }
 
 /// Require the output write before the state update to preserve the expected store/update order.
+///
+/// Unlike the simpler indexed-loop matcher, nested forms admit only this ordering. Temps may still
+/// occur before, between, or after the two writes; their value computations are not reordered here.
 fn body_writes_output_then_updates_loop_local(
     body: &MirBlock,
     output: MirLocalId,

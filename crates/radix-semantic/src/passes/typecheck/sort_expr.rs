@@ -1,18 +1,23 @@
-//! Typing laws for the sort expression `sort via asc|desc from|ref source
-//! [const p { return key }]`.
+//! Source-family dispatch and selector-result typing for HIR sort expressions.
 //!
-//! - `from` orders values: a list, a set (its elements) or a map (its values).
-//! - `ref` orders keys and is admitted on a map only.
-//! - A tensor source is refused by name.
-//! - Without a body the ordered terms are the sort keys; with a body the
-//!   returned expression is the key. A key is never a comparison.
-//! - The result is always a new list of the ordered terms.
+//! `expr.rs` supplies the mutable source and optional selector binding/body produced by HIR
+//! lowering. They must belong to the checker's module and use its type table. Lowering supplies
+//! the binding and body together; this checker uses a selector only when both are present.
+//! Lists (including bounded/ranged lists) and sets supply elements; maps and ledgers supply
+//! values or keys according to `HirSortSource`. Tensor, matrix, and sparsa sources receive a
+//! dedicated refusal; other unsupported types, including vectors, use the non-collection error.
 //!
-//! Input is the lowered `Sort` node handed over by the expression checker in
-//! `expr.rs`; output is the interned `list<term>` result type plus collected
-//! diagnostics. The element, key and selector types are interned here, not
-//! in lowering, because MIR lowering reads them from the read-only type
-//! table (see the interning note at the end of the check).
+//! A selector's explicit `redde` statements infer its key type; a block tail alone is not a
+//! key. Without a selector, the ordered term is the key. Keys use the local numeric/text/bool
+//! predicate, not general ordering-contract conformance. Direction does not affect typing and
+//! remains on the enclosing HIR node for consumers.
+//!
+//! Success returns an interned unbounded list of terms, never a list of selector keys. The
+//! source and body are typed in place, and selector checking restores the enclosing return
+//! inference state and lexical scopes. Result/key lists and the selector signature are interned
+//! before MIR lowering in `radix-mir-lower/src/lower/collection_higher_order.rs`, which borrows
+//! the table read-only. Rejections append named diagnostics and return `error_type`; an already
+//! erroneous source is not diagnosed again. No sorting, file I/O, or process execution occurs.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -31,7 +36,7 @@ const ISSUE_SORT_SOURCE_UNORDERED: &str = "sort_source_unordered";
 const ISSUE_SORT_KEY_UNORDERED: &str = "sort_key_unordered";
 /// The source is not one of the admitted collections.
 const ISSUE_SORT_SOURCE_NOT_COLLECTION: &str = "sort_source_not_collection";
-/// The optional body returned no expression, so there is no sort key.
+/// The selector contributed no `redde` type; a tail expression alone supplies no key.
 const ISSUE_SORT_BODY_REQUIRES_REDDE: &str = "sort_body_requires_redde";
 
 /// The admitted source families, with the element type each one orders.
@@ -50,9 +55,14 @@ enum SortSource {
 
 /// Type one sort expression and produce its `list<term>` result type.
 ///
-/// Declines with named diagnostics and the error type for: a non-collection
-/// or tensor source, `ref` off a map, an unordered term or key, and a body
-/// that returns no key.
+/// `binding` and `body` must be paired by lowering; when either is absent the no-selector
+/// path is used. The binding's definition ID is scoped to this selector, while its symbol is
+/// not needed for typing. The caller records the returned type on the enclosing sort node.
+///
+/// Refused source families, key mode off a map/ledger, unordered terms/keys, or a selector
+/// without `redde` append diagnostics and return `error_type`. An erroneous selector key is
+/// exempt from the orderability refusal: a result list can still be returned after its own
+/// diagnostic, so a non-error return is not a certificate of error-free checking.
 pub(super) fn check_sort_expr(
     checker: &mut TypeChecker<'_>,
     source_mode: HirSortSource,
@@ -111,9 +121,10 @@ pub(super) fn check_sort_expr(
     };
     let element = checker.resolve_inferred_type(element);
     let key_ty = if let (Some(binding), Some(body)) = (binding, body) {
-        // The body is checked like a nested function body: the key is its
-        // `redde` expression, so the checker's return state is saved and
-        // restored, and an inferred return is allowed for this block only.
+        // `redde` belongs to the selector rather than the enclosing function. Save only
+        // return-inference state here; this is not a full function-context switch (for
+        // example, the current alternate-exit sink and await permission remain active).
+        // The outer scope holds the term binder; check_block opens the body's inner scope.
         checker.push_scope();
         checker.insert_binding(binding.0, element);
         let prev_return = checker.current_return.take();
@@ -159,7 +170,7 @@ pub(super) fn check_sort_expr(
         }
         None
     };
-    // WHY: MIR lowering reads these carriers from a read-only type table, so
+    // MIR lowering reads these carriers from a read-only type table, so
     // intern the element list, the key list and the key selector's function
     // type here where the form is admitted.
     let result = checker.types.array(element);
@@ -183,7 +194,11 @@ pub(super) fn check_sort_expr(
     result
 }
 
-/// The orderings `.sort()` and the sort expression accept: numbers, text, bool.
+/// The sort-expression key predicate: numeric, text, or boolean by the checker's helpers.
+///
+/// This predicate does not consult the general `Orderable` contract, unwrap optional keys,
+/// or synthesize a comparison function. Composite and user-defined keys do not pass merely
+/// because another ordering operation can compare them.
 fn is_sort_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
     checker.is_numeric(ty) || checker.is_textus(ty) || checker.is_bool(ty)
 }

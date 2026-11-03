@@ -1,15 +1,16 @@
-//! The build target a target-native import binds the program to.
+//! Target qualification for HIR imports that name a target-native module space.
 //!
-//! `import python "math" m` names the target that will compile the program.
-//! A build for any other target is SEM017 `import_target_bound`. The check
-//! is target qualification, not analysis: the import's target word is HIR
-//! data, so it runs wherever the build target is known — over a freshly
-//! analyzed unit during collection (typecheck's `collect_target_import`,
-//! which defers common checking and FHIR analysis because neither selects
-//! a build target) and again over the analyzed unit in the module driver's
-//! qualification step, which is what refuses a FHIR artifact replayed for a
-//! concrete build target. Both callers fail closed: the refusal is an error
-//! that stops the unit before code generation.
+//! Given an import and its interner, compare the retained target word with a concrete build
+//! `Target`. Ordinary imports impose no binding. A mismatch or unrecognized retained word
+//! returns SEM017 `UnavailableDeclaration` with issue `import_target_bound`; no imported module
+//! is loaded, no availability or capability check is performed, and HIR stays unchanged.
+//!
+//! Typechecking's `collect_target_import` invokes `mismatch` during callable collection when
+//! backend checking selects a concrete target and an interner is available. Common checking
+//! and FHIR analysis defer it. The module driver's qualification step uses `check` again for
+//! analyzed HIR, including artifact replay, and refuses mismatches before code generation.
+//! This file only constructs errors; those callers decide whether analysis or emission proceeds.
+//! It performs no file access or process execution.
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::{HirImport, HirItemKind, HirModule};
@@ -19,11 +20,19 @@ use radix_target::Target;
 /// The `import_target_bound` refusal of one target-native `import` when
 /// `build` is not the target it names; `None` when it matches.
 ///
-/// An import that names no target word is not target-native and never
-/// refuses. The parser already refuses an unknown target word
-/// (`PARSE050 import_target_unknown`), so a surviving word resolves to a
-/// target here; the `build` argument is spelled `"runner"` for the MIR
-/// stepper target because that is the user-facing word for it.
+/// `import` symbols must belong to `interner`, and `span` identifies the
+/// containing import for diagnostics. `None` means either an ordinary import
+/// with no target word or an exact target match. Parser input already rejects
+/// unknown words (`PARSE050 import_target_unknown`), but this check also refuses
+/// an unrecognized word retained in manually constructed or loaded HIR.
+///
+/// The returned error owns `target`, `specifier`, and `build` arguments; the
+/// MIR stepper is spelled `"runner"` in `build` to match its user-facing name.
+/// No target feature availability or module existence is inferred from a match.
+///
+/// # Panics
+///
+/// Panics if a target or diagnostic path symbol is out of bounds in `interner`.
 #[must_use]
 pub fn mismatch(
     import: &HirImport,
@@ -52,7 +61,16 @@ pub fn mismatch(
     )
 }
 
-/// Every target-native import of `hir` that `build` refuses, in source order.
+/// Collect target-binding refusals from top-level HIR imports in item order.
+///
+/// HIR import symbols must use `interner`; non-import items are ignored. An
+/// empty result means no import imposed a conflicting binding, including when
+/// the module has no imports. All mismatches are collected without mutation,
+/// module loading, or deciding whether the caller should stop compilation.
+///
+/// # Panics
+///
+/// Panics under the invalid-symbol conditions documented by `mismatch`.
 #[must_use]
 pub fn check(hir: &HirModule, interner: &Interner, build: Target) -> Vec<SemanticError> {
     hir.items

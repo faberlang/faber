@@ -365,7 +365,8 @@ fn round_trip(
     bytes: Vec<u8>,
     element: (Primitive, NumericWidth),
     dims: &[u64],
-    hint: &str,
+    decode_hint: &str,
+    encode_hint: Option<&str>,
 ) -> Vec<u8> {
     let mut types = TypeTable::new();
     let element_ty = types.sized_numeric(element.0, element.1);
@@ -376,7 +377,10 @@ fn round_trip(
     let shape = types.intern_index(IndexExpr::Tuple(dim_ids));
     let tensor_ty = types.tensor_with_shape(element_ty, shape);
     let mut interner = Interner::new();
-    let hint_sym = interner.intern(hint);
+    let decode_hint_sym = interner.intern(decode_hint);
+    let encode_hint_params = encode_hint
+        .map(|hint| vec![interner.intern(hint)])
+        .unwrap_or_default();
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();
     program.functions.push(MirFunction {
@@ -399,11 +403,23 @@ fn round_trip(
     let fn0 = program.functions.first().unwrap();
     runner.push_frame(fn0.id, MirBlockId(0));
     let decoded = runner
-        .convert_octeti_to_tensor(bytes, tensor_ty, None, &[hint_sym], None, Span::default())
+        .convert_octeti_to_tensor(
+            bytes,
+            tensor_ty,
+            None,
+            &[decode_hint_sym],
+            None,
+            Span::default(),
+        )
         .expect("octeti to tensor");
     let tensor = tensor(decoded);
     let encoded = runner
-        .convert_tensor_to_octeti(&tensor.borrow(), tensor_ty, &[hint_sym], Span::default())
+        .convert_tensor_to_octeti(
+            &tensor.borrow(),
+            tensor_ty,
+            &encode_hint_params,
+            Span::default(),
+        )
         .expect("tensor to octeti");
     let Value::Octeti(bytes) = encoded else {
         panic!("expected octeti, got {encoded:?}");
@@ -454,9 +470,20 @@ fn tensor_octeti_round_trips_bit_for_bit_for_every_element_and_order() {
                 bytes[..bytes_per].copy_from_slice(&nan);
                 bytes[bytes_per..2 * bytes_per].copy_from_slice(&neg_zero);
             }
-            let back = round_trip(bytes.clone(), (primitive, width), &[2, 2], hint);
+            let back = round_trip(bytes.clone(), (primitive, width), &[2, 2], hint, Some(hint));
             assert_eq!(back, bytes, "{primitive:?} {width:?} via {hint}");
         }
+    }
+}
+
+#[test]
+fn tensor_u8_octeti_without_hint() {
+    for (width, bytes) in [
+        (NumericWidth::U8, vec![0x00, 0x7f, 0xff]),
+        (NumericWidth::I8, vec![0x01, 0xff, 0x80]),
+    ] {
+        let back = round_trip(bytes.clone(), (Primitive::Numerus, width), &[3], "Le", None);
+        assert_eq!(back, bytes, "{width:?}");
     }
 }
 

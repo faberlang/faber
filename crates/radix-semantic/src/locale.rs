@@ -1,30 +1,38 @@
-//! Reader-locale pack loading, validation, and compiler-identity projection.
+//! Reader-locale pack loading, validation, compiler-identity projection, and row images.
 //!
 //! TOML rows bind source spellings and diagnostic templates to existing keyword,
 //! type, intrinsic, and diagnostic registries; they do not introduce compiler
 //! identities. This module produces owned `LocalePack` values and their derived
-//! lookup tables. Product locale selection belongs to `faber` and the module
-//! driver, not to this schema. Pack-aware lexing consumes `radix_lexer::KeywordPack`;
-//! semantic resolution/typechecking consume type and member projections, and
-//! HIR-to-Faber emission consumes `KeywordSurface`. No HIR or type arena is owned here.
+//! lookup tables, with no HIR, interner, or type arena to carry alongside them.
+//! Product locale selection belongs to `faber` and the module driver, not to this
+//! schema. Pack-aware lexing consumes `radix_lexer::KeywordPack`; semantic resolution
+//! and typechecking consume type/member projections; HIR-to-Faber emission consumes
+//! `KeywordSurface`. The phase coordinator lives in this crate's `analyze_with_cli`.
 //!
 //! Text loading validates only the supplied document. File loading additionally
 //! checks local exemplar files and merges non-Latin parents before validating the
 //! result. `inherits = "la"` declares fallback, without loading Latin rows. Validation
-//! checks known identities, keyword-group closure, spelling collisions, template
+//! checks known identities, keyword-group closure, raw spelling collisions, template
 //! syntax, and required LLM artifacts; it is not a complete registry-coverage check.
 //! Library-member fragments use a narrower metadata/member validation boundary.
+//! `LocalePackImage` carries owned rows without caches: reconstruction checks two
+//! revisions but trusts row contents. The producer must validate rows before embedding
+//! them, as `faber/build.rs` does with the full file loader. Decoding an image neither
+//! resolves inheritance nor checks exemplar files again.
 //!
 //! Constructors finalize lookup caches before returning; callers must keep public
-//! spelling rows unchanged to retain that coherence. Lookup misses do not implicitly
+//! spelling rows unchanged and map keys consistent with binding keys to retain that
+//! coherence. Validation does not repair caches. Lookup misses do not implicitly
 //! accept Latin input: emit-side Latin fallback and source acceptance are distinct.
 //! Templates use named placeholders, optional `{?name|prefix|suffix}` fragments,
 //! and `{{` for a literal `{`; a lone `}` is literal, not a second escape form.
 //!
-//! Loaders return structured errors rather than emitting diagnostics. Path loaders
-//! read pack text and may query exemplar metadata; string loading/rendering do no file I/O.
-//! Suggestion lookup shares synchronized, bounded-per-table process-wide memos.
-//! No path here writes files, launches processes, or executes source programs.
+//! Loaders return structured errors rather than emitting diagnostics or returning
+//! partial packs. Path loaders read pack text and may query exemplar metadata;
+//! string loading, image conversion, and rendering do no file I/O. Cache construction
+//! registers synchronized process-wide suggestion memos, bounded per spelling table
+//! but not in the number of tables. No path here writes files, launches processes,
+//! or executes source programs.
 
 use crate::all_diagnostic_specs;
 use crate::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
@@ -49,13 +57,16 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 ///
 /// Omitted TOML `schema_version` fields default to this value; other values
 /// produce `LocalePackIssue::UnsupportedSchemaVersion` rather than migration.
+/// Image reconstruction also checks this revision, independently of the row
+/// layout revision in [`LOCALE_PACK_IMAGE_VERSION`].
 pub const LOCALE_PACK_SCHEMA_VERSION: u32 = 1;
 
 /// Reader spellings, member projections, diagnostic templates, and derived lookups.
 ///
-/// Full reader-pack constructors validate against the current registries; the
+/// TOML reader-pack constructors validate against the current registries; the
 /// member-fragment constructor deliberately validates only metadata and member
-/// rows. `latin_locale_pack` builds a registry scaffold without loading files.
+/// rows. Image constructors trust previously validated rows and check revisions
+/// only. `latin_locale_pack` builds a registry scaffold without loading files.
 ///
 /// Treat `keywords`, `types`, and `intrinsics` as immutable after construction:
 /// their public mutability does not refresh private caches, and validation does
@@ -105,7 +116,7 @@ pub struct LocalePack {
     // keyword cache is keyed by the Latin spelling (`&'static str` from the
     // static keyword registry) — the stable identity joining a `TokenKind` to
     // a pack row. These caches are derived data, built once at construction by
-    // [`LocalePack::rebuild_surfaces`], and never hand-set.
+    // `rebuild_surfaces`, and never hand-set.
     keyword_surfaces: HashMap<&'static str, String>,
     type_surfaces: HashMap<TypeBindingKind, String>,
     keyword_fallbacks: Vec<&'static str>,
@@ -130,7 +141,10 @@ pub struct LocalePack {
     suggestion_memo: SuggestionMemoHandle,
 
     // Exact spelling → token/type kind maps, paid once at rebuild_surfaces.
-    // Keys are pack canonical spellings and aliases (owned).
+    // Canonical spellings and aliases are NFKC-normalized as cache keys, not
+    // rewritten in the public rows. Raw-spelling validation does not detect
+    // distinct raw spellings that become equal after normalization; insertion
+    // order decides which binding survives such a collision.
     // Keyword map stores the Latin registry key (TokenKind is not Eq/Hash).
     keyword_latin_key_by_spelling: HashMap<String, String>,
     type_binding_by_spelling: HashMap<String, TypeBindingKind>,
@@ -593,7 +607,9 @@ impl LocalePack {
     /// intrinsic name.
     ///
     /// A canonical with no row keeps its own spelling, mirroring the Latin
-    /// identity fallback used by [`Self::type_surface`].
+    /// identity fallback used by [`Self::type_surface`]. Unknown names also
+    /// pass through unchanged. No registry-membership check or input
+    /// normalization is performed; this is an emission-only accessor.
     #[must_use]
     pub fn intrinsic_surface<'a>(&'a self, canonical: &'a str) -> &'a str {
         self.intrinsic_surfaces
@@ -1429,7 +1445,8 @@ pub enum LocalePackIssue {
         /// Offending canonical registry key, not a reader surface.
         key: String,
     },
-    /// A diagnostic row uses a code absent from the live diagnostic catalog.
+    /// A diagnostic row uses a code absent from the live diagnostic catalog,
+    /// other than the explicitly accepted `CODEGEN001` backend envelope.
     UnknownDiagnosticCode {
         /// Stable diagnostic code being checked.
         code: String,
@@ -1857,8 +1874,11 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
 /// closure, member/intrinsic scopes, template syntax, LLM presence, and raw
 /// keyword/type spelling uniqueness pass. Missing whole sections or unmentioned
 /// registry keys are not coverage errors, except for LLM requirements and
-/// partially declared keyword groups. Paths and placeholder argument coverage
-/// are not checked, caches are not rebuilt, and the pack is not mutated.
+/// partially declared keyword groups. Collisions introduced by NFKC
+/// normalization and collisions within a directional sermo view are not checked.
+/// Matching map keys to each binding's `key` remains the caller's obligation.
+/// Paths and placeholder argument coverage are not checked, caches are not
+/// rebuilt, and the pack is not mutated.
 #[must_use]
 pub fn validate_locale_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     let mut issues = Vec::new();
@@ -2900,43 +2920,67 @@ struct LibraryMemberToml {
     surface: String,
 }
 
-/// Row-shape revision of [`LocalePackImage`].
+/// Row-layout revision checked when admitting a [`LocalePackImage`].
 ///
-/// Bump when the serializable row fields change shape; an embedded image
-/// carrying a different revision is rejected loudly instead of being
-/// deserialized into rows that no longer mean the same thing.
+/// Keep this revision aligned with the serialized layout, including nested row
+/// types and enum variants. It is independent of the TOML pack schema revision.
+/// `from_image` rejects mismatches without migration; `from_postcard` must first
+/// deserialize the bytes before it can check either revision, so an incompatible
+/// layout can instead produce a decode error.
 pub const LOCALE_PACK_IMAGE_VERSION: u32 = 1;
 
-/// Serialized row image of a reader pack for build-time-compiled embeds.
+/// Owned, serializable rows of a reader pack, without any derived lookup caches.
 ///
-/// Carries exactly the row fields; every derived cache is rebuilt by
-/// [`LocalePack::from_image`]. An image is only produced from a pack that
-/// already passed full path validation (see [`LocalePack::to_image`]), so
-/// reconstruction trusts the rows and does not re-run registry validation.
+/// Intended for build-time embedding: `faber/build.rs` loads each pack through
+/// [`LocalePack::from_toml_path`], extracts an image with [`LocalePack::to_image`],
+/// then encodes it with postcard. [`LocalePack::from_postcard`] decodes that
+/// representation and [`LocalePack::from_image`] reconstructs the caches.
+/// No exemplar contents, pack-file locations, or validation proof are stored.
+///
+/// Public construction, field mutation, Serde decoding, and `to_image` do not
+/// establish validity. The producer must supply rows already validated against
+/// the same compiler registries, with coherent primary/alias member maps.
+/// Reconstruction checks only image and pack schema revisions: neither check
+/// proves row validity, registry coverage, or that inheritance has been merged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalePackImage {
-    /// Row-shape revision; must equal [`LOCALE_PACK_IMAGE_VERSION`].
+    /// Row-layout revision; must equal [`LOCALE_PACK_IMAGE_VERSION`] on reconstruction.
     pub image_version: u32,
-    /// Pack identity and fallback policy.
+    /// Pack identity and fallback policy; `schema_version` must match the current schema.
+    /// Inheritance/fallback declarations are retained, not replayed when decoding.
     pub metadata: LocalePackMetadata,
-    /// Keyword registry key to reader spellings.
+    /// Keyword registry key to reader spellings; has the row contract of `LocalePack::keywords`.
+    /// Empty means no declared keyword rows, not an instruction to load Latin rows.
     pub keywords: BTreeMap<String, KeywordBinding>,
-    /// Type registry key to reader spellings and family identity.
+    /// Type registry key to spellings and family identity, as in `LocalePack::types`.
+    /// Empty means no declared type rows; it does not prevent emit-side fallback.
     pub types: BTreeMap<String, TypeBinding>,
-    /// Scoped public library-member projections keyed by stable module identity.
+    /// Primary emission spelling for each scoped library-member key.
+    /// Empty leaves all library identities without explicit member projections.
     pub library_members: BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, String>>,
-    /// All explicitly declared surfaces for each canonical library member.
+    /// Explicit accepted surfaces for each scoped canonical member, in declaration order.
+    ///
+    /// Images extracted from loaded packs contain distinct surfaces including
+    /// the primary spelling. Publicly constructed images must preserve that
+    /// relationship; reconstruction does not reconcile these two member maps.
+    /// A missing entry lets member accessors fall back to the primary map.
     pub library_member_surfaces:
         BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, Vec<String>>>,
-    /// Canonical intrinsic registry name to reader spellings.
+    /// Intrinsic registry name to exact reader spellings, as in `LocalePack::intrinsics`.
+    /// Empty preserves canonical emission names but declares no reverse-lookup surfaces.
     pub intrinsics: BTreeMap<String, IntrinsicBinding>,
-    /// Diagnostic code to message/help templates.
+    /// Diagnostic code to message/help templates; absent codes render as `Ok(None)`.
     pub diagnostics: BTreeMap<String, DiagnosticTemplate>,
-    /// Prompt and exemplar references.
+    /// Prompt text and exemplar path strings, not file contents.
+    /// Decoding neither opens exemplars nor checks that these artifacts are nonempty.
     pub llm: LlmArtifacts,
 }
 
-/// Failure decoding or admitting a [`LocalePackImage`].
+/// Failure decoding a [`LocalePackImage`] or admitting its declared revisions.
+///
+/// No variant reports content-level pack validation: image loading trusts rows
+/// after checking revisions. `Display` summarizes the failure; only `Decode`
+/// exposes an underlying error through `std::error::Error::source`.
 #[derive(Debug)]
 pub enum LocalePackImageError {
     /// The image's row-shape revision differs from this build's.
@@ -2953,7 +2997,8 @@ pub enum LocalePackImageError {
         /// Revision this build accepts.
         expected: u32,
     },
-    /// The bytes are not a decodable image.
+    /// The bytes cannot be deserialized into the current image row layout.
+    /// This can occur before either declared revision has been checked.
     Decode(postcard::Error),
 }
 
@@ -2983,12 +3028,17 @@ impl std::error::Error for LocalePackImageError {
 }
 
 impl LocalePack {
-    /// Serialize this pack's rows (and only its rows) as a build-time image.
+    /// Clone this pack's rows into an owned image, omitting all derived caches.
     ///
-    /// The caller is responsible for having validated the pack: full path
-    /// loading ([`LocalePack::from_toml_path`]) is the validation boundary,
-    /// and the product's build step refuses to embed an image cut from a
-    /// pack that failed it.
+    /// Sets the current image revision and copies metadata, surfaces, templates,
+    /// and LLM references unchanged; does not encode bytes or validate rows.
+    /// Changes to the returned image do not affect this pack. Use postcard to
+    /// encode the image for [`Self::from_postcard`].
+    ///
+    /// The producer must establish validity before embedding the image. The
+    /// product's `faber/build.rs` uses [`Self::from_toml_path`] for that check,
+    /// including inheritance and exemplar existence. This method does not
+    /// enforce that provenance and can copy invalid or publicly mutated rows.
     #[must_use]
     pub fn to_image(&self) -> LocalePackImage {
         LocalePackImage {
@@ -3004,15 +3054,24 @@ impl LocalePack {
         }
     }
 
-    /// Rebuild a pack from a trusted image: rows are taken as-is (they were
-    /// validated when the image was cut) and every derived cache is
-    /// reconstructed by [`LocalePack::rebuild_surfaces`].
+    /// Consume trusted image rows and rebuild all derived lookup caches.
+    ///
+    /// The producer must have validated rows against the current registries
+    /// and merged any inherited rows before creating the image. This method
+    /// preserves the supplied rows, including metadata and exemplar references;
+    /// it neither performs I/O nor repeats content validation, inheritance, or
+    /// path checks. Successful reconstruction proves revision compatibility
+    /// and cache construction, not semantic validity of the rows.
+    ///
+    /// Cache construction joins the process-wide suggestion memo for an
+    /// identical folded keyword table, just as TOML pack construction does.
     ///
     /// # Errors
     ///
-    /// Returns [`LocalePackImageError`] when the image revision or the pack
-    /// schema revision is not supported. Content-level row validation is not
-    /// repeated.
+    /// Returns [`LocalePackImageError::UnsupportedImageVersion`] for an image
+    /// revision mismatch, checked first, or
+    /// [`LocalePackImageError::UnsupportedPackSchema`] for a pack schema mismatch.
+    /// No partially reconstructed pack is returned.
     pub fn from_image(image: LocalePackImage) -> Result<Self, LocalePackImageError> {
         if image.image_version != LOCALE_PACK_IMAGE_VERSION {
             return Err(LocalePackImageError::UnsupportedImageVersion {
@@ -3064,12 +3123,19 @@ impl LocalePack {
         Ok(pack)
     }
 
-    /// Decode a build-time pack image (postcard) and rebuild the pack.
+    /// Decode postcard-encoded image rows and rebuild their lookup caches.
+    ///
+    /// Supply trusted bytes encoded from a [`LocalePackImage`] compatible with
+    /// this build. This is an in-memory operation, not a compressed TOML or file
+    /// loader. Decoding precedes revision checks; after decoding, the validity
+    /// preconditions and cache effects of [`Self::from_image`] apply unchanged.
+    /// In particular, a decodable image is not proof that its rows were validated.
     ///
     /// # Errors
     ///
-    /// Returns [`LocalePackImageError`] for undecodable bytes or an
-    /// unsupported image/pack revision.
+    /// Returns [`LocalePackImageError::Decode`] when postcard cannot deserialize
+    /// the image, or either revision error returned by [`Self::from_image`].
+    /// No fallback pack or partial result is produced.
     pub fn from_postcard(bytes: &[u8]) -> Result<Self, LocalePackImageError> {
         let image: LocalePackImage =
             postcard::from_bytes(bytes).map_err(LocalePackImageError::Decode)?;

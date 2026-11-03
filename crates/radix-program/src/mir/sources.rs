@@ -1,16 +1,21 @@
-//! Rewrite selected unit-local definition references into package synthetic source identities.
+//! Translate selected MIR source definitions from a unit's namespace to the package namespace.
 //!
-//! `SourceRewrites` is keyed by the exact `(unit path, DefId)` used during linking; the path
-//! disambiguates independently allocated definitions. A missing key means preserve the original
-//! identity, not failure. This module covers function sources, definition callees, and visited
-//! closure-capture projections, with separate entry points for templates and capture metadata.
+//! Linking in `link` builds `SourceRewrites`: exact `(unit path, DefId)` keys distinguish IDs
+//! independently allocated by different analyses. These helpers mutate bare programs, generic
+//! templates, parameter-row keys, and closure-capture metadata under that map. A missing key keeps
+//! the original ID. Lookups apply one replacement only; callers must supply original unit-local
+//! references and keep the executable bodies and their side tables on the same mapping.
 //!
-//! It is not a general DefId visitor: nominal variants, MIR function IDs, type IDs, and text
-//! symbols have other remaps in `lower` and `remap`. Statement destinations, closure-callee
-//! environments, and intrinsic-owned payloads are not traversed by the source walker here.
-//! `lower` must also rewrite validation maps and revalidate the combined result; these in-place
-//! helpers do neither. No I/O or diagnostics occur. Extending the map assumes the synthetic
-//! counter is unused and has sufficient space; overflow is not checked explicitly.
+//! This is not a general `DefId` visitor. Nominal variants, MIR function IDs, types, and
+//! symbols have separate remaps in `lower` and `remap`. Statement destinations, closure-callee
+//! environments, and intrinsic-owned payloads are outside this traversal. In `lower`,
+//! `rewrite_lowered_program_sources` also updates validation-map keys and rebuilds
+//! `ValidatedMir`; these helpers alone provide no validity proof and cannot report malformed
+//! MIR.
+//!
+//! No files, processes, or diagnostics are involved. Mutations preserve collection order and do
+//! not allocate missing source identities except in `extend_unmapped_library_sources`. That
+//! allocator trusts the caller's reserved counter range and does not check overflow explicitly.
 
 use super::{
     DefId, HashSet, MirAggregate, MirAggregateFields, MirAggregateItem, MirCallee,
@@ -23,6 +28,7 @@ use super::{
 ///
 /// Empty templates or maps are no-ops. Call before treating templates as package-identified;
 /// unmapped references remain unchanged, and companion generic-parameter rows need their own pass.
+/// Template bodies use the same traversal, and the same omissions, as executable functions.
 pub(super) fn rewrite_templates_sources(
     templates: &mut [MirFunction],
     unit_path: &Path,
@@ -40,6 +46,7 @@ pub(super) fn rewrite_templates_sources(
 ///
 /// Parameter names, types, and bounds are not changed. Missing map entries retain their unit
 /// identity; the caller must keep these keys consistent with rewritten template sources.
+/// Row order and parameter vectors are preserved, including multiple rows with the same owner.
 pub(super) fn rewrite_generic_param_sources(
     generic_params: &mut [(DefId, Vec<radix_mir_lower::lower::MirGenericParam>)],
     unit_path: &Path,
@@ -60,6 +67,7 @@ pub(super) fn rewrite_generic_param_sources(
 /// Uses the exact linking path, without filesystem normalization. An empty map is a no-op;
 /// validation metadata, generic templates, and destination projections require separate work.
 /// This mutation alone does not establish that the program is valid in the merged namespace.
+/// Function count, function IDs, spans, and control-flow structure are unchanged.
 pub(super) fn rewrite_program_sources(
     program: &mut MirProgram,
     unit_path: &Path,
@@ -75,7 +83,8 @@ pub(super) fn rewrite_program_sources(
 
 /// Rewrite one function's own source id, its statement operands, and its
 /// terminators through the unit's source map. An absent function source stays absent; this pass
-/// does not give synthetic MIR-only bodies a source identity.
+/// does not give synthetic MIR-only bodies a source identity. Every replacement is looked up in
+/// the original unit's map, not in a namespace inferred from a callee's name or target function ID.
 fn rewrite_function_sources(
     function: &mut MirFunction,
     unit_path: &Path,
@@ -100,7 +109,8 @@ fn rewrite_function_sources(
 /// `captures[].source` name the same definition; rewriting only the body
 /// desyncs body and metadata ("closure capture projection is missing
 /// metadata"). Only each capture row's `source` is visited, not its `source_place`;
-/// environment IDs and capture order stay unchanged.
+/// environment IDs and capture order stay unchanged. This does not synchronize a validation
+/// context's copy of the environments; `lower` installs those rows after both rewrites finish.
 pub(super) fn rewrite_closure_environment_sources(
     environments: &mut [MirClosureEnvironment],
     unit_path: &Path,
@@ -121,7 +131,8 @@ pub(super) fn rewrite_closure_environment_sources(
 /// Look up a unit-local source without allocating a replacement.
 ///
 /// `None` means no explicit rewrite; callers retain the existing ID. The path must match the
-/// linker's map key exactly, even when another path spelling would name the same file.
+/// linker's map key exactly, even when another path spelling would name the same file. The result
+/// is not looked up again, so chained mappings are not collapsed to their final target.
 pub(super) fn rewritten_source(
     unit_path: &Path,
     source: DefId,
@@ -142,7 +153,12 @@ pub(super) fn rewritten_source(
 /// Allocates in function-vector order, once per previously unseen source; functions without a
 /// source are ignored. Call before rewriting this library's program and templates. The caller
 /// must reserve a collision-free counter range; plain `u32` increment may panic on overflow
-/// when overflow checks are enabled, or wrap otherwise.
+/// when overflow checks are enabled, or wrap otherwise. This only reserves source IDs: it does
+/// not mutate `program`, discover callees without bodies, or update validation metadata.
+///
+/// # Panics
+/// With overflow checks enabled, incrementing `next_synthetic` past `u32::MAX` panics. Earlier map
+/// insertions and counter advances are not rolled back.
 pub(super) fn extend_unmapped_library_sources(
     program: &MirProgram,
     library_path: &Path,
@@ -164,6 +180,8 @@ pub(super) fn extend_unmapped_library_sources(
         pending.push(source);
     }
     for source in pending {
+        // Several monomorphized bodies may share a source. The first allocation owns that source
+        // for this unit; later bodies must reuse it rather than consume another synthetic ID.
         if source_rewrites.contains_key(&key(source)) {
             continue;
         }
@@ -177,6 +195,7 @@ pub(super) fn extend_unmapped_library_sources(
 ///
 /// Runtime calls visit their argument operands only, not intrinsic-specific embedded MIR or
 /// recovery/default operands. This is the current traversal boundary, not an exhaustive visitor.
+/// Callee and operand walkers retain references without explicit entries in the map.
 pub(super) fn rewrite_statement_sources(
     statement: &mut MirStatement,
     unit_path: &Path,
@@ -205,7 +224,8 @@ pub(super) fn rewrite_statement_sources(
 
 /// Rewrite return/branch/switch inputs and failable-call callee, arguments, and error place.
 ///
-/// Does not visit a `TryCall` success destination. Block IDs and control-flow edges are unchanged.
+/// Does not visit a `TryCall` success destination. Its error place is traversed because it can
+/// contain indexed or captured storage projections. Block IDs and control-flow edges are unchanged.
 pub(super) fn rewrite_terminator_sources(
     terminator: &mut MirTerminator,
     unit_path: &Path,
@@ -379,6 +399,9 @@ pub(super) fn rewrite_aggregate_sources(
 }
 
 /// Rewrite option inputs and chain operands without changing option/unwrap policy.
+///
+/// Coalescing visits both stored operands; this is structural rewriting, not evaluation, so it
+/// does not choose a branch or execute a fallback. `None` carries no source reference to rewrite.
 pub(super) fn rewrite_option_sources(
     op: &mut MirOptionOp,
     unit_path: &Path,

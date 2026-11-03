@@ -1046,8 +1046,8 @@ fn probe_suite(suite_extra: &str, case_extra: &str) -> tempfile::TempDir {
         format!("version = 1\ninput = \"main.fab\"\n{case_extra}"),
     )
     .expect("write case manifest");
-    // A stand-in runtime crate: these suites never reach a Cargo build, but
-    // keep its manifest valid so suite loading reaches the selected target.
+    // Loader-only probes use a stand-in runtime crate; execution probes supply a real runtime
+    // through their recipe. Keep this manifest valid so loading reaches the selected target.
     fs::create_dir(temp.path().join("runtime")).expect("create stand-in runtime");
     fs::create_dir(temp.path().join("runtime/src")).expect("create runtime source directory");
     fs::write(
@@ -1069,6 +1069,62 @@ fn run_corpus(suite: &std::path::Path, target: &str) -> std::process::Output {
 
 fn runtime_recipe(target: &str) -> String {
     format!("\n[targets.{target}]\nruntime = \"runtime\"\n")
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout() {
+    let recipe = format!(
+        "\n[targets.canonical]\nruntime = {}\n",
+        toml::Value::String(rust_runtime().display().to_string())
+    );
+    let suite = probe_suite(
+        &recipe,
+        "\n[expect]\nstdout = \"expected.stdout\"\n\n[targets.canonical]\noutcome = \"pass\"\nphase = \"run\"\n",
+    );
+    let case = suite.path().join("cases/probe");
+    fs::write(
+        case.join("main.fab"),
+        include_str!("../../../corpus/est/nullable-list-type-test.fab"),
+    )
+    .expect("write nullable-list regression");
+    fs::write(case.join("expected.stdout"), b"false\ntrue\n").expect("stdout golden");
+
+    let passed = run_corpus(suite.path(), "canonical");
+    assert!(
+        passed.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&passed.stdout),
+        String::from_utf8_lossy(&passed.stderr)
+    );
+    let rows = records(&passed.stdout);
+    assert_eq!(rows[0]["phase"], "run");
+    assert_eq!(rows[0]["status"], "pass");
+    assert_eq!(rows[0]["build"]["exit"], 0);
+    assert_eq!(rows[0]["exit"], 0);
+    assert_eq!(rows.last().expect("summary")["passed"], 1);
+
+    // Lint and compilation still succeed: only execution can reject this wrong golden.
+    fs::write(case.join("expected.stdout"), b"false\nfalse\n").expect("wrong golden");
+    let failed = run_corpus(suite.path(), "canonical");
+    assert!(!failed.status.success());
+    let rows = records(&failed.stdout);
+    assert_eq!(rows[0]["phase"], "run");
+    assert_eq!(rows[0]["reason"], "stdout mismatch");
+    assert_eq!(rows.last().expect("summary")["failed"], 1);
+
+    // Without the explicit run pin, canonical remains a formatting/lint-only check.
+    let manifest = fs::read_to_string(case.join("case.toml")).expect("manifest");
+    fs::write(
+        case.join("case.toml"),
+        manifest.replace("phase = \"run\"\n", ""),
+    )
+    .expect("lint-only pin");
+    let linted = run_corpus(suite.path(), "canonical");
+    assert!(linted.status.success());
+    let rows = records(&linted.stdout);
+    assert_eq!(rows[0]["phase"], "lint");
+    assert!(rows[0].get("build").is_none());
 }
 
 #[test]
@@ -1242,13 +1298,6 @@ fn corpus_rejects_pins_the_target_cannot_judge_instead_of_panicking() {
             "canonical",
             runtime_recipe("canonical"),
             diagnostic_known_fail("canonical", "run"),
-            "run phase",
-        ),
-        (
-            "canonical",
-            runtime_recipe("canonical"),
-            "\n[expect]\ncheck_only = true\n\n[targets.canonical]\noutcome = \"pass\"\nphase = \"run\"\n"
-                .to_owned(),
             "run phase",
         ),
         (

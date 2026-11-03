@@ -1,18 +1,20 @@
 //! Eager MIR tensor lifts, scalar broadcasting, and whole-tensor equality in the interpreter.
 //!
 //! `runtime.rs` dispatches `MirIntrinsic::TensorLift` here and reuses `lift_element` for
-//! list/queue/stack lifts. Operator admission and eager expression lowering belong to semantic
-//! analysis and `radix-mir-lower`; scalar carriers and arithmetic live in `value.rs` and
-//! `exact_int.rs`. This module combines those operations with logical tensor traversal, not device
-//! dispatch or tensor-to-tensor axis expansion.
+//! list/queue/stack lifts. Operator admission belongs to semantic analysis; eager expression
+//! lowering lives in `radix-mir-lower/src/lower/tensor_lift.rs`. Scalar carriers and arithmetic
+//! live in `value.rs` and `exact_int.rs`. This module combines those operations with logical tensor
+//! traversal, not device dispatch or tensor-to-tensor axis expansion.
 //!
 //! Inputs are a lift operator, current-frame MIR operands, a declared result type, and a source
-//! span. Type IDs must belong to the runner's type table. All operands are read in argument order
-//! before element computation; selection, coalescing, and logic do not skip operand reads. For an
-//! elementwise lift, at least one operand must be a tensor and every tensor must have exactly the
-//! same runtime shape and logical count. Non-tensors broadcast unchanged at each position. Whole
-//! equality instead requires two tensors and returns one boolean; different shapes are unequal,
-//! not an error.
+//! span. Type IDs and prepared width facts must belong to the runner's type table. Public execution
+//! starts from validated MIR, but intrinsic validation checks arity, operand validity, and result
+//! category, not element compatibility or runtime shape equality. All operands are read in argument
+//! order before element computation; selection, coalescing, and logic do not skip operand reads.
+//! For an elementwise lift, at least one operand must be a tensor and all tensors must have exactly
+//! the same runtime shape and logical count. Non-tensors broadcast unchanged at each position.
+//! Whole equality instead requires two tensors and returns one boolean; different shapes are
+//! unequal, not an error.
 //!
 //! Results use the operands' runtime shape, not the result type's shape descriptor. A direct tensor
 //! result type supplies the element ID for float rounding and `store.rs` policy enforcement before
@@ -23,9 +25,10 @@
 //! Failures return `RunnerError` at the supplied span or propagate a delegated error. Shape
 //! mismatch has a distinct issue. No diagnostics are rendered; there is no direct file or process
 //! access. Reads use `runtime.rs` for views, residency synchronization, and custom edge callbacks,
-//! so they can have effects or fail. This module does not write source tensor cells, but a later
-//! error does not roll back read/callback effects. The runtime dispatcher receives either the
-//! completed value or the first error; partial result backing is not returned.
+//! so they can have effects or fail. Fresh outer backing does not imply a deep copy: cloned nested
+//! aggregates can retain shared storage, and `store.rs` can update shared matrix elements in place.
+//! Neither those writes nor read/callback effects roll back on a later error. The dispatcher
+//! receives either the completed value or the first error; partial result backing is not returned.
 
 use super::exact_int::{exact_neg, float_floor_rem, int_value};
 use super::value::{
@@ -47,7 +50,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// `args` must match `op.arity()` and refer to readable values in the current runner context.
     /// Arity is checked before reading any operand; subsequent reads run in slice order until the
     /// first failure. Semantic analysis must already have established operator/carrier
-    /// compatibility: the local checks do not repeat typechecking.
+    /// compatibility: neither this method nor MIR intrinsic validation repeats typechecking.
+    /// Operands retain shared tensor handles, not snapshots of all cells. For elementwise lifts,
+    /// reads run in argument order within each position, followed by the result store; a callback
+    /// or nested store can therefore affect later reads.
     ///
     /// Whole equality needs exactly two tensors and returns `Value::Bool` without consulting
     /// `return_ty`. Other operations require at least one tensor; all tensor operands must have
@@ -67,8 +73,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Returns runner errors for arity/type mismatch, differing tensor shapes, detected backing or
     /// layout failures, invalid extents/count overflow, scalar failures, or element-store traps.
     /// Operand reads, residency/edge callbacks, and result construction propagate their errors.
-    /// Processing stops at the first error; no partial tensor is returned and callback effects
-    /// are not undone.
+    /// Processing stops at the first error; no partial tensor is returned. Read/callback effects
+    /// and in-place updates to shared nested aggregates are not undone.
     ///
     /// # Panics
     ///
@@ -93,6 +99,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             let same = self.tensors_whole_equal(&operands, span)?;
             return Ok(Value::Bool(same == (op == MirLiftOp::WholeEq)));
         }
+        // Check shapes before counts so a shape disagreement keeps its distinct issue even when
+        // an operand's backing would also fail validation.
         let shape = lift_shape(&operands, span)?;
         let count = lift_count(&operands, span)?;
         let element = self.lift_result_element(return_ty);
@@ -175,6 +183,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// treats only `Value::Nil` as absent. Boolean `And`/`Or` can skip the right carrier's
     /// `as_bool` check, but that does not undo the caller's eager read.
     ///
+    /// `Add`, `Sub`, `Mul`, `Div`, and `Mod` use `numeric_binop`, not text concatenation or decimal
+    /// arithmetic. Bounded results must fit `[-2^63, 2^64 - 1]` before destination-width
+    /// checks; unbounded integer dispatch follows the scalar helper. Integer division floors and
+    /// remainder follows the divisor's sign. Equality and ordered predicates use the shared scalar
+    /// comparisons, including exact mixed integer/float comparison and IEEE NaN behavior.
+    ///
     /// A supplied `element` must belong to this runner's type table and have well-founded aliases.
     /// Its effective numeric width controls arithmetic, defaulting to `I64` for a nonnumeric type.
     /// `None` also uses `I64` but skips final declared-float rounding and the implicit store. It is
@@ -185,6 +199,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// With `Some(element)`, even a selected existing value passes through declared-float rounding
     /// and `store_tensor_element` at an unnamed element site. This can trap, wrap, or saturate
     /// under the destination policy; it is not a general carrier conversion or compatibility check.
+    /// Container policies recurse into nested values. In particular, a selected matrix can be
+    /// updated in place through its shared handle; cloning the selected carrier does not isolate
+    /// such updates or roll them back if a later element fails.
     ///
     /// # Errors
     ///
@@ -350,6 +367,8 @@ fn lift_count(operands: &[Value], span: Span) -> Result<usize, RunnerError> {
                 "tensor lift backing-length mismatch",
             ));
         }
+        // A view's allocation may exceed its live window, and empty backing is a supported
+        // zero-element sentinel. Comparing raw allocation lengths would reject valid operands.
         let len = tensor
             .logical_len()
             .ok_or_else(|| RunnerError::internal(span, "tensor lift shape overflow"))?;
@@ -395,6 +414,8 @@ fn true_divide(
     width: NumericWidth,
     span: Span,
 ) -> Result<Value, RunnerError> {
+    // Inspect carriers before widening: an integer zero traps only for an integer pair, whereas
+    // a float zero (or a float numerator over integer zero) follows IEEE division.
     let divisor_is_zero = int_value(right) == Some(0);
     if int_value(left).is_some() && divisor_is_zero {
         return Err(RunnerError::internal(span, DIVISION_FAILED));

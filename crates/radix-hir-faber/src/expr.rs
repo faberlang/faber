@@ -1,25 +1,34 @@
 //! Precedence-aware expression re-emission from analyzed HIR to Faber source.
 //!
-//! Writers append to a caller-owned `CodeWriter` using the generator's type table,
-//! interner, imported spellings, and installed presentation witnesses. The supplied
-//! `DefId`-to-`Symbol` name map and all node/type IDs must belong to that same
-//! analyzed module; this is not a resolver or typechecker. Witnesses recover
-//! selected authored calls, constructors, glyphs, and control forms that lowering
-//! or checking erased. Without a witness, structural/canonical spelling is used.
+//! `write_expr` and `write_expr_prec` append to a caller-owned `CodeWriter`; they
+//! borrow HIR without rewriting it. The generator supplies the matching type table,
+//! interner, import spellings, and installed `HirPresentation` indexes. The supplied
+//! `DefId`-to-`Symbol` map comes from module name collection. Node, definition, type,
+//! and symbol identities must all describe that same analysis; this is neither a
+//! resolver nor a typechecker. Missing expression types disable selected recognition
+//! paths, not all emission, and missing definition names can become `def_N` text.
 //!
-//! `ops.rs` owns binding strengths; this file chooses child thresholds and restores
-//! sugar before ordinary node dispatch. Equal-strength children normally group,
-//! with a lower threshold for left-associative binary left operands. Statement
-//! and block layout lives in `stmt.rs`, match arms in `pattern.rs`, literal/field
-//! spelling in `literal.rs`, and authored type rendering in `types.rs`.
+//! Presentation witnesses distinguish authored constructors, calls, glyphs, and
+//! control forms from look-alike HIR. Recognition relies on both a witness and its
+//! expected normalized shape where implemented; it is not a presentation validator.
+//! Implicit store conversions and widenings are transparent. Other unwitnessed forms
+//! normally use structural/canonical spelling, not the original source tokens.
 //!
-//! Writers mutate the output buffer and deferred emission-error state; explicit
-//! conversions also append thread-local observations in `radix-codegen-shared`.
-//! Type-rendering failures and legacy `Cede` record errors for whole-module
-//! generation to return. The `Error` arm itself prints fallback text, but
-//! `FaberCodegen::generate` rejects recovery nodes before traversal. No files are
-//! read and no program expressions are executed. Layout, grouping, and literal
-//! delimiters may normalize; stored payloads do not reconstruct original tokens.
+//! `ops.rs` owns binding strengths and consults the same sugar probes as this writer
+//! so grouping follows the printed form rather than the desugared node kind.
+//! Equal-strength children normally group, with a lower threshold for left-associative
+//! binary left operands. `stmt.rs` owns block contents and conditional compaction,
+//! `pattern.rs` match arms, `literal.rs` payloads/fields, and `types.rs` authored type
+//! occurrences. `module.rs` installs the context and assembles the final source;
+//! semantic analysis and the HIR-to-MIR execution route remain separate.
+//!
+//! Writers mutate the buffer and deferred emission-error state; explicit conversions
+//! also append thread-local observations in `radix-codegen-shared`. Type-rendering
+//! failures and legacy `Cede` record errors for whole-module generation to return
+//! instead of buffered output. The `Error` arm prints fallback text if reached, but
+//! `FaberCodegen::generate` rejects recovery nodes before traversal. Shape probes
+//! generally decline without diagnostics; success is not a reparse/typecheck proof.
+//! No files are read, processes launched, or program expressions executed here.
 
 use crate::surface::{FrameFamily, KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
@@ -94,8 +103,11 @@ impl<'a> From<&'a HirOptionalChainKind> for PostfixChainTail<'a> {
 }
 
 impl<'a> PostfixChainTail<'a> {
-    /// The tail after `!`; the bare assertion has none (a method call writes
-    /// its own `!.`).
+    /// Borrow the access/call tail of a non-null boundary without cloning children.
+    ///
+    /// `None` is the synthetic `Value` receiver introduced for `base!.method(...)`,
+    /// not a failed lookup. That enclosing method-call arm writes `!.` itself;
+    /// the ordinary `NonNull` arm emits no punctuation for a standalone `Value`.
     fn after_assertion(kind: &'a HirNonNullKind) -> Option<Self> {
         match kind {
             HirNonNullKind::Value => None,
@@ -138,7 +150,8 @@ impl super::FaberCodegen<'_> {
     /// The clause sits after the source and before the `⊥` default, the same
     /// single-hint slot a `↦ T via HINT` conversion prints. An empty slice emits
     /// nothing; only the first hint is used, relying on the parser's single-hint
-    /// contract rather than diagnosing extra entries here.
+    /// contract rather than diagnosing extra entries here. Hint symbols belong
+    /// to the generator's interner and keep their spelling; only `via` localizes.
     pub(super) fn write_conversio_assign_via(
         &self,
         params: &[Symbol],
@@ -162,11 +175,19 @@ impl super::FaberCodegen<'_> {
     ///
     /// `names`, semantic IDs, and installed witnesses must describe the same
     /// analyzed module. Implicit conversions/widenings are transparent; recorded
-    /// authored forms take priority over canonical node spellings. Appends text
-    /// and may record the first deferred emission error, which the enclosing
-    /// generation must check before returning output. Arena lookup preconditions
-    /// apply: invalid type IDs can panic, and malformed recursive data is not
-    /// validated here. Recovery and legacy nodes require the generation preflight.
+    /// authored forms take priority over canonical node spellings when recognized.
+    /// A recognition miss is not an error. This writes an expression only: callers
+    /// retain responsibility for enclosing statement trivia and final newlines.
+    ///
+    /// There is no `Result` here. Rendering can append internal `<error>` text and
+    /// record the first deferred error; the enclosing generation must check that
+    /// state before returning output. Recovery and legacy nodes require generation's
+    /// preflight rejection. No HIR or presentation facts are repaired or validated.
+    ///
+    /// # Panics
+    ///
+    /// Out-of-range symbol, type, or index IDs can panic in arena lookups. Recursive
+    /// HIR and traversed type/index edges must be acyclic; cycles are not detected.
     pub(super) fn write_expr_prec(
         &self,
         expr: &HirExpression,
@@ -285,6 +306,9 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::Unary(..)
                 if let Some((receiver, canonical, argument)) = self.numeric_twin_call(expr) =>
             {
+                // A witnessed call must reach this arm before ordinary operator
+                // spelling; otherwise its presentation would be lost despite the
+                // call-like precedence selected by `ops.rs`.
                 // Authored numeric twin (`a.add(2)`, `x.added(y)`,
                 // `x.negated()`): typecheck desugared the call to the
                 // assignment or operator and kept the node id; restore the
@@ -303,7 +327,7 @@ impl super::FaberCodegen<'_> {
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
                 let op_prec = self.binop_precedence(*op);
-                // Left operands of associative operators re-parse identically
+                // Left operands of left-associative tiers re-parse identically
                 // without parens (`a + b + c`); the parenthesized form after a
                 // statement-head callee (`scribe (a + b) + c`) is call syntax.
                 let lhs_prec = if binop_left_associative(*op) {
@@ -605,8 +629,10 @@ impl super::FaberCodegen<'_> {
                 });
                 writer.write("}");
             }
-            // `call ⊥ default` stores the call in the trap body's tail; the
-            // default is a unary-level operand like a conversion default.
+            // Lowering supplies a statement-free trap body with the call as its
+            // tail. Only that tail is printed; this arm does not validate or emit
+            // other body contents. The default is a unary-level operand, as for
+            // a conversion default, so a looser expression must stay grouped.
             HirExpressionKind::CallDefault { body, default, .. } => {
                 if let Some(call) = body.expr.as_deref() {
                     self.write_expr_prec(call, 13, names, surface, writer);
@@ -934,14 +960,12 @@ impl super::FaberCodegen<'_> {
                 writer.write("}");
             }
             HirExpressionKind::Tuple(items, type_args) => {
-                // Tuples are constructed with an explicit `iuncta<A, B>` prefix
-                // so the bracket literal parses back as a tuple rather than an
-                // array (bare `[...]` is an array literal in expression
-                // position). The prefix is dropped only for internal
-                // placeholders that never reach emission. Lowerings that build
-                // a tuple without explicit type args (e.g. the objectPattern
-                // rest binding) still carry the tuple type on the expression;
-                // derive the prefix from it so re-emit typechecks.
+                // Without the `iuncta<A, B>` head a bracket literal parses as
+                // an array. Explicit type arguments therefore supply the head;
+                // otherwise use the analyzed tuple type when available. A
+                // witnessed bracket constructor deliberately stays headless,
+                // and missing/empty type facts also leave bare brackets. This
+                // fallback is spelling, not validation of a hand-built tuple.
                 let prefix_tys: Vec<_> = match type_args {
                     Some(args) => args.clone(),
                     // A checker-built tuple (`_ [ … ]` or a bare `[ … ]` at a
@@ -1571,7 +1595,9 @@ impl super::FaberCodegen<'_> {
     /// `Some`, including an empty slice, permits template/nominal/record/collection
     /// constructor recovery according to the target type. Record fields sort by
     /// label, while nominal fields retain order and spread sources follow `ex`.
-    /// Type-rendering errors are deferred to generation, not returned here.
+    /// The target type is rendered before trying those recovery paths, so its
+    /// failure remains recorded even when a constructor branch does not use that
+    /// text. Type-rendering errors are deferred to generation, not returned here.
     #[allow(clippy::too_many_arguments)]
     fn write_verte_expr(
         &self,
@@ -1725,7 +1751,11 @@ impl super::FaberCodegen<'_> {
     /// Extra/unsupported fields or array elements return false without writing,
     /// letting the caller emit an ordinary constructor. On success, `owner` may
     /// restore authored template text/labels; absent or empty params omit actuals.
-    /// This is shape recognition, not a separate builtin-identity validation.
+    /// This is shape recognition, not a separate builtin-identity validation:
+    /// a non-builtin struct with the collected name `forma` can also match.
+    /// Duplicate recognized fields replace earlier ones during the probe; unique
+    /// fields are an upstream obligation. Refusal writes no text, but the caller
+    /// may already have recorded an error while rendering the target type.
     fn write_forma_capture(
         &self,
         owner: radix_hir::HirId,
@@ -1954,10 +1984,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Render a handled body, unwrapping a sole synthetic block tail when present.
+    /// Render a handled body, unwrapping a sole block tail when present.
     ///
-    /// Statements or any other tail keep the ordinary block path. The outer
-    /// handler writer owns braces/modifiers and end-trivia placement.
+    /// Lowering uses that shape for a synthetic wrapper, but this probe does not
+    /// check origin or the inner block's breakable marker. Statements or any other
+    /// tail keep the ordinary block path. The outer handler writer owns braces,
+    /// modifiers, and end-trivia placement, including which block supplies trivia.
     fn write_fac_body(
         &self,
         body: &HirBlock,
@@ -2016,7 +2048,9 @@ impl super::FaberCodegen<'_> {
     ///
     /// Arguments retain HIR order. Semantic parameter symbols carrying the explicit
     /// size marker are rendered as localized size arguments; all other entries use
-    /// canonical type emission, not an authored occurrence-site lookup.
+    /// canonical type emission, not an authored occurrence-site lookup. Size
+    /// operands are retained symbol text rather than recursively localized terms;
+    /// callers must supply an explicit-size encoding with a source-ready operand.
     fn write_call_type_args(
         &self,
         type_args: &[TypeId],
@@ -2055,8 +2089,10 @@ impl super::FaberCodegen<'_> {
     ///
     /// Direct, method, optional, and non-null calls share the argument grammar;
     /// keeping markers here prevents their spellings from drifting. An empty
-    /// slice emits nothing. Named variant fields are handled separately by
-    /// `write_finge_construction`, not by this positional argument writer.
+    /// slice emits nothing. Ordinary calls must be positional: argument names
+    /// are ignored here. Named variant fields are handled separately by
+    /// `write_finge_construction`, not by this writer. Marker and spread syntax
+    /// retain HIR order and do not perform access checking or evaluate arguments.
     fn write_call_args(
         &self,
         args: &[HirCallArg],
@@ -2240,6 +2276,11 @@ impl super::FaberCodegen<'_> {
     /// shape or no operator-to-method mapping exists. The returned argument is
     /// `None` for a unary twin, not a failed lookup. The effect-hoisted `Block`
     /// spelling is handled by `hoisted_numeric_twin`.
+    ///
+    /// Assignment recovery trusts analysis to make the stored place and the
+    /// operator's receiver denote the same place; it does not compare them. The
+    /// returned canonical name still needs output-locale projection. `ops.rs`
+    /// shares this read-only probe so a recovered call receives postfix precedence.
     pub(super) fn numeric_twin_call<'e>(
         &self,
         expr: &'e HirExpression,
@@ -2283,14 +2324,17 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// The authored axis-reduction call an expansion node carries: the `Sum`
-    /// rewrite records its `Reduction` node id, the `Mean` rewrite the outer
-    /// `Div` (whose numerator may sit behind the integer-element `Conversio`).
-    /// The returned receiver is the tensor the author wrote before the axis
-    /// list. `None` when the node no longer has that shape, so emission falls
-    /// back to the ordinary spelling. Missing presentation also returns `None`;
-    /// a successful result clones the small sugar record and borrows the source.
-    /// Axis validity and the rest of the mean expansion are assumed from analysis.
+    /// Recover one axis-method witness and borrow its expanded reduction's source.
+    ///
+    /// `Sum`, `Max`, and `Min` require a `Reduction` node; `Mean` requires an outer
+    /// division whose numerator becomes a reduction after peeling conversion nodes.
+    /// Missing presentation or a shape mismatch returns `None`, allowing ordinary
+    /// expression dispatch. Success clones the small sugar record, borrows the
+    /// receiver, and leaves HIR and deferred-error state unchanged.
+    ///
+    /// This does not compare the reduction operator, group, or mean divisor to
+    /// the witness. Their coherence and axis validity belong to analysis. `ops.rs`
+    /// uses the same probe to give a recovered method call postfix precedence.
     pub(super) fn axis_sugar_call<'e>(
         &self,
         expr: &'e HirExpression,
@@ -2315,8 +2359,12 @@ impl super::FaberCodegen<'_> {
         Some((source, sugar))
     }
 
-    /// `receiver.method(axis n)` for an authored axis-reduction call, in the
-    /// reader locale's surface spelling.
+    /// Emit `receiver.method(axis n)` for the single axis in the retained witness.
+    ///
+    /// Method and axis-marker spellings project through the output surface, with
+    /// a canonical method fallback if no intrinsic row exists. The generator's
+    /// lookup retains one record per expression ID; this writer does not rebuild
+    /// an axis list from multiple presentation records or the expanded group.
     fn write_axis_sugar_call(
         &self,
         source: &HirExpression,
@@ -2353,7 +2401,11 @@ impl super::FaberCodegen<'_> {
     /// or no canonical twin name exists. The optional argument is absent for a
     /// unary twin; returned expressions are owned clones, leaving HIR untouched.
     /// Only the compiler-produced temporary pattern is supported; this is not
-    /// general-purpose local substitution or an effect analysis.
+    /// general-purpose local substitution or an effect analysis. Every prefix
+    /// statement must be an initialized local and the last statement an assignment;
+    /// unused locals and agreement between the read/store places are not checked.
+    /// `ops.rs` calls this probe too, so temporary substitution must remain local
+    /// to returned clones and must not alter the generator's presentation indexes.
     pub(super) fn hoisted_numeric_twin(
         &self,
         expr: &HirExpression,
@@ -2446,9 +2498,12 @@ impl super::FaberCodegen<'_> {
         })
     }
 
-    /// The operand of an authored `∜`: the receiver of the inner `radix` call
-    /// under the recorded outer call, or `None` when the shape no longer
-    /// matches (the id then falls back to the nested method-call spelling).
+    /// Borrow the operand nested under an authored fourth-root witness.
+    ///
+    /// Accepts any inner method call with no value or type arguments; it does not
+    /// verify that the method is `radix`. `None` means the inner shape is unsuitable.
+    /// The caller must supply a coherent outer witness: later glyph dispatch is
+    /// not a general recovery path for stale or mismatched presentation.
     fn radical_quarta_operand(inner: &HirExpression) -> Option<&HirExpression> {
         match &inner.kind {
             HirExpressionKind::MethodCall(operand, _, type_args, args, _)
@@ -2511,17 +2566,16 @@ impl super::FaberCodegen<'_> {
 
     /// Spelling for a method call on the given receiver.
     ///
-    /// Intrinsic-capable receivers (collections, tensors, primitives) project
-    /// the canonical method name through the pack surface: HIR method symbols
-    /// are canonical registry spellings, and under a non-`la` reader pack
-    /// those spellings are not re-parseable method names. Nominal
-    /// (class/interface/enum) receivers and module-import receivers keep the
-    /// canonical symbol instead: the first declares its own method from the
-    /// canonical HIR symbol (localizing `longitudo` → `length` produces a name
-    /// the class does not declare), and the second names a user callable in
-    /// another module whose declaration is also emitted from the canonical
-    /// symbol (rewriting `parametrum.muta` → `parametrum.replace` breaks the
-    /// qualified call with a namespace-missing-export).
+    /// Intrinsic-capable receivers project canonical method symbols through the
+    /// output pack. Builtin directional views also project their catalog methods;
+    /// a builtin `sermo` receiver's `meus`/`tuus` methods instead use the corresponding
+    /// view type's surface row. These exceptions require builtin definition identity,
+    /// not merely a user struct with a familiar name.
+    ///
+    /// Other nominal and module-import receivers retain their symbol spelling:
+    /// translating a user method named `longitudo` to `length`, for example, would
+    /// break the link to its unchanged declaration. Missing type information falls
+    /// through to that symbol spelling rather than inferring a receiver family.
     fn method_spelling(
         &self,
         receiver: &HirExpression,
@@ -2617,13 +2671,12 @@ impl super::FaberCodegen<'_> {
     /// receiver (a collection, a tensor, or a primitive value) whose method
     /// name must project through the target surface.
     ///
-    /// Mirrors the semantic intrinsic-receiver classification
-    /// (`receivers_for_type`): nominal types, module-import bindings (whose
-    /// qualified member calls name user callables in another module — their
-    /// receiver type is `ignotum`), and unsupported receivers keep the
-    /// canonical symbol. Missing expression type also returns false rather than
-    /// guessing from the method's name. Reference/optional/alias/application
-    /// wrappers are peeled before classifying the terminal type.
+    /// This is an explicit set of receiver types, not a test for arbitrary
+    /// primitive or nominal methods. Nominals and module-import bindings (whose
+    /// receiver type is `ignotum`) return false. Missing expression type also
+    /// returns false rather than guessing from the method name. Reference,
+    /// optional, alias, and applied wrappers are peeled before classification;
+    /// the reachable wrapper chain must terminate in the matching type arena.
     fn receiver_projects_intrinsic(&self, receiver: &HirExpression) -> bool {
         let Some(mut ty) = receiver.ty else {
             return false;
@@ -2708,8 +2761,11 @@ fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
     }
 }
 
-/// Peel the checker's conversion node off an axis-sugar numerator: the
-/// integer-element `mean` converts the exact sum before dividing.
+/// Peel consecutive conversion nodes from an axis-sugar numerator.
+///
+/// Integer-element mean expansion converts the exact sum before dividing. This
+/// probe strips explicit as well as implicit `Conversio` nodes, but not `Widen`;
+/// the enclosing witness authorizes recovering the call instead of those nodes.
 fn strip_conversio_wrappers(mut expr: &HirExpression) -> &HirExpression {
     while let HirExpressionKind::Conversio { source, .. } = &expr.kind {
         expr = source;

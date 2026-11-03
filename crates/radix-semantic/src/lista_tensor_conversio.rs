@@ -2,16 +2,18 @@
 //!
 //! Typechecking uses these queries to distinguish flat buffers, bounded numeric
 //! padded snapshots, and rank-two rectangular literals. Inputs are HIR and IDs
-//! from the accompanying `TypeTable`; aliases must be acyclic and all referenced
-//! type and index IDs must belong to that table. Only `Type::Alias` wrappers are
-//! peeled here, not access markers or unresolved type inference variables.
+//! from the accompanying `TypeTable`; aliases and index arithmetic graphs must
+//! be acyclic, and every traversed ID must belong to that table. Only `Type::Alias`
+//! wrappers are peeled here, not access markers or inference substitutions.
 //!
-//! Queries return shape facts, borrowed leaves, or a small rejection enum; they
-//! neither emit diagnostics nor evaluate elements. Except for ensuring the
-//! `lista<numerus>` shape-buffer type, they do not extend the arenas. Flat-buffer
-//! length checks and materialization belong to later lowering and runtime
-//! construction (`TensorFromFlat`), not to type compatibility here. Callers in
-//! `passes/typecheck/convert.rs` translate refusals into semantic diagnostics.
+//! Queries return shape facts, borrowed leaves, or a rejection enum; they neither
+//! emit diagnostics nor evaluate HIR elements. Equality uses `TypeTable::equals`,
+//! not raw ID identity or numeric conversion, and can populate its comparison
+//! cache. Only `ensure_lista_numerus_type` adds arena entries. Typechecking in
+//! `passes/typecheck/convert.rs` supplies expected leaf types, constrains eligible
+//! target holes from known counts, and turns refusals into diagnostics. Runtime
+//! count checks and materialization belong to lowering and construction through
+//! `TensorFromFlat`; type admission here is not proof of a buffer's length.
 
 use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind};
 
@@ -30,8 +32,10 @@ pub const LISTA_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
 /// element count, nor does it solve inference variables.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListaToTensorShape {
-    /// Concrete dimensions, in axis order, each representable as `i64`.
-    /// An empty vector denotes rank zero, not an unknown shape.
+    /// Concrete nonnegative dimensions, in axis order, each representable as `i64`.
+    /// Includes evaluable affine/exact-division terms, not just literal nodes.
+    /// An empty vector denotes rank zero, not an unknown shape; zero extents
+    /// are retained rather than rejected by this classifier.
     Literal(Vec<i64>),
     /// Declared dimensions whose rank is known even when their values are not.
     /// This also covers literal dimensions too large for the `i64` result form.
@@ -60,8 +64,9 @@ pub enum ListaToTensorError {
     NestedLista,
     /// Source and target element types are not equal under `TypeTable::equals`.
     ElementMismatch,
-    /// Bounded padded snapshots require integer or float elements so unused
-    /// capacity can be filled with numeric zero.
+    /// Bounded padded snapshots require integer or float elements to support
+    /// the default numeric-zero fill for unused capacity. Explicit fill
+    /// expressions are checked by the caller, not by these type-only queries.
     NonNumericElement,
     /// Bounded capacity and tensor shape are not equal rank-one literal extents
     /// representable as `i64`; symbolic or higher-rank shapes also fail here.
@@ -76,7 +81,8 @@ pub enum ListaToTensorError {
 /// guarantees below apply to values returned by the analyzer.
 #[derive(Debug)]
 pub struct RectangularListaLiteral<'a> {
-    /// Target tensor element type, equal to every leaf's recorded type.
+    /// Target tensor element type, semantically equal to every leaf's recorded
+    /// type under `TypeTable::equals`, but not necessarily the same numeric ID.
     pub leaf_elem: TypeId,
     /// Exactly two target extents, `[rows, columns]`, both nonzero on success.
     pub dims: Vec<i64>,
@@ -93,7 +99,8 @@ pub enum RectangularListaLiteralError {
     NonNestedLiteral,
     /// The tensor target lacks exactly two concrete, `i64`-representable extents.
     NonLiteralTarget,
-    /// The outer literal or one of its rows is empty.
+    /// The outer literal or one of its rows is empty. Unequal nonempty rows
+    /// instead use the more specific `RowLengthMismatch` refusal.
     Ragged,
     /// A nonempty row's cell count differs from the target column count.
     RowLengthMismatch,
@@ -114,7 +121,10 @@ pub enum RectangularListaLiteralError {
 /// Returns `None` only for a non-tensor target after alias peeling. Concrete
 /// dimensions take precedence over declared symbolic rank; an inference hole,
 /// unspecified shape, or unrecognized index form falls back to `InferOneD`.
-/// A literal rank-zero shape is returned as `Literal(Vec::new())`.
+/// A literal rank-zero shape is returned as `Literal(Vec::new())`. Concrete
+/// affine and exact-division terms are evaluated, but no solver is consulted.
+/// Invalid arithmetic also falls back to `InferOneD`, so this classification
+/// must not substitute for the caller's shape validation.
 ///
 /// # Panics
 ///
@@ -164,6 +174,8 @@ fn symbolic_shape_rank(shape: IndexId, types: &TypeTable) -> Option<usize> {
 /// Distinguish declared extent expressions from holes and shape tuples.
 /// Arithmetic must be admissible even when its base is symbolic: recognizing
 /// rank must not bless an invalid division or overflowing concrete expression.
+/// A symbolic base defers range/exactness checks until instantiation, however;
+/// this predicate establishes declared rank, not validity of every future value.
 fn valid_declared_dimension(index: IndexId, types: &TypeTable) -> bool {
     match types.get_index(index) {
         IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Runtime(_) => true,
@@ -183,8 +195,14 @@ fn valid_declared_dimension(index: IndexId, types: &TypeTable) -> bool {
 ///
 /// An unbounded array must have a non-list element equal to the tensor element;
 /// its length and the tensor's shape are not checked. A bounded array additionally
-/// needs a numeric element and a literal capacity equal to the rank-one target
-/// extent. Both IDs and all their children must belong to `types`.
+/// needs a numeric element and a concrete capacity equal to the rank-one target
+/// extent. Scalar indices and one-element tuples both count as rank one, and
+/// concrete affine/division terms are accepted. Zero capacity is not excluded.
+/// Both IDs and all their children must belong to `types`.
+///
+/// `Ok(())` admits the type pair only: it does not inspect logical length,
+/// construct padding, or solve target holes. In particular an unbounded source
+/// can pass with an unresolved target shape; typechecking must finish that work.
 ///
 /// # Errors
 ///
@@ -208,9 +226,10 @@ pub fn validate_lista_to_tensor_source(
         (Type::Array(source_elem), Type::Tensor(target_elem, _)) => {
             validate_flat_source(*source_elem, *target_elem, types)
         }
-        // A bounded snapshot includes unused capacity as numeric zero-filled
-        // elements. Requiring the whole shape to be [capacity] prevents a
-        // higher-rank target from passing on its first dimension alone.
+        // A bounded snapshot covers capacity rather than current logical
+        // length, with unused slots supplied by a fill value (zero by default).
+        // Requiring the whole shape to be [capacity] prevents a higher-rank
+        // target from passing on its first dimension alone.
         (Type::BoundedArray { element, capacity }, Type::Tensor(target_elem, shape)) => {
             let elem = *element;
             validate_flat_source(elem, *target_elem, types)?;
@@ -308,7 +327,10 @@ fn padded_bound(
 /// capacity equal to the tensor's sole extent. Returns `None` for every other
 /// pair, including non-tensor targets, symbolic extents, and rank mismatches.
 /// This checks types, not the source's current logical length or runtime data.
-/// All IDs must belong to `types`.
+/// A returned extent may be zero; it is capacity, not observed element count.
+/// All IDs must belong to `types`. This is the optional-facts counterpart of
+/// [`validate_lista_to_tensor_source`] for the bounded numeric case; use that
+/// validator when the reason for refusal matters.
 ///
 /// # Panics
 ///
@@ -357,6 +379,8 @@ pub fn padded_literal_facts(
 ///
 /// Success returns target dimensions and leaves in row-major order without
 /// rewriting HIR. Storage grows from observed leaves, never from target extents.
+/// The borrowed leaf count equals rows times columns on success; no separate
+/// product-sized allocation or arithmetic check is needed to establish it.
 ///
 /// # Errors
 ///

@@ -2,16 +2,19 @@
 //!
 //! `check` reads parsed top-level statements and their function/class/interface annotations,
 //! accumulating placement, handler-shape, route-spelling, reservation, and duplicate diagnostics.
-//! It does not recursively search statement bodies. Accepted handlers have a body, no generic
-//! parameters, at most one opener parameter, and neither kernel nor external posture. Visibility
-//! is not a restriction: the route, rather than a normal item export, exposes the handler.
+//! It does not recursively search statement bodies. Within the inspected declarations, accepted
+//! handlers have a body, no generic parameters, at most one opener parameter, and neither kernel
+//! nor external posture. Visibility is not a restriction: the route, rather than a normal item
+//! export, exposes the handler. The semantic coordinator calls validation independently of the
+//! lint switch; it is not merely an advisory annotation check.
 //!
 //! `route_exports` separately reads analyzed HIR plus its matching type table, interner, resolver,
 //! and optional library identity. Callers must first establish legality and successful analysis;
 //! collection snapshots opener/reply types into a route-keyed, sorted map for file interfaces.
 //! Package-wide duplicates and host-route precedence belong to `radix-program`, not this pass.
 //!
-//! Validation returns all discovered errors; snapshot failure returns no partial map. Neither
+//! Validation returns all errors found within its traversal, even after earlier semantic errors.
+//! Snapshot failure returns no partial map; collection does not repeat the AST checks. Neither
 //! operation mutates its input, performs I/O, or resolves a route against a live host. Annotation
 //! lowering in `lower::annotation` supplies the HIR route facts consumed by export collection.
 
@@ -43,7 +46,8 @@ pub const RESERVED_AD_ROUTE_PREFIX: &str = "runtime";
 ///
 /// The first `:` or `/` must have nonempty text on both sides. Every character must be printable
 /// non-whitespace ASCII other than either quote character. Additional separators are accepted
-/// as part of the suffix; case is preserved and no normalization is performed.
+/// as part of the suffix; case is preserved and no normalization is performed. This is not URI
+/// parsing: it accepts either separator form and does not decode escapes or identify a provider.
 #[must_use]
 pub fn ad_route_shape_is_valid(route: &str) -> bool {
     let Some(split) = route.find([':', '/']) else {
@@ -106,6 +110,14 @@ fn annotation_named(annotation: &Annotation, interner: &Interner, family: &str) 
 /// Returns accumulated `AnnotationInvalid` errors for placement, multiplicity, generic/kernel/
 /// external/bodyless posture, arity, malformed spelling, or reservation, and `DefinitionDuplicate`
 /// errors for repeated valid, unreserved routes. Diagnostics carry stable `issue` arguments.
+/// Handler-shape errors can coexist with duplicate errors. Among first routes on top-level
+/// functions, only malformed or reserved spellings are excluded from duplicate tracking.
+/// An empty program succeeds.
+///
+/// # Panics
+///
+/// Panics if a symbol accessed during validation is out of bounds in `interner`. Symbols from
+/// another interner that happen to be in range are not detected.
 pub fn check(program: &Program, interner: &Interner) -> Result<(), Vec<SemanticError>> {
     let mut errors = Vec::new();
     // route → first handler name, for the in-file duplicate rule.
@@ -166,6 +178,8 @@ fn check_handler(
     served: &mut BTreeMap<String, String>,
     errors: &mut Vec<SemanticError>,
 ) {
+    // Both AST annotation locations are inspected because parsers/callers can populate either;
+    // their merged order also determines which route owns the primary diagnostic span.
     let all = || stmt.annotations.iter().chain(func.annotations.iter());
     let ads: Vec<(&Annotation, Symbol)> = ad_annotations(&stmt.annotations)
         .chain(ad_annotations(&func.annotations))
@@ -236,7 +250,13 @@ fn check_handler(
 /// # Errors
 ///
 /// Returns `crate::file_interface::FileInterfaceError` if an opener or reply type cannot be
-/// represented portably. No partial route map is returned.
+/// represented portably. No partial route map is returned. The error channel's type is not
+/// snapshotted, so `failable` alone does not establish its portable representation.
+///
+/// # Panics
+///
+/// Panics if an accessed type or symbol ID is out of bounds in its matching arena. Recursive
+/// type snapshotting also assumes terminating type/index structures.
 pub fn route_exports(
     hir: &HirModule,
     types: &TypeTable,
@@ -263,6 +283,8 @@ pub fn route_exports(
             .first()
             .map(|param| snapshot(param.ty))
             .transpose()?;
+        // Reply absence is based on the declared HIR slot, not inferred body output. Only a
+        // directly stored vacuum is elided here; alias handling belongs to the snapshot helper.
         let reply = func
             .ret_ty
             .filter(|ty| !matches!(types.get(*ty), Type::Primitive(Primitive::Vacuum)))
