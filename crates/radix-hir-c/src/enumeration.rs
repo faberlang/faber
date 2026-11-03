@@ -7,18 +7,21 @@
 //! `genus.rs`, `expr.rs`, and `stmt.rs`, respectively.
 //!
 //! Both enum forms use a genus pointer to a struct containing an `int64_t` tag and the flattened
-//! fields of every variant, not a C union. Tags are zero-based declaration positions, independent
-//! of numeric discriminants carried by HIR conversion routes. Unit variants have one static object
-//! each; payload constructors allocate in the arena and initialize only the selected payload.
-//! Consumers must test the tag before reading payload fields. Display and equality assume a
-//! non-null value with a declared tag; they do not validate arbitrary foreign pointers or tags.
+//! fields of every variant, not a C `enum` or C union. Tags are zero-based declaration positions,
+//! independent of numeric discriminants carried by HIR conversion routes. Unit variants have one
+//! static object each; payload constructors allocate in the arena and initialize only the selected
+//! payload. Only that variant's fields may be read. Display and equality assume a non-null value
+//! with a declared tag; they do not validate arbitrary foreign pointers or tags.
 //!
 //! Methods return C fragments or update collection and deferred-helper tables. `lib.rs` assembles
 //! the resulting declarations and helper functions after body emission has discovered their use.
 //! Unsupported declarations, field classes, constructions, or conversion rows return structured
-//! errors; state changes are not rolled back, so failure abandons the enclosing emission. No
-//! source files or tools are accessed here. Allocations, traps, and recovery branches described
-//! below are effects of the generated program, not of running the emitter.
+//! errors; state changes are not rolled back, so failure abandons the enclosing emission.
+//! Collection can accept an empty enum, but display and outward conversion need a nonempty set
+//! of variants; collection alone is not a certificate that every operation is representable.
+//! Invalid type IDs can panic during field classification, and aliases must terminate. No source
+//! files or tools are accessed here. Allocations, traps, and recovery branches described below
+//! are effects of the generated program, not of running the emitter.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -38,11 +41,17 @@ impl Emitter<'_> {
     /// `def_id`, variant IDs, symbols, and field types must come from the analyzed module being
     /// emitted. Success claims file-scope type/static names, inserts each variant's parent/index
     /// mapping, and stores the `Shape::Enum` record. Fields have no defaults in this record.
-    /// Collection preserves declaration order and does not reject an empty variant list.
+    /// Collection preserves declaration order and does not reject an empty variant list. Collect
+    /// each enum once with unique definition IDs: insertion replaces existing table entries rather
+    /// than diagnosing duplicate IDs. Flattened C member names include the variant name and share
+    /// one naming scope, since all payloads occupy the same struct namespace.
     ///
     /// # Errors
     /// Rejects generic declarations, shared fields, unclassifiable field types, and a variant
     /// position beyond `i64`. Failure may already have claimed names; it is not transactional.
+    ///
+    /// # Panics
+    /// Panics if field classification reaches a type ID outside the emitter's type table.
     pub(crate) fn collect_enum(
         &mut self,
         def_id: DefId,
@@ -108,6 +117,7 @@ impl Emitter<'_> {
     ///
     /// Returns `None` for an unknown ID, missing parent, non-enum parent, or out-of-range recorded
     /// index. The input is a variant definition ID, not its parent ID or numeric discriminant.
+    /// This lookup borrows collection metadata without changing helper requests or support flags.
     pub(crate) fn variant(&self, def_id: DefId) -> Option<(DefId, &Variant)> {
         let (enum_def, index) = *self.variants.get(&def_id)?;
         match &self.genera.get(&enum_def)?.shape {
@@ -136,7 +146,10 @@ impl Emitter<'_> {
     /// `given` is in source evaluation order and must contain one value for each declared field.
     /// Empty input for a unit variant returns its static address; otherwise the generated code
     /// allocates once, writes the tag, and stores fields in supplied order. Field storage checks
-    /// are delegated to `field_value`; the result carries the parent enum's value class.
+    /// are delegated to `field_value`; the result carries the parent enum's value class. Distinct
+    /// supplied names are a caller obligation; count and membership alone do not establish that
+    /// every field is initialized. Allocation support is recorded independently of the operand's
+    /// effect flag, which combines field-expression effects rather than marking allocation itself.
     ///
     /// # Errors
     /// Rejects unknown variants, a field-count mismatch, undeclared field names, or unsupported
@@ -187,6 +200,8 @@ impl Emitter<'_> {
             "{c_name} *{target} = faber_alloc(faber_a, sizeof *{target}); {target}->tag = {tag}; "
         );
         let mut effect = false;
+        // Separate assignment statements fix field evaluation order. Do not replace them with a
+        // compound initializer whose element evaluation order C leaves unspecified.
         for (name, value) in given {
             let Some(field) = declared.iter().find(|field| field.name == *name) else {
                 return Err(unsupported(
@@ -206,6 +221,7 @@ impl Emitter<'_> {
     /// Explicit names are resolved through the module catalog. An unnamed argument uses its
     /// argument position to select a declared field, even if earlier arguments were named;
     /// this is not a search for the next unfilled field. Supplied order is retained for evaluation.
+    /// As with direct construction, prior analysis must rule out duplicate field assignments.
     ///
     /// # Errors
     /// Rejects unknown variants, spread or marked arguments, and positional arguments beyond the
@@ -242,6 +258,8 @@ impl Emitter<'_> {
     ///
     /// `genus_declarations` in `genus.rs` supplies the typedef before calling this method.
     /// `genus` must be a collected enum record; the flattened field order determines C layout.
+    /// Inactive payload fields are storage only, not extra semantic fields. Canonical statics
+    /// make unit-only enum equality possible without allocating a fresh object per occurrence.
     /// Returns a rejection for a non-enum record or a field that cannot be declared in C.
     pub(crate) fn enum_body(&self, genus: &Genus) -> Result<String, CodegenError> {
         let Shape::Enum { variants } = &genus.shape else {
@@ -272,8 +290,10 @@ impl Emitter<'_> {
     /// display, including quoted text, is delegated to `show_field`. Any payload variant makes
     /// the signature take an arena because joining field text allocates. A unit-only enum
     /// returns static text without an arena. Requires at least one variant and valid runtime
-    /// tags; neither is checked here. Literal and helper requirements are registered during
-    /// emission.
+    /// tags; neither is checked here. An empty enum currently emits a non-void helper without a
+    /// return, so callers must not request display for it. Literal and helper requirements are
+    /// registered during emission, including display requests for nested genus fields. `genus.rs`
+    /// walks that growing request list; this method emits only the requested enum's helper.
     ///
     /// # Errors
     /// Rejects missing or non-enum definitions and propagates literal or field-display failures.
@@ -396,7 +416,10 @@ impl Emitter<'_> {
     /// The list can grow when a payload field is itself an enum. Each requested definition is
     /// emitted once per traversal, in request order, with all prototypes returned separately for
     /// forward calls. Empty input returns empty strings; the request list is retained, not drained.
-    /// Runtime helpers first compare tags, then only the active variant's fields.
+    /// Runtime helpers first compare tags, then only the active variant's fields. Equal tags with
+    /// no payload take the final `true` branch, not a pointer comparison. Deduplicating requests
+    /// terminates emission for recursive enum types, but runtime recursion has no visited-pair
+    /// guard: equality of cyclic payload graphs is not established by this work-list algorithm.
     ///
     /// # Errors
     /// Rejects stale/non-enum requests or any unsupported payload equality class, including
@@ -490,9 +513,11 @@ impl Emitter<'_> {
     ///
     /// For `FromNumerus`, `value == None` skips a member (for example a duplicate discriminant).
     /// Matching members must be collected unit variants. `Some(recovery)` supplies a lazily
-    /// evaluated enum expression on no match; `None` emits `faber_abort`. Recovery is ignored on
-    /// the infallible outward rows. The semantic route must ensure a coherent parent enum and
+    /// evaluated enum expression on no match; `None` emits `faber_abort`. If multiple supplied
+    /// members retain the same numeric value, the first in route order wins. Recovery is ignored
+    /// on the infallible outward rows. The semantic route must ensure a coherent parent enum and
     /// recovery type; this method checks the recovery's genus value class, not its definition ID.
+    /// No route is re-derived from names or declaration discriminants at emission time.
     ///
     /// # Errors
     /// Rejects incompatible source/row classes, missing collected definitions, empty usable
@@ -560,6 +585,8 @@ impl Emitter<'_> {
                     "(faber_abort(\"no ordo member has this value\"), NULL)".to_owned()
                 };
                 let mut def = None;
+                // Reverse folding preserves route priority: the earliest numeric match becomes
+                // the outermost test, and the recovery stays only at the no-match leaf.
                 for member in members.iter().rev() {
                     let Some(number) = member.value else {
                         continue;

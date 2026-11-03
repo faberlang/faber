@@ -4,15 +4,17 @@
 //! assembly, positional conversion, declaration support predicates, route lookup, and constant exit
 //! inspection. Inputs are analyzed CLI descriptors with binding text resolved by the owning
 //! interner. Output field symbols, string constants, and aggregate type IDs belong to the
-//! destination analysis; the package lowerer must remap them when combining analyses. Field order
-//! follows declaration order.
+//! destination analysis; the package lowerer must remap them when combining analyses. Command
+//! records group global options, command options, global operands, and command operands in that
+//! order, preserving declaration order within each group.
 //!
 //! Callers check the supported declaration surface before conversion: some low-level helpers return
 //! `None` without diagnostics for unsupported types. Other failures append file-scoped package
 //! diagnostics and stop that record's planning. Interners and type tables may grow before failure;
 //! no mutation is rolled back. Check-only placeholders are not user defaults or parsed argv values.
-//! This module neither reads files/argv nor executes programs, renders diagnostics, or exits a
-//! process. `cli_bind` supplies the separate FMIR-text image-runtime rebinding path.
+//! This module neither acquires process arguments nor reads files, executes programs, renders
+//! diagnostics, or exits a process. `cli_bind` supplies the separate FMIR-text image-runtime
+//! rebinding path; accepting a value here does not imply that narrower path supports it.
 
 use super::cli_plan::cli_option_default_field;
 use super::{
@@ -39,7 +41,9 @@ pub(super) enum CliCommandRecordPlan {
 /// The caller provides supported declarations, destination-owned `global_fields`, and global
 /// operand binding text resolved in its source analysis. Global operands precede command-local
 /// operands; command options are parsed here, after global options were handled by `cli_plan`.
-/// Values and field names are interned/typed in `unit`.
+/// Values and field names are interned/typed in `unit`. In particular, callers mounting a command
+/// from another module must reconstruct `global_fields` in that destination, not copy symbols or
+/// aggregate type IDs from the entry analysis. This helper does not validate the record's shape.
 ///
 /// Returns `None` on refusal, `Some(NoRecord)` when no args binding and no fields require a record,
 /// or `Some(Record(map))` with exactly one command-local record type, even when its field list is
@@ -169,12 +173,15 @@ pub(super) enum MissingOperandPolicy {
 ///
 /// Callers must first check default compatibility and ensure any rest/list operand is final. Such
 /// an operand consumes all remaining tokens, including none; a single `octeti` consumes one token
-/// as bytes. Scalars prefer argv, then a declared default, then the selected missing-value policy.
+/// as bytes. Rest/list consumption bypasses defaults and the missing-value policy even on empty
+/// input. Scalars prefer argv, then a declared default, then the selected missing-value policy.
 ///
 /// An empty declaration/token pair succeeds with an empty field list. Extra tokens or a required
 /// missing scalar append a surface diagnostic and return `None`; parse/default failures append
 /// their specific diagnostic. Unsupported low-level conversions may return `None` silently.
-/// Values and names may already have been interned or typed when a later operand refuses.
+/// Values and names may already have been interned or typed when a later operand refuses; the
+/// partially built field vector is discarded, but diagnostics and arena extensions remain. This
+/// routine does not scan options or remove `--`: `argumenta` must already be positional tokens.
 pub(super) fn cli_operand_record_fields(
     unit: &mut AnalyzedProgramNode,
     operands: &[PlannedCliOperand<'_>],
@@ -186,6 +193,8 @@ pub(super) fn cli_operand_record_fields(
     let mut fields = Vec::new();
     for operand in operands {
         let value = if cli_operand_consumes_many(operand.operand) {
+            // An empty rest is still a supplied list value, not a missing scalar. Keep this before
+            // default/placeholder selection so both parsed and check-only plans get empty lists.
             let raw = argumenta[index..].iter().collect::<Vec<_>>();
             index = argumenta.len();
             cli_operand_list_value(unit, operand, raw, diagnostics)?
@@ -262,6 +271,8 @@ pub(super) fn cli_operand_placeholder_record_value(
         None
     };
     if let Some(list_ty) = list {
+        // Empty arrays need no row payload even for nested byte lists: the semantic type retains
+        // the nesting that actual argv conversion expresses with `MirRuntimeRecordValue::Rows`.
         return Some(MirRuntimeRecordValue::Array {
             ty: MirType::semantic(list_ty),
             items: Vec::new(),
@@ -347,11 +358,12 @@ fn cli_octeti_operand_value(unit: &mut AnalyzedProgramNode, value: &str) -> MirR
 
 /// Convert the remaining argv tokens to an aggregate of the operand's record type.
 ///
-/// Callers supply a supported final rest/list operand. Its type is allocated in the unit's arena;
-/// text payloads are interned there. Byte operands produce rows, one raw UTF-8 byte vector per
-/// token; other kinds produce a flat array using `cli_operand_list_item_value`. Empty input gives
-/// an empty aggregate. Returns `None` on an element conversion failure, with any diagnostic from
-/// that helper; earlier interning/type allocation remains in place.
+/// Callers supply a supported final rest/list operand; `Octeti` specifically requires `rest`, so
+/// the allocated type has the nested-list shape expected by rows. Its type is allocated in the
+/// unit's arena; text payloads are interned there. Byte operands produce rows, one raw UTF-8 byte
+/// vector per token; other kinds produce a flat array using `cli_operand_list_item_value`. Empty
+/// input gives an empty aggregate. Returns `None` on an element conversion failure, with any
+/// diagnostic from that helper; earlier interning/type allocation remains in place.
 pub(super) fn cli_operand_list_value(
     unit: &mut AnalyzedProgramNode,
     operand: &PlannedCliOperand<'_>,
@@ -659,6 +671,8 @@ pub(super) struct MatchedCliCommand<'a> {
 /// The stable length sort preserves declaration/route order for equal-length matches; canonical
 /// paths precede aliases of the same command. Empty routes match any argv and consume zero tokens.
 /// Returns `None` when no route matches. The returned count excludes command operands/options.
+/// Matching knows nothing about option declarations or `--`; callers must first separate the
+/// global option prefix. It does not require argv to end at the route boundary.
 pub(super) fn matching_cli_command<'a>(
     commands: &'a [CliCommand],
     argumenta: &[String],
@@ -791,7 +805,8 @@ pub(super) fn is_package_mir_supported_operand(operand: &CliOperand, is_final: b
 /// Whether an operand has no default or a supported scalar type/default pair.
 ///
 /// Aggregate/byte defaults are rejected by `is_package_mir_scalar_default`. This predicate does not
-/// inspect the operand's rest bit; positional-layout validation is a separate check.
+/// inspect the operand's rest bit: a scalar default on a rest declaration can pass here, but list
+/// consumption never uses it. Positional-layout validation is a separate check.
 pub(super) fn is_package_mir_supported_operand_default(operand: &CliOperand) -> bool {
     // `is_package_mir_scalar_default` already rejects `octeti` and the list
     // types, so no separate list/octeti exclusion is needed here.
@@ -821,9 +836,10 @@ pub(super) fn is_package_mir_scalar_default(ty: &CliType, default: &CliDefault) 
 
 /// Whether an option fits the package-MIR flag or scalar-value representation.
 ///
-/// Flags must be boolean; this branch does not validate their default variant. Non-flags use the
-/// scalar-option predicate, including bytes without defaults and excluding text/integer lists.
-/// Option spelling uniqueness and args-record availability are checked elsewhere.
+/// Flags must be boolean; this branch does not validate their default variant. The option-default
+/// constructor in `cli_plan` uses false for a flag with a missing or non-boolean default. Non-flags
+/// use the scalar-option predicate, including bytes without defaults and excluding text/integer
+/// lists. Option spelling uniqueness and args-record availability are checked elsewhere.
 pub(super) fn is_package_mir_supported_option(option: &CliOption) -> bool {
     if option.flag {
         return matches!(&option.ty, CliType::Bivalens);
@@ -935,8 +951,9 @@ pub(super) fn unsupported_cli_diagnostic(path: &Path, surface: &str) -> Diagnost
 ///
 /// A field folds only when its object text equals the resolved args binding and a matching record
 /// field holds an integer constant that fits `i32`; the first such value wins. `args_name` and
-/// field symbols must belong to the unit's interner. This helper neither validates the expression
-/// nor changes process status.
+/// field symbols must belong to the unit's interner. Without an args symbol the object is compared
+/// against empty text, not an inferred binding. This helper neither validates the expression nor
+/// changes process status.
 pub(super) fn package_mir_cli_exit_code(
     exit: Option<&CliExit>,
     args_name: Option<Symbol>,

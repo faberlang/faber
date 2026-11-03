@@ -2,8 +2,11 @@
 //!
 //! Passes construct a kind, named string arguments, and a byte span in the analyzed source.
 //! This module stores those facts without choosing localized prose or reporting anything.
-//! Category definitions live in `radix-diagnostics` and are re-exported here to avoid a dependency
-//! cycle; the module driver's diagnostic conversion and rendering own presentation and policy.
+//! Category definitions live in `radix-diagnostics`; re-exporting that shared vocabulary keeps
+//! the diagnostic transport independent of semantic analysis. `catalog_semantic` maps kinds to
+//! catalog identities, and the module driver's `diagnostics::convert_from_semantic_error` attaches
+//! source context before rendering. This carrier has no filename, catalog code, or phase field;
+//! those must be supplied or derived at that boundary. Construction performs no I/O.
 //!
 //! Only `SemanticErrorKind::Warning` is nonfatal according to `SemanticError::is_error`.
 //! `SemanticResult::success` uses that distinction; permissive-check downgrades and warning
@@ -17,14 +20,19 @@ use radix_lexer::Span;
 ///
 /// The kind selects the diagnostic category; named arguments carry facts for catalog templates.
 /// This carrier has no corrective-help field and does not validate argument completeness or
-/// uniqueness. Call [`Self::is_error`] rather than assuming the type's name implies fatality.
+/// uniqueness. Public fields permit passes to amend these facts; construction is not proof that
+/// they match a catalog template. Call [`Self::is_error`] rather than assuming the type's name
+/// implies fatality. The standard `Error` implementation exposes no chained cause.
 #[derive(Debug, Clone)]
 pub struct SemanticError {
     /// Category, including the warning subtype when the diagnostic is nonfatal by default.
     pub kind: SemanticErrorKind,
     /// Ordered template facts; empty means no arguments have been attached, not no error.
     pub args: Vec<DiagnosticArg>,
-    /// Byte span in the originating source; a default span carries no precise source location.
+    /// Half-open UTF-8 byte range in the source body that produced the diagnostic, not a file ID.
+    ///
+    /// The default is the empty range `0..0`, not an absent-location sentinel; conversion still
+    /// interprets it against the supplied source. Bounds and character boundaries are not checked.
     pub span: Span,
 }
 
@@ -32,7 +40,9 @@ impl SemanticError {
     /// Construct a diagnostic with the supplied category and source span, initially without args.
     ///
     /// No catalog lookup or validation occurs; the producing pass must attach the facts required
-    /// by the selected diagnostic template before handing it to driver-level rendering.
+    /// by the selected diagnostic template before handing it to driver-level rendering. The
+    /// span is stored verbatim, including empty or out-of-bounds ranges; pass construction must
+    /// preserve its relationship to the source body used during diagnostic conversion.
     #[must_use]
     pub fn structured(kind: SemanticErrorKind, span: Span) -> Self {
         Self {
@@ -45,7 +55,9 @@ impl SemanticError {
     /// Append a named template argument and return the updated diagnostic.
     ///
     /// The value is converted to an owned string. Existing arguments with the same name are not
-    /// replaced or deduplicated; producers should avoid ambiguous duplicate facts.
+    /// replaced or deduplicated; producers should avoid ambiguous duplicate facts. No formatting
+    /// or escaping is applied, so arguments should carry raw semantic facts rather than localized
+    /// sentences. An empty value remains a present argument.
     #[must_use]
     pub fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.args.push(DiagnosticArg::new(name, value));
@@ -54,7 +66,8 @@ impl SemanticError {
 
     /// Return `false` only for a warning kind, before any caller-specific severity policy.
     ///
-    /// This does not apply permissive-check downgrades or warnings-as-errors settings.
+    /// This does not apply permissive-check downgrades or warnings-as-errors settings, inspect
+    /// argument values, or determine whether the surrounding analysis has enough state to succeed.
     #[must_use]
     pub fn is_error(&self) -> bool {
         !matches!(self.kind, SemanticErrorKind::Warning(_))
@@ -62,7 +75,8 @@ impl SemanticError {
 
     /// Borrow the first argument named `issue`, or `None` when no such argument was attached.
     ///
-    /// An attached empty value is returned as `Some("")`; later duplicates are ignored.
+    /// An attached empty value is returned as `Some("")`; later duplicates are ignored. No
+    /// category-derived issue is synthesized when the argument is missing.
     #[must_use]
     pub fn issue(&self) -> Option<&str> {
         self.args
@@ -79,6 +93,7 @@ impl SemanticError {
 pub use radix_diagnostics::{SemanticErrorKind, WarningKind};
 
 impl std::fmt::Display for SemanticError {
+    /// Print only the debug category; named facts and localization belong to diagnostic conversion.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", self.kind)
     }

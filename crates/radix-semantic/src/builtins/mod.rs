@@ -1,45 +1,55 @@
-//! Compiler-injected builtin genera and types: the registration gateway.
+//! Analysis-setup registration and end-of-lowering injection of compiler-owned builtins.
 //!
-//! Every genus the compiler itself owns reaches the resolver through this
-//! module: `forma` (template literals), the GPU builtin calls, the implicit
-//! `@vertex` shader locals, `erratum<T>` (the error-channel carrier), and
-//! `trapped<R, T>` (the trap-outcome carrier) are always registered, while
-//! the frame stream types (`scrinium`, `status`, `sermo`, `meus`, `tuus`)
-//! are registered only when a syntax scan says the program needs them.
-//! Each leaf module owns its genus; this module owns the order and the
-//! gates that decide when something is registered or injected.
+//! This gateway owns phase order and usage gates; leaf modules own canonical identities, type
+//! shapes, and synthesis details. `analyze_with_cli` registers `forma`, GPU calls, implicit vertex
+//! locals, `erratum`, `trapped`, and conversion rows before user declaration collection. Builtin
+//! IDs are allocated sequentially from a separate low range, so this order is deterministic and
+//! does not advance the ordinary definition counter. Frame registration uses a conservative
+//! syntax scan; imported interfaces can also install frame identities for their metadata.
 //!
-//! Boundary: registration runs during analysis setup, before user
-//! declaration collection, and takes the shared `Resolver`, `TypeTable`
-//! and `Interner`. HIR items are injected later, at lowering, and only for
-//! the genera the program actually uses, so unrelated modules never see a
-//! compiler-owned preamble. The order is fixed (forma, gpu, vertex locals,
-//! erratum, trapped, then the builtin conversion rows) because builtin
-//! `DefId`s are handed out sequentially from a reserved low range and
-//! shared resolver state must stay deterministic across runs.
+//! All syntax, resolver state, type IDs, symbols, and HIR items must describe the same analysis.
+//! `lower` calls the injection gateway after lowering user items and before typechecking.
+//! Declaration gates are conservative: `forma` has a syntax gate, the error carriers have
+//! type-table gates (plus a capture flag for `trapped`), and frame shells repeat the syntax gate
+//! rather than inferring use from registration. GPU calls and vertex locals do not inject
+//! top-level items.
 //!
-//! Failure policy: nothing here emits diagnostics, reads files, or launches
-//! tools. Each leaf skips a name that is already bound, so registration is
-//! idempotent and never shadows; a later user declaration of a reserved
-//! name is rejected as a duplicate by the collection pass. Invariants that
-//! must hold across profiles are pinned with `debug_assert`s.
+//! No entry point emits diagnostics, performs I/O, or executes user code. Existing names/items
+//! are generally skipped by leaves, but registration as a whole must run exactly once: duplicate
+//! conversion seeding asserts in debug builds. Other definition failures may assert, panic, or
+//! return silently as documented by the leaves. This is setup and declaration synthesis, not
+//! semantic acceptance; `passes::collect`, resolution, lowering, and typechecking own source
+//! errors.
 
+/// Error-channel carrier identity and generic payload-struct injection.
 pub mod erratum;
+/// Captured-template identity, conservative usage scan, and fixed struct declaration.
 pub mod forma;
+/// Frame stream identities, conversation type helpers, and conditional HIR shells.
 pub mod frame_types;
+/// GPU callable symbols and ordered intrinsic identity metadata for MIR lowering.
 pub mod gpu;
+/// Capture-outcome enum identity, contextual variants, and generic declaration injection.
 pub mod trapped;
 
 use crate::{ConversionPair, Primitive, Resolver, TypeTable};
 use radix_hir::{DefId, HirItem};
 use radix_lexer::Interner;
 
-/// Register the unconditionally available builtin genera in the resolver.
+/// Seed unconditional builtin symbols and conversion rows before user declaration collection.
 ///
-/// Called once during analysis setup (see `analyze_with_cli`). The frame
-/// stream types are deliberately not registered here; they are gated on a
-/// syntax scan by [`register_frame_types_if_needed`]. Every leaf skips a
-/// name that is already bound, so calling this twice changes nothing.
+/// Call exactly once per resolver/type-table/interner analysis, while its global scope is
+/// current. The fixed order gives repeatable builtin identities without advancing the ordinary
+/// definition counter. Leaves preserve preexisting bindings according to their lookup rules;
+/// this does not verify that such bindings are equivalent to the builtins. No HIR is appended.
+/// Frame types are separately gated by [`register_frame_types_if_needed`].
+///
+/// # Panics
+///
+/// In debug builds, panics if either builtin conversion direction was seeded before, or a leaf's
+/// registration assertion fails. GPU and vertex-local definition failures panic in every profile.
+/// Duplicate conversion errors are ignored in release builds, not returned as diagnostics; this
+/// does not make repeated calls a supported contract.
 pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     forma::register(resolver, types, interner);
     gpu::register(resolver, types, interner);
@@ -80,9 +90,10 @@ fn register_builtin_conversion_rows(resolver: &mut Resolver, types: &mut TypeTab
 /// 4-element `f32` vector output) are nameable inside a `@vertex` function
 /// without a declaration. Binding them here keeps resolution from reporting
 /// `unknown_identifier`; the binding is global, HIR lowering mints the
-/// per-function stage locals that actually carry values, and MIR lowering
-/// validates real usage against the function's stage. A name that is
-/// already bound is left untouched.
+/// per-function stage locals that actually carry values. MIR lowering handles their
+/// runtime-provided storage and stage annotations; registration grants no stage capability.
+/// A name that is already bound is left untouched. An unexpected definition failure panics
+/// in every profile; the preceding lookup normally prevents that collision.
 fn register_vertex_shader_locals(
     resolver: &mut Resolver,
     types: &mut TypeTable,
@@ -119,13 +130,18 @@ fn register_vertex_shader_locals(
     }
 }
 
-/// Register the frame stream builtins when the parsed program uses stream
-/// `ad`.
+/// Register frame identities only when the parsed syntax conservatively requires them.
 ///
-/// The gate is the [`frame_types::program_needs_frame_types`] scan, so the
-/// five frame types exist only for programs that stream, name a frame type,
-/// or import `norma:db` (whose values own private compiler frame leases).
-/// Registration itself is unconditional inside the gate and idempotent.
+/// [`frame_types::program_needs_frame_types`] covers stream expressions, recognized member/type
+/// spellings, `norma:db` imports, and incomplete depth-limited walks. `locale_pack == None`
+/// disables pack-specific spellings, not the hard-coded canonical/historical ones. Supply the
+/// same parse interner, analysis tables, and locale selection used by lowering's injection gate.
+/// A negative scan changes nothing; a positive one calls the leaf registration, which skips
+/// existing type bindings and emits no diagnostics. It does not append HIR declarations.
+///
+/// # Panics
+///
+/// Inherits the scan's foreign-symbol panic and the leaf's debug-only definition assertions.
 pub fn register_frame_types_if_needed(
     program: &radix_syntax::Program,
     resolver: &mut Resolver,
@@ -138,14 +154,23 @@ pub fn register_frame_types_if_needed(
     }
 }
 
-/// Inject the builtin HIR items the program uses.
+/// Append needed builtin declarations after lowering the program's user items.
 ///
-/// Called once at the end of module lowering; the builtin items are
-/// appended after the user's own items, in the fixed order the leaves
-/// establish (the frame types, for example, need `status` before
-/// `scrinium`). Each genus has its own use gate: `forma` when the program
-/// contains forma literals, `erratum` and `trapped` when a type applies the
-/// genus, and the frame types under the same scan that gated registration.
+/// Supply syntax, resolver, type table, interner, and existing items from the same analysis,
+/// after registration and source type lowering but before typechecking. `locale_pack` must
+/// agree with the registration scan. The gate order is `forma`, `erratum`, `trapped`, then
+/// frame types; leaves preserve existing items and prevent duplicate definition IDs. Frame
+/// leaves use `status` before `scrinium` so the lifecycle enum precedes its envelope.
+///
+/// Missing registration rows silently skip the affected items. Appended items use synthetic
+/// spans and placeholder HIR IDs, with no authored presentation anchors; fresh field/parameter
+/// IDs advance the ordinary resolver counter. Type-table use is conservative and may include
+/// unreachable applications. This function does not establish that the HIR has been typechecked
+/// or accepted, and emits no diagnostic.
+///
+/// # Panics
+///
+/// Panics if a syntax symbol inspected by the frame scan is foreign to `interner`.
 pub fn inject_hir_items(
     items: &mut Vec<HirItem>,
     program: &radix_syntax::Program,
@@ -172,8 +197,9 @@ pub fn inject_hir_items(
 /// Return the builtin `forma` definition id when registered.
 ///
 /// `None` means the genus was never registered in this resolver, either
-/// because registration did not run or because the name was already bound
-/// by something else when it did.
+/// because registration did not run, skipped an existing type binding, or could not define
+/// the symbol. A present ID belongs to this resolver's analysis and does not prove that a
+/// declaration was injected.
 #[must_use]
 pub fn forma_def_id(resolver: &Resolver) -> Option<DefId> {
     forma::def_id(resolver)
@@ -181,8 +207,10 @@ pub fn forma_def_id(resolver: &Resolver) -> Option<DefId> {
 
 /// Return whether a parsed program references captured `forma` templates.
 ///
-/// The answer gates `forma` HIR injection: a program with no forma literal
-/// never sees the builtin item.
+/// Delegates to [`forma::program_uses_forma`]: literals and non-member identifier spellings
+/// count, and an incomplete walk conservatively returns `true` once registration exists.
+/// `false` also covers missing builtin metadata. Syntax and resolver must share an interner;
+/// this read-only spelling scan emits no diagnostic and does not prove resolved use.
 #[must_use]
 pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) -> bool {
     forma::program_uses_forma(program, resolver)

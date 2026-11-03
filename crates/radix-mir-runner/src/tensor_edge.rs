@@ -2,15 +2,20 @@
 //!
 //! Tensor values carry descriptors from this module; `runtime.rs` applies them immediately before
 //! reading a source element. Storage, strides, view-chain traversal and MIR callback invocation
-//! belong to the tensor value and runtime, not to the descriptor. Custom function IDs and
-//! definition IDs must refer to the same validated program and semantic context as the view.
+//! belong to the tensor value and runtime, not to the descriptor. `value.rs::TensorValue` resolves
+//! optional/built-in descriptors without invoking MIR; `runtime.rs::tensor_read_edge_chain` adds
+//! custom-policy execution. Custom function IDs and definition IDs must refer to the same
+//! validated program and semantic context as the view; these helpers do not resolve those IDs.
 //!
 //! Coordinates and shifts use widened signed arithmetic; resolved indices are nonnegative and
 //! within every supplied axis. Optional/built-in resolution returns `None` for an unavailable
 //! coordinate, including rank or arithmetic failures. Custom resolution distinguishes invalid
 //! policy coordinates from remap, read and transform failures, never silently turning them into
-//! optional holes. These helpers do no direct I/O or source mutation; custom closures may have
-//! effects, and their errors are preserved for the runtime to turn into runner diagnostics.
+//! optional holes. At the runtime boundary an optional hole becomes a present `Value::Nil`, whereas
+//! a built-in mapping failure is an absent read and a custom failure is a runner error. Rank zero
+//! resolves to the empty coordinate; any zero extent prevents an in-bounds element. These helpers
+//! do no direct I/O or source mutation; custom closures may have effects, and their errors are
+//! preserved for the runtime to turn into runner diagnostics.
 
 use radix_hir::DefId;
 use radix_mir::MirFunctionId;
@@ -50,7 +55,8 @@ pub(crate) struct CustomEdgePolicyId {
     pub(crate) policy_def: DefId,
     /// Program-local coordinate remap function, invoked only for out-of-bounds shifted reads.
     pub(crate) remap: MirFunctionId,
-    /// Optional post-read value transform; `None` preserves the selected source value.
+    /// Optional post-read transform for out-of-bounds accesses; `None` preserves the remapped
+    /// source value. In-bounds shifted reads bypass both custom functions, even when this is set.
     pub(crate) transform: Option<MirFunctionId>,
 }
 
@@ -69,8 +75,10 @@ pub(crate) enum TensorEdgeResolution<P> {
     Custom(P),
 }
 
-/// Shift and resolution policy attached to one lazy edge operation, without owning its source. Rank
-/// is checked at read time rather than by the descriptor constructor.
+/// Shift and resolution policy attached to one lazy edge operation, without owning its source.
+/// Coordinate vectors use the source logical axis order, not physical strides or byte offsets.
+/// Rank is checked at read time rather than by the descriptor constructor; the type parameter is
+/// merely retained policy data and has no lookup or validation behavior of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TensorEdgeDescriptor<P> {
     /// Signed displacement per logical axis, added before edge resolution.
@@ -90,9 +98,11 @@ impl<P> TensorEdgeDescriptor<P> {
         }
     }
 
-    /// Resolve an optional edge view without copying its source data. A view cannot be resolved
-    /// twice or changed back to the optional state. Returns `None` for either invalid transition,
-    /// consuming the descriptor even on failure. Shift and storage are unchanged.
+    /// Resolve an optional edge view without copying its source data. A descriptor cannot be
+    /// resolved twice or changed back to the optional state through this method. Returns `None`
+    /// for either invalid transition, consuming the descriptor even on failure. The shift is
+    /// unchanged; there is no source storage here to mutate. This is a per-descriptor transition,
+    /// not a global lock: independently cloned descriptors can be resolved independently.
     #[must_use]
     pub(crate) fn limes(self, resolution: TensorEdgeResolution<P>) -> Option<Self> {
         if matches!(self.resolution, TensorEdgeResolution::Optional)
@@ -157,17 +167,22 @@ pub(crate) fn resolve_builtin(
 
 /// Resolve a custom edge, invoking callbacks only where their results are needed.
 ///
-/// An in-bounds shifted coordinate calls only `read`. Otherwise `remap` receives the original
-/// displaced coordinate as `i64` components, its result is checked against every extent, and
-/// `transform` receives that same displaced coordinate plus the selected value. To represent no
-/// value transform, supply an identity closure; the callback itself is not optional here.
+/// An in-bounds shifted coordinate calls only `read`. Otherwise `remap` receives the displaced
+/// `coordinate + shift` as signed `i64` components. Its result is checked against every extent, and
+/// `transform` receives the displaced coordinate plus the selected value, not the remapped one.
+/// Each callback runs at most once. To represent no value transform, supply an identity closure;
+/// the callback itself is not optional here. Remapping is a single step, not retried until in
+/// bounds. Empty axes therefore cannot be made readable by a custom remap.
 ///
 /// # Errors
 ///
 /// Returns a `Policy` error for rank, arithmetic, policy-argument range or remapped-bounds
 /// failures. Callback errors retain their stage as `Remap`, `Read` or `Transform`. No later
-/// callback runs after a failure; earlier callback effects are not rolled back. Callback panics
-/// propagate.
+/// callback runs after a failure; earlier callback effects are not rolled back.
+///
+/// # Panics
+///
+/// Callback panics propagate; coordinate validation itself uses checked arithmetic/conversions.
 pub(crate) fn resolve_custom_value<T, E, M, R, V>(
     coordinate: &[i128],
     shift: &[i128],
@@ -183,6 +198,8 @@ where
 {
     let shifted = checked_shifted_coordinate(coordinate, shift, extents)
         .map_err(CustomEdgeValueError::Policy)?;
+    // Interior reads must not invoke boundary-only user code or require narrowing to its i64 ABI.
+    // In particular, an optional transform hook must not impose effects on ordinary interior cells.
     if let Some(in_bounds) = in_bounds_coordinate(&shifted, extents) {
         return read(&in_bounds).map_err(CustomEdgeValueError::Read);
     }
@@ -199,7 +216,8 @@ where
 }
 
 /// Failures while resolving a custom edge or reading its validated target. Once `limes` resolves a
-/// custom policy, neither kind is an optional hole.
+/// custom policy, no failure stage is an optional hole. `E` is the callback's original error type;
+/// wrapping preserves which stage produced it without formatting or replacing its payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CustomEdgeValueError<E> {
     /// Input or mapped-coordinate validation failed; no optional-hole fallback applies.

@@ -1,21 +1,29 @@
-//! Core MIR node model.
+//! Execution-shaped MIR nodes and their program-local identities.
 //!
-//! This file defines the representation shared by MIR lowering, validation,
-//! dumps, visitors, and backend probes. The model is intentionally plain data:
-//! MIR producers assign stable IDs and preserve storage order, while downstream
-//! passes derive maps or control-flow views from those vectors when needed.
+//! Lowering in `radix-mir-lower` constructs this data; package linking remaps it, and
+//! validation, visitors, dumps, the interpreter, and native emission consume it. This module
+//! owns storage, computations, calls, and explicit control-flow edges, not HIR analysis,
+//! physical layout selection (`crate::layout`), or execution. Serde support describes the Rust
+//! data shape; portable image versioning belongs to `radix-mir-fmir`.
 //!
-//! INVARIANTS
-//! ==========
-//! - IDs are local to their MIR namespace and are not positional aliases, even
-//!   when current lowerers allocate them monotonically.
-//! - `MirType` wraps semantic type-table IDs; optional layout IDs are a later
-//!   lowering hook and may be absent.
-//! - Places describe assignable storage, operands describe readable inputs, and
-//!   values describe typed computations whose result may be referenced by ID
-//!   after the defining statement in the same block.
-//! - Terminators own CFG edges. Statements may call or construct values, but
-//!   only terminators decide where control moves next.
+//! A program must travel with its matching type/index arenas, symbol interner, and definition,
+//! signature, aggregate-field, and closure-environment metadata in `MirValidationContext`.
+//! Device roles and other lowering facts are separate metadata, not inferred from names here.
+//! IDs are scoped handles, not vector positions or persistent source identities: functions
+//! belong to a program, storage and blocks to a function, and value uses to the current block.
+//! Producers preserve declaration and statement order; only terminators establish CFG edges.
+//!
+//! Well-formed functions have an entry block `bb0` and one terminator per block. A value-ID
+//! operand refers to an assignment already processed in that same block; locals and temps can
+//! instead carry data across edges and can be reassigned. Places describe storage, operands
+//! describe reads, and values describe typed computations. Semantic types remain necessary even
+//! when a physical layout is attached. Optional fields have individual meanings below.
+//!
+//! Construction and deserialization do not establish these invariants. `crate::validate` checks
+//! a program with its context and supplies the `ValidatedMir` boundary for execution consumers;
+//! transformations must revalidate. The helpers here only allocate or query in-memory data,
+//! produce no diagnostics, and perform no file, process, or device effects. Function-ID
+//! exhaustion is returned explicitly; ordinary lookup misses return `None`.
 
 use crate::{MirAtomicOp, MirCollectionOp, MirKernelBuiltin, MirKernelShaderStage};
 use handroll::FxHashMap;
@@ -25,11 +33,15 @@ use radix_types::{IndexId, TypeId};
 use serde::{Deserialize, Serialize};
 
 /// Stable identifier for a MIR function within one `MirProgram`.
+///
+/// The public integer payload is a program-scoped handle, never a vector position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MirFunctionId(pub u32);
 
-/// The `u32` function-id space is exhausted; [`MirProgram::allocate_function_id`]
-/// cannot mint another id.
+/// The highest function ID cannot be incremented within `u32`.
+///
+/// [`MirProgram::allocate_function_id`] returns this even if unused IDs exist below
+/// that maximum, because it deliberately does not reuse gaps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirFunctionIdOverflow;
 
@@ -40,14 +52,18 @@ pub struct MirFunctionIdOverflow;
 /// origin without inferring it from a name or shader stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MirSyntheticFunctionIdentity {
+    /// Function whose lowering created the closure, in the same program ID namespace.
     pub parent: MirFunctionId,
+    /// Producer-assigned closure discriminator within the parent; not a program-vector index.
     pub ordinal: u32,
 }
 
 /// Origin fact carried by explicit device-function metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirFunctionOrigin {
+    /// A function originating from a source declaration.
     Source,
+    /// A source-less kernel closure with a separate parent-relative identity.
     SyntheticKernelClosure,
     /// A separately proven scalar helper variant; never a launch entry.
     InferredKernelHelper,
@@ -58,23 +74,33 @@ pub enum MirFunctionOrigin {
 /// Visibility fact for a lowered device function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirFunctionVisibility {
+    /// Visible at the device composition boundary as recorded by the producer.
     Public,
+    /// Internal to the composed device program, not a public device entry.
     Private,
 }
 
 /// Stable identifier for a basic block within one MIR function.
+///
+/// The public integer payload is function-scoped; zero identifies the entry block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MirBlockId(pub u32);
 
 /// Stable identifier for a named or synthetic local storage slot.
+///
+/// The public integer payload is function-scoped and separate from the temporary namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MirLocalId(pub u32);
 
 /// Stable identifier for compiler-created temporary storage.
+///
+/// The public integer payload is function-scoped; storage can be written more than once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MirTempId(pub u32);
 
 /// Stable identifier for a typed value computed by a statement.
+///
+/// The public integer payload names a statement result; uses are restricted to the current block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MirValueId(pub u32);
 
@@ -82,12 +108,17 @@ pub struct MirValueId(pub u32);
 /// program but whose signature is known to validation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirExternalFunctionIdentity {
+    /// Product identity supplied by import resolution, not a filesystem lookup performed here.
     pub product: String,
+    /// Module path components in resolution order; empty denotes the product root.
     pub module_path: Vec<String>,
+    /// Callable name within that module, independent of its local MIR or definition ID.
     pub name: String,
 }
 
 impl MirExternalFunctionIdentity {
+    /// Build an external callable identity without resolving or validating its components.
+    /// An empty `module_path` names the product root; strings are retained verbatim.
     pub fn new(
         product: impl Into<String>,
         module_path: Vec<String>,
@@ -102,6 +133,8 @@ impl MirExternalFunctionIdentity {
 }
 
 /// Backend-layout handle reserved for later physical representation lowering.
+///
+/// The public integer payload indexes the accompanying layout table, not the semantic type arena.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MirLayoutId(pub u32);
 
@@ -109,40 +142,59 @@ pub struct MirLayoutId(pub u32);
 ///
 /// `shape_args` holds the bound `magnitudo` shape values in declaration order
 /// (parallel to `type_args` for `typus` parameters), so distinct shapes yield
-/// distinct instances and one shape is never confused with another.
+/// distinct instances and one shape is never confused with another. Equality compares
+/// handles structurally, including any layout IDs in `type_args`, not semantic alias
+/// equivalence. Keys are meaningful only with the arenas in which their handles were allocated.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MirMonomorphizationKey {
+    /// Generic callable definition in the associated semantic definition namespace.
     pub source: DefId,
+    /// Concrete type arguments in type-parameter declaration order; empty when none exist.
     pub type_args: Vec<MirType>,
+    /// Bound shape arguments in shape-parameter declaration order, using the matching index arena.
     pub shape_args: Vec<IndexId>,
 }
 
 /// MIR-owned link from a generic source callable to a concrete MIR function.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirMonomorphization {
+    /// Source definition and ordered arguments that uniquely identify this instance.
     pub key: MirMonomorphizationKey,
+    /// Concrete function in the program that accompanies this instantiation table.
     pub function: MirFunctionId,
 }
 
 /// Stable identifier for a captured-closure environment in one lowered unit.
+///
+/// The public integer payload names an entry in the lowered unit's environment metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MirClosureEnvironmentId(pub u32);
 
-/// MIR-owned layout fact for one captured closure environment.
+/// Capture schema and hidden-local binding for one captured closure body.
+///
+/// The descriptor supplies capture types and identities; it is not a physical byte layout.
+/// Capture-free callables normally use direct function references without an environment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirClosureEnvironment {
+    /// Environment identity used by closure values and capture projections in this lowered unit.
     pub id: MirClosureEnvironmentId,
+    /// Synthetic function that receives this environment in the same program.
     pub function: MirFunctionId,
+    /// Callable value type recorded for closure validation, not the environment's aggregate
+    /// layout or function result type. Callback lowering may use an unknown-type placeholder.
     pub value_ty: MirType,
+    /// Hidden local in the closure body populated by call execution, separately from authored
+    /// parameters. Capture projections use the descriptor rather than a nominal struct type.
     pub environment_local: MirLocalId,
+    /// Capture slots in producer-defined environment order; empty for a capture-free closure.
     pub captures: Vec<MirClosureCapture>,
 }
 
 /// One captured binding stored in a closure environment aggregate.
 ///
-/// An unmarked closure shares its enclosing scope (operator ruling
-/// 2026-09-24): a captured name IS the enclosing binding. `ty` is always the
-/// binding's value type. `mode` says how the environment slot carries it:
+/// A captured name denotes the enclosing binding, rather than an independent
+/// rebinding. `ty` is always the binding's value type. `mode` says how the
+/// environment slot carries it:
 ///
 /// - [`MirCaptureMode::Value`] — the binding is never rebound after its
 ///   declaration, so a copy at capture is observably identical to sharing it;
@@ -154,10 +206,15 @@ pub struct MirClosureEnvironment {
 ///   the capture project [`MirProjection::SharedCell`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirClosureCapture {
+    /// Definition of the captured binding, also used to resolve capture projections.
     pub source: DefId,
+    /// Binding name in the accompanying interner; not a substitute for definition identity.
     pub name: Symbol,
+    /// Binding value type, including when the environment stores its shared cell.
     pub ty: MirType,
+    /// Enclosing-function place read at capture: the value or the shared cell according to `mode`.
     pub source_place: MirPlace,
+    /// Whether the slot holds a copied value or aliases the binding's shared cell.
     pub mode: MirCaptureMode,
 }
 
@@ -174,16 +231,24 @@ pub enum MirCaptureMode {
 /// Runtime closure value pairing a synthetic function with its environment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirClosureValue {
+    /// Closure body in the same program; the producer must keep its hidden environment local
+    /// coherent with this descriptor.
     pub function: MirFunctionId,
+    /// Operand supplying the captured environment aggregate.
     pub environment: MirOperand,
+    /// Entry in the context's closure-environment table describing this aggregate.
     pub environment_id: MirClosureEnvironmentId,
 }
 
 /// Same-program captured closure call target.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirClosureCallee {
+    /// Statically known closure body in the same program.
     pub function: MirFunctionId,
+    /// Captured environment installed in the descriptor's hidden local, separately from explicit
+    /// call arguments; it is not an extra authored parameter.
     pub environment: MirOperand,
+    /// Context descriptor identifying the body, captures, and hidden environment local.
     pub environment_id: MirClosureEnvironmentId,
 }
 
@@ -194,11 +259,15 @@ pub struct MirClosureCallee {
 /// without rewriting the semantic type graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MirType {
+    /// Always-present semantic identity; physical layout never substitutes for this handle.
     semantic: TypeId,
+    /// Selected representation, or no layout selection for this reference.
     layout: Option<MirLayoutId>,
 }
 
 impl MirType {
+    /// Refer to a semantic type without selecting a physical layout.
+    /// The caller must retain the type table containing this ID; no existence check runs here.
     #[must_use]
     pub fn semantic(semantic: TypeId) -> Self {
         Self {
@@ -207,6 +276,8 @@ impl MirType {
         }
     }
 
+    /// Pair a semantic type with a layout from the accompanying layout table.
+    /// Compatibility and ID validity are caller/validator obligations, not checked here.
     #[must_use]
     pub fn with_layout(semantic: TypeId, layout: MirLayoutId) -> Self {
         Self {
@@ -215,12 +286,15 @@ impl MirType {
         }
     }
 
+    /// Return the semantic type handle, to be resolved only in its original type table.
     #[must_use]
     #[inline]
     pub fn semantic_id(self) -> TypeId {
         self.semantic
     }
 
+    /// Return the physical layout handle, or `None` when no layout is attached.
+    /// Absence does not imply a missing semantic type or permission to guess a representation.
     #[must_use]
     pub fn layout_id(self) -> Option<MirLayoutId> {
         self.layout
@@ -229,7 +303,7 @@ impl MirType {
 
 /// Function-id to vector-position index over one function set.
 ///
-/// This is the crate's single function-id resolution mechanism. Producers may
+/// This shared lookup helper resolves function IDs without assuming dense storage. Producers may
 /// append or reorder functions after allocating their stable IDs, so
 /// consumers that perform repeated lookups build this map once and resolve
 /// through [`Self::function`] / [`Self::function_mut`] (or the
@@ -238,14 +312,18 @@ impl MirType {
 /// record each append with [`Self::insert`].
 #[derive(Debug, Clone, Default)]
 pub struct MirFunctionIndex {
+    // First-seen vector position per ID, not a second owner of function bodies.
     positions: FxHashMap<MirFunctionId, usize>,
 }
 
 impl MirFunctionIndex {
     /// Build from any function set (a program's, or an in-flight lowering
-    /// vec that has no `MirProgram` yet).
+    /// vector that has no `MirProgram` yet). Duplicate IDs retain their first position;
+    /// this permissive indexing is not validation. The empty set produces an empty index.
     #[must_use]
     pub fn for_functions(functions: &[MirFunction]) -> Self {
+        // Retain the first occurrence for deterministic lookup even before validation
+        // reports duplicates; indexing must not choose a later body accidentally.
         let mut positions = FxHashMap::default();
         for (position, function) in functions.iter().enumerate() {
             positions.entry(function.id).or_insert(position);
@@ -254,22 +332,29 @@ impl MirFunctionIndex {
     }
 
     /// Record one appended function's position. The first position for an id
-    /// wins, matching [`Self::for_functions`].
+    /// wins, matching [`Self::for_functions`]. No vector or bounds check occurs here;
+    /// the caller supplies the actual append position and must not shift earlier entries.
     pub fn insert(&mut self, id: MirFunctionId, position: usize) {
         self.positions.entry(id).or_insert(position);
     }
 
+    /// Return the first recorded vector position, or `None` for an unindexed ID.
+    /// This query does not check that the current vector still contains that function there.
     #[must_use]
     pub fn position(&self, id: MirFunctionId) -> Option<usize> {
         self.positions.get(&id).copied()
     }
 
+    /// Borrow the first recorded position, or return `None` for an unindexed ID.
+    /// Like `position`, this does not inspect the function vector for stale entries.
     #[must_use]
     pub fn get(&self, id: &MirFunctionId) -> Option<&usize> {
         self.positions.get(id)
     }
 
-    /// Resolve an id against the function set this index was built for.
+    /// Resolve an ID against the function set this index was built for.
+    /// Returns `None` for an unknown ID, an out-of-range position, or a position now
+    /// occupied by a different ID. A stale index is not repaired by searching.
     #[must_use]
     pub fn function<'a>(
         &self,
@@ -280,7 +365,8 @@ impl MirFunctionIndex {
         functions.get(position).filter(|function| function.id == id)
     }
 
-    /// Mutable variant of [`Self::function`].
+    /// Mutable variant of [`Self::function`], with the same miss/stale-position behavior.
+    /// If the caller changes the function's ID, rebuild the index before later lookups.
     #[must_use]
     pub fn function_mut<'a>(
         &self,
@@ -301,10 +387,13 @@ impl MirFunctionIndex {
 /// they need ID lookup.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MirProgram {
+    /// Function bodies in deterministic presentation order; empty is a valid program.
+    /// IDs must be unique, but need not be dense or match positions.
     pub functions: Vec<MirFunction>,
 }
 
 impl MirProgram {
+    /// Construct an empty program without a validation context or entry function.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -312,12 +401,15 @@ impl MirProgram {
         }
     }
 
+    /// Build a lookup index for the current function order.
+    /// Rebuild after removal/reordering; record appends through `MirFunctionIndex::insert`.
     #[must_use]
     pub fn function_index(&self) -> MirFunctionIndex {
         MirFunctionIndex::for_functions(&self.functions)
     }
 
     /// O(1) lookup through a caller-owned index built for this program.
+    /// Returns `None` on an unknown ID or stale position; does not search or repair the index.
     #[must_use]
     pub fn indexed_function(
         &self,
@@ -328,6 +420,7 @@ impl MirProgram {
     }
 
     /// Mutable lookup through a caller-owned index built for this program.
+    /// Returns `None` on an unknown ID or stale position. Changing an ID invalidates the index.
     #[must_use]
     pub fn indexed_function_mut(
         &mut self,
@@ -338,19 +431,18 @@ impl MirProgram {
     }
 
     /// Derive the next unused function id from a function set: `max + 1`,
-    /// or `0` when the set is empty. This is the workspace's only
-    /// function-id allocator; the checked overflow policy cannot be bypassed
-    /// by a copy.
+    /// or `0` when the set is empty. Producers should use this allocator
+    /// rather than assuming function IDs equal vector positions.
     ///
-    /// Named debt: every call scans the set, so allocation is O(N), and the
-    /// merge/specialization loops allocate inside a loop. Swap trigger: seed
-    /// a counter inside this function alone (never a `MirProgram` counter
-    /// field — public fields, serde, and hand-pushed ids make that worse)
-    /// when profiling implicates merge/monomorphize, or a package with ≥10³
-    /// linked functions exists.
+    /// Every call scans the set in O(N) time and does not reserve the result.
+    /// Insert the function before allocating again. Scanning tolerates public
+    /// vector mutation and deserialized IDs without a stale stored counter;
+    /// reconsider a seeded allocator if profiling shows repeated scans dominate
+    /// large package merging or specialization. Gaps below the maximum are not reused.
     ///
     /// # Errors
-    /// Returns [`MirFunctionIdOverflow`] when no function id remains.
+    /// Returns [`MirFunctionIdOverflow`] when the maximum existing ID is `u32::MAX`;
+    /// lower gaps do not make that allocation succeed.
     pub fn allocate_function_id(
         functions: &[MirFunction],
     ) -> Result<MirFunctionId, MirFunctionIdOverflow> {
@@ -373,30 +465,43 @@ impl MirProgram {
 /// reachability is expressed by terminator target IDs rather than by adjacency.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirFunction {
+    /// Function identity, unique within the containing program.
     pub id: MirFunctionId,
+    /// Source definition when present; `None` for a source-less entry or synthetic body.
+    /// Absence alone does not classify device role or visibility.
     pub source: Option<DefId>,
+    /// Interned display name, or `None` for an unnamed synthetic function.
     pub name: Option<Symbol>,
+    /// Parameters in call-signature order; empty for a zero-argument function.
     pub params: Vec<MirParam>,
+    /// Addressable slots, including synthetic storage. Parameter slots may recur here
+    /// with the same semantic type; conflicting types and duplicate local declarations are invalid.
     pub locals: Vec<MirLocal>,
+    /// Declared compiler temporaries, scoped to this function and independent of local IDs.
     pub temps: Vec<MirTemp>,
+    /// Blocks in presentation order. Valid bodies include `bb0`; edges use IDs, not adjacency.
     pub blocks: Vec<MirBlock>,
+    /// Normal-exit type, resolved through the matching semantic type table.
     pub return_ty: MirType,
+    /// Alternate-exit payload type; `None` means the function has no failable exit.
     pub error_ty: Option<MirType>,
     /// Source async posture, including legacy `@ futura`.
     pub is_async: bool,
     /// Source stream posture, including legacy `@ cursor`.
     pub is_generator: bool,
-    /// Shader stage assigned from `@ kernel`/`@ vertex`/`@ fragment` during
-    /// HIR→MIR lowering. Ordinary synthetic helpers stay `None`; synthetic
-    /// kernel closures carry `Compute` explicitly for the device boundary.
+    /// Shader stage attached to this body from source stage annotations when applicable.
+    /// `None` means no stage is attached here; separate device metadata may still classify
+    /// a synthetic helper. This field alone proves neither visibility nor launch eligibility.
     pub shader_stage: Option<MirKernelShaderStage>,
+    /// Source byte range used for function-level diagnostics, including synthesized bodies.
     pub span: Span,
 }
 
 impl MirFunction {
     /// O(1) lookup when `id.0` matches the dense vector index (the common
     /// lowering allocation order). Falls back to a linear scan when IDs are
-    /// sparse or reordered.
+    /// sparse or reordered. Returns `None` if no block has this ID; duplicates are
+    /// invalid MIR and this lookup does not diagnose them.
     #[must_use]
     pub fn block_by_id(&self, id: MirBlockId) -> Option<&MirBlock> {
         if let Some(block) = self.blocks.get(id.0 as usize)
@@ -419,17 +524,21 @@ impl MirFunction {
 
 /// Shallow ownership encoding for MIR parameter modes.
 ///
-/// The serde labels preserve the pre-D-14 wire spellings while the Rust
+/// Serde labels retain the existing serialized mode names while the Rust
 /// variants mirror [`radix_types::SemanticParamMode`] plus compiler-owned lane
-/// binding markers.
+/// binding markers. This records access posture; it does not itself enforce borrowing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirParamMode {
+    /// Value parameter whose binding belongs to the callee.
     #[serde(rename = "Owned")]
     Owned,
+    /// Shared borrow (`de`); serialized as `De` for compatibility.
     #[serde(rename = "De")]
     Ref,
+    /// Mutable borrow (`in`); serialized as `In` for compatibility.
     #[serde(rename = "In")]
     MutRef,
+    /// Ownership transfer (`ex`); serialized as `Ex` for compatibility.
     #[serde(rename = "Ex")]
     Move,
     /// Compiler-injected `@ nucleum lane` position parameter.
@@ -443,10 +552,15 @@ pub enum MirParamMode {
 /// Function parameter bound to the local slot that carries its runtime value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirParam {
+    /// Function-local slot initialized by this parameter; parameter order defines argument order.
     pub local: MirLocalId,
+    /// Interned source/display name, or `None` for an unnamed injected parameter.
     pub name: Option<Symbol>,
+    /// Parameter value type in the accompanying type table.
     pub ty: MirType,
+    /// Access or compiler-injected lane posture retained from lowering.
     pub mode: MirParamMode,
+    /// Source byte range for parameter diagnostics.
     pub span: Span,
 }
 
@@ -456,18 +570,26 @@ pub struct MirParam {
 /// identity across statements or blocks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirLocal {
+    /// Storage identity within this function, separate from temporary IDs.
     pub id: MirLocalId,
+    /// Interned binding name, or `None` for unnamed synthetic storage.
     pub name: Option<Symbol>,
+    /// Declared semantic value type; a shared-cell slot uses its content type.
     pub ty: MirType,
+    /// Whether lowering marks the binding writable; not a shader-I/O role inference.
     pub mutable: bool,
+    /// Source byte range of the binding or its synthetic origin.
     pub span: Span,
 }
 
 /// Compiler-created temporary storage with a known semantic type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirTemp {
+    /// Temporary-storage identity within this function, not a statement-value ID.
     pub id: MirTempId,
+    /// Type of values stored in the slot.
     pub ty: MirType,
+    /// Source byte range of the computation that required this slot.
     pub span: Span,
 }
 
@@ -488,16 +610,22 @@ pub enum MirShaderIoRole {
 /// Basic block: straight-line statements followed by exactly one terminator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirBlock {
+    /// Block identity within the function; `MirBlockId(0)` denotes entry.
     pub id: MirBlockId,
+    /// Operations in execution order; empty blocks still execute their terminator.
     pub statements: Vec<MirStatement>,
+    /// Sole block exit; no fall-through to the next block in the vector is implied.
     pub terminator: MirTerminator,
+    /// Source byte range associated with this block for diagnostics.
     pub span: Span,
 }
 
 /// Side-effecting or value-defining operation that does not choose CFG edges.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirStatement {
+    /// Operation to perform before the next statement or block terminator.
     pub kind: MirStatementKind,
+    /// Source byte range used for errors in this operation.
     pub span: Span,
 }
 
@@ -507,21 +635,34 @@ pub struct MirStatement {
 /// terminators because success and alternate-exit paths split control flow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirStatementKind {
+    /// Compute a typed value and store it; its value ID becomes available after this statement.
     Assign {
+        /// Storage destination, whose type must accept the computed value.
         place: MirPlace,
+        /// Computation checked before its ID is published to later statements in this block.
         value: MirValue,
     },
+    /// Invoke a non-failable callable. Alternate-exit callees require `TryCall` instead.
     Call {
+        /// Result place; `None` is accepted for unit/never results, not arbitrary value discards.
         destination: Option<MirPlace>,
+        /// Callable with no alternate-exit type.
         callee: MirCallee,
+        /// Explicit arguments in signature order; empty for a zero-argument call.
         args: Vec<MirOperand>,
     },
+    /// Invoke a compiler-known operation with intrinsic-specific validation and effects.
     RuntimeCall {
+        /// Result place, or `None` for an intrinsic with no stored result.
         destination: Option<MirPlace>,
+        /// Intrinsic and its explicit typed arguments; capability remains consumer-specific.
         call: MirRuntimeCall,
     },
+    /// Build an aggregate directly into a destination without defining a `MirValueId`.
     Construct {
+        /// Place receiving the aggregate; its type must accept `aggregate.ty`.
         destination: MirPlace,
+        /// Construction family, result type, and field operands.
         aggregate: MirAggregate,
     },
 }
@@ -529,7 +670,9 @@ pub enum MirStatementKind {
 /// Block-final control-flow operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirTerminator {
+    /// Exit behavior and any explicit CFG successors.
     pub kind: MirTerminatorKind,
+    /// Source byte range used for errors in this exit or its operands.
     pub span: Span,
 }
 
@@ -540,36 +683,59 @@ pub struct MirTerminator {
 /// from `Return` so alternate-exit typing remains visible after HIR lowering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirTerminatorKind {
+    /// Normal function exit; `None` carries no value and is valid for unit-like, async,
+    /// or generator returns under the validator's return rules.
     Return(Option<MirOperand>),
-    /// End the current thread lane, not the containing function.
+    /// End the current thread lane, not the containing function. Structural validation
+    /// currently rejects this form as pending lowering; representation is not admission.
     ReturnThread,
+    /// Alternate exit carrying the function's declared error payload; invalid without `error_ty`.
     ReturnError(MirOperand),
+    /// Invoke a failable callable and select the normal or error continuation.
     TryCall {
+        /// Normal-result place; `None` only when the normal return needs no stored value.
         destination: Option<MirPlace>,
+        /// Callable whose signature declares an alternate-exit payload type.
         callee: MirCallee,
+        /// Explicit arguments in signature order, shared by both continuations.
         args: Vec<MirOperand>,
+        /// Success successor in the current function, after the normal result is stored.
         ok_block: MirBlockId,
+        /// Place receiving the alternate-exit payload before the error edge is taken.
         error_place: MirPlace,
+        /// Error successor in the current function.
         error_block: MirBlockId,
     },
+    /// Unconditional edge to a block in the current function.
     Goto(MirBlockId),
+    /// Boolean condition selecting one of two explicit successors.
     Branch {
+        /// Boolean operand available at this block exit.
         condition: MirOperand,
+        /// Successor when `condition` is true.
         then_block: MirBlockId,
+        /// Successor when `condition` is false.
         else_block: MirBlockId,
     },
+    /// Constant dispatch with an explicit fallback; empty cases always take `default`.
     Switch {
+        /// Operand compared against case constants.
         value: MirOperand,
+        /// Constant/target pairs in stored order; empty means only the default edge is used.
         cases: Vec<MirSwitchCase>,
+        /// Successor when no case matches; required even when cases appear exhaustive.
         default: MirBlockId,
     },
+    /// No normal continuation; execution reaching this marker is not a successful return.
     Unreachable,
 }
 
 /// One constant-dispatch edge for `Switch`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirSwitchCase {
+    /// Constant compared with the switch operand; symbols use the program's interner.
     pub value: MirConstant,
+    /// Successor in the current function when the constant matches.
     pub target: MirBlockId,
 }
 
@@ -580,33 +746,49 @@ pub struct MirSwitchCase {
 /// MIR cannot smuggle unsequenced data dependencies into later phases.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirValue {
+    /// Statement-result identity available to later uses in this block, not a storage slot.
     pub id: MirValueId,
+    /// Computation whose operands must be available at this statement.
     pub kind: MirValueKind,
+    /// Declared result type checked against the computation and assignment destination.
     pub ty: MirType,
+    /// Source byte range used for computation/type diagnostics.
     pub span: Span,
 }
 
 /// Computation shapes that produce a `MirValue`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirValueKind {
+    /// Read an operand as a typed statement value.
     Operand(MirOperand),
+    /// Create a closure value pairing a same-program body with a captured environment.
     Closure(MirClosureValue),
+    /// Apply one scalar/unary operation; valid operand and result types depend on the operator.
     Unary {
+        /// Operation selecting operand/result type and runtime rules.
         op: MirUnOp,
+        /// Input read by the operation.
         operand: MirOperand,
     },
+    /// Apply a binary operation to already-lowered inputs; this node does not create CFG edges.
     Binary {
+        /// Operation applied after source evaluation order has been made explicit.
         op: MirBinOp,
+        /// Left input in operator order.
         lhs: MirOperand,
+        /// Right input in operator order.
         rhs: MirOperand,
     },
+    /// Perform an explicit nullable-value operation.
     Option(MirOptionOp),
     /// Runtime extent of one axis of a tensor (`numerus`). Scalar and
     /// device-legal: a kernel reads a runtime-shaped tensor's extent through
     /// this value (never through a list). Emitters map it to a per-axis
     /// scalar launch argument.
     TensorExtent {
+        /// Tensor whose runtime shape provides the extent.
         tensor: MirOperand,
+        /// Zero-based axis; must be within the tensor rank.
         axis: u32,
     },
 }
@@ -618,23 +800,31 @@ pub enum MirValueKind {
 /// evaluation order without recovering it from nested syntax.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirOperand {
+    /// Read the location obtained by resolving the place and its projections.
     Place(MirPlace),
+    /// Read an entire declared temporary, equivalent to an unprojected temporary place.
     Temp(MirTempId),
+    /// Read an assignment result already defined in this block; never a cross-block SSA use.
     Value(MirValueId),
+    /// Use a literal or symbolic constant without allocating a storage slot.
     Constant(MirConstant),
 }
 
 /// Assignable or projectable storage location.
 ///
-/// A place starts from a local or temp and then applies field, variant-field, or
-/// index projections. Validation owns the type walk through those projections.
+/// A place starts from a local or temp and applies projections in order. The matching
+/// validation context supplies field/capture schemas and type information for that walk;
+/// the node alone does not prove the place is writable, initialized, or in bounds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirPlace {
+    /// Function-scoped storage slot from which projection begins.
     pub base: MirPlaceBase,
+    /// Projection steps applied left to right; empty denotes the entire base slot.
     pub projections: Vec<MirProjection>,
 }
 
 impl MirPlace {
+    /// Refer to an entire local slot with no projections; does not check its declaration.
     #[must_use]
     pub fn local(id: MirLocalId) -> Self {
         Self {
@@ -643,6 +833,7 @@ impl MirPlace {
         }
     }
 
+    /// Refer to an entire temporary slot with no projections; does not allocate storage.
     #[must_use]
     pub fn temp(id: MirTempId) -> Self {
         Self {
@@ -693,8 +884,9 @@ impl MirAggregateKind {
 }
 
 impl MirAggregateFields {
-    /// Flattened operand list for an aggregate construction, regardless of field shape.
-    /// For `Keyed`, both key and value operands are included in storage order.
+    /// Allocate a flat list of borrowed operands without evaluating them or expanding spreads.
+    /// Ordered/named entries retain storage order; keyed entries contribute key then value.
+    /// Empty fields return an empty vector; field names are not included.
     #[must_use]
     pub fn operands(&self) -> Vec<&MirOperand> {
         match self {
@@ -729,7 +921,9 @@ impl MirAggregateFields {
 /// Root storage namespace for a `MirPlace`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirPlaceBase {
+    /// A parameter, source binding, or synthetic local in the current function.
     Local(MirLocalId),
+    /// A compiler temporary declared by the current function.
     Temp(MirTempId),
 }
 
@@ -739,36 +933,49 @@ pub enum MirPlaceBase {
 /// alone are not globally unique across enum constructors.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirProjection {
+    /// Named field resolved using the current place type and context field schema.
     Field(Symbol),
+    /// Payload field qualified by its constructor definition, not the parent enum.
     VariantField {
+        /// Variant constructor definition used to disambiguate payload field names.
         variant: DefId,
+        /// Payload field symbol in the matching interner.
         field: Symbol,
     },
+    /// Capture slot resolved through the environment metadata and captured source definition.
     ClosureCapture {
+        /// Environment metadata describing the capture layout.
         environment: MirClosureEnvironmentId,
+        /// Captured binding definition, not a numeric capture-slot position.
         source: DefId,
     },
     /// Content of a shared cell built by [`MirAggregateKind::SharedCell`].
     /// Type-preserving: a local that holds a cell is typed with the cell's
     /// content type, and this projection reads or writes that content.
     SharedCell,
+    /// Dynamic collection/tensor index; the consumer must retain the required bounds check.
     Index(MirOperand),
-    /// An [`MirProjection::Index`] whose operand the checker proved
+    /// A [`MirProjection::Index`] whose operand the checker proved
     /// `0 <= i < bound` at the access: the live length of a
     /// list or text, or each axis extent of a tensor for its own coordinate.
     /// Same meaning and same operand as `Index`; a consumer may omit the
     /// bounds check and must never derive a proof of its own. Only checker
     /// proofs reach it; a consumer that ignores proofs treats it as `Index`.
     ProvenIndex(MirOperand),
+    /// Zero-based literal vector lane; validity depends on the vector's declared width.
     VectorLane(u8),
+    /// Zero-based literal row/column pair; validity depends on the matrix shape.
     MatrixCell {
+        /// Zero-based row, required to be within the literal matrix shape.
         row: u8,
+        /// Zero-based column, required to be within the literal matrix shape.
         column: u8,
     },
 }
 
 impl MirProjection {
-    /// The index operand of an [`Self::Index`] or [`Self::ProvenIndex`].
+    /// Borrow the operand of an [`Self::Index`] or [`Self::ProvenIndex`].
+    /// Returns `None` for every non-index projection, including vector lanes and matrix cells.
     #[must_use]
     pub fn index_operand(&self) -> Option<&MirOperand> {
         match self {
@@ -787,18 +994,30 @@ impl MirProjection {
 /// Literal values embedded directly in MIR.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirConstant {
+    /// Signed integer literal carried exactly in 64 bits.
     Int(i64),
     /// Unsigned integer literal (`numerus<u64>` magnitude; never sign-encoded).
     UInt(u64),
+    /// Floating literal in the `f64` carrier. Derived equality uses floating comparison,
+    /// not bit equality: signed zeros compare equal, and NaNs do not compare equal to themselves.
     Float(f64),
+    /// Text literal symbol resolved in the program's interner.
     String(Symbol),
+    /// ASCII literal symbol; distinct from a text literal despite sharing interned storage.
     Ascii(Symbol),
+    /// Boolean literal.
     Bool(bool),
+    /// Absent nullable payload (`nihil`), distinct from a unit result.
     Nil,
+    /// Unit (`vacuum`) literal with no payload.
     Unit,
+    /// Owned byte sequence; empty is the empty byte literal.
     Octeti(Vec<u8>),
+    /// Interned regular-expression source and optional interned flags; not a compiled matcher.
     Regex {
+        /// Pattern text in the accompanying interner.
         pattern: Symbol,
+        /// Interned flags text; `None` means no explicit flags.
         flags: Option<Symbol>,
     },
     /// Reference to a lowered MIR function (closure or top-level callable).
@@ -806,24 +1025,32 @@ pub enum MirConstant {
     /// Compiler-owned shape-derived scalar preserved across AIR→MIR: the
     /// element count of a tensor shape (`axis: None`) or the extent of one
     /// axis, carried symbolically when the shape contains `Param` dims.
-    /// Constant-folds to `MirConstant::Float` at lowering when every dim is
-    /// literal; full substitution of the concrete value at call sites is a
-    /// later (Phase-4) codegen step, so validation only needs it to type as
-    /// a float scalar.
+    /// Symbolic terms are substituted during generic instantiation/finalization in lowering.
+    /// `crate::generic::fold_shape_size_constant` normally folds to `Float`, but folds a bare
+    /// bound size parameter without an axis to `Int`. A surviving `ShapeSize` is typed as a
+    /// float scalar by validation, not as an integer index.
     ShapeSize {
+        /// Shape term in the matching index arena; may still contain generic dimensions.
         shape: IndexId,
+        /// `None` requests the element-count product. `Some(i)` requests an axis extent;
+        /// folding accepts negative axes relative to the end, but runner evaluation of a
+        /// surviving constant requires a non-negative axis.
         axis: Option<i64>,
     },
-    /// Exact integer literal of the unbounded `inf` width (inf-delivery
-    /// rulings 34, 46): the canonical decimal digits (`-` sign for negatives,
-    /// no leading zeros, no `+`, no separators). Appended so the positional
+    /// Exact integer literal of the unbounded `inf` width, stored as
+    /// canonical decimal digits (`-` sign for negatives,
+    /// no leading zeros, no `+`, no separators). Producers must supply that encoding;
+    /// this data constructor does not parse it. Appended so the positional
     /// serde index of every earlier variant is unchanged (an FMIR image reads
     /// back by position). Lowering emits it only for a value outside the
-    /// `i64`/`u64` constants (a value that fits those stays `Int`/`UInt`),
-    /// but every consumer must read it as an exact integer of any size.
+    /// `i64`/`u64` constants (a value that fits those stays `Int`/`UInt`);
+    /// parse failure in lowering preserves the original digits for downstream rejection.
+    /// Consumers must preserve exactness, subject to their explicit resource limits.
     Magnus(String),
 }
 
+// This marker does not alter derived floating-point `PartialEq`: NaNs remain
+// non-reflexive, and construction here does not exclude them.
 impl Eq for MirConstant {}
 
 impl std::hash::Hash for MirConstant {
@@ -856,18 +1083,24 @@ impl std::hash::Hash for MirConstant {
 /// Unary operation lowered into MIR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirUnOp {
+    /// Arithmetic negation under the operand/result numeric type rules.
     Neg,
+    /// Boolean negation.
     Not,
+    /// Bitwise integer complement; width interpretation follows the numeric type.
     BitNot,
+    /// Test whether the operand is the absent nullable value.
     IsNil,
+    /// Test whether the operand is present.
     IsNotNil,
-    /// Floating-point square root (register vector longitudo / normalizata).
+    /// Numeric square root, also used by register-vector norms. The runner rejects negative
+    /// inputs; the tag alone is not proof that an operand is in the accepted domain.
     Sqrt,
-    /// Rectified linear unit: max(0, x). No domain constraints beyond finite input.
+    /// Rectified linear unit: `max(0, x)` under the consumer's numeric carrier rules.
     Relu,
-    /// Gaussian Error Linear Unit using the tanh approximation:
-    /// 0.5*x*(1+tanh(√(2/π)*(x+0.044715*x³))). Error < 1e-6 vs exact Gelu.
-    /// All finite f32 inputs are valid. No domain constraints beyond finite input.
+    /// Gaussian error linear unit using the tanh approximation:
+    /// `0.5*x*(1+tanh(sqrt(2/pi)*(x+0.044715*x^3)))`.
+    /// This names the approximation, not an accuracy guarantee against exact GELU.
     Gelu,
     /// Hyperbolic tangent: tanh(x). All finite f32 inputs valid.
     Tanh,
@@ -877,35 +1110,53 @@ pub enum MirUnOp {
     /// Natural logarithm: ln(x). Domain: x > 0.
     /// Negative/zero inputs and non-finite results are rejected per the domain policy.
     Log,
-    /// Half-precision round trip (GI3-1 contract amendment, task):
-    /// `f16_round(x) = half_to_f32(f32_to_f16_rn(x))` — round-to-nearest-even
-    /// through f16, matching the pinned comparator's K/V-cache register
-    /// rounding (`kv_f16_round`). All finite f32 inputs are valid; the
-    /// result is the nearest f16-representable value (with f16 subnormals).
+    /// Half-precision round trip: round to binary16 with round-to-nearest-even,
+    /// then widen back to the floating carrier, retaining binary16 subnormals.
+    /// Rounding can overflow binary16 even when the input is finite.
     F16Round,
 }
 
 /// Binary operation lowered into MIR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirBinOp {
+    /// Addition; the semantic types distinguish numeric and other supported additions.
     Add,
+    /// Arithmetic subtraction.
     Sub,
+    /// Arithmetic multiplication.
     Mul,
+    /// Floor division for integers, floating division for floating operands.
     Div,
+    /// Remainder corresponding to floor division for integer operands.
     Mod,
+    /// Equality comparison under the operand type's equality rules.
     Eq,
+    /// Negated equality comparison.
     NotEq,
+    /// Strict less-than comparison.
     Lt,
+    /// Strict greater-than comparison.
     Gt,
+    /// Less-than-or-equal comparison.
     LtEq,
+    /// Greater-than-or-equal comparison.
     GtEq,
+    /// Boolean conjunction of explicit inputs; source short-circuit control flow is
+    /// lowered separately.
     And,
+    /// Boolean disjunction of explicit inputs; this tag does not encode a lazy expression tree.
     Or,
+    /// Nullable fallback; complex/lazy source evaluation must already be sequenced in MIR.
     Coalesce,
+    /// Bitwise integer intersection.
     BitAnd,
+    /// Bitwise integer union.
     BitOr,
+    /// Bitwise integer exclusive-or.
     BitXor,
+    /// Left shift under the operand type's bit/width rules.
     Shl,
+    /// Right shift under the operand type's bit/width rules.
     Shr,
 }
 
@@ -916,16 +1167,26 @@ pub enum MirBinOp {
 /// signatures when the callee is known but not represented by a MIR ID.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirCallee {
+    /// Direct function body in this program, resolved by function ID rather than position.
     Function(MirFunctionId),
+    /// Semantic callable, including externals, resolved through definition/signature metadata.
     Definition {
+        /// Callable definition resolved through the context's signatures/external identities.
         source: DefId,
+        /// Explicit semantic type arguments in declaration order; empty means none are supplied.
         type_args: Vec<MirType>,
     },
+    /// Statically known captured closure with its explicit hidden environment.
     Closure(MirClosureCallee),
+    /// Indirect callable operand whose semantic function type supplies its signature.
+    /// A zero-argument `TryCall` also admits an array-typed stepped-cursor settle; the
+    /// cursor runtime then supplies its pending error or a unit result.
     Value(MirOperand),
 }
 
 impl MirCallee {
+    /// Refer to a semantic callable with no explicit type arguments.
+    /// Resolution/signature metadata for `source` must accompany the program.
     #[must_use]
     pub fn definition(source: DefId) -> Self {
         Self::Definition {
@@ -934,6 +1195,8 @@ impl MirCallee {
         }
     }
 
+    /// Refer to a semantic callable with type arguments in parameter declaration order.
+    /// An empty vector is equivalent to `definition`; arity and substitution are checked later.
     #[must_use]
     pub fn definition_with_type_args(source: DefId, type_args: Vec<MirType>) -> Self {
         Self::Definition { source, type_args }
@@ -947,15 +1210,20 @@ impl MirCallee {
 /// type policy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirRuntimeCall {
+    /// Operation-specific contract used by validation and executor capability checks.
     pub intrinsic: MirIntrinsic,
+    /// Explicit inputs in the intrinsic's required order; empty only for zero-argument operations.
     pub args: Vec<MirOperand>,
+    /// Declared result type, even for unit-returning calls with no destination.
     pub return_ty: MirType,
 }
 
 /// Runtime extent equality checked at a typed tensor boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirShapeRelation {
+    /// First extent expression, evaluated against the enclosing runtime call's arguments.
     pub left: MirShapeExpr,
+    /// Expression required to equal `left`; the relation is symmetric.
     pub right: MirShapeExpr,
 }
 
@@ -964,37 +1232,56 @@ pub struct MirShapeRelation {
 /// the explicit call arguments and is never part of an instance key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirShapeBinding {
+    /// Zero-based ordinal in the callee's generic descriptor, not an argument index.
     pub parameter: u32,
+    /// Runtime expression supplying that dimension without specializing its instance key.
     pub witness: MirShapeExpr,
 }
 
-/// A shape expression evaluated against the explicit operands of its enclosing
-/// `TensorShapeCheck` call. Argument indexes are therefore independent of
-/// source local IDs and work for call, entry, and return boundaries.
+/// An extent expression evaluated against the explicit operands of an enclosing
+/// `TensorShapeCheck` or `TensorShapeSize` call. Argument indexes are independent of
+/// source local IDs and work for call, entry, and return boundaries. Runtime extent
+/// arithmetic is checked; constructing this enum does not prove its operands are valid.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirShapeExpr {
+    /// Fixed non-negative extent independent of runtime operands.
     Literal(u64),
     /// Product of tensor extents for a whole-shape element count. The empty
     /// product is one, matching rank-zero tensors.
     Product(Vec<Self>),
+    /// Extent read from one scalar operand in the enclosing runtime call.
     ScalarArgument {
+        /// Zero-based index into the enclosing runtime call's explicit operands.
         argument: u32,
     },
+    /// Extent of one zero-based tensor axis in an explicit call operand.
     TensorAxis {
+        /// Zero-based index of the tensor operand in the enclosing call.
         argument: u32,
+        /// Zero-based axis of that tensor.
         axis: u32,
     },
+    /// Extent of a tensor reached through named fields of an explicit call operand.
     TensorFieldAxis {
+        /// Zero-based index of the record/struct operand in the enclosing call.
         argument: u32,
+        /// Field path from that operand to the tensor; empty uses the operand itself.
         fields: Vec<Symbol>,
+        /// Zero-based axis of the reached tensor.
         axis: u32,
     },
+    /// Extent plus a signed offset; runtime evaluation must reject overflow or a negative result.
     Affine {
+        /// Non-negative extent expression before adjustment.
         base: Box<Self>,
+        /// Signed adjustment applied with checked extent arithmetic.
         offset: i128,
     },
+    /// Exact extent division, not truncation; zero divisors and non-divisible values are invalid.
     Divide {
+        /// Extent required to be exactly divisible.
         numerator: Box<Self>,
+        /// Nonzero literal divisor; validation rejects zero.
         divisor: u64,
     },
 }
@@ -1004,7 +1291,9 @@ pub enum MirShapeExpr {
 /// existing recoverable-error route.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirShapeCheck {
+    /// Required extent equalities; empty means no equality obligations.
     pub relations: Vec<MirShapeRelation>,
+    /// Generic dimensions inferred from runtime witnesses; empty means no such bindings.
     pub size_bindings: Vec<MirShapeBinding>,
 }
 
@@ -1012,9 +1301,14 @@ impl MirShapeCheck {
     /// Whether the checked equalities connect these two runtime witnesses.
     /// Only `relations` are walked; `size_bindings` are not consulted, so a
     /// caller that wants a binding to mediate passes its `witness` as an
-    /// endpoint.
+    /// endpoint. Equality here is structural and includes the reflexive case even
+    /// when `relations` is empty. This is graph reachability, not arithmetic simplification
+    /// or proof that a runtime check executed. It allocates a visited list and terminates on
+    /// cycles.
     #[must_use]
     pub fn proves_equal(&self, left: &MirShapeExpr, right: &MirShapeExpr) -> bool {
+        // Treat recorded equalities as undirected edges. Structural witnesses can be
+        // connected transitively without pretending to solve their arithmetic expressions.
         let mut reached = vec![left];
         let mut cursor = 0;
         while cursor < reached.len() {
@@ -1045,34 +1339,42 @@ impl MirShapeCheck {
 /// Compiler-owned edge resolution selected by `tensor.limes<Policy>()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirBuiltinEdgePolicy {
+    /// Clamp an out-of-range coordinate to the nearest valid edge.
     Clamp,
+    /// Resolve an out-of-range coordinate by the built-in reflection policy.
     Reflect,
+    /// Resolve an out-of-range coordinate by the built-in periodic policy.
     Wrap,
 }
 
 /// Resolved edge-policy dispatch carried by a limes runtime call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirEdgePolicy {
+    /// Compiler-known coordinate remapping policy.
     Builtin(MirBuiltinEdgePolicy),
+    /// Resolved user policy helpers; signatures and types must match the limes contract.
     Custom {
+        /// Resolved policy definition identifying the user contract.
         policy_def: DefId,
+        /// Same-program coordinate-remapping helper required by the policy.
         remap: MirFunctionId,
+        /// Optional value-transform helper; `None` leaves the remapped element unchanged.
         transform: Option<MirFunctionId>,
     },
 }
 
-/// Device fault-delivery marker (U9-5): where a handled block opens, closes
+/// Device fault-delivery marker: where a handled block opens, closes
 /// and delivers queued kernel errors.
 ///
-/// The markers are runtime calls with no destination and no value. Only the
-/// MIR runner acts on them; every other executor treats them as no-ops. They
-/// are emitted only in a unit that declares a `⇥` kernel (the only source of a
-/// recoverable device fault), so a program without one never sees them.
+/// The markers are unit-returning runtime calls with no destination. The MIR runner
+/// uses them to manage queued fault delivery across handled-block boundaries. Their
+/// representation alone does not establish queued-delivery support in another executor;
+/// capability classification and marker handling remain executor responsibilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDeviceBlockOp {
     /// A handled block opens. One argument: the handler's error place, which
     /// receives a delivered error's text. `handler` is the `cape` block a
-    /// delivery jumps to. `omnia` selects `fac omnia` (queued) over plain
+    /// delivery jumps to in this function. `omnia` selects `fac omnia` (queued) over plain
     /// `fac` (a `⇥` kernel call waits at the call).
     Enter { omnia: bool, handler: MirBlockId },
     /// The innermost open block closes. `error_edge` marks the handler-entry
@@ -1088,7 +1390,9 @@ pub enum MirDeviceBlockOp {
 /// Zero arguments and unit result; independent of handled/failable blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirEligibilityScopeOp {
+    /// Open permission to select proven device variants during this execution scope.
     Enter,
+    /// Close the innermost active permission scope.
     Exit,
 }
 
@@ -1097,22 +1401,32 @@ pub enum MirEligibilityScopeOp {
 pub enum MirIntrinsic {
     /// Device fault-delivery marker; see [`MirDeviceBlockOp`].
     DeviceBlock(MirDeviceBlockOp),
+    /// Write one program value through the selected host diagnostic/output channel; returns unit.
     Diagnostic(MirDiagnosticKind),
+    /// Check a boolean with an optional message; a false condition follows the host abort policy.
     Assert,
+    /// Render arguments through an interned template and return `textus`.
     FormatString {
+        /// Interned template text interpreted by the runtime formatter.
         template: Symbol,
     },
-    /// `value ¶ "spec"` (D2.1): render one built-in value as `textus`.
+    /// `value ¶ "spec"`: render one built-in value as `textus`.
     ///
     /// `spec` is the validated spec literal's text; executors parse it with
     /// `radix_types::format_spec`. One argument; returns `textus`.
     FormatValue {
+        /// Interned, semantically validated format specification, not an expression operand.
         spec: Symbol,
     },
+    /// Convert a payload according to explicit type, policy, store, and recovery facts.
     Convert(MirConversion),
+    /// Compiler-owned collection operation; the shared operation catalog determines its signature.
     Collection(MirCollectionOp),
+    /// Compiler-owned atomic operation with operation-specific access and type requirements.
     Atomic(MirAtomicOp),
+    /// Abort program execution with a message rather than taking an alternate-exit edge.
     Panic,
+    /// Dispatch a resolved package or kernel service to the execution host.
     Provider(MirProvider),
     /// Open a stream `ad` conversation (Request frame + opaque handle).
     SermoOpen,
@@ -1120,6 +1434,7 @@ pub enum MirIntrinsic {
     SermoSetOpener,
     /// Operate on a compiler-owned live sermo directional view.
     Sermo(MirSermoOp),
+    /// Read one line through the host input boundary.
     ReadLine,
     /// Read all of stdin to EOF (`lege` with no line argument).
     ReadAll,
@@ -1127,7 +1442,8 @@ pub enum MirIntrinsic {
     Cede,
     /// Read one compiler-owned GPU execution builtin inside a device function.
     GpuBuiltin(MirKernelBuiltin),
-    /// Materialize a `@ cursor` call into a `lista<T>` for `itera ex` lowering.
+    /// Expose a `@ cursor` call as a `lista<T>`-typed stream for `itera ex` lowering;
+    /// the payload's `stepped` flag distinguishes lazy from materialized consumption.
     CursorStream(MirCursorStream),
     /// Gradient handle runtime operation (create, accumulate, read, zero).
     Gradient(MirGradientOp),
@@ -1135,13 +1451,12 @@ pub enum MirIntrinsic {
     ///
     /// Runner-dispatched type check on the runtime value's variant tag against
     /// a concrete valor-carried target type; never attempts extraction. The
-    /// MIR runner is the first systems-lane consumer of the `est`
-    /// variant-check surface (archived `docs/archived/est-variant-check/`);
-    /// device/application lanes fail closed on it.
+    /// MIR runner implements the tag check; other consumers must establish
+    /// their own capability rather than assuming MIR representation implies support.
     TypeCheck(MirTypeCheckOp),
     /// Runtime equality obligations for shape terms at tensor call, function
-    /// entry, or return boundaries. Other executors reject this until they
-    /// implement the same recoverable check.
+    /// entry, or return boundaries. A consumer without the same recoverable check must
+    /// reject this operation rather than silently omitting shape obligations.
     TensorShapeCheck(MirShapeCheck),
     /// Evaluate one runtime shape extent from explicit runtime operands.
     TensorShapeSize(MirShapeExpr),
@@ -1155,14 +1470,14 @@ pub enum MirIntrinsic {
     /// lowering assigned); then the `coalesce` identity operand when the
     /// source wrote one.
     ///
-    /// [`MirFilumForm::Declared`] is the ungrouped `sum` (SFR-5): the plan
+    /// [`MirFilumForm::Declared`] is the ungrouped `sum`: the plan
     /// pass resolves it to
     /// [`crate::kernel_plan::CollectionKernelPlan::DistributedSum`].
     /// [`MirFilumForm::Grid`] is the whole-grid reduction lane region
-    /// (C4-8): the plan pass resolves it to
+    /// declaration: the plan pass resolves it to
     /// [`crate::kernel_plan::CollectionKernelPlan::GridReduce`].
-    /// [`MirFilumForm::Nested`] is the reduction inside the BODY of a lane
-    /// region (gpu-reset rule 14.5); it validates like `Grid` but resolves
+    /// [`MirFilumForm::Nested`] is the reduction inside the body of a lane
+    /// region; it validates like `Grid` but resolves
     /// to no plan here — later lowering owns it.
     FilumReduce(MirFilumReduceOp),
     /// Ordered whole-source prefix operation. The runtime call is the typed
@@ -1170,24 +1485,24 @@ pub enum MirIntrinsic {
     /// Its arguments are the source tensor, term captures and helper, then
     /// one capture/helper pair per grouped key axis.
     Scan(MirScanOp),
-    /// Deep duplicate-then-own for the `copy` access marker (mutability
-    /// engine D-6): the lone argument is the source value; the result is an
+    /// Deep duplicate-then-own for the `copy` access marker: the lone argument
+    /// is the source value; the result is an
     /// independent deep copy of the same payload type — no container, field,
     /// or element storage is shared with the source, which stays live.
     /// Lowered at `copy` bind initialization and `copy` parameter entry.
     Duplicate,
-    /// A scalar operator applied per element over tensors (gpu-reset rule 15,
-    /// K4). Operands are tensors or scalars in the operator's own order (one
+    /// A scalar operator applied per element over tensors. Operands are
+    /// tensors or scalars in the operator's own order (one
     /// scalar broadcasts; two tensors have identical shapes); the result is a
-    /// tensor typed by `return_ty`. Each element is computed exactly as the
-    /// scalar operator would and stored under the result element type. Both
-    /// operands of `And`/`Or` and all three of `Select` are always evaluated.
-    /// The MIR runner is the reference; every other executor fails closed.
+    /// tensor typed by `return_ty`, except that whole-tensor equality yields a scalar.
+    /// Each lifted element follows the scalar operator and is stored under the result
+    /// element type. Both operands of `And`/`Or` and all three of `Select` are evaluated.
+    /// The MIR runner supplies reference behavior; consumers without it must reject the op.
     TensorLift(MirLiftOp),
     /// IEEE 754 pow (C99 Annex F) over two fractus operands, the correctly
     /// rounded core of fractus `potentia`/`power`. The runner evaluates the
-    /// host libm pow; other lanes reject it until the target carry (corpus
-    /// coverage F4, audit gap #11).
+    /// host libm pow; representing the operation does not establish support
+    /// in another executor.
     Pow,
     /// Resolve a lazy shifted tensor edge view; the single argument is the
     /// shifted receiver and the payload selects its built-in or user policy.
@@ -1212,26 +1527,44 @@ pub enum MirIntrinsic {
 /// and `And`/`Or` give a bool lane; both lanes are always evaluated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirLaneOp {
+    /// Per-lane addition.
     Add,
+    /// Per-lane subtraction.
     Sub,
+    /// Per-lane multiplication.
     Mul,
+    /// Floor division for integer lanes, IEEE division for floating lanes.
     Div,
+    /// Per-lane remainder corresponding to the scalar operator.
     Mod,
+    /// Convert integer lanes to the result float before division, preserving the zero-divisor trap.
     TrueDiv,
+    /// Larger lane under the scalar maximum rule.
     Max,
+    /// Smaller lane under the scalar minimum rule.
     Min,
+    /// Per-lane strict less-than comparison.
     Lt,
+    /// Per-lane strict greater-than comparison.
     Gt,
+    /// Per-lane less-than-or-equal comparison.
     LtEq,
+    /// Per-lane greater-than-or-equal comparison.
     GtEq,
+    /// Per-lane equality comparison yielding boolean lanes.
     Eq,
+    /// Per-lane negated equality comparison yielding boolean lanes.
     NotEq,
+    /// Boolean conjunction; both lane inputs are evaluated.
     And,
+    /// Boolean disjunction; both lane inputs are evaluated.
     Or,
 }
 
 impl MirLaneOp {
-    /// The plain binary operator the lane applies, when it is one.
+    /// Return the equivalent plain binary operator.
+    /// `None` denotes `TrueDiv`, `Max`, or `Min`, which need dedicated lowering in
+    /// `crate::lane_op`.
     #[must_use]
     pub fn bin_op(self) -> Option<MirBinOp> {
         match self {
@@ -1266,7 +1599,9 @@ pub enum MirVectorOp {
     /// `checked`, each lane is stored under the result element type with the
     /// integer store trap (an exact lane that leaves its range traps).
     Elementwise {
+        /// Scalar rule applied to matching lanes of the two operands.
         op: MirLaneOp,
+        /// Whether each integer result lane passes through the checked element store.
         checked: bool,
     },
     /// Lane-wise operator against one scalar operand (the peer is a
@@ -1275,12 +1610,16 @@ pub enum MirVectorOp {
     /// are always `[vector, scalar]`, whichever side the scalar was written.
     /// `checked` as for [`Self::Elementwise`].
     ElementwiseScalar {
+        /// Scalar rule applied to a vector lane and the peer scalar.
         op: MirLaneOp,
+        /// Reverse scalar/operator order while retaining `[vector, scalar]` operand storage order.
         scalar_first: bool,
+        /// Whether each integer result lane passes through the checked element store.
         checked: bool,
     },
     /// Lane-wise negation (`-v`); `checked` as for [`Self::Elementwise`].
     Negate {
+        /// Whether integer negation results pass through the checked element store.
         checked: bool,
     },
     /// Lane-wise boolean negation (`non m`) of a bool vector.
@@ -1290,15 +1629,19 @@ pub enum MirVectorOp {
     /// `[mask, then, else]`; then and else are each a vector of the mask's
     /// width or one scalar every lane shares. All three are evaluated.
     Select,
+    /// Dot product of same-width vectors, yielding one element-typed scalar.
     Dot,
+    /// Cross product of three-lane vectors, yielding a vector.
     Cross,
     /// Euclidean norm `sqrt(dot(v, v))` (`norm`), in the element type.
     Norm,
     /// Lane count (`longitudo`): the element count of the vector, an
-    /// integer constant once the width is literal (operator ruling
-    /// 2026-10-15, Q-X1).
+    /// integer constant once the width is literal.
     Count,
+    /// Normalize by the vector norm; the expander emits a zero vector when the norm is
+    /// at or below its `NORMALIZE_EPSILON` threshold, avoiding division by a near-zero norm.
     Normalized,
+    /// Create a zero-filled vector using the receiver's declared shape, not its runtime contents.
     Crea,
     /// Result lane `i` reads source lane `lanes[i]`.
     Swizzle(Vec<u8>),
@@ -1357,8 +1700,11 @@ impl MirVectorOp {
 /// compare the two whole tensors and yield one scalar `bivalens`, not a tensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirLiftOp {
+    /// Elementwise scalar addition.
     Add,
+    /// Elementwise scalar subtraction.
     Sub,
+    /// Elementwise scalar multiplication.
     Mul,
     /// Floor division on integers, IEEE on floats (`/`).
     Div,
@@ -1366,15 +1712,25 @@ pub enum MirLiftOp {
     Mod,
     /// True division (`÷`): integers convert to the result float first.
     TrueDiv,
+    /// Elementwise arithmetic negation.
     Neg,
+    /// Elementwise boolean negation.
     Not,
+    /// Elementwise equality yielding a boolean tensor.
     Eq,
+    /// Elementwise negated equality yielding a boolean tensor.
     NotEq,
+    /// Elementwise strict less-than comparison.
     Lt,
+    /// Elementwise strict greater-than comparison.
     Gt,
+    /// Elementwise less-than-or-equal comparison.
     LtEq,
+    /// Elementwise greater-than-or-equal comparison.
     GtEq,
+    /// Elementwise boolean conjunction; both input tensors are evaluated.
     And,
+    /// Elementwise boolean disjunction; both input tensors are evaluated.
     Or,
     /// `vel`: the fallback where the element is `nihil`.
     Coalesce,
@@ -1382,6 +1738,7 @@ pub enum MirLiftOp {
     Max,
     /// `⤓`: the smaller element.
     Min,
+    /// Elementwise selection from `[mask, then, else]`; all three operands are evaluated.
     Select,
     /// `a ≡ b` over two tensors: one verdict. True when both have the same
     /// shape and every element pair is `≡` (NaN is never `≡`); a shape
@@ -1461,14 +1818,23 @@ impl MirLiftOp {
 /// source family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirReduceOp {
+    /// Add term values.
     Sum,
+    /// Multiply term values.
     Product,
+    /// Select the greatest term value.
     Max,
+    /// Select the least term value.
     Min,
+    /// Return coordinates of a greatest term value.
     ArgMax,
+    /// Return coordinates of a least term value.
     ArgMin,
+    /// Conjunction of boolean terms.
     All,
+    /// Disjunction of boolean terms.
     Any,
+    /// Count true boolean terms, not all source elements unconditionally.
     Count,
 }
 
@@ -1493,18 +1859,18 @@ impl MirReduceOp {
 /// How a [`MirFilumReduceOp`] sits in its kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirFilumForm {
-    /// The ungrouped `sum` inside an ordinary kernel body (SFR-5): the
+    /// The ungrouped `sum` inside an ordinary kernel body: the
     /// declared distributed sum, frozen lane width, one workgroup per
     /// `lane_width` source elements.
     Declared,
-    /// The kernel's lane region (C4-8): the node IS the launch grid. The
+    /// The kernel's lane region: the node is the launch grid. The
     /// function takes the `Lane` builtin; `lane_width` is the workgroup size
     /// and out-of-range lanes contribute the identity.
     Grid,
-    /// The reduction node inside the BODY of a lane region (gpu-reset rule
-    /// 14.5): a `thread lane` reduce nested in an outer `thread lane` loop.
+    /// A reduction inside the body of a lane region: a `thread lane` reduce
+    /// nested in an outer `thread lane` loop.
     /// One workgroup per outer coordinate; lanes stride the inner extent in
-    /// chunks of `lane_width`. No stage 2, no launch split, and no `Lane`
+    /// chunks of `lane_width`. No second reduction stage, launch split, or `Lane`
     /// parameter of its own. Operands are exactly those of
     /// [`MirFilumForm::Grid`] (source, one extent per axis, optional
     /// identity, a function term's captures and function constant).
@@ -1523,32 +1889,32 @@ impl MirFilumForm {
     }
 }
 
-/// Filum reduction facts carried by [`MirIntrinsic::FilumReduce`] (SFR-5,
-/// C4-8): the operator, filum metadata (lane binder + workgroup lane width),
+/// Filum reduction facts carried by [`MirIntrinsic::FilumReduce`]:
+/// the operator, lane binder and workgroup lane width,
 /// the per-element binders, and the captured term-body MIR the per-lane
 /// inliner replays. The axis count is `coordinates.len()`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirFilumReduceOp {
     /// The reduction operator.
     pub op: MirReduceOp,
-    /// Declared distributed sum or whole-grid lane region.
+    /// Declared sum, whole-grid lane region, or nested lane-region reduction.
     pub form: MirFilumForm,
-    /// The `filum f` lane binder's source name (metadata for emitters).
+    /// The `filum f` lane binder's source name for emitter metadata; `None` carries no name.
     pub filum_binder: Option<Symbol>,
     /// The per-element term binder local the term body reads.
     pub term_binder: MirLocalId,
-    /// The term binder's source name.
+    /// The term binder's source name, or `None` for an implicit/unnamed element binder.
     pub term_binder_name: Option<Symbol>,
     /// The coordinate binder locals (one per source tensor axis).
     pub coordinates: Vec<MirFilumCoordinate>,
-    /// Workgroup lane width `W` (a power of two; tails fail closed at
+    /// Workgroup lane width `W` (a positive power of two; tails fail closed at
     /// admission for the declared form).
     pub lane_width: u32,
     /// The captured term-body MIR: per-element statements that produce the
-    /// `redde` term value into `term_result`. Empty for a term that is a
-    /// function (see [`Self::term_captures`]).
+    /// `redde` term value into `term_result`. Empty for an identity term that simply
+    /// reads the binder, or a function term (see [`Self::term_captures`]).
     pub term_body: Vec<MirStatement>,
-    /// A grid-form term that is a first-class MIR function (C4-8 U5):
+    /// A grid-form term that is a first-class MIR function:
     /// `Some(n)` when the term segment ends in a `MirConstant::Function`
     /// and the `n` operands before it are the values
     /// the term captures from before the node. The function's parameters are
@@ -1560,13 +1926,14 @@ pub struct MirFilumReduceOp {
     /// and a grid term with no body, whose term is the element binder).
     /// Group-key capture/function segments, when present, follow this segment.
     pub term_captures: Option<u32>,
-    /// The local the term value lands in at term-body exit.
+    /// Flat-body result local; for an identity term it is `term_binder`. The function-term
+    /// form also records the binder here, but obtains the value from the helper's return.
     pub term_result: MirLocalId,
     /// The type of the per-element term value.
     pub term_ty: MirType,
     /// Group-key functions and the literal result extents for a grouped sum
     /// or count. Each key has its own typed helper and explicit captures so
-    /// device lowering can validate every axis before selecting a bucket.
+    /// device lowering can validate every axis before selecting a bucket. `None` is ungrouped.
     pub group: Option<MirFilumGroupOp>,
 }
 
@@ -1595,7 +1962,9 @@ pub struct MirFilumGroupKey {
 /// source element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirScanTotal {
+    /// Store the accumulator after incorporating the current term.
     Inclusive,
+    /// Store the accumulator before incorporating the current term, starting from the identity.
     Exclusive,
 }
 
@@ -1618,12 +1987,15 @@ pub struct MirScanOp {
     /// Number of capture operands preceding the term helper function id.
     pub term_captures: u32,
     /// Finite grouped key axes, each with the proven key interval and helper.
+    /// `None` means one ungrouped prefix accumulation.
     pub group: Option<MirScanGroupOp>,
 }
 
 /// Finite key-domain facts and helpers for a grouped scan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirScanGroupOp {
+    /// Nonempty key axes in group-domain order, with one explicit capture/helper segment
+    /// per axis. Their Cartesian-product cardinality must fit the runtime `u64` carrier.
     pub axes: Vec<MirScanGroupAxis>,
 }
 
@@ -1632,7 +2004,8 @@ pub struct MirScanGroupOp {
 pub struct MirScanGroupAxis {
     /// Lowest valid key value, inclusive.
     pub min: i128,
-    /// Number of valid values beginning at `min`.
+    /// Positive number of valid values beginning at `min`; the inclusive maximum
+    /// `min + extent - 1` must fit `i128`, as checked by scan validation.
     pub extent: u64,
     /// The helper's integer return type.
     pub key_ty: MirType,
@@ -1640,22 +2013,21 @@ pub struct MirScanGroupAxis {
     pub captures: u32,
 }
 
-/// One coordinate binder of a filum declaration (SFR-5).
+/// One coordinate binder of a filum declaration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirFilumCoordinate {
     /// The coordinate's local (numerus; one per tensor axis).
     pub local: MirLocalId,
-    /// The coordinate binder's source name.
+    /// Interned coordinate name, or `None` when no source/display name is retained.
     pub name: Option<Symbol>,
 }
 
-// `Eq` marker for the plan-carried declaration facts — the same bitwise
-// equality stance `impl Eq for MirConstant` already takes for float-bearing
-// payloads; the kernel plan derives `Eq`.
+// Kernel plans require `Eq` for carried declarations. This marker leaves the
+// derived `PartialEq` comparison unchanged, including floating-point payloads.
 impl Eq for MirFilumReduceOp {}
 
-// Plan-carried MIR facts use the same bitwise equality stance as other
-// float-bearing MIR nodes; scan contracts themselves are structurally typed.
+// Scan contracts contain structurally comparable types and metadata, not
+// floating-point runtime values; plans retain them as equality-comparable facts.
 impl Eq for MirScanOp {}
 
 impl Eq for MirFilumCoordinate {}
@@ -1669,7 +2041,9 @@ impl Eq for MirFilumCoordinate {}
 /// are erased at Valor boxing time and are not checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirTypeCheckOp {
+    /// `true` for a matching tag test; `false` negates the tag comparison.
     pub positive: bool,
+    /// Concrete target type whose outer runtime variant is tested, not recursively extracted.
     pub ty: MirType,
 }
 
@@ -1681,50 +2055,83 @@ pub struct MirTypeCheckOp {
 /// per-parameter gradients through the `__faber_rt_v1_gradient_*` ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum MirGradientOp {
+    /// Allocate a zero-filled gradient handle from `[shape, rank, kind]` arguments.
+    /// The runner uses floating zero storage and does not read the kind operand.
     Create,
+    /// Add `[handle, data, shape, rank, scale]` into matching gradient storage.
+    /// The runner checks incoming shape/length but does not read the scale operand;
+    /// earlier cell updates may survive a later accumulation error.
     Accumulate,
+    /// Read `[handle]` as a fresh tensor snapshot; an unknown handle is a runtime error.
     Read,
+    /// Reset `[handle]` to floating zero without changing shape; returns unit.
+    /// An unknown handle is a runtime error.
     Zero,
 }
 
+/// Operations on a compiler-owned live conversation or its directional views.
+///
+/// Arguments and results are carried by the enclosing `MirRuntimeCall`; the host owns
+/// transport and resource effects. Close and resource-ID lookup retain failure state for
+/// paired flag/message operations used by the lowering-generated recovery sequence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirSermoOp {
+    /// Derive the outbound directional view of a live conversation.
     ViewMeus,
+    /// Derive the inbound directional view of a live conversation.
     ViewTuus,
+    /// Outbound send marker. The current runner returns unit without sending a frame at
+    /// this dispatch site; the tag alone is not evidence of transport delivery.
     Send,
     /// `meus.flush()`: push any pending outbound frames and keep the
     /// conversation open (Finish stays the close).
     Flush,
+    /// Finish the outbound conversation, distinct from merely flushing pending frames.
     Finish,
-    /// `s.close()` (D8.3): close the handle; `bivalens` says whether this
+    /// `s.close()`: close the handle; `bivalens` says whether this
     /// call closed it. A failure is kept for [`Self::CloseFailed`] and
     /// [`Self::CloseError`], which lowering reads right after.
     Close,
-    /// Whether the last `close()` on this conversation reported an error.
+    /// Whether the shared close/resource error mailbox contains an unconsumed message.
+    /// Resource-ID failures also set it; reading this flag does not clear it.
     CloseFailed,
-    /// The last `close()` error message (`textus`), taken.
+    /// Take the shared close/resource error message as `textus`. Empty text can mean
+    /// either no message or a stored empty message; inspect the failed flag first.
+    /// Taking either error accessor clears the shared mailbox.
     CloseError,
+    /// Receive one typed frame from the inbound view.
     Receive {
+        /// Resolved definition of the typed inbound frame to construct.
         frame: DefId,
     },
+    /// Expose received frames as a cursor using the resolved frame definition.
     Cursor {
+        /// Resolved definition of each frame produced by the conversation cursor.
         frame: DefId,
     },
+    /// Expose a conversation cursor to a list-typed consumer. The runner clones realized
+    /// arrays but keeps cursor carriers lazy rather than draining them eagerly.
     DrainCursor,
     /// Release one lexical storage slot without explicitly closing the
     /// conversation. The runtime drops its handle reference; aliases that
     /// escaped the scope keep the conversation alive. This is emitted by
     /// lexical-scope cleanup for resource-bearing locals.
     ReleaseStorage,
-    /// Recover an authenticated native resource id from a retained channel.
+    /// Recover an authenticated native resource ID from a retained channel and expected
+    /// resource-kind text. The runner returns `-1` and retains failure state on lookup error;
+    /// lowering must inspect `ResourceIdFailed` before using the ID.
     ResourceId,
-    /// Whether the previous resource-id lookup failed.
+    /// Test the shared close/resource error mailbox without clearing it; equivalent to
+    /// `CloseFailed` in the runner, so close failures are also visible here.
     ResourceIdFailed,
-    /// Take the previous resource-id lookup failure message.
+    /// Take the shared close/resource error text, clearing the same mailbox as `CloseError`.
+    /// Empty text alone cannot distinguish an absent message from a stored empty one.
     ResourceIdError,
 }
 
 impl MirSermoOp {
+    /// Return the fixed operation name used by dumps and runtime error reporting.
+    /// This is not a locale-dependent source spelling or a capability query.
     #[must_use]
     pub fn spelling(&self) -> &'static str {
         match self {
@@ -1750,9 +2157,10 @@ impl MirSermoOp {
 /// `@ cursor` call: the generator's `cede` yields read as a `lista<T>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirCursorStream {
+    /// Generator definition resolved through the same signature/definition metadata as calls.
     pub callee: DefId,
     /// `true` when the only consumer is a stepped `itera ex` walk that
-    /// re-reads `length` before each index read (D6.6: cursors are lazy).
+    /// re-reads `length` before each index read, preserving lazy execution.
     /// The oracle (`radix-mir-runner`, `eval_cursor_stream`) materializes
     /// only unstepped streams — a `stepped` stream stays lazy, and a backend
     /// that cannot suspend the generator must decline by name (for example
@@ -1767,15 +2175,18 @@ pub struct MirCursorStream {
 
 /// Diagnostic runtime channels surfaced by Faber source constructs.
 ///
-/// WHY: Latin variant names mirror `HirScribeKind` Faber output builtins (`nota`,
-/// `vide`, `mone`, `scribe`) lowered into MIR — not an English diagnostic
-/// taxonomy. Zone 3 MIR uses these spellings as Faber-channel handles, not
-/// `Note`/`Warn`/`Log` compiler vocabulary.
+/// Latin variant names retain the source channels (`nota`, `vide`, `mone`,
+/// `scribe`) through lowering. They identify program output operations, not
+/// severity levels for compiler diagnostics; the execution host routes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirDiagnosticKind {
+    /// The `nota` program-output channel.
     Nota,
+    /// The `vide` program-output channel.
     Vide,
+    /// The `mone` program-output channel.
     Mone,
+    /// The `scribe` program-output channel.
     Scribe,
 }
 
@@ -1785,30 +2196,41 @@ pub enum MirDiagnosticKind {
 /// captures explicit inline recovery behavior as a normal MIR operand.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirConversion {
-    /// `Some` when this conversion is an implicit store (d11-6 rulings 5 and
-    /// 17): the slot's policy applies at runtime and a failure traps, never
-    /// entering the `⇥` channel. The site names the slot in the trap message.
+    /// `Some` for an implicit checked store: the slot's policy applies at
+    /// runtime and failure traps rather than entering the alternate-exit
+    /// channel. The site identifies the slot in the trap message. `None`
+    /// means no checked-store site, including proven narrowing conversions.
     #[serde(default)]
     pub store: Option<radix_hir::HirStoreSite>,
+    /// Conversion category; determines whether runtime policy or a producer proof applies.
     pub flavor: MirConversionFlavor,
+    /// Type of the input payload before conversion.
     pub source_ty: MirType,
+    /// Required output type; must agree with the enclosing runtime call's result.
     pub target_ty: MirType,
+    /// Interned source policy hints in authored order; empty uses the default conversion policy.
     pub params: Vec<Symbol>,
+    /// Explicit fallback operand for conversion failure; `None` supplies no inline recovery.
     pub recovery: Option<MirOperand>,
+    /// Per-definition field defaults for structured extraction; empty supplies no defaults.
     pub struct_defaults: Vec<MirStructFieldDefaults>,
 }
 
 /// Conversion-site defaults for `valor ↦ genus` extraction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirStructFieldDefaults {
+    /// Target struct definition whose fields these operands initialize.
     pub def_id: DefId,
+    /// Named default operands in lowering order; absent fields have no supplied default.
     pub fields: Vec<MirNamedOperand>,
 }
 
 /// Conversion implementation category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirConversionFlavor {
+    /// Statically selected cast between the declared source and target types.
     Cast,
+    /// Conversion requiring runtime payload/policy checks and any supplied recovery.
     Runtime,
     /// An implicit narrowing store whose value range was proven to fit at
     /// compile time; never traps, carries no store site.
@@ -1818,15 +2240,20 @@ pub enum MirConversionFlavor {
 /// Provider classification for host dispatch routing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirProviderKind {
+    /// Resolved package provider operation.
     Package,
+    /// Compiler-owned kernel-module service identified by the carried module enum.
     Kernel(crate::kernel_module::KernelModule),
 }
 
 /// Provider runtime identity retained from module/name resolution.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirProvider {
+    /// Dispatch namespace selected by resolution, not by interpreting the name at runtime.
     pub kind: MirProviderKind,
+    /// Resolved module path components in the accompanying interner; empty for a root module.
     pub module: Vec<Symbol>,
+    /// Resolved operation name in that interner; the execution host supplies its implementation.
     pub name: Symbol,
 }
 
@@ -1837,62 +2264,89 @@ pub struct MirProvider {
 /// construction without named operands.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirAggregate {
+    /// Construction family, checked together with the field payload shape.
     pub kind: MirAggregateKind,
+    /// Result type; this node describes construction, not a chosen physical byte layout.
     pub ty: MirType,
+    /// Inputs in the family's required ordered, named, or keyed form.
     pub fields: MirAggregateFields,
 }
 
 /// Domain kind for a constructed aggregate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirAggregateKind {
+    /// Positional tuple fields in type-element order; spreads are unsupported.
     Tuple,
+    /// List/array construction with ordered elements and supported list spreads.
     Array,
+    /// Structural record with named fields.
     Record,
+    /// Capture aggregate described by the matching closure-environment metadata.
     ClosureEnvironment(MirClosureEnvironmentId),
     /// Fresh shared cell holding one positional item: the storage of a
     /// binding captured by reference and rebound somewhere. Executed at the
     /// binding's declaration, so each declaration execution (e.g. each loop
     /// iteration) gets its own cell. The aggregate type is the content type.
     SharedCell,
+    /// Map construction with keyed entries, not positional fields.
     Map,
+    /// Set construction from ordered elements.
     Set,
+    /// Dense tensor empty-construction marker; nonempty ordered payloads are rejected.
     Tensor,
+    /// Sparse tensor empty-construction marker; data operations use separate intrinsic forms.
     SparseTensor,
+    /// Interval bounds and optional step in positional order.
     Interval {
+        /// Whether the upper bound belongs to the interval.
         inclusive: bool,
     },
+    /// Register-vector lanes in lane order; literal width and matching arity are required.
     Vector,
+    /// Register-matrix elements in row-major order; literal shape and matching arity are required.
     Matrix,
+    /// Nominal struct definition, with fields checked against the context schema.
     Struct(DefId),
+    /// Variant-constructor definition, not the parent enum; payload schema comes from the context.
     EnumVariant(DefId),
 }
 
 /// Field payload shape for aggregate construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirAggregateFields {
+    /// Positional items in construction order; empty represents zero positional inputs.
     Ordered(Vec<MirAggregateItem>),
+    /// Fields paired with interned names; schemas determine required/optional fields.
     Named(Vec<MirNamedOperand>),
+    /// Key/value entries in construction order, used by maps.
     Keyed(Vec<MirKeyValueOperand>),
 }
 
 /// Ordered aggregate element, either a single operand or a spread.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirAggregateItem {
+    /// One element value, without flattening.
     Operand(MirOperand),
+    /// Expand a list operand into ordered construction elements; unsupported for most
+    /// aggregate kinds.
     Spread(MirOperand),
 }
 
 /// Named aggregate field value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirNamedOperand {
+    /// Field symbol in the same interner as the aggregate schema.
     pub name: Symbol,
+    /// Operand providing this field's value.
     pub value: MirOperand,
 }
 
 /// Key/value aggregate entry used by map construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirKeyValueOperand {
+    /// Map key operand; precedes its value in flattened operand traversal.
     pub key: MirOperand,
+    /// Operand associated with the key in this entry.
     pub value: MirOperand,
 }
 
@@ -1903,20 +2357,34 @@ pub struct MirKeyValueOperand {
 /// target-specific lowering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirOptionOp {
+    /// Construct the absent nullable value.
     None,
+    /// Construct a present nullable value from its payload.
     Some(MirOperand),
+    /// Return whether an optional operand is absent.
     IsNil(MirOperand),
+    /// Return whether an optional operand is present.
     IsNotNil(MirOperand),
+    /// Extract a payload according to an asserted or producer-proven non-null guarantee.
     Unwrap {
+        /// Nullable operand whose payload is requested.
         value: MirOperand,
+        /// Whether presence is checked or assumed from analysis.
         mode: MirOptionUnwrapMode,
     },
+    /// Read the fallback only when `value` is absent. Any earlier statements computing
+    /// the fallback have already run; this node cannot undo their effects.
     Coalesce {
+        /// Primary nullable operand tested for absence.
         value: MirOperand,
+        /// Alternative operand read only when the primary is absent.
         fallback: MirOperand,
     },
+    /// Return absence for an absent base; otherwise apply one optional-chain link.
     Chain {
+        /// Nullable operand; absence skips the link.
         base: MirOperand,
+        /// Single field, index, or call step on the present branch.
         link: MirOptionChainLink,
     },
 }
@@ -1924,21 +2392,33 @@ pub enum MirOptionOp {
 /// Policy for unwrap operations after semantic nullability analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirOptionUnwrapMode {
+    /// Check for absence at runtime; the runner calls the host abort policy on nil.
     Assert,
+    /// Trust upstream non-null analysis. Nil is invalid MIR execution and the runner
+    /// reports an error.
     Assume,
 }
 
 /// One optional-chain step from a nullable base.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirOptionChainLink {
+    /// Read a named field from the present base.
     Field(Symbol),
+    /// Read a constructor-qualified payload field from the present base.
     VariantField {
+        /// Constructor definition qualifying the payload.
         variant: DefId,
+        /// Field symbol in that constructor's payload schema.
         field: Symbol,
     },
+    /// Read an indexed element from the present base using optional-index semantics.
     Index(MirOperand),
+    /// Invoke an explicit callee when the base is present; arguments are already lowered
+    /// and the runner does not implicitly prepend the base to them.
     Call {
+        /// Explicit non-failable callable; the optional base is not an implicit argument.
         callee: MirCallee,
+        /// Complete explicit argument list in signature order.
         args: Vec<MirOperand>,
     },
 }

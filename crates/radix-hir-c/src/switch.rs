@@ -1,9 +1,11 @@
 //! Statement-position pattern dispatch over analyzed HIR scrutinees.
 //!
 //! `stmt.rs` delegates `Discerne` here; expression-position dispatch is not owned
-//! by this module. Scrutinee expressions, arm patterns, and their definition/type
-//! IDs must use the emitter's module catalogs and arenas. Scrutinees are evaluated
-//! once in source order into temporaries before any arm tests. Binding declarations
+//! by this module. Analysis must already have checked pattern structure and variant
+//! payload arity: these routines are subset checks, not a complete HIR validator.
+//! Scrutinee expressions, arm patterns, and their definition/type IDs must use the
+//! emitter's module catalogs and arenas. Scrutinees are evaluated once in source
+//! order into temporaries before any arm tests. Binding declarations
 //! appear only in their selected branch; the emitter's local table retains them by
 //! module-unique definition ID as bodies are emitted. Tests precede bindings so
 //! variant payload fields are read only after the tag matches.
@@ -72,12 +74,20 @@ impl Emitter<'_> {
     /// arm must have one pattern per subject; arm order is significant, and the
     /// if-chain stops emitting after an unconditional arm. An empty arm list still
     /// evaluates and holds the subjects, then executes no body. Bodies are emitted
-    /// for effect, with no result storage for the dispatch as a whole.
+    /// for effect, with no result storage for the dispatch as a whole. There is no
+    /// generated fallback trap when no arm matches; exhaustiveness is not checked
+    /// here. On success indentation depth is restored, while names, bindings, and
+    /// support requests remain registered for the rest of the emission pass.
     ///
     /// # Errors
     /// Rejects subjects without a supported class, malformed reached-arm counts,
     /// unsupported patterns, and catalog/class mismatches. Propagates operand,
-    /// temporary-binding, and arm-body failures; no rollback is provided.
+    /// temporary-binding, and arm-body failures; no rollback is provided. A dynamic
+    /// exact subject is narrowed by a runtime fit check; an exact constant beyond
+    /// signed 64 bits is rejected during emission instead.
+    ///
+    /// # Panics
+    /// Type and symbol lookups can panic if HIR IDs do not match the emitter's arenas.
     pub(crate) fn switch(
         &mut self,
         out: &mut String,
@@ -112,6 +122,8 @@ impl Emitter<'_> {
                 }
             };
             let value = operand.value;
+            // Holding even a plain path snapshots it before later scrutinees run;
+            // arm tests and payload bindings must all observe that same value.
             let declaration = self.bind(&mut operand)?;
             self.line(out, declaration.trim_end());
             subjects.push(Subject {
@@ -178,6 +190,10 @@ impl Emitter<'_> {
     /// validation. Each group adds a C break to prevent fallthrough; source breaks
     /// must already have been excluded by the planner. Leaves the switch's final
     /// closing brace to `switch`, just as the if-chain path does.
+    ///
+    /// # Errors
+    /// Propagates pattern, label, binding, and body rejections. A `Cases::Other`
+    /// entry is a planner/caller mismatch and returns a named rejection.
     fn jump_table(
         &mut self,
         out: &mut String,
@@ -252,9 +268,11 @@ impl Emitter<'_> {
 
     /// Add one subject-pattern's tests and bindings to an arm plan.
     ///
-    /// Aliases bind the whole subject and then test the inner pattern. Or-patterns
-    /// combine alternative conjunctions but reject any alternative that binds a
-    /// name; a test-free alternative makes the entire or-pattern unconditional.
+    /// Aliases record a binding of the whole subject before testing the inner
+    /// pattern; no binding is executed until the completed arm test succeeds.
+    /// Or-patterns combine alternative conjunctions but reject a visited alternative
+    /// that binds a name. A test-free alternative makes the or-pattern unconditional
+    /// and stops the scan, so later alternatives are not validated here.
     /// Type-test patterns are refused. Callers must supply nonempty alternative
     /// lists; this helper does not validate that structural invariant.
     fn pattern(
@@ -496,7 +514,9 @@ fn jump_table_plan(subjects: &[Subject], arms: &[HirCasuArm]) -> Option<Vec<Case
 ///
 /// Signed literal labels, label-only alternatives, and aliases around them are
 /// considered; wildcard/binding patterns are catch-alls. Returning `Default` from
-/// an or-pattern is only provisional: full planning still checks binding legality.
+/// an or-pattern is only provisional: full planning still checks binding legality
+/// in the alternatives it visits. An empty or-pattern also relies on upstream
+/// rejection; it would produce an empty label group, not a valid dispatch plan.
 fn case_plan(subject: &Subject, pattern: &HirPattern) -> Cases {
     let label = |magnitude: u64, negated: bool| {
         let value = i128::from(magnitude);
@@ -542,6 +562,9 @@ struct BreakFinder {
 }
 
 impl HirVisitor for BreakFinder {
+    /// Inspect this statement and keep walking through all nested HIR children.
+    /// Using the shared walker covers breaks in nested expressions without a
+    /// separate list of expression kinds in the optimization probe.
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         if matches!(stmt.kind, HirStatementKind::Rumpe) {
             self.found = true;

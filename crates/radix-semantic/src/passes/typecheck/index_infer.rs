@@ -19,7 +19,12 @@
 //! hole: callers must fall back to ordinary unification where indicated. Dynamic
 //! sources retain HIR/binding identities separately from generic instance keys.
 //! `generic.rs` uses the size witnesses; `shape_obligations.rs` defines their
-//! carrier, consumed by `radix-mir-lower`. This module appends semantic diagnostics
+//! carrier, consumed by `radix-mir-lower`. A retained relation is a check still to
+//! perform, not proof that two extents agree. Successful inference need not make
+//! dimensions static, and an empty obligation table is not a general shape proof.
+//!
+//! The index graph and substitutions must be acyclic; recursive canonicalization
+//! and hole queries do not repair cycles. This module appends semantic diagnostics
 //! but does no file I/O or process execution. Invalid arena IDs can panic; resolving
 //! also assumes the index arena count fits `u32`, as required by the core unifier.
 
@@ -75,7 +80,9 @@ impl TypeChecker<'_> {
     /// `current_shape_call`, entry/return use `current_function_def`, and stores
     /// use `current_store_expr`. A missing owner silently drops the relation.
     /// Exact duplicate rows (including span and boundary) are not appended;
-    /// no equality solving or diagnostic is performed here.
+    /// no equality solving or diagnostic is performed here. Deduplication compares
+    /// the stored IDs, not structural equality of separately allocated index terms.
+    /// Rows retain insertion order within their owner's vector.
     pub(crate) fn record_shape_relation(
         &mut self,
         left: IndexId,
@@ -197,6 +204,8 @@ impl TypeChecker<'_> {
     /// runtime equalities rather than static equality. The actual shape's
     /// tuple/scalar representation is preserved.
     ///
+    /// # Errors
+    ///
     /// `Some(Err(()))` means a diagnostic was emitted: unknown/unspecified rank
     /// requires an annotation, while rank, arithmetic, or concrete extent
     /// contradictions are incompatible indices. Failure or fallback may follow
@@ -228,9 +237,10 @@ impl TypeChecker<'_> {
         }
         // An actual root hole (an intrinsic result such as
         // `seed.from_flat(...)`) is bound by the ordinary unifier to a
-        // whole-shape expectation, which carries no rank either. Against a
-        // ranked expectation it would have to manufacture a rank, so that
-        // case (and an unspecified shape on either side) is reported.
+        // whole-shape expectation, which carries no rank either. A tuple
+        // expectation explicitly supplies axes; against it the hole would
+        // require inventing a rank, so that case is diagnosed below along
+        // with unspecified shapes. Non-tuple expectations fall back here.
         let actual_is_hole = matches!(self.types.get_index(actual_shape), IndexExpr::Infer(_));
         if actual_is_hole && !matches!(self.types.get_index(expected_shape), IndexExpr::Tuple(_)) {
             return None;
@@ -451,6 +461,8 @@ impl TypeChecker<'_> {
     /// and emits a named diagnostic for each in-range ordinal at `span`.
     /// Missing ordinals are skipped; without an interner the name is `n`.
     /// Does not rewrite the signature or include explicit size parameters.
+    /// The set deduplicates ordinals but does not guarantee diagnostic order.
+    /// This inspection reads stored terms, not the inference substitution maps.
     pub(crate) fn reject_signature_value_name_extents(
         &mut self,
         ty: TypeId,
@@ -491,12 +503,12 @@ impl TypeChecker<'_> {
     /// sorts. Oversized parameter ordinals use `u32::MAX`, while oversized axes
     /// diagnose an incompatible index and stop this installation.
     ///
-    /// Registers witnesses, rebinds anonymous holes, and records first-witness
-    /// size bindings before checking repeated/affine dimensions. Only dynamic
-    /// host entry equations are retained: static extents rely on typed calls,
-    /// device functions have no entry-check emission here, and whole-shape
-    /// values/non-scalar size terms have no per-axis equation. Errors leave
-    /// earlier mutations in place; missing metadata can yield no shapes.
+    /// Registers witnesses, rebinds still-unresolved anonymous dimension holes,
+    /// and records first-witness size bindings before checking repeated/affine
+    /// dimensions. Only dynamic host entry equations are retained: static extents
+    /// rely on typed calls, device functions have no entry-check emission here,
+    /// and whole-shape values/non-scalar size terms have no per-axis equation.
+    /// Errors leave earlier mutations in place; missing metadata can yield no shapes.
     pub(crate) fn install_function_shape_sources(
         &mut self,
         type_params: &[radix_hir::HirTypeParam],
@@ -564,10 +576,12 @@ impl TypeChecker<'_> {
     /// Choose the first usable axis witness for each declared size symbol.
     ///
     /// Accepts direct parameters or a single affine offset that can be inverted;
-    /// failed inversion is skipped. Anonymous root holes rebind to formal axes.
-    /// Stores formal-ordinal witnesses for the body/entry and binding-based
-    /// witnesses for nested calls, preventing the two argument spaces from
-    /// being confused. `shapes` must come from these same `params`.
+    /// failed inversion is skipped. Anonymous dimension holes that remain
+    /// unresolved after root substitution are bound to formal axes; existing
+    /// resolved witnesses are not replaced. Stores formal-ordinal witnesses for
+    /// the body/entry and binding-based witnesses for nested calls, preventing
+    /// the two argument spaces from being confused. `shapes` must come from these
+    /// same `params`.
     ///
     /// # Panics
     ///
@@ -588,9 +602,9 @@ impl TypeChecker<'_> {
                     self.incompatible_tensor_index(*span);
                     return;
                 };
-                // Anonymous sizes come from the carrier at function entry.
-                // Rebinding makes the body's reads use that formal axis rather
-                // than a witness left by an earlier call's inference.
+                // Only a dimension still unresolved after root substitution can
+                // acquire a formal-axis witness here. The witness names the
+                // carrier at entry rather than an unevaluated size expression.
                 let resolved = self.resolve_index(dim);
                 if let IndexExpr::Infer(var) = self.types.get_index(resolved) {
                     let var = *var;
@@ -733,8 +747,11 @@ impl TypeChecker<'_> {
     ///
     /// Traverses affine, division, and tuple children with cycle protection,
     /// but does not chase inference substitutions. Resolve the root first when
-    /// querying an inference witness. `false` does not prove the term is static:
-    /// it may still contain parameters or unresolved holes. No mutation occurs.
+    /// querying an inference witness. A bound hole nested under arithmetic or a
+    /// tuple is still inspected as a hole, not its substituted witness; callers
+    /// needing that evidence must canonicalize first. `false` does not prove the
+    /// term is static: it may still contain parameters or unresolved holes.
+    /// No mutation occurs.
     pub(crate) fn index_has_runtime_extent(&self, index: IndexId) -> bool {
         // This is provenance inspection, not solving: revisiting a shared node
         // adds no new evidence and must not loop on a malformed recursive tree.
@@ -760,6 +777,9 @@ impl TypeChecker<'_> {
     /// active recursion path, so repeated field types still produce distinct
     /// paths. The caller supplies a valid parameter ordinal and output vector;
     /// `fields` is restored after each branch. May allocate substituted types.
+    /// In particular, bare nominal structs, tuples, options, and collections of
+    /// tensors are not expanded. Empty output does not prove that `ty` contains
+    /// no tensors.
     fn collect_tensor_shapes(
         &mut self,
         parameter: u32,
@@ -842,7 +862,10 @@ impl TypeChecker<'_> {
     /// Allocate and register a fresh index inference variable in this arena.
     ///
     /// The result has unknown rank until constrained and is local to this
-    /// checker/type-table run; it is not an unspecified-shape sentinel.
+    /// checker/type-table run; it is not an unspecified-shape sentinel. It has
+    /// no substitution yet. The caller must keep both the variable counter and
+    /// index arena within their `u32` identity ranges; allocation does not return
+    /// an exhaustion error.
     ///
     /// # Panics
     ///
@@ -856,6 +879,8 @@ impl TypeChecker<'_> {
     /// `id` must belong to this checker's arena. Nested tuple/arithmetic holes
     /// are not rebuilt; use `canonicalize_index` when those must be reflected.
     /// An unbound root hole or a non-hole returns its own ID, not an error.
+    /// Requires acyclic substitutions. This is neither a rank check nor an
+    /// arithmetic-validity check; resolving a term does not finalize its shape.
     ///
     /// # Panics
     ///
@@ -894,7 +919,9 @@ impl TypeChecker<'_> {
     /// All terms must use this checker's arena and satisfy `resolve_index`'s
     /// requirements. Returns `true` for an empty slice or if every constraint
     /// succeeds. On failure, continues attempting later constraints and returns
-    /// `false`; substitutions and arena allocations are not rolled back.
+    /// `false`; substitutions and arena allocations are not rolled back. Broadcast
+    /// result shapes are discarded; use `constrain_index_broadcast` if the caller
+    /// needs the resulting shape rather than just constraint acceptance.
     pub fn solve_index_constraints(&mut self, constraints: &[IndexConstraint]) -> bool {
         self.index_infer.solve_constraints(self.types, constraints)
     }
@@ -915,7 +942,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Unify shapes by trailing-axis alignment and size-one stretching.
+    /// Unify tuple shapes by trailing-axis alignment and size-one stretching.
+    ///
+    /// Missing leading tuple axes act as literal one, and empty tuples have rank
+    /// zero. Stretching does not apply to unequal standalone scalar dimensions
+    /// or a scalar/tuple pair. A root `Unspecified` accepts the other operand;
+    /// root holes bind normally. This delegates the core unifier's structural
+    /// rules, not a general algebraic equivalence or dynamic broadcast check.
     ///
     /// Inputs use this checker's arena and `resolve_index`'s requirements.
     /// Returns the broadcast index on success; `None` appends one
@@ -948,6 +981,8 @@ impl TypeChecker<'_> {
     /// `false`, including vector/matrix/sparse forms and bounded queues/stacks.
     /// This is not a general recursive type-completeness check. `ty` must use
     /// this arena; inspected indices follow `resolve_index`'s panic contract.
+    /// A `false` result does not establish static extents or valid arithmetic:
+    /// runtime sources and rigid symbolic parameters are not inference holes.
     pub fn tensor_shape_has_unresolved_hole(&mut self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         let capacity = match self.types.get(resolved) {

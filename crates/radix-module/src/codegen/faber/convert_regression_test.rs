@@ -88,6 +88,21 @@ fn reemit_real_file_emits_session_pack_not_frontmatter() {
 }
 
 #[test]
+fn convert_latin_tensor_edge_method_to_english() {
+    let source = r#"+++
+locale = "la"
++++
+functio resolve(tf32[3] source) → tf32[3] {
+    redde source.disloco([1]).limes<clampa>().materialize()
+}
+"#;
+    let code = convert_to_en(source);
+    assert!(code.contains(".shift([1]).edge<clamp>()"), "{code}");
+    assert!(!code.contains(".limes"), "{code}");
+    assert_en_output_compiles("converted-edge.fab", &code);
+}
+
+#[test]
 fn convert_shift_cast_operand_parenthesizes() {
     // S1-U2 defect 1: `(n ⇒ 24) ↦ numerus<u8>` re-emitted without the operand
     // parens binds as `n ⇒ (24 ↦ numerus<u8>)` on re-parse (the conversio is

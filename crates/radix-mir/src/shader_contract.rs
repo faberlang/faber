@@ -1,19 +1,24 @@
-//! Domain-neutral shader contract records.
+//! Canonical shader-contract facts and their projection into host-facing MIR reflection.
 //!
-//! This module owns the compiler-defined shader-contract surface: vertex-layout
-//! attributes, stage varyings, fragment outputs, resource bindings, and
-//! pipeline state. Each fact carries canonical fields, an explicit
-//! [`ShaderStageIoRole`], and provenance (resolved source identity + span) for
-//! diagnostics.
+//! `radix-module/src/driver/shader_contract.rs` resolves annotated source calls and supplies
+//! vertex attributes, varyings, outputs, resource bindings, and pipeline state. This module
+//! owns the neutral records and numeric-code decoders, not source-name resolution, shader
+//! emission, device feature admission, or execution. Stage meaning comes from explicit roles,
+//! never a member's spelling. Type IDs and source definitions belong to the accompanying
+//! analysis; no arena or interner is reconstructed from these records.
 //!
-//! Libraries map their APIs onto these records. Identity-resolved ingestion
-//! lives in the driver. Stage semantics come from the declared role, not from
-//! source-name spelling. Unknown numeric codes fail closed with
-//! [`MirAbiError`] — including the depth-compare table, which must error
-//! rather than degrade to `Never`.
+//! Public record construction is unchecked. Projection preserves caller order, copies/clones
+//! fields into owned reflection, and drops fact-level provenance. Entry builders reject duplicate
+//! interface locations; pipeline assembly delegates stage/varying checks to `abi` reflection.
+//! Neither step validates all resource, layout, depth, or target-capability constraints.
+//! Source-only entry provenance is authoritative: its legacy MIR function field is a zero
+//! placeholder.
 //!
-//! Builders project the records onto [`MirKernelReflection`] and
-//! [`MirGraphicsPipelineReflection`].
+//! Numeric decoders fail closed with `MirAbiError`, a table-specific issue, and the rejected
+//! decimal code in `detail`; unknown depth comparisons never become a default test. Builders
+//! return errors rather than emitting diagnostics, and inputs are not mutated. There are no
+//! files, processes, or GPU side effects. `MirKernelReflection` and
+//! `MirGraphicsPipelineReflection` carry the result onward to launch and render-pipeline consumers.
 
 use crate::{
     MirAbiError, MirBoundResourceReflection, MirColorTargetFormat, MirDepthCompareFunction,
@@ -41,6 +46,7 @@ const ERR_SHADER_RESOURCE_ROLE_CODE: &str = "unsupported shader resource role co
 const ERR_SHADER_RESOURCE_ACCESS_CODE: &str = "unsupported shader resource access code";
 const ERR_SHADER_STAGE_IO_ROLE_CODE: &str = "unsupported shader stage-I/O role code";
 
+/// Keep table identity separate from the rejected decimal code for downstream diagnostics.
 fn unsupported_code_error(message: &'static str, issue: &'static str, code: u32) -> MirAbiError {
     MirAbiError::with_detail(message, issue, code.to_string())
 }
@@ -66,12 +72,12 @@ pub enum ShaderStageIoRole {
     Other,
 }
 
-/// Decode a stage-I/O role from its numeric code.
+/// Decode a stage-I/O role: position `1`, color `2`, transform `3`, neutral `Other` `4`.
+/// Zero is not a default role.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical stage-I/O role.
-///
-/// Unknown codes fail closed. `Other` (the default) is code `4`.
+/// Returns a table-specific error with the rejected code as decimal `detail` for values outside
+/// `1..=4`.
 pub fn stage_io_role_from_code(code: u32) -> Result<ShaderStageIoRole, MirAbiError> {
     match code {
         1 => Ok(ShaderStageIoRole::Position),
@@ -86,22 +92,30 @@ pub fn stage_io_role_from_code(code: u32) -> Result<ShaderStageIoRole, MirAbiErr
     }
 }
 
-/// Provenance of a shader-contract fact: the resolved source identity it traces
-/// to (when known) plus the source span for diagnostics.
+/// Source identity and byte span retained by ingestion for diagnostics about a contract fact.
+///
+/// Reflection projection does not carry this record forward. The default has no definition and
+/// a default span; it does not prove that a source location was recovered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ContractProvenance {
-    /// Resolved source definition the fact traces to, when available.
+    /// Definition in the originating analysis, or `None` when no identity is known.
+    /// This can identify a contract API declaration rather than the shader entry itself.
     pub source: Option<DefId>,
-    /// Source span for diagnostics, when available.
+    /// Source byte range for diagnostics; the default span is used when no range is supplied.
+    /// A span alone carries no source-file identity.
     pub span: Span,
 }
 
-/// Vertex-layout contract: one vertex buffer attribute (shader input).
+/// One vertex-buffer attribute supplying a shader input location.
+///
+/// Callers supply consistent format/offset/stride facts and unique stage input locations.
+/// Record construction and projection do not check buffer bounds, alignment, or device limits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderVertexAttribute {
-    /// Semantic/source identity of the attribute (source member name).
+    /// Owned source member name, or `None` for an unnamed attribute; not a resolved identity
+    /// or an instruction to infer the stage-I/O role.
     pub semantic: Option<String>,
-    /// Vertex input location (shader location).
+    /// Zero-based shader input location, not a vertex-buffer binding number.
     pub location: u32,
     /// Canonical vertex input format.
     pub format: MirVertexInputFormat,
@@ -117,13 +131,18 @@ pub struct ShaderVertexAttribute {
     pub provenance: ContractProvenance,
 }
 
-/// Stage-varying contract: a value the vertex stage writes and the fragment
-/// stage reads. Location, format, and interpolation must agree across stages.
+/// Value written by a vertex stage and consumed by a fragment stage.
+///
+/// The pipeline's reflection check requires matching varying locations, formats, and interpolation.
+/// Callers must supply unique locations in both stages and populate the vertex entry's output
+/// varyings separately; the vertex builder starts with none. Names and roles are not compared,
+/// and constructing this record performs no cross-stage check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderVarying {
-    /// Semantic/source identity of the varying.
+    /// Owned source label copied to reflection, not a `DefId` or a cross-stage identity key.
+    /// An empty name is not rejected here.
     pub semantic: String,
-    /// Varying location.
+    /// Zero-based inter-stage location; distinct from vertex-input and fragment-output slots.
     pub location: u32,
     /// Canonical varying format.
     pub format: MirVertexInputFormat,
@@ -135,12 +154,15 @@ pub struct ShaderVarying {
     pub provenance: ContractProvenance,
 }
 
-/// Fragment render-target output contract.
+/// One fragment-stage output location and its shader value format.
+/// The attachment's color format is a separate pipeline-state fact; this record does not check
+/// value/attachment compatibility or the device's attachment-count limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderFragmentOutput {
-    /// Semantic/source identity of the output, when known.
+    /// Owned source label, or `None` if unknown. Current fragment-output reflection omits
+    /// this label regardless of whether it is present.
     pub semantic: Option<String>,
-    /// Render-target output location.
+    /// Zero-based fragment output location, independent of the stage's varying locations.
     pub location: u32,
     /// Canonical output format.
     pub format: MirVertexInputFormat,
@@ -150,28 +172,35 @@ pub struct ShaderFragmentOutput {
     pub provenance: ContractProvenance,
 }
 
-/// Resource-binding contract: a GPU resource a stage consumes.
+/// Resource slot and already-resolved cell layout supplied by shader-contract ingestion.
+///
+/// Slot uniqueness, semantic/layout agreement, count validity, and role/access consistency are
+/// caller obligations. Projection does not query the type arena or reject contradictory fields;
+/// it derives a saturating byte length from the supplied count and width.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderResourceBinding {
-    /// Bind group index.
+    /// Declared bind-group number, not a dense reflection-vector index.
     pub group: u32,
-    /// Binding index within the bind group.
+    /// Declared binding number within `group`; callers must avoid conflicting slots.
     pub binding: u32,
-    /// Canonical resource kind (storage buffer, runtime extent).
+    /// Payload kind, independently supplied from role and access. The numeric contract
+    /// decoder accepts storage-buffer and runtime-extent kinds only.
     pub kind: MirKernelResourceKind,
     /// Canonical resource role (input/output).
     pub role: MirKernelResourceRole,
     /// Canonical resource access (read/write/read-write).
     pub access: MirKernelResourceAccess,
-    /// Element type as reflected in MIR.
+    /// Semantic cell type in the accompanying MIR validation arena; not reconstructed or
+    /// compared with the supplied physical layout during projection.
     pub element_ty: MirType,
-    /// Canonical scalar element layout.
+    /// Supplied scalar carrier layout, unchecked against `element_ty` and byte width.
     pub element_layout: MirScalarLayout,
-    /// Element byte width.
+    /// Bytes per whole cell; zero is not rejected by this data model or its projection.
     pub element_byte_width: u16,
-    /// Element count.
+    /// Cell count used verbatim for reflection, including zero. Projection simply multiplies
+    /// by byte width; it does not interpret runtime-shape sentinels or recover tensor extents.
     pub element_count: u64,
-    /// Source name of the binding, when known.
+    /// Owned source name, or `None` when unavailable; neither case changes slot identity.
     pub source_name: Option<String>,
     /// Explicit stage-I/O role (declared on the contract call).
     pub stage_io_role: ShaderStageIoRole,
@@ -182,12 +211,13 @@ pub struct ShaderResourceBinding {
 /// Bound-resource contract: a stage parameter of an opaque library type that
 /// occupies a `(group, binding)` slot. The bound type's name is supplied by the
 /// caller when the fact is projected onto reflection; the compiler attaches no
-/// meaning to it.
+/// meaning to it. This fact has no cell layout or access fields and does not enter the ordinary
+/// buffer-resource list automatically; callers attach the projected bound resource separately.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderBoundResourceBinding {
-    /// Bind group index.
+    /// Declared bind-group number, not a dense reflection-vector index.
     pub group: u32,
-    /// Binding index within the bind group.
+    /// Declared binding number within `group`; callers must avoid conflicting slots.
     pub binding: u32,
     /// Source name of the bound stage parameter.
     pub source_name: String,
@@ -197,24 +227,29 @@ pub struct ShaderBoundResourceBinding {
 
 /// Pipeline-state contract: draw-prerequisite configuration for a graphics
 /// pipeline (topology, color targets, depth/stencil, vertex count).
+/// The pipeline builder requires nonempty color targets but otherwise copies this state; the
+/// record does not prove render-target compatibility or device support.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderPipelineState {
     /// Primitive topology for draw calls.
     pub topology: MirPrimitiveTopology,
-    /// Color attachment formats, in target order.
+    /// Attachment formats in target order. An empty list can be represented but pipeline
+    /// assembly refuses it, including for a depth-only draw.
     pub color_target_formats: Vec<MirColorTargetFormat>,
-    /// Depth/stencil state, when the pipeline has a depth attachment.
+    /// Requested depth/stencil configuration, or `None` for no configured depth/stencil state.
+    /// Copied without checking attachment presence or validating its masks and compare function.
     pub depth_stencil: Option<MirDepthStencilState>,
-    /// Vertex count for the draw.
+    /// Number of vertices requested by the draw, not a byte size; zero is preserved here.
     pub vertex_count: u32,
     /// Provenance + source span for diagnostics.
     pub provenance: ContractProvenance,
 }
 
-/// Decode a canonical vertex input format from its numeric code.
+/// Decode shader input formats: `2` = float32x2, `3` = float32x3, `4` = float32x4.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical vertex format.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback vertex format is selected.
 pub fn vertex_format_from_code(code: u32) -> Result<MirVertexInputFormat, MirAbiError> {
     match code {
         2 => Ok(MirVertexInputFormat::Float32x2),
@@ -228,10 +263,11 @@ pub fn vertex_format_from_code(code: u32) -> Result<MirVertexInputFormat, MirAbi
     }
 }
 
-/// Decode a canonical color-target format from its numeric code.
+/// Decode attachment formats: `1` = BGRA8 unorm, `2` = BGRA8 unorm sRGB.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical color target.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback color target is selected.
 pub fn color_target_format_from_code(code: u32) -> Result<MirColorTargetFormat, MirAbiError> {
     match code {
         1 => Ok(MirColorTargetFormat::Bgra8Unorm),
@@ -244,10 +280,11 @@ pub fn color_target_format_from_code(code: u32) -> Result<MirColorTargetFormat, 
     }
 }
 
-/// Decode a canonical primitive topology from its numeric code.
+/// Decode topology: `1` = triangle list, `2` = line list, `3` = point list.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical topology.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback topology is selected.
 pub fn primitive_topology_from_code(code: u32) -> Result<MirPrimitiveTopology, MirAbiError> {
     match code {
         1 => Ok(MirPrimitiveTopology::TriangleList),
@@ -261,10 +298,12 @@ pub fn primitive_topology_from_code(code: u32) -> Result<MirPrimitiveTopology, M
     }
 }
 
-/// Decode a canonical depth-compare function from its numeric code.
+/// Decode depth comparison: less `1`, equal `2`, less/equal `3`, greater `4`, not-equal `5`,
+/// greater/equal `6`, always `7`. There is no numeric code for `Never` in this table.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical depth compare.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback depth compare is selected.
 ///
 /// Fail-closed by design: an unknown depth-compare code must error rather
 /// than degrade to a default function such as `Never`, which would silently
@@ -286,10 +325,11 @@ pub fn depth_compare_function_from_code(code: u32) -> Result<MirDepthCompareFunc
     }
 }
 
-/// Decode a canonical vertex input step mode from its numeric code.
+/// Decode input stepping: `1` advances per vertex, `2` advances per instance.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical input step mode.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback input step mode is selected.
 pub fn input_step_mode_from_code(code: u32) -> Result<MirInputStepMode, MirAbiError> {
     match code {
         1 => Ok(MirInputStepMode::Vertex),
@@ -302,10 +342,11 @@ pub fn input_step_mode_from_code(code: u32) -> Result<MirInputStepMode, MirAbiEr
     }
 }
 
-/// Decode a canonical varying interpolation mode from its numeric code.
+/// Decode varying interpolation: perspective `1`, linear `2`, flat `3`.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical interpolation.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback interpolation is selected.
 pub fn varying_interpolation_from_code(code: u32) -> Result<MirVaryingInterpolation, MirAbiError> {
     match code {
         1 => Ok(MirVaryingInterpolation::Perspective),
@@ -319,10 +360,12 @@ pub fn varying_interpolation_from_code(code: u32) -> Result<MirVaryingInterpolat
     }
 }
 
-/// Decode a canonical kernel resource kind from its numeric code.
+/// Decode resource kind: storage buffer `1`, runtime extent `2`.
+/// Other kinds representable by `MirKernelResourceKind` have no code in this contract table.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical resource kind.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback resource kind is selected.
 pub fn resource_kind_from_code(code: u32) -> Result<MirKernelResourceKind, MirAbiError> {
     match code {
         1 => Ok(MirKernelResourceKind::StorageBuffer),
@@ -335,10 +378,11 @@ pub fn resource_kind_from_code(code: u32) -> Result<MirKernelResourceKind, MirAb
     }
 }
 
-/// Decode a canonical kernel resource role from its numeric code.
+/// Decode resource role: input `1`, output `2`; this is independent of read/write access.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical resource role.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback resource role is selected.
 pub fn resource_role_from_code(code: u32) -> Result<MirKernelResourceRole, MirAbiError> {
     match code {
         1 => Ok(MirKernelResourceRole::Input),
@@ -351,10 +395,11 @@ pub fn resource_role_from_code(code: u32) -> Result<MirKernelResourceRole, MirAb
     }
 }
 
-/// Decode a canonical kernel resource access mode from its numeric code.
+/// Decode resource access: read `1`, write `2`, read/write `3`.
 ///
 /// # Errors
-/// Returns an error when the numeric code is not a canonical resource access.
+/// Returns a table-specific `MirAbiError` for any unlisted code, with its decimal value in
+/// `detail`. No fallback resource access is selected.
 pub fn resource_access_from_code(code: u32) -> Result<MirKernelResourceAccess, MirAbiError> {
     match code {
         1 => Ok(MirKernelResourceAccess::Read),
@@ -368,7 +413,10 @@ pub fn resource_access_from_code(code: u32) -> Result<MirKernelResourceAccess, M
     }
 }
 
-/// Project a vertex-layout contract attribute onto [`MirVertexInputReflection`].
+/// Copy a vertex attribute's ABI fields and clone its optional source name into reflection.
+///
+/// Fact provenance is omitted. No offset/stride, location, or format/device validation occurs;
+/// `None` names stay unnamed. The input remains unchanged and the result owns its name.
 #[must_use]
 pub fn vertex_input_reflection_from_shader_contract(
     attribute: &ShaderVertexAttribute,
@@ -384,7 +432,8 @@ pub fn vertex_input_reflection_from_shader_contract(
     }
 }
 
-/// Project a varying contract onto [`MirVaryingReflection`].
+/// Copy a varying's ABI fields and clone its source label into owned reflection.
+/// Provenance is omitted; cross-stage agreement and duplicate locations are not checked here.
 #[must_use]
 pub fn varying_reflection_from_shader_contract(varying: &ShaderVarying) -> MirVaryingReflection {
     MirVaryingReflection {
@@ -396,7 +445,9 @@ pub fn varying_reflection_from_shader_contract(varying: &ShaderVarying) -> MirVa
     }
 }
 
-/// Project a fragment-output contract onto [`MirFragmentOutputReflection`].
+/// Copy a fragment output's location, value format, and role into reflection.
+/// The source label and provenance are deliberately omitted; no attachment compatibility or
+/// duplicate-location check is performed.
 #[must_use]
 pub fn fragment_output_reflection_from_shader_contract(
     output: &ShaderFragmentOutput,
@@ -408,9 +459,12 @@ pub fn fragment_output_reflection_from_shader_contract(
     }
 }
 
-/// Project a resource-binding contract onto [`MirKernelResourceReflection`].
+/// Project a resource binding without consulting a layout table or validating its slot.
 ///
-/// Buffer byte length is `element_count * element_byte_width`.
+/// Byte length is `element_count.saturating_mul(element_byte_width)`: overflow becomes
+/// `u64::MAX`, not an error or an exact sizing proof. All cell facts and the optional name are
+/// copied/cloned. `shape` and `source_local` are `None` because this record supplies neither;
+/// these mean absent carried facts, not failed lookup. Fact provenance is omitted.
 #[must_use]
 pub fn resource_reflection_from_shader_contract(
     binding: &ShaderResourceBinding,
@@ -435,7 +489,9 @@ pub fn resource_reflection_from_shader_contract(
     }
 }
 
-/// Project a bound-resource contract onto [`MirBoundResourceReflection`].
+/// Clone a bound parameter's slot/name and own `bound_type` as an opaque display string.
+/// Neither the type spelling nor its match to the parameter is validated; provenance is
+/// omitted. The caller must attach the result to an entry's `bound_resources` list.
 #[must_use]
 pub fn bound_resource_reflection_from_shader_contract(
     binding: &ShaderBoundResourceBinding,
@@ -450,10 +506,17 @@ pub fn bound_resource_reflection_from_shader_contract(
 }
 
 /// Build a vertex-stage entry [`MirKernelReflection`] from a vertex-layout
-/// contract.
+/// contract, retaining input/resource order.
+///
+/// `function` belongs to the accompanying MIR program and becomes MIR provenance; `entry_name`
+/// is the emitted host-visible entry spelling. Empty attributes/resources are accepted here.
+/// Resources move into the result unchanged, with no slot/type check; attribute provenance is
+/// dropped. Vertex-output varyings and other interfaces start empty, and compute geometry is
+/// set to neutral all-one placeholders by `MirKernelReflection::vertex_entry`.
 ///
 /// # Errors
-/// Returns an error when the contract has duplicate vertex-input locations.
+/// Returns a `MirAbiError` when vertex-input locations repeat. This does not prove a complete
+/// graphics pipeline or validate the referenced MIR function's existence.
 pub fn vertex_entry_from_shader_contract(
     function: MirFunctionId,
     entry_name: impl Into<String>,
@@ -468,10 +531,15 @@ pub fn vertex_entry_from_shader_contract(
 }
 
 /// Build a source-annotation vertex-stage entry [`MirKernelReflection`] from a
-/// vertex-layout contract: provenance is the resolved source definition.
+/// vertex-layout contract, using `source_def` as authoritative source-only provenance.
+///
+/// The raw `function` field is `MirFunctionId(0)` as a placeholder, not a MIR lookup key.
+/// Consult the provenance accessors to distinguish it from a real function zero. Attribute,
+/// resource, ordering, and empty-list behavior match [`vertex_entry_from_shader_contract`];
+/// this builder does not resolve or validate the source declaration.
 ///
 /// # Errors
-/// Returns an error when the contract has duplicate vertex-input locations.
+/// Returns a `MirAbiError` when vertex-input locations repeat.
 pub fn source_vertex_entry_from_shader_contract(
     source_def: DefId,
     entry_name: impl Into<String>,
@@ -485,11 +553,17 @@ pub fn source_vertex_entry_from_shader_contract(
 }
 
 /// Build a fragment-stage entry [`MirKernelReflection`] from a varying +
-/// fragment-output contract.
+/// fragment-output contract, retaining order within each interface list.
+///
+/// `function` is a MIR-program identity; `entry_name` is the host-visible entry spelling.
+/// Empty interface/resource lists are allowed. Resources move unchanged and unchecked; varying
+/// names are cloned, while output names and all fact provenance are omitted. Cross-stage
+/// agreement is deferred to pipeline assembly. Other interfaces start empty and compute
+/// geometry is neutral all-one metadata, not a draw count.
 ///
 /// # Errors
-/// Returns an error when the contract has duplicate varying or output
-/// locations.
+/// Returns a `MirAbiError` for duplicate varying locations or duplicate output locations,
+/// checked independently. Does not validate the MIR function or resource bindings.
 pub fn fragment_entry_from_shader_contract(
     function: MirFunctionId,
     entry_name: impl Into<String>,
@@ -515,11 +589,14 @@ pub fn fragment_entry_from_shader_contract(
 }
 
 /// Build a source-annotation fragment-stage entry [`MirKernelReflection`] from
-/// a varying + fragment-output contract.
+/// a varying + fragment-output contract with authoritative `source_def` provenance.
+///
+/// The raw MIR `function` is zero only as a placeholder, not an existing function reference.
+/// The source declaration is not inspected. Interface/resource copying and empty-list behavior
+/// match [`fragment_entry_from_shader_contract`]; no source lookup or body validation occurs.
 ///
 /// # Errors
-/// Returns an error when the contract has duplicate varying or output
-/// locations.
+/// Returns a `MirAbiError` for duplicate varying locations or duplicate output locations.
 pub fn source_fragment_entry_from_shader_contract(
     source_def: DefId,
     entry_name: impl Into<String>,
@@ -541,12 +618,18 @@ pub fn source_fragment_entry_from_shader_contract(
 /// Build a [`MirGraphicsPipelineReflection`] from a vertex + fragment stage
 /// pair and a pipeline-state contract.
 ///
-/// Cross-stage validation is the existing kernel reflection check. This
-/// builder then applies the contract's topology and depth/stencil state.
+/// Calls `MirKernelReflection::graphics_pipeline_reflection` for stage and varying checks,
+/// copies color-target order and vertex count, then overwrites topology and depth/stencil with
+/// the contract's values. Vertex outputs must already be present in `vertex.varyings`; they
+/// cannot be inferred from vertex attributes. Inputs are unchanged and pipeline provenance is
+/// not carried into the result. Callers must provide unique varying locations in both entries;
+/// pipeline assembly does not repeat the entry builders' duplicate-location checks. Resource
+/// slots, attachment/output compatibility, topology, depth/stencil validity, and device limits
+/// are not checked here.
 ///
 /// # Errors
-/// Returns an error when the stage pair or the pipeline contract is invalid
-/// (see [`crate::MirKernelReflection::graphics_pipeline_reflection`]).
+/// Returns a `MirAbiError` for wrong stages, no vertex inputs, no color targets, or incompatible
+/// varyings, as defined by [`MirKernelReflection::graphics_pipeline_reflection`].
 pub fn graphics_pipeline_from_shader_contract(
     vertex: &MirKernelReflection,
     fragment: &MirKernelReflection,

@@ -1,4 +1,4 @@
-//! Shared semantic type queries for MIR consumers and text probes.
+//! Shared semantic type queries for MIR validation, execution, and text consumers.
 //!
 //! These helpers unwrap selected option/alias forms, classify constants, resolve supported
 //! index-result types, and query storage bases through `MirTypeLookup`. They borrow the
@@ -7,10 +7,13 @@
 //! must belong to the supplied arenas, and followed alias chains must terminate.
 //!
 //! Results generally use semantic-only `MirType` values, not physical layout promises;
-//! primitive pass-through and function returns can preserve an existing layout hint.
+//! primitive pass-through, function returns, and storage-base lookups can preserve an existing
+//! layout hint.
 //! Resolution failures carry a spanless `MirTypeError` for callers to map into their own
-//! diagnostics. Invalid arena IDs can panic instead of producing that error. No I/O, tool
-//! execution, or mutation of the supplied program/type table occurs here.
+//! diagnostics. Invalid arena IDs can panic instead of producing that error. Successful
+//! queries establish only the requested type fact, not operand initialization, index bounds,
+//! or target support. No I/O, tool execution, or mutation of the supplied program/type table
+//! occurs here.
 //!
 //! `place_base_ty` intentionally stops before projections. Target-specific declaration and
 //! import gathering remains with consumers; full well-formedness checks live in `validate`.
@@ -34,6 +37,8 @@ pub struct MirTypeError {
     /// Owned explanatory text, also used by `Display`; not a localized diagnostic.
     pub message: String,
     /// Machine-readable failure category, independent of the human-readable message.
+    /// Constructors use the `mir_type_` categories documented below; public field construction
+    /// is not restricted to those values and performs no consistency checks.
     pub issue: &'static str,
 }
 
@@ -47,7 +52,8 @@ impl MirTypeError {
         }
     }
 
-    /// Build `mir_type_unknown_function` for a function ID not resolved in the program index.
+    /// Build `mir_type_unknown_function` for a program-local function ID that did not resolve.
+    /// This constructor formats the ID; it does not itself inspect a program or index.
     #[must_use]
     pub fn unknown_function(id: MirFunctionId) -> Self {
         Self {
@@ -89,9 +95,13 @@ impl std::fmt::Display for MirTypeError {
 
 impl std::error::Error for MirTypeError {}
 
-/// Shared `MirType` lookup for place-base resolution, re-exported here for
-/// the public `radix_mir::ty` surface (the trait itself lives in
-/// `crate::local_ty`, where the shared params-then-locals lookup also lives).
+/// Shared `MirType` lookup for place-base resolution.
+///
+/// Implementations supply `local_ty` and `temp_ty` for the owning function's ID namespace.
+/// `Some` is the declared storage-base type; `None` means no type is supplied for that ID and
+/// becomes an undefined-local/temp error in `place_base_ty`. It is not an inference request.
+/// The trait lives in the shared local-type lookup module and is re-exported on this public
+/// surface so consumers need not depend on that module's internal organization.
 pub use crate::local_ty::MirTypeLookup;
 
 /// Unwrap aliases followed by one option or union layer to a semantic payload type.
@@ -100,7 +110,8 @@ pub use crate::local_ty::MirTypeLookup;
 /// A union yields its first member whose ID is not the arena's primitive `nihil` ID. This
 /// does not verify a two-member nullable union or resolve aliases on union members; callers
 /// relying on nullable-union semantics must already have established that shape. Primitive
-/// types, including `nihil`, pass through unchanged and retain any layout hint.
+/// types, including `nihil`, pass through unchanged and retain any layout hint. Following an
+/// alias creates a semantic-only type, so the original alias's layout hint is not retained.
 ///
 /// # Errors
 /// Returns [`MirTypeError`] with `mir_type_unsupported` for a union with no non-`nihil`
@@ -129,7 +140,8 @@ pub fn option_payload_ty(ty: MirType, types: &TypeTable) -> Result<MirType, MirT
 ///
 /// Used before resolving the first payload projection. An option yields its immediate
 /// inner semantic type, not a recursively unwrapped payload. Other types, including unions,
-/// pass through unchanged; this differs from `option_payload_ty`'s union handling.
+/// pass through unchanged; this differs from `option_payload_ty`'s union handling. Following
+/// aliases discards their layout hints even when the eventual non-option type passes through.
 ///
 /// # Panics
 /// Panics for type IDs outside `types`. Alias chains followed here must terminate.
@@ -147,8 +159,10 @@ pub fn option_chain_base_ty(ty: MirType, types: &TypeTable) -> MirType {
 /// Function constants yield the referenced function's return type, not a callable signature.
 /// Other constants map to semantic primitive types, except unsigned and big-integer values
 /// which prefer an already-interned `numerus<u64>` or `numerus<inf>` respectively and fall
-/// back to bare `numerus` when absent. `ShapeSize` is classified as `fractus` like a float.
-/// Use `constant_ty_with_index` to avoid rebuilding the index for repeated queries.
+/// back to bare `numerus` when absent. Signed integers use bare `numerus` even if a sized row
+/// is available. `Unit` and `Nil` remain distinct (`vacuum` and `nihil`). `ShapeSize` is
+/// classified as `fractus` like a float. Use `constant_ty_with_index` to avoid rebuilding the
+/// index for repeated queries.
 ///
 /// # Errors
 /// Returns [`MirTypeError`] with `mir_type_unknown_function` for a function ID absent from
@@ -166,7 +180,9 @@ pub fn constant_ty(
 ///
 /// Has the classification behavior of [`constant_ty`] without rebuilding the index. Keep the
 /// index coherent after appending or reordering functions: a stale index can fail a lookup
-/// even if the program contains the requested ID. Neither the index nor arenas are changed.
+/// even if the program contains the requested ID. Lookup checks the indexed function's ID,
+/// so it will not silently return another function's type after reordering. Neither the index
+/// nor arenas are changed. Non-function constants do not consult the program or its index.
 ///
 /// # Errors
 /// Returns [`MirTypeError`] with `mir_type_unknown_function` if a function constant cannot
@@ -240,7 +256,8 @@ pub fn find_bounded_ascii_one(types: &TypeTable) -> Option<TypeId> {
 /// type. Unbounded text yields text. Byte sequences require an interned `numerus<u8>`;
 /// bounded ASCII yields `littera`, while bounded text requires an interned `ascii<1>`.
 /// Aliases are followed, but index operand types, bounds, and runtime encodings are not
-/// checked. Physical tuple projections use a different path and are refused here.
+/// checked. Every successful result is semantic-only, even when `base_ty` has a layout hint.
+/// Physical tuple projections use a different path and are refused here.
 ///
 /// # Errors
 /// Returns [`MirTypeError`] with `mir_type_unsupported` for an unsupported base (including

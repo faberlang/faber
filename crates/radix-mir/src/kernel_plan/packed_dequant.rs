@@ -1,16 +1,20 @@
 //! Host reference arithmetic for `Q5_K` and `Q6_K` packed weight superblocks.
 //!
-//! Each decoder borrows exactly one little-endian stored block and returns 256 f32 values in
-//! logical weight order. Only the byte count is validated; every bit pattern of scales and quants
-//! is accepted, including non-finite half scales. Layout admission, other decoders, and the generic
-//! block dispatcher live in `packed.rs`; block sizes are owned by `abi::PackedStorageLayout`.
+//! The decoders borrow one complete little-endian stored block and return 256 owned f32 values
+//! in logical weight order. The bytes are not self-describing: callers select the decoder, and
+//! only the byte count is validated. Every scale/quant bit pattern is accepted, including
+//! non-finite half scales. `packed.rs` owns layout admission, other decoders, and the public
+//! `dequant_packed_block` dispatcher; [`PackedStorageLayout`] owns stored block geometry.
 //!
-//! These routines and the dense GEMM probe require no MIR arenas or side tables. They neither
-//! execute device kernels nor expand a model automatically, read files, or launch tools. Wrong
-//! block sizes return `PackedDequantError`; the indexing helpers instead rely on the documented
-//! caller bounds. `packed_dequant_test.rs` checks synthetic `Q5_K` values, a dot product, and both
-//! size refusals; those checks are not evidence of device execution or complete external-format
-//! conformance.
+//! No MIR arenas or side tables are needed. The dense GEMM probe consumes already-expanded
+//! weights in output-major row order; it does not stream or dequantize them. All results are
+//! in-memory, with no file access, diagnostic emission, external tools, or device execution.
+//! Wrong block lengths return [`PackedDequantError`] before indexing. The scale-table and GEMM
+//! helpers instead require caller-supplied index/shape bounds and can panic on misuse.
+//!
+//! `packed_dequant_test.rs` checks synthetic `Q5_K` values, a dot product, and both size refusals.
+//! Complete external-format conformance and successful `Q6_K` value decoding are not verified
+//! by those fixtures; they are not device-execution proofs.
 
 use super::packed::PackedDequantError;
 use crate::abi::PackedStorageLayout;
@@ -19,8 +23,9 @@ use crate::abi::PackedStorageLayout;
 ///
 /// Every finite half is represented exactly, including subnormals and signed zero. Infinities
 /// retain their sign; NaN fraction bits are shifted into the binary32 payload without
-/// canonicalization. All 16-bit inputs are accepted; byte order must be handled before calling this
-/// function.
+/// canonicalization or explicit quieting. All 16-bit inputs are accepted; byte order must be
+/// handled before calling this function. This is a bit conversion, not validation that a scale
+/// is finite or positive.
 #[must_use]
 pub fn half_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits >> 15) & 0x1;
@@ -45,12 +50,16 @@ pub fn half_to_f32(bits: u16) -> f32 {
 
 /// Decode one unsigned six-bit `(scale, minimum)` pair from a packed scale table.
 ///
-/// The `Q4_K`/`Q5_K` table has 12 bytes encoding eight pairs. Callers supply `index` in `0..8` and at
-/// least 12 bytes; trailing bytes are ignored. Pairs 0 through 3 take their low six bits directly;
-/// pairs 4 through 7 combine nibbles with the high bits stored in the earlier bytes.
+/// The `Q4_K`/`Q5_K` table has 12 bytes encoding eight pairs. Callers supply `index` in `0..8`
+/// and at least 12 bytes; trailing bytes are ignored. Pairs 0 through 3 take their low six bits
+/// directly; pairs 4 through 7 combine nibbles with high bits stored in the earlier bytes. Both
+/// returned components are in `0..=63`; their multiplication by the block's half scales is left
+/// to the decoder.
 ///
-/// # Panics Panics if a byte indexed by the selected pair is absent. Indices outside `0..8` are
-/// unsupported and are not checked separately from slice indexing.
+/// # Panics
+///
+/// Panics if a byte indexed by the selected pair is absent. Indices outside `0..8` are unsupported;
+/// they can panic on indexing or arithmetic overflow and are not rejected with a typed error.
 #[must_use]
 pub fn get_scale_min_k4(index: usize, scales: &[u8]) -> (u8, u8) {
     if index < 4 {
@@ -67,12 +76,15 @@ pub fn get_scale_min_k4(index: usize, scales: &[u8]) -> (u8, u8) {
 ///
 /// The layout is two little-endian half scales (`d`, `dmin`), 12 packed scale/minimum bytes, 32
 /// high-bit bytes, and 128 nibble bytes. Each group of 32 values uses `d * scale * quant - dmin *
-/// minimum`, with a five-bit unsigned quant. Output order is the logical element order, not byte
-/// order in the nibble array; the input is not modified.
+/// minimum`, with a five-bit unsigned quant. The eight scale/minimum pairs each govern 32
+/// consecutive logical weights. Output order is the logical element order, not byte order in the
+/// nibble array; the input is not modified.
 ///
 /// # Errors
+///
 /// Returns [`PackedDequantError::BlockBytesMismatch`] unless `block` is exactly 176 bytes.
-/// Payload values, including non-finite scales, are not otherwise validated.
+/// Length is checked before any slices or indexing. Payload values, including non-finite scales,
+/// are not otherwise validated.
 pub fn dequant_q5_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     let want = PackedStorageLayout::Q5_K.block_bytes() as usize;
     if block.len() != want {
@@ -128,8 +140,10 @@ pub fn dequant_q5_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
 /// weight order without modifying the input.
 ///
 /// # Errors
+///
 /// Returns [`PackedDequantError::BlockBytesMismatch`] unless `block` is exactly 210 bytes.
-/// Payload values, including non-finite scales, are not otherwise validated.
+/// Length is checked before any slices or indexing. Payload values, including non-finite scales,
+/// are not otherwise validated.
 #[allow(clippy::cast_possible_truncation)]
 pub fn dequant_q6_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
     let want = PackedStorageLayout::Q6_K.block_bytes() as usize;
@@ -186,10 +200,13 @@ pub fn dequant_q6_k(block: &[u8]) -> Result<[f32; 256], PackedDequantError> {
 /// Supply at least `m * k` left elements and `n * k` right elements, with all dimension products
 /// and indices representable in `usize`. Extra elements are ignored. Zero `m` or `n` returns an
 /// empty vector; zero `k` returns a zero-filled output. Accumulation follows increasing `kk` in f32
-/// with no compensation or non-finite-value checks.
+/// with no explicit fused multiply-add, compensation, or non-finite-value checks. The function
+/// allocates only the result vector and borrows both inputs for the duration of the computation.
 ///
-/// # Panics Panics on an accessed out-of-bounds input, an unrepresentable output allocation, or
-/// index arithmetic overflow when overflow checks are enabled. Saturating the allocation length is
+/// # Panics
+///
+/// Panics on an accessed out-of-bounds input, an unrepresentable output allocation, or index
+/// arithmetic overflow when overflow checks are enabled. Saturating the allocation length is
 /// not input-shape validation.
 #[must_use]
 pub fn packed_gemm_f32(left: &[f32], right: &[f32], m: usize, k: usize, n: usize) -> Vec<f32> {
