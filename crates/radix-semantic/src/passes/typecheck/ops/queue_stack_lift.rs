@@ -1,20 +1,19 @@
-//! Elementwise glyphs over queues and stacks.
+//! Queue/stack Hadamard glyph checking and shared result-type construction.
 //!
-//! Ownership: the `⊙ ⊘` glyph pairing over two queues or two stacks, and the
-//! result-type constructor both this module and the queue/stack arithmetic in
-//! `ops.rs` share. The `+ -` pairing and the scalar broadcast for queues and
-//! stacks live in `ops.rs` (`check_queue_stack_arithmetic_bin`); the list
-//! counterpart of everything here lives in `lista_lift.rs`.
+//! `ops.rs` owns ordinary queue/stack arithmetic, operand discovery, and capacity
+//! combination; its `check_glyph_hadamard_fallback` calls this module for `⊙`/`⊘`.
+//! Inputs are already-checked type IDs in the checker's arena and a diagnostic span.
+//! Two operands must have the same collection kind and numeric primitive, width, and
+//! overflow family. The capacity helper keeps the sole bound, a shared symbolic bound,
+//! or the smaller of two literal bounds; unequal non-literal bounds are rejected.
 //!
-//! Two queues or two stacks pair by position under `+ -` and under the glyph
-//! forms `⊙ ⊘`. `*` and `/` between two of them are errors that name `⊙` and
-//! `⊘`, exactly as for a list; a scalar still broadcasts on `* / %`. The glyph
-//! forms lower to the same collection runtime ops as the list glyphs.
-//!
-//! Failure policy: every refusal is a named glyph diagnostic and yields the
-//! checker error type. `check_queue_stack_hadamard` returns `None` when
-//! neither operand is a queue or stack, handing the pair to the caller's own
-//! glyph rule.
+//! A successful result preserves the left element type and collection kind, with that
+//! capacity (`None` means unbounded). Capacity is not a live-length proof. `None` from
+//! the checker means neither operand is a queue or stack; once either is recognized,
+//! an unsupported pair emits a glyph diagnostic and returns `Some(error_type)` rather
+//! than falling through to scalar rules. Helpers may intern types/indices but neither
+//! rewrite HIR nor perform I/O. Runtime pairing and target admission belong to later
+//! HIR consumers or MIR lowering, not this type rule. List glyphs live in `lista_lift.rs`.
 
 use super::{
     GLYPH_ELEMENT_TYPE_MISMATCH, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, GLYPH_OPERANDS_UNSUPPORTED,
@@ -30,11 +29,20 @@ pub(super) const ISSUE_QUEUE_STACK_DIVIDE_REQUIRES_GLYPH: &str =
     "queue_stack_divide_requires_glyph";
 
 impl TypeChecker<'_> {
-    /// `⊙` and `⊘` over two queues or two stacks of one kind: the result keeps
-    /// the kind, the shared element type and the smaller bounded capacity
-    /// (two different non-literal capacities are refused rather than guessed).
-    /// `None` means neither operand is a queue or stack, so the caller reports
-    /// the glyph's own operand diagnostic.
+    /// Check `⊙`/`⊘` for two queues or two stacks, without scalar broadcast.
+    ///
+    /// Call only with `Hadamard`/`HadamardDiv`; `op` supplies the diagnostic spelling.
+    /// Discovery follows the alias/inference rules in `ops.rs`. A result retains the
+    /// collection kind and left element type after checking matching numeric primitive,
+    /// width, and overflow family; this is shape agreement, not exact `TypeId` equality.
+    /// Bounds use `queue_stack_min_capacity`: one bound wins over an unbounded peer,
+    /// two literal bounds use their minimum, and equal symbolic bounds are retained.
+    /// Different bounds that are not both literals cannot produce a result.
+    ///
+    /// `None` delegates only when neither operand is recognized. A single collection,
+    /// mixed kinds, nonnumeric/mismatched elements, or uncombinable capacities append a
+    /// glyph diagnostic at `span` and return `Some(error_type)`. No runtime length or
+    /// element-value proof is established, and neither operand's HIR is modified.
     pub(super) fn check_queue_stack_hadamard(
         &mut self,
         op: HirBinOp,
@@ -65,6 +73,8 @@ impl TypeChecker<'_> {
             self.glyph_invalid_operand(op, GLYPH_ELEMENT_TYPE_MISMATCH, span);
             return Some(self.error_type);
         }
+        // There is no symbolic-minimum index constructor on this path. Rejecting an
+        // uncombinable pair avoids publishing a guessed result bound to later stores.
         let Some(capacity) = self.queue_stack_min_capacity(left.capacity, right.capacity) else {
             self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
             return Some(self.error_type);
@@ -72,8 +82,11 @@ impl TypeChecker<'_> {
         Some(self.queue_stack_result(left.kind, left.element, capacity))
     }
 
-    /// The queue or stack type an elementwise result takes: bounded when a
-    /// capacity is known, unbounded when neither operand was bounded.
+    /// Intern a queue/stack result with the supplied element and optional bound.
+    ///
+    /// `None` means unbounded; `Some` is a capacity index in this checker's arena, not a
+    /// live length. Callers must validate element admission and choose the combined bound
+    /// first: this constructor neither checks those facts nor emits diagnostics.
     pub(super) fn queue_stack_result(
         &mut self,
         kind: QueueStackArithmeticKind,

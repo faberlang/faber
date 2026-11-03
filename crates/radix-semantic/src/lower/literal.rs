@@ -1,46 +1,54 @@
-//! Literal mapping shared by expression and pattern lowering.
+//! Shared AST-to-HIR literal representation mapping.
 //!
-//! This file owns exactly one responsibility: turning a parsed `Literal` into
-//! the `HirLiteral` taxonomy, one surface variant to one HIR variant. It is a
-//! pure mapping — it validates nothing except big-integer parsability, types
-//! nothing, and expands no sugar — because expression lowering and pattern
-//! lowering need the identical translation and must not drift apart. The two
-//! callers are the literal arm of expression lowering in `lower/expr.rs` and
-//! the literal-pattern arm in `lower/pattern.rs`.
+//! Expression and pattern lowering use `literal_to_hir` so their payloads agree.
+//! Small integers and floats are copied, symbol-backed payloads retain symbols from
+//! the supplied interner, JSON values are cloned, and large integers become owned
+//! canonical decimal text. No semantic type, pattern legality, or template capture
+//! is established here; those decisions belong to `expr.rs`, `pattern.rs`, and
+//! subsequent typechecking.
 //!
-//! Boundary: reads a `Literal` borrowed from the AST and a read-only interner
-//! view (used only to resolve big-integer digit text). It returns the HIR
-//! literal or one of two `&'static str` failure messages; it records no
-//! diagnostics and mutates nothing. The messages are inputs to
-//! `Lowerer::error_from_message`, which maps each known message to a stable
-//! issue fact (an unrecognized message becomes `unknown_lowering_error`), and
-//! the caller picks the recovery node: an `Error` expression in expressions,
-//! `Nil` in patterns.
+//! The borrowed AST literal and interner must come from the same front end. Mapping
+//! returns a literal or a static failure message, without diagnostics, interning,
+//! file access, or process execution. Callers convert failures through
+//! `Lowerer::error_from_message` and choose recovery: `Error` for expressions,
+//! `Literal(Nil)` for patterns. Malformed large-integer text currently reaches the
+//! generic `unknown_lowering_error` issue; forma templates have a dedicated issue.
 
 use radix_hir::HirLiteral;
 use radix_lexer::Interner;
 use radix_syntax::Literal;
 
-/// Map one surface literal into the HIR literal taxonomy.
+/// Map one parsed literal to a HIR payload without assigning its type.
 ///
-/// Every variant maps one-to-one onto the corresponding `HirLiteral`
-/// variant, so the result carries no new decisions beyond the big-integer
-/// normalisation below. Two inputs fail instead of mapping:
-/// "malformed integer literal" when a `BigInt` payload is not parsable as a
-/// digit string of its radix (a value too large for `u64` still succeeds —
-/// that is what `BigInt` exists for), and "forma template literals must
-/// lower through forma capture" for backtick templates, which are captures
-/// rather than literals and may only lower through the forma path in
-/// `lower/expr.rs`. The caller owns converting a message into a diagnostic
-/// and a recovery node; this function never mutates the interner.
+/// Symbol-bearing results remain tied to `interner`; only `BigInt` resolves its
+/// symbol here, parsing unsigned digits with an optional radix prefix and storing
+/// the exact value as owned decimal text. No fixed-width bound is imposed, so a
+/// value that fits `u64` also succeeds through this path. `FloatText` keeps both
+/// the numeric value and authored text symbol; regex flags are `None` because
+/// syntax supplies no separate flags field. NaN and other special floats are
+/// copied unchanged; any pattern-specific rejection is the caller's concern.
+///
+/// # Errors
+///
+/// Returns `"malformed integer literal"` for a `BigInt` payload that the shared
+/// integer parser refuses. Returns
+/// `"forma template literals must lower through forma capture"` for `Forma`:
+/// expression lowering must build that capture through its separate path.
+/// The caller owns diagnostics and recovery.
+///
+/// # Panics
+///
+/// Resolving a `BigInt` symbol panics if its index is outside `interner`. Other
+/// symbol payloads are copied without validation; foreign in-range handles
+/// cannot be detected here and violate the shared-interner precondition.
 pub(crate) fn literal_to_hir(
     lit: &Literal,
     interner: &Interner,
 ) -> Result<HirLiteral, &'static str> {
     match lit {
         Literal::Int(value) => Ok(HirLiteral::Int(*value)),
-        // Normalised to canonical decimal digits so every later stage reads
-        // one spelling (the lexer keeps the authored radix prefix).
+        // A single decimal representation lets later consumers parse the exact
+        // value without carrying the lexer's radix-specific spelling rules.
         Literal::BigInt(text) => {
             radix_types::big_literal::parse_big_literal(interner.resolve(*text))
                 .map(|value| HirLiteral::BigInt(value.to_string().into_boxed_str()))
@@ -54,9 +62,7 @@ pub(crate) fn literal_to_hir(
         Literal::String(value) => Ok(HirLiteral::String(*value)),
         Literal::Ascii(value) => Ok(HirLiteral::Ascii(*value)),
         Literal::Octeti(value) => Ok(HirLiteral::Octeti(*value)),
-        // The surface regex literal carries only the pattern body (no suffix
-        // flags exist in the source syntax), so the HIR flags slot is `None`
-        // here; the slot exists for consumers that can carry flags.
+        // Preserve the absence of flags rather than invent a target-specific default.
         Literal::Regex(pattern) => Ok(HirLiteral::Regex(*pattern, None)),
         Literal::JsonValor(value) => Ok(HirLiteral::JsonValor(value.clone())),
         Literal::Bool(value) => Ok(HirLiteral::Bool(*value)),

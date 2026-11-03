@@ -1,22 +1,19 @@
-//! Which user-declared methods change their receiver in place.
+//! Infer receiver writes for locally declared class methods in typed HIR.
 //!
-//! A class method mutates its receiver when its body writes through `ego`
-//! (assignment, increment/decrement, or an in-place intrinsic on a place rooted
-//! at `ego`) or calls another mutating method on such a place. Methods carry no
-//! receiver marker in source, so the property is inferred from the body and
-//! closed over sibling and cross-class calls with a fixpoint.
+//! `collect` reads one module, its type arena, and its interner, returning a
+//! transient set keyed by class `DefId` and method `Symbol`. The scan recognizes
+//! assignments, conversion assignments, increment/decrement, mutating receiver
+//! intrinsics, and calls to methods already in the set, on places rooted at
+//! `ego`. Lowering represents `ego` by the enclosing class's definition ID,
+//! not a separate receiver-local ID. Repeated scans propagate known writes
+//! through sibling and cross-class receiver calls until no new pair is added.
 //!
-//! The result feeds the immutable-binding rule in
-//! [`super::definite_assignment`]: a mutating method call on an immutable
-//! binding is rejected exactly like a field write on that binding, so both
-//! forms obey one const/var rule.
-//!
-//! LIMITS
-//! ======
-//! - Only methods declared in the analyzed module are known; a call to an
-//!   imported class's method is not classified.
-//! - A write through a local alias of a field (`mut list<int> v ← ego.xs`) is
-//!   not followed; the rule errs toward accepting.
+//! `definite_assignment` uses the set to reject known mutators on write-once
+//! names; `lint` uses it to avoid advising immutability for mutated locals.
+//! This is not a complete effect or alias analysis: imported method bodies,
+//! writes through local aliases, and mutable free-function arguments are not
+//! followed. Absence from the set is not proof of purity. No HIR or companion
+//! state is changed, no diagnostics are emitted, and no I/O is performed.
 
 use crate::{Type, TypeId, TypeTable};
 use handroll::FxHashSet;
@@ -27,12 +24,31 @@ use radix_hir::{
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Symbol};
 
-/// `(class definition, method name)` pairs whose body mutates the receiver.
+/// Known receiver-writing methods, keyed by module-local class and method name.
+///
+/// IDs and symbols belong to the input analysis. Empty means no writes were
+/// inferred, including when no local methods exist; an absent pair is unknown
+/// or unrecognized, not a certified non-mutating method. Consumers query the
+/// receiver class after type normalization through `class_def`.
 pub(super) type MutatingMethods = FxHashSet<(DefId, Symbol)>;
 
-/// Compute the mutating-method set for every class in `hir`.
+/// Compute the monotone receiver-write summary for methods declared in `hir`.
+///
+/// Supply typed HIR with its matching arenas and acyclic alias/application
+/// chains. Only local `Struct` methods enter the result. The structural function
+/// visitor includes parameter defaults and nested expressions, not just executed
+/// statements. Each iteration only adds pairs, so the number of declarations
+/// bounds growth; cycles without a direct recognized write do not seed themselves.
+/// The result owns no HIR and is valid only for the same bodies and analysis
+/// identities. Neither inputs nor global state change.
+///
+/// # Panics
+///
+/// Panics if a traversed type ID or resolved method symbol is out of bounds.
 pub(super) fn collect(hir: &HirModule, types: &TypeTable, interner: &Interner) -> MutatingMethods {
     let mut known = MutatingMethods::default();
+    // Source order may put a caller before its mutating callee. Rescan until
+    // every locally provable receiver-call edge has propagated its evidence.
     loop {
         let before = known.len();
         for item in &hir.items {
@@ -63,8 +79,12 @@ pub(super) fn collect(hir: &HirModule, types: &TypeTable, interner: &Interner) -
     }
 }
 
-/// Class definition behind a receiver type, looking through access markers,
-/// aliases, and generic application.
+/// Return a receiver's class definition through references, aliases, and applications.
+///
+/// `ty` and every followed type must belong to `types`; wrapper chains must be
+/// acyclic. Generic arguments are irrelevant to this name-level summary, so an
+/// application follows only its base. `None` means the peeled type is not a
+/// `Struct`, including optional or interface types. Invalid IDs panic.
 pub(super) fn class_def(types: &TypeTable, ty: TypeId) -> Option<DefId> {
     match types.get(ty) {
         Type::Struct(def) => Some(*def),
@@ -74,7 +94,11 @@ pub(super) fn class_def(types: &TypeTable, ty: TypeId) -> Option<DefId> {
     }
 }
 
-/// Root binding of a place expression, looking through projections and `!`.
+/// Find the path identity below field, index, dereference, and non-null projections.
+///
+/// `None` means the expression is outside these place shapes, including optional
+/// chains and computed values. No alias lookup or type check is attempted;
+/// returning a `DefId` alone does not prove writability or storage ownership.
 pub(super) fn place_root(expr: &HirExpression) -> Option<DefId> {
     match &expr.kind {
         HirExpressionKind::Path(def) => Some(*def),
@@ -86,19 +110,28 @@ pub(super) fn place_root(expr: &HirExpression) -> Option<DefId> {
     }
 }
 
+/// One method's existential write query against the current fixed-point snapshot.
+///
+/// The first witness suffices; subsequent hooks stop descending, but the enclosing
+/// fixed-point loop still considers other methods.
 struct SelfWriteScan<'a> {
+    /// Enclosing class identity, also used by lowered `ego` paths.
     self_def: DefId,
     types: &'a TypeTable,
     interner: &'a Interner,
+    /// Methods proved mutating before this scan; never changed during the walk.
     known: &'a MutatingMethods,
     found: bool,
 }
 
 impl SelfWriteScan<'_> {
+    /// Structural receiver roots count; local aliases of those roots do not.
     fn rooted_at_self(&self, place: &HirExpression) -> bool {
         place_root(place) == Some(self.self_def)
     }
 
+    /// A call is evidence only with a typed receiver and either a known local
+    /// method pair or a matching mutating intrinsic row. Unknowns do not reject.
     fn call_mutates(&self, receiver: &HirExpression, name: Symbol, arg_count: usize) -> bool {
         let Some(ty) = receiver.ty else {
             return false;
@@ -150,7 +183,11 @@ impl HirVisitor for SelfWriteScan<'_> {
     }
 }
 
-/// The receiver of `value!.method()` without the non-null assertion.
+/// Borrow the innermost expression after removing consecutive non-null assertions.
+///
+/// Other wrappers are retained. Returns `expr` itself when it is not `NonNull`;
+/// no HIR is changed and no runtime assertion or type validation is performed.
+/// Definite-assignment checking uses this to recognize a direct path receiver.
 pub(super) fn unwrap_non_null(expr: &HirExpression) -> &HirExpression {
     match &expr.kind {
         HirExpressionKind::NonNull(inner, _) => unwrap_non_null(inner),

@@ -113,8 +113,40 @@ main {
     print r
 }
 ");
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert!(out[0].contains("loss") && out[0].contains("steps"), "{out:?}");
+    assert_eq!(out, ["{ loss = 3.0, steps = 4 }"]);
+}
+
+#[test]
+fn whole_record_prints_reversed_fields_in_written_order() {
+    let out = run(r"
+main {
+    let record<loss: f32, steps: int> r ← record<loss: f32, steps: int> { steps = 4, loss = 3.0 }
+    print r
+}
+");
+    assert_eq!(out, ["{ steps = 4, loss = 3.0 }"]);
+}
+
+#[test]
+fn empty_record_prints_empty_braces_when_executed() {
+    let out = run(r"
+main {
+    let record<*> r ← record<*> {}
+    print r
+}
+");
+    assert_eq!(out, ["{}"]);
+}
+
+#[test]
+fn nested_record_prints_as_nested_construction_literals() {
+    let out = run(r"
+main {
+    let record<id: int, inner: record<a: int, b: int>> r ← record<id: int, inner: record<a: int, b: int>> { id = 1, inner = record<a: int, b: int> { a = 2, b = 3 } }
+    print r
+}
+");
+    assert_eq!(out, ["{ id = 1, inner = { a = 2, b = 3 } }"]);
 }
 
 #[test]

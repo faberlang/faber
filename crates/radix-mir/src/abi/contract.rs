@@ -9,8 +9,12 @@
 //! The collection scan selects the first resolvable supported operation in stored statement order;
 //! it is not whole-body validation or evidence of backend availability. Some unresolved operands
 //! and non-admitted recipes are skipped, while explicit shape/layout refusals return `MirAbiError`.
-//! Inputs must have coherent IDs and valid type graphs; direct arena/interner lookups can panic on
-//! invalid IDs. No diagnostics, files, processes, or device work are produced here.
+//! Inputs must have coherent IDs, valid type graphs, and already-validated call arities. Type
+//! lookups generally use a place's base slot, not its projections; they do not establish dominance
+//! of value definitions. Direct arena/interner lookups can panic on invalid IDs. Dense matmul
+//! retains zero extents, and some launch products saturate or use unchecked arithmetic; these
+//! queries are not a uniform positivity or overflow gate. No diagnostics, files, processes, or
+//! device work are produced here.
 //!
 //! `abi::signature` owns resource bindings and calls the launch adjustment after signature
 //! construction. `kernel_plan` combines these contracts with recipe-specific shapes and scheduling;
@@ -92,14 +96,16 @@ pub enum MatMulDispatch {
     ///
     /// `dispatch_x` is `ceil(N / MATMUL_TILE)`; `dispatch_y` is `ceil(M / MATMUL_TILE)`
     /// multiplied by the left batch count. A rank-1 right operand uses `N = 1`.
-    /// The current tile is 8; each workgroup covers one output tile.
+    /// The current tile is 8; each workgroup covers one output tile. Zero counts can result from
+    /// zero literal extents; construction does not require a nonempty launch.
     Literal { dispatch_x: u64, dispatch_y: u64 },
     /// At least one operand extent must be bound at launch, including batched forms.
     ///
     /// Known ranks and literal/literal axis equalities are checked by the resolver. Unknown
     /// extents and the grid are not guessed here. Applying this contract sets an 8x8 workgroup
     /// but leaves the signature's dispatch size unchanged for later launch-time resolution.
-    /// Packed quantized matmul uses a separate, literal-only contract.
+    /// Any nonliteral tuple entry is treated as runtime, without proving a launch binding exists;
+    /// zero literal axes are not rejected. Packed quantized matmul is literal-only.
     Runtime,
 }
 
@@ -111,8 +117,10 @@ pub enum MatMulDispatch {
 ///
 /// `collection_op_contract` resolves these facts; `kernel_plan::CollectionKernelPlan` consumes
 /// them together with operation/shape metadata. Row-reduction recipes use the transformer's
-/// separate planning path. Public construction of a variant does not validate its fields, and
-/// resolving a contract does not prove that a selected target can execute it.
+/// separate planning path. Public construction of a variant does not validate its fields. Except
+/// for attention's explicit destination-shape check, the resolver does not prove that the result
+/// buffer matches the computed operation dimensions. Resolving a contract does not prove that a
+/// selected target can execute it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectionOpContract {
     /// Whole-tensor Sum/Mean/Max/Min with one primary output partial per workgroup.
@@ -125,6 +133,9 @@ pub enum CollectionOpContract {
         partials: u64,
     },
     /// Dense matmul with tiled workgroups and literal or deferred grid dimensions.
+    ///
+    /// Rank and known-axis equalities are checked, but literal extents may be zero. The tile
+    /// grid covers left batches independently, sharing right batches by their common prefix.
     MatMul {
         /// How the tile grid is obtained; runtime extents have no literal grid here.
         dispatch: MatMulDispatch,
@@ -186,8 +197,11 @@ pub enum CollectionOpContract {
     },
     /// Attention step with explicit key/value groups, query heads, and output shape.
     ///
-    /// Projections keep head axes explicit; scores/softmax use square sequence axes, and context
-    /// output is sequence-major. Dispatch is flat, with 64 lanes per workgroup when applied.
+    /// Projections keep head axes explicit: Q yields `[kv_heads, q_per_kv, seq, head_dim]`,
+    /// K/V yield `[kv_heads, seq, head_dim]`, and scores/softmax yield
+    /// `[kv_heads, q_per_kv, seq, seq]`. Context output is `[seq, hidden]`.
+    /// Here `seq` is the resolved projection row count or the explicit sequence extent, as
+    /// documented on the field. Dispatch is flat, with 64 lanes per workgroup when applied.
     BatchedAttention {
         /// Attention step decoded from the explicit kind constant.
         kind: crate::kernel_plan::BatchedAttentionKind,
@@ -224,7 +238,9 @@ pub enum CollectionOpContract {
     ///
     /// Each row gets one workgroup of `ROW_REDUCTION_WORKGROUP_X` lanes. Applying this contract
     /// changes only geometry, and only when the signature has no extra outputs or accumulation
-    /// buffers. Non-admitted shapes keep scanning and can retain the generic flat contract.
+    /// buffers. Current admission requires width at least 32 and divisible by four, with positive
+    /// rows for RMS normalization and at least two rows for softmax. Non-admitted shapes keep
+    /// scanning and can retain the generic flat contract.
     RowReduction {
         /// Logical row count; flat invocation dispatch is `rows * ROW_REDUCTION_WORKGROUP_X`.
         rows: u64,
@@ -309,7 +325,8 @@ impl PackedStorageLayout {
 
     /// Resolve an admitted GGML numeric type ID, returning `None` for every other ID.
     ///
-    /// No default layout or guessed block geometry is substituted for an unknown tag.
+    /// No default layout or guessed block geometry is substituted for an unknown tag. Every
+    /// admitted ID round-trips through `ggml_type_id`; IDs are not assumed to be contiguous.
     #[must_use]
     pub const fn from_ggml_type_id(id: u32) -> Option<Self> {
         match id {
@@ -634,19 +651,23 @@ fn filum_declaration_launch_facts(
     Ok(None)
 }
 
-/// Detect a collection-op kernel and resolve its dispatch contract from the
-/// operand MIR types (statement scan analogous to
-/// `called_builtins_for_function`).
+/// Detect the first resolvable collection-operation launch contract in MIR statement order.
 ///
-/// `validation` must contain the type/layout tables for `function`. The scan does not follow
-/// control flow or callees, compare multiple contracts, or mutate inputs. A later operation is
-/// not checked after an earlier contract resolves. Typed local, temporary, and assigned-value
-/// operands are accepted where the operation's resolver supports them.
+/// `validation` must contain the type/layout tables for `function`, and runtime-call arities must
+/// already be valid. The scan includes unreachable blocks but does not follow control flow or
+/// callees, compare multiple contracts, or mutate inputs. A later operation is not checked after
+/// an earlier contract resolves. Typed local, temporary, and assigned-value operands are accepted
+/// where the operation's resolver supports them; base-slot lookup ignores place projections.
+/// Value lookup searches function-wide assignments, so valid value scoping is a precondition,
+/// not something this query establishes.
 ///
 /// `Ok(None)` means no contract resolved: this includes unsupported operation families, unresolved
 /// operands in the dense matmul/transpose/reduction paths, dead Max/Min results, and non-admitted
 /// row-reduction shapes. It is not a certificate that the body is valid or elementwise. Packed
 /// operations and attention require their operands and report missing facts as errors instead.
+/// Direct tensor shape readers do not follow type aliases; the reduction count reader does.
+/// Row recipes obtain shapes from the first call of the same operation in the function, which
+/// need not be the current statement if earlier calls were skipped.
 ///
 /// Dense matmul accepts literal or runtime extents at ranks 2 through 4 on the left, with a
 /// rank-1/2 right for rank 2 or a rank-2 through left-rank right for batched inputs. Transpose
@@ -663,10 +684,11 @@ fn filum_declaration_launch_facts(
 ///
 /// # Panics
 ///
-/// Panics if an examined type/index ID is outside the supplied arena. In overflow-checking
-/// builds, literal batched matmul multiplication and reduction `next_power_of_two` can panic;
-/// the latter overflows for input lengths above `2^63`. Callers must not rely on this query to
-/// return a structured error for every oversized shape.
+/// Panics if an examined type/index ID is outside the supplied arena. Reduction lengths above
+/// `2^63` can panic in workgroup sizing or division by a resulting zero lane count. Literal
+/// batched matmul multiplication can panic in overflow-checking builds. Row-recipe shape lookup
+/// can index a missing first operand if arities were not validated. Callers must not rely on
+/// this query to return a structured error for every oversized shape or malformed call.
 pub fn collection_op_contract(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -690,7 +712,7 @@ pub fn collection_op_contract(
                 | MirCollectionOp::TensorMax
                 | MirCollectionOp::TensorMin => {
                     if let Some(contract) =
-                        reduction_contract(op, function, args, destination, validation)?
+                        reduction_contract(op, function, args, destination.as_ref(), validation)?
                     {
                         return Ok(Some(contract));
                     }
@@ -772,8 +794,10 @@ pub fn collection_op_contract(
 /// Resolve a dense matmul grid or a runtime marker from the first two operand types.
 ///
 /// Missing/untyped operands return `Ok(None)`. Known ranks, batch prefixes, and contraction axes
-/// are checked before dispatch construction. Runtime axes defer equality to launch; the literal
-/// batched path folds left batch count into Y using ordinary, unchecked `u64` multiplication.
+/// are checked before dispatch construction. Runtime axes defer equality to launch; literal
+/// zeros are retained on both paths. This resolver does not check the call's destination or
+/// return shape. The literal batched path folds left batch count into Y using ordinary,
+/// unchecked `u64` multiplication.
 fn matmul_contract(
     function: &MirFunction,
     args: &[MirOperand],
@@ -983,15 +1007,13 @@ fn reduction_contract(
     op: MirCollectionOp,
     function: &MirFunction,
     args: &[MirOperand],
-    destination: &Option<MirPlace>,
+    destination: Option<&MirPlace>,
     validation: &MirValidationContext<'_>,
 ) -> Result<Option<CollectionOpContract>, MirAbiError> {
     // An unused stability extremum must not select the launch for a later live recipe.
     // Restrict this skip to Max/Min: Sum/Mean still require their own reduction contract.
     if matches!(op, MirCollectionOp::TensorMax | MirCollectionOp::TensorMin)
-        && destination
-            .as_ref()
-            .is_some_and(|dest| reduction_destination_is_dead(function, dest))
+        && destination.is_some_and(|dest| reduction_destination_is_dead(function, dest))
     {
         return Ok(None);
     }
@@ -1017,6 +1039,8 @@ fn reduction_contract(
 ///
 /// `None` means shape resolution or operation-specific admission failed; the caller keeps
 /// scanning rather than treating this optional specialized launch as a required representation.
+/// The shape helper searches the first call of `op` function-wide, not the current statement;
+/// this assumes the selected recipe and its launch refer to that same operation shape.
 fn row_reduction_contract(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -1685,7 +1709,8 @@ fn ssm_scan_contract(
 /// Choose `min(256, next_power_of_two(length))`, with a single lane for lengths 0 or 1.
 ///
 /// The next power is computed before the cap: lengths above `2^63` overflow in checked builds.
-/// Callers use positive device-view counts, but that reader does not impose this upper bound.
+/// Without overflow checks the wrapped zero reaches the caller's partial-count division, so the
+/// cap does not make large lengths safe. The positive device-view count reader has no such bound.
 fn reduction_workgroup_x(length: u64) -> u32 {
     let next = if length <= 1 {
         1
@@ -1699,6 +1724,7 @@ fn reduction_workgroup_x(length: u64) -> u32 {
 ///
 /// A recognized name selects its builtin; absent interner/name or unknown spelling falls back
 /// to global invocation X. No `u32` check or duplicate check is done on this single-index path.
+/// Source names are copied for reflection only; they do not become new symbol identities.
 pub(crate) fn builtin_input_for_index_param(
     index: &MirParam,
     interner: Option<&Interner>,
@@ -1722,6 +1748,11 @@ pub(crate) fn builtin_input_for_index_param(
 ///
 /// Returns `MirAbiError` for missing/wrong layouts, unknown/missing names on non-lane parameters,
 /// or duplicate builtin identities, including two lane parameters. No partial list is returned.
+///
+/// # Panics
+///
+/// Panics if a resolved parameter symbol is outside `interner`; foreign in-range symbols are
+/// not detected. Layout lookup failures are returned as errors instead.
 pub(crate) fn builtin_inputs_for_named_params(
     params: &[MirParam],
     validation: &MirValidationContext<'_>,

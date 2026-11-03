@@ -9,8 +9,10 @@
 //!
 //! `passes::typecheck::tensor_type_directed` and `passes::typecheck::intrinsics` own argument
 //! validation and diagnostic emission. Runtime-shape receiver operations are distinct from
-//! the static type-argument forms recognized here. These helpers do no I/O or construction
-//! of tensor values; the returned IDs still borrow their meaning from the caller's arena.
+//! the static type-argument forms recognized here. A recognized tensor can still be incomplete:
+//! use `is_tensor_type` for carrier identity and `complete_tensor_type` only when concrete
+//! extents are required. These helpers do no I/O or construction of tensor values; the returned
+//! IDs still borrow their meaning from the caller's arena.
 
 use super::{Type, TypeId, TypeTable, i64s_from_literal_index};
 
@@ -18,7 +20,8 @@ use super::{Type, TypeId, TypeTable, i64s_from_literal_index};
 ///
 /// `complete_tensor_type` constructs coherent rows; public fields do not enforce coherence
 /// if callers assemble a row themselves. Completeness concerns the shape, not whether the
-/// element type is inferred or legal for a particular operation.
+/// element type is inferred or legal for a particular operation. Cloning a row copies the
+/// extent vector but does not clone the type/index arena: its IDs retain their original scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteTensorType {
     /// Element type in the input type table; no element admissibility check is implied.
@@ -68,6 +71,10 @@ fn normalized_type(ty: TypeId, types: &TypeTable) -> &Type {
 /// `i64::MAX`. One failing axis rejects the whole shape; there is no partial extent vector.
 /// It neither substitutes inferred types nor validates or dereferences the element type.
 /// A zero extent or rank-zero shape is complete here, even if an operation disallows it.
+/// Nested tuple axes are refused rather than flattened: each axis must evaluate as one scalar.
+/// For example, tuple extents `[2, 0]` produce `Some` with `dims == [2, 0]`; an axis containing
+/// another tuple produces `None`. Failure leaves the type/index arena unchanged and does not
+/// distinguish a non-tensor from an unavailable dimension.
 ///
 /// # Panics
 /// Panics on out-of-range type or index IDs. References must belong to `types` and be acyclic.

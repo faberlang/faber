@@ -504,6 +504,41 @@ fn list_three_way_keeps_root_and_child_levels_exact() {
 }
 
 #[test]
+fn lista_bits_sugar_renders_short_roots_in_both_locales() {
+    use radix_types::BitsWidth;
+    for width in [
+        BitsWidth::B8,
+        BitsWidth::B16,
+        BitsWidth::B32,
+        BitsWidth::B64,
+    ] {
+        let mut fx = fixture();
+        let element = fx.types.bits(width);
+        let list = fx.types.array(element);
+        let codegen = codegen_with_forms(
+            &fx,
+            vec![(
+                declared_site(1),
+                semantic_form(
+                    TypeFormLevel::SHORT,
+                    list,
+                    vec![type_arg(short_width(element))],
+                ),
+            )],
+        );
+        let expected = format!("l{}", width.faber_marker());
+        assert_eq!(
+            render_at(&codegen, &declared_site(1), list, &EnSurface),
+            expected
+        );
+        assert_eq!(
+            render_at(&codegen, &declared_site(1), list, &LaSurface),
+            expected
+        );
+    }
+}
+
+#[test]
 fn tensor_two_way_keeps_long_and_short_roots() {
     let mut fx = fixture();
     let lit2 = fx.types.intern_index(IndexExpr::Literal(2));

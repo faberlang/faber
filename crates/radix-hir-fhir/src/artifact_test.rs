@@ -11,6 +11,41 @@ fn hir_artifact_round_trip() {
 }
 
 #[test]
+fn test_hook_presentation_round_trips_through_fhir_validation() {
+    let mut artifact = stub_artifact();
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub artifact must contain a function");
+    };
+    function.body = Some(radix_hir::HirBlock::default());
+    function.test = Some(radix_hir::HirTestMetadata {
+        name: radix_lexer::Symbol(1),
+        suite_path: vec![radix_lexer::Symbol(1)],
+        modifiers: Vec::new(),
+        case_body: Some(radix_hir::HirTestBodyBoundary { start: 0, end: 0 }),
+        span: Span::default(),
+    });
+    artifact
+        .presentation
+        .test_hooks
+        .push(radix_hir::HirTestHook {
+            suite_path: vec![radix_lexer::Symbol(1)],
+            kind: radix_hir::HirTestHookKind::Postparabit,
+            all: true,
+            body: radix_hir::HirBlock::default(),
+            span: Span::default(),
+        });
+
+    let bytes = crate::decode::encode(&artifact).expect("encode test-hook artifact");
+    let decoded = crate::decode::decode(&bytes).expect("validate test-hook artifact");
+    assert_eq!(decoded.schema_version, SCHEMA_VERSION);
+    assert_eq!(decoded.hir.items, artifact.hir.items);
+    assert_eq!(
+        decoded.presentation.test_hooks,
+        artifact.presentation.test_hooks
+    );
+}
+
+#[test]
 fn reduction_node_round_trips_through_fhir_validation() {
     use radix_hir::{
         HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirReductionOp,

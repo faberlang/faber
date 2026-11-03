@@ -5,11 +5,17 @@
 //! probes, structural dumps, and unimplemented coverage. They do not select a backend, validate
 //! MIR, or grant permission to execute an operation. `tensor_systems_target` records narrower
 //! target/rank/layout selections; `tensor_operation_parity` records indexed-access parity.
+//! The families are a reporting taxonomy, not an exhaustive inventory of tensor intrinsics:
+//! operations such as expansion and transpose are not classified by `mir_ops()` here.
+//! Operation-specific well-formedness checks live in `crate::validate`, and execution dispatch
+//! lives in `radix-mir-runner`; neither is derived from these records.
 //!
 //! Accessors return immutable static slices with no I/O or diagnostics. The table is sparse:
 //! not every family has a row for every target, and a missing row supplies no support claim.
 //! Evidence is stored text, not a resolved source link or a test result checked by this module;
-//! several strings use historical paths. Their current destinations are not verified here.
+//! several strings name paths absent from the current source tree. The reported execution
+//! claims are not verified by these accessors, and table-content assertions do not execute
+//! operations.
 
 use super::MirCollectionOp;
 
@@ -30,6 +36,8 @@ pub struct TensorOperationFloorRow {
 /// Semantic operation categories used by the coverage floor.
 ///
 /// The mapping to `MirCollectionOp` is intentionally partial for non-collection dispatch.
+/// A family's name describes its purpose; only `mir_ops()` specifies its listed collection
+/// members. Neither the name nor a coverage row establishes support for every related op.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorOperationFloorFamily {
     /// Tensor allocation and construction from a flat element sequence.
@@ -76,10 +84,11 @@ impl TensorOperationFloorFamily {
         }
     }
 
-    /// Return collection-op members in declared order.
+    /// Return the explicitly listed collection-op members in declared order.
     ///
     /// Unary activation variants are not included. Gradient handles return an empty slice
     /// because they are not collection operations; this is not a support-status query.
+    /// The list is identical for all targets, even those with unimplemented coverage rows.
     #[must_use]
     pub fn mir_ops(self) -> &'static [MirCollectionOp] {
         match self {
@@ -103,19 +112,16 @@ impl TensorOperationFloorFamily {
                 MirCollectionOp::TensorMin,
             ],
             Self::Rank2MatMul => &[MirCollectionOp::TensorMatMul],
-            // Most activation ops are MirUnOp variants (Relu, Sqrt, Exp, Log, …).
-            // TensorGelu and TensorRelu are MirCollectionOp activations, tracked
-            // here so the floor taxonomy classifies them correctly as activation
-            // functions.
+            // Value-level unary operations have a separate dispatch path. Including the
+            // collection-dispatched activations keeps this reporting group independent of
+            // whether lowering represents an activation as a value or a runtime call.
             Self::Activations => &[MirCollectionOp::TensorGelu, MirCollectionOp::TensorRelu],
             Self::Normalizations => &[
                 MirCollectionOp::TensorLayerNorm,
                 MirCollectionOp::TensorSoftmax,
             ],
-            // Gradient handles are not MirCollectionOp variants. This family
-            // exists for floor taxonomy and target tracking. The mir_ops()
-            // slice is empty because the operations live on the host ABI
-            // surface (createGradientBuffer, accumulateGradient, etc.).
+            // Host gradient handles have no collection-op identity. An empty mapping keeps
+            // coverage accounting without inventing collection operations for that ABI.
             Self::GradientHandles => &[],
         }
     }
@@ -196,7 +202,9 @@ pub const REQUIRED_TENSOR_OPERATION_FLOOR_FAMILIES: &[TensorOperationFloorFamily
 /// Recorded family/target claims in presentation order, not a complete cross-product.
 ///
 /// Interpret each row with its status. More specific systems-target rows can describe a
-/// delivered subset even when the broad systems category remains `CheckedDebt`.
+/// delivered subset even when the broad systems category remains `CheckedDebt`. The indexed
+/// access entries cite the parity table but are stored independently: this constant is not
+/// computed from that table, and the accessor does not reconcile the two.
 pub const TENSOR_OPERATION_FLOOR_ROWS: &[TensorOperationFloorRow] = &[
     TensorOperationFloorRow {
         family: TensorOperationFloorFamily::Construction,

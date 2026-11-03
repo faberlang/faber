@@ -4,8 +4,8 @@
 //! an emitter's exhaustive match on HIR kinds cannot by itself distinguish it
 //! from scalar indexing. This gate reads HIR and its matching type arena, peeling
 //! aliases/access markers, and refuses windows outside the explicit target policy.
-//! Unbounded, bounded, and ranged arrays are considered. Rust has a receiver-based
-//! exemption, and some targets separately admit unbounded byte-list windows.
+//! Unbounded, bounded, and ranged arrays are considered. Rust's receiver-based
+//! exemption, sexp's MIR support, and some targets' byte-list support are distinct.
 //!
 //! The visitor stops at the first refused expression. Missing object/index types
 //! are skipped, not diagnosed; successful analysis is a caller precondition.
@@ -147,7 +147,7 @@ pub fn reject_list_window(
     Err(CodegenError {
         message: format!(
             "the list window `xs[lo ‥ hi]` is not supported on the {target:?} target: \
-             only the Faber source emitter and the MIR runner implement it"
+             this target has no list-window lowering"
         ),
         args: vec![
             DiagnosticArg::new("issue", ISSUE),

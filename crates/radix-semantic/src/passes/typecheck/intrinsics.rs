@@ -8,7 +8,8 @@
 //! in `call`; detailed tensor shape relations live in `tensor_index`.
 //!
 //! Receiver, argument, resolver, and interner identities must come from the same
-//! analysis. Catalog generic and canonical method names must already be interned by
+//! analysis, with valid, acyclic type/index references; these helpers do not validate arena
+//! membership. Catalog generic and canonical method names must already be interned by
 //! semantic setup. Non-Latin reader packs authorize surface spellings before lookup;
 //! a recognized method is canonicalized in HIR for later analyses and MIR lowering.
 //! A lookup miss returns `None`; a recognized or explicitly rejected call returns
@@ -17,8 +18,10 @@
 //! Effects are type/index interning, inference, argument annotation, method-symbol
 //! rewriting, and checker diagnostics/facts. Tensor shifts and edge-policy calls also
 //! record provenance keyed by the active call's HIR ID in `tensor_edge_policies`;
-//! `expr` supplies that active ID. No files or processes are accessed. The enclosing
-//! typecheck result, not a non-error return type here, gates analyzed HIR consumers.
+//! `expr` supplies that active ID. Shape-changing results can still contain fresh index
+//! holes: argument checking and `tensor_index` must relate them before finalization in
+//! `finalize`. No files or processes are accessed. The enclosing typecheck result, not a
+//! non-error return type here, gates analyzed HIR consumers.
 
 use super::TypeChecker;
 use crate::tensor_type_directed::{complete_tensor_type, is_tensor_type};
@@ -54,7 +57,10 @@ const ISSUE_TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
 const ISSUE_TENSOR_MATH_FLOAT_ELEMENT_REQUIRED: &str = "tensor_math_float_element_required";
 const ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
     "matrix_arithmetic_numeric_element_required";
-/// Issue for a tensor index vector whose elements do not fit the integer boundary.
+/// Issue for a tensor index/shape list with an inadmissible integer carrier.
+///
+/// Shared with namespace construction checks. This identifies a structural element
+/// type failure, not an individual coordinate's bounds failure.
 pub(super) const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str =
     "tensor_index_vector_integer_elements";
 const ISSUE_TENSOR_MEDIA_DECIMAL: &str = "tensor_media_decimal_rejected";
@@ -69,6 +75,9 @@ const ISSUE_TENSOR_TYPE_ARG_INCOMPLETE: &str = "tensor_type_arg_incomplete";
 const ISSUE_TENSOR_SHIFT_NULLABLE_SOURCE_UNSUPPORTED: &str =
     "tensor_shift_nullable_source_unsupported";
 /// Issue for an unresolved shifted view used where a resolved tensor is required.
+///
+/// Consumers use the shifted-expression side table, not just an optional element
+/// type, to decide whether an edge policy or coalescing is still required.
 pub(super) const ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION: &str =
     "tensor_edge_view_requires_resolution";
 const ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW: &str = "tensor_limes_requires_shifted_view";
@@ -97,11 +106,13 @@ struct IntrinsicTypeContext {
 }
 
 impl IntrinsicTypeContext {
-    /// Extract family components after resolving aliases and substitutions.
+    /// Extract family components after resolving outer aliases and substitutions.
     ///
-    /// The caller supplies the value payload, without an access marker. Byte
-    /// buffers may intern `numerus<u8>`; bounded text/ASCII use `ascii<1>` for
-    /// catalog element recipes, independently of their `littera` iteration type.
+    /// The caller supplies the value payload, without an access marker or an
+    /// unexpanded applied alias. Byte buffers may intern `numerus<u8>`; bounded
+    /// text/ASCII use `ascii<1>` for catalog element recipes, independently of
+    /// their `littera` iteration type. Unsupported families retain the receiver
+    /// identity but leave element/key/value components absent.
     fn from_receiver_type(checker: &mut TypeChecker<'_>, receiver_ty: TypeId) -> Self {
         let resolved = checker.resolve_inferred_type(receiver_ty);
         let bounded_cord = matches!(
@@ -225,7 +236,8 @@ pub(super) fn interned_catalog_generics(
 ///
 /// Primary lookup includes value arity. On a miss, only a generic row may be
 /// recovered by name so `reject_catalog_arity` can report its contract rather
-/// than letting it become an unknown method. `None` is a nondiagnostic miss.
+/// than letting it become an unknown method. A nongeneric name with the wrong
+/// value arity therefore remains a miss; this helper does not diagnose it.
 fn lookup_intrinsic_row(
     receiver_ty: &Type,
     method: &str,
@@ -265,8 +277,10 @@ fn interned_catalog_name(checker: &TypeChecker<'_>, name: &str) -> Option<Symbol
 /// argument to an excess-generic diagnostic.
 ///
 /// A rejection checks all value expressions for recovery and returns `true`.
-/// `false` means only these prechecks passed: it does not prove value argument
-/// types, nonzero value arity, or generic sorts are valid.
+/// Zero-value arity is checked before generic counts, so at most one of these
+/// issues is emitted per invocation. This check neither inserts defaults nor
+/// binds generics. `false` means only these prechecks passed: it does not prove
+/// value argument types, nonzero value arity, or generic sorts are valid.
 pub(super) fn reject_catalog_arity(
     checker: &mut TypeChecker<'_>,
     generic: &[CatalogGenericParam],
@@ -348,10 +362,12 @@ pub(super) fn is_float_same_as_receiver_method(
 
 /// Check a compiler-owned method after ordinary receiver expression checking.
 ///
-/// Receiver and argument IDs/types and `name` belong to this analysis. Non-Latin
-/// reader packs map family-scoped surface spellings to canonical catalog names;
-/// a recognized canonical spelling not authorized by the pack is rejected rather
-/// than used as a fallback. Latin or absent packs use the registry directly.
+/// Receiver and argument IDs/types and `name` belong to this analysis. The receiver
+/// expression is not checked again; its type is normalized for applied-alias and
+/// access-marker dispatch here. Non-Latin reader packs map family-scoped surface
+/// spellings to canonical catalog names; a recognized canonical spelling not
+/// authorized by the pack is rejected rather than used as a fallback. Latin or
+/// absent packs use the registry directly.
 /// On a localized match, the pre-interned canonical symbol replaces `name` before
 /// argument validation, even if the call is subsequently rejected.
 ///
@@ -455,6 +471,9 @@ pub(super) fn check_intrinsic_method_call(
     {
         return Some(checker.error_type);
     }
+    // Edge-policy resolution consumes a pending shifted view, while shift creates
+    // one. Dispatch both before the ordinary-method gate that refuses such views;
+    // their own checks decide whether the source provenance is usable.
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorLimes) {
         return Some(check_tensor_limes(
             checker,
@@ -714,6 +733,8 @@ pub(super) fn check_intrinsic_method_call(
             let Some(inner) = ctx.inner else {
                 return Some(checker.error_type);
             };
+            // The callback result, not the receiver element, determines the output
+            // carrier. Share one hole with the call signature to retain that relation.
             let mapped = checker.fresh_infer();
             let mapper_ty = checker.types.function(simple_sig(vec![inner], mapped));
             let sig = simple_sig(vec![mapper_ty], mapped);
@@ -730,6 +751,8 @@ pub(super) fn check_intrinsic_method_call(
             let Some(inner) = ctx.inner else {
                 return Some(checker.error_type);
             };
+            // The seed and both accumulator positions must constrain the same hole;
+            // inferring them independently would lose the reducer's feedback contract.
             let acc = checker.fresh_infer();
             let reducer_ty = checker.types.function(simple_sig(vec![acc, inner], acc));
             let sig = simple_sig(vec![reducer_ty, acc], acc);
@@ -762,8 +785,10 @@ pub(super) fn check_intrinsic_method_call(
 /// remaining rows use known parameter types. `bounded_appende` adds a text error
 /// channel for capacity/minimum-length violations, including ranged removals.
 ///
-/// Failable rows require an error sink unless the applicable static access proof
-/// discharges failure. Axis markers, generic tensor targets, integer result ranges,
+/// Nongeneric failable rows require an error sink unless the applicable static
+/// access proof discharges failure. A proven out-of-range access diagnoses while
+/// retaining its value type; generic rows use the infallible binder signature
+/// constructed here. Axis markers, generic tensor targets, integer result ranges,
 /// and tensor shape relations are checked after the call signature. The returned
 /// type remains available after many diagnostics so shape analysis can continue.
 fn check_registered_intrinsic(
@@ -909,10 +934,11 @@ fn check_registered_intrinsic(
 
 /// Check callback replacement with a compiler-supplied match parameter type.
 ///
-/// The closure receives `Primitive::Match` and must return literal replacement
-/// text. Checks the two value arguments through an owned, synchronous signature
-/// and returns `textus` even after argument diagnostics. Also interns the match
-/// and text array carriers that MIR lowering looks up through a read-only arena.
+/// The closure receives `Primitive::Match` and must return `textus` replacement
+/// text; the result need not be a literal. Checks the two value arguments through
+/// an owned, synchronous signature and returns `textus` even after argument diagnostics.
+/// Also interns the match and text array carriers that MIR lowering looks up through
+/// a read-only arena.
 fn check_regex_replace_closure(
     checker: &mut TypeChecker<'_>,
     args: &mut [HirCallArg],
@@ -934,10 +960,11 @@ fn check_regex_replace_closure(
 /// Infer an in-place sort key and require a numeric or text result.
 ///
 /// `inner` is the receiver element; `None` returns `error_type` without a new
-/// diagnostic. The callback's inferred key type is checked after argument typing
-/// and its array carrier is interned for lowering. A valid in-place row returns
-/// `vacuum`. Retired copy-sort rows emit `sorted_key_retired` and retain an array
-/// result for recovery rather than cascading through an unusable result type.
+/// diagnostic. For an in-place row, the callback's inferred key type is checked
+/// after argument typing and its array carrier is interned for lowering; a valid
+/// row returns `vacuum`. Retired copy-sort rows instead emit `sorted_key_retired`
+/// before key validation and retain an array result for recovery rather than
+/// cascading through an unusable result type.
 fn check_sort_by_key(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -1180,12 +1207,13 @@ fn resolve_param_kind(
     }
 }
 
-/// `T ∪ nihil` for an optional read of an element or value of type `inner`.
+/// Preserve an already nullable element, otherwise intern `Option(inner)`.
 ///
-/// WHY: an optional of an optional is the same optional. A read over an
-/// element that already carries `nihil` (`lista<numerus ∪ nihil>.accipe`)
-/// stays `numerus ∪ nihil`, so a plain optional cell takes it with one
-/// unwrap and flow narrowing applies; wrapping it again would force two.
+/// Alias peeling is only a probe: an existing option or a union directly containing
+/// `nihil` returns the original `inner` ID, preserving its alias identity. This does
+/// not recursively flatten arbitrary union members or resolve inference holes.
+/// An optional read must not add another nullable layer: a read over
+/// `lista<numerus ∪ nihil>` stays `numerus ∪ nihil`, so one unwrap suffices.
 fn optional_of(checker: &mut TypeChecker<'_>, inner: TypeId) -> TypeId {
     let mut peeled = inner;
     while let Type::Alias(_, target) = checker.types.get(peeled) {
@@ -1439,8 +1467,9 @@ fn resolve_return_type(
 
 /// Validate a generic tensor target and return its normalized tensor type.
 ///
-/// `result` must resolve to a tensor with statically evaluable natural dimensions
-/// fitting i64; otherwise emits `tensor_type_arg_incomplete` and returns `error_type`. When
+/// `result` and `receiver_ty` must belong to the checker's arena. `result` must
+/// resolve to a tensor with statically evaluable natural dimensions fitting i64;
+/// otherwise emits `tensor_type_arg_incomplete` and returns `error_type`. When
 /// `receiver_ty` resolves directly to a tensor, its element must equal the target
 /// element. If both complete shapes have representable element counts, unequal
 /// counts are diagnosed. Nonstatic or overflowing counts are not compared here.
@@ -1898,9 +1927,11 @@ fn check_tensor_limes(
     checker.types.tensor_with_shape(element, shape)
 }
 
-/// The rank a tensor shape fixes at check time. A bare `size` parameter in
-/// shape position binds a whole shape at instantiation, so it fixes no rank,
-/// unlike `tensor_shape_rank_from_index`, which reads it as one dimension.
+/// Read the statically fixed rank, excluding a bare whole-shape parameter.
+///
+/// A bare `size` parameter in shape position binds an entire shape at instantiation,
+/// so it fixes no rank. Other forms use `tensor_shape_rank_from_index` without
+/// solving dimensions; `None` also covers inference and unspecified shapes.
 fn static_shape_rank(types: &crate::TypeTable, shape: IndexId) -> Option<usize> {
     match types.get_index(shape) {
         IndexExpr::Param(_) => None,
@@ -1938,8 +1969,11 @@ pub(super) fn tensor_shape_rank_from_index(
 /// the coordinate type. A missing optional transform remains `None` in the policy.
 ///
 /// Returns `None` on missing metadata or any structural/signature mismatch, without
-/// diagnosing; the caller chooses the policy-invalid issue. Substitution may intern
-/// types, but this helper does not record a policy-call side-table entry.
+/// diagnosing; the caller chooses the policy-invalid issue. `element` and all policy
+/// type/definition IDs must belong to this analysis. Substitution may intern types,
+/// but this helper does not record a policy-call side-table entry or inspect callback
+/// bodies. `tensor_edge_policy_generic` also uses it when discharging a deferred
+/// policy requirement at a concrete call site.
 pub(super) fn check_custom_tensor_edge_policy(
     checker: &mut TypeChecker<'_>,
     policy_type: TypeId,
