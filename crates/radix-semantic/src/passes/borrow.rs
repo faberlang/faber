@@ -798,7 +798,11 @@ impl<'a> BorrowChecker<'a> {
             }
             HirStatementKind::Redde(value) => {
                 if let Some(expr) = value {
-                    if self.stores_tensor_view(expr) {
+                    // Kernel return values are written to the caller's output
+                    // buffer by device lowering, so a view-producing expression
+                    // is materialized at this boundary rather than escaping as
+                    // an alias into the function's storage.
+                    if self.stores_tensor_view(expr) && !self.in_kernel {
                         self.error(
                             SemanticErrorKind::ModeMismatch,
                             ISSUE_TENSOR_VIEW_ESCAPE,

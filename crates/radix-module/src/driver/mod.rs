@@ -1448,7 +1448,8 @@ fn generate_wgsl_text_output(
     // KPC-EMIT target-role handoff: same merged entry map as Metal/LLVM.
     let device_roles =
         merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
-    let output = radix_mir_wgsl::emit_wgsl_text_probe_with_reflection_and_function_metadata_and_canonical_resources(
+    // Preserve source-backed resource names in WGSL; reflection retains binding identity.
+    let output = radix_mir_wgsl::emit_wgsl_text_probe_with_reflection_and_function_metadata(
         &device_roles,
         &mir.device_function_metadata,
         &mir.validated,

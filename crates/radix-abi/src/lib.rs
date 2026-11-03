@@ -760,19 +760,23 @@ abi_diagnostics! {
     ("nota", "double", "__faber_rt_v1_diagnostic_nota_f64"),
     ("nota", "i8", "__faber_rt_v1_diagnostic_nota_i8"),
     ("nota", "i32", "__faber_rt_v1_diagnostic_nota_i32"),
+    ("nota", "d64", "__faber_rt_v1_diagnostic_nota_d64"),
     ("mone", "ptr", "__faber_rt_v1_diagnostic_mone_ptr"),
     ("mone", "text", "__faber_rt_v1_diagnostic_mone_text"),
     ("mone", "ascii", "__faber_rt_v1_diagnostic_mone_ascii"),
     ("mone", "i64", "__faber_rt_v1_diagnostic_mone_i64"),
+    ("mone", "d64", "__faber_rt_v1_diagnostic_mone_d64"),
     ("scribe", "ptr", "__faber_rt_v1_diagnostic_scribe_ptr"),
     ("scribe", "text", "__faber_rt_v1_diagnostic_scribe_text"),
     ("scribe", "i64", "__faber_rt_v1_diagnostic_scribe_i64"),
     ("scribe", "i32", "__faber_rt_v1_diagnostic_scribe_i32"),
     ("scribe", "double", "__faber_rt_v1_diagnostic_scribe_f64"),
+    ("scribe", "d64", "__faber_rt_v1_diagnostic_scribe_d64"),
     ("vide", "ptr", "__faber_rt_v1_diagnostic_vide_ptr"),
     ("vide", "text", "__faber_rt_v1_diagnostic_vide_text"),
     ("vide", "ascii", "__faber_rt_v1_diagnostic_vide_ascii"),
     ("vide", "i64", "__faber_rt_v1_diagnostic_vide_i64"),
+    ("vide", "d64", "__faber_rt_v1_diagnostic_vide_d64"),
 }
 
 #[cfg(test)]
