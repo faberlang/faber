@@ -12,6 +12,11 @@
 //! stores in `expr.rs` enforce range, wrapping, and saturating policies.
 //!
 //! Classification neither mutates the type arena nor requests runtime support.
+//! A successful `classify` result identifies a representation, not a completed
+//! declaration or a store check. Callers must still request its support facilities,
+//! resolve declaration-dependent spellings, and enforce the destination's store rule.
+//! Parameter signatures use `classify_ref` before `classify` to distinguish pointers
+//! to caller cells from ordinary values; result signatures instead use `returns`.
 //! Unsupported representations return named `CodegenError` values; predicate-style
 //! probes explicitly use `None` or `false` instead. Accepting a type does not prove
 //! every operation on it is implemented, or that a referenced genus was collected.
@@ -46,8 +51,10 @@ pub(crate) enum IntWidth {
 }
 
 impl IntWidth {
-    /// The Faber marker, which is also the suffix of the runtime's names
-    /// (`faber_store_u8`).
+    /// Return the width marker used in source types and runtime helper suffixes.
+    ///
+    /// For example, `u8` selects `faber_store_u8` on a checked-store path. This
+    /// string does not select the checked, modular, or saturating store policy.
     pub(crate) fn marker(self) -> &'static str {
         match self {
             IntWidth::I8 => "i8",
@@ -119,7 +126,10 @@ pub(crate) enum Inner {
 }
 
 impl Inner {
-    /// The class of the value inside.
+    /// Return the present payload's stored-cell class, without its presence encoding.
+    ///
+    /// This is a total mapping, not a runtime unwrap or a proof of presence. For
+    /// every `Inner`, `from_ty(inner.ty())` reconstructs that same payload class.
     pub(crate) fn ty(self) -> Ty {
         match self {
             Inner::Int => Ty::Int,
@@ -162,7 +172,10 @@ impl Inner {
         }
     }
 
-    /// The value is a pointer and `NULL` means none.
+    /// Test whether absence is represented by a null payload pointer.
+    ///
+    /// `false` selects a presence-bearing scalar struct, not a nonoptional value.
+    /// A present empty text, list, or map still needs a non-null pointer.
     pub(crate) fn is_pointer(self) -> bool {
         matches!(
             self,
@@ -209,10 +222,11 @@ pub(crate) enum Ty {
     /// `saturating<W>`: the plain C width, read widened, and written only
     /// through a store that clamps to the width's ends.
     Saturating(IntWidth),
-    /// `bN`: a raw-bits value, exactly N bits, held in the unsigned C cell of
-    /// that width (`uintN_t`). Bits are not numbers: no arithmetic, no
-    /// widening, and every operator outside the type's own domain is refused
-    /// by name rather than emitted through a promoted integer carrier.
+    /// `bN`: a raw-bits value, exactly N bits, stored in the same-width unsigned C
+    /// cell (`uintN_t`). Reads use the shared integer/exact expression carriers,
+    /// but that physical widening is not permission for numeric promotion or
+    /// arithmetic: `expr.rs` uses the analyzed type to select width-aware operators
+    /// and to reject uses outside the raw-bits domain.
     Bits(BitsWidth),
     /// `string`: a `const char *` into NUL-terminated UTF-8 bytes with a runtime
     /// count header immediately before them. Text literals containing NUL are
@@ -241,8 +255,9 @@ pub(crate) enum Ty {
     /// it prints as the locale's none word. C carries a dummy `int` 0.
     None,
     /// A function value: a C function pointer. The payload is the `Type::Func`
-    /// [`TypeId`] the value was classified from, so a mismatched signature
-    /// fails the store check.
+    /// [`TypeId`] stored as its raw `u32`, local to the current type arena. It is
+    /// not a function's `DefId`; retaining signature identity lets the emitter
+    /// reject a mismatched signature at a store without resolving a callee name.
     Func(u32),
 }
 
@@ -279,6 +294,7 @@ pub(crate) enum Elem {
 }
 
 impl PartialOrd for Elem {
+    /// Use the same total order as `Ord`; no element pair is incomparable.
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
@@ -402,8 +418,11 @@ fn int_width(width: NumericWidth) -> Option<IntWidth> {
     }
 }
 
-/// The unsigned C cell a raw-bits width is held in: `b8`…`b64` is
-/// `uint8_t`…`uint64_t`. Bits never widen, so the mapping is exact.
+/// Return the same-width unsigned C cell for a raw-bits value.
+///
+/// `b8` through `b64` map to `uint8_t` through `uint64_t` with no storage widening.
+/// Expression reads may still widen physically through `Value::from` in `expr.rs`;
+/// the semantic raw-bits width remains in the analyzed type, not in `IntWidth` alone.
 pub(crate) fn int_width_of_bits(width: BitsWidth) -> IntWidth {
     match width {
         BitsWidth::B8 => IntWidth::U8,
@@ -436,6 +455,9 @@ pub(crate) fn refuse_bits_operand(
 }
 
 /// The element class a map key or value may carry: `int` or `text`.
+///
+/// `None` is a representation refusal, including for other scalar classes; it is
+/// not a missing key or an absent runtime value. No type arena lookup occurs here.
 fn map_elem(ty: Ty) -> Option<Elem> {
     match ty {
         Ty::Int => Some(Elem::Int),
@@ -448,9 +470,12 @@ fn map_elem(ty: Ty) -> Option<Elem> {
 ///
 /// The ID and all referents must belong to `types`, with terminating wrapper
 /// chains. Aliases and copy wrappers are transparent; noncopy references retain
-/// only already-pointer-based list/genus/text forms. Scalar parameter references
-/// have a separate path through `classify_ref`. Collection payloads and function
-/// signatures are recursively checked, but genus declarations are not looked up.
+/// only already-pointer-based list/genus/text forms, including optional genera.
+/// Scalar parameter references have a separate path through `classify_ref`.
+/// Collection payloads and function signatures are recursively checked, but genus
+/// declarations are not looked up. Bounded list/text capacities do not change the
+/// cell class, and are not validated here. Genus and function identities remain
+/// local to this module/type table even when their C spelling is chosen later.
 ///
 /// # Errors
 /// Returns a named unsupported-type rejection for unimplemented types, element or
@@ -584,6 +609,12 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
 /// Generic, alternate-exit, async, and generator signatures are rejected. Parameter
 /// and return representations must classify; hidden arena parameters and the final
 /// C declarator are decided later by the emitter. The raw ID remains table-local.
+/// Parameters go straight through `classify`, not `classify_ref`, so function values
+/// do not inherit the separate scalar-reference parameter path used by declarations.
+///
+/// # Errors
+/// Rejects unsupported signature effects and propagates parameter/result class
+/// rejections. This helper does not check defaults, argument markers, or call arity.
 fn classify_func(types: &TypeTable, sig: &FuncSig, id: u32) -> Result<Ty, CodegenError> {
     if !sig.type_params.is_empty() || sig.err.is_some() || sig.is_async || sig.is_generator {
         return Err(unsupported("function value outside the subset"));
@@ -598,9 +629,12 @@ fn classify_func(types: &TypeTable, sig: &FuncSig, id: u32) -> Result<Ty, Codege
 /// Determine whether a parameter needs a pointer to the caller's stored cell.
 ///
 /// `Some(class)` describes the pointee, not the C pointer itself. `None` means an
-/// ordinary/copy parameter, or a list/genus/text reference whose existing pointer
-/// already supplies its representation. Alias wrappers are followed recursively.
-/// This does not verify that a call supplies the required access marker.
+/// ordinary/copy parameter, or a list/text/genus reference (including optional
+/// genera) whose existing pointer already supplies its representation. Alias
+/// wrappers are followed recursively.
+/// This does not verify that a call supplies the required access marker, or request
+/// a C declaration. It must precede ordinary classification at signature boundaries:
+/// passing the same scalar reference straight to `classify` would reject it.
 ///
 /// # Errors
 /// Propagates classification failures for a noncopy reference's inner type.
@@ -685,7 +719,9 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
 /// Choose a static construct label for a type rejected by classification.
 ///
 /// This is diagnostic identity text, not a supported-type inventory: some cases
-/// describe types that another, more specific classification branch accepts.
+/// describe types that another, more specific classification branch accepts. The
+/// labels are broad fallback descriptions, not localized messages or an exhaustive
+/// explanation of which component of a compound type failed.
 fn describe(ty: &Type) -> &'static str {
     match ty {
         Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
