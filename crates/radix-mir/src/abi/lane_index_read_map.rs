@@ -1,7 +1,21 @@
-//! Conservative one-dimensional read windows around a global lane.
+//! Lane-relative dependency windows and identity grid-sum recognition for host partition planning.
 //!
-//! These are dependency facts only. Existing MIR index guards remain the
-//! bounds authority, including accesses inside source branches.
+//! Reads a lowered function, its matching validation arenas and kernel signature, plus either the
+//! tensor parameter defining the lane domain or the program containing reduction helpers. Returns
+//! binding-keyed read summaries or the binding supplying an identity sum. Function/local IDs,
+//! semantic types, and resource bindings must refer to the same MIR snapshot; these routines do
+//! not validate the program or establish backend availability.
+//!
+//! Read windows require a guarded one-dimensional lane domain and recognized lane writes on every
+//! returning in-range path. All visited read branches contribute offsets, without clipping the
+//! window to source conditions. The separate sum recognizer accepts only an ungrouped i32 grid
+//! sum whose inline term or uniquely resolved helper returns the input value through copies.
+//! Unsupported shapes, unknown effects, or incomplete proofs return `None` for the whole result.
+//!
+//! These are dependency facts only. `lane_index.rs` remains the bounds authority and
+//! `lane_index_write_map.rs` supplies candidate write slices; no summary removes an index guard.
+//! Host consumers resolve actual shapes and plan transfers. No diagnostics, MIR mutation, file
+//! access, process launch, or kernel execution occurs here.
 
 use crate::abi::{
     MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole, lane_write_maps,
@@ -15,34 +29,51 @@ use crate::{
 
 use super::{IndexPlaces, LaneIndexProof, Sym, operand_key};
 
-/// One ABI resource's conservative lane-relative access facts.
+/// One tensor-backed ABI resource's conservative access summary from [`lane_read_maps`].
+///
+/// Offsets are signed element coordinates relative to the global lane, not byte ranges. The
+/// inclusive min/max envelope can include offsets that no read uses. Both endpoints are `None`
+/// when no indexed read was found; that is distinct from an unknown footprint, which makes the
+/// analysis return `None` instead of a partial set of maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneReadMap {
-    /// Storage-buffer binding assigned by the kernel signature.
+    /// Binding number in the supplied signature, not a parameter or resource-vector position.
     pub binding: u32,
-    /// Lowest constant offset from the global lane among this resource's
-    /// reads, or `None` when the body does not read it.
+    /// Lowest constant element offset from the global lane among visited indexed reads, or
+    /// `None` when there are no such reads. Always present or absent together with `max_offset`.
     pub min_offset: Option<i64>,
-    /// Highest constant offset from the global lane among this resource's
-    /// reads, or `None` when the body does not read it.
+    /// Highest constant element offset from the global lane among visited indexed reads, or
+    /// `None` when there are no such reads. Bounds are inclusive and need not be symmetric.
     pub max_offset: Option<i64>,
-    /// Declared ABI access mode.
+    /// Access mode copied from the signature; this is declared permission, not inferred usage.
     pub access: MirKernelResourceAccess,
-    /// Whether this binding has a statically proven, complete lane-domain
-    /// write on every in-range lane path. A write resource without this proof
-    /// makes the whole analysis unknown.
+    /// Whether a recognized lane-coordinate store occurs before each reachable in-range return.
+    /// Writable bindings require this flag for analysis to succeed; read-only bindings leave it
+    /// false. This is a store-coverage fact, not a proof that the kernel terminates.
     pub writes_full_lane_domain: bool,
-    /// Whether the existing index proof requires a runtime bounds guard for
-    /// at least one read of this resource. The footprint never removes it.
+    /// Whether [`LaneIndexProof::guards`] requests a check for any visited read of this resource.
+    /// False also covers resources with no reads. The footprint does not discharge any guard or
+    /// prove the safety of projection suffixes checked separately by the emitter.
     pub bounds_guard_required: bool,
 }
 
-/// Analyze fixed one-dimensional read offsets for every storage resource.
+/// Analyze fixed one-dimensional read offsets for tensor-backed signature resources.
 ///
-/// Every read branch contributes to the min/max range, even when a source
-/// condition excludes a physical edge. Unknown indexing, helper effects, or
-/// incomplete lane writes refuse the complete result. This proof does not
-/// replace the bounds guards returned by [`LaneIndexProof::guards`].
+/// `source` must name the tensor parameter defining a rank-one lane domain. `validation` and
+/// `signature` must describe `function`; a recognized lane entry guard is required. Results follow
+/// increasing binding order, omitting resources without a source local, such as fault records.
+/// `Some(empty)` means no tensor-backed resources were considered, not an unknown analysis.
+///
+/// Each visited tensor-coordinate read must be expressible as `lane + constant`, including nested
+/// constant additions and the recognized `lane * 1` form. Reads from all branches contribute to the
+/// inclusive min/max range, even if source conditions exclude an edge. Every writable resource
+/// also needs recognized lane-coordinate stores and a store on each returning in-range path.
+/// A store through a read-only binding or a read through a write-only binding refuses the result.
+///
+/// `None` means an unsupported domain, unknown index/resource/effect, offset overflow, or missing
+/// write coverage; no incomplete map is returned. This function performs no I/O and does not
+/// replace the bounds guards returned by [`LaneIndexProof::guards`]. Actual call-time shapes and
+/// resource aliasing remain the host's responsibility.
 #[must_use]
 pub fn lane_read_maps(
     function: &MirFunction,
@@ -110,6 +141,8 @@ pub fn lane_read_maps(
         if resource.access == MirKernelResourceAccess::Read && has_store {
             return None;
         }
+        // A read-write declaration needs coverage too: observed reads do not make an optional
+        // store sufficient for the host to treat each returned lane as freshly written.
         let writes_full_lane_domain = writes.iter().any(|write| write.binding == resource.binding)
             && every_lane_path_writes(function, &proof, local);
         if resource.access != MirKernelResourceAccess::Read && !writes_full_lane_domain {
@@ -132,13 +165,14 @@ pub fn lane_read_maps(
     Some(maps)
 }
 
-/// Prove that every in-range lane path stores to `local` before it exits.
+/// Check that every reachable return from the in-range continuation follows a store to `local`.
 ///
-/// `lane_write_maps` has already checked that every store through the resource
-/// is a recognized lane-coordinate write. This CFG walk supplies the missing
-/// coverage fact: one conditional store is not enough when another path can
-/// leave without writing. The entry's out-of-range return is excluded by
-/// starting at its continuing branch.
+/// `lane_write_maps` has already checked that every store through the resource is a recognized
+/// lane-coordinate write. This CFG walk supplies coverage: one conditional store is not enough
+/// when another path can return without writing. The canonical entry's out-of-range return is
+/// excluded by starting at its false branch. A missing entry, wrong entry shape, or missing reached
+/// target returns `false`; unreachable terminators impose no exit obligation. This does not prove
+/// termination or require a store along an infinite path.
 fn every_lane_path_writes(
     function: &MirFunction,
     proof: &LaneIndexProof<'_>,
@@ -151,6 +185,8 @@ fn every_lane_path_writes(
         return false;
     };
     let mut pending = std::collections::VecDeque::from([(*else_block, false)]);
+    // The same block must be explored separately before and after a store. Merging those states
+    // with an OR at a join would conceal a predecessor that returns without writing.
     let mut visited = std::collections::BTreeSet::new();
     while let Some((id, wrote)) = pending.pop_front() {
         if !visited.insert((id, wrote)) {
@@ -205,13 +241,26 @@ fn every_lane_path_writes(
     true
 }
 
-/// Prove that a one-dimensional integer grid sum is exactly an unmodified
-/// read of one input resource into a single result cell.
+/// Recognize an identity i32 grid sum into one result cell and return its input binding.
 ///
-/// The result is the input resource binding. The proof accepts only an
-/// ungrouped sum, an identity term (inline or a checked MIR helper), i32
-/// source/result elements, and a kernel body without other effects. It does
-/// not recognize source names or a particular simulation.
+/// `function`, `signature`, `program`, and `validation` must describe the same MIR snapshot;
+/// `program` supplies any referenced term helper. The kernel must be synchronous, nongenerator,
+/// and one block ending in `Return(None)`, with exactly one ungrouped rank-one grid `Sum`. Source,
+/// term, and result elements must be signed i32. Exactly one read-only input storage binding must
+/// match the source parameter, and exactly one write-only output storage resource must have one
+/// element. The returned `Some(binding)` names the input, not the output or helper.
+///
+/// Extent arguments must trace through copies to the source tensor's corresponding `TensorExtent`.
+/// The term must return its input unchanged through assignment-only copies, either inline or in a
+/// uniquely identified helper with no captures. The only projected kernel assignment may copy the
+/// reduction result, possibly through local copies, to output index zero. Other calls,
+/// constructions, arithmetic assignments, conflicting copy/extent definitions, and unsupported
+/// shapes refuse recognition. Structural copy chains are checked here; ordinary MIR use ordering
+/// and valid type arenas remain producer obligations.
+///
+/// `None` is an unsupported or unproved reduction, not a diagnostic. No code is executed, and
+/// success does not establish associativity or overflow behavior for a host's chosen sum strategy;
+/// consumers must preserve the reduction's existing arithmetic semantics.
 #[must_use]
 pub fn lane_identity_sum(
     function: &MirFunction,
@@ -277,6 +326,8 @@ pub fn lane_identity_sum(
                     .is_some_and(|local| aliases.resolve(local) == source_local)
         })
         .collect();
+    // One matching input is required even if several resources exist: ambiguous source bindings
+    // cannot identify the host buffer whose elements the reduction is meant to consume.
     let [input_resource] = input_resources.as_slice() else {
         return None;
     };
@@ -319,6 +370,8 @@ pub fn lane_identity_sum(
 
     let extent_end = 1_usize.checked_add(filum.coordinates.len())?;
     let extent_operands = call.args.get(1..extent_end)?;
+    // Inline bodies and zero-capture function operands encode the same identity in different MIR
+    // forms. Exact argument counts prevent an unexamined capture or extra operand being accepted.
     let inline_identity = filum.term_captures.is_none()
         && call.args.len() == extent_end
         && identity_alias_body(
@@ -351,6 +404,8 @@ pub fn lane_identity_sum(
             | MirStatementKind::Call { .. }
             | MirStatementKind::Construct { .. } => return None,
             MirStatementKind::Assign { place, value } => {
+                // Projected assignments are checked as the single output-cell store in the later
+                // pass; treating them as copy definitions here would lose their write effect.
                 if !place.projections.is_empty() {
                     continue;
                 }
@@ -397,6 +452,8 @@ pub fn lane_identity_sum(
             }
         }
     }
+    // Require the source's actual extent expression, not just a coincidentally equal literal:
+    // a partial or unrelated range is not the whole-input identity sum the host may summarize.
     if extent_definitions.len() != filum.coordinates.len()
         || !extent_operands.iter().enumerate().all(|(axis, operand)| {
             u32::try_from(axis).is_ok_and(|axis| {
@@ -432,6 +489,9 @@ pub fn lane_identity_sum(
     Some(input_resource.binding)
 }
 
+/// Projection-free local/temp identity for reduction destinations and copy definitions.
+///
+/// A projected place is an effectful access, not an alias of its base, and returns `None`.
 fn base_key(place: &MirPlace) -> Option<super::BaseKey> {
     place
         .projections
@@ -439,6 +499,9 @@ fn base_key(place: &MirPlace) -> Option<super::BaseKey> {
         .then(|| super::BaseKey::of(&place.base))
 }
 
+/// Check the only permitted projected assignment: `output[0] = reduction`, allowing local aliases
+/// of the output and projection-free copy chains of the reduction value. The zero index must be a
+/// direct signed/unsigned literal; a computed zero or any suffix projection is not recognized.
 fn is_result_store(
     place: &MirPlace,
     value: &MirValueKind,
@@ -470,6 +533,10 @@ fn is_result_store(
     operand_key(operand).and_then(|key| resolve_copy(key, copies)) == Some(reduction)
 }
 
+/// Resolve a structural copy chain to its terminal storage key, returning `None` for a cycle.
+///
+/// An absent entry is the root value, not a missing definition error. The map-size budget bounds
+/// traversal even for cyclic input without requiring recursive calls or a second visited set.
 fn resolve_copy(
     mut key: super::BaseKey,
     copies: &std::collections::BTreeMap<super::BaseKey, super::BaseKey>,
@@ -483,6 +550,10 @@ fn resolve_copy(
     None
 }
 
+/// Whether an operand reaches exactly `(source, axis)` through the recorded extent/copy tables.
+///
+/// The identity includes the parameter local and axis, not merely the numeric extent. Missing
+/// definitions, projections, or a copy cycle fail rather than accepting an equivalent-looking size.
 fn operand_is_extent_from(
     operand: &MirOperand,
     source: MirLocalId,
@@ -505,6 +576,11 @@ fn operand_is_extent_from(
     false
 }
 
+/// Check an assignment-only term body whose result copies the element binder unchanged.
+///
+/// Every destination must be projection-free and written once; `protected` lists helper parameter
+/// keys that must not be rebound. Inline bodies pass no protected keys. No computations, constants,
+/// calls, or projected stores are accepted. This is a structural copy graph, not a use-order proof.
 fn identity_alias_body(
     statements: &[MirStatement],
     result: super::BaseKey,
@@ -535,6 +611,11 @@ fn identity_alias_body(
     resolve_copy(result, &copies) == Some(parameter)
 }
 
+/// Resolve a zero-capture term function operand and verify an assignment-only identity helper.
+///
+/// The function ID must identify exactly one program function. Its single block returns a copy of
+/// the i32 term parameter, its coordinate/binder locals match the reduction descriptor in order,
+/// and none of its parameters is assigned. An inline term body cannot accompany this form.
 fn helper_identity_term(
     filum: &MirFilumReduceOp,
     operand: &MirOperand,
@@ -594,6 +675,10 @@ fn helper_identity_term(
     )
 }
 
+/// Peel an outer access marker and semantic aliases to a tensor's element type.
+///
+/// Non-tensors return `None`; semantic arena validity and alias acyclicity are upstream invariants.
+/// The returned type has semantic identity only, with no physical layout attached.
 fn tensor_element(ty: MirType, validation: &MirValidationContext<'_>) -> Option<MirType> {
     let (_, mut semantic) = validation.types.peel_access_marker(ty.semantic_id());
     loop {
@@ -605,6 +690,10 @@ fn tensor_element(ty: MirType, validation: &MirValidationContext<'_>) -> Option<
     }
 }
 
+/// Recover tensor rank after outer access-marker and alias peeling.
+///
+/// Tuple shapes contribute their axis count; literal and supported symbolic scalar shapes are
+/// rank one. Inferred/unspecified shapes and non-tensors return `None`, since rank is not known.
 fn tensor_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Option<usize> {
     let (_, mut semantic) = validation.types.peel_access_marker(ty.semantic_id());
     loop {
@@ -628,6 +717,9 @@ fn tensor_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Option<usi
     }
 }
 
+/// Match signed, explicitly sized i32 after outer access-marker and alias peeling.
+///
+/// This checks semantic element identity, not a coincidentally four-byte target layout.
 fn is_i32(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     let (_, mut semantic) = validation.types.peel_access_marker(ty.semantic_id());
     loop {
@@ -642,6 +734,10 @@ fn is_i32(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     }
 }
 
+/// Extract the signed element offset from the recognized `lane + constant` expression subset.
+///
+/// Supports nested additions in either operand order and direct `lane * 1`; no general affine
+/// normalization is attempted. Offset overflow and all other expressions return `None`.
 fn lane_offset(sym: &Sym) -> Option<i64> {
     match sym {
         Sym::Lane => Some(0),
@@ -660,6 +756,11 @@ fn lane_offset(sym: &Sym) -> Option<i64> {
     }
 }
 
+/// Whether an otherwise unclassified indexed place has a tensor-typed local or temporary base.
+///
+/// Local copies are resolved first. This fallback prevents tensor temporaries and unknown tensor
+/// projection shapes from silently disappearing from the dependency map. Missing types return
+/// `false`; the function does not inspect projections itself because the caller collected indexes.
 fn indexed_tensor_base(
     place: &MirPlace,
     function: &MirFunction,
@@ -689,6 +790,9 @@ fn indexed_tensor_base(
     }
 }
 
+/// Match a tensor through semantic aliases only; access-marker peeling is not performed here.
+///
+/// Valid arena IDs and acyclic aliases are required, as in the parent index analysis.
 fn is_tensor(mut ty: crate::MirType, validation: &MirValidationContext<'_>) -> bool {
     loop {
         match validation.types.get(ty.semantic_id()) {
@@ -699,9 +803,13 @@ fn is_tensor(mut ty: crate::MirType, validation: &MirValidationContext<'_>) -> b
     }
 }
 
-// A direct local copy may create an alias tracked by ParameterAliases.
-// Calls, constructors, or unrecognized writes involving the resource are not
-// summarized here and cannot be treated as a fixed lane footprint.
+/// Screen effects involving one resource or any otherwise untracked tensor temporary.
+///
+/// A direct local copy may create an alias tracked by `ParameterAliases`; indexed assignment
+/// stores have already been classified by the write-map proof. Whole-resource rebinding, unknown
+/// projected writes, calls/constructors involving the resource, and escapes through callees or
+/// terminators return `false`. This is a syntactic screen, not an interprocedural purity analysis:
+/// calls using only unrelated scalar values are not rejected merely because they are calls.
 fn known_effects_only(
     function: &MirFunction,
     target: MirLocalId,
@@ -790,10 +898,15 @@ fn known_effects_only(
     true
 }
 
+/// Apply the resource predicate only to place operands; standalone temps are screened separately
+/// by their tensor type, because they have no parameter alias identity here.
 fn operand_touches(operand: &MirOperand, touches: &impl Fn(&MirPlace) -> bool) -> bool {
     matches!(operand, MirOperand::Place(place) if touches(place))
 }
 
+/// Detect a resource carried by an indirect callee value or closure environment.
+///
+/// Named/function-ID callees carry no such operand; their bodies are not inspected by this screen.
 fn callee_touches_resource(
     callee: &crate::MirCallee,
     touches: &impl Fn(&MirPlace) -> bool,
@@ -808,6 +921,10 @@ fn callee_touches_resource(
     }
 }
 
+/// Screen value-bearing exits and control conditions for resource escapes.
+///
+/// `TryCall` is handled separately with its arguments and destinations by `known_effects_only`;
+/// unconditional control transfers carry no operands to classify here.
 fn terminator_touches_resource(
     terminator: &MirTerminatorKind,
     touches: &impl Fn(&MirPlace) -> bool,
@@ -830,6 +947,10 @@ fn terminator_touches_resource(
     }
 }
 
+/// Reject whole-local writes except an unprojected copy into a distinct recognized resource alias.
+///
+/// Writing the original parameter itself is always unknown, even if the RHS resembles a copy:
+/// changing the resource binding cannot be summarized as lane-relative element reads or writes.
 fn is_unknown_local_rebind(
     place: &MirPlace,
     value: &crate::MirValue,
