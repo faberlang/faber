@@ -53,6 +53,25 @@ pub(super) fn emit_diagnostic_summary(diagnostic: &radix::Diagnostic) -> String 
     }
 }
 
+/// Summarize emitted diagnostics with refusals before advisory warnings.
+///
+/// Analysis runs before code generation, so its warnings naturally arrive before a later target
+/// refusal. Corpus failure reports put errors first so the actionable failure is not obscured by
+/// a warning, while retaining the original order within each severity group.
+pub(super) fn emit_diagnostic_summaries(diagnostics: &[radix::Diagnostic]) -> String {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .chain(
+            diagnostics
+                .iter()
+                .filter(|diagnostic| !diagnostic.is_error()),
+        )
+        .map(emit_diagnostic_summary)
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 /// The path bindings a recipe's `{...}` templates expand against. The same
 /// table serves staging (`prepare_files`) and command expansion (`expand`).
 /// `suite` and `workspace` are shared by every case of the lane; the other
@@ -318,12 +337,7 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                 Ok(first) => match first.output.as_ref() {
                     None => Some(format!(
                         "first Faber compile failed: {}",
-                        first
-                            .diagnostics
-                            .iter()
-                            .map(emit_diagnostic_summary)
-                            .collect::<Vec<_>>()
-                            .join(" | ")
+                        emit_diagnostic_summaries(&first.diagnostics)
                     )),
                     Some(first_output) => {
                         let first_code = &first_output.code;
@@ -336,12 +350,7 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                         match second.output.as_ref() {
                             None => Some(format!(
                                 "second Faber compile failed: {}",
-                                second
-                                    .diagnostics
-                                    .iter()
-                                    .map(emit_diagnostic_summary)
-                                    .collect::<Vec<_>>()
-                                    .join(" | ")
+                                emit_diagnostic_summaries(&second.diagnostics)
                             )),
                             Some(second_output) if first_code != &second_output.code => {
                                 Some("faber emit did not stabilize after one round-trip".to_owned())
@@ -751,12 +760,7 @@ fn run_case(
         #[cfg(not(feature = "mir-clif"))]
         let compilation = radix::services::compile_cli_path(&case.input, false, api_target);
         let emit_ms = ms(emitting);
-        let diagnostics = compilation
-            .diagnostics
-            .iter()
-            .map(emit_diagnostic_summary)
-            .collect::<Vec<_>>()
-            .join(" | ");
+        let diagnostics = emit_diagnostic_summaries(&compilation.diagnostics);
         let emitted_code = match compilation.output {
             Some(output) => {
                 #[cfg(feature = "mir-clif")]

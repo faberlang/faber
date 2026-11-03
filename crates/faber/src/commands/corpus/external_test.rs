@@ -273,6 +273,22 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
 }
 
 #[test]
+fn emitted_diagnostic_summaries_put_errors_before_warnings() {
+    let warning = radix::Diagnostic::error("advisory")
+        .with_code("WARN013")
+        .with_arg("issue", "unnecessary_varia")
+        .with_severity(radix::module::diagnostics::Severity::Warning);
+    let refusal = radix::Diagnostic::error("target refusal")
+        .with_code("CODEGEN001")
+        .with_arg("issue", "mir_wasm_unsupported");
+
+    let summary = super::emit_diagnostic_summaries(&[warning, refusal]);
+
+    assert!(summary.starts_with("CODEGEN001:mir_wasm_unsupported:"));
+    assert!(summary.contains("WARN013:unnecessary_varia:"));
+}
+
+#[test]
 fn emit_diagnostic_summary_reports_code_and_issue() {
     let message = "unknown library module `norma:nonexistent`";
     let coded = radix::Diagnostic::error(message)
