@@ -327,8 +327,22 @@ fn emitted_diagnostic_summaries_put_errors_before_warnings() {
 
     let summary = super::emit_diagnostic_summaries(&[warning, refusal]);
 
-    assert!(summary.starts_with("CODEGEN001:mir_wasm_unsupported:"));
-    assert!(summary.contains("WARN013:unnecessary_varia:"));
+    let identities = summary
+        .split(" | ")
+        .map(|entry| {
+            entry
+                .split_once(": ")
+                .expect("summary identity and message")
+                .0
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        identities,
+        [
+            "CODEGEN001:mir_wasm_unsupported",
+            "WARN013:unnecessary_varia"
+        ]
+    );
 }
 
 #[test]

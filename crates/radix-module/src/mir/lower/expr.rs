@@ -6,6 +6,11 @@
 //! open CFG frontier. This adapter forwards the visitor and parent test scope without changing
 //! that contract. The parent includes it only for tests; production lowering and final MIR
 //! validation remain in `radix-mir-lower`.
+//!
+//! Canonical HIR symbols and analyzed conversion routes are inputs, not names to resolve again.
+//! Visitor failure can leave emitted builder state behind; the enclosing lowerer must reject its
+//! errors rather than expose a partial function. Runtime operations are represented, not executed,
+//! and cross-block results require storage instead of a predecessor's block-local value ID.
 
 /// Forward the implementation surface owned by `radix_mir_lower::lower::expr`.
 pub use radix_mir_lower::lower::expr::*;

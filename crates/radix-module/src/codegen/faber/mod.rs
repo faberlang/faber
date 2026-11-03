@@ -8,10 +8,21 @@
 //!
 //! Parent dispatch in `codegen/mod.rs` installs imported spellings and normalizes
 //! presentation witnesses before calling `FaberCodegen::generate`. The leaf returns
-//! source text or `CodegenError`; the bridge forwards locale lookups without analysis,
-//! file I/O, or tool execution. Output writing belongs to the product layer.
+//! source text or `CodegenError`, not original source bytes or a reparse proof. Leaf
+//! generation rejects recovery HIR and selected unspellable forms; it does not validate
+//! the coherence of independently supplied arenas. Out-of-range symbol/type lookups can
+//! panic; callers must preserve the analyzed identities. `empty_presentation` deliberately
+//! omits source witnesses and cannot preserve trivia or every authored form.
+//!
+//! The bridge forwards locale lookups without analysis, diagnostics, file I/O, or
+//! tool execution. It borrows an already selected pack rather than loading one or
+//! deciding what source input the reader accepts. Lookup fallbacks belong to the
+//! locale view; missing translations do not become structured errors here. Output
+//! writing and output-locale selection belong to the driver/product boundary.
 
 /// Source-emission API owned by `radix-hir-faber`; see `FaberCodegen::generate` for inputs.
+/// `FaberOutput` owns normalized text; `empty_presentation` trades authored-form/trivia
+/// recovery for a usable sidecar when no source presentation is available.
 pub use radix_hir_faber::{FaberCodegen, FaberOutput, empty_presentation};
 
 #[cfg(test)]
@@ -89,10 +100,15 @@ use radix_hir_faber::KeywordSurface as LeafKeywordSurface;
 
 /// Adapt a borrowed reader-locale surface to the Faber emitter's keyword interface.
 ///
-/// The public tuple field `.0` is the locale view to forward; its pack must outlive
-/// the bridge. Keyword, contextual keyword, type, and template-sugar queries retain
-/// the locale view's policy. Intrinsic spellings are copied into owned strings;
-/// `None` leaves the emitter's canonical intrinsic spelling unchanged.
+/// The public tuple field `.0` holds the borrowed locale view; its pack must outlive
+/// the bridge. Replacing `.0` changes subsequent spelling and sugar-policy queries,
+/// not HIR identities or the caller's presentation sidecar. Construction does not validate
+/// pack coverage or source compatibility.
+///
+/// Keyword, contextual-keyword, type, and template-sugar queries retain the locale
+/// view's policy. Its intrinsic lookup currently always yields `Some`, using canonical
+/// identity when no localized row exists; this adapter copies that spelling into an
+/// owned string. It does not synthesize `None` as a missing-translation signal.
 ///
 /// A local wrapper permits the trait implementation without making the leaf depend
 /// on the module layer or implementing a foreign trait for a foreign locale type.
@@ -100,23 +116,31 @@ use radix_hir_faber::KeywordSurface as LeafKeywordSurface;
 pub struct LocaleKeywordBridge<'a>(pub locale::KeywordSurface<'a>);
 
 impl LeafKeywordSurface for LocaleKeywordBridge<'_> {
+    /// Forward a keyword identity, including the locale view's Latin fallback.
+    /// Non-keyword tokens yield an empty string; callers must supply keyword kinds.
     fn keyword(&self, kind: TokenKind) -> &str {
         locale::KeywordSurface::keyword(&self.0, kind)
     }
 
+    /// Preserve the canonical-key fallback for missing or unknown contextual rows.
+    /// Returning the key is emission policy, not permission to accept it as source.
     fn contextual_keyword(&self, latin_key: &'static str) -> &str {
         locale::KeywordSurface::contextual_keyword(&self.0, latin_key)
     }
 
+    /// Retain the chosen locale view's sugar posture instead of inferring it from HIR.
     fn preserve_template_application_sugar(&self) -> bool {
         locale::KeywordSurface::preserve_template_application_sugar(&self.0)
     }
 
-    // The leaf trait owns its optional spelling; the locale view only lends it.
+    /// Own the borrowed intrinsic spelling to satisfy the leaf's trait contract.
+    /// The locale view supplies canonical identity when it has no translated row.
     fn intrinsic_surface(&self, canonical: &str) -> Option<String> {
         locale::KeywordSurface::intrinsic_surface(&self.0, canonical).map(str::to_owned)
     }
 
+    /// Forward a type-head identity without resolving or instantiating a semantic type.
+    /// Missing rows use the locale view's Latin or defensive `ignotum` fallback.
     fn type_surface(&self, kind: radix_semantic::locale::TypeBindingKind) -> &str {
         locale::KeywordSurface::type_surface(&self.0, kind)
     }

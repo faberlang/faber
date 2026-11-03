@@ -9,7 +9,9 @@
 //! The parser may recover the missing-modifier error being repaired, but all
 //! other lex/parse errors refuse the rewrite. Re-parsing checks that no visited
 //! field remains unmarked; this is not semantic analysis or a proof of runtime
-//! equivalence. The service returns owned text or an error and never writes a
+//! equivalence. Parser spans supply UTF-8 byte insertion boundaries in the
+//! peeled body; only the frontmatter byte offset translates them back to the
+//! document. The service returns owned text or an error and never writes a
 //! file; callers own persistence and locale selection.
 
 use crate::lexer::{self, Token, TokenKind};
@@ -35,14 +37,18 @@ pub struct FieldModifierCodemod {
 /// Only fields in top-level classes are visited. Existing modifiers are kept,
 /// and annotations stay before the insertion. The rewrite is re-parsed to
 /// verify that no visited field remains unmarked. Zero insertions returns an
-/// owned copy of the original document without a second parse.
+/// owned copy of the original document without a second parse. With the same
+/// pack, a successful rewritten document is a no-op on a subsequent call. The
+/// inserted text is exactly the keyword surface plus one ASCII space; missing
+/// localized surfaces fall back to Latin through `KeywordSurface`, not pack loading.
 ///
 /// # Errors
 ///
-/// Returns a message when frontmatter delimiters are invalid, the body does not lex or
-/// parse under the exceptions above, a field has no first token, or the
-/// rewritten body fails parsing or still contains an unmarked visited field.
-/// Frontmatter TOML is retained without validation. On failure no partial
+/// Returns a message when frontmatter splitting fails (including an oversized
+/// body-start offset), the body does not lex or parse under the exceptions above,
+/// a field has no first token, or the rewritten body fails parsing or still
+/// contains an unmarked visited field. Frontmatter TOML is retained without
+/// validation. On failure no partial
 /// rewritten document is returned and no file is changed.
 pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldModifierCodemod, String> {
     let split = crate::driver::split_frontmatter(source).map_err(|error| format!("invalid frontmatter: {error}"))?;
@@ -67,6 +73,8 @@ pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldMo
     }
     rewritten.push_str(&source[cursor..]);
 
+    // No insertion touches frontmatter, so its byte length is still the body
+    // origin. Re-scan fresh spans instead of adjusting the original offsets.
     let remaining = unmarked_field_offsets(pack, &rewritten[body_offset..])
         .map_err(|message| format!("rewrite did not re-parse: {message}"))?;
     if !remaining.is_empty() {
@@ -79,6 +87,8 @@ pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldMo
 ///
 /// Missing-modifier errors are expected recovery input. Any other parse error,
 /// missing AST, lexical error, or missing field token makes rewriting unsafe.
+/// The parser and token stream come from one lex result, so their spans share
+/// the same body origin; no source positions are inferred from rendered text.
 fn unmarked_field_offsets(pack: &LocalePack, body: &str) -> Result<Vec<usize>, String> {
     let lexed = lexer::lex_with_locale_pack(body, pack);
     if !lexed.success() {

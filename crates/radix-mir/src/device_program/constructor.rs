@@ -2600,25 +2600,35 @@ fn lane_kernel_call_context(
     }
 }
 
-/// Locate a nested `filum` reduce node in a lane body: the cooperative
-/// reduction inside the region, which owns no launch of its own. Whole-grid
-/// nodes are excluded; their two-stage plan resolves separately in
-/// [`lane_grid_plan`]. A `None` here is not an error: an ordinary lane loop
-/// keeps the one-thread-per-element launch.
-fn nested_reduce_node(function: &MirFunction) -> Option<&crate::MirFilumReduceOp> {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.statements)
-        .find_map(|statement| {
-            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
-                return None;
-            };
-            let crate::MirIntrinsic::FilumReduce(filum) = &call.intrinsic else {
-                return None;
-            };
-            (filum.form == crate::MirFilumForm::Nested).then_some(filum)
-        })
+/// Find the common workgroup width required by nested reductions in a lane body.
+///
+/// Nested nodes share one physical workgroup, so mismatched widths or invalid widths are rejected
+/// at plan construction instead of producing a launch whose barriers cannot be satisfied.
+fn nested_reduce_workgroup(function: &MirFunction) -> Result<Option<u32>, String> {
+    let mut width = None;
+    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+        let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+            continue;
+        };
+        let crate::MirIntrinsic::FilumReduce(filum) = &call.intrinsic else {
+            continue;
+        };
+        if filum.form != crate::MirFilumForm::Nested {
+            continue;
+        }
+        if filum.lane_width == 0 || !filum.lane_width.is_power_of_two() {
+            return Err(
+                "nested reduction workgroup width must be a positive power of two".to_owned(),
+            );
+        }
+        if width.is_some_and(|previous| previous != filum.lane_width) {
+            return Err(
+                "nested reductions in one lane body must use a common workgroup width".to_owned(),
+            );
+        }
+        width = Some(filum.lane_width);
+    }
+    Ok(width)
 }
 
 /// Resolve a lane-form grid plan using the lowered source identity, not a resource heuristic.
@@ -2655,6 +2665,12 @@ fn lane_grid_plan(
     {
         return Err("lane kernel has no written tensor resource".to_owned());
     }
+    // Nested reductions share the outer lane body's physical workgroup. Carry their common width
+    // into launch planning, and refuse unsupported mixtures with a separate whole-grid launch.
+    let nested_workgroup = nested_reduce_workgroup(function)?;
+    if nested_workgroup.is_some() && crate::abi::grid_reduce_node(function).is_some() {
+        return Err("a lane kernel cannot combine top-level and nested reductions yet".to_owned());
+    }
     // A reduction's source is explicit because a kernel can bind unrelated read buffers.
     // Choosing the first reader would silently change the reduction's domain.
     if let Some((filum, source_local)) = crate::abi::grid_reduce_node(function) {
@@ -2676,18 +2692,6 @@ fn lane_grid_plan(
             partials_cap: crate::kernel_plan::GRID_REDUCE_PARTIALS_CAP,
             partial_layout,
         }));
-    }
-    // A nested `filum` reduce keeps the outer domain as the lane source; only the launch shape
-    // changes, to one cooperative workgroup per outer coordinate. The cooperative tree needs a
-    // positive power-of-two width, so an unusable width is refused here rather than launched as
-    // a wrong grid.
-    let nested_workgroup = nested_reduce_node(function).map(|filum| filum.lane_width);
-    if let Some(width) = nested_workgroup
-        && (width == 0 || !width.is_power_of_two())
-    {
-        return Err(format!(
-            "nested lane reduce has no usable workgroup width ({width})"
-        ));
     }
     let lane_domain_local = lane_domain_local
         .map(|local| crate::abi::ParameterAliases::new(function).resolve(local))

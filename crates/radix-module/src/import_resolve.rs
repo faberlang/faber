@@ -1,10 +1,23 @@
-//! Resolve Faber import specifiers to filesystem paths for single-file check/emit.
+//! Filesystem import lookup for module-level path compilation.
 //!
-//! Supports relative paths, `norma:*`, and generic `provider:module` imports.
-//! The configured library home (`--library-home` / `[paths] library_home`,
-//! via `set_configured_library_home`) supplies `<home>/<provider>/` (with
-//! optional top-level `faber.toml` `[`paths`].source`), falling back to the
-//! in-tree `<repo>/lib/<provider>/`.
+//! `crate::program` supplies a driver session, importing file, authored specifier, and optional
+//! template map. Namespace lookup accepts relative, `norma:`, generic provider, and `§` template
+//! forms and returns an existing `.fab` path or `ImportResolveError`. Bare package spellings
+//! have a separate source-root helper. These functions locate files; they neither read target
+//! source nor parse/analyze it, and do not construct import interfaces or a package graph.
+//!
+//! Relative targets are canonicalized for package containment, including symlinks, but returned
+//! paths keep their lookup spelling. Template suffixes receive a lexical traversal check; template
+//! values and provider module paths are joined without that canonical containment check. Do not
+//! treat every successful namespace result as a security boundary or canonical identity.
+//!
+//! Lookup probes files/directories and reads manifests. Package-root walks are cached in the
+//! session, including misses. Provider-name scans cache each home/segment result process-wide;
+//! a configured library home is also shared process state, with a test-only thread override.
+//! Keep filesystem layout and cache-affecting policy stable while those caches are in use.
+//! I/O/manifest failures generally become misses or structured resolution errors rather than
+//! emitted diagnostics; no files are written and no processes are launched. `crate::program`
+//! loads the selected source and supplies explicit import contracts to `crate::driver`.
 
 use handroll::FxHashMap;
 use std::collections::BTreeMap;
@@ -17,19 +30,26 @@ use crate::driver::Session;
 /// Process-wide configured library home: the CLI flag or
 /// `[paths].library_home` seam ([`set_configured_library_home`]).
 ///
-/// The test-only thread-local override is checked before this setting, so
-/// test isolation is preserved.
+/// A usable test-only thread-local override is checked before this setting.
+/// Missing override directories fall through to the process-wide policy.
 static CONFIGURED_LIBRARY_HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Set the process-wide configured library home (`--library-home` /
-/// `[paths].library_home`).
+/// Replace the process-wide library-home setting used by provider lookup.
+///
+/// `None` clears the override, permitting the in-tree fallback. This stores the path as supplied:
+/// existence is checked by lookup, not by this setter. Existing sessions and provider-name cache
+/// entries are not invalidated. A poisoned setting mutex silently leaves the previous value in
+/// place; there is no diagnostic or I/O here. Product code supplies the CLI/config policy.
 pub fn set_configured_library_home(home: Option<PathBuf>) {
     if let Ok(mut setting) = CONFIGURED_LIBRARY_HOME.lock() {
         *setting = home;
     }
 }
 
-/// Read the process-wide configured library home (cloned).
+/// Clone the stored process-wide override without checking existence or applying fallbacks.
+///
+/// `None` means no setting or a poisoned setting mutex. This does not observe the test-only
+/// thread override; use `library_home` for the first currently usable search home.
 #[must_use]
 pub fn configured_library_home_setting() -> Option<PathBuf> {
     CONFIGURED_LIBRARY_HOME
@@ -40,18 +60,17 @@ pub fn configured_library_home_setting() -> Option<PathBuf> {
 
 /// Process-wide memo: library home → provider segment → provider repo dir.
 ///
-/// Filled on the first miss of the directory-name convention
-/// (`<home>/<provider>`, e.g. `tela:tela` → `home/tela`): the home is
-/// scanned once for sibling packages whose `faber.toml` declares
-/// `[library] provider = "<segment>"` (e.g. the `faber-web` checkout, which
-/// provides the `web` segment from a directory named `faber-web`). The home
-/// layout is immutable during a compilation session, so a per-home memo is
-/// safe; thread-local test overrides get fresh temp homes and their own memo
-/// entries, keyed by the resolved home path.
+/// A miss of `<home>/<provider>` scans sibling manifests for `[library].provider` and records
+/// the result for that home/segment pair. `None` caches a miss, including failed reads; each new
+/// segment can cause another scan. Direct-directory hits bypass the memo. Keys retain the
+/// supplied home spelling, not a canonicalized filesystem identity. Keep installed layouts
+/// stable for the process lifetime; changing the configured home does not clear old entries.
 type ProviderNameMap = FxHashMap<PathBuf, FxHashMap<String, Option<PathBuf>>>;
 
+/// Lazily initialized shared cache; poisoned access becomes a lookup miss.
 static PROVIDER_NAME_MEMO: OnceLock<Mutex<ProviderNameMap>> = OnceLock::new();
 
+/// Initialize only the cache container; filesystem scans happen at lookup misses.
 fn provider_name_memo() -> &'static Mutex<ProviderNameMap> {
     PROVIDER_NAME_MEMO.get_or_init(|| Mutex::new(FxHashMap::default()))
 }
@@ -64,7 +83,8 @@ pub(crate) fn clear_provider_name_memo() {
     }
 }
 
-/// Read the optional `[paths].source` root from a TOML manifest.
+/// Parse a nonempty `[paths].source` string without validating it as a relative directory.
+/// Malformed TOML, absent rows, wrong types, and empty strings all return `None`.
 #[must_use]
 fn paths_source_from_manifest(toml_source: &str) -> Option<String> {
     toml::from_str::<toml::Value>(toml_source)
@@ -76,11 +96,14 @@ fn paths_source_from_manifest(toml_source: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Thread-local home override supplied by the companion tests.
 #[cfg(test)]
 pub(crate) use tests::library_home_test_support;
 
-/// Structured resolution failure with a human-readable reason and a stable
-/// issue slug so callers can produce targeted diagnostics (F-108).
+/// Structured import lookup refusal; no diagnostic has been emitted.
+///
+/// Callers attach source context and route by `issue`, not by parsing the display text.
+/// Filesystem and manifest errors are usually collapsed into the relevant lookup failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportResolveError {
     /// Human-readable explanation of why resolution failed.
@@ -95,25 +118,37 @@ impl fmt::Display for ImportResolveError {
     }
 }
 
-/// Resolve an import specifier relative to `from_file`.
+/// Locate an existing source file for a namespace import without reading its source.
 ///
-/// Supports relative paths, `norma:*`, generic `provider:module` imports, and
-/// `§name/rest` template paths (when `templates` is `Some`). Template paths are
-/// resolved relative to the package root (the parent-most ancestor that contains
-/// a `faber.toml`).
+/// `from_file` anchors relative paths and package-root discovery; it need not itself be read.
+/// `templates == None` disables `§name/rest` resolution. Template values are joined to the
+/// nearest ancestor containing `faber.toml`; provider roots come from the configured home
+/// then the in-tree fallback. The first located provider shadows later homes even if its
+/// requested module is missing. Relative forms must start with `.`; bare source-root forms
+/// are handled separately by the program layer.
+///
+/// File probing tries an explicit `.fab` file, replacement extension `.fab`, then `mod.fab`.
+/// Returned paths are not canonicalized. Only the relative branch applies canonical package
+/// containment; provider/template results have the narrower checks described in this module.
+/// The session memoizes package roots, while provider-name scans use a shared cache.
 ///
 /// # Errors
 ///
-/// Returns [`ImportResolveError`] when the import path cannot be resolved due
-/// to missing infrastructure (library home not configured, template not found,
-/// provider directory missing) or when the target file does not exist.
+/// Returns `ImportResolveError` for unknown forms, missing templates/providers/files or a
+/// relative target outside its canonical package root. Failure to canonicalize that root or
+/// target is also a containment error. No target source is loaded and no diagnostics are emitted.
+///
+/// # Panics
+///
+/// Can panic if the session's package-root memo is already borrowed incompatibly through its
+/// interior-mutable cell. Ordinary missing paths use the error result instead.
 pub fn resolve_namespace_import(
     session: &Session,
     from_file: &Path,
     import_path: &str,
     templates: Option<&BTreeMap<String, String>>,
 ) -> Result<PathBuf, ImportResolveError> {
-    // §name/rest template resolution.
+    // Template lookup precedes all provider parsing because its payload has a separate base.
     if let Some(rest) = import_path.strip_prefix('§') {
         return resolve_template_import(session, from_file, rest, templates).ok_or_else(|| ImportResolveError {
             message: format!("template import '§{rest}' could not be resolved"),
@@ -216,14 +251,12 @@ fn contain_relative_import(
     Ok(target)
 }
 
-/// Resolve a `§name/rest` template import.
+/// Resolve a template suffix using the nearest package manifest and caller-supplied values.
 ///
-/// 1. Extract `name` and `rest` by splitting at the first `/`.
-/// 2. Look up `name` in the templates map.
-/// 3. Join the template value with `rest`.
-/// 4. Resolve the joined path relative to the package root (nearest ancestor
-///    directory containing `faber.toml`).
-/// 5. Call `resolve_fab_file` on the candidate.
+/// Both name and remainder must be nonempty. Only the remainder receives the slash-based
+/// traversal check; template values are trusted joins and symlinks are not contained here.
+/// `None` covers disabled templates, malformed suffixes, unknown names, missing roots/files,
+/// and filesystem misses. The outer resolver assigns their common diagnostic issue.
 fn resolve_template_import(
     session: &Session,
     from_file: &Path,
@@ -240,7 +273,7 @@ fn resolve_template_import(
         return None;
     }
 
-    // Reject rest segments that attempt path traversal (F-046).
+    // The appended suffix must not override the template base with an absolute or parent path.
     if contains_path_traversal(rest) {
         return None;
     }
@@ -252,11 +285,12 @@ fn resolve_template_import(
     resolve_fab_file(&candidate)
 }
 
-/// Returns `true` if `path` contains any `..` segment that would escape
-/// an intended directory scope.
+/// Reject a slash-based absolute path or any slash-delimited parent (`..`) component.
 ///
-/// Used by the `rest` portion of both `§name/rest` template resolvers (CLI
-/// and package loader; F-046 / S10-1).
+/// Used for template suffixes and source-root imports. Even `a/../b` is rejected without
+/// attempting normalization; an empty string or `.` is not rejected. This is a lexical filter,
+/// not filesystem containment: it does not inspect symlinks, backslashes, or platform drive
+/// prefixes. Callers needing a directory boundary must separately canonicalize and contain it.
 #[must_use]
 pub fn contains_path_traversal(path: &str) -> bool {
     path.starts_with('/') || path == ".." || path.starts_with("../") || path.contains("/../") || path.ends_with("/..")
@@ -270,7 +304,9 @@ pub fn contains_path_traversal(path: &str) -> bool {
 /// (`src` by default, `.` for package-root sources; other source roots are
 /// not part of the supported set and fail closed). Returns the source root
 /// used and the resolved target file, so callers can re-derive the same
-/// resolution through the relative-import spelling.
+/// resolution through the relative-import spelling. `None` covers traversal rejection, no
+/// manifest, failed manifest reads, unsupported roots, and missing targets. This helper alone
+/// does not check symlink containment; the caller re-derives the relative import to apply it.
 pub(crate) fn resolve_source_root_import(
     session: &Session,
     from_file: &Path,
@@ -290,15 +326,13 @@ pub(crate) fn resolve_source_root_import(
     Some((base, resolved))
 }
 
-/// Walk up from `from_file.parent()` until a `faber.toml` is found.
+/// Whether two file paths discover the same nearest package root in this session.
 ///
-/// Results are memoized on the driver-run [`Session`] (ARCH-U3 / S01-9): first
-/// resolution for a directory pays the ancestor walk; later calls from the
-/// same package return the cached root without additional filesystem probes.
-/// Same-package when both files resolve to the same `faber.toml` root.
-///
-/// Program/discovery helper. Module analysis must not call this; it consumes
-/// caller-supplied [`crate::semantic::PassConfig::namespace_seams`] only.
+/// Relative paths are first joined to the current directory when available, but symlinks and
+/// parent components are not canonicalized. Root equality is therefore path equality, not a
+/// filesystem-identity proof. Missing roots return `false`, including when both are missing.
+/// This is program/discovery policy; module analysis consumes caller-supplied namespace seams
+/// instead of discovering imports itself.
 #[must_use]
 pub(crate) fn same_package(session: &Session, from_file: &Path, target_file: &Path) -> bool {
     let from = absolute_path(from_file);
@@ -312,6 +346,8 @@ pub(crate) fn same_package(session: &Session, from_file: &Path, target_file: &Pa
     }
 }
 
+/// Anchor a relative spelling to the current directory, retaining it if that query fails.
+/// No canonicalization or existence check is performed.
 fn absolute_path(path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
@@ -320,27 +356,29 @@ fn absolute_path(path: &Path) -> PathBuf {
     }
 }
 
-/// Walk up from `from_file.parent()` until a `faber.toml` is found (PRP-066 /
-/// BO-D-1).
+/// Find the nearest ancestor directory whose `faber.toml` is a file.
 ///
-/// Session-less discovery form: performs the ancestor walk without a memo,
-/// because the caller has no driver run to trust (package-graph discovery,
-/// product harnesses). Compile-path callers — which own a [`Session`] — use
-/// the memoized [`find_package_root_with_session`] so one driver run pays the
-/// walk once per directory.
+/// Starts at `from_file.parent()` and probes upward without reading or validating manifest
+/// contents. `None` means no parent or no visible manifest; metadata failures are misses.
+/// The returned path keeps the input's relative/absolute spelling and is not canonicalized.
+/// This uncached form suits discovery without a driver session; compile-path callers can use
+/// `find_package_root_with_session` to avoid repeated probes.
 #[must_use]
 pub fn find_package_root(from_file: &Path) -> Option<PathBuf> {
     let start = from_file.parent()?.to_path_buf();
     walk_up_to_manifest(&start)
 }
 
-/// Session-memoized form of [`find_package_root`] for the compile path
-/// (ARCH-U3 / S01-9).
+/// Find the nearest package root with the lookup policy of `find_package_root` and session caching.
 ///
-/// Every intermediate directory visited during a successful (or failed) walk
-/// is filled into the session's package-root cell so later imports from the
-/// same package pay O(1) instead of O(depth) `faber.toml` probes, and the
-/// memo dies with the driver run that filled it.
+/// Every visited directory caches the discovered root or `None`, including on failed walks.
+/// Keys retain path spellings; callers wanting equivalent relative/absolute paths to share an
+/// entry must normalize them first. A hit avoids filesystem probes but is not revalidated after
+/// manifest/layout changes. The cache is shared by session re-wraps and dies with the run.
+///
+/// # Panics
+///
+/// Panics if the session's package-root cell already has an incompatible active borrow.
 #[must_use]
 pub fn find_package_root_with_session(session: &Session, from_file: &Path) -> Option<PathBuf> {
     let start = from_file.parent()?.to_path_buf();
@@ -383,6 +421,8 @@ fn walk_up_to_manifest(start: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Accept only nonempty ASCII alphanumeric, underscore, and hyphen provider names.
+/// This checks the provider segment, not the module path after the colon.
 fn is_valid_provider_segment(provider: &str) -> bool {
     !provider.is_empty()
         && provider
@@ -390,6 +430,8 @@ fn is_valid_provider_segment(provider: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// Select the first home containing a provider, then probe only that provider's source root.
+/// A broken source root or missing module shadows later homes rather than trying another copy.
 fn resolve_library_provider_import(provider: &str, module_path: &str) -> Option<PathBuf> {
     let provider_repo = library_homes()
         .iter()
@@ -403,8 +445,8 @@ fn resolve_library_provider_import(provider: &str, module_path: &str) -> Option<
 ///
 /// Directory-name convention first (`<home>/<segment>`). When the convention
 /// misses, fall back to a manifest scan: a sibling package whose `faber.toml`
-/// declares `[library] provider = "<segment>"` (e.g. `web:dom` → the
-/// `faber-web` checkout). The scan result is memoized per (home, segment).
+/// declares `[library] provider = "<segment>"`, regardless of its directory name.
+/// The scan result is memoized per (home, segment).
 fn provider_repo_for_segment(home: &Path, provider: &str) -> Option<PathBuf> {
     let direct = home.join(provider);
     if direct.is_dir() {
@@ -422,8 +464,9 @@ fn provider_repo_for_segment(home: &Path, provider: &str) -> Option<PathBuf> {
     found
 }
 
-/// Scan a library home for a sibling package manifest that declares the
-/// provider segment in `[library] provider`.
+/// Read immediate child manifests until one declares this `[library].provider`.
+/// Unreadable/nonpackage entries are skipped; directory iteration order chooses among duplicate
+/// declarations and is unspecified. A failed home listing is a miss, not an emitted diagnostic.
 fn scan_home_for_provider(home: &Path, provider: &str) -> Option<PathBuf> {
     for entry in std::fs::read_dir(home).ok()?.flatten() {
         let dir = entry.path();
@@ -443,10 +486,9 @@ fn scan_home_for_provider(home: &Path, provider: &str) -> Option<PathBuf> {
 
 /// Parse the `[library] provider` value from a `faber.toml` manifest source.
 ///
-/// The provider segment is the namespace other packages import this library
-/// under (e.g. faber-web's manifest declares `provider = "web"` while the
-/// checkout directory is `faber-web`). Returns `None` when the manifest has
-/// no `[library]` table or no `provider` key.
+/// The declared provider segment is the namespace other packages import, independent of the
+/// checkout's directory name. Returns `None` for malformed TOML, missing rows, nonstring values,
+/// or empty strings. Whitespace and segment validity are not normalized here.
 #[must_use]
 fn provider_name_from_manifest(toml_source: &str) -> Option<String> {
     toml::from_str::<toml::Value>(toml_source)
@@ -458,17 +500,20 @@ fn provider_name_from_manifest(toml_source: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// In-tree library home: `<repo>/lib`, located from this crate's manifest
-/// directory (`crates/radix-module` → `../../lib`). It holds `norma/`.
+/// Probe `<build-time crate directory>/../../lib` as the in-tree library fallback.
+///
+/// Returns the noncanonical path only when it is currently a directory; `None` also covers
+/// metadata failure. This uses the compiler's build-time manifest directory, not the caller's
+/// working directory or installed executable location. No manifest or library contents are read.
 #[must_use]
 pub fn in_tree_library_home() -> Option<PathBuf> {
     let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
     home.is_dir().then_some(home)
 }
 
-/// The configured library home: the process-wide setting
-/// ([`set_configured_library_home`]) or, in tests, the thread-local override.
-/// `None` when nothing is configured.
+/// Return the first configured override that currently names a directory.
+/// Tests prefer their thread-local override, then try the process-wide setting. Nonexistent
+/// paths and metadata/lock failures are ignored; in-tree fallback is added by `library_homes`.
 fn configured_library_home() -> Option<PathBuf> {
     // Thread-local override (test-only): keeps parallel vertex-source tests
     // from picking up a transient temp path.
@@ -484,8 +529,9 @@ fn configured_library_home() -> Option<PathBuf> {
     configured_library_home_setting().filter(|home| home.is_dir())
 }
 
-/// Library homes to search, in order: the configured home first, then the
-/// in-tree `<repo>/lib`. A provider resolves from the first home that holds it.
+/// Build the ordered search homes: usable configured override, then in-tree fallback.
+/// Identical path spellings are deduplicated, but equivalent symlink spellings are not.
+/// Empty means neither home is visible; no provider manifests are read by this helper.
 fn library_homes() -> Vec<PathBuf> {
     let mut homes = Vec::new();
     if let Some(configured) = configured_library_home() {
@@ -499,13 +545,19 @@ fn library_homes() -> Vec<PathBuf> {
     homes
 }
 
-/// The primary library home: the configured home when set, else the in-tree
-/// `<repo>/lib`.
+/// Return the first currently usable library home, or `None` if neither search home exists.
+///
+/// Prefers a configured directory, then the build-time in-tree fallback. This is a display/default
+/// choice, not proof that any provider or module exists there; provider lookup can use a later
+/// home when the first lacks that provider. Paths are returned without canonicalization.
 #[must_use]
 pub fn library_home() -> Option<PathBuf> {
     library_homes().into_iter().next()
 }
 
+/// Use a nonempty manifest source root, else `src`, else the provider directory itself.
+/// A declared source root must exist and prevents fallback if missing. An unreadable/malformed
+/// manifest behaves like no declaration; declared paths are joined without containment checks.
 fn installed_provider_source_root(provider_repo: &Path) -> Option<PathBuf> {
     let manifest_path = provider_repo.join("faber.toml");
     if manifest_path.is_file()
@@ -517,7 +569,7 @@ fn installed_provider_source_root(provider_repo: &Path) -> Option<PathBuf> {
             return root.is_dir().then_some(root);
         }
     }
-    // faber.toml exists but has no [paths].source — fall through to defaults.
+    // Missing, unreadable, or unusable manifest data keeps legacy source-layout defaults.
     let fallback = provider_repo.join("src");
     if fallback.is_dir() {
         Some(fallback)
@@ -528,6 +580,9 @@ fn installed_provider_source_root(provider_repo: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Probe explicit `.fab`, replacement extension `.fab`, then a directory's `mod.fab`.
+/// Probes follow symlinks and collapse metadata errors into misses; no source contents are read.
+/// Extension replacement is intentional (`a.other` probes `a.fab`, not `a.other.fab`).
 fn resolve_fab_file(path: &Path) -> Option<PathBuf> {
     if path.extension().and_then(|ext| ext.to_str()) == Some("fab") && path.is_file() {
         return Some(path.to_path_buf());

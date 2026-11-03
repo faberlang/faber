@@ -1,52 +1,50 @@
-//! Lean proof source and recognizer for the AIR gate/purity correspondence.
+//! A small structural purity model, its HIR recognizer, and Lean theorem source.
 //!
-//! Ownership: the structural term model (`PurityTerm`) for one v1-admitted
-//! declaration body, the gate-hole findings, the shared Lean declarations
-//! every gate-purity theorem builds on, and the per-obligation theorem
-//! emitter. Aspect recognition into report records lives in `report`; running
-//! the generated Lean through the toolchain lives in `lean_checker`.
+//! This file maps a function body in the scalar/immutable-let/positional-call subset to a
+//! `PurityTerm`, declines unsupported shapes, or reports a named mismatch for awaited locals
+//! and recovery error nodes. The model forgets definition identities and types: paths become
+//! scalar zero and calls combine subterms without inspecting the called function's body.
+//! A successful match is not interprocedural purity analysis or semantic-preservation evidence.
 //!
-//! The proof is deliberately structural and covers the v1 subset only:
-//! scalar leaves, immutable `let` bindings, and positional calls. For each
-//! admitted translated declaration it establishes two things inside the Lean
-//! model: the term inhabits the pure type fragment (`Except Effect PureValue`
-//! landing in `ok`), and it carries no `IO` or monadic effect. It claims
-//! nothing about semantic preservation, numerics, or execution.
+//! The recognizer borrows a checked-HIR function without lane, resolver, or type tables. It
+//! excludes async/generator/CLI/defaulted-parameter and kernel/fragment declarations explicitly,
+//! then applies a partial mirror of semantic AIR admission. Other expressions may be declined
+//! without traversal; a finding therefore does not certify the live gate's decision on arbitrary
+//! HIR. Semantic `air_purity` remains the admission authority and is never changed here.
 //!
-//! The live gate (`air_purity` in `radix-semantic`) is strictly read-only
-//! here. The recognizer mirrors its v1-relevant admission decisions and runs
-//! an independent model judgment; a shape the gate mirror would still admit
-//! while the model finds an effect surfaces as a **named gate-hole finding** —
-//! never as a downgraded, ignorable failed proof.
-//!
-//! Two such holes are expressible in v1 checked HIR and both are surfaced:
-//! the gate never inspects `HirLocal::is_await` (a monadic suspension bound
-//! through an otherwise-admissible `let`), and it silently accepts
-//! `HirExpressionKind::Error` nodes inside an otherwise-admissible body.
-//!
-//! Boundary and effects: the recognizer reads one `HirFunction` and returns a
-//! classification; the emitters return Lean source strings. No files, no
-//! processes, no execution — the checker owns those effects.
+//! `report` records the classification. `lean_checker` includes the prelude and emitted theorem
+//! for admitted terms, while named mismatch records receive no fabricated theorem. The Lean
+//! model states pure-result inhabitation and absence of its own IO/monadic effect constructors;
+//! it makes no numeric or execution claim. These helpers only construct data and strings: no
+//! diagnostics, filesystem effects, process launches, or proof checking occur in this file.
 
 use crate::hir::{HirExpression, HirExpressionKind, HirFunction, HirLiteral, HirLocal, HirStatementKind};
 
-/// Structural term for one v1-admitted declaration body.
+/// A declaration body's abstraction into the scalar/let/call proof language.
 ///
-/// Scalars keep their literal magnitude (paths carry `0`); calls are curried
-/// left so multi-argument calls nest `call (call f a) b`.
+/// HIR integer leaves must fit `i64`; paths are represented as `Scalar(0)` without carrying
+/// binding identity or type. Calls are curried left, and an empty argument vector renders as
+/// its callee alone. The type intentionally cannot represent effects: the Lean prelude adds
+/// effect constructors and states that terms with a gate-admission derivation exclude them.
+/// Constructing this enum directly does not establish any relation to an analyzed function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PurityTerm {
-    /// Scalar leaf: literal magnitude or a bound scalar path.
+    /// Integer payload retained by the model; zero also stands for every recognized HIR path,
+    /// irrespective of that path's type or definition.
     Scalar(i64),
-    /// Immutable `let` binding: initializer term, then the body term.
+    /// Immutable binding represented by its initializer and continuation, without a binder ID.
+    /// Source-order chains are right-nested so earlier initializers enclose later ones.
     Let(Box<PurityTerm>, Box<PurityTerm>),
-    /// Call: callee term and argument terms (rendered curried left).
+    /// Callee abstraction and source-ordered positional arguments, rendered as curried calls.
+    /// An empty vector renders only the callee; no callee body or effect summary is consulted.
     Call(Box<PurityTerm>, Vec<PurityTerm>),
 }
 
 impl PurityTerm {
-    /// Render the term and its gate-admission derivation as Lean source.
-    /// Composite subterms are parenthesized so nesting stays unambiguous.
+    /// Render a term together with a structurally matching `GateAdmits` derivation.
+    ///
+    /// Building both strings in one recursion prevents their shapes from drifting. No HIR or
+    /// external gate is consulted; this derivation follows only the constructors of `PurityTerm`.
     fn render(&self) -> (String, String) {
         match self {
             Self::Scalar(value) => (format!("Term.scalar {value}"), format!("GateAdmits.scalar {value}")),
@@ -71,7 +69,10 @@ impl PurityTerm {
     }
 }
 
-/// Named gate-hole issues surfaced by the gate-purity recognizer.
+/// Stable mismatch categories reported when inspected HIR has no pure model translation.
+///
+/// These flag omissions in the mirrored structural rules, not a fresh invocation of the live
+/// semantic gate. Earlier compiler errors can already prevent such HIR from reaching execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateHoleIssue {
     /// A local bound with `is_await` — a monadic suspension the purity gate
@@ -83,7 +84,8 @@ pub enum GateHoleIssue {
 }
 
 impl GateHoleIssue {
-    /// Stable finding label used in record details and checker evidence.
+    /// Return the fixed `gate_hole.*` label used in record details and checker evidence.
+    /// The label is not localized and allocates no string.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -97,27 +99,36 @@ impl GateHoleIssue {
 /// recognizer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatePurityFinding {
-    /// Inside the v1 scalar/let/call subset with a complete pure term:
-    /// carries a gate-purity proof obligation.
+    /// A complete scalar/let/call abstraction for a structural proof obligation.
+    /// The payload carries the modeled body, not a live-gate result or checked Lean proof.
     Admitted(PurityTerm),
-    /// Outside the v1 subset, or carrying a form the gate itself rejects:
-    /// no gate-purity obligation.
+    /// No modeled obligation: declaration exclusions, a missing body/value, unsupported shapes,
+    /// or explicit recognizer rejection. This is neither proof failure nor proof of impurity.
     NoObligation,
-    /// A shape the mirrored gate policy still admits while the model finds
-    /// an IO/monadic effect.  A named gate-hole finding; it is never
-    /// downgraded to an ignorable failed proof.
+    /// An inspected awaited local or recovery node that cannot enter the pure model.
+    /// `issue` names the reported mismatch; a recorded explicit rejection suppresses it, but
+    /// it otherwise takes priority over an unsupported-shape decline. Uninspected forms mean
+    /// this is not a guarantee that the full semantic gate admits the declaration.
     GateHole { issue: GateHoleIssue },
 }
 
 /// Classify one checked-HIR function declaration for the gate-purity subset.
 ///
-/// The gate mirror applies the v1-relevant `air_purity` decisions (no
-/// async/generator/cli-args/defaulted params; immutable, initialized,
-/// non-runtime-provided locals; no named/spread call arguments). The model
-/// judgment then admits only scalar leaves, immutable `let` bindings, and
-/// positional calls. Anything else declines with no obligation — except a
-/// shape the gate mirror still admits while the model finds an effect, which
-/// is returned as a named gate hole.
+/// The caller supplies one function from the analyzed HIR tree. No lane membership, type table,
+/// resolver, or interprocedural facts are checked. Async/generator/CLI/kernel/fragment functions,
+/// defaulted parameters, and absent bodies decline before traversal. Generic parameters alone
+/// do not exclude a function from this recognizer.
+///
+/// A modeled body has initialized immutable, non-runtime-provided locals before a single value
+/// form (`redde` with a value or a block tail). Integer leaves must fit `i64`; any path becomes
+/// scalar zero. Calls require positional, non-spread arguments and inspect callee/arguments
+/// recursively, but not the target declaration. Other expressions generally decline without
+/// descent. Thus `Admitted` proves only that this abstraction can be constructed.
+///
+/// Explicit recorded rejections take priority, then named holes, then unsupported shapes or a
+/// missing value. This is a partial mirror, not a replacement for live semantic admission;
+/// unvisited subtrees can contain independent gate rejections or effects. The input is never
+/// mutated and no diagnostics or Lean processes are produced by classification.
 #[must_use]
 pub fn gate_purity_finding(function: &HirFunction) -> GatePurityFinding {
     if function.is_async || function.is_generator || function.cli_args.is_some() {
@@ -140,11 +151,16 @@ pub fn gate_purity_finding(function: &HirFunction) -> GatePurityFinding {
     walk.finish()
 }
 
-/// Model judgment for one initializer/argument/value expression.
+/// Result of inspecting one initializer, callee, argument, or final value.
+/// Kept separate from the declaration finding so body-level priority can suppress obligations.
 enum ValueJudgment {
+    /// A complete abstraction with no effect constructors.
     Pure(PurityTerm),
+    /// An unmodeled expression; its children need not have been inspected.
     OutsideSubset,
+    /// A locally explicit rejection, such as a named or spread call argument.
     GateRejects,
+    /// An inspected recovery node or other modeled mismatch.
     Hole(GateHoleIssue),
 }
 
@@ -157,13 +173,15 @@ struct Walk {
     body: Option<PurityTerm>,
     /// A form outside the v1 scalar/let/call subset was seen.
     outside_subset: bool,
-    /// A form the gate itself rejects was seen.
+    /// An explicit recognizer rejection was seen; it suppresses both holes and obligations.
     gate_rejects: bool,
-    /// A gate-admitted impure form was seen (model effect, gate silent).
+    /// Last recorded mismatch, if any. Later findings overwrite rather than accumulate issues.
     hole: Option<GateHoleIssue>,
 }
 
 impl Walk {
+    /// Record a binding and its initializer; keep inspecting after a subset decline so an
+    /// awaited initializer can still be reported. Missing/mutable/runtime slots reject early.
     fn record_local(&mut self, local: &HirLocal) {
         let Some(init) = local.init.as_ref() else {
             self.gate_rejects = true;
@@ -193,6 +211,8 @@ impl Walk {
         }
     }
 
+    /// Retain the first value abstraction, declining multiple values instead of modeling
+    /// reachability or choosing one arbitrarily. Mismatches still retain their own priority.
     fn record_value(&mut self, judgment: ValueJudgment) {
         match judgment {
             ValueJudgment::Pure(term) => {
@@ -208,10 +228,13 @@ impl Walk {
         }
     }
 
-    /// Wrap the `let` chain around the value term, right-nested.
+    /// Apply classification priority, then wrap initializers around the single value.
+    ///
+    /// Reversing the fold preserves source nesting: the first initializer becomes the outer
+    /// binding. A decline does not produce an empty or placeholder theorem term.
     fn finish(self) -> GatePurityFinding {
         if self.gate_rejects {
-            // The gate never admits this declaration: no hole, no obligation.
+            // Explicit recognizer rejections carry no obligation, even if a hole was also seen.
             return GatePurityFinding::NoObligation;
         }
         if let Some(issue) = self.hole {
@@ -232,6 +255,9 @@ impl Walk {
     }
 }
 
+/// Scan direct statement positions and the optional tail without simulating early returns.
+/// Expression statements mark a subset decline without recursive inspection; the live gate's
+/// control/region policy is intentionally not reproduced by this small term recognizer.
 fn walk_block(block: &crate::hir::HirBlock, walk: &mut Walk) {
     for statement in &block.statements {
         match &statement.kind {
@@ -245,10 +271,9 @@ fn walk_block(block: &crate::hir::HirBlock, walk: &mut Walk) {
             | HirStatementKind::IncDec(_)
             | HirStatementKind::Custodi(_) => walk.gate_rejects = true,
             HirStatementKind::Expr(_) => {
-                // The gate admits only control expressions as statement
-                // forms; every control form is outside the v1 subset and
-                // anything else is a gate reject.  Both decline with no
-                // obligation, so one bucket suffices.
+                // Statement-level control and handler policy is outside this small model.
+                // Record a subset decline, not a full gate decision: this does not suppress
+                // an independently recorded hole elsewhere in the body.
                 walk.outside_subset = true;
             }
         }
@@ -258,6 +283,9 @@ fn walk_block(block: &crate::hir::HirBlock, walk: &mut Walk) {
     }
 }
 
+/// Translate only integers, paths, and calls, returning the first non-pure call child.
+/// All other forms except recovery errors are opaque declines, so no claim about their nested
+/// effects or gate eligibility can be derived from this result.
 fn walk_expr(expr: &HirExpression) -> ValueJudgment {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => match i64::try_from(*value) {
@@ -292,11 +320,8 @@ fn walk_expr(expr: &HirExpression) -> ValueJudgment {
             // admissible body.
             ValueJudgment::Hole(GateHoleIssue::UntranslatableErrorNode)
         }
-        // Every other form is either gate-admitted but outside the v1
-        // scalar/let/call subset (binary/unary arithmetic, blocks, si,
-        // discerne, arrays, structs, vacua, ...) or a gate reject
-        // (assignment, IO, loops, throw, await, closures, ...).  Both
-        // decline with no obligation, so a single bucket suffices here.
+        // Other forms are opaque here, whether the live gate would admit or reject them.
+        // A subset decline alone does not suppress an independently recorded body-level hole.
         _ => ValueJudgment::OutsideSubset,
     }
 }
@@ -307,7 +332,10 @@ fn walk_expr(expr: &HirExpression) -> ValueJudgment {
 /// that the gate must never admit: the correspondence theorem is therefore
 /// non-vacuous — it excludes a nonempty class of terms. Translation lands
 /// in `Except Effect PureValue`: `ok` is the pure type fragment, `error` is
-/// an effect.
+/// an effect. The `GateAdmits` derivation is about this model, not a trace of the Rust gate.
+/// Calls examine only their modeled callee and arguments; no called body is executed or proven
+/// pure. Include the prelude once before emitted declaration theorems. These are Lean source
+/// declarations, not evidence that a checker has accepted them in this process.
 pub const GATE_PURITY_PRELUDE: &str = r"-- Machine-checked structural evidence for the AIR gate/purity
 -- correspondence (Line 3, v1 scalar/let/call subset).  Structural only: no
 -- semantic-preservation claim, no numeric claim, no execution claim.
@@ -412,10 +440,13 @@ theorem gatePurityCorrespondence (t : Term) (h : GateAdmits t) :
   ⟨gateAdmittedInhabitsPureFragment t h, gateAdmittedCarriesNoEffects t h⟩
 ";
 
-/// Emit one real theorem for a recognized gate-purity obligation.
+/// Emit a structural inhabitation/effect-exclusion theorem for a supplied term.
 ///
-/// The theorem instantiates the master correspondence at the declaration's
-/// structural term and supplies the gate-admission derivation directly.
+/// The caller must include `GATE_PURITY_PRELUDE` and supply a valid, fresh Lean declaration
+/// name. The name is interpolated verbatim without escaping or validation. Any `PurityTerm`
+/// renders a matching admission derivation; the caller, not this emitter, must establish its
+/// relationship to the HIR declaration. Returns source only, with no checker invocation or
+/// fallible validation result.
 #[must_use]
 pub fn emit_gate_purity_theorem(name: &str, term: &PurityTerm) -> String {
     let (rendered, admission) = term.render();

@@ -5,11 +5,16 @@
 //! consumes parsed syntax with its interner and pass/import context; the module
 //! driver packages successful HIR, arenas, and side tables for downstream use.
 //! Re-exporting those APIs does not strengthen their partial-result or failure
-//! contracts: HIR presence alone is not successful analysis.
+//! contracts: HIR presence alone is not successful analysis. `SemanticResult`
+//! acceptance requires HIR, access facts, and no error diagnostics; warnings
+//! alone are allowed, and driver/target qualification is a separate boundary.
+//! Symbols and arena IDs still belong to their originating run: these facade
+//! paths do not convert, copy, or globally reidentify semantic state.
 //!
 //! This file adds no production analysis or I/O. Driver/codegen integration
 //! tests live here because they depend on the downstream compiler; in test
-//! builds the local `passes` registry also hosts those tests.
+//! builds the local `passes` registry also hosts those tests. Outside test
+//! builds, `passes` comes directly from the semantic crate's public re-export.
 
 /// Runnable numeric/tensor type-system assertions, separate from semantic pass execution.
 pub use crate::tensor_goal_gate;

@@ -10,14 +10,17 @@
 //! spelling part of this internal comparison protocol. Spans and source anchors
 //! are erased; symbols resolve to text, type/index handles expand by content,
 //! and selected identity families are renumbered across the whole fingerprint.
+//! IDs in the normalized clone still address the original analysis's arenas.
 //! Only explicit shape and spelling normalizations are applied. Equality is the
-//! result of this comparison policy, not a general proof of runtime equivalence.
+//! result of this comparison policy, not a general proof of runtime equivalence
+//! or equality of every analysis side table.
 //!
 //! Unknown arena entries, unresolved symbols, and recursive arena expansion use
 //! sentinel text rather than diagnostics; this is not an analyzed-state validator.
 //! `compile::revalidate_emitted_output` owns re-analysis and turns a difference
 //! into a refusal to return output, alongside authored-form and syntax checks.
-//! This module performs no I/O and emits no diagnostics itself.
+//! This module performs no I/O and emits no diagnostics itself. Its text is an
+//! ephemeral comparison format, not a stable digest or serialized HIR artifact.
 
 use crate::driver::AnalyzedModule;
 use handroll::FxHashMap;
@@ -75,6 +78,8 @@ pub(crate) struct MeaningDifference {
 /// canonicalizer preserves identity relationships across segment boundaries;
 /// callers must not reorder or independently canonicalize pieces for comparison.
 /// Analysis and recovery-error rejection must have happened before this call.
+/// Empty entry state remains explicit in the last segment, so losing an entry
+/// is distinguishable from having no entry on either side.
 ///
 /// # Panics
 ///
@@ -112,6 +117,7 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
 struct HandledBodyFlattener;
 
 impl HirVisitorMut for HandledBodyFlattener {
+    /// Leave non-block tails intact; only statement-free block wrappers are interchangeable.
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         // Normalize children first so nested handled expressions are compared
         // under the same policy before this body's wrapper is removed.
@@ -138,6 +144,7 @@ impl HirVisitorMut for HandledBodyFlattener {
 /// different number is still a different program; decimal-typed literals keep
 /// their text.
 struct BinaryFloatLiteralSpelling<'a> {
+    /// Original analysis arena: the cloned HIR retains its type handles.
     types: &'a TypeTable,
 }
 
@@ -156,6 +163,7 @@ impl BinaryFloatLiteralSpelling<'_> {
 }
 
 impl HirVisitorMut for BinaryFloatLiteralSpelling<'_> {
+    /// Erase only proven binary-float text; a missing type leaves the literal unchanged.
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         walk_expr_mut(self, expr);
         if let HirExpressionKind::Literal(HirLiteral::FloatText { value, .. }) = &expr.kind
@@ -269,6 +277,9 @@ impl<'a> Canonicalizer<'a> {
     }
 
     /// Normalize recognized IDs first, then apply whole-text alias substitutions.
+    ///
+    /// Unlike ID rewriting, alias replacement does not track quoted payloads.
+    /// A matching substring inside a literal is therefore replaced as well.
     fn canonicalize(&mut self, debug: &str) -> String {
         let mut out = self.canonicalize_ids(debug);
         for (alias, canonical) in ALIAS_NORMALIZATIONS {
@@ -316,6 +327,8 @@ impl<'a> Canonicalizer<'a> {
     /// quoted string. Returns bytes consumed, or `None` for unmatched forms,
     /// unrecognized families, or numbers outside the accepted integer range.
     /// Unknown forms remain literal text rather than being silently erased.
+    /// Span rewriting recognizes the Debug prefix and consumes through the next
+    /// closing brace; it does not parse or validate the span's numeric fields.
     fn try_rewrite(&mut self, debug: &str, index: usize, out: &mut String) -> Option<usize> {
         let rest = &debug[index..];
         let starts_word = index == 0 || {
@@ -386,6 +399,8 @@ impl<'a> Canonicalizer<'a> {
     /// Completed expansions are memoized. Re-entering an active key yields
     /// `<recursive>`; an out-of-range key yields `<unknown>`. These sentinels
     /// participate in equality and do not themselves reject malformed input.
+    /// Nested handle expansions share the caller's renumbering state; the cache
+    /// must remain local to this fingerprint and its first-occurrence numbering.
     fn arena_text(&mut self, is_type: bool, id: u32) -> String {
         let key = (is_type, id);
         if let Some(text) = self.arena_text.get(&key) {

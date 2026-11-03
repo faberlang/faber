@@ -6,6 +6,12 @@
 //! exposes that API and the imports needed by its companion tests, with no additional checks,
 //! mutation, I/O, or diagnostic rendering. The parent includes this adapter only for tests;
 //! production phase ordering belongs to the lowerer in `radix-mir-lower`.
+//!
+//! Optional effect summaries may be absent without producing an error. Unresolved direct callees
+//! do not receive signature checks, and constants/projected places defer type checks to general
+//! validation. Thus tests must distinguish a clean pre-composition diagnostic vector from a
+//! validated program or proof of target support. Invalid type IDs and cyclic aliases remain
+//! caller-contract violations, not source diagnostics supplied by this adapter.
 
 /// Forward the API owned by `radix_mir_lower::fragment_instantiation` without additional checks.
 pub use radix_mir_lower::fragment_instantiation::*;

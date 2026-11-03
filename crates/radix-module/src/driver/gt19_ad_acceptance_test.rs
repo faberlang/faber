@@ -214,6 +214,39 @@ fn gt19_rope_backward_companion_compiles() {
     );
 }
 
+#[test]
+fn gt19_rope_backward_prepares_tensor_constant_carriers_without_source_lists() {
+    let source = r#"
+@ radix lane "air"
+@ radix backward "rope_backward"
+functio rot(tf32[2, 8] x, tf32[2, 4, 3] table) → fractus {
+    redde x.rope_norm<magnitudo 8>(8, table).media()
+}
+incipit { tacet }
+"#;
+    let session = test_session_la(Target::MirLlvm);
+    let mut analysis = analyze_source(&session, "rope_constant_carriers.fab", source, AnalyzeRequest::default())
+        .expect("rope primal without source lists should analyze cleanly");
+    let bundle = expect_codegen_ok(
+        crate::driver::prepare_air_backward_bundle(&mut analysis),
+        "rope backward preparation should intern its constant carriers",
+    );
+    assert!(bundle.is_some(), "the annotated primal must prepare a backward bundle");
+    let element = analysis
+        .types
+        .find_sized_numeric(Primitive::Fractus, NumericWidth::F32)
+        .expect("the primal's f32 element type");
+    let shape_element = analysis.types.primitive(Primitive::Numerus);
+    assert!(
+        analysis.types.find_array(element).is_some(),
+        "the generated sign mask needs an interned flat-data list"
+    );
+    assert!(
+        analysis.types.find_array(shape_element).is_some(),
+        "the generated sign mask needs an interned shape list"
+    );
+}
+
 /// Independent adjoint of consecutive-pair rotation for `mean(rope(x))`.
 /// Derive the angles in f64 rather than calling the compiler's VJP or runner.
 fn gt19_rope_mean_reference() -> (f64, Vec<f64>) {
