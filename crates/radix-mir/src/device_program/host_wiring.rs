@@ -15,7 +15,8 @@
 //! These are storage-use sets, not reaching definitions or a general alias analysis. Collection
 //! visits even unreachable statements; only the call-order analysis in `loop_carry.rs` ignores
 //! entry-unreachable sites. That analysis supplies reverse-postorder and reachable-after pairs,
-//! accumulated across host functions. Ordered maps/sets make facts deterministic for fixed MIR.
+//! retained separately for each host function. Ordered maps/sets make facts deterministic for fixed
+//! MIR; an ordering witness must never combine relations from different CFGs.
 //!
 //! The constructor in `constructor.rs` decides whether these facts permit buffer unification,
 //! consumption classification, or removal of loop-carried scheduling edges. This collector assumes
@@ -25,7 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::error::CycleHostCall;
-use super::loop_carry::{CallSite, call_order};
+use super::loop_carry::{CallOrder, CallSite, call_order};
 use crate::visit::{MirVisitor, walk_callee, walk_operand, walk_stmt, walk_value};
 use crate::{
     MirCallee, MirConstant, MirFunction, MirFunctionId, MirLocalId, MirOperand, MirPlace,
@@ -116,7 +117,7 @@ pub(super) struct SlotSites {
     pub(super) unknown: bool,
 }
 
-/// Owned storage-use sets and aggregate call-order evidence for selected kernels.
+/// Owned storage-use sets and caller-scoped call-order evidence for selected kernels.
 ///
 /// Missing rows mean no recognized direct occurrence was recorded. Opaque kernels and unknown
 /// slots remain represented, but [`Self::same_host_values`] refuses them.
@@ -126,11 +127,9 @@ pub(super) struct HostWiring {
     slots: BTreeMap<Slot, SlotSites>,
     /// Selected kernels statically referenced other than as a recognized direct host callee.
     opaque: BTreeSet<MirFunctionId>,
-    /// `(a, b)`: some host CFG ranks a site of `a` before a site of `b` in reverse postorder.
-    /// This can include mutually exclusive branches; [`Self::is_before`] also needs reachability.
-    before: BTreeSet<(MirFunctionId, MirFunctionId)>,
-    /// `(a, b)`: some host function can run a call of `b` after a call of `a`.
-    reaches: BTreeSet<(MirFunctionId, MirFunctionId)>,
+    /// Each host CFG's reverse-postorder and reachable-after relations. Keeping the caller key
+    /// prevents an RPO rank from one CFG from borrowing reachability from another.
+    orders: BTreeMap<MirFunctionId, CallOrder>,
     /// The first host call of each directly-called kernel, in program order
     /// (the witness fact a dependency-cycle diagnostic points at).
     first_calls: BTreeMap<MirFunctionId, FirstHostCall>,
@@ -202,30 +201,98 @@ impl HostWiring {
 
     /// Whether distinct, nonopaque kernels meet the host-loop carry criterion.
     ///
-    /// Some host CFG must reach a consumer call after a producer call, while no collected reverse
-    /// postorder places a producer site before a consumer site. This is the criterion used to omit
-    /// within-iteration scheduling edges; it does not inspect buffer identities or model iteration
-    /// counts. Evidence is accumulated across host functions, so any contrary `before` pair blocks
-    /// this classification.
+    /// At least one host CFG must reach a consumer call after a producer call, and every CFG
+    /// with that reachability must lack a producer-before-consumer RPO witness. A branch-only
+    /// RPO comparison in an unrelated caller cannot veto a carry, but a reachable within-step
+    /// producer in any caller still blocks this classification. This does not inspect buffer
+    /// identities or model iteration counts.
     #[must_use]
     pub(super) fn is_loop_carried(&self, producer: MirFunctionId, consumer: MirFunctionId) -> bool {
-        producer != consumer
-            && !self.opaque.contains(&producer)
-            && !self.opaque.contains(&consumer)
-            && self.reaches.contains(&(producer, consumer))
-            && !self.before.contains(&(producer, consumer))
+        if !self.direct_pair(producer, consumer) {
+            return false;
+        }
+        let pair = (producer, consumer);
+        let mut witnessed = false;
+        for (&host, order) in &self.orders {
+            if order.reaches.contains(&pair) {
+                if !self.is_loop_carried_in(host, producer, consumer) {
+                    return false;
+                }
+                witnessed = true;
+            }
+        }
+        witnessed
     }
 
-    /// Whether the collected call-order facts support `first` before `second`.
-    /// The RPO comparison alone can order mutually exclusive branch sites, so
-    /// this also requires a reachable-after witness and two direct kernels.
+    /// Whether `producer` reaches `consumer` after it in this caller, without a within-step RPO
+    /// witness. This is one caller's carry evidence; [`Self::is_loop_carried`] also checks every
+    /// other caller that has a reachable producer-to-consumer path.
+    #[must_use]
+    pub(super) fn is_loop_carried_in(
+        &self,
+        host: MirFunctionId,
+        producer: MirFunctionId,
+        consumer: MirFunctionId,
+    ) -> bool {
+        if !self.direct_pair(producer, consumer) {
+            return false;
+        }
+        self.orders.get(&host).is_some_and(|order| {
+            order.reaches.contains(&(producer, consumer))
+                && !order.before.contains(&(producer, consumer))
+        })
+    }
+
+    /// Whether one caller's CFG supports `first` before `second` and has no opposing reachable
+    /// order. RPO alone can order mutually exclusive branch sites; its reachable-after witness
+    /// must come from the same host function.
+    #[must_use]
+    pub(super) fn is_before_unopposed_in(
+        &self,
+        host: MirFunctionId,
+        first: MirFunctionId,
+        second: MirFunctionId,
+    ) -> bool {
+        self.is_before_in(host, first, second) && !self.is_before_in(host, second, first)
+    }
+
+    /// Whether any single caller supports `first` before `second` without an opposing reachable
+    /// order in that same caller. Facts from other callers cannot cancel this witness.
+    #[must_use]
+    pub(super) fn is_before_unopposed(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
+        self.orders
+            .keys()
+            .any(|&host| self.is_before_unopposed_in(host, first, second))
+    }
+
+    /// Whether one caller's CFG supports `first` before `second`.
+    #[must_use]
+    pub(super) fn is_before_in(
+        &self,
+        host: MirFunctionId,
+        first: MirFunctionId,
+        second: MirFunctionId,
+    ) -> bool {
+        self.direct_pair(first, second)
+            && self.orders.get(&host).is_some_and(|order| {
+                order.before.contains(&(first, second)) && order.reaches.contains(&(first, second))
+            })
+    }
+
+    /// Whether any single caller supports `first` before `second`.
+    ///
+    /// RPO alone can order mutually exclusive branch sites. Its reachable-after witness must
+    /// come from the same host function, and both kernels must be distinct and nonopaque.
+    #[cfg(test)]
     #[must_use]
     pub(super) fn is_before(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
-        first != second
-            && !self.opaque.contains(&first)
-            && !self.opaque.contains(&second)
-            && self.before.contains(&(first, second))
-            && self.reaches.contains(&(first, second))
+        self.orders
+            .keys()
+            .any(|&host| self.is_before_in(host, first, second))
+    }
+
+    fn direct_pair(&self, first: MirFunctionId, second: MirFunctionId) -> bool {
+        first != second && !self.opaque.contains(&first) && !self.opaque.contains(&second)
     }
 
     /// The first host call of `kernel` in program order, with the
@@ -304,8 +371,9 @@ pub(super) fn collect_host_wiring(
         collector.visit_function(function);
         let sites = collector.call_sites(function);
         let order = call_order(function, &sites);
-        collector.wiring.before.extend(order.before);
-        collector.wiring.reaches.extend(order.reaches);
+        if !order.before.is_empty() || !order.reaches.is_empty() {
+            collector.wiring.orders.insert(function.id, order);
+        }
     }
     collector.wiring
 }

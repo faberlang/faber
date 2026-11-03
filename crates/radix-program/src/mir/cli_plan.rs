@@ -21,7 +21,7 @@
 //! Interners and type tables may grow even on failure; there is no rollback. This module performs
 //! no file I/O, process launch, argument acquisition, or diagnostic rendering.
 
-use super::cli_values::plan_cli_command_records_check;
+use super::cli_values::{CliCommandRecordPlan, plan_cli_command_records_check};
 use super::{
     AnalyzedProgram, AnalyzedProgramNode, BTreeSet, CliCommand, CliDefault, CliDispatchPlan,
     CliEntryRecords, CliMode, CliOperand, CliOption, CliPackagePlan, CliPlanningMode, CliProgram,
@@ -256,7 +256,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
         let ty = fmir_text_runtime_cli_value_type(operand.operand)?;
         fields.push(MirRuntimeRecordField {
             name: unit.analysis.interner.intern(&operand.binding_name),
-            value: fmir_text_cli_placeholder_record_value(unit, operand.operand, &ty)?,
+            value: fmir_text_cli_placeholder_record_value(unit, operand.operand, ty),
         });
         image_operands.push(FmirTextCliOperand {
             field: operand.binding_name,
@@ -360,7 +360,7 @@ pub(super) fn is_fmir_text_runtime_supported_operand(
 /// These constants are scaffolding, not authored defaults or evidence that argv was parsed.
 pub(super) fn fmir_text_cli_placeholder_value(
     unit: &mut AnalyzedProgramNode,
-    ty: &FmirTextCliValueType,
+    ty: FmirTextCliValueType,
 ) -> MirOperand {
     let constant = match ty {
         FmirTextCliValueType::Textus | FmirTextCliValueType::ListaTextus => {
@@ -376,23 +376,21 @@ pub(super) fn fmir_text_cli_placeholder_value(
 /// Build a typed empty text-list placeholder or a scalar image-runtime stand-in.
 ///
 /// The caller must pass a schema kind compatible with `operand`. List types are allocated in the
-/// unit's type table; scalar text is interned there. The current implementation always returns
-/// `Some`, including for empty lists; the optional return composes with the planning helpers.
+/// unit's type table; scalar text is interned there. The value is constructed directly without a
+/// fallible wrapper.
 pub(super) fn fmir_text_cli_placeholder_record_value(
     unit: &mut AnalyzedProgramNode,
     operand: &radix_module::cli::CliOperand,
-    ty: &FmirTextCliValueType,
-) -> Option<MirRuntimeRecordValue> {
-    if *ty == FmirTextCliValueType::ListaTextus {
+    ty: FmirTextCliValueType,
+) -> MirRuntimeRecordValue {
+    if ty == FmirTextCliValueType::ListaTextus {
         let list_ty = cli_record_type(&mut unit.analysis.types, &operand.ty, operand.rest);
-        return Some(MirRuntimeRecordValue::Array {
+        return MirRuntimeRecordValue::Array {
             ty: MirType::semantic(list_ty),
             items: Vec::new(),
-        });
+        };
     }
-    Some(MirRuntimeRecordValue::Operand(
-        fmir_text_cli_placeholder_value(unit, ty),
-    ))
+    MirRuntimeRecordValue::Operand(fmir_text_cli_placeholder_value(unit, ty))
 }
 
 /// Plan one root entry from supplied argv, checking supported declarations before parsing.
@@ -951,14 +949,17 @@ pub(super) fn plan_cli_subcommand(
         let global_argumenta = &argumenta[..parsed_globals.consumed];
         parse_cli_arguments(unit, &global_options, global_argumenta, diagnostics)?.option_fields
     };
-    let record_fields = plan_cli_command_records(
+    let record_fields = match plan_cli_command_records(
         unit,
         &target_command,
         command_args,
         global_fields,
         &global_operands,
         diagnostics,
-    )?;
+    )? {
+        CliCommandRecordPlan::NoRecord => None,
+        CliCommandRecordPlan::Record(fields) => Some(fields),
+    };
     // Runtime aggregate values carry their own types in addition to the record's field types.
     // Import those as well, or byte/rest-list construction would retain command-local arena IDs.
     if let (Some(rewrite), Some(fields)) = (&mut record_type_rewrite, &record_fields) {
@@ -1058,7 +1059,7 @@ pub(super) fn plan_cli_subcommand_check(
             &global_operands,
             diagnostics,
         )?;
-        if let Some(fields) = record_fields {
+        if let CliCommandRecordPlan::Record(fields) = record_fields {
             entry_records.entry(unit_path).or_default().extend(fields);
         }
     }

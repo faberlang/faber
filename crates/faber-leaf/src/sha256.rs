@@ -6,10 +6,9 @@
 //! folded into the chaining words. Length accounting wraps modulo 2^64 bits; messages outside the
 //! SHA-256 length domain are not rejected. State and scratch bytes are not explicitly zeroized.
 //!
-//! There is currently no production caller: `lib.rs` declares this private module, while
-//! `sha256_test.rs` exercises vectors and chunk boundaries. File reading and route dispatch belong
-//! to `fs.rs`, not this engine. Hashing does no I/O and returns no errors; a content digest alone
-//! provides no authentication. Side-channel resistance for secret processing is not verified.
+//! File reading and route dispatch belong to `fs.rs`, which streams files through this engine in
+//! fixed-size blocks. Hashing does no I/O and returns no errors; a content digest alone provides
+//! no authentication. Side-channel resistance for secret processing is not verified.
 
 #[cfg(test)]
 #[path = "sha256_test.rs"]
