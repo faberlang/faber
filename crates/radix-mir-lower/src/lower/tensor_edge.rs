@@ -9,8 +9,11 @@
 //!
 //! Builtins carry a selector and rank; custom providers also retain exact policy/element types.
 //! Unsupported custom identities and deferred providers are silently omitted, not approximated.
-//! Equal complete rows are deduplicated in first-occurrence order. These public carriers do not
-//! validate arbitrary construction, and an empty catalog is not proof that a deferred call resolves.
+//! Equal complete rows are deduplicated in first-occurrence order. This is a provider catalog,
+//! not a copy of the HIR table's per-call dispatch or shifted-view provenance. Deferred call sites
+//! are recorded separately in `generic_limes`; omitting a provider does not remove those sites.
+//! These public carriers do not validate arbitrary construction, and an empty catalog is not proof
+//! that a deferred call resolves.
 //! Conversion assumes valid arena handles and terminating alias/index trees; it emits no diagnostics,
 //! performs no I/O, and neither mutates the arenas nor executes edge-policy behavior.
 //!
@@ -34,6 +37,8 @@ use radix_types::SemanticMutability;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirTensorEdgePolicySelector {
     /// Compiler-owned shape-aware policy.
+    ///
+    /// Provider matching also uses the enclosing row's rank; the selector alone is not a provider.
     Builtin(MirBuiltinEdgePolicy),
     /// Checked nominal policy with no instance fields and ordinary callback methods.
     ///
@@ -58,6 +63,8 @@ pub enum MirTensorEdgePolicySelector {
 /// is preserved, while record fields are sorted by name. This is not a general semantic-type
 /// equivalence algorithm, a layout description, or a validated-type token. Public construction can
 /// bypass the converter's restrictions; callers must preserve them when supplying provider metadata.
+/// Access markers remain `Ref` nodes, not just their payload identities, so a marked element and
+/// its unmarked payload do not match merely because they share a representation.
 /// Empty member/argument vectors remain literal empty lists, not unresolved-identity sentinels;
 /// validity of the corresponding semantic type is an upstream obligation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +120,8 @@ pub enum MirTensorEdgeTypeIdentity {
 /// Only literals and tuples are converted; even an evaluable affine/division term is not folded by
 /// this module. Tuple order and nesting are significant to equality. These values carry neither an
 /// arena handle nor a runtime extent witness, and construction does not check a tensor's rank.
+/// A literal and a one-element tuple containing that literal remain distinct identities; this
+/// converter does not normalize different shape encodings to a common rank convention.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirTensorEdgeShapeIdentity {
     /// A literal size value; zero is a real value rather than an unknown-size sentinel.
@@ -154,6 +163,7 @@ pub struct MirTensorEdgePolicyProvider {
     pub element_type: Option<MirTensorEdgeTypeIdentity>,
     /// Statically known dimension count accepted by the semantic policy check.
     ///
+    /// This is part of the provider key even when all dimensions have dynamic extents.
     /// Zero is a rank value, not an unknown-rank sentinel; extents are not stored in this row.
     pub rank: usize,
 }
@@ -172,6 +182,8 @@ pub struct MirTensorLimesTemplate {
     /// Function-local destination temporary locating an unprojected `TensorLimes` runtime call.
     ///
     /// It belongs to the template named by `source`, not to a program-global temporary namespace.
+    /// Specialization searches runtime-call destinations for this ID; block position and source
+    /// span are not the lookup key. Moving the call must preserve its destination identity.
     pub destination: MirTempId,
     /// Zero-based index among type arguments in the monomorphization key, excluding size arguments.
     pub policy_type_argument: usize,
@@ -194,6 +206,8 @@ pub struct MirTensorEdgePolicyMetadata {
     pub providers: Vec<MirTensorEdgePolicyProvider>,
     /// Deferred sites retained for generic templates, including templates absent from executable MIR.
     ///
+    /// A template's sites must travel with its body when linking or specializing it; keeping only
+    /// the concrete provider catalog is insufficient to replace its staging selectors.
     /// Empty means no recorded sites, not that every generic template is free of policy operations.
     pub generic_limes: Vec<MirTensorLimesTemplate>,
 }
@@ -405,7 +419,8 @@ fn portable_tensor_edge_record_identity(
 ///
 /// The index and descendants must belong to `types` and form a terminating tree. Empty tuples are
 /// retained. Any symbolic/inferred/unspecified descendant returns `None` for the entire shape;
-/// no diagnostic is emitted and the index arena is unchanged.
+/// no diagnostic is emitted and the index arena is unchanged. Even an arithmetic node whose
+/// operands are all literals must have been folded upstream to qualify here.
 fn portable_tensor_edge_shape_identity(types: &TypeTable, shape: IndexId) -> Option<MirTensorEdgeShapeIdentity> {
     match types.get_index(shape) {
         IndexExpr::Literal(value) => Some(MirTensorEdgeShapeIdentity::Literal(*value)),

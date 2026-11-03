@@ -18,9 +18,11 @@
 //!
 //! A numeric-to-enum miss evaluates its recovery only on failure, or routes a `textus` payload
 //! through the innermost capture boundary, the function's error return, or a runtime panic.
-//! Registered functions use ordinary call lowering, with a local handler for a failable call
-//! with recovery. These are emitted effects, not calls executed by the compiler: there is no
-//! file or process I/O here. Whole-program validation in `lower.rs` precedes MIR consumers.
+//! Registered functions use ordinary call lowering. A temporary handler surrounds both
+//! source evaluation and a failable call when recovery is present; it is removed before the
+//! recovery is lowered, so failures there route outward. These are emitted effects, not calls
+//! executed by the compiler: there is no file or process I/O here. Whole-program validation
+//! in `lower.rs` precedes MIR consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -33,8 +35,14 @@ impl FunctionBuilder<'_> {
     /// `expr` supplies the result type and diagnostic span; `source` is evaluated by the
     /// selected route. `recovery == None` leaves failures to the active alternate exit.
     /// A recovery is used for numeric-to-enum misses and failable function calls only;
-    /// infallible routes ignore it. Returns a result operand, or `None` from missing facts
-    /// or child lowering; the builder's block frontier may have changed in either case.
+    /// infallible routes ignore it. Returns a result operand; this alone does not guarantee
+    /// an open insertion block. The builder's block frontier may change on success or failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` for missing facts or failed child lowering. Missing result/source types
+    /// and a missing registered function error type record `MirError`s; incomplete member
+    /// tables can fail silently. The route's `failable` flag is trusted, not recomputed here.
     pub(super) fn lower_conversio_route(
         &mut self,
         source: &HirExpression,
@@ -103,6 +111,8 @@ impl FunctionBuilder<'_> {
                 }
             };
             let condition = self.binary_temp(MirBinOp::Eq, value.clone(), probe, bool_ty, span);
+            // Every successful edge writes storage because MIR value IDs cannot cross the
+            // branch/join boundary. Declaration order also makes duplicate numbers first-win.
             let then_id = self.fresh_block(span);
             let else_id = self.fresh_block(span);
             self.terminate_current(
@@ -140,10 +150,12 @@ impl FunctionBuilder<'_> {
     /// Join a failable registered call and its lazily evaluated recovery in one temp.
     ///
     /// Requires an error type in `context.function_errors`; absence records an unsupported
-    /// error and returns `None`. The temporary handler captures the call's alternate exit,
-    /// not failures of the recovery itself. `None` from a terminating call does not prevent
-    /// the recovery block from being lowered. Inner resource scopes are released on that
-    /// error path before evaluating the fallback.
+    /// error and returns `None`. The temporary handler surrounds the source argument as well
+    /// as the registered call; it does not capture failures of the recovery itself. `None`
+    /// from a terminating call does not prevent the recovery block from being lowered.
+    /// Inner resource scopes are released on that error path before evaluating the fallback.
+    /// If neither path reaches the join, it is sealed; a returned operand therefore does not
+    /// by itself establish a reachable result path.
     fn lower_recovered_conversio_call(
         &mut self,
         function: DefId,
@@ -215,7 +227,8 @@ impl FunctionBuilder<'_> {
     /// Emit failure routing with the pre-interned no-member diagnostic as a `textus` payload.
     ///
     /// This terminates the current MIR block; a panic is emitted only if no alternate exit
-    /// applies. It does not panic in the compiler.
+    /// applies. It does not panic in the compiler. The symbol was interned during lowering
+    /// setup, so this helper needs no mutable interner or diagnostic rendering.
     fn fail_ordo_conversio(&mut self, span: Span) {
         let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_ordo_no_member));
         self.fail_with_textus(message, span);
@@ -228,6 +241,12 @@ impl FunctionBuilder<'_> {
     /// The surrounding analysis/validation must make that channel compatible with text:
     /// this helper checks only its presence. With no channel, emits `Panic` followed by
     /// `Unreachable`. No compiler panic or runtime execution occurs here.
+    ///
+    /// # Errors
+    ///
+    /// This helper has no fallible return or type check of its own. An absent/sealed insertion
+    /// block records builder construction errors; invalid operands remain for MIR validation.
+    /// The supplied message is not localized or rendered during this operation.
     pub(super) fn fail_with_textus(&mut self, message: MirOperand, span: Span) {
         let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
         if let Some(trap) = self.take_innermost_trap() {

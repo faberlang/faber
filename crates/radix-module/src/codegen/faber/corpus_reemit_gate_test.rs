@@ -18,11 +18,13 @@
 
 use crate::codegen::Target;
 use crate::driver::reemit_faber;
-use crate::driver::{Config, Session};
+use crate::driver::{Config, LocalePackLoader, Session};
 use crate::locale::LocalePack;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Meaning divergences that exist today. Each needs a fix outside the emitter
 /// leaf (or an exemplum repair) and is tracked here so the gate stays green
@@ -46,6 +48,24 @@ const KNOWN_STRING_LOSS: &[(&str, &str)] = &[];
 
 fn corpus_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
+}
+
+/// Parsed workspace packs, shared across the whole corpus walk: re-parsing
+/// the same 300 KB `pack.toml` per exemplum (test-side emit pack plus the
+/// driver's own frontmatter resolution) dominated the gate. `Clone` copies
+/// the parsed rows; no assertion or locale surface changes.
+type PackCache = HashMap<String, LocalePack>;
+
+/// Load `locale/pack.toml` from the workspace root through `cache`.
+fn cached_pack(locale: &str, cache: &Mutex<PackCache>) -> Result<LocalePack, String> {
+    let mut cache = cache.lock().expect("pack cache poisoned");
+    if let Some(pack) = cache.get(locale) {
+        return Ok(pack.clone());
+    }
+    let pack =
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).map_err(|err| err.to_string())?;
+    cache.insert(locale.to_owned(), pack.clone());
+    Ok(pack)
 }
 
 fn collect_fab(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -157,16 +177,25 @@ fn survey_corpus() -> Survey {
     let mut files = Vec::new();
     collect_fab(&root, &mut files);
     let mut survey = Survey::default();
+    // One shared pack cache serves both the test-side emit pack and the
+    // driver's internal frontmatter resolution (via the loader below), so each
+    // locale's `pack.toml` parses once per gate run instead of once per exemplum.
+    let packs = std::sync::Arc::new(Mutex::new(PackCache::new()));
+    let loader_packs = std::sync::Arc::clone(&packs);
+    let loader = LocalePackLoader::new(move |locale| cached_pack(locale, &loader_packs));
+    // `Config::default()` auto-discovers the workspace locale root, which
+    // would bypass the loader below (root wins over the loader). Clear it so
+    // every pack resolution in this gate — the driver's frontmatter reads
+    // included — goes through the shared cache. Same `locale/` files, same packs.
+    let mut config = Config::default();
+    config.locale_root = None;
+    config.target = Target::HirFaber;
+    let config = config.with_locale_pack_loader(loader);
     for path in files {
         let source = fs::read_to_string(&path).expect("read corpus file");
         let locale = frontmatter_locale(&source);
-        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(&locale))
-            .unwrap_or_else(|err| panic!("{locale} pack should load: {err:?}"));
-        let session = Session::new(
-            Config::default()
-                .with_target(Target::HirFaber)
-                .with_dev_locale_root(),
-        );
+        let pack = cached_pack(&locale, &packs).unwrap_or_else(|err| panic!("{locale} pack should load: {err}"));
+        let session = Session::new(config.clone());
         let result = reemit_faber(&session, &pack, path.to_str().expect("utf-8 path"), &source);
         let key = path
             .strip_prefix(&root)

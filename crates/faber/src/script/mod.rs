@@ -1,28 +1,26 @@
-//! Product adapter for in-process, interpreter-backed script execution (`runner` feature).
+//! Interpreter-backed script orchestration for the `faber` binary's inline and file routes.
 //!
-//! Inputs are raw UTF-8 source, a diagnostic/path identity, a host, and optionally a caller-owned
-//! session and device selection. Outputs are process-style statuses or `RunSourceError` values,
-//! not entry values or emitted code. No HIR arenas or semantic side tables cross this API: the
-//! module/program services own analysis, coherent analyzed HIR, MIR lowering, and validation
-//! before interpretation. JIT selection belongs to `commands::run`, not this adapter.
+//! With `runner` enabled, callers supply UTF-8 source, a diagnostic/path identity, a session,
+//! and a mutable host. This module chooses single-source or package execution and translates
+//! interpreted exit/abort into a process-style status. The module/program services behind
+//! `radix` own analysis, coherent HIR and side tables, MIR lowering/validation, and interpretation;
+//! none of those representations escapes through this interface. JIT selection and command-line
+//! policy live in `commands::run`, not here. No target source is emitted by this adapter.
 //!
-//! Top-level non-kernel imports or `@ cli` annotations select the package route for linking and
-//! argument planning. That route rereads an existing named file; other names get a temporary
-//! `main.fab` containing the supplied text. The plain route always uses the supplied text. The
-//! routing probes use the product-default English reader, not the execution session's reader or
-//! frontmatter locale, and recovered syntax is not proof of successful analysis. Callers must
-//! keep named-file contents consistent with the text used for routing.
+//! Top-level non-kernel imports or `@ cli` annotations select package linking and CLI planning.
+//! Probes use the product default reader pack, not session/frontmatter locale, and are not an
+//! admission check. The package route rereads an existing named file; otherwise it writes the
+//! supplied text to a temporary `main.fab`. The plain route always interprets the supplied text.
+//! Scratch cleanup is best-effort on return/unwind; analysis may read libraries, manifests, and
+//! locale data and populate caches. The selected execution service still validates its input.
 //!
-//! `trap` converts only its typed exit/abort unwinds to statuses; unrelated panics propagate.
-//! An abort attempts to report its reason through the host before unwinding. Returned compiler
-//! and runner errors are not printed until a reporting helper is called, and only the exiting
-//! helper deliberately terminates the embedding process. Analysis can read library/locale data
-//! and populate caches; package scratch cleanup is best-effort on return/unwind. Host operations
-//! and native routes can perform I/O or launch processes, with no rollback, deadline, or step
-//! budget. This boundary is not a sandbox.
-//!
-//! Follow `radix::module::mir::run_source` for single-source execution and
-//! `radix::program::mir::run_package_mir_with_selection` for package preparation and execution.
+//! `trap` converts only adapter-owned exit/abort unwinds to statuses; other panics propagate.
+//! `Ok(status)` includes nonzero exits and aborts, whereas `Err` carries preparation/runtime
+//! failures for caller-owned reporting. Abort attempts to report its reason through the host
+//! first. Ordinary host methods are forwarded, but shared native routes bypass the inner host's
+//! custom route policy and can affect real resources. Nothing rolls back effects or imposes an
+//! execution timeout/step budget. Only reporting/exiting helpers print errors or terminate the
+//! process deliberately; this interface is not a sandbox.
 
 #[cfg(feature = "runner")]
 mod trap;
@@ -70,17 +68,20 @@ pub const EMBED_SOURCE_NAME: &str = "<source>";
 
 /// Analyze, lower, and interpret Faber source; return a process-style exit code.
 ///
-/// Completion without a host exit yields [`ExitCode::SUCCESS`]. An interpreted exit request
-/// yields its signed status masked to eight bits, matching common Unix status encoding. An
-/// abort yields the runtime contract's class for its reason: ordinary program aborts use 70
-/// (`EX_SOFTWARE`), while recognized fault-code prefixes select the fault's class. A normal
-/// integer entry result also becomes a status through the runner's host-exit path; the entry
-/// value is not returned separately. A nonzero status, including an abort, is still `Ok`.
+/// Normal unit completion yields [`ExitCode::SUCCESS`]. Explicit
+/// `process.exit_process(code)` (or the `exi` builtin) yields the low eight bits of its signed
+/// process status, matching common Unix status encoding, including for negative inputs. An abort
+/// yields the runtime contract's reason-based exit class (70 for an ordinary program abort).
+/// A normal signed integer entry result is truncated to `i32` by the runner and takes the same
+/// host-exit path. The entry value is not otherwise returned.
 ///
-/// Delegates to [`run_named`] with [`EMBED_SOURCE_NAME`], the default configuration, and automatic
-/// device selection. Empty source is passed to analysis, not treated as an empty successful run.
-/// Host I/O/native effects and package scratch/cache writes may occur; there is no timeout or
-/// rollback. The host's custom route handler is bypassed as described in [`run_with_session`].
+/// A nonzero status is still `Ok`, not a `RunSourceError`. No separate error diagnostic is
+/// printed; abort reporting is an attempted `abort: <reason>` host stderr scribe, whose returned
+/// write error is ignored. The wrapper does not call the inner host's exit/abort methods.
+///
+/// Uses the default configuration and diagnostic identity. Host I/O/native effects and package
+/// scratch/cache writes may occur; no timeout or rollback is provided. An empty source has no
+/// executable entry and fails through the runner rather than becoming an empty successful run.
 ///
 /// # Errors
 /// Returns [`RunSourceError`] for configuration, frontend, lowering, or execution failure,
@@ -96,7 +97,12 @@ pub fn run_source(source: &str, host: &mut dyn Host) -> Result<ExitCode, RunSour
     run_named(EMBED_SOURCE_NAME, source, host)
 }
 
-/// Interpret source using `name` as its diagnostic identity and possible package entry path.
+/// Like [`run_source`], but uses `name` as the unit identity in diagnostics
+/// and as the entry path when the source routes through the package runner.
+/// The session installs a default TypeScript target configuration and probes for a development
+/// locale root when available; this does not emit TypeScript or select a TypeScript runtime.
+/// Callers that own configuration and device policy use [`run_with_session`]. This convenience
+/// route supplies `DeviceSelection::Auto`, without constructing a device dispatcher.
 ///
 /// Creates a fresh [`Session`] with the product-default English reader, the frontmatter pack
 /// loader, and a discovered development locale root when available. Its configured target is
@@ -139,22 +145,26 @@ pub fn run_named(
 /// uses `source`, with `name` supplying diagnostic/import context. Keep disk and supplied text
 /// consistent when naming a real file; a scratch entry does not preserve `name`'s import base.
 ///
-/// `selection` is forwarded only to the package route, which receives `session.config`, not
-/// the caller's session caches. That route also requires `Host::argumenta` for argument planning,
-/// even if no arguments were supplied. Plain execution reuses the session and its kernel-lowering
-/// policy; this adapter does not reconcile that policy with `selection`. Selecting a device here
-/// does not install a GPU dispatcher or select JIT execution.
+/// `selection` is forwarded only to the package route. Reference/CPU selections there request
+/// host-form kernel lowering; the package runner's admission checks still refuse GPU execution.
+/// Plain execution uses the session's kernel-lowering policy; this adapter does not reconcile
+/// that policy with `selection`. Callers needing host kernels on both routes must configure the
+/// session as well as the selection.
 ///
-/// The host is borrowed for this call and wrapped to trap interpreted exit/abort. Native routes
-/// use the shared dispatcher on the wrapper rather than the inner host's custom route method,
-/// so buffering or refusing direct host operations is not a sandbox for native effects. A
-/// successful result follows [`run_source`]'s status rules, including `Ok` for nonzero exits and
-/// aborts. Host effects and caches can change even if a later error is returned.
+/// The host is borrowed only for this call. Ordinary methods forward to it, but interpreted
+/// exit/abort become private unwind payloads and raw native routes use the wrapper's shared
+/// dispatcher, not the inner host's route override. A restrictive inner host is therefore not a
+/// capability boundary for raw native routes. The package route also requires `Host::argumenta`
+/// for CLI planning, even if the script consumes no arguments; an empty argument slice is valid.
+/// Success returns a status (including nonzero), not a value. Host effects and session caches
+/// can change even if a later error is returned.
 ///
 /// # Errors
-/// Plain execution preserves the module runner's error variant. Package preparation, scratch
-/// I/O, and execution diagnostics are all wrapped as `RunSourceError::Frontend`. No error
-/// diagnostics are printed here; an interpreted abort does write its reason through the host.
+/// Plain execution preserves the module runner's error variant: `Frontend` for preparation,
+/// analysis, or target admission, and `Stepper` for analyzed execution/lowering failures.
+/// Package preparation, scratch I/O, and execution diagnostics are all wrapped as
+/// `RunSourceError::Frontend`; that variant does not imply that execution has not started on
+/// this route. No error diagnostics are printed here; abort attempts a host stderr scribe.
 ///
 /// # Panics
 /// Only adapter-owned exit/abort payloads are converted to statuses. Other panics are resumed,
@@ -170,9 +180,9 @@ pub fn run_with_session(
     let mut trap_host = trap::TrapHost { inner: host };
     let mut run_error = None::<RunSourceError>;
 
-    // The closure exclusively borrows the host and error slot. An exit/abort abandons this
-    // invocation rather than continuing partially executed interpreter frames; foreign panics
-    // are resumed below. This assertion does not promise reusable or rolled-back host state.
+    // The trap boundary accepts a unit-returning closure, so preserve ordinary Result errors
+    // separately. Catching an exit/abort must not turn a returned execution error into success.
+    // AssertUnwindSafe permits observing the stopped run; it promises no rollback of host state.
     let exit_result = trap::run_trapped(AssertUnwindSafe(|| {
         // Non-kernel imports need package linking for local/provider bodies. CLI entries
         // also need package argument planning rather than a plain single-source invocation.
@@ -200,11 +210,11 @@ pub fn run_with_session(
     }
 }
 
-/// Owns a newly created scratch package directory until package execution returns or unwinds.
+/// Best-effort cleanup guard for a scratch package directory.
 ///
-/// Constructed immediately after exclusive creation, before writing the entry, so write and
-/// execution errors also attempt cleanup. Cleanup failure is ignored; process termination or
-/// abort without unwinding cannot run this guard.
+/// Directory-name collisions return before a guard is constructed, avoiding reuse of another
+/// run's scratch tree. Covers write/preparation failures and the `HostTrap` unwind as well as
+/// normal return, but not process termination or panic abort.
 #[cfg(feature = "runner")]
 struct ScratchPackageDir(std::path::PathBuf);
 
@@ -234,8 +244,9 @@ impl Drop for ScratchPackageDir {
 /// including host-argument reads, analysis, linking, lowering, admission, and runtime failures.
 /// Write diagnostics carry the product's output-creation class. No diagnostics are printed here.
 ///
-/// # Panics
-/// Host and package panics propagate; the caller's trap boundary handles interpreted exit/abort.
+/// [`RunSourceError::Frontend`] for scratch-directory creation/write failures or any package
+/// runner diagnostic, including host-argument reads, analysis/linking/lowering, device admission,
+/// and runtime failures. The directory guard attempts cleanup even if entry-file writing fails.
 #[cfg(feature = "runner")]
 fn run_as_package_source(
     session: &Session,
@@ -286,18 +297,13 @@ fn run_as_package_source(
     // exit/abort unwind also passes through its best-effort cleanup.
 }
 
-/// Probe supplied text for a top-level import requiring package linking.
-///
-/// Returns true when any recovered import path fails `is_kernel_import_path`: both local paths
-/// and `norma:` imports select the package route; kernel-only `faber:` imports do not. Paths are
-/// resolved through this parse's own interner, without filesystem or import-body discovery.
-/// `name` labels peeling errors only; its contents are never read by this probe.
-///
-/// False means no matching recovered import, failed frontmatter peeling, unavailable default
-/// pack, or no recovered program. Lex/parse diagnostics do not veto a recovered match and are
-/// not returned. The probe uses the product-default reader, ignoring source/session locale;
-/// false is not proof that execution under another reader needs no linking. The selected runner
-/// remains responsible for analysis and diagnostics. Default-pack loading can populate a cache.
+/// Whether `source` declares an import outside the kernel namespace: such a
+/// unit needs local/provider module bodies, which only the package route links.
+/// Peeling failure, an unavailable default pack, or no recovered parse program returns false;
+/// parse/lex diagnostics themselves are not checked. Only top-level imports are examined.
+/// The probe does not use a session or the peeled source's locale metadata, and it does not
+/// return diagnostics. Thus `false` is not proof that imports are absent under the source's
+/// actual reader locale. The actual runner remains responsible for analysis and reporting.
 #[cfg_attr(not(test), allow(dead_code))]
 #[cfg(feature = "runner")]
 pub(crate) fn source_declares_non_kernel_import(name: &str, source: &str) -> bool {
@@ -326,20 +332,18 @@ pub(crate) fn source_declares_non_kernel_import(name: &str, source: &str) -> boo
     })
 }
 
-/// Probe supplied text for a top-level `@ cli` annotation requiring package argument planning.
+/// Detect a top-level `@ cli` annotation that requires package CLI argument planning.
 ///
-/// Recognizes dedicated `Cli` syntax and braced annotations whose parser-canonicalized name is
-/// `cli`; a textual mention in a comment is not enough. It scans annotations on any top-level
-/// statement, without checking that the annotation is on a valid entry. The package analyzer
-/// owns that validation and binds operands/options from the host arguments.
+/// A single-source CLI program needs the same operand/option binding as a package entry; plain
+/// interpretation does not install that package CLI plan. The predicate gates only on the `cli`
+/// root, matching semantic CLI discovery, rather than treating a stray `option` or `operand`
+/// annotation as sufficient to select the route.
 ///
-/// Root CLI analysis requires `@ cli`, so stray `@ option`/`@ operand` annotations alone do not
-/// select this route. This predicate does not discover mounted command surfaces on its own.
-///
-/// Like the import probe, it uses the product-default reader, not source/session locale, and
-/// returns false for peeling/pack failure or no recovered program. A recovered match is accepted
-/// despite lex/parse diagnostics; false does not establish absence under another reader. `name`
-/// labels peeling only, no source file is read, and only default-pack caches may be populated.
+/// Only top-level statements are scanned, including parser-canonicalized braced `cli`
+/// annotations. Like the import probe, this uses the default pack, not source/session locale,
+/// and returns false for peeling/pack failure or no recovered program. `false` therefore does
+/// not prove the source lacks a CLI entry under its actual reader locale. Parse diagnostics are
+/// not an admission check here; the chosen execution route reports them.
 #[cfg_attr(not(test), allow(dead_code))]
 #[cfg(feature = "runner")]
 pub(crate) fn source_declares_cli_entry(name: &str, source: &str) -> bool {
@@ -375,16 +379,12 @@ pub(crate) fn source_declares_cli_entry(name: &str, source: &str) -> bool {
     })
 }
 
-/// Borrow and print [`RunSourceError`] diagnostics to the real process stderr.
-///
-/// `Frontend` diagnostics are cloned, normalized to one LOCALE002 record per file ahead of
-/// other diagnostics, and passed to the plain renderer used by `faber check`. Relative order
-/// within retained notes and within other diagnostics is preserved. MIR and stepper errors
-/// print only `error: ` followed by their message, in producer order, not the full structured
-/// diagnostic. Empty vectors print nothing.
-///
-/// This does not write through the script host, load a message locale, mutate the supplied
-/// error, classify status, or exit. The caller chooses whether and how to terminate.
+/// Print [`RunSourceError`] diagnostics to stderr. Front-end diagnostics use
+/// the same renderer as `faber check`, with LOCALE002 notes normalized to one
+/// per file ahead of the errors they explain; MIR and stepper errors print only their message
+/// text prefixed with `error:`, not their structured issue/span/arguments. The caller retains
+/// ownership and chooses exit status separately; no process exit or locale-pack loading occurs.
+/// Empty error vectors print nothing.
 #[cfg(feature = "runner")]
 pub fn print_run_source_error(error: &RunSourceError) {
     match error {
@@ -431,15 +431,12 @@ pub fn interpret_source<H: Host>(
 
 /// Classify a failed run as an integer process status, without printing or terminating.
 ///
-/// `Frontend` uses the product diagnostic classifier: only error-severity diagnostics count;
-/// usage, configuration, and source-data classes take priority over other classes, including
-/// explicit statuses carried by package runtime diagnostics. Empty or warning-only vectors
-/// still yield `exit_status::FAILURE` (1), since this function classifies failure, not success.
-/// `Stepper` uses only the first runner error's runtime exit class, or 1 for an empty vector.
-/// `Mir` always yields 1, regardless of vector contents.
-///
-/// This does not classify successful interpreted exits; convert those with [`raw_exit_code`].
-/// Diagnostic classification and rendering are separate and need not inspect the same order.
+/// `Frontend` delegates to the product compile-diagnostic classifier, including any explicit
+/// `exit_status` or failure-class argument carried by a package-route diagnostic. Empty or
+/// warning-only diagnostic vectors still yield failure status 1, not success. `Stepper` uses
+/// the first runner error's runtime exit class, or status 1 for an empty vector. `Mir` always
+/// uses status 1. Later runner errors do not influence this choice. This is a pure classifier:
+/// it neither prints nor terminates, and it does not classify successful interpreted statuses.
 #[cfg(feature = "runner")]
 pub fn status_for_run_source_error(error: &RunSourceError) -> i32 {
     match error {

@@ -1,6 +1,6 @@
 use super::{
     SCALAR_LOOP_CANDIDATES, SCALAR_LOOP_FALLBACK, VALUE_JOIN_CANDIDATES, VALUE_JOIN_FALLBACK,
-    output_resource_name, sanitize_ident, sanitize_rust_module_ident, unclaimed_name,
+    sanitize_ident, sanitize_rust_module_ident, unclaimed_name,
 };
 
 #[test]
@@ -25,14 +25,6 @@ fn sanitize_rust_module_ident_maps_hostile_segments_to_identifier_only() {
     assert_eq!(sanitize_rust_module_ident("123pkg"), "m_123pkg");
     assert_eq!(sanitize_rust_module_ident("---"), "m");
     assert_eq!(sanitize_rust_module_ident(""), "m");
-}
-
-#[test]
-fn output_resource_name_uses_output_buffer_when_param_is_output() {
-    assert_eq!(output_resource_name("output"), "output_buffer");
-    assert_eq!(output_resource_name("data"), "output");
-    assert_eq!(output_resource_name("input"), "output");
-    assert_eq!(output_resource_name("x"), "output");
 }
 
 // ── S06-1 shared candidate-claim law ──────────────────────────────────────

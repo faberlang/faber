@@ -39,6 +39,8 @@ pub mod numeric_range;
 pub mod numeric_width;
 /// Ordering capability classification for semantic types.
 pub mod ordering;
+/// Static source-identified record leaf selection and typed projection contracts.
+pub mod record_projection;
 mod schema;
 mod schema_subset;
 /// Strongly connected components of declaration graphs keyed by definition identity.
@@ -110,10 +112,11 @@ pub use numeric_width::{
     is_integer_index_vector, is_numeric_assignable, is_numeric_width_type_sugar,
     is_tensor_element_type, is_tensor_float_element, is_tensor_numeric_element,
     lista_sugar_width_marker, lower_modular_word, lower_ranged_list, lower_ranged_word,
-    lower_saturating_word, lower_standalone_width_type, lower_trapping_word,
-    matrix_sugar_width_marker, resolve_ranged_int, resolve_ranged_list, sparsa_sugar_width_marker,
-    standalone_width_type, tensor_element_conversio_allowed, tensor_media_width,
-    tensor_method_requires_numeric_element, tensor_sugar_width_marker, vector_sugar_width_marker,
+    lower_ranged_word_with_sizes, lower_saturating_word, lower_standalone_width_type,
+    lower_trapping_word, matrix_sugar_width_marker, resolve_ranged_int, resolve_ranged_list,
+    sparsa_sugar_width_marker, standalone_width_type, tensor_element_conversio_allowed,
+    tensor_media_width, tensor_method_requires_numeric_element, tensor_sugar_width_marker,
+    vector_sugar_width_marker,
 };
 /// Ordered relational schema metadata from `schema.rs`, carrying symbols and type handles.
 pub use schema::{SchemaColumnDef, SchemaDef};
@@ -153,3 +156,7 @@ mod filtrum_tests;
 #[cfg(test)]
 #[path = "smoke_test.rs"]
 mod smoke_tests;
+
+#[cfg(test)]
+#[path = "record_projection_test.rs"]
+mod record_projection_tests;

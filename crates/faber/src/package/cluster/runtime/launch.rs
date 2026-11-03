@@ -234,16 +234,17 @@ impl ClusterRuntime {
                     let field = fields.get(&argument);
                     let is_fault = fault == Some(argument);
                     let written = field.is_some_and(|(_, binding)| binding.written) || is_fault;
-                    let own_only =
-                        field.is_some_and(|(_, binding)| slice.interior || radius(binding) == 0);
-                    let (byte_offset, byte_len, origin) = if own_only {
-                        (
-                            physical.owned.start - physical.origin,
-                            physical.owned.end - physical.owned.start,
-                            physical.owned.start,
-                        )
-                    } else if field.is_some() {
-                        (0, physical.bytes, physical.origin)
+                    let (byte_offset, byte_len, origin) = if let Some((_, binding)) = field {
+                        // Reuse can leave a wider allocation than this launch's refreshed halo.
+                        let halo = if slice.interior { 0 } else { radius(binding) };
+                        let origin = (physical.owned.start / distributed.width)
+                            .saturating_sub(halo)
+                            * distributed.width;
+                        let end = (physical.owned.end / distributed.width)
+                            .saturating_add(halo)
+                            .min(distributed.elements)
+                            * distributed.width;
+                        (origin - physical.origin, end - origin, origin)
                     } else {
                         (*offset_bytes, *span_bytes, 0)
                     };
@@ -594,3 +595,7 @@ impl ClusterRuntime {
         self.write_logical(&handle, destination_offset, &value.to_le_bytes())
     }
 }
+
+#[cfg(test)]
+#[path = "launch_test.rs"]
+mod tests;

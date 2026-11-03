@@ -3872,3 +3872,20 @@ fn evm_refusal_templates_accept_the_structured_backend_facts() {
         );
     }
 }
+
+#[test]
+fn tensor_lockstep_shape_issue_renders_in_all_installed_packs() {
+    let issue = "itera_lockstep_tensor_shape_unproven";
+    let diagnostic = diagnostic_with_code("SEM010", vec![diagnostic_arg("issue", issue)]);
+    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+        let pack = owned_pack(locale);
+        assert_issue_template(&pack, "SEM010", issue);
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("shape issue template should render")
+            .expect("shape issue row should exist");
+        let row = &pack.diagnostics["SEM010"].issues[issue];
+        assert_eq!(rendered.message, row.message, "{locale}.{issue}");
+        assert!(rendered.help.is_some(), "{locale}.{issue}");
+    }
+}

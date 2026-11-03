@@ -72,6 +72,10 @@ pub mod swift;
 /// TypeScript source-emitter facade and reader-locale intrinsic adapter.
 pub mod ts;
 
+#[cfg(all(test, feature = "hir-go"))]
+#[path = "go_provider_traversal_test.rs"]
+mod go_provider_traversal_test;
+
 #[cfg(test)]
 mod coherence_test;
 
@@ -863,7 +867,11 @@ fn go_imported_ad_routes(analysis: &dyn CodegenAnalysis) -> Result<Vec<(String, 
     fn collect(
         analysis: &dyn CodegenAnalysis,
         routes: &mut std::collections::BTreeSet<(String, String)>,
+        visited: &mut std::collections::HashSet<*const crate::hir::HirModule>,
     ) -> Result<(), CodegenError> {
+        if !mark_go_provider_seen(visited, analysis.hir()) {
+            return Ok(());
+        }
         let mut keys = analysis.provider_keys();
         keys.sort();
         for key in keys {
@@ -884,7 +892,7 @@ fn go_imported_ad_routes(analysis: &dyn CodegenAnalysis) -> Result<Vec<(String, 
                             ));
                         }
                     }
-                    collect(&*provider, routes)?;
+                    collect(&*provider, routes, visited)?;
                 }
                 Some(CodegenProvider::Failed { message }) => {
                     return Err(CodegenError {
@@ -898,8 +906,18 @@ fn go_imported_ad_routes(analysis: &dyn CodegenAnalysis) -> Result<Vec<(String, 
         Ok(())
     }
     let mut routes = std::collections::BTreeSet::new();
-    collect(analysis, &mut routes)?;
+    let mut visited = std::collections::HashSet::new();
+    collect(analysis, &mut routes, &mut visited)?;
     Ok(routes.into_iter().collect())
+}
+
+/// Record a provider module once even when several import aliases point to it.
+#[cfg(feature = "hir-go")]
+fn mark_go_provider_seen(
+    visited: &mut std::collections::HashSet<*const crate::hir::HirModule>,
+    hir: &crate::hir::HirModule,
+) -> bool {
+    visited.insert(std::ptr::from_ref(hir))
 }
 
 /// Folded imported module constants read as `module.NAME` in `hir`.

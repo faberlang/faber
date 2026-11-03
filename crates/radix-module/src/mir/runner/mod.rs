@@ -112,6 +112,10 @@ mod option_chain_call_tests;
 mod rounding_conversio_run_tests;
 
 #[cfg(test)]
+#[path = "collection_lowering_decision_test.rs"]
+mod collection_lowering_decision_tests;
+
+#[cfg(test)]
 #[path = "contract_environment_test.rs"]
 mod contract_environment_tests;
 

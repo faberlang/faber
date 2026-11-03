@@ -5,7 +5,8 @@
 //! than a separate issue registry. This test reads those match patterns and
 //! checks that the English and Latin packs own each selected issue key. The
 //! source catalogs are included so adding a new match arm without a pack row
-//! fails the gate.
+//! fails the gate. Selected translated packs must also own the base and issue
+//! message/help fields for the newer diagnostic families below.
 
 use super::LocalePack;
 use radix_diagnostics::DiagnosticArg;
@@ -20,6 +21,29 @@ const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-
 const SEM008_ISSUES: &[&str] = &["callable_posture_conflict", "comment_without_owner"];
 /// SEM064 issues raised by build-time evaluation, outside the catalog `match`.
 const SEM064_ISSUES: &[&str] = &["praefixum_import_unavailable"];
+/// Defined diagnostic families; WARN020 and WARN024 have no English rows.
+const REQUESTED_DIAGNOSTIC_CODES: &[&str] = &[
+    "LOCALE003",
+    "SEM060",
+    "SEM061",
+    "SEM062",
+    "SEM063",
+    "SEM064",
+    "WARN018",
+    "WARN019",
+    "WARN021",
+    "WARN022",
+    "WARN023",
+    "WARN025",
+    "WARN026",
+    "WARN027",
+    "WARN028",
+    "WARN029",
+    "WARN030",
+    "WARN031",
+    "WARN032",
+    "WARN033",
+];
 
 fn owned_installed_pack(locale: &str) -> LocalePack {
     let path = crate::locale::workspace_locale_pack_path(locale);
@@ -222,6 +246,49 @@ fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
                 installed_issue_row_has_message_and_help(locale, issue),
                 "{locale} SEM008.{issue} needs message and help fields"
             );
+        }
+    }
+}
+
+#[test]
+fn locale_pack_completeness_translated_packs_own_requested_diagnostic_rows() {
+    let en = owned_installed_pack("en");
+    // Vietnamese owns the full set; the other translated packs still have budgeted gaps.
+    for locale in ["vi"] {
+        let path = crate::locale::workspace_locale_pack_path(locale);
+        let source =
+            std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
+        // Inspect the document itself: parsing LocalePack permits implicit parents
+        // with no message, and loading a pack with fallbacks would hide missing rows.
+        let pack: toml::Value = toml::from_str(&source)
+            .unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
+        for &code in REQUESTED_DIAGNOSTIC_CODES {
+            let english = en
+                .diagnostics
+                .get(code)
+                .unwrap_or_else(|| panic!("en needs {code}"));
+            let family = pack
+                .get("diagnostics")
+                .and_then(|diagnostics| diagnostics.get(code))
+                .unwrap_or_else(|| panic!("{locale} needs its own {code} family"));
+            let issues = std::iter::once(None).chain(english.issues.keys().map(|issue| Some(issue.as_str())));
+            for issue in issues {
+                let row = match issue {
+                    None => family,
+                    Some(issue) => family
+                        .get("issues")
+                        .and_then(|issues| issues.get(issue))
+                        .unwrap_or_else(|| panic!("{locale} needs its own {code}.issues.{issue} row")),
+                };
+                for field in ["message", "help"] {
+                    assert!(
+                        row.get(field)
+                            .and_then(toml::Value::as_str)
+                            .is_some_and(|text| !text.trim().is_empty()),
+                        "{locale} {code} issue {issue:?} needs its own nonempty {field} field"
+                    );
+                }
+            }
         }
     }
 }
