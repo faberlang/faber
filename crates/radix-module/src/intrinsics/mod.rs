@@ -1,13 +1,18 @@
-//! Compiler-owned receiver intrinsic registry — re-exported from leaf `radix-intrinsics`.
+//! Module-facing intrinsic catalog and driver-integration tests.
 //!
-//! The catalog itself (receiver families, param/return shapes, promoted rows,
-//! lookups, predicates, MIR classification accessors) lives in the neutral
-//! `radix-intrinsics` crate on top of `radix-types`. This module keeps the
-//! `crate::intrinsics` path stable for semantic typecheck, lint, locale
-//! surfaces, and MIR lowering, and hosts the driver-integration tests that
-//! prove the catalog through the full pipeline (pure catalog invariants are
-//! proven in the leaf).
+//! `radix-intrinsics` owns the immutable receiver/namespace rows, signature recipes, lookup
+//! indexes, and MIR classifications exposed here. Callers provide canonical catalog names and
+//! value arities excluding the receiver; type-based lookups also need valid IDs in the matching
+//! type arena and acyclic alias/access-marker chains. Locale authorization and argument typing
+//! belong to semantic analysis, not to this adapter or catalog membership.
+//!
+//! The re-exports preserve the owner's miss/ambiguity rules and static-row lifetimes without
+//! additional checks. Lookup may lazily initialize synchronized indexes but does not emit
+//! diagnostics, load files, or launch tools. A matching row does not establish backend support.
+//! See `radix-semantic` for signature interpretation and `radix-mir-lower` for MIR construction;
+//! local companion tests exercise those consumers through the module driver.
 
+/// Catalog rows, signature recipes, and queries owned by `radix-intrinsics`, forwarded unchanged.
 pub use radix_intrinsics::{
     CatalogGenericParam, INTRINSICS, IntrinsicMirKind, IntrinsicParamKind, IntrinsicReceiver, IntrinsicReturnKind,
     MethodIntrinsic, NAMESPACE_INTRINSICS, NamespaceIntrinsic, NamespaceReturnKind, is_atomic_operator_method,

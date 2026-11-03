@@ -11,8 +11,10 @@
 //! discovered test names for diagnostics. That snapshot is outside the budget. The worker uses
 //! a larger stack; timeout returns a diagnostic without cancelling the detached worker. Spawn
 //! failure uses the same refusal path, while a joined worker panic resumes on the caller.
-//! These helpers read source/manifest files and create a thread, but do not execute tests or
-//! print diagnostics; `commands::test` owns those later steps. Only the receiver wait is timed:
+//! These helpers read source/manifest files and create a thread; analysis may evaluate compile-time
+//! initializers when enabled. They do not execute test bodies or print diagnostics;
+//! `commands::test` owns case selection and execution. The compiler's cooperative analysis deadline
+//! remains active independently of this receiver timeout. Only the receiver wait is timed:
 //! input normalization, filter preparation, discovery, configuration cloning, and thread setup
 //! happen first. Joining a worker that has sent its result may also extend the overall call.
 
@@ -82,6 +84,11 @@ pub fn test_source_filter_for_input(
 /// the basename/wildcard behavior described by `test_source_filter_for_input`; it does not
 /// filter individual test names or prevent loading production modules needed by imports.
 ///
+/// Success may include warnings or an empty test inventory. Case-name, suite, tag, and focus
+/// selection happen after analysis; this adapter does not lower or link the selected test MIR.
+/// Analysis may evaluate compile-time initializers, so returning before a detached worker finishes
+/// does not guarantee that all analysis-time activity has stopped.
+///
 /// # Errors
 /// Returns analysis diagnostics on compiler failure. Timeout or worker-spawn failure returns
 /// one `package_test_analyze_budget_exceeded` diagnostic with the discovery snapshot. The
@@ -120,6 +127,8 @@ pub(crate) fn analyze_package_for_tests_with_budget(
     let input = super::absolutize_path(input);
     let owned_filter = merge_explicit_proba_filter(&input, proba_filter);
     let filter = owned_filter.as_ref().or(proba_filter);
+    // The snapshot explains the requested source set, not live worker progress. Take it before
+    // moving owned inputs into the thread; later compiler discovery may observe changed files.
     let descent = test_route_descent(&input, filter);
     run_with_analyze_budget(budget, {
         let config = config.clone();
@@ -201,6 +210,8 @@ pub(crate) struct TestRouteDescent {
 ///
 /// Discovery diagnostics are suppressed to keep this explanatory step from replacing the
 /// actual analysis error. All names are retained here; truncation happens only at rendering.
+/// `None` admits every discovered test path. This snapshot omits the exclude patterns themselves
+/// and cannot establish which files the later analysis will load through production imports.
 pub(crate) fn test_route_descent(
     input: &Path,
     filter: Option<&TestSourceFilter>,

@@ -5,7 +5,10 @@
 //! describe one coherent analysis; a traversable HIR tree alone is not proof of
 //! successful typechecking. Parent dispatch in `codegen/mod.rs` applies rejection
 //! gates and selects the emitter; this module neither validates nor re-analyzes data.
+//! MIR lowering uses the separate analyzed application view, not this interface.
 //!
+//! Each provider has its own identity space. A provider's numeric IDs must be read
+//! against that provider's arenas, never against the importing module's tables.
 //! Accessors normally borrow existing state. Provider lookup can allocate a boxed
 //! view and hold a lock until that view is dropped. A carried failure is distinct
 //! from an absent edge so consumers can fail closed without reading imports again.
@@ -30,7 +33,11 @@ use radix_types::MirKernelBuiltin;
 /// builtins, and Latin display tokens; emptiness is not proof those analyses ran.
 ///
 /// This is a read interface, not a successful-analysis token. In particular, a
-/// provider can carry error diagnostics that its consumer must reject.
+/// provider can carry error diagnostics that its consumer must reject. Empty
+/// default tables cannot replace facts a target requires: adapters must either
+/// establish those facts from their owning analysis or refuse the affected route.
+/// The interface supplies no identity remapping, provider-cycle detection, or
+/// synchronization beyond what an implementation's borrowed views retain.
 pub trait CodegenAnalysis {
     /// Interner owning all symbols in `hir` and the accompanying symbol-keyed facts.
     fn interner(&self) -> &Interner;
@@ -42,6 +49,8 @@ pub trait CodegenAnalysis {
     fn hir(&self) -> &HirModule;
 
     /// Definition and import metadata from the same resolution as `hir`.
+    /// Imported declarations described here use the consumer's identity space;
+    /// recursively fetched provider declarations instead use the provider's own.
     fn resolver(&self) -> &Resolver;
 
     /// Function effect, capture, and call facts keyed in this analysis's identity space.
@@ -62,6 +71,8 @@ pub trait CodegenAnalysis {
 
     /// Resolved tensor edge-policy dispatch, provider, and ordering facts.
     /// These are semantic decisions, not suggestions for the emitter to re-infer.
+    /// Dispatch callbacks and ordering rows use this view's definition/HIR IDs;
+    /// they do not embed callback bodies or another module's arenas.
     fn tensor_edge_policies(&self) -> &TensorEdgePolicyTable;
 
     /// Resolved definition/import uses; IDs refer to this HIR and resolver.
@@ -89,11 +100,17 @@ pub trait CodegenAnalysis {
     /// `None` means no edge is carried, not that an import is safe to ignore.
     /// `Some(Failed { .. })` preserves discovery/analysis failure; `Some(Unit(..))`
     /// lends the provider's coherent facts and may hold its lock until dropped.
-    /// The current driver recovers poisoned locks. Do not recursively acquire the
-    /// same provider while retaining its view: the lock is not reentrant.
+    /// The current driver may block while acquiring a provider lock and recovers
+    /// poisoned locks by retaining their inner state, not by repairing analysis.
+    /// Do not reacquire the same provider while retaining its view, even through a
+    /// different import spelling: the lock is not reentrant. Recursive consumers
+    /// must arrange termination and avoid cycles; this lookup does not track visits.
     fn provider(&self, import_path: &str) -> Option<CodegenProvider<'_>>;
 
     /// Owned spellings of all carried edges, including failures, for recursive walks.
+    /// Keys are relative to this analysis; look each up on the same view, not on
+    /// the root module. The vector owns the spellings but does not snapshot or
+    /// acquire the providers themselves.
     /// Empty means no edges. Ordering is unspecified; the current driver iterates
     /// a hash map. Callers needing deterministic output must order the result.
     fn provider_keys(&self) -> Vec<String>;
@@ -113,5 +130,7 @@ pub enum CodegenProvider<'a> {
     /// Boxed read view of analyzed provider state; the box owns the view, not
     /// necessarily the underlying arenas. Dropping it releases any retained guard.
     /// Consumers still check its diagnostics and required facts before emission.
+    /// Copying out an ID does not extend the arena's lifetime or make that ID
+    /// meaningful in the importing module.
     Unit(Box<dyn CodegenAnalysis + 'a>),
 }

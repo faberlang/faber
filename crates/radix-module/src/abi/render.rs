@@ -1,26 +1,26 @@
-//! Renderers that turn an [`AbiPayload`] into the two `radix abi` formats.
+//! Text serialization of the selected host ABI payload.
 //!
-//! - JSON (`render_json`): canonical pretty JSON with a computed
-//!   `fingerprint` field.
-//! - Rust (`render_rust`): a runtime-facing constants artifact whose header
-//!   marks it as generated and names the compiler build that emitted it.
+//! [`AbiPayload::current`] owns row selection; these renderers accept any borrowed payload and
+//! return an owned string without writing files, invoking tools, or probing a runtime. JSON adds
+//! a hash of the compact payload value, then pretty-prints it. Rust emits constants, aliases,
+//! and a diagnostic lookup helper in payload vector order; it does not emit call signatures or
+//! runtime struct definitions and does not compile its output.
 //!
-//! Determinism contract: both renderers are stable across runs for an
-//! unchanged payload. JSON object keys are sorted because `serde_json`'s map
-//! is `BTreeMap`-backed unless its `preserve_order` feature is enabled (no
-//! workspace member enables it); the Rust artifact emits sections in payload
-//! declaration order. Neither renderer reads files, launches tools, or
-//! touches shared state — both are pure string builders over the payload, and
-//! the Rust artifact text is never parsed back by the compiler.
+//! Default `serde_json` maps sort object keys; a dependency enabling `preserve_order` changes
+//! that configuration. Array order is always the supplied order. Rust fields are interpolated
+//! verbatim, so custom payloads must supply valid identifiers, type spellings, and strings safe
+//! inside Rust literals and generated comments. No schema validation or escaping is added here.
+//! Both renderers return serialization errors; all writes into the Rust `String` are infallible.
 
 use crate::abi::{AbiPayload, fingerprint_hex};
 use std::fmt::Write;
 
-/// Render the payload as canonical pretty JSON, including a `fingerprint`
-/// field computed over the payload without that field.
+/// Render pretty JSON with a `fingerprint` field computed before that field is inserted.
 ///
-/// The fingerprint is the same value [`AbiPayload::fingerprint`] returns; the
-/// field is inserted after hashing so it cannot contribute to its own input.
+/// The hash matches [`AbiPayload::fingerprint`] for the same payload and serializer
+/// configuration. Vector order and empty sections are preserved; JSON string escaping is
+/// handled by `serde_json`. The returned text has no appended newline. It is metadata, not
+/// evidence that the named symbols are available in an installed runtime.
 ///
 /// # Errors
 ///
@@ -28,6 +28,7 @@ use std::fmt::Write;
 /// the pretty-print formatting fails.
 pub fn render_json(payload: &AbiPayload) -> Result<String, serde_json::Error> {
     let mut value = serde_json::to_value(payload)?;
+    // Hash before inserting the field so JSON and standalone fingerprints share one input.
     let canonical = serde_json::to_string(&value)?;
     let fingerprint = fingerprint_hex(canonical.as_bytes());
     if let serde_json::Value::Object(ref mut map) = value {
@@ -38,14 +39,17 @@ pub fn render_json(payload: &AbiPayload) -> Result<String, serde_json::Error> {
 
 /// Render the payload as a runtime-facing Rust constants artifact.
 ///
-/// The artifact is a constants view of the compiler-owned contract: symbol
-/// names, enum codes and their type aliases, status codes, and the diagnostic
-/// rows plus a generated lookup helper. The runtime (public `faber` crate)
-/// keeps its own C struct implementations (`FaberRtSliceV1`,
-/// `FaberRtStatusV1`, ...); those layouts are deliberately not emitted here.
-/// The emitted text is valid Rust source, but nothing in this crate compiles
-/// or imports it — a consumer generates it with `radix abi --format rust` and
-/// owns the result.
+/// Emits build metadata and a fingerprint in comments, an `ABI_VERSION` constant, symbols,
+/// enum aliases and members, status codes, and diagnostic rows with a lookup helper. The helper
+/// performs an exact, case-sensitive, first-match search and returns `None` for an unlisted
+/// kind/carrier pair. Runtime struct layouts and host implementations are not generated.
+///
+/// The current payload supplies compiler-owned names and codes. For a custom payload, the
+/// caller must supply valid, nonconflicting Rust identifiers, valid alias representations,
+/// fitting integer codes, and strings containing no unescaped quotes, backslashes, or line
+/// breaks. Metadata must also be safe in line comments. These conditions are not checked:
+/// `Ok` means text generation succeeded, not that a Rust compiler accepted the artifact.
+/// Sections retain input order even when empty, and the result ends with a newline.
 ///
 /// # Errors
 ///

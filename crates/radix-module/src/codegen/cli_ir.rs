@@ -7,12 +7,16 @@
 //! field-by-field copy with no policy of its own.
 //!
 //! The conversion is pure — no validation, diagnostics, I/O, or mutation of
-//! the input. Flag/path collisions, operand ordering, and defaults were
-//! validated by CLI analysis, and backend eligibility by the codegen
-//! dispatch gates; the adapter trusts that work. Vector order is preserved
-//! (it matters for positional operands and help rendering) and spans keep
-//! their source byte-range meaning. Symbols are copied verbatim, so the
-//! originating interner must outlive the result for them to resolve.
+//! the input. Callers must check CLI analysis errors and backend eligibility;
+//! constructing the source model does not establish either. CLI analysis checks
+//! structural collisions and operand ordering, not default-value type compatibility.
+//! This adapter preserves even unsupported defaults and exit forms for consumers
+//! to refuse explicitly. Vector order matters for positional operands and help;
+//! spans keep their source byte-range meaning rather than becoming output offsets.
+//!
+//! The result owns text but no interner. Symbols are copied without re-interning:
+//! consumers must use the matching interner/HIR, including any symbol retargeting
+//! performed by the driver after mounting commands from another source module.
 
 use crate::cli::{CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType};
 use radix_codegen_shared::cli_ir;
@@ -21,8 +25,11 @@ use radix_codegen_shared::cli_ir;
 ///
 /// Every field maps one-to-one; `None` stays `None` (absent, not pending)
 /// and unsupported values stay explicit for the leaf to handle. The result
-/// owns its text and copies its symbols, ready to hand to any
-/// [`radix_codegen_shared::cli_ir`] consumer.
+/// owns its text and copies its symbols for a `radix_codegen_shared::cli_ir`
+/// consumer with the matching interner. Empty names and vectors are preserved;
+/// they are not filled from HIR or inferred from the selected mode. The function
+/// is total over the model and reports no errors, including for manually built
+/// or partially analyzed inputs; admission remains the caller's responsibility.
 pub fn to_cli_ir(program: &CliProgram) -> cli_ir::CliProgram {
     cli_ir::CliProgram {
         name: program.name.clone(),
@@ -43,10 +50,12 @@ pub fn to_cli_ir(program: &CliProgram) -> cli_ir::CliProgram {
     }
 }
 
-// The field-by-field converters below are total: every variant of the
-// driver-side model has exactly one leaf-side counterpart, so a new variant
-// on either side is a compile error here rather than a silent drop.
+// Exhaustive source-side matches keep new source enum variants from silently
+// disappearing. Full destination struct literals similarly require every field;
+// a new destination-only enum variant is not checked by this adapter.
 
+/// Preserve reduced exit shapes, including the explicit unsupported sentinel.
+/// Binding and field names stay in source spelling; no status expression is evaluated.
 fn to_cli_exit(exit: &CliExit) -> cli_ir::CliExit {
     match exit {
         CliExit::Fixed(code) => cli_ir::CliExit::Fixed(*code),
@@ -56,6 +65,8 @@ fn to_cli_exit(exit: &CliExit) -> cli_ir::CliExit {
     }
 }
 
+/// Keep user-facing routes distinct from source function identity and module provenance.
+/// Neither mounted paths nor copied symbols are resolved or rewritten here.
 fn to_cli_command(cmd: &CliCommand) -> cli_ir::CliCommand {
     cli_ir::CliCommand {
         path: cmd.path.clone(),
@@ -71,6 +82,8 @@ fn to_cli_command(cmd: &CliCommand) -> cli_ir::CliCommand {
     }
 }
 
+/// Preserve flag/value posture and captured defaults without deriving a field type.
+/// A missing default remains absent; synthesized boolean defaults are already input data.
 fn to_cli_option(opt: &CliOption) -> cli_ir::CliOption {
     cli_ir::CliOption {
         binding: opt.binding.clone(),
@@ -86,6 +99,8 @@ fn to_cli_option(opt: &CliOption) -> cli_ir::CliOption {
     }
 }
 
+/// Retain positional/rest metadata without combining global and local operand streams.
+/// Their ordering and compatibility must be checked at the consuming boundary.
 fn to_cli_operand(op: &CliOperand) -> cli_ir::CliOperand {
     cli_ir::CliOperand {
         binding: op.binding.clone(),
@@ -99,6 +114,8 @@ fn to_cli_operand(op: &CliOperand) -> cli_ir::CliOperand {
     }
 }
 
+/// Translate the small CLI value vocabulary, not arbitrary semantic type identities.
+/// Exhaustive matching leaves unsupported target parsing to the leaf, not this copy.
 fn to_cli_type(ty: &CliType) -> cli_ir::CliType {
     match ty {
         CliType::Textus => cli_ir::CliType::Textus,
@@ -112,6 +129,8 @@ fn to_cli_type(ty: &CliType) -> cli_ir::CliType {
     }
 }
 
+/// Copy literal payloads or unevaluated expression debug text without target escaping.
+/// Explicit nil remains distinct from an absent default on the containing declaration.
 fn to_cli_default(default: &CliDefault) -> cli_ir::CliDefault {
     match default {
         CliDefault::Text(s) => cli_ir::CliDefault::Text(s.clone()),

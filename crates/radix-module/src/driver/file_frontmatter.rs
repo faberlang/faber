@@ -11,6 +11,8 @@
 //! failures into source-load errors. Package validation lives in `radix-program`.
 //! This module performs no file access or diagnostic emission; only TOML syntax
 //! errors are returned here. Serialization exposes the table, not its delimiters.
+//! The table retains decoded values, not TOML comments, whitespace, quoting, or
+//! source offsets; preserving the original metadata text is the caller's job.
 
 use serde::Serialize;
 use std::ops::Deref;
@@ -21,6 +23,8 @@ use std::ops::Deref;
 /// accessors return `None` for missing keys or wrong types at any nesting level,
 /// except `locale_result`, which distinguishes a non-string locale. Empty strings
 /// are returned unchanged. Shared table access is also available through `Deref`.
+/// `Default` and `new` produce the same empty table; neither records whether a
+/// frontmatter block existed. That distinction belongs to `PeeledSource::frontmatter`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FileFrontmatter(toml::Table);
 
@@ -47,6 +51,8 @@ impl FileFrontmatter {
     }
 
     /// Borrow the top-level `group` string used by module grouping, if well typed.
+    ///
+    /// Package naming may split and sanitize this spelling; this accessor does neither.
     #[must_use]
     pub fn group(&self) -> Option<&str> {
         self.get_str("group")
@@ -72,6 +78,8 @@ impl FileFrontmatter {
     /// Returns `Some(Ok(value))` for a string, including an empty one,
     /// `Some(Err(()))` for any other TOML type, and `None` only for an absent key.
     /// A string result does not establish that the locale exists or can be loaded.
+    /// `Err(())` is a type-mismatch marker, not a TOML parse failure: parsing has
+    /// already accepted the value. The driver decides whether to diagnose it.
     #[must_use]
     pub fn locale_result(&self) -> Option<Result<&str, ()>> {
         match self.0.get("locale") {
@@ -182,14 +190,21 @@ impl FileFrontmatter {
 }
 
 impl Deref for FileFrontmatter {
+    /// The decoded table itself, allowing read-only TOML lookups for arbitrary keys.
     type Target = toml::Table;
 
+    /// Borrow metadata without cloning or applying the named accessors' type filters.
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
 impl Serialize for FileFrontmatter {
+    /// Serialize the table directly, without a wrapper field or frontmatter delimiters.
+    ///
+    /// # Errors
+    ///
+    /// Forwards errors from the chosen serializer; no TOML schema check is added.
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -203,6 +218,8 @@ impl Serialize for FileFrontmatter {
 /// The caller must remove the `+++` lines first. Empty or whitespace-only input
 /// returns an empty [`FileFrontmatter`]; other input uses TOML table decoding.
 /// Unknown keys and type-mismatched tooling fields are accepted, not diagnosed.
+/// The resulting table owns its data independently of `text`. Re-serializing it
+/// does not recover the source's TOML formatting or comments.
 ///
 /// # Errors
 ///

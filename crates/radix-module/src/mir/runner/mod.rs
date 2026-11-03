@@ -8,17 +8,22 @@
 //!
 //! An analyzed input must retain its coherent HIR, resolver, arenas, and semantic side tables.
 //! Lowering builds owned MIR state; with the `device` feature, backward preparation/application
-//! can also mutate the analyzed carrier. Device-form kernels are refused by these routes;
+//! can also mutate the analyzed carrier. Invoked device-form kernels are refused by these routes;
 //! explicit host lowering selects sequential execution, not GPU dispatch or parallel equivalence.
+//! Successful analysis/lowering does not imply an explicit entry exists: the runner checks for
+//! its interner and named entry before creating the entry frame.
 //!
 //! Front-end/contract failures are diagnostics on the source route; analyzed routes translate
 //! contract failures into structured runner errors. Lowering and backward-preparation failures
 //! become internal runner errors using their span/message; their original issue is not retained.
-//! Nothing executes until preparation succeeds, but runtime failure does not undo host effects.
-//! Source preparation can read package/import/locale data and use session caches. Execution can
-//! perform I/O or launch processes through the chosen host/routes. An integer entry return calls
-//! `Host::exit`; these APIs do not catch host panics or impose a step budget/deadline. Use the
-//! re-exported bounded APIs when the caller needs limits, and the module driver for analysis alone.
+//! The MIR entry starts only after preparation succeeds; runtime failure does not undo host
+//! effects. Source preparation can read package/import/locale data, use session caches, and
+//! evaluate build-time constants during analysis. Only a normal signed-integer return carrier
+//! invokes `Host::exit`; other carriers are discarded. Execution can perform I/O or launch
+//! processes through the chosen host/routes. These APIs neither catch host panics nor install
+//! step budgets/deadlines. Use re-exported bounded function APIs when limits are needed; those
+//! limits do not preempt arbitrary host work. Use the module driver for analysis without entry
+//! execution.
 
 /// Runtime execution, classification, host, value, and statistics APIs owned by `radix-mir-runner`.
 ///
@@ -144,23 +149,27 @@ pub enum RunSourceError {
 /// Prepare, analyze, lower, and interpret `source` under the session's kernel-lowering policy.
 ///
 /// `name` supplies diagnostic context and, if it names an existing file, program-contract/import
-/// discovery context; `source` is still the supplied source text. Preparation may read package,
-/// import, and locale data and populate session caches. The session's target does not replace
-/// the explicit interpreter execution-target gate. Defaults refuse device-form kernels; a
-/// host-lowering session uses sequential host kernels instead.
+/// discovery context; `source` is still the supplied source text. A non-file name uses an empty
+/// import contract rather than discovering imports relative to the working directory. Preparation
+/// may read package, import, embed, and locale data, populate session caches, and evaluate build-time
+/// constants. The session's target does not replace the explicit interpreter execution-target gate.
+/// Defaults refuse invoked device-form kernels; host lowering uses sequential host kernels instead.
 ///
-/// Successful unit completion returns `Ok(())`, not the entry's value. A normal integer entry
-/// return invokes the nonreturning `host.exit` with its value truncated to `i32`. Execution has
-/// no step budget or deadline and may perform host effects; they are not undone on failure.
+/// Normal completion without a signed-integer return carrier yields `Ok(())`, not the entry's value.
+/// A normal `Value::Int` return invokes nonreturning `host.exit`, truncating its `i64` value to `i32`.
+/// Execution has no step budget or deadline and may perform host effects; they are not undone on
+/// failure. A returned runner error bypasses normal return-to-exit translation.
 ///
 /// # Errors
 /// Returns `RunSourceError::Frontend` for preparation/analysis or the initial contract gate,
 /// with source context attached to that gate's diagnostic. Returns `RunSourceError::Stepper`
 /// for analyzed-route preparation/lowering/execution failures; never returns the `Mir` variant.
+/// The initial contract diagnostic uses its body-relative span against raw `source` without
+/// compensating for a frontmatter prefix.
 ///
 /// # Panics
 /// Host panics propagate. In particular, `BufferHost` implements exit/abort by panicking, so
-/// an integer entry return does not become `Ok(())` with that host.
+/// a normal signed-integer entry return does not become `Ok(())` with that host.
 pub fn run_source<H: Host + ?Sized>(
     session: &Session,
     name: &str,
@@ -168,6 +177,8 @@ pub fn run_source<H: Host + ?Sized>(
     host: &mut H,
 ) -> Result<(), RunSourceError> {
     let mut analysis = analyze_prepared_program_name(session, name, source).map_err(RunSourceError::Frontend)?;
+    // Keep this first gate on the source route so the refusal remains a diagnostic, rather than
+    // a runner error. The analyzed route repeats admission for callers bypassing preparation.
     crate::driver::require_contract_execution_target(&analysis, crate::codegen::Target::MirStepper).map_err(
         |diagnostic| {
             let diagnostic = *diagnostic;
@@ -186,8 +197,9 @@ pub fn run_source<H: Host + ?Sized>(
 ///
 /// Delegates to `run_analyzed_with_kernel_lowering` with `KernelLowering::Device`, regardless
 /// of the session originally used for analysis. The analyzed arenas and side tables must be
-/// coherent. Preparation can mutate `unit`; execution is unbounded and can perform host effects.
-/// A normal integer entry return calls `host.exit` rather than returning a value to the caller.
+/// coherent: this wrapper does not rerun semantic analysis or repair edited public fields.
+/// Preparation can mutate `unit`; execution is unbounded and can perform host effects. Normal
+/// signed-integer entry returns call `host.exit`; other carriers are discarded as in `run_source`.
 ///
 /// # Errors
 /// Returns runner errors for target-contract rejection, backward preparation/application,
@@ -208,14 +220,18 @@ pub fn run_analyzed<H: Host + ?Sized>(unit: &mut AnalyzedModule, host: &mut H) -
 /// may mutate `unit` before execution; lowering itself uses owned arena extensions. No rollback
 /// of preparation mutations or runtime host effects is promised on failure.
 ///
-/// Executes the explicit entry with no step budget/deadline. A unit result returns `Ok(())`;
-/// a normal integer result instead invokes nonreturning `host.exit`, truncating to `i32`.
+/// Executes the explicit entry with no arguments and no step budget/deadline; a declaration-only
+/// module with no explicit entry is an error, not a successful no-op. Normal completion discards
+/// the return carrier except `Value::Int`, which invokes nonreturning `host.exit` after truncation
+/// to `i32`. The wrapper does not reset execution state or configure the shuffle seed between runs;
+/// callers sharing process/runtime state must manage those separately.
 ///
 /// # Errors
 /// Returns structured runner errors for execution-target contract mismatch, backward-bundle
 /// failure, unsupported/malformed lowering, invalid MIR, and runtime failures. Contract issue
 /// and arguments survive translation; lowering/bundle errors are reduced to internal span/message
-/// errors. No runtime effects occur until all preparation succeeds.
+/// errors. Missing explicit entry/interner context is a runner setup error. Entry execution starts
+/// only after preparation succeeds; source-analysis build-time evaluation is a separate effect.
 ///
 /// # Panics
 /// Host panics propagate. `BufferHost` exit/abort calls panic rather than returning an error.
@@ -271,5 +287,7 @@ pub fn run_analyzed_with_kernel_lowering<H: Host + ?Sized>(
         KernelLowering::Device => RunnerKernelPolicy::Refuse,
         KernelLowering::Host => RunnerKernelPolicy::Execute,
     };
+    // The entry wrapper, not lowering, enforces explicit-entry presence and translates only a
+    // normal signed-integer result into host exit. Errors must bypass that exit translation.
     run_entry_with_process_exit(&lowered.validated, host, policy)
 }

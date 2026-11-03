@@ -6,6 +6,12 @@
 //! must be completed by the calling lowerer. This test-only adapter forwards the implementation
 //! and parent test scope without executing those operations or validating the result. Expression
 //! dispatch and final error rejection remain with `radix-mir-lower`.
+//!
+//! A returned place may describe temporary payload storage rather than a write-through source
+//! location. Keep aliases acyclic and finish the caller's pending writebacks after mutation.
+//! Nested optional results distinguish an inapplicable specialization from failure after it was
+//! selected; fallback is valid only for the former. Bounds, borrow legality, and nullability
+//! are upstream facts, not proofs established by forwarding these place-building helpers.
 
 /// Forward the implementation surface owned by `radix_mir_lower::lower::place`.
 pub use radix_mir_lower::lower::place::*;

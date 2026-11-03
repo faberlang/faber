@@ -1,10 +1,11 @@
-//! Referential and structural checks before decoded analyzed-HIR snapshots are reconstructed.
+//! In-memory integrity checks for decoded analyzed-HIR snapshots, before live reconstruction.
 //!
-//! The unit codecs in `decode.rs` and `msgpack.rs` supply a borrowed [`HirArtifact`] plus
-//! its type/interner lengths after checking the wire header and decoding the payload. This
+//! The postcard unit decoder and the `MessagePack` codecs supply a borrowed [`HirArtifact`]
+//! plus its type/interner lengths after wire-header checks and payload deserialization. This
 //! module checks HIR, type/index snapshots, resolver exports, semantic side tables, carried
-//! providers, and presentation together. Byte decoding, schema/shape compatibility, package
-//! linkage, and reconstruction into live analyzed state belong to the codecs and driver.
+//! providers, and selected presentation records together. Byte decoding, schema/shape
+//! compatibility, source identity, package linkage, and reconstruction into live analyzed
+//! state belong to the codecs and driver, not this walk.
 //!
 //! On entry, every table must accompany the HIR and arenas that gave its IDs meaning; the
 //! caller-supplied lengths must be the artifact's actual lengths. Dense `Symbol`, `TypeId`,
@@ -21,6 +22,7 @@
 //! Validation allocates local registries without mutating the artifact, reading files,
 //! launching processes, or emitting diagnostics. The first detected violation returns
 //! [`HirArtifactError`]; codecs propagate or wrap it rather than returning that artifact.
+//! A carried provider's `Failed` marker is retained data, not itself an integrity error.
 //! Success returns only `()`, not a durable proof token or a repeat of semantic analysis.
 //! It does not establish complete field coverage, definition uniqueness, target eligibility,
 //! or general graph acyclicity. Optional expression types may remain absent and HIR recovery
@@ -58,7 +60,9 @@ fn register_type_site(
 /// Inventory value-parameter, CLI-parameter, and optional result slots.
 ///
 /// Parameters own their slots by `DefId`; return/error slots use the callable's
-/// definition. A missing HIR result annotation creates no corresponding site.
+/// definition. A missing HIR result type creates no corresponding site. This
+/// helper serves functions and struct methods; interface signatures are inventoried
+/// separately and contribute parameter slots only.
 // Slot ordinals use a u32 wire namespace. The casts assume each child list
 // fits that namespace; collection does not enforce a separate length limit.
 #[allow(clippy::cast_possible_truncation)]
@@ -134,6 +138,9 @@ fn register_annotation_type_sites(
 ///
 /// Some source constructs share a semantic carrier, so the inventory can expose
 /// multiple slots for one witness. It does not infer missing authored records.
+/// Its owner/slot conventions must agree with `TypeSiteRegistry` in
+/// `radix-module/src/hir/presentation_witness.rs`, which normalizes witnesses
+/// before serialization; this collector checks that result without rewriting it.
 struct TypeSiteCollector {
     /// First witness recorded for each semantic owner and authored slot.
     sites: FxHashMap<radix_hir::HirTypeSite, radix_types::TypeId>,
@@ -478,7 +485,9 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
 /// A generic alias body is parametric in its declared typus parameters only:
 /// `magnitudo` size parameters are compile-time facts that never appear as a
 /// `Type::Param` in the recorded body, so collecting them would invite
-/// bindings no structural match can consume.
+/// bindings no structural match can consume. Nongeneric and size-only aliases
+/// retain an empty vector so the named-form fallback can distinguish them from
+/// aliases with typus parameters. Imported alias declarations are not inventoried.
 fn collect_generic_alias_params(
     artifact: &HirArtifact,
 ) -> FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>> {
@@ -787,10 +796,11 @@ fn is_conversation_bare_carrier(
 /// Validate the artifact's recorded conversation-constructor identity.
 ///
 /// The metadata designates the compiler's `sermo` definition, so its `DefId`
-/// must resolve against the artifact and the type table must carry that
-/// definition's bare struct, the carrier shape used when checking authored
-/// `sermo<O, R>`. `None` disables that special pairing. This checks the recorded
-/// carrier shape, not the provenance of the compiler designation.
+/// must pass ordinary definition membership (including builtin IDs), and the
+/// type table must carry that definition's bare struct, the carrier shape used
+/// when checking authored `sermo<O, R>`. `None` disables that special pairing.
+/// This checks the recorded carrier shape, not the provenance of the compiler
+/// designation.
 fn validate_conversation_constructor(
     artifact: &HirArtifact,
     check_def: &dyn Fn(radix_types::DefId) -> Result<(), HirArtifactError>,
@@ -1273,10 +1283,13 @@ fn validate_policy_range(
     Ok(())
 }
 
-/// The authored `size lo‥hi` range of a list form, checked
-/// against the resolved witness: the endpoints are constants and resolve to the
-/// witness's length bounds. The authored range is a presentation record; the
-/// witness stays the authority.
+/// The authored `size lo‥hi` range of a list form, checked against resolved length bounds.
+///
+/// Endpoints must be constants. An unbounded array witnesses `(0, None)`;
+/// bounded arrays and byte buffers need a literal capacity to witness `(0, Some(max))`.
+/// A ranged array supplies its stored minimum and optional maximum directly.
+/// The shared range resolver interprets endpoint inclusivity; this function
+/// compares that result rather than re-inferring a container type from spelling.
 fn validate_list_size_range(
     range: &radix_hir::HirRangeArgument,
     ty: &radix_types::Type,
@@ -1374,9 +1387,9 @@ fn validate_type_form(
             );
         }
         radix_hir::HirTypeFormHead::ImportedAlias { path } => {
-            // An imported alias is carried as its resolved body, so the
-            // witness is the whole presentation: the authored path and no
-            // authored arguments.
+            // Imported aliases retain a resolved body but no defining identity.
+            // Check path symbols and the absence of authored arguments; whether
+            // the path actually denotes this witness cannot be checked here.
             if path.is_empty() {
                 return Err(type_presentation_issue("empty_imported_alias_path", site));
             }
@@ -1581,6 +1594,8 @@ fn validate_type_form(
                 | radix_types::Type::Vector(element, shape)
                 | radix_types::Type::Matrix(element, shape)
                 | radix_types::Type::Sparsa(element, shape) => {
+                    // Only the tensor form carries an explicit shape argument;
+                    // the other families keep their shape in the semantic witness.
                     let has_explicit_shape = matches!(ty, radix_types::Type::Tensor(..));
                     let expected_arity = if has_explicit_shape { 2 } else { 1 };
                     if form.args.len() != expected_arity || level.0 > 1 {
@@ -1606,6 +1621,8 @@ fn validate_type_form(
                     if level.0 == 1 {
                         validate_short_numeric_child(&form.args[0], site, types)?;
                     }
+                    // Vectors reject only tuples of the wrong rank; matrices
+                    // require a rank-two tuple, not an arbitrary extent expression.
                     match ty {
                         radix_types::Type::Vector(_, index)
                             if matches!(
@@ -1886,6 +1903,11 @@ fn validate_type_form(
 /// Reject repeated owner/slot keys, absent owners or slots, and unequal root
 /// witnesses before checking nested forms. This is not a completeness check:
 /// an empty record list is legal even when HIR offers checkable type sites.
+///
+/// `presentation` must be the artifact's own sidecar, and the callbacks must
+/// use the artifact's arenas and registries. Site collection also consults
+/// `artifact.presentation` for discard bindings and rewritten constructor IDs.
+/// Callback errors propagate unchanged; form mismatches use presentation errors.
 fn validate_authored_type_records(
     artifact: &HirArtifact,
     presentation: &radix_hir::HirPresentation,
@@ -1996,15 +2018,15 @@ fn collect_def_registry_for_parts(
 ) -> FxHashSet<radix_types::DefId> {
     let mut registry = FxHashSet::default();
 
-    // Walk HIR items for definition-site DefIds.
     collect_item_defs(&hir.items, &mut registry);
 
-    // Entry block (if present).
     if let Some(ref entry) = hir.entry {
         collect_block_defs(entry, &mut registry);
     }
 
-    // Annotations on entry.
+    // Entry contracts also establish membership here, unlike item-annotation
+    // contracts. Their later membership check is not independent evidence of
+    // a declaration; expression payloads can contribute actual binding sites.
     for ann in &hir.entry_annotations {
         if let Some(def_id) = ann.contract_id {
             registry.insert(def_id);
@@ -2016,7 +2038,8 @@ fn collect_def_registry_for_parts(
         }
     }
 
-    // LibraryRegistry keys (bindings, items, exports, reexports).
+    // Imported library identities can lack local HIR declarations. Both keys
+    // and payload IDs are accepted; collection does not prove they agree.
     for def_id in libraries.bindings.keys() {
         registry.insert(*def_id);
     }
@@ -2235,8 +2258,10 @@ fn collect_block_defs(block: &radix_hir::HirBlock, registry: &mut FxHashSet<radi
     }
 }
 
-/// Collect definition-site `DefIds` from expression trees reachable from a
-/// statement (local init, Expr stmt, Redde, `IncDec`, Custodi).
+/// Collect bindings nested in a statement's executable expression/block payloads.
+///
+/// The caller registers the local statement's own definition; this helper reaches
+/// any further definitions introduced inside its initializer or guarded bodies.
 fn collect_stmt_expr_defs(
     kind: &radix_hir::HirStatementKind,
     registry: &mut FxHashSet<radix_types::DefId>,
@@ -2285,7 +2310,12 @@ fn collect_annotation_defs(
     }
 }
 
-/// Collect definition-site `DefIds` from a HIR expression tree.
+/// Collect inline binding sites and their descendants from an expression tree.
+///
+/// Loops, closures, reductions, and catches introduce definitions without a local
+/// statement. Ordinary `Path` references do not create membership, so a dangling
+/// path cannot validate itself merely by occurring in a traversed subtree.
+/// Pattern variant IDs are the exception handled by `collect_pattern_defs`.
 fn collect_expr_defs(
     expr: &radix_hir::HirExpression,
     registry: &mut FxHashSet<radix_types::DefId>,
@@ -2672,9 +2702,11 @@ fn collect_pattern_defs(pat: &radix_hir::HirPattern, registry: &mut FxHashSet<ra
     }
 }
 
-/// Collect all `HirIds` from the HIR tree into a set for membership-test
-/// validation. This accounts for nested statements and expressions that
-/// have their own `HirIds` beyond the top-level items.
+/// Collect sparse `HirId` membership for the consumer tree alone.
+///
+/// Items, nested statements, and expressions all contribute IDs. Counting items
+/// or using the largest observed allocation as a dense bound would not prove
+/// that a referenced node actually survived lowering.
 fn collect_hir_registry(artifact: &HirArtifact) -> FxHashSet<radix_hir::HirId> {
     collect_hir_registry_for_hir(&artifact.hir)
 }
@@ -3026,7 +3058,6 @@ fn collect_hir_registry_for_hir(hir: &radix_hir::HirModule) -> FxHashSet<radix_h
 
     let mut registry = FxHashSet::default();
 
-    // Collect from all items and entry.
     for item in &hir.items {
         registry.insert(item.id);
         for ann in &item.annotations {
@@ -3101,7 +3132,7 @@ fn collect_hir_registry_for_hir(hir: &radix_hir::HirModule) -> FxHashSet<radix_h
     if let Some(ref entry) = hir.entry {
         collect_block(entry, &mut registry);
     }
-    // Entry annotations may contain expressions.
+    // Entry annotations can own side-table sites without an executable entry block.
     for ann in &hir.entry_annotations {
         collect_annotation(ann, &mut registry);
     }
@@ -3146,6 +3177,11 @@ fn validate_type_chains(types: &radix_types::TypeTableSnapshot) -> Result<(), Hi
 
 /// Reject duplicate strings whose indices would collapse when re-interned.
 ///
+/// `Interner::from_string_table` rebuilds by raw interning, which deduplicates
+/// repeated rows and shifts later symbol indices. This must precede live
+/// reconstruction; an in-bounds symbol alone cannot detect that identity loss.
+/// Byte equality is sufficient here: identifier normalization already belongs
+/// to the producer, while literal and comment payloads must remain byte-exact.
 /// An empty snapshot is allowed here; any symbol use must still pass bounds checks.
 fn validate_interner(rows: &[String]) -> Result<(), HirArtifactError> {
     let mut seen = FxHashSet::default();
@@ -3164,6 +3200,8 @@ fn validate_interner(rows: &[String]) -> Result<(), HirArtifactError> {
 ///
 /// Dense arenas use lengths; sparse identities use membership. `arena_size` in
 /// missing-definition/node errors is the set's cardinality, not an upper ID bound.
+/// The caller must keep `types` and `type_count` coherent and supply the matching
+/// symbol/extent lengths; bounds checks do not establish arena provenance.
 struct IntegrityChecks<'a> {
     /// Matching type slots, used when a check must inspect a signature's scalar carrier.
     types: &'a [radix_types::Type],
@@ -3523,6 +3561,10 @@ fn validate_kernel_value_range(
 /// as bounds without checking their equality to the snapshots. No live type table
 /// or interner is needed, and no artifact data is changed. Empty tables and missing
 /// optional HIR fields are allowed unless a checked reference requires their contents.
+/// Header version/shape and source-identity checks are the caller's responsibility;
+/// calling this function directly does not apply either codec's wire gates.
+/// Reconstruction additionally requires seeded primitives and a valid
+/// unspecified-shape cache, checked by `TypeTable::from_snapshot` rather than here.
 ///
 /// Registries are collected before references are checked, so forward references
 /// and gaps in allocated IDs are allowed. Interner uniqueness and transparent
@@ -3539,6 +3581,8 @@ fn validate_kernel_value_range(
 /// such as duplicate interner strings, cyclic transparent chains, duplicate
 /// checked table keys, or unsupported imported field initializers. Errors are
 /// values for the codec to propagate or wrap; no diagnostics are emitted here.
+/// The order of checks is an implementation detail, not a stable error-priority
+/// contract when an artifact contains several independent defects.
 ///
 /// # Panics
 ///
@@ -4486,6 +4530,8 @@ pub(crate) fn validate_referential_integrity(
     /// authored type records are allowed; present ones must agree with HIR.
     /// Other presentation families are only partially covered: this function is
     /// not an exhaustive validation of every witness vector in `HirPresentation`.
+    /// It does not require spans or anchors to describe actual source bytes;
+    /// no source buffer is available to establish that relationship.
     fn validate_presentation(
         artifact: &HirArtifact,
         presentation: &radix_hir::HirPresentation,
@@ -4832,7 +4878,9 @@ pub(crate) fn validate_referential_integrity(
     /// nonempty template bytes; template validity and device-mode compatibility
     /// are not verified here.
     /// Ordinary export-name uniqueness and export-kind consistency beyond these
-    /// checks are not established by this walk.
+    /// checks are not established by this walk. Availability and folded-constant
+    /// payload vectors are not inspected. Imported struct implementation rows
+    /// check argument types but not the implemented contract's definition ID.
     fn validate_file_interface_snapshot(
         iface: &crate::artifact::FileInterfaceSnapshot,
         checks: &IntegrityChecks<'_>,
@@ -5008,6 +5056,8 @@ pub(crate) fn validate_referential_integrity(
     /// shape/policy facts; consumer arena lengths cannot validate these references.
     /// `Failed` markers carry no unit to inspect and are skipped without turning
     /// that recorded provider failure into an error from this integrity walk.
+    /// Map keys and failure messages are opaque strings, not resolved import paths
+    /// or evidence that a provider can be loaded or executed.
     /// Providers have no presentation sidecar or consumer-only top-level tables.
     /// Their definition registry is built from that provider's HIR and resolver
     /// with an empty library registry; unlike the root registry, it is not extended
@@ -5066,6 +5116,8 @@ pub(crate) fn validate_referential_integrity(
     /// reference existing functions. `fn_def_id == None` adds no function-reference
     /// check; both source and destination types are still checked. Qualified-name
     /// strings are not re-resolved, and list order/duplicate keys are not checked.
+    /// Namespace-export binding keys are checked, but their member-symbol lists
+    /// and the ambiguous-imported-nominal name list are not inspected.
     /// Unserialized resolver state is rebuilt by the module driver.
     fn validate_resolver(
         resolver: &crate::artifact::ResolverSnapshot,
@@ -5104,6 +5156,8 @@ pub(crate) fn validate_referential_integrity(
     ///
     /// Positional parameter/argument sources contain no checked arena references.
     /// Binding/expression sources use sparse membership; field paths use symbols.
+    /// `Literal`, `Infer`, and `Unspecified` add no references and are accepted;
+    /// this is not a requirement that every extent be solved before transport.
     /// No extent arithmetic, axis-range, or index-graph acyclicity is proved here.
     fn validate_indices(
         types: &radix_types::TypeTableSnapshot,
@@ -5335,6 +5389,9 @@ pub(crate) fn validate_referential_integrity(
     // Persisted runtime guards keep their original sites and extent witnesses;
     // membership/boundary checks do not replace evaluating the guards at runtime.
     validate_shape_obligation_table(&artifact.shape_obligations, &checks)?;
+    // Role IDs are carried selections, not roles rederived from declaration names.
+    // None records no selected contract; binding vectors require membership only,
+    // without checking uniqueness or whether each binding implements that role.
     {
         let roles = &artifact.contract_roles;
         for def_id in [roles.ordering, roles.closing, roles.sinking]
@@ -5596,6 +5653,8 @@ pub(crate) fn validate_referential_integrity(
 
     // Backward companions are generated later, so their reserved identity
     // family, rather than an in-tree declaration, is the acceptance criterion.
+    // Selected parameter symbols, lane/companion compatibility, and duplicate
+    // primal rows are not checked by this loop.
     for entry in &artifact.radix_lanes {
         checks.check_def(entry.def_id)?;
         if let Some(backward) = &entry.backward {
@@ -5611,6 +5670,8 @@ pub(crate) fn validate_referential_integrity(
 ///
 /// `owner_ids` must come from the already uniqueness-checked owner inventory.
 /// Owners may have no attachment; attachments may not share or invent an owner.
+/// Empty leading-trivia lists are legal. This checks ownership and symbol bounds,
+/// not trivia ordering, source-span containment, or the anchor's owner kind.
 fn validate_presentation_attachments(
     presentation: &radix_hir::HirPresentation,
     owner_ids: &FxHashSet<u32>,
@@ -5676,6 +5737,9 @@ fn validate_presentation_attachments(
 ///
 /// Ends without trivia need no owner record. Owner uniqueness is checked by the
 /// caller; this helper checks collisions and the end-kind relationships below.
+/// `BlockEnd` owners need membership in the combined block/program end set, while
+/// `ProgramEnd` owners must match the program end exactly. Matching these records
+/// to the HIR blocks' own `end` fields or to source spans is not checked here.
 fn validate_presentation_structural_ends(
     presentation: &radix_hir::HirPresentation,
 ) -> Result<(), HirArtifactError> {

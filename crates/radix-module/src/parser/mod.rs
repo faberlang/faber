@@ -1,16 +1,27 @@
-//! Stable module-driver access to the recursive-descent parser in `radix-parser`.
+//! Stable module-driver access to token-to-syntax parsing in `radix-parser`.
 //!
-//! The re-exported `parse` APIs consume lexer output, including its reader identities and
-//! interner, and return untyped syntax plus diagnostics and the same symbol namespace. Lexical
-//! errors yield no program; recoverable parse errors can leave a tree, so callers must inspect
-//! diagnostics rather than treating `Some(program)` as successful analysis. Direct `Parser`
-//! construction requires an EOF-terminated token stream with its matching interner.
+//! The re-exported `parse` and `parse_with_options` consume intact lexer results: source-ordered,
+//! EOF-terminated tokens, their interner, and reader keyword/type identity tables. They return
+//! untyped syntax, structured diagnostics, and the interner extended with parser-created names.
+//! Symbols remain local to that interner; spans retain the lexer's source-body byte coordinates.
+//! Source loading and frontmatter removal must happen before lexing, not in this adapter.
 //!
-//! This adapter owns only the re-export and driver-facing integration tests: it adds no grammar,
-//! recovery policy, file access, or diagnostic rendering. Source preparation and continuation
-//! policy live in `driver`; collection, resolution, and HIR lowering follow in `radix-semantic`.
+//! Lexical errors yield no program; syntax recovery and resource-budget exhaustion can leave a
+//! partial tree. `ParseResult::success` proves only that a tree exists without parse errors, not
+//! that resolution or typing succeeded. Lexer advisories are not carried into the parse result;
+//! callers that need them must retain them before consuming lexer output. Direct `Parser::new`
+//! construction also omits reader maps and lexical diagnostics. Token/interner coherence is
+//! trusted, not checked: manually inconsistent input can panic rather than return diagnostics.
+//!
+//! This adapter owns only re-exports and tests of parser-to-driver diagnostic conversion. Grammar,
+//! recovery, and budgets belong to the parser implementation. Parsing performs no file access,
+//! process execution, or diagnostic rendering. `driver` owns front-end continuation and source
+//! context; `radix-semantic` owns the following collection, resolution, and HIR-lowering phases.
 
-/// Parser API owned by `radix-parser`, including syntax results, recovery errors, and limits.
+/// Parser types, structured errors, declaration options, and resource limits from `radix-parser`.
+///
+/// Re-exporting preserves the owning API's input invariants and recovery behavior; in particular,
+/// a present `ParseResult::program` is not permission to emit code from recovered syntax.
 pub use radix_parser::*;
 
 #[cfg(test)]

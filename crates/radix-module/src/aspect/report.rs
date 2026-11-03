@@ -1,27 +1,23 @@
-//! HIR aspect recognition and report construction.
+//! Read-only recognition of verification aspects in one checked HIR module.
 //!
-//! Walks checked HIR with a visitor, recognizes aspect candidates
-//! (`discerne omnia` exhaustiveness, AIR unroll equivalence, mask
-//! neutrality, gate purity), and assembles a deterministic
-//! [`HirAspectReport`]. Every candidate becomes a record: `Recognized` when
-//! a recognizer admits it, `NotProven` when the shape matched but the
-//! structural facts do not establish the aspect, `SkippedCandidate` when
-//! this stage will not even attempt it — so nothing recognized silently
-//! disappears, and unattemptable shapes stay visible in coverage output.
+//! Inputs are a module, its matching semantic `TypeTable`, and optionally its `Interner` for
+//! method-name recognition. IDs must belong to those companion tables and type-wrapper chains must
+//! terminate. This stage assumes semantic analysis has completed; it does not validate that
+//! precondition or re-typecheck the tree. It returns owned records and proof-model detail without
+//! mutating HIR, emitting diagnostics, performing I/O, or executing the source program.
 //!
-//! Boundary: input is checked HIR plus the semantic [`TypeTable`], and
-//! (only for recognizers that must read a method name) the source
-//! [`Interner`]; output is the report. The walk mutates nothing and performs
-//! no I/O; recognition gaps are recorded, never raised as errors. Enum-
-//! variant facts are borrowed from the exhaustive-match pass
-//! (`collect_enum_variants`, `pattern_variant_id`) so aspect recognition
-//! and pattern checking agree instead of maintaining a second variant
-//! model.
+//! Each `Discerne` expression yields a recognized, not-proven, or skipped record. AIR recognizers
+//! are narrower: mask records require an interner and a known reduction method; unroll and purity
+//! shapes outside their models yield no record. An empty report therefore means no recorded
+//! aspects, not complete verification. Enum variant lists and pattern-head extraction reuse the
+//! semantic exhaustive-match helpers, but this collector tests only explicit variant heads, not
+//! payload-pattern coverage. Variant lists include only top-level enums in this module.
 //!
-//! Checking is a separate phase: `verifier` implementations consume the
-//! report, and `coverage` joins report and results. The report is sorted
-//! deterministically (source span, then aspect, record kind, node id), so
-//! repeated runs over the same input produce identical output.
+//! `air_*_proof` modules own structural recognizers and proof-source generation. This collector
+//! assembles their facts into records, sorted by span start/end, aspect, record kind, and node ID
+//! (missing spans last; ties retain visit order). `verifier` consumes recognized records;
+//! `coverage` retains recognition failures and joins positional checker results. Recognition is not
+//! a proof verdict, nor confirmation that an AIR lowering pass actually transformed the candidate.
 
 use crate::hir::visit::{HirVisitor, walk_expr, walk_item};
 use crate::hir::{DefId, HirCasuArm, HirExpression, HirExpressionKind, HirId, HirItem, HirItemKind, HirModule};
@@ -46,14 +42,22 @@ mod corpus_tests;
 
 /// Build a deterministic aspect report from checked HIR.
 ///
-/// The caller provides the semantic type table so aspect recognition can rely on
-/// checked HIR facts instead of re-resolving source names.
+/// Supply HIR after successful semantic analysis and its own semantic type
+/// table. Recognition borrows these inputs and copies only report facts; it
+/// neither validates arena coherence nor changes the module. Missing facts
+/// become a skip or no record, depending on the recognizer. Empty output is
+/// valid and is not evidence of complete coverage.
 ///
 /// Recognizers that must read a method name (the mask-neutrality family)
 /// are inert without an interner, so this entry point produces no
 /// mask-neutrality records; use [`report_hir_aspects_with_interner`] when
 /// those obligations matter. The in-tree verify service currently uses
 /// this interner-free entry point.
+///
+/// # Panics
+///
+/// May panic if a referenced type ID is outside `types`. Recursive type
+/// wrappers must terminate; this entry point does not check malformed arenas.
 #[must_use]
 pub fn report_hir_aspects(hir: &HirModule, types: &TypeTable) -> HirAspectReport {
     report_hir_aspects_with_optional_interner(hir, types, None)
@@ -65,9 +69,17 @@ pub fn report_hir_aspects(hir: &HirModule, types: &TypeTable) -> HirAspectReport
 /// Method names are resolved from the checked source table rather than
 /// from `Symbol` numbers, which are interner-session identities rather than
 /// stable spellings; the mask-neutrality recognizer depends on this to
-/// identify its reduction family. The interner-free [`report_hir_aspects`]
-/// entry point remains for callers that only need the backend-neutral
-/// report.
+/// identify its reduction family. All symbols inspected must belong to
+/// `interner`; all type IDs must belong to `types`, as in [`report_hir_aspects`].
+/// The returned report owns its facts and does not borrow these arenas.
+/// No recognition diagnostics or tool invocations occur. Supplying an
+/// interner enables mask recognition, not proof checking or AIR eligibility
+/// validation of the receiver.
+///
+/// # Panics
+///
+/// May panic on out-of-range type IDs or symbols resolved through the wrong
+/// interner. Recursive type wrappers must terminate.
 #[must_use]
 pub fn report_hir_aspects_with_interner(hir: &HirModule, types: &TypeTable, interner: &Interner) -> HirAspectReport {
     report_hir_aspects_with_optional_interner(hir, types, Some(interner))
@@ -90,7 +102,8 @@ fn report_hir_aspects_with_optional_interner(
 /// Entry precondition a report asserts about its input.
 ///
 /// A marker, not a checked fact: the report records what its producer
-/// promised so downstream consumers can refuse input that does not match.
+/// promised. Current recognition, checking, and summarization do not validate
+/// this marker; it cannot substitute for successful semantic analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HirAspectPrecondition {
     /// The caller must provide HIR after the semantic pipeline has
@@ -106,17 +119,21 @@ pub enum HirAspectPrecondition {
 /// step (see `verifier`), and joining report and results is the coverage
 /// summarizer's job. Records are sorted on construction (source span, then
 /// aspect, record kind, node id; span-less records last) and the API offers
-/// no way to break that order afterwards, so two runs over the same input
-/// are byte-identical.
+/// no way to break that order afterwards. Equal sort keys preserve traversal
+/// order. Two runs over the same coherent input produce equal report values;
+/// this type does not define a wire encoding. An empty record list means no
+/// recognized or reportable candidates, not a successful proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirAspectReport {
-    /// Precondition the producer asserts about the input HIR.
+    /// Precondition the producer asserts about the input HIR, not a validation
+    /// token. Changing this field does not analyze or validate the records.
     pub precondition: HirAspectPrecondition,
     /// Sorted records; private so a later push cannot break the order.
     records: Vec<HirAspectRecord>,
 }
 
 impl HirAspectReport {
+    /// Start an empty accumulator; only the collector can append production records.
     fn new(precondition: HirAspectPrecondition) -> Self {
         Self { precondition, records: Vec::new() }
     }
@@ -133,7 +150,8 @@ impl HirAspectReport {
     #[must_use]
     /// All records in the report's deterministic sort order (see the type
     /// documentation); recognition and skip records interleaved by source
-    /// position.
+    /// position. Empty means no candidates were recorded; AIR declines may be
+    /// absent entirely. Returned records borrow the report, not the input HIR.
     pub fn records(&self) -> &[HirAspectRecord] {
         &self.records
     }
@@ -156,7 +174,9 @@ impl HirAspectReport {
 /// Plain data — meaning is carried by `record_kind` plus `reason`, and any
 /// structural contract a checker needs travels in `detail`. Construct via
 /// [`Self::recognized`], [`Self::not_proven`], or
-/// [`Self::skipped_candidate`], then optionally [`Self::with_detail`].
+/// [`Self::skipped_candidate`], then optionally [`Self::with_detail`]. Public
+/// fields and builders do not enforce consistency between kind, reason, and
+/// detail; callers constructing records must preserve those relationships.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirAspectRecord {
     /// Which aspect this record is about.
@@ -167,8 +187,9 @@ pub struct HirAspectRecord {
     /// Source location of the candidate, or an explicit reason there is
     /// none.
     pub span: HirAspectSpan,
-    /// HIR node that produced the record; `None` only for program-level
-    /// summaries.
+    /// Originating node in the input HIR namespace; `None` for records without
+    /// an individual node, such as program-level summaries. The collector
+    /// currently always supplies a node; callers may construct summary records.
     pub node_id: Option<HirId>,
     /// Machine-readable cause for the record kind. `Recognized` records
     /// carry the placeholder [`HirAspectReason::Recognized`].
@@ -181,7 +202,8 @@ pub struct HirAspectRecord {
 impl HirAspectRecord {
     /// A record a concrete recognizer admitted; a backend may be asked to
     /// discharge it. Starts with no detail — chain [`Self::with_detail`] if
-    /// the aspect has a structural contract.
+    /// the aspect has a structural contract. This only sets fields: it does
+    /// not run a recognizer, and missing detail is not proof evidence.
     #[must_use]
     pub fn recognized(aspect: HirAspectKind, span: HirAspectSpan, node_id: Option<HirId>) -> Self {
         Self {
@@ -196,7 +218,8 @@ impl HirAspectRecord {
 
     /// A candidate this stage will not attempt, with the refusing reason —
     /// for example a `discerne` without `omnia`, or a scrutinee with no
-    /// checked type. Coverage shows these as skipped, not failed.
+    /// checked type. Coverage shows these as skipped, not failed. The caller
+    /// supplies the reason; it is not checked against the aspect or record kind.
     #[must_use]
     pub fn skipped_candidate(
         aspect: HirAspectKind,
@@ -217,7 +240,8 @@ impl HirAspectRecord {
     /// A candidate whose shape matched the aspect but whose structural
     /// facts do not establish it — for example an `omnia` arm set that
     /// leaves a variant uncovered. Coverage shows these as failed, not
-    /// skipped: the obligation exists and is unmet.
+    /// skipped: the obligation exists and is unmet. The caller supplies the
+    /// reason; no structural check is performed by this constructor.
     #[must_use]
     pub fn not_proven(
         aspect: HirAspectKind,
@@ -235,8 +259,9 @@ impl HirAspectRecord {
         }
     }
 
-    /// Attach the structural contract a checker needs for this record.
-    /// Builder-style: consumes and returns the record.
+    /// Replace proof-model detail, consuming and returning the record.
+    /// The caller must choose detail appropriate to `aspect` and `record_kind`;
+    /// no compatibility check or proof generation happens here.
     #[must_use]
     pub fn with_detail(mut self, detail: HirAspectDetail) -> Self {
         self.detail = detail;
@@ -265,6 +290,8 @@ impl HirAspectRecord {
 /// re-derive facts from HIR.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HirAspectDetail {
+    /// No proof-model payload was attached. This is the builders' default,
+    /// not confirmation that the aspect needs no structural facts.
     None,
 
     /// Enum coverage facts for `discerne omnia`: the enum's variants in
@@ -272,7 +299,12 @@ pub enum HirAspectDetail {
     /// patterns. Carried on both recognized and not-proven records, so a
     /// consumer can see exactly which variants are missing.
     DiscerneOmnia {
+        /// Complete local enum variant list in declaration order; an empty
+        /// vector denotes an enum with no variants, not an unknown definition.
         variants: Vec<DefId>,
+        /// Expected variants whose heads appeared in patterns, in declaration
+        /// order without repetitions. Payload exhaustiveness is not examined.
+        /// Empty means no expected variant head was found.
         covered: Vec<DefId>,
     },
 
@@ -280,6 +312,7 @@ pub enum HirAspectDetail {
     /// family (`reducta` or `cumulata`) the recognized call belongs to.
     /// Consumed by the mask-neutrality proof module.
     MaskNeutrality {
+        /// Reduction or scan family selected from the resolved method spelling.
         family: MaskNeutralityFamily,
     },
 
@@ -287,7 +320,9 @@ pub enum HirAspectDetail {
     /// unroll route and its lane sequence in source order. Consumed by the
     /// unroll proof module.
     UnrollEquivalence {
+        /// Literal-range or statically shaped source route admitted by the recognizer.
         route: UnrollRoute,
+        /// Enumerated lane values in source order; empty represents zero iterations.
         lanes: Vec<i64>,
     },
 
@@ -295,6 +330,8 @@ pub enum HirAspectDetail {
     /// of one admitted declaration. Consumed by the gate-purity proof
     /// module.
     GatePurity {
+        /// Owned structural translation, not an executable HIR body or proof of
+        /// callee behavior outside the model.
         term: PurityTerm,
     },
 
@@ -303,6 +340,7 @@ pub enum HirAspectDetail {
     /// an obligation — the checker reports it as a named failure rather
     /// than downgrading it to an ignorable failed proof.
     GatePurityHole {
+        /// Named discrepancy between the mirrored gate and the purity model.
         issue: GateHoleIssue,
     },
 }
@@ -314,21 +352,24 @@ pub enum HirAspectDetail {
 /// for a kind that has none registered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum HirAspectKind {
-    /// `discerne omnia` finite coverage over an enum-like scrutinee.
+    /// Explicit variant-head coverage for one enum scrutinee in `discerne omnia`.
+    /// The Lean backend emits `True` for this kind; it does not independently
+    /// encode the enum or arm set in a theorem.
     DiscerneOmnia,
 
-    /// The emitted straight-line unroll preserves the source loop's lane
-    /// sequence, source order, and failure behavior. Proof source lives in
-    /// `air_unroll_proof`.
+    /// Structural correspondence between a loop's recognized lane sequence
+    /// and its modeled straight-line expansion, including order and abort
+    /// behavior. Does not prove numeric-body or emitted-code semantics.
     UnrollEquivalence,
 
-    /// Caller-built masks are neutral: zero-fill combines keep the live
-    /// prefix and dead suffix unchanged. Proof source lives in
-    /// `air_mask_proof`.
+    /// Appending caller-supplied zeros preserves the modeled additive fold
+    /// result; the scan family uses the same fold projection. No floating-point
+    /// identity or complete scan implementation is proved.
     MaskNeutrality,
 
-    /// The admitted gate form inhabits the pure type fragment with no IO
-    /// or monadic effects. Proof source lives in `air_purity_proof`.
+    /// A translated scalar/let/call term inhabits the model's pure fragment
+    /// without IO or monadic effects; also tags named gate-hole findings.
+    /// Does not certify arbitrary source callees or target execution.
     GatePurity,
 }
 
@@ -352,12 +393,13 @@ pub enum HirAspectRecordKind {
 
 /// Location of a record, or an explicit reason it has none.
 ///
-/// Byte offsets come from the HIR node's span. Records without a span sort
-/// after every spanned record in the report.
+/// Byte offsets come from the HIR node's span. Records without a span use
+/// `u32::MAX` for both sort offsets, placing them after ordinary source spans.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HirAspectSpan {
     /// Source span carried by the HIR node that produced the record (byte
-    /// offsets into the original source).
+    /// offsets in the same source coordinate space as the input HIR). This
+    /// module does not adjust spans for peeled frontmatter or other origins.
     Source(Span),
 
     /// Explicit reason a record has no source span; a span-less record
@@ -366,7 +408,7 @@ pub enum HirAspectSpan {
 }
 
 impl HirAspectSpan {
-    // Sort position: records without a span sort after every spanned one.
+    /// Start offset for sorting; `u32::MAX` places absent spans after ordinary offsets.
     pub(crate) fn sort_start(&self) -> u32 {
         match self {
             HirAspectSpan::Source(span) => span.start,
@@ -374,6 +416,7 @@ impl HirAspectSpan {
         }
     }
 
+    /// End-offset tie-breaker using the same absent-span sentinel as `sort_start`.
     pub(crate) fn sort_end(&self) -> u32 {
         match self {
             HirAspectSpan::Source(span) => span.end,
@@ -418,9 +461,9 @@ pub enum HirAspectReason {
     /// so its variant set is unknown.
     EnumVariantsUnavailable,
 
-    /// At least one reachable `omnia` arm used a pattern other than an
-    /// enum-variant path (wildcard, binding, literal), so structural
-    /// coverage cannot be claimed for the arm set.
+    /// At least one arm pattern had no extractable variant head (for example,
+    /// wildcard, binding, literal, or `Or`). The collector inspects all arm
+    /// patterns, without a reachability or payload-pattern analysis.
     NonVariantPattern,
 
     /// At least one enum variant is not covered by an explicit variant
@@ -431,8 +474,9 @@ pub enum HirAspectReason {
     /// (combine and seed).
     MissingReductionArguments,
 
-    /// A reduction/scan candidate used a non-additive combine shape: not an
-    /// addition, or a named function whose body is not a single addition.
+    /// The combine was neither an additive closure nor a local function path
+    /// with an additive result expression. Bodies containing float literals
+    /// are refused; this shape check does not establish parameter dependence.
     NonAdditiveCombine,
 
     /// A reduction/scan candidate did not use the explicit integer-zero
@@ -462,10 +506,15 @@ struct HirAspectRecordSortKey {
 /// ([`report_hir_aspects_with_interner`]) and gates the mask-neutrality
 /// recognizer.
 struct HirAspectCollector<'a> {
+    /// Original module for resolving local named combine functions by `DefId`.
     hir: &'a HirModule,
+    /// Matching semantic arena for scrutinee and static loop-source types.
     types: &'a TypeTable,
+    /// Local enum definitions mapped to variant IDs in declaration order.
     enum_variants: FxHashMap<DefId, Vec<DefId>>,
+    /// Matching symbol table; absence disables mask-method recognition entirely.
     interner: Option<&'a Interner>,
+    /// Traversal-order accumulator, sorted only when the walk finishes.
     report: HirAspectReport,
 }
 
@@ -479,12 +528,15 @@ impl<'a> HirAspectCollector<'a> {
         Self { hir, types, enum_variants, interner, report: HirAspectReport::new(HirAspectPrecondition::CheckedHir) }
     }
 
+    /// Freeze traversal order into the public report order after all nested visits finish.
     fn finish(mut self) -> HirAspectReport {
         // The public order is established once here, not per-push.
         self.report.sort_records();
         self.report
     }
 
+    /// Classify every dispatch, using explicit local enum heads only. Missing
+    /// prerequisites skip; missing heads or unsupported patterns are not proven.
     fn record_discerne(
         &mut self,
         expr: &HirExpression,
@@ -561,6 +613,8 @@ impl<'a> HirAspectCollector<'a> {
         self.report.push(record);
     }
 
+    /// Attach the narrow additive/zero contract to recognized method spellings.
+    /// The receiver and AIR-region eligibility are not checked by this collector.
     fn record_mask_neutrality(
         &mut self,
         expr: &HirExpression,
@@ -580,8 +634,8 @@ impl<'a> HirAspectCollector<'a> {
         };
 
         // Argument contract: combine first, seed second — the two-argument
-        // form the mask proof admits. Extra arguments mean an in-region mask
-        // the proof does not model; fewer mean the shape is incomplete.
+        // form the mask proof admits. Extra arguments exceed that model;
+        // fewer leave it incomplete. No mask origin is inferred from arity.
         let detail = HirAspectDetail::MaskNeutrality { family };
         let reason = if args.len() > 2 {
             Some(HirAspectReason::UnsupportedMaskShape)
@@ -613,6 +667,8 @@ impl<'a> HirAspectCollector<'a> {
         self.report.push(record);
     }
 
+    /// Preserve a loop-head lane sequence when the route recognizer supplies one.
+    /// No record is made for a decline; this does not inspect the loop body.
     fn record_unroll_equivalence(
         &mut self,
         expr: &HirExpression,
@@ -637,6 +693,8 @@ impl<'a> HirAspectCollector<'a> {
         );
     }
 
+    /// Record one translated function or named gate hole; methods nested in other
+    /// item kinds are not independently classified by `visit_item`.
     fn record_gate_purity(&mut self, item: &HirItem, function: &crate::hir::HirFunction) {
         // Decline shapes (outside the v1 subset, or forms the gate itself
         // rejects) carry no purity obligation. A gate hole is a named
@@ -666,12 +724,13 @@ impl<'a> HirAspectCollector<'a> {
 }
 
 /// Admit a combine argument by shape: an inline additive closure, or a
-/// named function whose body the module proves is a single addition.
+/// local named function whose result expression is an addition with no float literal.
 ///
 /// A named path is admitted only after resolving it against the module's
 /// items: the low-level recognizer never trusts an uninspected path,
-/// because the proof claims the combine is addition and only the resolved
-/// body can establish that.
+/// because an unresolved function identity says nothing about its body.
+/// This helper does not verify parameter use, preceding statements, or the
+/// purity of addition operands; it is a shape filter, not a function-equivalence proof.
 fn is_additive_combine_in_program(expr: &HirExpression, hir: &HirModule) -> bool {
     let HirExpressionKind::Path(def_id) = expr.kind else {
         return is_additive_combine(expr);
@@ -687,9 +746,9 @@ fn is_additive_combine_in_program(expr: &HirExpression, hir: &HirModule) -> bool
         return false;
     };
 
-    // A block body is judged by its value: the tail expression, or the
-    // last `redde` statement when there is no tail. Scanning in reverse
-    // stops at the first value-producing statement either way.
+    // Prefer the tail expression, otherwise use the last top-level value-return.
+    // Other statements and earlier returns are not modeled here, so this check
+    // cannot on its own establish the named function's behavior on every path.
     if let Some(expr) = body.expr.as_deref() {
         return is_additive_body(expr);
     }
@@ -735,10 +794,13 @@ struct ExplicitVariantCoverage {
     /// Variants named by at least one arm pattern.
     covered_variants: FxHashSet<DefId>,
     /// Whether any arm used a non-variant pattern (wildcard, binding,
-    /// literal).
+    /// literal, or disjunction). Variant payload subpatterns are not inspected.
     has_non_variant_pattern: bool,
 }
 
+/// Deduplicate variant heads from all arm patterns. Reusing the semantic
+/// helper preserves alias/type-test head handling, but deliberately does not
+/// expand disjunctions or prove that a variant's payload domain is covered.
 fn explicit_variant_coverage(arms: &[HirCasuArm]) -> ExplicitVariantCoverage {
     let mut covered_variants = FxHashSet::default();
     let mut has_non_variant_pattern = false;

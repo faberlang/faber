@@ -61,13 +61,16 @@ pub use self::subchain_signatures::*;
 /// A refusal to derive a plan or signature from the supplied typed kernel facts.
 ///
 /// Causes include unresolved contracts, incompatible operand shapes, unsupported operations,
-/// resource-capacity limits, and conflicting recipes. The payload is explanatory text, not a
-/// stable diagnostic code or localized message; callers choose their own diagnostic category and
-/// preserve this detail as context. No partial plan is retained and no diagnostic is emitted.
+/// resource-capacity limits, and conflicting recipes. Callers choose their own diagnostic category
+/// and preserve the explanatory text as context. Producers may attach named facts so consumers can
+/// distinguish rejection causes without parsing that text. No partial plan is retained and no
+/// diagnostic is emitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanMappingError {
     /// Compiler-facing failure detail, not localized; empty text is allowed and displayed as-is.
     pub message: String,
+    /// Optional machine-readable facts, such as an issue, reason, or resource limit.
+    pub args: Vec<(&'static str, String)>,
 }
 
 impl PlanMappingError {
@@ -75,7 +78,15 @@ impl PlanMappingError {
     pub(crate) fn mapping(shape: impl Into<String>) -> Self {
         Self {
             message: shape.into(),
+            args: Vec::new(),
         }
+    }
+
+    /// Attach a machine-readable fact without changing the displayed detail.
+    #[must_use]
+    pub(crate) fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.args.push((name, value.into()));
+        self
     }
 }
 

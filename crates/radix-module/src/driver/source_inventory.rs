@@ -11,7 +11,10 @@
 //! read pack files or invoke a configured loader. Counting an existing AST performs no I/O and
 //! requires its matching interner. Ordered map keys give deterministic loss-report ordering.
 //! Each inventory's spans index its own peeled body; loss reports use the source inventory's
-//! first spans rather than positions in the emitted output.
+//! first spans rather than positions in the emitted output. The caller supplies the source reader
+//! session and a separate output-reader session when emission changes locale. The formatter's
+//! `check_structure` converts losses into `CODEGEN006` diagnostics and adjusts physical lines;
+//! this module only returns counts or loss records.
 
 use super::{ParsedSourceBody, Session, parse_frontend_source};
 use crate::diagnostics::{Diagnostic, Span};
@@ -34,6 +37,9 @@ pub(crate) struct InventoryEntry {
 /// member of a nested suite. Construct labels distinguish top-level kinds, hook kind/`all`
 /// posture, test names, and nested-suite names. Empty maps mean no counted constructs; they
 /// say nothing about semantic analysis. Identical suite paths aggregate into the same keys.
+/// Paths concatenate authored suite names with `/` without escaping, so they are descriptive
+/// grouping keys, not unique declaration identities. Only top-level suites start recursion;
+/// suites nested inside executable blocks are outside this inventory's coverage.
 pub(crate) type Inventory = BTreeMap<(String, String), InventoryEntry>;
 
 /// A construct whose count dropped between source and output.
@@ -53,13 +59,21 @@ pub(crate) struct LostConstruct {
 
 /// Parse `source` with the session's peeling and locale rules and count it.
 ///
+/// `source` is the complete in-memory document, including any frontmatter. `name` labels peeling
+/// and front-end diagnostics; it is not a request to open that source file. Locale resolution can
+/// still load a reader pack. Non-error front-end diagnostics are not retained on success, and no
+/// semantic analysis is run.
+///
 /// # Errors
 ///
-/// Returns the front-end diagnostics when the document does not lex and parse
-/// cleanly; the caller fails closed rather than skipping the comparison.
+/// Returns the accumulated front-end diagnostics for source peeling, reader-pack, lexing, or
+/// parsing failures. Any error diagnostic rejects the inventory, even if parser recovery returned
+/// a usable partial tree; comparing only recovered items could hide a dropped construct.
 pub(crate) fn parse_inventory(session: &Session, name: &str, source: &str) -> Result<Inventory, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let parsed = parse_frontend_source(session, name, source, &mut diagnostics);
+    // The general front end may retain clean items after a parse error. A preservation guard
+    // must refuse that partial view rather than treat the missing items as an empty inventory.
     if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(diagnostics);
     }
@@ -73,6 +87,13 @@ pub(crate) fn parse_inventory(session: &Session, name: &str, source: &str) -> Re
 ///
 /// `interner` must own the AST's symbols. Traversal preserves first-occurrence source spans
 /// but the resulting counts intentionally forget statement order and executable body content.
+/// Top-level declarations are grouped by kind, not name; named suite members are grouped by
+/// their resolved text, so inventories parsed with different interners can still be compared.
+///
+/// # Panics
+///
+/// Panics if a visited suite or test name is outside `interner`. A foreign in-range symbol is
+/// not detected and may silently select the wrong grouping key.
 pub(crate) fn inventory(program: &Program, interner: &Interner) -> Inventory {
     let mut inv = Inventory::new();
     for stmt in &program.statements {
@@ -87,8 +108,10 @@ pub(crate) fn inventory(program: &Program, interner: &Interner) -> Inventory {
 /// Report every construct the output carries fewer times than the source.
 ///
 /// One-sided on purpose: a construct the emitter adds is a meaning question
-/// the HIR fingerprint already owns. Returns one record per decreased key, in map order,
-/// with the source's first span. An empty result means no count decreased, not equivalence.
+/// the HIR fingerprint already owns. Returns one record per decreased key, ordered lexically by
+/// suite path and then construct label, not by source location. Each record uses the source's
+/// first span. An empty result means no count decreased, not equivalence; the caller must ensure
+/// that both maps used this module's same key conventions.
 pub(crate) fn lost(source: &Inventory, output: &Inventory) -> Vec<LostConstruct> {
     source
         .iter()

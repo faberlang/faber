@@ -1,21 +1,29 @@
-//! Static CLI entry descriptor: the encoder for the versioned `FCLI` wire
-//! format.
+//! Encode normalized CLI metadata as a versioned, target-neutral `FCLI` descriptor.
+//!
+//! The input is an admitted `CliProgram`, not syntax or HIR. The encoder owns byte
+//! layout; the consuming host runtime owns argv parsing and decoding. With `mir-llvm`,
+//! this file also builds ordered argument-record metadata for emitted adapter code.
+//! Neither path performs semantic analysis, evaluates defaults, or parses argv.
 //
-// Wire counts are u8/u16 by format contract; truncation is intentional and
-// bounded by CLI schema validation before encode.
+// Narrow wire prefixes are part of the existing layout, not checked conversions.
+// Callers must bound values before encoding; CLI extraction does not enforce these
+// wire-size limits. Every record and string payload is still appended in full.
 #![allow(clippy::cast_possible_truncation)]
 //!
-//! The compiler serializes the analyzed [`CliProgram`] facts into a
-//! compact, deterministic, target-neutral byte string that the LLVM host
-//! runtime parses argv against at process start. CLI metadata is generated
-//! from the analyzed CLI model — never reparsed from source — and no CLI
-//! logic is keyed by fixture path.
+//! Output is an owned byte vector, with deterministic field order and no padding.
+//! Input vectors retain their order; global and local surfaces remain separate in
+//! the descriptor. Symbols, spans, module paths, and root argument-binding names
+//! are not serialized. The optional LLVM plan separately retains binding/function
+//! symbols, which must belong to the same interner as the MIR adapter's metadata.
 //!
-//! Ownership is split by design: this crate owns only the encoder; the
-//! Faber LLVM host runtime (its `cli` module) owns the decoder and is the
-//! decode authority for this format. The wire format is pinned here by the
-//! byte layout below and the golden byte fixtures in the companion tests,
-//! so an encoder change that would break the host fails loudly.
+//! No diagnostics, files, processes, or input mutation occur here. There is no
+//! fallible encoding result: strings and vector counts must fit their wire widths.
+//! Oversized lengths narrow modulo the prefix width while their payloads remain
+//! complete, so this API can produce an undecodable stream if callers omit bounds.
+//! Encoder-side golden tests pin selected layouts, not decoder compatibility or
+//! runtime behavior; parity with the host decoder is not verified by this encoder.
+//! The driver owns admission and target emission; source-leaf conversion instead
+//! lives in `crate::codegen::cli_ir`.
 //!
 //! Byte format (v1):
 //! ```text
@@ -39,7 +47,11 @@
 //! ```
 //!
 //! `str` is a u16 little-endian length followed by UTF-8 bytes. Integer
-//! payloads are i64 little-endian; floats are f64 little-endian.
+//! payloads are i64 little-endian; floats are f64 little-endian. Boolean values
+//! and presence markers use one byte, `0` or `1`. Every string's UTF-8 byte length
+//! and every u16 record count must be at most 65,535; path-segment and alias counts
+//! must be at most 255. `None` writes a zero presence/tag byte; `Some("")` instead
+//! writes presence followed by a zero-length string. Empty vectors write zero counts.
 
 use crate::cli::{CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType};
 #[cfg(feature = "mir-llvm")]
@@ -48,8 +60,9 @@ use radix_mir_llvm::{CliAdapterField, CliAdapterPlan, CliRecordFunction};
 /// Current static CLI descriptor version.
 ///
 /// Written into every descriptor header. Any layout change that the host
-/// decoder cannot read must bump this so old bytes are refused by version,
-/// not misparsed; the golden fixtures pin the current layout.
+/// decoder cannot read requires a coordinated version change. This encoder only
+/// writes the version; checking or refusing it belongs to the decoder. Golden
+/// fixtures pin the current header and selected record layouts.
 pub const CLI_DESCRIPTOR_VERSION: u8 = 1;
 
 // Magic bytes opening every descriptor; the host refuses anything else.
@@ -68,9 +81,9 @@ pub mod tags {
     pub const FRACTUS: u8 = 2;
     /// `bivalens` (boolean).
     pub const BIVALENS: u8 = 3;
-    /// `octeti` (byte string).
+    /// Byte-list CLI category (`lista<b8>`), retaining the historical `octeti` tag.
     pub const OCTETI: u8 = 4;
-    /// `ignotum` (unknown/unit).
+    /// `ignotum` CLI category; parsing support is the consumer's responsibility.
     pub const IGNOTUM: u8 = 5;
     /// `lista textus` (list of text).
     pub const LISTA_TEXTUS: u8 = 6;
@@ -93,8 +106,8 @@ pub mod default_tags {
     pub const BOOL: u8 = 3;
     /// `nil` default (no payload).
     pub const NIL: u8 = 4;
-    /// Default authored as an expression, carried verbatim as source text
-    /// (`str` payload; the host does not evaluate it).
+    /// Non-literal default captured as expression debug text (`str` payload).
+    /// This is not portable source code; encoding it does not evaluate the default.
     pub const EXPR: u8 = 5;
 }
 
@@ -111,17 +124,24 @@ pub mod exit_tags {
     pub const BINDING: u8 = 2;
     /// Exit code read from an object field (two `str` payloads).
     pub const FIELD: u8 = 3;
-    /// Exit policy exists but is unsupported on this target (no payload).
+    /// An exit expression exists but extraction could not reduce it (no payload).
+    /// This sentinel records extraction limits, not a target-availability decision.
     pub const UNSUPPORTED: u8 = 4;
 }
 
 /// Serialize an analyzed [`CliProgram`] into the versioned static descriptor.
 ///
-/// Deterministic: fixed field order and the layout above mean the same
-/// program always encodes to the same bytes (pinned by the golden byte
-/// fixtures). Counts and path/alias lengths are truncated to their wire
-/// widths (u16/u8) by format contract — CLI analysis bounds them before
-/// encode, and this encoder does not re-check.
+/// Preserves vector order and writes the same bytes for the same input, including
+/// floating-point payload bits. `NotCli` uses the same mode byte as `SingleCommand`;
+/// the descriptor therefore cannot recover that distinction. Absent metadata and
+/// explicit empty strings/default-nil values retain distinct encodings.
+///
+/// Callers must establish CLI admission and bound every string byte length and
+/// record count to u16, and every command path/alias count to u8. This function
+/// checks neither condition and returns no encoding error. Oversized prefixes wrap
+/// while all payload bytes/records are appended, potentially corrupting the stream.
+/// CLI extraction does not establish those size bounds. No interner is needed for
+/// serialization because the wire stores spellings rather than symbol IDs.
 #[must_use]
 pub fn serialize_cli_descriptor(program: &CliProgram) -> Vec<u8> {
     let mut writer = DescrWriter::default();
@@ -153,8 +173,8 @@ pub fn serialize_cli_descriptor(program: &CliProgram) -> Vec<u8> {
     writer.finish()
 }
 
-// Field order below is the wire order documented in the module header;
-// the host decoder reads exactly this sequence.
+/// Encode an absent exit separately from the explicit unreduced-expression sentinel.
+/// Binding/field payloads are names, not resolved values or executable expressions.
 fn write_exit(writer: &mut DescrWriter, exit: Option<&CliExit>) {
     match exit {
         None => writer.u8(exit_tags::NONE),
@@ -175,8 +195,9 @@ fn write_exit(writer: &mut DescrWriter, exit: Option<&CliExit>) {
     }
 }
 
-// Option record: type tag, flag byte, optional short/long/description,
-// optional default, then the binding name (always present).
+/// Encode options in producer order: type, flag posture, optional spellings/help,
+/// optional default, then binding. Global posture is carried by the containing list,
+/// not a record bit; symbol identity and source span are deliberately not on the wire.
 fn write_options(writer: &mut DescrWriter, options: &[CliOption]) {
     writer.u16(options.len() as u16);
     for option in options {
@@ -190,8 +211,9 @@ fn write_options(writer: &mut DescrWriter, options: &[CliOption]) {
     }
 }
 
-// Operand record: type tag, rest byte, optional description, optional
-// default, then the binding name.
+/// Encode ordered positional declarations: type, rest posture, optional help/default,
+/// then binding. Do not reorder these records: the runtime consumes positional values
+/// according to this sequence. Their spans and symbols are not serialized.
 fn write_operands(writer: &mut DescrWriter, operands: &[CliOperand]) {
     writer.u16(operands.len() as u16);
     for operand in operands {
@@ -203,9 +225,10 @@ fn write_operands(writer: &mut DescrWriter, operands: &[CliOperand]) {
     }
 }
 
-// Command record: u8 path-segment count + segments, u8 alias count +
-// aliases, optional description, function name, optional args binding,
-// then the command's own options and operands.
+/// Encode a command's route/aliases before its dispatch name and local surface.
+/// Paths and aliases use u8 counts, while their individual strings use u16 byte lengths.
+/// A missing argument binding is a zero presence byte, not an empty record declaration;
+/// module provenance and function symbols stay outside this portable descriptor.
 fn write_command(writer: &mut DescrWriter, command: &CliCommand) {
     writer.u8(command.path.len() as u8);
     for segment in &command.path {
@@ -222,7 +245,8 @@ fn write_command(writer: &mut DescrWriter, command: &CliCommand) {
     write_operands(writer, &command.operands);
 }
 
-// One tag byte per CLI type; renumbering is a wire-format break.
+/// Project CLI types onto stable wire tags, not semantic type-arena IDs.
+/// Exhaustive matching requires new source variants to choose an encoding explicitly.
 fn cli_type_tag(ty: &CliType) -> u8 {
     match ty {
         CliType::Textus => tags::TEXTUS,
@@ -245,7 +269,16 @@ fn cli_type_tag(ty: &CliType) -> u8 {
 /// bytes as a constant and generates the adapter that fills each record
 /// from the runtime's parsed argv values. Only commands with an
 /// `argumenta` binding carry a record surface; dispatch-only commands stay
-/// out of the record plan.
+/// out of the record plan. The entry record is always present, even with no fields;
+/// its `function: None` denotes the entry, not a missing analysis result. All commands
+/// remain in the dispatch-symbol vector in descriptor order, including those omitted
+/// from record initialization.
+///
+/// Function and binding symbols are copied without re-interning; they must match
+/// the consuming MIR metadata's interner. Fields are global-then-local options,
+/// followed by global-then-local operands, matching argument-record construction in
+/// semantic lowering. This pure builder validates neither symbols nor field types
+/// and inherits `serialize_cli_descriptor`'s admission and wire-size preconditions.
 #[cfg(feature = "mir-llvm")]
 #[must_use]
 pub fn build_cli_adapter_plan(program: &CliProgram) -> CliAdapterPlan {
@@ -290,10 +323,11 @@ pub fn build_cli_adapter_plan(program: &CliProgram) -> CliAdapterPlan {
     }
 }
 
-// Field order must match the record type CLI analysis builds: options
-// before operands, global before local. `optional` marks an option carrier
-// (no default and not a flag); `list` marks an array carrier (rest operand
-// or a `lista` type).
+/// Match semantic argument-record field order rather than descriptor list order.
+/// Options without defaults that are not flags use an optional carrier; their
+/// `list` bit is always false here. Operands are never marked optional, and their
+/// `list` bit is set for a rest capture or either explicitly listed CLI list type.
+/// These are adapter conventions, not a fresh derivation from semantic field types.
 #[cfg(feature = "mir-llvm")]
 fn cli_record_fields<'a>(
     options: impl Iterator<Item = &'a CliOption> + 'a,
@@ -320,9 +354,11 @@ fn cli_record_fields<'a>(
 }
 
 /// Byte-append encoder for the descriptor; every method writes exactly one
-/// wire field, at the widths the module header documents.
+/// wire field, at the widths the module header documents. It performs no bounds
+/// checks or padding; callers must obey wire limits before appending payloads.
 #[derive(Default)]
 struct DescrWriter {
+    /// Append-only wire bytes; finalization moves them without adding a trailer.
     bytes: Vec<u8>,
 }
 
@@ -347,13 +383,14 @@ impl DescrWriter {
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
-    // str = u16 little-endian byte length + UTF-8 bytes.
+    /// Prefix UTF-8 bytes with a narrowed u16 byte count, not a character count.
+    /// The full payload is appended even if the count overflows; callers must bound it.
     fn string(&mut self, value: &str) {
         self.u16(value.len() as u16);
         self.bytes.extend_from_slice(value.as_bytes());
     }
 
-    // Optional string = presence byte (0/1) then the string when present.
+    /// Preserve absence versus an explicitly empty string using a presence byte.
     fn opt_string(&mut self, value: Option<&String>) {
         match value {
             Some(value) => {
@@ -364,8 +401,8 @@ impl DescrWriter {
         }
     }
 
-    // Optional default = presence byte, payload tag, then the payload in
-    // the tag's fixed width (see `default_tags`).
+    /// Preserve no-default versus explicit nil with a presence byte before the tag.
+    /// Expression defaults remain descriptive bytes, never executable host code.
     fn opt_default(&mut self, value: Option<&CliDefault>) {
         match value {
             None => self.u8(0),
@@ -400,6 +437,7 @@ impl DescrWriter {
         }
     }
 
+    /// Transfer the completed buffer without validation or a trailing checksum.
     fn finish(self) -> Vec<u8> {
         self.bytes
     }

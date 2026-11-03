@@ -10,15 +10,21 @@
 //! return diagnostics without output. The lower-level `emit_from_analyzed` does
 //! not perform those round-trip checks and uses empty presentation data.
 //!
+//! Source preparation and analysis can read locale packs, imports, manifests,
+//! and embedded files. The checked route returns only a Faber body, not the
+//! input's frontmatter; product callers retain or reconstruct metadata before
+//! writing a document. Emission itself is HIR-to-source; MIR consumers and
+//! execution routes live elsewhere.
+//!
 //! `meaning` owns fingerprint comparison; `test_gate` adds reparsing and
-//! idempotency assertions. Source preparation and analysis can read locale packs,
-//! imports, manifests, and embedded files. This layer returns text in memory;
-//! writing files and choosing command-line policy belong to `faber`.
+//! idempotency assertions. A successful checked pass is not itself an
+//! idempotency assertion: that requires formatting the returned body again.
+//! Output writing, width wrapping, and command-line policy belong to `faber`.
 
 /// Analysis, HIR re-emission, and fail-closed round-trip validation.
 pub mod compile;
 mod meaning;
-/// Reusable syntax and idempotency checks for Faber re-emission tests.
+/// Public test-facing gates; returned strings describe failures without asserting.
 pub mod test_gate;
 
 /// Re-emission entry points and result carrier, defined in `compile`.

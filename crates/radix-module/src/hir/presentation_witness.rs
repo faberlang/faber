@@ -1,8 +1,18 @@
-//! Authored presentation witness reconciliation.
+//! Reconcile authored type-form witnesses with finalized semantic HIR.
 //!
-//! Split from the FHIR artifact serializer (`serialize.rs`) because the Faber
-//! formatter and the Faber target re-emit through the same reconciliation and
-//! must not need the `hir-fhir` artifact feature.
+//! Lowering records presentation before typechecking can refine type witnesses or rewrite an
+//! expression's carrier. This module inventories checkable type sites in HIR, repairs struct-field
+//! owner keys, and updates the matching forms in `HirPresentation`. It is shared by FHIR snapshot
+//! construction in `serialize` and Faber re-emission in `crate::codegen` and `crate::driver`;
+//! keeping it independent of `hir-fhir` lets formatting use the same rules without artifact codecs.
+//!
+//! HIR, presentation IDs, and the type arena must describe the same analyzed module. Only the
+//! sidecar is mutated: no semantic type is inferred, arena entry allocated, or HIR node rewritten.
+//! The site inventory mirrors `radix_hir_fhir`'s validator; it is not itself an integrity check.
+//! Unknown non-hole records remain for that validator to reject, while unknown inference holes
+//! are discarded because they encode no authored type spelling. No diagnostics, files, or
+//! processes are produced. Invalid visited type IDs can panic; callers must supply coherent
+//! arenas and terminating type/form nesting for the recursive reconciliation.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_item, walk_method, walk_pattern};
@@ -10,15 +20,21 @@ use radix_types::{AppliedArg, Type, TypeId, TypeTable};
 
 // ── Authored presentation witness reconciliation ─────────────────────────
 
-/// Reconcile authored type records with the finalized HIR type table before a
-/// FHIR artifact is written or a canonical Faber re-emission is revalidated.
+/// Reconcile authored type records before FHIR snapshotting or canonical Faber re-emission.
 ///
-/// Lowering records the source form before type checking can add a reference
-/// carrier or canonicalize an index expression. The HIR type at the same site
-/// is authoritative for the wire witness; the form head, path, and authored
-/// child order remain presentation data. Records whose owner is not present in
-/// the finalized HIR are left untouched so the artifact writer never hides a
-/// producer-side integrity defect.
+/// The caller supplies HIR, its presentation sidecar, and its finalized type arena from the same
+/// analysis. HIR's type at a registered site is authoritative. Forms retain authored path, labels,
+/// and child order where possible; semantic wrapper forms represent changed witnesses without
+/// inventing new authored syntax. Struct-field owners are remapped before the registry is built.
+///
+/// Unknown sites are retained unless the record is an inference hole, in which case it is removed.
+/// Duplicate records are not diagnosed or deduplicated. Completion does not prove that an artifact
+/// will validate, and callers that mutate a live sidecar receive no rollback or diagnostic bundle.
+/// Only `authored_types` changes; HIR and the type arena are borrowed without mutation.
+///
+/// # Panics
+///
+/// Panics if a type ID followed while reconciling a registered form is outside `types`.
 #[doc(hidden)]
 pub(crate) fn normalize_presentation_witnesses(
     hir: &radix_hir::HirModule,
@@ -71,14 +87,23 @@ fn remap_struct_field_sites(hir: &radix_hir::HirModule, presentation: &mut radix
     }
 }
 
+/// First-witness inventory of authored type slots that the current HIR can support.
+///
+/// Match the inventory in `radix_hir_fhir/src/validate.rs` when adding a site: normalizing a slot
+/// the decoder cannot recognize would produce a record that can be written but not loaded.
 #[derive(Default)]
 struct TypeSiteRegistry {
+    /// Owner/slot keys map to type IDs in the caller's unchanged arena.
     sites: FxHashMap<radix_hir::HirTypeSite, TypeId>,
+    /// Enclosing expression for pattern-owned slots; `None` outside an expression subtree.
     current_expr: Option<radix_hir::HirId>,
+    /// Rewritten constructors whose authored ascription slots must survive carrier changes.
     inferred_constructor_ids: FxHashSet<radix_hir::HirId>,
 }
 
 impl TypeSiteRegistry {
+    /// Inventory HIR slots, then add typed discards that exist only in presentation.
+    /// Discards without a type provide no witness and therefore contribute no registry entry.
     fn build(hir: &radix_hir::HirModule, presentation: &radix_hir::HirPresentation) -> Self {
         let mut registry = Self::default();
         registry
@@ -99,6 +124,8 @@ impl TypeSiteRegistry {
     }
 }
 
+/// Keep the first witness for a site; conflicting repeats remain a producer concern.
+/// Converted ordinals saturate at `u32::MAX`; callers must keep child lists within that namespace.
 fn register_site(
     sites: &mut FxHashMap<radix_hir::HirTypeSite, TypeId>,
     owner: radix_hir::HirOwnerRef,
@@ -110,6 +137,8 @@ fn register_site(
         .or_insert(ty);
 }
 
+/// Parameters own their slots; return and error channels belong to the callable definition.
+/// A CLI-rest parameter follows ordinary parameters, and absent exit annotations add no site.
 fn register_function_sites(
     sites: &mut FxHashMap<radix_hir::HirTypeSite, TypeId>,
     owner: radix_hir::DefId,
@@ -139,6 +168,8 @@ fn register_function_sites(
     }
 }
 
+/// Use each annotation's ordinal but count only type-valued fields within that annotation.
+/// Non-type fields must not shift type-slot keys relative to lowering and wire validation.
 fn register_annotation_sites(
     sites: &mut FxHashMap<radix_hir::HirTypeSite, TypeId>,
     owner: radix_hir::HirOwnerRef,
@@ -164,6 +195,8 @@ fn register_annotation_sites(
 }
 
 impl HirVisitor for TypeSiteRegistry {
+    /// Capture declaration-owned types that structural walkers do not dereference.
+    /// Children still need descent for local, method, and expression-owned type sites.
     fn visit_item(&mut self, item: &radix_hir::HirItem) {
         let owner = radix_hir::HirOwnerRef::Def(item.def_id);
         register_annotation_sites(&mut self.sites, owner.clone(), &item.annotations);
@@ -247,12 +280,14 @@ impl HirVisitor for TypeSiteRegistry {
         walk_item(self, item);
     }
 
+    /// Methods own their callable slots independently of the enclosing struct's field slots.
     fn visit_method(&mut self, method: &radix_hir::HirMethod) {
         register_function_sites(&mut self.sites, method.def_id, &method.func);
         register_annotation_sites(&mut self.sites, radix_hir::HirOwnerRef::Def(method.def_id), &method.annotations);
         walk_method(self, method);
     }
 
+    /// A local contributes a declared slot only when its optional HIR type is present.
     fn visit_local(&mut self, local: &radix_hir::HirLocal) {
         if let Some(ty) = local.ty {
             register_site(
@@ -265,6 +300,8 @@ impl HirVisitor for TypeSiteRegistry {
         radix_hir::visit::walk_local(self, local);
     }
 
+    /// Inventory expression-specific slots and make this expression the owner of nested patterns.
+    /// Several authored constructs share a carrier, so one witness can support several slot kinds.
     fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
         let previous = self.current_expr.replace(expr.id);
         match &expr.kind {
@@ -368,9 +405,12 @@ impl HirVisitor for TypeSiteRegistry {
             _ => {}
         }
         walk_expr(self, expr);
+        // A child expression must not steal ownership of patterns later visited in its parent.
         self.current_expr = previous;
     }
 
+    /// Type-test patterns share their enclosing expression's single pattern-type slot.
+    /// With no expression owner the pattern contributes no site; nested patterns still descend.
     fn visit_pattern(&mut self, pattern: &radix_hir::HirPattern) {
         if let (Some(owner), radix_hir::HirPattern::TypeTest { ty, .. }) = (self.current_expr, pattern) {
             register_site(
@@ -384,6 +424,12 @@ impl HirVisitor for TypeSiteRegistry {
     }
 }
 
+/// Rebind a form to the semantic witness, then reconcile only its existing authored children.
+///
+/// A newly introduced reference wraps the former form rather than replacing its authored head.
+/// Positional reconciliation considers type arguments only; record fields use labels instead.
+/// Missing children and unsupported type shapes are not repaired here, and only tensor shapes
+/// have their existing size child updated. The artifact validator owns full shape/arity checks.
 fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, types: &TypeTable) {
     let recorded = form.ty;
     if let Type::Ref(_, inner) = types.get(expected)
@@ -424,6 +470,7 @@ fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, type
             normalize_type_args(form, &[*key, *value], types);
         }
         Type::Option(inner) => {
+            // An optional form can carry no explicit type child; do not invent source syntax.
             if form
                 .args
                 .iter()
@@ -459,6 +506,7 @@ fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, type
     }
 }
 
+/// Normalize the first type child, ignoring size children and leaving an absent child absent.
 fn normalize_first_type_arg(form: &mut radix_hir::HirTypeForm, expected: TypeId, types: &TypeTable) {
     if let Some(radix_hir::HirTypeFormArg::Type(child)) = form
         .args
@@ -481,6 +529,8 @@ fn is_named_witness(types: &TypeTable, ty: TypeId) -> bool {
     )
 }
 
+/// Preserve a named constructor or transparent function-alias head when the witness changes.
+/// Other changed children keep their original spelling under a semantic wrapper before recursion.
 fn normalize_type_form_arg(child: &mut radix_hir::HirTypeForm, expected: TypeId, types: &TypeTable) {
     if child.ty != expected {
         let named_function_alias = matches!(
@@ -505,6 +555,8 @@ fn normalize_type_form_arg(child: &mut radix_hir::HirTypeForm, expected: TypeId,
     normalize_type_form(child, expected, types);
 }
 
+/// Pair authored type children with semantic type arguments, excluding size arguments.
+/// `zip` deliberately leaves unmatched children alone; this is reconciliation, not arity repair.
 fn normalize_type_args(form: &mut radix_hir::HirTypeForm, expected: &[TypeId], types: &TypeTable) {
     for (child, expected) in form
         .args
@@ -519,6 +571,8 @@ fn normalize_type_args(form: &mut radix_hir::HirTypeForm, expected: &[TypeId], t
     }
 }
 
+/// Replace the first existing size witness without appending a missing authored argument.
+/// Named applications receive missing size arguments separately in the FHIR snapshot adapter.
 fn normalize_size_arg(form: &mut radix_hir::HirTypeForm, expected: radix_types::IndexId) {
     if let Some(radix_hir::HirTypeFormArg::Size(index)) = form
         .args
