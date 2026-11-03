@@ -209,12 +209,11 @@ fn duplicate_route_diagnostic(
 ) -> Diagnostic {
     let first_line = source_line(&first.origin.path, first.export.span.start);
     let second_source = read_source(&second_origin.path);
+    let second_line = second_source.as_ref().and_then(|(raw, offset)| {
+        source_byte_offset(*offset, second.span.start).map(|byte| line_of(raw, byte))
+    });
     let first_label = first.origin.display(first_line);
-    let second_label = second_origin.display(
-        second_source
-            .as_ref()
-            .map(|(raw, offset)| line_of(raw, offset + second.span.start as usize)),
-    );
+    let second_label = second_origin.display(second_line);
     let mut diagnostic = Diagnostic::error(format!(
         "route '{}' is served by both {first_label} and {second_label}",
         second.route
@@ -228,13 +227,17 @@ fn duplicate_route_diagnostic(
     .with_arg("second", second_label);
     let file = second_origin.path.display().to_string();
     diagnostic = match &second_source {
-        Some((raw, offset)) => {
-            let span = radix_module::lexer::Span::new(
-                second.span.start + *offset as u32,
-                second.span.end + *offset as u32,
-            );
-            diagnostic.with_source_context(&file, raw, span)
-        }
+        Some((raw, offset)) => match (
+            offset.checked_add(second.span.start),
+            offset.checked_add(second.span.end),
+        ) {
+            (Some(start), Some(end)) => diagnostic.with_source_context(
+                &file,
+                raw,
+                radix_module::lexer::Span::new(start, end),
+            ),
+            _ => diagnostic.with_file(file),
+        },
         None => diagnostic.with_file(file),
     };
     diagnostic
@@ -243,17 +246,24 @@ fn duplicate_route_diagnostic(
 /// Raw file text plus the byte offset of the peeled body (spans are
 /// body-relative). An unreadable/non-UTF-8 file yields `None`; a peeling failure keeps the raw file
 /// with offset zero so diagnostic rendering remains best effort rather than masking the duplicate.
-fn read_source(path: &Path) -> Option<(String, usize)> {
+fn read_source(path: &Path) -> Option<(String, u32)> {
     let raw = std::fs::read_to_string(path).ok()?;
     let offset = radix_module::driver::peel_raw_source(&path.display().to_string(), &raw)
         .ok()
-        .map_or(0, |peeled| peeled.body_byte_offset as usize);
+        .map_or(0, |peeled| peeled.body_byte_offset);
     Some((raw, offset))
+}
+
+/// Add a body-relative span to the peeled-body offset without wrapping the source location.
+fn source_byte_offset(peeled_body_start: u32, body_relative_offset: u32) -> Option<usize> {
+    usize::try_from(peeled_body_start.checked_add(body_relative_offset)?).ok()
 }
 
 /// Convert a body-relative byte position to a one-based raw-source line when text is available.
 fn source_line(path: &Path, body_offset: u32) -> Option<usize> {
-    read_source(path).map(|(raw, offset)| line_of(&raw, offset + body_offset as usize))
+    read_source(path).and_then(|(raw, offset)| {
+        source_byte_offset(offset, body_offset).map(|byte| line_of(&raw, byte))
+    })
 }
 
 /// Count newline bytes through a clamped byte position; no UTF-8 character boundary is required.
