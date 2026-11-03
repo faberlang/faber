@@ -1922,13 +1922,16 @@ impl<'a> MirLowerer<'a> {
             }
         }
         builder.bound_methods = self.bound_method_targets(&callable.type_params);
+        let mut lane_form_failed = false;
         let (body, cli_args) = match &config.target {
             CallableLoweringTarget::Function(function) => {
                 for param in &function.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
                 if let Some(body) = function.body.as_ref() {
+                    let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body);
+                    lane_form_failed = builder.errors.len() > errors_before;
                 }
                 if function.nucleum_fragment {
                     for (def_id, name, ty, span) in inherited_lane_binding_locals(function, self.unit.resolver) {
@@ -1943,13 +1946,18 @@ impl<'a> MirLowerer<'a> {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
                 if let Some(body) = method.func.body.as_ref() {
+                    let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body);
+                    lane_form_failed = builder.errors.len() > errors_before;
                 }
                 (method.func.body.as_ref(), None)
             }
         };
 
+        // A rejected lane form is already the actionable body error. Do not lower its unusable
+        // region into MIR and append secondary missing-carrier diagnostics.
         let blocks = match body {
+            Some(_) if lane_form_failed => Vec::new(),
             Some(body) => builder.lower_body_with_cli_args(body, cli_args),
             None => Vec::new(),
         };
