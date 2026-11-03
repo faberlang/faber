@@ -7,7 +7,7 @@ use crate::device_program::{
     KernelLaunchPlan,
 };
 use crate::kernel_plan::{
-    CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
+    CausalMaskedSoftmaxPlan, CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
     MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,
     MatMulSharedMemory, OobPaddingPolicy, ReduceOp, ReductionPlan, RmsNormalizationPlan, RowOpDims,
     SharedMemoryLayout, TRANSPOSE_WORKGROUP_X, TransposePlan,
@@ -263,6 +263,75 @@ fn rowop_runtime_geometry() {
             block: [row_workgroup.x, 1, 1],
         })
     );
+}
+
+#[test]
+fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
+    use crate::kernel_plan::RowOpClass;
+    use MirKernelResourceAccess::{Read, Write};
+
+    let runtime = unit(
+        CollectionKernelPlan::CausalMaskedSoftmax(CausalMaskedSoftmaxPlan {
+            dims: RowOpDims::Runtime {
+                class: RowOpClass::Generic1D,
+            },
+            rows: 0,
+            cols: 0,
+        }),
+        vec![resource(0, Read, None), resource(1, Write, None)],
+    );
+    assert_eq!(
+        geometry_for_call(&runtime, &[vec![2, 3], vec![2, 3]]),
+        Ok(CallGeometry {
+            grid: [6, 1, 1],
+            block: [1, 1, 1],
+        })
+    );
+    let mut stale_row_workgroup = runtime.clone();
+    stale_row_workgroup.launch.workgroup = MirWorkgroupSize {
+        x: crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
+        y: 1,
+        z: 1,
+    };
+    assert_eq!(
+        geometry_for_call(&stale_row_workgroup, &[vec![2, 3], vec![2, 3]]),
+        Ok(CallGeometry {
+            grid: [1, 1, 1],
+            block: [crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X, 1, 1],
+        })
+    );
+
+    let lanes = crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X;
+    let mut reduced = unit(
+        CollectionKernelPlan::CausalMaskedSoftmax(CausalMaskedSoftmaxPlan {
+            dims: RowOpDims::Literal {
+                rows: 36,
+                width: 36,
+            },
+            rows: 36,
+            cols: 36,
+        }),
+        vec![
+            resource(0, Read, Some(vec![36, 36])),
+            resource(1, Write, Some(vec![36, 36])),
+        ],
+    );
+    reduced.launch.workgroup = MirWorkgroupSize {
+        x: lanes,
+        y: 1,
+        z: 1,
+    };
+    let expected = CallGeometry {
+        grid: [36, 1, 1],
+        block: [lanes, 1, 1],
+    };
+    let shapes = [vec![36, 36], vec![36, 36]];
+    assert_eq!(geometry_for_call(&reduced, &shapes), Ok(expected));
+    assert_eq!(
+        launch_stages_for_call(&reduced, &shapes),
+        Ok(LaunchStages::Single(expected))
+    );
+    assert!(geometry_for_call(&reduced, &[vec![36, 36], vec![36, 35]]).is_err());
 }
 
 #[test]
