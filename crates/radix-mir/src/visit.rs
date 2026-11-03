@@ -1,23 +1,27 @@
-//! Read-only MIR visitor traits plus CFG edge helpers.
+//! Read-only traversal of MIR storage and enumeration of explicit control-flow edges.
 //!
-//! WHY: MIR is stored as functions containing ordered blocks, statements, and
-//! terminators. Structural walks should follow that storage order; CFG walks
-//! should use explicit successor helpers so loops and shared targets do not
-//! cause accidental recursive revisits.
+//! The node model in [`crate::nodes`] owns functions, blocks, and operands; this module
+//! owns their recursive traversal order. Walks borrow those nodes without consulting a
+//! type table, interner, layout table, or validation context. IDs remain opaque leaves:
+//! value references do not revisit definitions, and callees do not revisit functions.
 //!
-//! TRAVERSAL CONTRACT
-//! ==================
-//! Visitors walk the tree-shaped storage view, not the control-flow graph.
-//! `visit_function` visits params, locals, temps, then blocks in vector order;
-//! `visit_block` visits statements before the terminator. Branch targets are
-//! not recursively followed by terminator visitors. CFG consumers should call
-//! `terminator_successors` and manage reachability, deduplication, and worklists
-//! themselves.
+//! Default visitors scan every stored function and block, including unreachable blocks.
+//! Within a function, declarations precede blocks; block statements precede their terminator.
+//! This is structural order, not execution order: statement destinations precede inputs,
+//! and both coalesce alternatives are visited. Terminator targets are not recursively followed.
+//! CFG analyses use [`terminator_successors`] with their own reachability and visited sets.
 //!
-//! Both traits borrow the MIR they walk; no walk here mutates the program or
-//! allocates visitor state of its own. The `walk_*` and `try_walk_*` functions
-//! are the single shared body per node kind, so the infallible and fallible
-//! orders cannot drift apart.
+//! Override a `visit_*` hook to observe or prune a node. Call its matching `walk_*` or
+//! `try_walk_*` function to resume default descent without invoking that same hook again.
+//! The fallible and infallible walkers are separate implementations intended to retain
+//! matching child coverage and order; representation changes must update both.
+//!
+//! Traversal neither validates MIR nor establishes a proof for execution; that boundary
+//! belongs to [`crate::validate`]. These walkers do not resolve IDs or reject malformed
+//! relationships. Fallible walks return the first callback error without undoing earlier
+//! callback effects. The walkers themselves only borrow data; successor enumeration
+//! constructs a vector. Diagnostics, other state, I/O, and panics in callbacks belong to
+//! the visitor implementation, not this traversal layer.
 
 use super::nodes::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBlock, MirBlockId, MirCallee,
@@ -26,126 +30,150 @@ use super::nodes::{
     MirTerminator, MirTerminatorKind, MirValue, MirValueKind,
 };
 
-/// Infallible read-only visitor over MIR storage order.
+/// Read-only hooks for inspecting MIR in structural storage order.
 ///
-/// Override the methods where a pass needs to observe a node. The default
-/// methods walk children but do not maintain CFG state or revisit target blocks.
+/// Defaults descend through owned children; declaration hooks are no-ops. Override the
+/// narrowest hook needed, then call its matching `walk_*` function to include children.
+/// Omitting that call prunes the subtree. Calling the same `visit_*` method instead
+/// would re-enter the override, not the default implementation.
+///
+/// The visitor may accumulate its own state, but cannot rewrite nodes through these
+/// shared references. Traversal does not track reachability, distinguish read places
+/// from write destinations, or resolve referenced IDs. Inspect the containing statement
+/// or terminator when a pass needs that context. There is no error return channel;
+/// implementations that accumulate diagnostics must retain them in visitor state.
 pub trait MirVisitor: Sized {
-    /// Visit every function of the program, in vector order.
+    /// Visit each stored function in vector order, without filtering for reachability.
+    /// An empty program invokes no function hooks.
     fn visit_program(&mut self, program: &MirProgram) {
         walk_program(self, program);
     }
 
-    /// Visit a function's parameters, locals, temps, then blocks, in storage
-    /// order.
+    /// Visit parameters, declared locals, temporaries, then blocks, each in vector
+    /// order. Signature types and metadata have no separate hooks; inspect them here.
     fn visit_function(&mut self, function: &MirFunction) {
         walk_function(self, function);
     }
 
-    /// Visit one function parameter, in declaration order.
+    /// Observe a parameter declaration; the default is a no-op, including for its
+    /// type, local ID, mode, and name. The function walker preserves parameter order.
     fn visit_param(&mut self, _param: &MirParam) {}
 
-    /// Visit one declared local, in declaration order (parameters are
-    /// separate).
+    /// Observe a declared local; the default is a no-op. Parameters have their own
+    /// hook and are not synthesized as local declarations by the function walker.
     fn visit_local(&mut self, _local: &MirLocal) {}
 
-    /// Visit one compiler temp, in allocation order.
+    /// Observe a temporary declaration; the default is a no-op. The function walker
+    /// uses vector order, not an ordering inferred from temporary IDs or uses.
     fn visit_temp(&mut self, _temp: &MirTemp) {}
 
-    /// Visit a block's statements in order, then its terminator.
+    /// Visit statements in vector order, then the terminator exactly once.
+    /// An empty statement vector still visits the terminator, not its target blocks.
     fn visit_block(&mut self, block: &MirBlock) {
         walk_block(self, block);
     }
 
-    /// Visit one statement; the default walks its children without crossing
-    /// block boundaries.
+    /// Visit a statement's destination, if present, before its value, callee, or
+    /// aggregate inputs. This structural order is not a runtime evaluation schedule;
+    /// see [`walk_stmt`] for the child order of each statement form.
     fn visit_stmt(&mut self, stmt: &MirStatement) {
         walk_stmt(self, stmt);
     }
 
-    /// Visit one terminator; the default walks its operands and places but
-    /// never follows successor blocks.
+    /// Visit a terminator's operands and destination places, not successor blocks
+    /// or switch-case constants. See [`walk_terminator`] for `TryCall` child order.
     fn visit_terminator(&mut self, terminator: &MirTerminator) {
         walk_terminator(self, terminator);
     }
 
-    /// Visit one computed value; the default walks its operands or nested
-    /// option operation.
+    /// Visit a computed value's input operands or nested option operation.
+    /// Binary inputs are visited left before right; the result ID and type are metadata.
     fn visit_value(&mut self, value: &MirValue) {
         walk_value(self, value);
     }
 
-    /// Visit one operand; the default descends into place operands only.
+    /// Visit an operand, descending only into a place operand's projections.
+    /// Temp IDs, value IDs, and constants are leaves; definitions are not followed.
     fn visit_operand(&mut self, operand: &MirOperand) {
         walk_operand(self, operand);
     }
 
-    /// Visit one place; the default walks the index operands of its
-    /// projections.
+    /// Visit `Index` and `ProvenIndex` operands in projection-vector order.
+    /// The base ID and non-index selectors are leaves, even for a destination place.
     fn visit_place(&mut self, place: &MirPlace) {
         walk_place(self, place);
     }
 
-    /// Visit one callee; the default walks closure environments and
-    /// value-callee operands.
+    /// Visit a closure environment or value-callee operand. Direct function and
+    /// definition callees are leaves; their signatures and bodies are not followed.
     fn visit_callee(&mut self, callee: &MirCallee) {
         walk_callee(self, callee);
     }
 
-    /// Visit one runtime call; the default walks its arguments plus a
-    /// conversion's recovery value and struct defaults.
+    /// Visit arguments, then a conversion's optional recovery operand and stored
+    /// struct-default field operands. Missing recovery and empty defaults add no visits.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
         walk_runtime_call(self, call);
     }
 
-    /// Visit one aggregate; the default walks its field operands in
-    /// construction order.
+    /// Visit aggregate operands in field-vector order, including spreads and each
+    /// keyed entry's key before its value. Field names and aggregate types are leaves.
     fn visit_aggregate(&mut self, aggregate: &MirAggregate) {
         walk_aggregate(self, aggregate);
     }
 
-    /// Visit one option operation; the default walks its operands.
+    /// Visit an option operation's stored inputs, including both coalesce
+    /// alternatives. `None` has no children; traversal does not model lazy execution.
     fn visit_option_op(&mut self, op: &MirOptionOp) {
         walk_option_op(self, op);
     }
 
-    /// Visit one chain link; the default walks an index operand or a call
-    /// link's callee and arguments.
+    /// Visit a chain link's index, or its callee followed by arguments in vector
+    /// order. Field and variant-field links contain selectors only and are leaves.
     fn visit_option_chain_link(&mut self, link: &MirOptionChainLink) {
         walk_option_chain_link(self, link);
     }
 }
 
-/// Fallible read-only visitor over MIR storage order.
+/// Read-only hooks with the same default child coverage and order as [`MirVisitor`].
 ///
-/// The first returned error aborts traversal. This is useful for probes or
-/// emitters that stop at the first unsupported MIR shape, while validators that
-/// collect many diagnostics should usually keep their own error vector instead.
+/// Override a hook and call its matching `try_walk_*` function to retain descent;
+/// returning without that call prunes the subtree. A fully default visitor accepts
+/// every traversable shape: it performs no validation or type resolution.
+///
+/// The default walkers propagate the first callback error unchanged, skipping all
+/// later children and leaving earlier callback effects intact. `Ok(())` means only
+/// that every invoked hook succeeded, not that MIR is valid or a target supports it.
+/// Overrides must propagate errors themselves if they want the same stop policy.
+/// Analyses collecting multiple diagnostics can instead use [`MirVisitor`] and an
+/// error collection in visitor state.
 pub trait FallibleMirVisitor: Sized {
-    /// The error type this visitor fails with; the first error aborts the
-    /// walk.
+    /// Implementation-defined failure returned by a hook and propagated unchanged
+    /// by default walkers; there is no traversal-owned diagnostic or error wrapper.
     type Error;
 
-    /// Visit every function of the program, in vector order.
+    /// Visit each stored function in vector order, without filtering for reachability.
+    /// An empty program invokes no function hooks.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_program(&mut self, program: &MirProgram) -> Result<(), Self::Error> {
         try_walk_program(self, program)
     }
 
-    /// Visit a function's parameters, locals, temps, then blocks, in storage
-    /// order.
+    /// Visit parameters, declared locals, temporaries, then blocks, each in vector
+    /// order. Signature types and metadata have no separate hooks; inspect them here.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_function(&mut self, function: &MirFunction) -> Result<(), Self::Error> {
         try_walk_function(self, function)
     }
 
-    /// Visit one function parameter, in declaration order.
+    /// Observe a parameter declaration; the default is a no-op, including for its
+    /// type, local ID, mode, and name. The function walker preserves parameter order.
     ///
     /// # Errors
     /// Returns the implementor's error; the default leaf never fails.
@@ -153,8 +181,8 @@ pub trait FallibleMirVisitor: Sized {
         Ok(())
     }
 
-    /// Visit one declared local, in declaration order (parameters are
-    /// separate).
+    /// Observe a declared local; the default is a no-op. Parameters have their own
+    /// hook and are not synthesized as local declarations by the function walker.
     ///
     /// # Errors
     /// Returns the implementor's error; the default leaf never fails.
@@ -162,7 +190,8 @@ pub trait FallibleMirVisitor: Sized {
         Ok(())
     }
 
-    /// Visit one compiler temp, in allocation order.
+    /// Observe a temporary declaration; the default is a no-op. The function walker
+    /// uses vector order, not an ordering inferred from temporary IDs or uses.
     ///
     /// # Errors
     /// Returns the implementor's error; the default leaf never fails.
@@ -170,124 +199,136 @@ pub trait FallibleMirVisitor: Sized {
         Ok(())
     }
 
-    /// Visit a block's statements in order, then its terminator.
+    /// Visit statements in vector order, then the terminator exactly once.
+    /// An empty statement vector still visits the terminator, not its target blocks.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_block(&mut self, block: &MirBlock) -> Result<(), Self::Error> {
         try_walk_block(self, block)
     }
 
-    /// Visit one statement; the default walks its children without crossing
-    /// block boundaries.
+    /// Visit a statement's destination, if present, before its value, callee, or
+    /// aggregate inputs. This structural order is not a runtime evaluation schedule;
+    /// see [`walk_stmt`] for the child order of each statement form.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_stmt(&mut self, stmt: &MirStatement) -> Result<(), Self::Error> {
         try_walk_stmt(self, stmt)
     }
 
-    /// Visit one terminator; the default walks its operands and places but
-    /// never follows successor blocks.
+    /// Visit a terminator's operands and destination places, not successor blocks
+    /// or switch-case constants. See [`walk_terminator`] for `TryCall` child order.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_terminator(&mut self, terminator: &MirTerminator) -> Result<(), Self::Error> {
         try_walk_terminator(self, terminator)
     }
 
-    /// Visit one computed value; the default walks its operands or nested
-    /// option operation.
+    /// Visit a computed value's input operands or nested option operation.
+    /// Binary inputs are visited left before right; the result ID and type are metadata.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_value(&mut self, value: &MirValue) -> Result<(), Self::Error> {
         try_walk_value(self, value)
     }
 
-    /// Visit one operand; the default descends into place operands only.
+    /// Visit an operand, descending only into a place operand's projections.
+    /// Temp IDs, value IDs, and constants are leaves; definitions are not followed.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_operand(&mut self, operand: &MirOperand) -> Result<(), Self::Error> {
         try_walk_operand(self, operand)
     }
 
-    /// Visit one place; the default walks the index operands of its
-    /// projections.
+    /// Visit `Index` and `ProvenIndex` operands in projection-vector order.
+    /// The base ID and non-index selectors are leaves, even for a destination place.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_place(&mut self, place: &MirPlace) -> Result<(), Self::Error> {
         try_walk_place(self, place)
     }
 
-    /// Visit one callee; the default walks closure environments and
-    /// value-callee operands.
+    /// Visit a closure environment or value-callee operand. Direct function and
+    /// definition callees are leaves; their signatures and bodies are not followed.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_callee(&mut self, callee: &MirCallee) -> Result<(), Self::Error> {
         try_walk_callee(self, callee)
     }
 
-    /// Visit one runtime call; the default walks its arguments plus a
-    /// conversion's recovery value and struct defaults.
+    /// Visit arguments, then a conversion's optional recovery operand and stored
+    /// struct-default field operands. Missing recovery and empty defaults add no visits.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) -> Result<(), Self::Error> {
         try_walk_runtime_call(self, call)
     }
 
-    /// Visit one aggregate; the default walks its field operands in
-    /// construction order.
+    /// Visit aggregate operands in field-vector order, including spreads and each
+    /// keyed entry's key before its value. Field names and aggregate types are leaves.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_aggregate(&mut self, aggregate: &MirAggregate) -> Result<(), Self::Error> {
         try_walk_aggregate(self, aggregate)
     }
 
-    /// Visit one option operation; the default walks its operands.
+    /// Visit an option operation's stored inputs, including both coalesce
+    /// alternatives. `None` has no children; traversal does not model lazy execution.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_option_op(&mut self, op: &MirOptionOp) -> Result<(), Self::Error> {
         try_walk_option_op(self, op)
     }
 
-    /// Visit one chain link; the default walks an index operand or a call
-    /// link's callee and arguments.
+    /// Visit a chain link's index, or its callee followed by arguments in vector
+    /// order. Field and variant-field links contain selectors only and are leaves.
     ///
     /// # Errors
-    /// Returns `Err` when this node or a nested one fails; the walk stops at
-    /// the first error. See [`Self::Error`].
+    /// Propagates the first child hook's [`Self::Error`] unchanged, without rolling
+    /// back earlier hook effects. If there are no children, the default returns `Ok(())`.
     fn visit_option_chain_link(&mut self, link: &MirOptionChainLink) -> Result<(), Self::Error> {
         try_walk_option_chain_link(self, link)
     }
 }
 
-/// Walk all functions in program storage order.
+/// Visit each function in program-vector order, including unreachable functions.
+///
+/// Calls `visit_function`, not `visit_program`; an empty function vector does nothing.
 pub fn walk_program<V: MirVisitor>(visitor: &mut V, program: &MirProgram) {
     for function in &program.functions {
         visitor.visit_function(function);
     }
 }
 
-/// Fallibly walk all functions in program storage order.
+/// Fallibly visit the same children, in the same order, as [`walk_program`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_program<V: FallibleMirVisitor>(
     visitor: &mut V,
     program: &MirProgram,
@@ -298,7 +339,11 @@ pub fn try_walk_program<V: FallibleMirVisitor>(
     Ok(())
 }
 
-/// Walk a function's declarations and blocks in deterministic storage order.
+/// Visit parameters, declared locals, temporaries, then blocks, each in vector order.
+///
+/// Calls the respective child hooks, not `visit_function`. Empty declaration vectors
+/// are skipped; all stored blocks are visited regardless of reachability. Return and
+/// error types, source identity, and other function metadata have no child hooks.
 pub fn walk_function<V: MirVisitor>(visitor: &mut V, function: &MirFunction) {
     for param in &function.params {
         visitor.visit_param(param);
@@ -314,9 +359,15 @@ pub fn walk_function<V: MirVisitor>(visitor: &mut V, function: &MirFunction) {
     }
 }
 
-/// Fallibly walk a function's declarations and blocks in deterministic storage order.
+/// Fallibly visit the same children, in the same order, as [`walk_function`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_function<V: FallibleMirVisitor>(
     visitor: &mut V,
     function: &MirFunction,
@@ -336,7 +387,10 @@ pub fn try_walk_function<V: FallibleMirVisitor>(
     Ok(())
 }
 
-/// Walk straight-line statements before the block terminator.
+/// Visit a block's statements in vector order, then its terminator, even if empty.
+///
+/// Does not call `visit_block` or follow control-flow edges. The block ID and span
+/// have no child hooks; a CFG walk must resolve successor IDs separately.
 pub fn walk_block<V: MirVisitor>(visitor: &mut V, block: &MirBlock) {
     for stmt in &block.statements {
         visitor.visit_stmt(stmt);
@@ -344,9 +398,15 @@ pub fn walk_block<V: MirVisitor>(visitor: &mut V, block: &MirBlock) {
     visitor.visit_terminator(&block.terminator);
 }
 
-/// Fallibly walk straight-line statements before the block terminator.
+/// Fallibly visit the same children, in the same order, as [`walk_block`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_block<V: FallibleMirVisitor>(
     visitor: &mut V,
     block: &MirBlock,
@@ -357,7 +417,13 @@ pub fn try_walk_block<V: FallibleMirVisitor>(
     visitor.visit_terminator(&block.terminator)
 }
 
-/// Walk the children of one statement without crossing block boundaries.
+/// Visit a statement's owned children, without calling `visit_stmt` on the root.
+///
+/// Assignments visit destination then value; ordinary calls visit an optional
+/// destination, callee, then arguments; runtime calls visit an optional destination
+/// then the runtime-call hook; constructors visit destination then aggregate. A missing
+/// call destination means no destination hook, not an absent call or absent inputs.
+/// Places have no read/write flag: this walk alone is not a use-count analysis.
 pub fn walk_stmt<V: MirVisitor>(visitor: &mut V, stmt: &MirStatement) {
     match &stmt.kind {
         MirStatementKind::Assign { place, value } => {
@@ -393,9 +459,15 @@ pub fn walk_stmt<V: MirVisitor>(visitor: &mut V, stmt: &MirStatement) {
     }
 }
 
-/// Fallibly walk the children of one statement without crossing block boundaries.
+/// Fallibly visit the same children, in the same order, as [`walk_stmt`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_stmt<V: FallibleMirVisitor>(
     visitor: &mut V,
     stmt: &MirStatement,
@@ -435,7 +507,13 @@ pub fn try_walk_stmt<V: FallibleMirVisitor>(
     }
 }
 
-/// Walk operands and places owned by a terminator, but not successor blocks.
+/// Visit terminator operands and places, without calling its root hook or following edges.
+///
+/// `TryCall` visits its optional success destination, callee, arguments, then required
+/// error place. Branches visit their condition; switches visit only the discriminant,
+/// not case constants. Normal and error returns visit their result when present.
+/// A resultless return, `ReturnThread`, `Goto`, or `Unreachable` has no children here;
+/// treating a form as a leaf does not imply the validator accepts it.
 pub fn walk_terminator<V: MirVisitor>(visitor: &mut V, terminator: &MirTerminator) {
     match &terminator.kind {
         MirTerminatorKind::Return(Some(value))
@@ -469,9 +547,15 @@ pub fn walk_terminator<V: MirVisitor>(visitor: &mut V, terminator: &MirTerminato
     }
 }
 
-/// Fallibly walk operands and places owned by a terminator, but not successor blocks.
+/// Fallibly visit the same children, in the same order, as [`walk_terminator`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_terminator<V: FallibleMirVisitor>(
     visitor: &mut V,
     terminator: &MirTerminator,
@@ -505,9 +589,11 @@ pub fn try_walk_terminator<V: FallibleMirVisitor>(
     }
 }
 
-/// Walk a computed value's inputs: the operand of an operand or unary value,
-/// a closure's environment, a tensor-extent read's tensor, both operands of a
-/// binary, or the nested option operation.
+/// Visit a computation's inputs without revisiting its result ID or calling `visit_value`.
+///
+/// Operand and unary values visit their operand; closures visit the environment;
+/// tensor-extent reads visit the tensor; binary values visit left then right; option
+/// values delegate to `visit_option_op`. Result types and operation metadata are leaves.
 pub fn walk_value<V: MirVisitor>(visitor: &mut V, value: &MirValue) {
     match &value.kind {
         MirValueKind::Operand(operand) | MirValueKind::Unary { operand, .. } => {
@@ -523,8 +609,15 @@ pub fn walk_value<V: MirVisitor>(visitor: &mut V, value: &MirValue) {
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_value`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_value<V: FallibleMirVisitor>(
     visitor: &mut V,
     value: &MirValue,
@@ -543,16 +636,25 @@ pub fn try_walk_value<V: FallibleMirVisitor>(
     }
 }
 
-/// Descend into a place operand only; temps, value references, and constants
-/// are leaves.
+/// Descend into a place operand only, without calling `visit_operand` on the root.
+///
+/// Temp IDs, value references, and constants are leaves. In particular, a value-ID use
+/// does not revisit its defining assignment, and a constant's payload is not traversed.
 pub fn walk_operand<V: MirVisitor>(visitor: &mut V, operand: &MirOperand) {
     if let MirOperand::Place(place) = operand {
         visitor.visit_place(place);
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_operand`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_operand<V: FallibleMirVisitor>(
     visitor: &mut V,
     operand: &MirOperand,
@@ -563,8 +665,11 @@ pub fn try_walk_operand<V: FallibleMirVisitor>(
     Ok(())
 }
 
-/// Walk the index operands of a place's projections; field, lane, cell, and
-/// capture projections carry no operands.
+/// Visit index operands in projection-vector order, without calling the root place hook.
+///
+/// Both `Index` and `ProvenIndex` carry an operand: a proof of index validity does not
+/// remove that dependency. The base ID and all non-index projections have no children.
+/// Nested place operands recurse structurally, not through the storage they designate.
 pub fn walk_place<V: MirVisitor>(visitor: &mut V, place: &MirPlace) {
     for projection in &place.projections {
         if let MirProjection::Index(index) | MirProjection::ProvenIndex(index) = projection {
@@ -573,8 +678,15 @@ pub fn walk_place<V: MirVisitor>(visitor: &mut V, place: &MirPlace) {
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_place`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_place<V: FallibleMirVisitor>(
     visitor: &mut V,
     place: &MirPlace,
@@ -587,8 +699,10 @@ pub fn try_walk_place<V: FallibleMirVisitor>(
     Ok(())
 }
 
-/// Walk a closure callee's environment or a value callee's operand; function
-/// and definition callees are leaves.
+/// Visit a closure environment or value-callee operand without calling `visit_callee`.
+///
+/// Direct function and definition callees contain identity only and are leaves here;
+/// no lookup, signature traversal, or call-graph recursion takes place.
 pub fn walk_callee<V: MirVisitor>(visitor: &mut V, callee: &MirCallee) {
     match callee {
         MirCallee::Closure(closure) => visitor.visit_operand(&closure.environment),
@@ -597,8 +711,15 @@ pub fn walk_callee<V: MirVisitor>(visitor: &mut V, callee: &MirCallee) {
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_callee`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_callee<V: FallibleMirVisitor>(
     visitor: &mut V,
     callee: &MirCallee,
@@ -611,12 +732,18 @@ pub fn try_walk_callee<V: FallibleMirVisitor>(
     Ok(())
 }
 
-/// Walk a runtime call's arguments, and for a `Convert` call its recovery
-/// value and struct-default field values.
+/// Visit arguments, then conversion recovery and struct-default operands, if any.
+///
+/// Does not call `visit_runtime_call` on the root. Arguments retain vector order;
+/// conversion defaults retain outer-vector order then field-vector order. `None`
+/// recovery and empty default vectors contribute no hooks. Other intrinsic metadata,
+/// conversion parameters, store-site facts, and types are not traversed.
 pub fn walk_runtime_call<V: MirVisitor>(visitor: &mut V, call: &MirRuntimeCall) {
     for arg in &call.args {
         visitor.visit_operand(arg);
     }
+    // Conversion-owned fallbacks live outside `args`, but still expose dependencies
+    // to read analyses and capability probes even when execution will not select them.
     if let MirIntrinsic::Convert(conversion) = &call.intrinsic {
         if let Some(recovery) = &conversion.recovery {
             visitor.visit_operand(recovery);
@@ -629,8 +756,15 @@ pub fn walk_runtime_call<V: MirVisitor>(visitor: &mut V, call: &MirRuntimeCall) 
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_runtime_call`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_runtime_call<V: FallibleMirVisitor>(
     visitor: &mut V,
     call: &MirRuntimeCall,
@@ -651,8 +785,11 @@ pub fn try_walk_runtime_call<V: FallibleMirVisitor>(
     Ok(())
 }
 
-/// Walk the operands of an aggregate's fields in construction order (both
-/// key and value for keyed aggregates).
+/// Visit aggregate field operands without calling `visit_aggregate` on the root.
+///
+/// Ordered fields visit ordinary and spread operands alike; named fields visit values
+/// only; keyed fields visit each key before its value. All retain field-vector order,
+/// and an empty vector produces no hooks. Names, kind, and type are not traversed.
 pub fn walk_aggregate<V: MirVisitor>(visitor: &mut V, aggregate: &MirAggregate) {
     match &aggregate.fields {
         MirAggregateFields::Ordered(items) => {
@@ -678,8 +815,15 @@ pub fn walk_aggregate<V: MirVisitor>(visitor: &mut V, aggregate: &MirAggregate) 
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_aggregate`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_aggregate<V: FallibleMirVisitor>(
     visitor: &mut V,
     aggregate: &MirAggregate,
@@ -709,7 +853,11 @@ pub fn try_walk_aggregate<V: FallibleMirVisitor>(
     Ok(())
 }
 
-/// Walk the operands of an option operation.
+/// Visit an option operation's stored inputs without calling its root hook.
+///
+/// `None` has no children; single-input operations visit that operand. Coalescing
+/// visits value then fallback regardless of runtime selection. Chaining visits base
+/// then link. The walk neither unwraps a value nor executes or checks the operation.
 pub fn walk_option_op<V: MirVisitor>(visitor: &mut V, op: &MirOptionOp) {
     match op {
         MirOptionOp::None => {}
@@ -718,6 +866,8 @@ pub fn walk_option_op<V: MirVisitor>(visitor: &mut V, op: &MirOptionOp) {
         | MirOptionOp::IsNotNil(value)
         | MirOptionOp::Unwrap { value, .. } => visitor.visit_operand(value),
         MirOptionOp::Coalesce { value, fallback } => {
+            // This is a dependency scan, not a lazy evaluation of the option: neither
+            // alternative may disappear merely because a visitor sees the other first.
             visitor.visit_operand(value);
             visitor.visit_operand(fallback);
         }
@@ -728,8 +878,15 @@ pub fn walk_option_op<V: MirVisitor>(visitor: &mut V, op: &MirOptionOp) {
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_option_op`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_option_op<V: FallibleMirVisitor>(
     visitor: &mut V,
     op: &MirOptionOp,
@@ -751,8 +908,10 @@ pub fn try_walk_option_op<V: FallibleMirVisitor>(
     }
 }
 
-/// Walk the operands of one chain link: an index operand, or a call link's
-/// callee and arguments.
+/// Visit a chain link's index or callee and arguments, without calling its root hook.
+///
+/// Call links visit the callee before arguments in vector order. Field and variant-field
+/// links contain selectors only and contribute no hooks; referenced fields are not resolved.
 pub fn walk_option_chain_link<V: MirVisitor>(visitor: &mut V, link: &MirOptionChainLink) {
     match link {
         MirOptionChainLink::Field(_) | MirOptionChainLink::VariantField { .. } => {}
@@ -766,8 +925,15 @@ pub fn walk_option_chain_link<V: MirVisitor>(visitor: &mut V, link: &MirOptionCh
     }
 }
 
+/// Fallibly visit the same children, in the same order, as [`walk_option_chain_link`].
+///
+/// Calls child hooks rather than the root hook; see the infallible walker for leaf,
+/// optional-field, and ordering rules. Successful earlier hooks are not rolled back.
+///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `V::Error`.
+///
+/// Returns the first child hook's `V::Error` unchanged and skips later children.
+/// The walker introduces no errors of its own; no children means `Ok(())`.
 pub fn try_walk_option_chain_link<V: FallibleMirVisitor>(
     visitor: &mut V,
     link: &MirOptionChainLink,
@@ -785,12 +951,19 @@ pub fn try_walk_option_chain_link<V: FallibleMirVisitor>(
     }
 }
 
-/// Return explicit CFG successors for a terminator.
+/// Copy a terminator's explicit CFG successor IDs into a new vector.
 ///
-/// The order matches the terminator's source order: success then error for
-/// `TryCall`, then/else for branches, cases then default for switches. The
-/// list may repeat a block (a branch with equal targets, a switch case equal
-/// to the default); deduplication is the caller's job.
+/// `Goto` contributes its target; `TryCall` contributes success then error; a branch
+/// contributes its true target then its false target; a switch contributes cases in vector
+/// order then default.
+/// Even a switch without cases has its default successor. Returns (including alternate
+/// error and thread returns) and `Unreachable` produce an empty vector.
+///
+/// IDs belong to the containing function, not to block-vector positions. Targets are
+/// neither resolved nor checked for existence. Repeated IDs are retained, and constant
+/// branch conditions or switch discriminants do not prune edges. This lists one node's
+/// syntactic edges, not reachable blocks: callers own lookup, deduplication, and loop
+/// handling. Use [`crate::validate`] to establish CFG validity before relying on it.
 #[must_use]
 pub fn terminator_successors(kind: &MirTerminatorKind) -> Vec<MirBlockId> {
     match kind {
