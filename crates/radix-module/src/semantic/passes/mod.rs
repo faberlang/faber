@@ -5,7 +5,9 @@
 //! passes or certify analysis. Its re-exports preserve pass paths for tests,
 //! while local suites exercise import seams, privacy, and typecheck-to-codegen
 //! behavior through the module driver. Fixtures and assertions own any effects
-//! and failures; loading this registry itself performs no work.
+//! and failures; loading this registry itself performs no work. Re-exported
+//! passes keep their AST/HIR, resolver, type-arena, and interner preconditions;
+//! this facade supplies neither missing context nor a different error policy.
 
 /// Pass APIs owned by `radix_semantic::passes`, with their original contracts.
 pub use radix_semantic::passes::*;
@@ -19,6 +21,8 @@ mod import_seam_test;
 mod member_privacy_seam_test;
 
 /// Driver-backed typechecking integration suites, not the production typechecker.
+///
+/// This local test module does not expose the semantic crate's private pass.
 #[cfg(test)]
 #[path = "typecheck/mod.rs"]
 pub mod typecheck;

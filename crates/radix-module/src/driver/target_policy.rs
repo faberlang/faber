@@ -5,11 +5,19 @@
 //! and interface methods; the Rust traversal currently adds no refusals. These are narrow policy
 //! scans, not proofs that a backend exists or accepts the rest of the program. Type legality,
 //! package discovery, and emitter-specific subset checks remain with their owning phases.
+//! The driver dispatches these collectors by target identity, independently of whether a backend
+//! is compiled in. A policy pass is therefore not an availability check.
+//!
+//! Walkers cover statement bodies and expression children, including test hooks and closures,
+//! but not parameter defaults, class field initializers, annotations, or type syntax. They are
+//! policy-specific walks, not an exhaustive AST visitor. Refusals depend on declaration posture,
+//! not reachability: an unused declaration in a visited body is still rejected.
 //!
 //! Walkers borrow syntax without rewriting it or resolving names. They append analysis-phase
-//! `TARGET001` errors carrying an `issue`, source file, and original byte span; empty output means
-//! only that this scan found no refusal. The driver stops on these errors before CLI/semantic
-//! analysis. No collector reads files, invokes tools, or reports diagnostics outside its result.
+//! `TARGET001` errors carrying an `issue`, source file, and original body-relative byte span;
+//! empty output means only that this scan found no refusal. The driver stops on these errors
+//! before CLI/semantic analysis and adjusts document line numbers at its outer boundary. No
+//! collector reads files, invokes tools, or reports diagnostics outside its result.
 
 use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 #[allow(clippy::wildcard_imports)]
@@ -39,7 +47,9 @@ fn reject_go_async_stream_posture(file: &str, span: crate::lexer::Span, diagnost
 /// Traverse one parsed program under the Rust syntax-policy surface.
 ///
 /// Currently returns an empty vector for every tree: no Rust refusal is installed in these
-/// walkers. The source name is carried for future diagnostics; no semantic checks or I/O occur.
+/// walkers. `program` may be recovered syntax, and `file` is an attribution label, not a path to
+/// open. The source name is carried for future diagnostics; no semantic checks or I/O occur.
+/// This result says nothing about later semantic, target-availability, or emitter gates.
 #[must_use]
 pub(super) fn collect_rust_unsupported_errors(program: &Program, file: &str) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
@@ -54,6 +64,9 @@ pub(super) fn collect_rust_unsupported_errors(program: &Program, file: &str) -> 
 /// `file` labels diagnostics rather than naming a file to open. The interner is unused because the
 /// policy depends on parsed callable posture, not identifier spelling. Returns all discovered
 /// refusals, or an empty vector if none were visited; it neither mutates syntax nor typechecks it.
+/// Free functions are attributed to their name spans, class methods to member spans, and
+/// interface methods to signature spans. No deduplication or source-position sorting is applied;
+/// declaration errors precede errors from their bodies.
 #[must_use]
 pub(super) fn collect_go_unsupported_errors(
     program: &Program,
@@ -71,6 +84,8 @@ pub(super) fn collect_go_unsupported_errors(
 
 /// Inspect declaration posture and descend through executable statement bodies and expressions.
 /// Interface methods need checking even though they have no implementation body to visit.
+/// Callable signatures are checked from their parsed posture, without inferring whether a body
+/// actually yields or awaits; changing body contents cannot make a refused signature supported.
 fn scan_go_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match &stmt.kind {
         StmtKind::Block(block) => scan_go_block(block, file, diagnostics),
@@ -879,7 +894,8 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
 }
 
 /// Build an analysis error with a stable issue argument, leaving localization and reporting to
-/// callers.
+/// callers. Preserve the parser's byte coordinates rather than inventing a line/column here;
+/// the driver still has the peeled source needed to translate the location for presentation.
 fn target_exception_diagnostic(file: &str, span: crate::lexer::Span, message: &str, issue: &str) -> Diagnostic {
     Diagnostic::error(message)
         .with_phase(DiagnosticPhase::Analysis)

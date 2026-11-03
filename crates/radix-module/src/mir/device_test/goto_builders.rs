@@ -15,6 +15,12 @@
 //! Counted-chain callers must use small counts strictly below `u32::MAX` so the final block ID
 //! and all successor arithmetic fit; no runtime bound check is made here. Keep returned types
 //! with their arena, and remap fixed IDs before combining independently constructed fixtures.
+//!
+//! These fixtures pin structural recognition/refusal, not numerical results, shader compilation,
+//! or device execution. In particular, an overwritten scratch store still obstructs transparent
+//! goto recognition: the classifier is not a dead-store optimizer. The parent's `classify` helper
+//! installs device tensor layouts and validates first; negative-cycle tests instead assert that
+//! validation fails before there can be a target verdict.
 
 use super::*;
 

@@ -1,25 +1,31 @@
-//! Shared smoke helpers for focused driver, codegen, and MIR probe tests.
+//! Opt-in host-tool checks for already emitted source, LLVM IR, and WebAssembly.
 //!
-//! **Not an ordinary correctness gate.** These helpers mutate the host
-//! (temp projects, external compilers) and skip when toolchains are absent.
-//! The ordinary suites (`./scripta/test`, `./scripta/ci`,
-//! `.github/workflows/pr.yml`) must not require them; use the opt-in
-//! `./scripta/smoke-ci` lane when host tools are installed and emission
-//! validity must hard-fail.
+//! Callers own source analysis, HIR/MIR lowering, emission, and semantic assertions.
+//! These helpers only ask an external tool to accept the artifact; they do not prove
+//! runtime behavior or replace the compiler's rejection tests. The module is available
+//! to tests or with `test-support`; host-tool checks belong in `scripta/smoke-ci`, not
+//! ordinary correctness suites that must work without those tools. Availability
+//! predicates execute their probes and return false on launch failure or nonzero
+//! status, without logging a skip; only the Python probe enforces a version floor.
 //!
-//! **Family A (HIR codegen):** Faber source → analyze → HIR codegen →
-//! smoke with the target compiler (`rustc`, `go build`, `tsc` /
-//! `deno check`, `swiftc`, `python3`).
+//! Inputs are complete emitted artifacts plus trusted, filename-safe labels. Labels
+//! identify temporary projects and trace lines, not compiler module identities. Most
+//! checks return normally with a traced skip when their tool or required runtime is
+//! absent; a normal return therefore does not establish that a check ran. Available
+//! tools rejecting an artifact cause assertion panics, except the bare-`rustc` library
+//! helper, which returns the process output for its caller to inspect. Executable Rust
+//! compilation has no skip path and returns a persistent binary path without running it.
 //!
-//! **Family B (MIR probe):** Faber source → analyze → MIR lower → MIR emit
-//! → smoke with `wasm-tools` / `llvm-as`.
+//! Effects include temporary files under the Cargo-managed test root, persistent shared
+//! Cargo build artifacts, subprocesses, and stderr. Tool probes execute version commands;
+//! Rust runtime builds and WAT checks can launch additional processes. Cargo may access
+//! its caches or the network, and no process timeout is installed here. Runtime lookup
+//! and temp-root policy live in `crate::test_support`.
 //!
-//! Inputs are emitted source text (or Wasm bytes) plus a label; effects
-//! are temp directories under the cargo-managed temp root, one subprocess
-//! per check, and the trace log. Missing toolchains skip with a traced
-//! `eprintln!` and return; present toolchains hard-fail on invalid
-//! artifacts via `assert!`. Skip/pass lines are also appended to
-//! `target/smoke-trace.logl` for verification captures.
+//! Trace appends to `target/smoke-trace.logl` relative to this manifest are best-effort,
+//! independent of any relocated Cargo target directory. Traces record skips and completed
+//! checks, but the library helper logs completion before its caller checks the status;
+//! inspect that returned status rather than treating its trace as an acceptance proof.
 
 use crate::codegen::Target;
 use crate::test_support::test_temp_dir;
@@ -29,29 +35,28 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Cargo target dir for emitted-Rust smoke builds. Lives under the
-/// cargo-managed temp root (`<target-dir>/tmp/smoke-target`) so `cargo clean`
-/// sweeps it; there is deliberately no system-temp fallback.
+/// Shared build directory beneath `test_support::cargo_managed_temp_root`.
+/// Normally `<target-dir>/tmp/smoke-target`, but the managed root can be overridden;
+/// cleanup coverage follows that helper's policy, with no system-temp fallback here.
 fn smoke_cargo_target_dir() -> PathBuf {
     crate::test_support::cargo_managed_temp_root().join("smoke-target")
 }
 
-/// Temp project directory with automatic cleanup via [`tempfile::TempDir`].
-/// The label becomes part of the directory name so failed runs leave
-/// identifiable remnants.
+/// Own a temporary project under the managed root; cleanup on drop is best-effort.
+/// Supply a filename-safe label: it becomes part of the directory prefix without
+/// sanitization. Crash leftovers remain identifiable for the shared stale sweep.
 fn smoke_temp_dir(label: &str) -> tempfile::TempDir {
     test_temp_dir(&format!("smoke-{label}"))
 }
 
-// Trace log under the repo target dir: skips and passes are recorded so a
-// verification capture can prove a smoke helper actually ran (or show that
-// it skipped).
+/// Locate the checkout-relative trace independently of Cargo target-root overrides.
+/// The fixed path lets captures collect all helpers' evidence in one place.
 fn smoke_trace_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/smoke-trace.logl")
 }
 
-// Every skip and pass is echoed to stderr and appended to the trace log;
-// a failed append is ignored — losing a trace line must not fail a test.
+/// Echo evidence to stderr and append it without making trace I/O a test failure.
+/// Concurrent callers share this file; there is no log-level locking or error report.
 fn trace_smoke_line(line: &str) {
     eprintln!("{line}");
     let path = smoke_trace_path();
@@ -63,9 +68,8 @@ fn trace_smoke_line(line: &str) {
     }
 }
 
-// Unwrap with context: inside a smoke helper a failed file operation or
-// command launch means the harness is broken, and that should fail loudly
-// rather than silently skip the check.
+/// Treat fixture I/O failure as a broken harness rather than unavailable tooling.
+/// Context is included in the panic so it remains distinct from artifact rejection.
 fn io_ok<T>(result: io::Result<T>, ctx: &str) -> T {
     match result {
         Ok(value) => value,
@@ -73,16 +77,18 @@ fn io_ok<T>(result: io::Result<T>, ctx: &str) -> T {
     }
 }
 
+/// Require a successful process launch, but leave exit-status policy to the caller.
+/// A launch failure after availability probing is a harness failure, not a late skip.
 fn command_ok(result: io::Result<Output>, ctx: &str) -> Output {
-    // Same policy as io_ok, for process launches.
     match result {
         Ok(output) => output,
         Err(err) => panic!("{ctx}: {err}"),
     }
 }
 
-// Probe by running the tool (`--version`) rather than checking for a file:
-// PATH resolution, execute permission, and a working binary in one step.
+/// Probe PATH resolution, execution permission, and successful startup together.
+/// Launch errors and nonzero status both mean unavailable; no diagnostic is printed.
+/// This does not certify target compatibility or a minimum version unless args do so.
 fn command_available(command: &str, args: &[&str]) -> bool {
     Command::new(command)
         .args(args)
@@ -120,7 +126,8 @@ pub fn llvm_as_available() -> bool {
     command_available("llvm-as", &["--version"])
 }
 
-/// Whether a TypeScript typechecker (`tsc`, else `deno`) is on this host.
+/// Whether `tsc --version` succeeds, or otherwise `deno --version` succeeds.
+/// Deno is not probed after a successful `tsc` probe; neither version is constrained.
 #[must_use]
 pub fn ts_typechecker_available() -> bool {
     command_available("tsc", &["--version"]) || command_available("deno", &["--version"])
@@ -145,11 +152,12 @@ pub fn python3_available() -> bool {
     )
 }
 
+/// Conservatively detect async dependencies from emitted text, not a Rust parse.
+/// Comments and string literals can also trigger this scan; false positives only
+/// enlarge the temporary manifest. Failed runtime-spelling lookups are ignored.
 fn generated_rust_needs_tokio(code: &str) -> bool {
-    // Detect async runtime use structurally: any `tokio::` spelling, or a
-    // generated `block_on` spelling from the runtime table. Scanning for
-    // the runtime table's own spellings (never re-typed here) keeps this in
-    // sync with what the emitter can produce.
+    // Query generated block-on spellings from the runtime table rather than duplicating
+    // names here, so renaming an emitted helper does not silently omit its dependency.
     code.contains("tokio::")
         || [GEN_BLOCK_ON, GEN_BLOCK_ON_TOKIO]
             .iter()
@@ -157,6 +165,8 @@ fn generated_rust_needs_tokio(code: &str) -> bool {
             .any(|spelled| code.contains(&spelled))
 }
 
+/// Build dependency entries from a trusted runtime path and the emitted-text scan.
+/// Paths are interpolated without TOML escaping; callers must supply a usable path.
 fn render_smoke_cargo_dependencies(code: &str, runtime: &Path) -> String {
     // The runtime crate is a path dependency of every smoke project; the
     // `tokio` feature/dependency is added only when the emitted text needs
@@ -171,9 +181,9 @@ fn render_smoke_cargo_dependencies(code: &str, runtime: &Path) -> String {
     deps
 }
 
-// Minimal cargo project around the emitted text: one bin target at
-// src/main.rs, with an empty [workspace] table so the temp project never
-// attaches to this repository's workspace.
+/// Write a one-binary Cargo project and return its manifest path; I/O errors panic.
+/// The empty workspace table isolates it from the enclosing repository workspace.
+/// Package names and runtime paths must already be suitable for TOML interpolation.
 fn write_rust_cargo_project(project_dir: &Path, package_name: &str, code: &str, runtime: &Path) -> PathBuf {
     io_ok(fs::create_dir_all(project_dir.join("src")), "create cargo src dir");
     io_ok(fs::write(project_dir.join("src/main.rs"), code), "write generated rust");
@@ -198,29 +208,28 @@ path = "src/main.rs"
     manifest_path
 }
 
-// Pinned tsc flags: the strictness contract the emitted TypeScript is
-// held to in smoke. Changing these changes what a pass proves.
+/// Exact strict/no-output TypeScript check; Deno fallback does not use these flags.
+/// Changing these options changes the acceptance claim made by a successful check.
 const TSC_SMOKE_ARGS: &[&str] = &["--strict", "--noEmit", "--target", "ES2022", "--module", "commonjs"];
 
-// Every check ends in exactly one traced line (pass or skip), so the trace
-// log can be reconciled against the tests that ran.
+/// Record a completed check; callers remain responsible for validating its status.
+/// In particular, the bare-`rustc` helper returns a possibly unsuccessful output.
 fn log_smoke_passed(label: &str, tool: &str) {
     trace_smoke_line(&format!("smoke passed: {label} via {tool}"));
 }
 
+/// Name the unavailable prerequisite and the acceptance check that did not run.
 fn log_smoke_skip(tool: &str, label: &str, action: &str) {
-    // A skip is a decision, not a pass: it names the missing tool and the
-    // check that did not run.
     trace_smoke_line(&format!("{tool} not found on PATH; skipping smoke {action} for {label}"));
 }
 
-/// Built `(rlib, deps)` pair for the in-tree `faber` runtime crate, shared by
-/// the bare-`rustc` emitted-Rust lib checks.
+/// Build and cache the runtime `(rlib, dependency-directory)` paths for bare `rustc`.
+/// The process-local cache retains both success and a no-Cargo `None`; later changes
+/// to PATH or runtime configuration do not retry a cached skip. Prefer the configured
+/// runtime crate, otherwise use `test_support::runtime_dir("rust")`.
 ///
-/// The rlib is built once per test process into the smoke cargo target dir
-/// (so `cargo clean` sweeps it). `None` (traced skip) when `cargo` cannot run;
-/// a runtime crate that is present but fails to build hard-fails, because a
-/// silently skipped compile proof would hide emission regressions.
+/// Builds persist under the managed smoke target directory. Missing runtime directories,
+/// build/launch failures, and a missing rlib panic; only unavailable Cargo returns `None`.
 fn faber_runtime_rlib() -> Option<(PathBuf, PathBuf)> {
     static RLIB: std::sync::OnceLock<Option<(PathBuf, PathBuf)>> = std::sync::OnceLock::new();
     RLIB.get_or_init(|| {
@@ -254,19 +263,23 @@ fn faber_runtime_rlib() -> Option<(PathBuf, PathBuf)> {
     .clone()
 }
 
-/// Type-checks emitted Rust library text with bare `rustc`, linking the
-/// in-tree `faber` runtime crate (`faber::FaberZero`, `faber::trap`, …) the
-/// way the corpus Rust leg does, and returns the compiler [`Output`] so a
-/// caller can also assert on diagnostics (for example, warning-free arms).
+/// Compile complete Rust library text with `rustc --edition=2021 --crate-type=lib`.
 ///
-/// `None` (traced skip) when `rustc` or the runtime rlib cannot run; the
-/// opt-in toolchain convention of this module. Present toolchains hard-fail
-/// on invalid artifacts via the caller's `assert!` on `status.success()`.
+/// Links the runtime rlib and its dependency directory explicitly, without editing
+/// `code`. Builds that runtime once per process if needed. `Some(Output)` means the
+/// compiler ran, not that it accepted the library: callers must check `status` and
+/// any diagnostic expectations themselves. The completion trace is also emitted for
+/// nonzero compiler status. The temporary library is removed when this call returns.
+///
+/// `None` is a traced skip for unavailable `rustc` or the cached no-Cargo runtime
+/// lookup. Unlike the Cargo project helper, an unset runtime override falls back
+/// to the support runtime directory rather than skipping.
 ///
 /// # Panics
 ///
-/// Panics on a harness I/O error (writing the source file or launching
-/// `rustc`); compilation failure itself is returned in the [`Output`].
+/// Panics on temporary-root or fixture I/O failure, a process launch error after
+/// probing, a missing runtime directory, or runtime build/missing-rlib failure.
+/// Rejection of `code` itself is returned in `Output`, not asserted here.
 #[must_use]
 pub fn rustc_typecheck_emitted_rust_lib(code: &str, label: &str) -> Option<Output> {
     if !rustc_available() {
@@ -303,14 +316,15 @@ pub fn rustc_typecheck_emitted_rust_lib(code: &str, label: &str) -> Option<Outpu
     Some(output)
 }
 
-/// The in-tree Go runtime module (`runtime/go`), imported by emitted Go as
-/// `faber/rt` via the `replace` directive in the smoke `go.mod`.
+/// Resolve the Go runtime directory, honoring the shared support-root override.
+/// Emitted Go imports it as `faber/rt`; a missing runtime directory is a panic.
 fn go_runtime_dir() -> PathBuf {
     crate::test_support::runtime_dir("go")
 }
 
-// Smoke go.mod: a throwaway module whose only requirement is the in-tree
-// runtime, redirected with `replace` so no network fetch ever happens.
+/// Redirect the smoke module's runtime requirement to a trusted local directory.
+/// This avoids fetching that module, not arbitrary dependencies in supplied code.
+/// The path is written verbatim rather than Go-module quoted or escaped.
 fn go_mod_content(runtime: &Path) -> String {
     format!(
         "module smoke\n\ngo 1.22\n\nrequire faber/rt v0.0.0\n\nreplace faber/rt => {}\n",
@@ -320,9 +334,10 @@ fn go_mod_content(runtime: &Path) -> String {
 
 /// Appends a deterministic syntax-breaking trailer to a real emitted artifact.
 ///
-/// The trailer is broken by construction, so a smoke helper that still
-/// accepts the mangled text is not actually running its tool — the guard
-/// that keeps a skip-or-pass smoke check from passing vacuously.
+/// Returns a new string without changing the original. Rust and LLVM helper
+/// regression tests use this deliberately invalid trailer as a negative control.
+/// Guard the test with the helper's prerequisites first: a missing tool can skip
+/// without inspecting even mangled text. This is not a general-language validator.
 #[must_use]
 pub fn mangle_emitted_text(code: &str) -> String {
     format!("{code}\n/*smoke-regression-guard*/ __BROKEN_SYNTAX__((!!!")
@@ -330,15 +345,15 @@ pub fn mangle_emitted_text(code: &str) -> String {
 
 /// Family A entry point: structural validation of full HIR-emitted source text.
 ///
-/// Dispatches to the per-target helper; the caller passes the target it
-/// emitted for, and a mismatch (a MIR target reaching a HIR helper) is a
-/// panic, not a skip, because it means the test wired the wrong families.
+/// Supports only Rust, Go, TypeScript, Swift, and Python; other targets panic,
+/// including other HIR targets. The caller must supply complete text for the
+/// selected target: this function neither emits it nor verifies its provenance.
+/// The selected helper owns its temporary files, tool probes, and skip policy.
 ///
 /// # Panics
 ///
-/// Panics when the target compiler rejects the artifact (tool present), or
-/// when called with a non-Family-A target. A missing toolchain skips with a
-/// traced line.
+/// Panics for an unsupported target or any delegated harness/tool rejection.
+/// Missing optional prerequisites return normally with a traced skip instead.
 pub fn assert_hir_emitted_smoke(target: Target, code: &str, label: &str) {
     match target {
         Target::HirRust => assert_emitted_rust_typechecks(code, label),
@@ -354,15 +369,18 @@ pub fn assert_hir_emitted_smoke(target: Target, code: &str, label: &str) {
 
 /// Type-checks emitted Rust via a mini-Cargo project when `cargo` is on PATH.
 ///
-/// Skips (traced) when `cargo` is absent or the in-tree runtime crate
-/// cannot be located — the runtime is found through the
-/// `FABER_RUST_RUNTIME_CRATE` environment variable, the same variable the
-/// monorepo CI exports.
+/// Skips (traced) when `cargo` is absent or the configured runtime crate
+/// cannot be located through `FABER_RUST_RUNTIME_CRATE`. The configured
+/// directory must contain a `Cargo.toml`; its identity is checked only by Cargo.
+/// Supply complete binary-crate source and a filename-safe label. The temporary
+/// project is removed on return, but shared Cargo artifacts remain. No generated
+/// program is executed; Cargo may resolve or download dependencies.
 ///
 /// # Panics
 ///
-/// Panics when the toolchain is present and `cargo check` rejects the
-/// emitted text; never when the toolchain is absent.
+/// Panics on temporary-root/fixture I/O failure, launch failure after probing,
+/// or unsuccessful `cargo check`, including runtime/dependency build failure.
+/// An unavailable Cargo or unlocated runtime takes the skip path before fixture I/O.
 pub fn assert_emitted_rust_typechecks(code: &str, label: &str) {
     if !cargo_available() {
         log_smoke_skip("cargo", label, "typecheck");
@@ -412,13 +430,18 @@ pub fn assert_emitted_rust_typechecks(code: &str, label: &str) {
 /// missing or the runtime crate unlocated is a panic, because a caller that
 /// asks for a runnable binary has no meaningful skip path.
 ///
-/// The returned path lives in the shared smoke target dir, so it stays valid
-/// after the temp project directory is cleaned up on drop.
+/// Supply complete binary-crate source and a filename-safe, collision-resistant
+/// label. Non-ASCII-alphanumeric label characters become underscores in the package
+/// and binary name; different labels can therefore select the same output path.
+/// The returned binary survives temporary-project cleanup in the shared target dir,
+/// but a later build with the same sanitized name can overwrite it. This call never
+/// runs the binary; Cargo may access the network while building dependencies.
 ///
 /// # Panics
 ///
 /// Panics when `cargo` is missing, `FABER_RUST_RUNTIME_CRATE` does not point
-/// at the runtime package, the build fails, or no binary appears.
+/// at a directory containing its manifest, the build fails, or no binary appears.
+/// Managed-root/fixture I/O errors and process launch failures also panic.
 #[must_use]
 pub fn compile_emitted_rust_binary(code: &str, label: &str) -> PathBuf {
     assert!(
@@ -469,12 +492,17 @@ pub fn compile_emitted_rust_binary(code: &str, label: &str) -> PathBuf {
     binary
 }
 
-/// Compiles emitted Go in a temp module when `go` is on PATH.
+/// Build complete emitted Go source in a temporary module when `go version` succeeds.
+///
+/// Resolves the local Go runtime through `test_support::runtime_dir` and redirects
+/// `faber/rt` to it. `go build` discards the executable via `/dev/null`; the program
+/// is not run. Repository stamping is disabled with a per-process `GOFLAGS` override.
+/// Acceptance covers this host build only, not other platforms or runtime behavior.
 ///
 /// # Panics
 ///
-/// Panics when `go` is present and the build fails, or on a harness I/O
-/// error; skips (traced) when `go` is absent.
+/// Panics on managed-root/fixture I/O failure, a missing runtime directory, process
+/// launch failure, or an unsuccessful build; unavailable Go returns a traced skip.
 pub fn assert_emitted_go_compiles(code: &str, label: &str) {
     if !go_available() {
         log_smoke_skip("go", label, "compile");
@@ -509,7 +537,9 @@ pub fn assert_emitted_go_compiles(code: &str, label: &str) {
 /// on PATH.
 ///
 /// Prefers `tsc --strict --noEmit` (the pinned flag set above); falls back
-/// to `deno check` when only Deno is installed.
+/// to `deno check` when only Deno is installed. The two checkers do not apply
+/// identical policies. Supply a complete source module; successful return only
+/// proves acceptance when a tool actually ran. Neither path executes the program.
 ///
 /// # Panics
 ///
@@ -553,7 +583,8 @@ pub fn assert_emitted_ts_typechecks(code: &str, label: &str) {
     log_smoke_passed(label, tool);
 }
 
-/// Compiles emitted Swift source with `swiftc` when it is on PATH.
+/// Type-check complete emitted Swift source with `swiftc -typecheck` when available.
+/// No executable is built or run; the temporary source is removed on return.
 ///
 /// # Panics
 ///
@@ -588,12 +619,14 @@ pub fn assert_emitted_swift_typechecks(code: &str, label: &str) {
 /// PATH.
 ///
 /// Runs `ast.parse` plus `compile` in one interpreter call: the first
-/// proves the text parses, the second that it compiles to bytecode.
+/// proves the text parses, the second that it compiles to bytecode. Neither
+/// evaluates it or resolves its runtime imports; no `.pyc` artifact is written.
 ///
 /// # Panics
 ///
 /// Panics when `python3` is present and rejects the artifact, or on a
-/// harness I/O error; skips (traced) when a suitable `python3` is absent.
+/// harness I/O error or non-UTF-8 temporary path; skips (traced) when a suitable
+/// `python3` is absent. Temporary-root failures and launch errors also panic.
 pub fn assert_emitted_python_parses(code: &str, label: &str) {
     if !python3_available() {
         log_smoke_skip("python3>=3.12", label, "parse");
@@ -623,8 +656,10 @@ pub fn assert_emitted_python_parses(code: &str, label: &str) {
     log_smoke_passed(label, "python3 ast.parse");
 }
 
-/// Family B entry point: validates Wasm module bytes with `wasm-tools
-/// validate`.
+/// Validate a complete binary WebAssembly module with `wasm-tools validate`.
+///
+/// Writes `bytes` unchanged to a temporary file; it does not emit, instantiate,
+/// or execute the module. No MIR validation token is consumed by this host check.
 ///
 /// # Panics
 ///
@@ -659,7 +694,10 @@ pub fn assert_mir_wasm_smoke(bytes: &[u8], label: &str) {
 ///
 /// The round-trip proves the emitted text is accepted by the WAT grammar
 /// and re-validates as a binary module, so a text-emitter drift that still
-/// happens to look like Wasm to a lenient reader still fails.
+/// happens to look like Wasm to a lenient reader still fails. The parsed binary
+/// is temporary, and no module is instantiated. Parsing and validation each probe
+/// tool availability; the successful validation trace comes from the binary helper,
+/// rather than a second text-round-trip completion line.
 ///
 /// # Panics
 ///
@@ -697,6 +735,8 @@ pub fn assert_mir_wasm_text_smoke(wat: &str, label: &str) {
 /// Opt-in only: ordinary suites must assert emitted text instead of calling
 /// this. The remaining callers are the ignored manual verifier proof and the
 /// `./scripta/smoke-ci` lane, where a missing tool skips with a traced line.
+/// Supply a complete LLVM module: assembly to `/dev/null` checks this host's
+/// assembler acceptance, not linking, target execution, or language semantics.
 ///
 /// # Panics
 ///

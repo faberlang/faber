@@ -8,9 +8,14 @@
 //! Path helpers use this crate's checkout layout and explicit environment overrides. Merely
 //! constructing corpus paths does not check existence. Runtime lookup and temporary-directory
 //! helpers perform filesystem I/O; temporary fixtures stay under a Cargo-managed root with RAII
-//! cleanup and best-effort stale-directory sweeping. Compile helpers may load locale/import files
-//! and emit in-memory artifacts, but do not build or execute emitted programs. Contract violations
-//! and setup failures panic where documented, so tests fail at the relevant boundary.
+//! cleanup and best-effort stale-directory sweeping. Compile helpers may load locale/build-time
+//! input files and emit in-memory artifacts, but do not build or execute emitted programs.
+//! Contract violations and setup failures panic where documented, so tests fail at the relevant
+//! boundary.
+//!
+//! Source compilation here supplies the driver's default empty import request; an existing source
+//! name alone does not run the program layer's import discovery. Tests requiring discovered
+//! providers should enter through `crate::program` or explicitly construct a driver request.
 
 /// Minimal-carrier construction for synthetic HIR codegen fixtures; see its analysis limitations.
 pub mod loose_parts;
@@ -120,10 +125,13 @@ pub fn test_session(target: Target) -> Session {
     Session::new(Config::default().with_target(target).with_dev_locale_root())
 }
 
-/// Create [`test_session`]'s target/development policy with the built-in Latin reader pack.
+/// Create [`test_session`]'s target/development policy with Latin as the default reader pack.
 ///
-/// Use this for canonical Latin snippets without relying on the default reader choice. The helper
-/// constructs a session; it does not analyze source or prove that the selected backend is enabled.
+/// Resolves the shipped Latin pack through the driver's locale lookup, falling back to the built-in
+/// pack on load failure. This can read locale data while constructing the config. The pack is a
+/// default rather than an explicit override, so source frontmatter still wins. Use this for Latin
+/// snippets without relying on the default English reader; it does not analyze source or check
+/// backend availability.
 #[must_use]
 pub fn test_session_la(target: Target) -> Session {
     Session::new(
@@ -187,7 +195,8 @@ pub fn cargo_managed_temp_root() -> PathBuf {
 /// Callers must choose a fixture-specific prefix: no ownership or active-use check protects
 /// an old matching directory. Regular files are not removed by `remove_dir_all`. Directory listing,
 /// metadata, clock, and removal failures are ignored. The prefix is recorded before I/O, so failed
-/// attempts are not retried; concurrent callers do not wait for the sweep to finish.
+/// attempts are not retried; concurrent callers do not wait for the sweep to finish. Modification
+/// age is a cleanup heuristic, not a lease: a long-running fixture can still match the stale rule.
 ///
 /// # Panics
 ///
@@ -370,8 +379,10 @@ pub fn assert_no_issue(diagnostics: &[Diagnostic], issue: &str) {
 ///
 /// Uses `ModuleCompileRequest::default()` and returns the complete result unchanged. Success
 /// requires output and no error diagnostics; warnings may remain. `name` supplies diagnostic/source
-/// context and does not cause this wrapper to read the root text instead of `source`. The driver
-/// may read locale/import resources, but this helper does not build or run emitted artifacts.
+/// context and does not cause this wrapper to read the root text instead of `source`. The default
+/// request supplies no discovered import/provider contract, even when `name` is an existing path.
+/// The driver can load locale data and build-time embedded files and applies the session's warning
+/// policy; this helper does not build or run emitted artifacts.
 ///
 /// # Panics
 ///

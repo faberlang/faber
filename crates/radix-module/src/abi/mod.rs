@@ -1,62 +1,64 @@
-//! Renderable view over the compiler-owned host ABI contract.
+//! Structured introspection over compiler-owned host ABI names and codes.
 //!
-//! This module assembles the structured payload from the row tables in
-//! [`host_abi`] (a re-export of the `radix-abi` leaf) and owns the payload
-//! shape, row selection, the deterministic content fingerprint, and the render
-//! dispatch used by the developer `radix abi` command. The command wiring and
-//! exit-status handling live in `radix-cli`; the individual contract constants
-//! and their per-symbol contracts live in `radix-abi`.
+//! [`AbiPayload::current`] copies selected static rows from [`host_abi`] into owned vectors;
+//! the strings remain borrowed static data. This module owns selection, payload metadata, and
+//! fingerprinting, while `render` owns JSON and Rust text generation. The underlying declarations
+//! and their wire-code contracts live in `radix_abi`, not in generated output.
 //!
-//! Authority model: the compiler binary is the ABI authority.
-//! `AbiPayload::current` captures the surface this build emits, and renderers
-//! turn that payload into canonical JSON or a runtime-facing Rust constants
-//! artifact. The pipeline never reads a generated runtime artifact back as an
-//! input; consistency between the payload and the leaf tables is pinned by the
-//! tests in `mod_test.rs`.
+//! Construction preserves table order and places ordinary symbols before gradient-storage symbols.
+//! The five enum families are selected explicitly; a payload is neither a complete inventory of
+//! every re-export nor a capability probe. Its public fields can be replaced by callers, and no
+//! constructor or renderer checks uniqueness, Rust syntax, or host compatibility for custom rows.
 //!
-//! Nothing here reads files, launches processes, or mutates shared state:
-//! payload construction and fingerprinting are pure functions over static
-//! rows. Rendering surfaces failure only through `serde_json` errors — the
-//! payload is statically shaped, so a serialization failure is not an expected
-//! outcome, only a typed one.
+//! Fingerprints hash the compact JSON value before the renderer adds a fingerprint field. Object
+//! order follows the linked `serde_json` map configuration, and vector order remains significant.
+//! Construction and rendering allocate data but perform no I/O, launch no processes, and emit no
+//! diagnostics. Serialization failures are returned as `serde_json::Error`; the selected scalar
+//! and string fields have no expected serialization failure. Companion tests in `mod_test.rs`
+//! pin row selection and rendered text, not host execution or generated-source compilation.
 
+/// Compiler-owned host-contract declarations, re-exported from `radix_abi`.
 pub mod host_abi;
 mod render;
 
+/// Serialize the payload to JSON or generate a Rust constants view without writing files.
 pub use render::{render_json, render_rust};
 
 use handroll::FxHasher;
 use serde::Serialize;
 use std::hash::{Hash, Hasher};
 
-/// Compiler name reported by `radix abi`.
+/// Fixed compiler identity placed in ABI introspection metadata.
 ///
-/// Fixed to the developer binary's name; it is not the host triple, the
-/// package name, or a locale-dependent spelling.
+/// This is the literal `"radix"`, not a discovered executable name, host triple, package name,
+/// or locale-dependent spelling. Embedding this library does not change it.
 pub const COMPILER_NAME: &str = "radix";
 
-/// Compiler version reported by `radix abi`: this crate's version at build
-/// time (`CARGO_PKG_VERSION`), not the ABI surface version.
+/// This crate's version at build time (`CARGO_PKG_VERSION`), not the ABI surface version.
 ///
 /// ABI identity is carried separately by [`AbiPayload::abi_version`]; the
 /// compiler version and the ABI version move independently.
 pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Compiler and version metadata block.
+/// Build identity included in serialization and therefore in the content fingerprint.
+///
+/// [`AbiPayload::current`] supplies the constants above. A hand-built payload may use other
+/// static strings; rendering neither validates nor resolves them against an installed compiler.
 #[derive(Serialize, Debug)]
 pub struct CompilerMeta {
-    /// Compiler binary name (`COMPILER_NAME`).
+    /// Reported compiler name; the current payload uses `COMPILER_NAME`, not an executable probe.
     pub name: &'static str,
-    /// Compiler crate version (`CARGO_PKG_VERSION`).
+    /// Reported crate version; the current payload uses `COMPILER_VERSION`, not the ABI version.
     pub version: &'static str,
 }
 
-/// Named string constant row: a host-call link name such as
-/// `SYMBOL_INIT = "__faber_rt_v1_init"`.
+/// Named link-symbol row, such as `SYMBOL_INIT = "__faber_rt_v1_init"`.
 ///
-/// `name` is the Rust constant name and `value` the exact, case-sensitive link
-/// name a target must import verbatim. Rows are static: the slice length in
-/// [`AbiPayload::symbols`] is the row count, with no sentinel row.
+/// `name` is the Rust constant name and `value` the exact, case-sensitive link spelling. Most
+/// rows name imported host operations, but the program entry row names an export defined by
+/// the generated program. Consumers must follow each operation's import/export direction;
+/// the row alone carries no signature. The length of [`AbiPayload::symbols`] is the row count,
+/// with no sentinel row.
 #[derive(Serialize, Debug)]
 pub struct NamedStr {
     /// Rust constant name of the row.
@@ -81,7 +83,9 @@ pub struct NamedU32 {
 /// Named `i32` status-code row.
 ///
 /// Statuses are returned by host calls in the runtime's own status carrier;
-/// this row carries only the code, never the payload that follows it.
+/// this row carries only the code, never the payload that follows it. The current table uses
+/// zero for success and nonzero codes for failure classes; these are neither process exit
+/// statuses nor terminating-trap selectors. Unknown codes have no meaning assigned here.
 #[derive(Serialize, Debug)]
 pub struct NamedI32 {
     /// Rust constant name of the row.
@@ -92,9 +96,9 @@ pub struct NamedI32 {
 
 /// One ABI enum family (type alias, representation, and member rows).
 ///
-/// `repr` names the artifact's alias type (`u8` for the field-policy family,
-/// `u32` elsewhere); the row values are carried as `u32` either way, so a
-/// `u8` family must only declare codes that fit its representation.
+/// The current payload uses `u8` for the field-policy alias and `u32` for the other families.
+/// Row values are carried as `u32` either way, so a `u8` family must only declare fitting codes.
+/// Renderers do not enforce that bound or validate `type_alias`/`repr` as Rust syntax.
 #[derive(Serialize, Debug)]
 pub struct EnumFamily {
     /// Render family key, e.g. `"value_kind"`.
@@ -103,8 +107,8 @@ pub struct EnumFamily {
     pub type_alias: &'static str,
     /// Underlying integer representation, e.g. `"u32"`.
     pub repr: &'static str,
-    /// Member rows in declaration order — the order the leaf table declares
-    /// them, which the fingerprint depends on. Append rows; do not reorder.
+    /// Member rows in declaration order, which contributes to the fingerprint.
+    /// An empty vector emits the alias but no member constants; no sentinel is needed.
     pub rows: Vec<NamedU32>,
 }
 
@@ -124,13 +128,16 @@ pub struct DiagnosticRow {
     pub symbol: &'static str,
 }
 
-/// Canonical ABI payload emitted by this Radix build.
+/// Renderable host-contract metadata, normally assembled for the current compiler build.
 ///
-/// Built by [`AbiPayload::current`] and serialized by the `radix abi`
-/// renderers. Row order inside every vector is the leaf table's declaration
-/// order; the fingerprint is computed over that exact content (see
-/// [`AbiPayload::fingerprint`]) and is intentionally not a field of the
-/// struct so it cannot contribute to its own hash.
+/// [`AbiPayload::current`] preserves declaration order within each selected table. Public fields
+/// also permit custom payloads: renderers preserve their vector order and accept empty sections
+/// without a sentinel. Callers supplying custom rows must maintain unique Rust identifiers,
+/// representable codes, and text safe for the chosen renderer; this is not a validated schema.
+///
+/// The fingerprint covers every serialized field, including compiler metadata, but is not itself
+/// stored here. This avoids hashing an embedded fingerprint and lets both renderers use the same
+/// [`AbiPayload::fingerprint`] calculation.
 #[derive(Serialize, Debug)]
 pub struct AbiPayload {
     /// Compiler name and version block.
@@ -141,11 +148,11 @@ pub struct AbiPayload {
     /// Stable surface label (for example `"faber-rt-v1"`); not a library
     /// filename or target name.
     pub surface: &'static str,
-    /// Host-call symbol rows: the ordinary symbol table followed by the
-    /// gradient-storage symbol rows.
+    /// Link-symbol rows: the ordinary table (including the program entry export) followed
+    /// by the gradient-storage symbol rows in the current payload.
     pub symbols: Vec<NamedStr>,
-    /// Enum-code families in payload order (value kinds, precision selectors,
-    /// array modes, field policies).
+    /// Enum-code families in payload order: value kinds, instant precision, array range mode,
+    /// array option mode, and field policies in the current payload.
     pub enums: Vec<EnumFamily>,
     /// Status codes the runtime returns to compiled programs.
     pub statuses: Vec<NamedI32>,
@@ -215,13 +222,16 @@ impl AbiPayload {
         }
     }
 
-    /// Deterministic content fingerprint over the canonical payload bytes.
+    /// Return a 64-bit content hash as exactly 16 lowercase hexadecimal digits.
     ///
-    /// Non-cryptographic content hash (`FxHash`) of the canonical JSON
-    /// serialization (sorted object keys). Stable across runs for an unchanged
-    /// payload; meant for drift detection, bug reports, and runtime pairing —
-    /// not for security. Two payloads that differ in any reported row, code,
-    /// or metadata field produce different fingerprints.
+    /// Hashes the compact JSON representation of `serde_json::Value`, including metadata and
+    /// vector order, with `FxHasher`. Object keys are sorted with `serde_json`'s default map;
+    /// enabling its `preserve_order` feature changes that assumption. Pretty-print whitespace
+    /// and the JSON renderer's added fingerprint field are not part of the hash input.
+    ///
+    /// Equal payloads yield equal fingerprints under the same serializer and hasher
+    /// configuration. This is non-cryptographic drift evidence, not collision-free identity,
+    /// ABI compatibility validation, or a guaranteed cross-platform wire digest.
     ///
     /// # Errors
     ///

@@ -14,8 +14,9 @@
 //! Failures return structured errors rather than diagnostics; effects are not rolled back.
 //! Parsing has header/chunk bounds and body-length checks, but streaming reads are not a total
 //! download quota. Calls can block, bind ports, contact remote hosts, read PEM files, and install
-//! a process-wide TLS provider. HTTP status failures remain successful responses. See
-//! `crate::serve` for routing and `crate::websocket` for ownership transfer of upgrade requests.
+//! a process-wide TLS provider. HTTP status failures remain successful responses; only [`fetch`]
+//! follows redirects. Framing checks are partial, not a strict HTTP conformance or security gate.
+//! [`crate::serve`] owns registration; [`crate::websocket`] consumes accepted upgrade requests.
 
 #[cfg(test)]
 #[path = "http_test.rs"]
@@ -51,23 +52,33 @@ static REQUESTS: Mutex<Option<HashMap<String, RequestSlot>>> = Mutex::new(None);
 enum Handle {
     /// Reusable timeout/CA-path settings, not a connection pool. None adds no custom roots.
     Agent {
+        /// Positive socket read/write timeout, applied after each new connection is established.
         timeout: Duration,
+        /// Optional PEM file read on each HTTPS use; its certificates extend bundled trust roots.
         ca_path: Option<String>,
     },
     /// Bound socket and per-request body ceiling; None means plaintext, not deferred TLS setup.
     Listener {
+        /// Bound listener; accept uses a cloned OS socket so the registry lock is not held.
         listener: TcpListener,
+        /// Parser body ceiling for each accepted request, not a listener-wide byte budget.
         max_body: usize,
+        /// Shared server configuration, or plaintext when absent; keys are loaded before storage.
         tls: Option<Arc<ServerConfig>>,
     },
     /// Incremental response body. `leftover` is buffered wire data; `remaining` counts undelivered
     /// Content-Length bytes, or is None for no usable length. Chunked framing uses its own end
     /// marker. A `done` reader stays registered until explicitly stopped or reset.
     Reader {
+        /// Sole owned response transport, retained even after framing reaches `done`.
         stream: IoStream,
+        /// Wire bytes read past the head; chunked readers must decode them before delivery.
         leftover: Vec<u8>,
+        /// Declared Content-Length minus delivered bytes, saturating at zero; not a quota.
         remaining: Option<u64>,
+        /// Whether chunk parsing, rather than length/EOF parsing, selects the next payload.
         chunked: bool,
+        /// Completion already observed; subsequent reads return empty bytes without more I/O.
         done: bool,
     },
     /// Accepted server stream after emitting a chunked response head.
@@ -84,7 +95,9 @@ enum Handle {
 
 /// Accepted request awaiting exactly one response or upgrade; headers accompany the upgrade.
 struct RequestSlot {
+    /// One accepted request's transport; response/upgrade removes the entire slot before I/O.
     stream: IoStream,
+    /// Original header order and duplicates for the WebSocket handshake; no buffered tail is kept.
     headers: Vec<(String, String)>,
 }
 
@@ -171,7 +184,9 @@ pub fn reset_handles() {
 
 /// Consume an accepted request for WebSocket upgrade, transferring its stream and header rows.
 /// A missing/already-consumed id returns `Closed` on `websocket:accept`; no HTTP response is sent.
-/// The upgrade implementation owns handshake validation after this one-way transfer.
+/// The upgrade implementation owns handshake validation after this one-way transfer. Only the
+/// transport and headers survive: method, target, and any bytes over-read by the HTTP parser are
+/// not carried into WebSocket framing.
 pub(crate) fn take_upgrade(
     request_id: &str,
 ) -> Result<(IoStream, Vec<(String, String)>), LeafError> {
@@ -234,7 +249,10 @@ pub fn is_route(route: &str) -> bool {
 ///   `read(reader, max?)` returns binary `bytes` and boolean `done`; absent/nonpositive limits
 ///   default to 65,536 bytes. Chunked reads consume whole chunks and refuse an individual chunk
 ///   above that limit, rather than splitting it; combining whole chunks can exceed the requested
-///   result size. Finished readers remain readable with `done`.
+///   result size. Finished readers stay registered and return empty bytes with `done: true`.
+///   EOF or recognized peer-close errors can also set `done` before a declared length is met;
+///   completion is not a certificate that the peer supplied the whole declared body. Buffered
+///   head over-read bytes are delivered without trimming them to the declared remaining length.
 ///
 /// # Server calls and ownership
 ///
@@ -247,8 +265,10 @@ pub fn is_route(route: &str) -> bool {
 /// - `respond(id, status, headers?, body?)` consumes that request. `respond_open(id, status,
 ///   headers?)` consumes it and returns an integer chunked writer. `respond_chunk(writer, body)`
 ///   writes a whole chunk; an empty body emits the terminator. `respond_finish(writer)` consumes
-///   the writer, emits the terminator, flushes, and closes the response. Failed response setup also
-///   consumes the accepted request. Status values outside `u16` fall back to 200.
+///   the writer, emits the terminator, flushes, and closes the response. Validation of argument
+///   types happens before taking the request; a write failure after taking it still consumes it.
+///   Chunk-write failure instead restores the writer for explicit cleanup. Status values outside
+///   `u16` fall back to 200.
 /// - `stop(integer_id)` drops any integer handle, succeeding even if absent. It does not remove
 ///   pending string-id requests; response, upgrade, or [`reset_handles`] consumes those.
 ///
@@ -256,7 +276,15 @@ pub fn is_route(route: &str) -> bool {
 /// list rows are skipped. `Nil`, string lists, or an absent headers slot mean no headers. Bodies
 /// accept text or bytes; other/missing values become empty bytes. Header replies are lists of
 /// `name`/`value` maps in parsed order. Callers must supply trusted methods and header text: this
-/// layer does not escape them or reconcile user framing headers with generated ones.
+/// layer does not escape them or reconcile user framing headers with generated ones. Dropping
+/// a returned id does not close its resource; use `stop`, finish the response, or reset when idle.
+///
+/// Buffered client responses and declared lengths when opening readers use a 1 MiB parser ceiling.
+/// Streaming reads have no cumulative quota. For unframed/EOF-delimited bodies, initial head
+/// over-read bytes can bypass the ceiling; see [`fetch`] for the same parser's bound limitations.
+/// Response parsing consumes one head; it does not skip informational responses or infer bodyless
+/// responses from the method/status. Chunked decoders skip trailing delimiter bytes without
+/// validating their contents. Do not use successful parsing as validation of an untrusted peer.
 ///
 /// # Errors
 ///
@@ -266,6 +294,12 @@ pub fn is_route(route: &str) -> bool {
 /// Helper failures may name a canonical route such as `http:request` rather than the alias used.
 /// Network effects are not rolled back; a failed reader operation can consume its handle.
 /// Non-2xx status codes are ordinary successful response data, not leaf errors.
+///
+/// # Panics
+///
+/// Read limits and listener body limits have no vector-capacity ceiling. Oversized allocations
+/// can panic on capacity overflow; allocation failure follows the allocator's policy instead of
+/// returning a leaf error. A panic after removing a resource does not restore its table entry.
 #[must_use]
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
@@ -426,10 +460,15 @@ fn lookup_agent(id: i64) -> (Duration, Option<String>) {
 /// Owned normalized request input; None uses default client settings, and empty headers/body
 /// mean no caller additions/payload. Methods, targets, and header text are not sanitized here.
 struct ClientOpener {
+    /// Optional settings id; an absent, unknown, or wrong-kind id selects defaults.
     agent: Option<i64>,
+    /// Caller text copied directly into the request line, without method validation.
     method: String,
+    /// Original URL, split at send time rather than normalized during argument conversion.
     url: String,
+    /// Caller header rows appended after generated framing, preserving duplicates and order.
     headers: Vec<(String, String)>,
+    /// Owned request bytes; an empty body omits the generated Content-Length header.
     body: Vec<u8>,
 }
 
@@ -506,9 +545,13 @@ fn parse_client_args(
 
 /// Minimal URL pieces for socket addressing and the HTTP request line, not a general URL model.
 struct UrlParts {
+    /// Select TLS and the default port; only lowercase `http` and `https` are admitted.
     https: bool,
+    /// Literal authority host, keeping IPv6 brackets for socket addressing and Host headers.
     host: String,
+    /// Explicit or scheme-default TCP port, without connection-policy restrictions.
     port: u16,
+    /// Verbatim path/query suffix, or `/` when absent; no percent-decoding is performed.
     target: String,
 }
 
@@ -644,16 +687,16 @@ fn exchange(opener: &ClientOpener, open: bool) -> Result<Reply, LeafError> {
     ]))
 }
 
-/// Owned final response from [`fetch`], including non-2xx statuses without treating them as errors.
+/// Owned response returned by [`fetch`], including non-2xx statuses as ordinary data.
 ///
 /// The fetch operation registers no handle. Body framing has been removed, but no text decoding
 /// or content-encoding decompression is performed; headers can still describe those wire encodings.
 #[derive(Debug)]
 pub struct Fetched {
-    /// Parsed final HTTP status code; redirect responses followed by `fetch` are not returned.
+    /// Parsed status of the returned head; redirect responses followed by `fetch` are omitted.
     pub status: u16,
     /// Header names and lossy UTF-8 values in parsed arrival order, preserving duplicates.
-    /// An empty vector means the final response had no headers.
+    /// An empty vector means the returned response had no headers.
     pub headers: Vec<(String, String)>,
     /// Binary payload after transfer framing is removed, without UTF-8 conversion or decompression.
     /// Empty bodies are valid; HTTP chunk-size lines are not part of this vector.
@@ -676,10 +719,14 @@ pub const MAX_REDIRECTS: usize = 5;
 /// relative paths. Leading `//` is treated as a path, not a new authority. Authorization headers
 /// are removed once a destination's literal `host[:port]` differs from the initial authority;
 /// comparisons are case-sensitive, ignore the scheme, and removal is not reversed on later hops.
-/// Other headers are retained. Other statuses, including HTTP errors, return a [`Fetched`] value.
+/// Other headers are retained. This is not an origin or HTTPS-only policy: a same-authority
+/// redirect to plaintext keeps Authorization. Other statuses, including HTTP errors, return a
+/// [`Fetched`] value. Informational responses are not skipped to find a final response.
 ///
-/// `max_body` is passed to the parser for every hop independently, not as a total download quota.
-/// It checks declared lengths and growing buffered bodies; it is not a preallocation size.
+/// `max_body` applies to each hop independently. Declared lengths and cumulative chunk payloads
+/// are checked before their full allocation; EOF-delimited bodies are checked after new socket
+/// reads. Bytes already over-read with the head are not checked again if EOF follows immediately,
+/// so this is not a strict size guarantee for all framing. It is also not a total chain budget.
 /// Payloads remain bytes after transfer framing, so archives need no lossy text round trip.
 ///
 /// # Errors
@@ -687,6 +734,13 @@ pub const MAX_REDIRECTS: usize = 5;
 /// Returns [`LeafError`] on URL/port rejection, connect, TLS, parse, checked body-limit, or I/O
 /// failure; an unusable/missing redirect `Location`; or exhaustion of [`MAX_REDIRECTS`]. Helpers
 /// can identify `http:request` rather than `http:fetch`. Earlier network requests are not undone.
+/// A declared-length short read is an error, but EOF before the next chunk-size line currently
+/// returns the chunk payloads accumulated so far rather than rejecting the truncated message.
+///
+/// # Panics
+///
+/// No vector-capacity limit is imposed on `max_body`. A peer-declared length within that bound
+/// can cause a capacity-overflow panic; allocation failure follows the allocator's policy.
 pub fn fetch(
     url: &str,
     headers: &[(String, String)],
@@ -1307,12 +1361,19 @@ fn port(args: &[Arg]) -> Result<Reply, LeafError> {
 /// Response-only fields are status (zero for requests); method/target are empty for responses.
 /// None for Content-Length means no successfully parsed length, not necessarily no body.
 struct ParsedMessage {
+    /// Parsed response code, or zero when parsing a request.
     status: u16,
+    /// Request-line method, or empty for responses.
     method: String,
+    /// Request-line target (including query text), or empty for responses.
     target: String,
+    /// Owned header rows in parser order; names and duplicate fields are not normalized.
     headers: Vec<(String, String)>,
+    /// Decoded payload when draining, otherwise all wire bytes already read after the head.
     body: Vec<u8>,
+    /// First successfully parsed unsigned length; malformed and conflicting rows are not rejected.
     content_length: Option<u64>,
+    /// Any Transfer-Encoding field containing `chunked`, case-insensitively, selects this mode.
     chunked: bool,
 }
 
@@ -1321,6 +1382,8 @@ struct ParsedMessage {
 /// checked even for head-only reads; chunked framing takes precedence for draining. Without
 /// framing, requests keep only bytes already read, while responses read through connection EOF.
 /// A head-only result retains wire bytes for a reader and makes no total streaming-size promise.
+/// This routine has no request-method context and does not special-case 1xx/204/304 responses.
+/// Draining therefore follows the framing headers or EOF even when HTTP would prescribe no body.
 fn read_http_message(
     stream: &mut IoStream,
     max_body: usize,
@@ -1389,6 +1452,8 @@ fn read_http_message(
             .then(|| value.parse::<u64>().ok())
             .flatten()
     });
+    // The length check precedes the head-only return: opening a reader still refuses a declared
+    // oversized length, even though future chunked or EOF-delimited reads have no total quota.
     if let Some(length) = content_length
         && usize::try_from(length).unwrap_or(usize::MAX) > max_body
     {

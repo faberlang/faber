@@ -417,6 +417,7 @@ abi_string_family! {
         SYMBOL_TENSOR_NEW = "__faber_rt_v1_tensor_new",
         SYMBOL_TENSOR_CREATE = "__faber_rt_v1_tensor_create",
         SYMBOL_TENSOR_FROM_FLAT = "__faber_rt_v1_tensor_from_flat",
+        SYMBOL_TENSOR_LENGTH = "__faber_rt_v1_tensor_length",
         SYMBOL_TENSOR_RANK = "__faber_rt_v1_tensor_rank",
         SYMBOL_TENSOR_SHAPE = "__faber_rt_v1_tensor_shape",
         SYMBOL_TENSOR_RESHAPE = "__faber_rt_v1_tensor_reshape",
