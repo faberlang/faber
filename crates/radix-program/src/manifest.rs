@@ -1,28 +1,21 @@
-//! Compiler view of the package manifest (`faber.toml`).
+//! Compiler-owned data projection and target-spelling checks for `faber.toml`.
 //!
-//! Owns the compiler-relevant projection of the package manifest: package
-//! identity, source paths, library identity, build target, locale,
-//! dependencies, and per-target build tables, plus the helpers that map a
-//! `[build] target` spelling to a compiler `Target` and reject unknown
-//! `[target.<key>]` tables. Product-only sections (`[device]`, `[product]`,
-//! `[format]`, `[dispatch]`) deliberately stay in faber's product view: this
-//! projection tolerates them as unknown tables instead of re-declaring
-//! product types, so both views parse the same file in one pass; faber
-//! re-parses the file with `deny_unknown_fields` for its stricter surface.
+//! `read_manifest` reads one UTF-8 TOML file into owned settings, preserving authored
+//! strings and relative paths. Deserialization establishes field shapes/defaults, not a
+//! valid package: `discovery.rs` checks identity, build-kind, entry, and source-root rules,
+//! then resolves member paths through `member_path`. Library loading and artifact planning
+//! consume these settings later; this module neither loads source nor selects a runnable route.
 //!
-//! Boundary: `read_manifest` takes a manifest path on disk and returns the
-//! deserialized struct; the mapping helpers take already-parsed values. The
-//! declared sub-tables use `deny_unknown_fields`, so a misspelled field
-//! inside a compiler table fails closed here, while the root struct does
-//! not, so product tables pass through unread. Cross-field rules (name and
-//! provider shape, entry presence, build kind, source-root set) are enforced
-//! by manifest validation in `discovery.rs`, which is also the struct's main
-//! consumer; `artifact_plan`, `library`, and `rust_target` read it for
-//! target and library facts.
+//! Root-level unknown sections are ignored so product-only settings can coexist with this
+//! projection. Declared compiler subtables reject unknown fields. The product has its own
+//! stricter manifest projection/validator; successful compiler parsing does not certify those
+//! settings. Target helpers recognize names independently of compiled-in backend availability
+//! and package-route support, and must be called separately from deserialization.
 //!
-//! Failures are structured diagnostics carrying the manifest path and an
-//! `issue` argument. The only I/O is `read_manifest` reading one file;
-//! nothing here runs tools or mutates shared state.
+//! Reads and spelling failures return diagnostics associated with the supplied manifest path;
+//! spelling errors carry an `issue` argument, while filesystem failures use I/O diagnostics.
+//! No files are written, tools launched, or shared state mutated. Package discovery in
+//! `discovery.rs` is the next boundary for turning these raw values into source paths.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -36,10 +29,10 @@ use serde::Deserialize;
 ///
 /// Carries the fields whose meaning is required to construct and compile a
 /// source package; every field except `package` defaults, so a minimal
-/// manifest is just a `[package]` table with a name. Product-only sections
-/// (`[device]`, `[product]`, `[format]`, `[dispatch]`) are not declared here
-/// and are tolerated as unknown tables; faber's product view re-parses the
-/// file with `deny_unknown_fields`.
+/// manifest can deserialize with just a `[package]` name. That does not satisfy
+/// binary discovery, which also requires an entry. Unknown root keys are ignored,
+/// including product-only sections, but compiler subtables reject unknown fields.
+/// No strings, paths, dependency pins, or cross-field rules are validated by this type.
 #[derive(Debug, Deserialize)]
 pub struct FaberManifest {
     /// Package identity used for generated crate metadata and binary naming.
@@ -49,7 +42,8 @@ pub struct FaberManifest {
     #[serde(default)]
     pub paths: ManifestPaths,
 
-    /// Source-library provider metadata.
+    /// Source-library provider metadata; `None` when the section is absent.
+    /// Discovery requires it for `build.kind = "lib"`.
     #[serde(default)]
     pub library: Option<ManifestLibrary>,
 
@@ -57,25 +51,26 @@ pub struct FaberManifest {
     #[serde(default)]
     pub build: ManifestBuild,
 
-    /// Code-locale settings used to select a source and diagnostic surface.
-    ///
-    /// Canonical TOML section is `[locale]`. The `reader` alias keeps
-    /// manifests written before the section was renamed parsing; drop it
-    /// once no manifest in the tree spells the section `[reader]`
-    /// (sweep marker `LEGACY_READER_MANIFEST_ALIAS`).
+    /// Package reader-locale defaults, separate from diagnostic message locale policy.
+    /// `[locale]` is canonical; `[reader]` is accepted for compatibility. Missing
+    /// settings leave locale selection to the caller and per-file source policy.
     #[serde(default, alias = "reader")]
     pub locale: ManifestReader,
 
     /// Target-specific build and binding metadata, e.g. `[target.rust]`.
+    /// Empty means no overrides. Keys need the separate `validate_target_tables` check.
     #[serde(default)]
     pub target: BTreeMap<String, ManifestTarget>,
 
-    /// Direct exact dependency pins (`name = "version"`). Resolved paths live in `faber.lock`.
+    /// Direct dependency strings (`name = "version"`); empty means none declared.
+    /// Intended as exact pins, but no version grammar is enforced here. Installed paths
+    /// and exact version comparison belong to `lockfile`, not deserialization.
     #[serde(default)]
     pub dependencies: BTreeMap<String, String>,
 }
 
-/// `[package]` metadata from `faber.toml`.
+/// Raw package metadata; discovery checks spelling and nonempty version/edition.
+/// Construction/deserialization alone does not enforce those rules.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestPackage {
@@ -103,37 +98,41 @@ pub struct ManifestPaths {
     ///
     /// Supported values are `"src"` (the default) and `"."` (the package
     /// root, which resolves to the root itself rather than through member
-    /// resolution). Any other value — nested roots such as
-    /// `"components/faber"` or depth-1 customs such as `"lib"` — is rejected
-    /// by manifest validation in `discovery.rs` until a usage contract for
-    /// custom source roots exists.
+    /// resolution). Discovery rejects other values because later manifest lookup only
+    /// probes the source root and its parent; accepting deeper roots would make that
+    /// lookup incomplete. The stored value is not resolved by this type.
     #[serde(default = "default_source_path")]
     pub source: String,
 
     /// Entry module path, relative to `source`; required for binary packages
-    /// (`build.kind = "bin"`) and unused by library packages.
+    /// (`build.kind = "bin"`). `None` is allowed for libraries; when present, even a
+    /// library entry is resolved by discovery. Containment is under the package root,
+    /// not necessarily under `source` after parent-component normalization.
     pub entry: Option<String>,
 
     /// Directory holding provider checkouts (`<home>/gradus/src`, ...) for
     /// `provider:module` imports; relative to the manifest. The
-    /// `--library-home` flag wins.
+    /// `--library-home` flag wins at the product boundary. `None` supplies no override;
+    /// neither resolution nor directory-existence checks occur in this data model.
     #[serde(default)]
     pub library_home: Option<String>,
 
     /// Named import templates for `§name/rest` forms (values relative to package root).
     ///
     /// Example:
-    /// ```toml
+    /// ```text
     /// [paths.templates]
     /// gnu = "../common/gnu"
     /// ```
-    /// then `importa ex "§gnu/argv"` resolves under that directory.
+    /// then `importa ex "§gnu/argv"` resolves under that directory. Empty adds no mounts;
+    /// discovery resolves values separately and permits these mounts outside the package.
     #[serde(default)]
     pub templates: BTreeMap<String, String>,
 }
 
 /// `[library]` metadata for source-library packages (those consumed through
-/// `provider:module` imports). Required exactly when `build.kind = "lib"`.
+/// `provider:module` imports). Discovery requires this table when `build.kind = "lib"`;
+/// parsing alone neither requires it nor refuses it for a binary.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestLibrary {
@@ -147,12 +146,10 @@ pub struct ManifestLibrary {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestBuild {
-    /// Backend target requested by the package. `None` selects the implicit
-    /// portable default (FHIR package + derived FMIR run) per the FHIR
-    /// package delivery; `Some("rust")` keeps the explicit Rust/Cargo route.
-    /// `faber init` intentionally leaves this unset so fresh packages are
-    /// portable by default. The value is trimmed, and the legacy
-    /// `typescript` spelling is accepted as `ts` (see [`manifest_build_target`]).
+    /// Optional single build-target spelling. `manifest_build_target` maps `None`
+    /// to FHIR and accepts the legacy `typescript` spelling as `ts` after trimming.
+    /// This field is not parsed into a target by deserialization, and a recognized
+    /// spelling establishes neither backend availability nor an executable package route.
     #[serde(default)]
     pub target: Option<String>,
 
@@ -165,7 +162,8 @@ pub struct ManifestBuild {
     /// Package output kind: `"bin"` (the default, a binary application
     /// package whose entry is compiled to a runnable artifact) or `"lib"`
     /// (a source-library package consumed through `provider:module`
-    /// imports). Any other value is rejected at manifest validation.
+    /// imports). Any other value is rejected at manifest validation. This declaration
+    /// does not certify that the requested backend can produce a runnable binary.
     #[serde(default = "default_build_kind")]
     pub kind: String,
 
@@ -180,20 +178,21 @@ pub struct ManifestBuild {
 
 /// `[locale]` metadata for package code-locale selection.
 ///
-/// The type keeps its historical `ManifestReader` name and the `reader`
-/// section alias (see [`FaberManifest::locale`]) so older manifests keep
-/// parsing; rename both together once no manifest spells the section
-/// `[reader]` (sweep marker `LEGACY_READER_MANIFEST_ALIAS`).
+/// The type name and `[reader]` section alias preserve compatibility with older
+/// manifests. Missing fields default independently to `None`; the product's locale
+/// policy and source loader interpret them rather than this deserializer.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManifestReader {
     /// Locale id such as `en`, `la`, `th-TH`, or `zh-Hans`; selects the reader
-    /// pack used to read this package's sources.
+    /// pack used to read this package's sources. `None` leaves the choice to caller
+    /// defaults and per-file metadata; it is not an implicit diagnostic-message locale.
     pub locale: Option<String>,
 
     /// Optional locale pack path relative to the package root; the product's
     /// locale loader reads it to override the installed pack for this
-    /// package's sources.
+    /// package's sources. `None` uses normal pack resolution. The path is not resolved
+    /// or checked for existence here.
     pub pack: Option<String>,
 }
 
@@ -201,49 +200,56 @@ pub struct ManifestReader {
 ///
 /// Keys are accepted build-target spellings only; [`validate_target_tables`]
 /// rejects any other key, because a table nothing looks up would load as
-/// empty bindings with nothing pointing back at the manifest.
+/// empty bindings with nothing pointing back at the manifest. Default construction
+/// supplies no optional overrides and empty collections. Values are consumed by target
+/// or product policy; parsing them does not prove that any backend uses them.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManifestTarget {
     /// Binding manifest path, relative to the package root: names the
     /// library binding manifest that declares this target's native
-    /// bindings. A library package that declares one builds a native crate.
+    /// bindings. `None` declares no binding manifest; no file is read here.
     pub bindings: Option<String>,
 
     /// Runtime host policy for generated applications. `native` is the only
     /// policy: it links the application against the native host runtime, so
-    /// the generated artifact is a Cargo crate rather than a bare file.
+    /// the generated artifact is a Cargo crate rather than a bare file. `None` leaves
+    /// host policy unspecified; product validation restricts this setting to Rust.
     pub host: Option<ManifestRustHost>,
 
-    /// Target dependency pins, e.g. `[target.rust.dependencies]`.
+    /// Target dependency pins, e.g. `[target.rust.dependencies]`; empty adds none.
+    /// Strings are retained without version validation.
     pub dependencies: BTreeMap<String, String>,
 
     /// Build command line, replacing the backend recipe's `build` command
-    /// line entirely rather than extending it.
+    /// line entirely rather than extending it. `None` keeps the recipe default;
+    /// `Some([])` remains an explicit empty command for the consumer to interpret.
     pub build: Option<Vec<String>>,
 
     /// Run command line, replacing the backend recipe's `run` command line
-    /// entirely rather than extending it.
+    /// entirely rather than extending it. `None` keeps the default; `Some([])` is
+    /// preserved, not converted into absence or validated as executable.
     pub run: Option<Vec<String>>,
 
     /// Compiler options of the backend recipe to change. Each key replaces
-    /// the recipe's same key; unnamed keys keep the backend default.
+    /// the recipe's same key; unnamed keys keep the backend default. Empty changes
+    /// nothing; values are JSON-compatible data with no option-specific validation here.
     pub compiler_options: BTreeMap<String, serde_json::Value>,
 
     /// Extra tool flags, added to the backend recipe's build command line
-    /// where the recipe places them (`{flags}`).
+    /// where the recipe places them (`{flags}`). Order is preserved; empty adds none.
     pub flags: Vec<String>,
 
     /// Build tags, passed through the flag the backend recipe names for
-    /// `tags` (for Go, `-tags`).
+    /// `tags` (for Go, `-tags`). Empty adds no tags; interpretation is recipe-specific.
     pub tags: Vec<String>,
 
     /// Operating system to build for, set in the build tool's environment
-    /// under the variable the backend recipe names for `os`.
+    /// under the variable the backend recipe names for `os`. `None` supplies no override.
     pub os: Option<String>,
 
     /// Architecture to build for, set in the build tool's environment under
-    /// the variable the backend recipe names for `arch`.
+    /// the variable the backend recipe names for `arch`. `None` supplies no override.
     pub arch: Option<String>,
 }
 
@@ -316,19 +322,20 @@ fn default_build_kind() -> String {
     "bin".to_owned()
 }
 
-/// Whether a [`Target`] has a package build route the product can honour.
+/// Whether a recognized target identity may be declared in compiler manifest metadata.
 ///
 /// `MirStepper` (the internal MIR interpreter lane) and `MirAmd` (an
 /// internal emit-family probe) are compiler-internal targets with no
 /// `-t` spelling on the product CLI, so the manifest rejects them by name
-/// instead of accepting a build nothing can execute.
+/// instead of accepting these internal identities. Other identities passing this filter
+/// still need backend-availability and artifact-route admission later.
 fn is_manifest_build_target(target: Target) -> bool {
     !matches!(target, Target::MirStepper | Target::MirAmd)
 }
 
 /// The accepted `[build] target` spellings, in [`Target::ALL`] order — the
-/// same vocabulary the product CLI accepts for `-t`, derived from the
-/// variant universe instead of a second hand-typed list.
+/// declarable canonical vocabulary, derived from the variant universe rather than
+/// a second list. It is not a list of available backends or runnable products.
 fn manifest_build_target_spellings() -> String {
     Target::ALL
         .iter()
@@ -344,7 +351,9 @@ fn manifest_build_target_spellings() -> String {
 ///
 /// `None` selects the portable FHIR package route. The value is trimmed, and
 /// the legacy `typescript` spelling is accepted as `ts` so manifests already
-/// in the wild keep parsing.
+/// in the wild keep parsing. Matching is otherwise exact and case-sensitive; an empty
+/// string is not absence. `path` supplies diagnostic context only, and no files are read.
+/// Success proves a declarable identity, not feature availability or package support.
 ///
 /// # Errors
 /// Returns a structured diagnostic when the spelling names no target (issue
@@ -393,11 +402,12 @@ pub fn manifest_build_target(target: Option<&str>, path: &Path) -> Result<Target
 /// emitted, so a table under any other key is never read: its bindings would
 /// load as empty and every bound call would fail as unbound with nothing
 /// pointing at the manifest. The diagnostic names the key and lists the
-/// accepted spellings (the `[build] target` vocabulary). No alias is accepted.
+/// accepted spellings (the `[build] target` vocabulary). An empty map succeeds. Keys
+/// are not trimmed and do not accept aliases, including `typescript`; table values
+/// are not checked. `path` is diagnostic context only, and no I/O occurs.
 ///
 /// # Errors
-/// Returns the first unknown `[target.<key>]` table as a structured
-/// diagnostic.
+/// Returns `package_target_table_unknown` for the first invalid key in `BTreeMap` order.
 pub fn validate_target_tables(
     targets: &BTreeMap<String, ManifestTarget>,
     path: &Path,
@@ -423,7 +433,10 @@ pub fn validate_target_tables(
 /// Read and deserialize the compiler projection of a `faber.toml` manifest.
 ///
 /// Product-only sections are tolerated (they are faber's product view);
-/// unknown fields inside the declared compiler tables still fail closed.
+/// unknown fields inside the declared compiler tables still fail closed. The returned
+/// value owns deserialized/defaulted settings; callers must separately validate target
+/// spellings and discovery/product rules. Paths remain unresolved, and unknown root
+/// sections are discarded rather than carried through for later serialization.
 ///
 /// # Errors
 /// Returns an I/O diagnostic when the file cannot be read, and an

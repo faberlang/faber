@@ -1,48 +1,49 @@
-//! Package-contained manifest path resolution.
+//! Lexical member normalization and best-effort filesystem containment for manifest paths.
 //!
-//! This module owns the security boundary between manifest-relative paths
-//! and the host filesystem: every package-contained member path a manifest
-//! contributes (`[paths]` source root, `[paths]` entry) is lexically
-//! normalized here and then proven — following symlinks, via
-//! canonicalization — to stay inside the package root. Import templates are
-//! deliberately not members: they may name directories outside the package
-//! (`../common/gnu`), so `discovery.rs` resolves them without this check.
-//! Package graph normalization remains in `paths.rs`.
+//! Discovery sends package source/entry members here, but resolves import templates elsewhere
+//! because templates may deliberately leave the package. `resolve_package_member` accepts a
+//! package root, relative member text, and diagnostic anchor; it returns the original root
+//! spelling joined with normalized member components, not a canonicalized output path.
 //!
-//! The only I/O is canonicalizing and probing the package tree; nothing is
-//! created or written. Invalid paths return a structured diagnostic that
-//! carries the manifest (the anchor file), an `issue` code, and the
-//! offending path.
+//! Lexical checks reject empty, absolute, and parent-escaping members. Filesystem checks
+//! canonicalize the root and the nearest ancestor for which `Path::exists` succeeds, rejecting
+//! an ancestor outside the canonical root. This is a check at lookup time, not a sandbox:
+//! dangling symlinks and later filesystem changes are not covered by that ancestor proof.
+//! No paths are created or opened for use. Failures return one diagnostic; lexical/containment
+//! errors name the anchor and offending text, while canonicalization errors name the failed
+//! filesystem path. See `discovery.rs` for source-root and entry policy, and `paths.rs` for
+//! graph path normalization without member containment.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use radix_module::diagnostics::Diagnostic;
 
-/// Resolve one manifest-relative member path to a path inside the package.
+/// Normalize a relative member and check its nearest existing ancestor's containment.
 ///
-/// Contract: `relative` must be non-empty and relative, must not escape
-/// through its own parent components, and — once symlinks are followed —
-/// must stay under `package_root`. `anchor` names the file the path came
-/// from (the manifest) and is used only as the diagnostic's file.
+/// `relative` must name something after lexical normalization and must not climb above
+/// its own component stack. `package_root` must be canonicalizable; it need not be passed
+/// in canonical form. `anchor` supplies diagnostic context and is never read.
 ///
-/// Containment is proven on the canonicalized nearest existing ancestor of
-/// the candidate, so a symlink whose target leaves the package is refused
-/// even though its lexical spelling stays inside; a member with no existing
-/// ancestor at all has nothing to prove containment on and is refused
-/// (`package_member_ancestor_missing`). The member itself does not need to
-/// exist yet — only some ancestor must.
+/// The candidate need not exist. The deepest ancestor whose `Path::exists` returns true
+/// is canonicalized and required to lie under the canonical root. This rejects resolvable
+/// outward symlinks, but a dangling symlink can be skipped by `exists`; containment through
+/// such a component is not verified. No open handle prevents symlink replacement after
+/// checking, so this is not a safe-open API against concurrent filesystem mutation.
 ///
-/// The returned path is `package_root` joined with the normalized member:
-/// the caller's spelling of the root, not the canonical form, so callers and
-/// diagnostics keep referring to the path as written.
+/// Returns `package_root` joined with the lexical result, retaining the caller's root
+/// spelling (and relativity). Whitespace is only used to reject an all-whitespace input;
+/// other components are not trimmed. No existence or file-kind guarantee is made for
+/// the returned member, and no file or directory is created.
 ///
 /// # Errors
 /// Returns a diagnostic (issues `package_member_empty`,
 /// `package_member_absolute`, `package_member_parent_escape`,
 /// `package_member_symlink_escape`, `package_member_ancestor_missing`,
 /// `package_root_canonicalize_failed`, `package_member_canonicalize_failed`)
-/// when the member is not a containable relative path.
+/// for invalid lexical shapes, failed root/ancestor canonicalization, no observable
+/// existing ancestor, or an observed ancestor outside the root. Canonicalization errors
+/// use I/O diagnostics rather than the manifest-anchored package-error shape.
 pub fn resolve_package_member(
     package_root: &Path,
     relative: &str,
@@ -72,8 +73,8 @@ pub fn resolve_package_member(
     })?;
 
     if !canonical_existing.starts_with(&canonical_root) {
-        // The nearest existing step of the member resolves outside the
-        // package: a symlink escape, refused rather than followed.
+        // Lexical membership is insufficient: an existing symlink can resolve outside
+        // the root even when every component was a permitted relative component.
         return Err(path_diagnostic(
             anchor,
             relative,
@@ -89,9 +90,10 @@ pub fn resolve_package_member(
 ///
 /// `.` components are dropped; a `..` component is allowed only while it
 /// cancels a component already inside the member (so `a/../b` is fine but
-/// `../a` escapes); absolute paths and Windows prefixes are refused. The
-/// result is a plain sequence of normal components naming something, or a
-/// diagnostic.
+/// `../a` escapes). Components are interpreted using the host platform's `Path`
+/// rules, including prefix rejection where those prefixes are recognized. This is
+/// lexical cancellation before filesystem lookup, not traversal through `a` on disk.
+/// The result has at least one normal component; a bare `.` or `a/..` is refused.
 fn normalize_member_path(relative: &str, anchor: &Path) -> Result<PathBuf, Diagnostic> {
     if relative.trim().is_empty() {
         return Err(path_diagnostic(
@@ -152,9 +154,9 @@ fn normalize_member_path(relative: &str, anchor: &Path) -> Result<PathBuf, Diagn
     Ok(normalized)
 }
 
-/// Walk up the candidate's ancestors until one exists on disk. The candidate
-/// is anchored at the canonicalized package root, so an ancestor — the root
-/// itself at worst — always exists; `None` is a defensive arm.
+/// Find the deepest ancestor for which `Path::exists` succeeds, including the candidate.
+/// The canonical root normally supplies a fallback. Probe errors and dangling symlinks
+/// count as nonexistence; `None` can also reflect a changing filesystem after root lookup.
 fn nearest_existing_ancestor(path: &Path) -> Option<&Path> {
     path.ancestors().find(|ancestor| ancestor.exists())
 }
