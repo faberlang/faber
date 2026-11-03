@@ -3,8 +3,11 @@
 //! The conversio (`↦`) analog of `super::coverage`. Where the `HIR` coverage
 //! matrix asks "can target X lower grammar production Y over the corpus", this
 //! matrix asks "can target X lower the `↦` operator for the family pair
-//! (src, tgt)". The universe is the **type-family** cartesian product, not the
-//! exempla corpus.
+//! (src, tgt)". The universe is the **type-family** cartesian product, not a
+//! source-fixture inventory. Inputs are ordered family pairs and a local prediction
+//! column; the output is one tier, without diagnostics, mutation, I/O, HIR lowering,
+//! or MIR validation. Optional type attribution borrows a coherent type arena;
+//! direct family classification requires no side tables at all.
 //!
 //! The rejection predicate runs first for every target. HIR-oriented branches then
 //! distinguish explicit modeled arms from fallback paths; MIR-oriented branches
@@ -19,10 +22,10 @@
 //!
 //! | Glyph | Tier | Meaning |
 //! |---|---|---|
-//! | ✓ | `Dedicated` | the target has a dedicated lowering arm for this pair |
-//! | ◐ | `Fallback` | accepted by semantics, but the target only has the unspecialized fallback (not guaranteed to compile) |
-//! | ✕ | `Rejected` | the typechecker rejects this pair before any backend runs |
-//! | — | `NotEmitted` | the target cannot lower this pair at all |
+//! | ✓ | `Dedicated` | a dedicated path is present in the local prediction |
+//! | ◐ | `Fallback` | no rejection or dedicated path is modeled; output may not compile |
+//! | ✕ | `Rejected` | the target-independent rejection model excludes the pair |
+//! | — | `NotEmitted` | the selected column excludes an otherwise admitted pair |
 //!
 //! Tier precedence for one (src, tgt, target) cell:
 //!
@@ -30,9 +33,11 @@
 //! Rejected  >  NotEmitted  >  Dedicated  >  Fallback
 //! ```
 //!
-//! `Rejected` is target-independent: it mirrors the semantic `↦` policy in
-//! `semantic/passes/typecheck/convert.rs`. `NotEmitted` / `Dedicated` /
-//! `Fallback` are per-target and mirror each backend's dispatch.
+//! `Rejected` is target-independent and approximates the semantic conversion policy
+//! owned by `crates/radix-semantic/src/passes/typecheck/convert.rs`. Other tiers model
+//! target dispatch locally; no backend is queried. Production admission lives in the
+//! semantic checker and `crate::codegen`, not in this reporting model. A tier is not
+//! a structured emission error and must not substitute for those checks.
 //!
 //! ## Family-level granularity
 //!
@@ -40,16 +45,22 @@
 //! `intervallum`) as one cell. Conditional rejections that depend on concrete
 //! type instances — element mismatch, shape mismatch, literal-required sources,
 //! sized-numeric widths (e.g. ``fractus<f32>``) — are NOT family-level verdicts.
-//! A cell reports the unconditional verdict; the conditional cases are
-//! footnoted in `CONVERSIO_MATRIX.md`.
+//! Each cell collapses those distinctions to one prediction; see
+//! `grammar/CONVERSIO_MATRIX.md` for the matrix vocabulary and conditional cases.
 //!
 //! ## Honesty scope
 //!
-//! This reports lowering structure, not runtime value correctness — the same
-//! scope as `super::coverage`. A `Dedicated` cell means a backend arm exists;
-//! it does not guarantee the generated code produces correct values.
+//! This reports modeled lowering structure, not runtime value correctness. A
+//! `Dedicated` cell does not establish that concrete HIR typechecks, that lowering
+//! produces validated MIR, or that target code compiles or produces correct values.
+//! Focused tests in `conversio_coverage_test.rs` pin this model's domain and rules;
+//! they do not execute conversions on the predicted targets.
 
-/// Four-tier conversio coverage verdict.
+/// Four-tier conversion prediction, independent of actual compiler admission.
+///
+/// Returned tiers are mutually exclusive for a cell, not accumulated evidence or
+/// an ordering implemented by this enum. The classifier applies rejection and
+/// target exclusions before selecting a dedicated path or fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConversioCoverage {
     /// ✓ the model identifies an explicit lowering path for this family pair.
@@ -89,9 +100,10 @@ impl ConversioCoverage {
 /// Coarse type-family universe for the conversio matrix.
 ///
 /// One row/column per family. Numeric widths, aggregate elements and shapes,
-/// instant precision, and sync/async or failable wrappers collapse into their
-/// matching family. There is no row for every possible semantic type; absence
-/// from this universe is not a semantic rejection.
+/// instant precision, and the recognized cursor/promise wrappers collapse into
+/// their matching family. Other wrappers are not automatically peeled by attribution.
+/// There is no row for every possible semantic type; absence from this universe is
+/// not a semantic rejection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConversioTypeFamily {
     // Scalar lane (HIR).
@@ -116,7 +128,7 @@ pub enum ConversioTypeFamily {
     Valor,
     /// Instant family, collapsing both primitive and sized precisions.
     Instans,
-    /// Modular-word family, collapsing word widths and arithmetic policies.
+    /// Modular-word family, collapsing word widths but not other arithmetic-policy types.
     Modulus,
     // Collection lane (HIR).
     /// Array family, collapsing ordinary, bounded, and ranged array forms.
@@ -145,6 +157,7 @@ pub enum ConversioTypeFamily {
 
 impl ConversioTypeFamily {
     /// Every tracked family in stable row/column order; not a list of all semantic types.
+    /// Matrix consumers should iterate this slice rather than infer a numeric enum range.
     pub const ALL: &[Self] = &[
         Self::Numerus,
         Self::Fractus,
@@ -236,6 +249,8 @@ impl ConversioTypeFamily {
     /// discarded. `None` means untracked, including optional/reference/alias,
     /// nominal/record, policy-numeric, and bounded-string forms; it is not an
     /// unsupported-conversion verdict. The type is borrowed without mutation.
+    /// Child type IDs are not traversed or validated: a recognized aggregate constructor
+    /// is enough to assign a family even though its concrete conversion may be invalid.
     #[must_use]
     pub fn from_type(ty: &crate::semantic::Type) -> Option<Self> {
         use crate::semantic::{Primitive, Type};
@@ -617,9 +632,9 @@ fn semantic_conversio_rejected(src: ConversioTypeFamily, tgt: ConversioTypeFamil
     false
 }
 
-/// Semantic collection family set (`Array`/`Set`/`Map`/`Tensor`/`Cursor`/
-/// `Promissum`). `Vector`, `Matrix`, `Sparsa`, and `Intervallum` are NOT
-/// collection families here — they have their own lowering or rejection paths.
+/// Collection set used by this local rejection model: list, set, map, tensor,
+/// cursor, and promise. Vector, matrix, sparse tensor, and interval families stay
+/// outside this cross-collection test and reach their separate rules instead.
 fn is_semantic_collection_family(family: ConversioTypeFamily) -> bool {
     matches!(
         family,
@@ -632,7 +647,8 @@ fn is_semantic_collection_family(family: ConversioTypeFamily) -> bool {
     )
 }
 
-/// Cross-collection rejection mirroring `is_allowed_collection_conversio`.
+/// Approximate cross-collection rejection from the semantic allow-list.
+/// Concrete element types and selectors cannot be checked from these family tags.
 ///
 /// Allowed: `lista ↔ copia`, `tensor ↔ lista`, `cursor ↔ lista`, `tabula → lista`.
 /// Everything else between two distinct collection families is rejected.
@@ -802,8 +818,8 @@ fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
     ) {
         return true;
     }
-    // Word (`wrapping`/`saturating`) sources reduce to the scalar/text/byte/
-    // valor/instans targets with dedicated arms; `numerus ↦ modulus` reduces.
+    // Modular-word sources have dedicated scalar/text/byte/valor/instans predictions;
+    // `numerus ↦ modulus` also has a dedicated path in this model.
     // Collection and ML targets take the type-assertion fallback.
     if matches!(
         (src, tgt),
