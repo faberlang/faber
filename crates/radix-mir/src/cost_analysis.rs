@@ -3,15 +3,23 @@
 //! Owns the relative logarithmic cost vocabulary, revisable family-to-tag table, conversion
 //! classifier, site collection, and per-function summaries. The classifier reads conversion flavor
 //! and semantic types; the walker additionally reads the program and matching type table through
-//! [`ValidatedMir`]. It traces constant-fed bindings, amplifies classes for known element counts,
-//! and marks loop blocks. Reporting, source-file resolution, and rendering belong to `faber cost`.
+//! [`ValidatedMir`]. It traces constant-fed bindings, amplifies classes for concrete type extents,
+//! and marks loop blocks. The accompanying type/index arenas supply those extents; no layout or
+//! target calibration table is consulted. Reporting, source-file resolution, and rendering belong
+//! to `faber cost`.
 //!
 //! These are static estimates, not timings or a whole-program cost model. Calibration against
 //! measured target runtimes is not verified here. Local function calls and most intrinsics have no
 //! site here. Definition calls, provider calls, and unmatched conversions are explicitly uncosted
-//! rather than treated as free. Foldable tags describe this walker's trace, not proof that a later
-//! optimization has removed a conversion. Hotness is a CFG property, not measured frequency. Entry
-//! for loop discovery is the validated MIR entry block `bb0`.
+//! rather than treated as free. Foldable tags describe this walker's limited, function-wide operand
+//! trace, not a sound constant-propagation proof or proof that an optimizer removed a conversion.
+//! Hotness is a CFG property, not measured frequency. Entry for loop discovery is the validated MIR
+//! entry block `bb0`; unreachable blocks are still scanned for cost sites but do not seed loop DFS.
+//!
+//! Per-site processing keeps the type/flavor family even when constant tracing overrides its tag.
+//! Otherwise the basis tag is amplified by the first available source/target static element count.
+//! Hotness is independent of both decisions. Rollups retain counts and a maximum class, not a sum
+//! of relative units, an estimate of trip counts, or costs propagated through the call graph.
 //!
 //! Inputs must retain coherent function, type, index, and symbol identities. Bare conversion APIs
 //! assume valid type IDs and terminating alias chains; the walker uses validated input instead of
@@ -68,6 +76,9 @@ impl CostClass {
     }
 
     /// Relative units (`10^log10`). Saturates at `u64::MAX`.
+    ///
+    /// Distinct large classes can therefore have the same unit value. Use class ordering, not
+    /// ordering of this projection, when selecting a dominant class.
     #[must_use]
     pub fn units(self) -> u64 {
         10u64.saturating_pow(u32::from(self.0))
@@ -75,9 +86,10 @@ impl CostClass {
 
     /// Add `round(log10(element_count))` to the exponent, saturating at `u8::MAX`.
     ///
-    /// Counts zero and one leave the class unchanged. Rounding uses an integer comparison against
-    /// the half-decade threshold, so no floating-point computation or platform rounding is
-    /// involved.
+    /// Counts zero and one leave the class unchanged; zero elements do not make a site free.
+    /// Rounding uses an integer comparison against the half-decade threshold, so no floating-point
+    /// computation or platform rounding is involved. For example, counts three and four add zero
+    /// and one respectively, while a count of one thousand adds three.
     #[must_use]
     pub fn amplify(self, element_count: u64) -> Self {
         Self(self.0.saturating_add(round_log10(element_count)))
@@ -87,8 +99,9 @@ impl CostClass {
 /// Site tag: foldable, uncosted, or a C-class. Every site gets exactly one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CostTag {
-    /// Constant-fed conversion according to the operand trace; counted separately at zero cost.
-    /// This does not guarantee that the conversion has actually been folded by an optimizer.
+    /// Constant-fed conversion according to the operand trace; counted outside numeric classes.
+    /// The trace neither evaluates the conversion nor proves that it succeeds or is removed by
+    /// an optimizer. See [`cost_sites`] for tracing limitations.
     F,
     /// Definition/provider call or conversion without intrinsic cost data; unknown is not free.
     U,
@@ -269,9 +282,11 @@ pub fn classify_conversion(conversion: &MirConversion, types: &TypeTable) -> Cos
 /// Classify a conversion by flavor first, then by its alias-resolved source and target types.
 ///
 /// `Cast` and `Proven` flavors match [`CostFamily::Cast`] without consulting types. Other flavors
-/// use ordered type predicates, ignoring layout, conversion parameters, and recovery facts. No
-/// match yields [`CostFamily::UnknownExtern`], not a legality error. Never returns
-/// [`CostFamily::ConstantOperand`]; operand tracing is separate from type classification.
+/// use ordered type predicates, ignoring layout, conversion parameters, and recovery facts. In
+/// particular, `valor` to struct takes precedence over JSON-related cases, and numeric pairs are
+/// the last fallback before unknown. No match yields [`CostFamily::UnknownExtern`], not a legality
+/// error. Never returns [`CostFamily::ConstantOperand`]; operand tracing is separate from type
+/// classification.
 ///
 /// # Panics
 ///
@@ -476,9 +491,11 @@ pub struct CostSite {
     pub tag: CostTag,
     /// Whether the block is in the loop-member set found from DFS back edges reachable from `bb0`.
     pub hot: bool,
-    /// Literal tensor extent product or bounded-array capacity, source preferred over target.
-    /// `None` means no supported static count (also used for extern calls); zero is retained.
-    /// Products saturate at `u64::MAX`; this is a type bound, not necessarily live list length.
+    /// Concrete tensor extent product or bounded-array capacity, source preferred over target.
+    /// Literal, affine, and exact-division dimensions can qualify through shared index evaluation.
+    /// `None` means no supported static count (also used for extern calls); zero is retained, and
+    /// a rank-zero extent has product one. Products saturate at `u64::MAX`; this is a type bound,
+    /// not necessarily live list length. It is retained even for an `F` or `U` tag.
     pub element_count: Option<u64>,
 }
 
@@ -515,6 +532,13 @@ pub struct CostFunctionRollup {
 /// Hotness is independent of tag and uses DFS back edges from `bb0` plus predecessor walks, not
 /// trip counts or profiling. This heuristic is not a dominator-based loop proof. No MIR or
 /// validation metadata is modified.
+///
+/// Constant tracing scans stored statements without a control-flow dataflow solution. It does not
+/// process writes in `TryCall` terminators or track mutations through call arguments. Local-place
+/// projections use base-local membership without checking their index operands; temp places must
+/// be unprojected. Assignment value IDs are accumulated function-wide and never revoked, although
+/// MIR validates value uses within each block. Thus `F` is informational, not permission to fold,
+/// remove, or reorder a conversion. Reachability and traversal order can affect the trace.
 #[must_use]
 pub fn cost_sites(validated: &ValidatedMir<'_>) -> Vec<CostSite> {
     let types = validated.validation().types.as_table();
@@ -663,6 +687,8 @@ fn convert_site(
     types: &TypeTable,
 ) -> CostSite {
     let family = conversion_family(conversion, types);
+    // Keep the extent as site metadata even when F overrides the numeric estimate. Reporting can
+    // still distinguish a known type bound from an unavailable one without recomputing the shape.
     let element_count = conversion_element_count(conversion, types);
     let source_foldable = call
         .args
@@ -715,10 +741,13 @@ fn conversion_element_count(conversion: &MirConversion, types: &TypeTable) -> Op
         .or_else(|| static_element_count(conversion.target_ty, types))
 }
 
-/// Read literal tensor dimensions or bounded-array capacity using shared index resolution.
+/// Read concrete tensor dimensions or bounded-array capacity using shared index resolution.
 ///
-/// Unsupported shapes and negative dimensions yield `None`; overflow saturates rather than making
-/// an oversized aggregate appear cheap. Vectors and unbounded/ranged arrays have no count here.
+/// Literal dimensions and evaluable affine/exact-division dimensions qualify. Unsupported shapes,
+/// unavailable arithmetic results, and dimensions outside nonnegative `i64` yield `None`. Product
+/// overflow saturates rather than making an oversized aggregate appear cheap. An empty dimension
+/// tuple yields one, the multiplicative identity. Vectors and unbounded/ranged arrays have no
+/// count here.
 fn static_element_count(ty: MirType, types: &TypeTable) -> Option<u64> {
     let shape = match type_kind(types, ty) {
         Type::Tensor(_, shape) => *shape,
@@ -734,17 +763,26 @@ fn static_element_count(ty: MirType, types: &TypeTable) -> Option<u64> {
 }
 
 /// Function-wide constant-fed local/temp sets and assignment-value IDs used by operand tracing.
+///
+/// This is membership metadata, not a map to constant values. In particular, it cannot compare two
+/// literal writes for equality or evaluate whether a constant-fed conversion would trap.
 struct Foldable {
+    /// Non-parameter local bases not yet excluded by a non-foldable statement write.
     locals: FxHashSet<MirLocalId>,
+    /// Whole temporary slots admitted by foldable, unprojected statement writes.
     temps: FxHashSet<MirTempId>,
+    /// Accumulated numeric IDs without block keys; insertion is not undone on later taint.
     values: FxHashSet<MirValueId>,
 }
 
 /// Iterate stored statements until membership stabilizes, without CFG order or dominance analysis.
 ///
 /// Parameters start tainted. A non-foldable write permanently taints its destination local or whole
-/// temp, so a later literal write cannot restore it. Value IDs are accumulated separately. This is
-/// a limited trace for tagging, not constant evaluation or proof that a conversion is eliminated.
+/// temp, so a later literal write cannot restore it. Value IDs are accumulated separately. Scanning
+/// repeats because a binding discovered later in vector order may feed an earlier statement, but
+/// discovering a non-foldable source can already have permanently excluded that destination.
+/// This is a limited trace for tagging, not constant evaluation or proof of conversion elimination.
+/// Terminator destinations do not participate in either membership or taint updates.
 fn foldable_bindings(function: &MirFunction) -> Foldable {
     let params: FxHashSet<MirLocalId> = function.params.iter().map(|param| param.local).collect();
     let mut foldable = Foldable {
@@ -777,6 +815,8 @@ fn foldable_bindings(function: &MirFunction) -> Foldable {
 ///
 /// Local destinations are identified by base even when projected; temp destinations are tracked
 /// only when unprojected. The returned change flag covers foldable-set membership, not new taints.
+/// Value-ID membership only grows: it is not invalidated when a previously traced source binding
+/// becomes tainted, nor when another block defines the same numeric value ID.
 fn absorb_statement(
     function: &MirFunction,
     statement: &MirStatement,
@@ -898,7 +938,8 @@ fn aggregate_operands_foldable(
 }
 
 /// Recognize constants and recorded bindings; bare temps can also follow the shared local-copy
-/// trace.
+/// trace. The forwarding query requires exactly one whole-local copy of that bare temp in the
+/// stored function; it does not follow a general chain of copies or analyze its reaching writes.
 fn operand_is_foldable(operand: &MirOperand, function: &MirFunction, foldable: &Foldable) -> bool {
     match operand {
         MirOperand::Constant(_) => true,
@@ -943,6 +984,8 @@ fn loop_member_blocks(function: &MirFunction) -> FxHashSet<MirBlockId> {
         successors.insert(block.id, succs);
     }
     let mut members = FxHashSet::default();
+    // DFS restricts which edges seed hotness, not the subsequent predecessor walk. Without a
+    // dominance/reachability filter on that walk, membership is only a loop-shaped CFG heuristic.
     for (tail, head) in dfs_back_edges(MirBlockId(0), &successors) {
         collect_natural_loop(tail, head, &predecessors, &mut members);
     }

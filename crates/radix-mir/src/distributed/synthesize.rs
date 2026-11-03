@@ -1,13 +1,15 @@
-//! N=1 plan synthesis from a single-device [`DeviceProgram`].
+//! Wrap a single-device semantic program in a one-partition logical plan.
 //!
-//! [`synthesize`] is a **pure, total** constructor: every single-device
-//! program yields a [`DistributedExecutionPlan`] with exactly one logical
-//! partition and an empty communication graph. It never rejects, never
-//! invents Transfer/Collective/Barrier or host-staged copies, and never
-//! names a physical device — a single-device execution can therefore ride
-//! the same plan machinery without any placement declaration. In this tree
-//! the constructor is exercised by tests and fixtures; no product route
-//! calls it yet.
+//! [`synthesize`] borrows a `DeviceProgram` and copies its kernel indices, launch IDs, registry
+//! buffer IDs, and result triples into partition zero. The graph contains launch operations only:
+//! no transfers, collectives, barriers, or ownership declarations are invented. Result producers
+//! still form the graph's launch-only completion boundary.
+//!
+//! This is construction, not admission: invalid references remain invalid, and callers must keep
+//! the source program and its type/semantic tables available. Unlike placement-based `derive`,
+//! even an empty program produces one partition. The constructor returns owned records without
+//! diagnostics, I/O, physical device assignment, or device work; plan-local checks live in
+//! `distributed::validate` and byte encoding in `distributed::canonical`.
 
 use crate::device_program::{DeviceProgram, LaunchId};
 use crate::distributed::types::{
@@ -29,7 +31,13 @@ const N1_PARTITION: PartitionId = PartitionId(0);
 /// - empty declared placement (no invented ownership facts or objectives);
 /// - [`LOGICAL_PLAN_VERSION`].
 ///
-/// Identical input yields an identical plan. Physical ids never appear.
+/// Launches and results retain source order; buffers are sorted by ID; kernels include every
+/// source kernel, even unlaunched ones. The commit boundary has no barriers and deduplicates
+/// result-producing launches in first-result order. An empty program still yields partition zero
+/// with empty membership and graph lists.
+///
+/// Identical input yields an identical plan. The source is unchanged, and no validation is run:
+/// invalid source launch-to-kernel associations or result producers are not diagnosed.
 #[must_use]
 pub fn synthesize(program: &DeviceProgram) -> DistributedExecutionPlan {
     let kernels: Vec<usize> = (0..program.kernels.len()).collect();
@@ -73,6 +81,8 @@ pub fn synthesize(program: &DeviceProgram) -> DistributedExecutionPlan {
         })
         .collect();
 
+    // A local-only plan needs no communication barrier, but declared results still depend on
+    // their producing launches. Do not replace this boundary with every launch in the program.
     let mut boundary_launches: Vec<LaunchId> = Vec::new();
     for result in &program.results {
         if !boundary_launches.contains(&result.produced_by) {

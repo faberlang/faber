@@ -1,10 +1,12 @@
 //! Declaration, statement, terminator, and control-flow checks for MIR programs.
 //!
-//! The shared `Validator` supplies an immutable program and validation context;
-//! these methods append diagnostics without rewriting either. Declaration maps
-//! are collected before executable uses, and all blocks are checked even when
+//! The shared `Validator` supplies a borrowed program and validation context;
+//! these methods append diagnostics without rewriting MIR or declaration facts.
+//! Function IDs are program-scoped; block, local, and temporary lookups are built
+//! per function before executable uses. All blocks are checked even when
 //! unreachable. Each block starts with an empty value-ID map: only assignments
-//! already visited in that block can supply `MirOperand::Value` operands.
+//! already visited in that block can supply `MirOperand::Value` operands. This is
+//! not definite-initialization analysis of locals or temporaries.
 //!
 //! `value`, `type_checks`, `aggregate`, and `intrinsic` supply expression, place,
 //! type, and operation-specific checks. This file owns their ordering, including
@@ -57,9 +59,9 @@ impl Validator<'_, '_> {
         function: &MirFunction,
         functions_by_id: &FxHashMap<MirFunctionId, &MirFunction>,
     ) {
-        // First prove declaration shape, then validate executable block bodies
-        // against maps built from that shape. This keeps later diagnostics about
-        // bad uses from being polluted by partially collected declarations.
+        // Collect all declarations before executable uses, so forward references
+        // see the whole function. Keep checking after collisions: these lookup
+        // maps support diagnostic recovery, not a proof of declaration uniqueness.
         self.validate_mir_type(function.return_ty, function.span);
         if let Some(error_ty) = function.error_ty {
             self.validate_mir_type(error_ty, function.span);
@@ -122,6 +124,9 @@ impl Validator<'_, '_> {
     /// from that adjacent statement, not from an arbitrary earlier check. An
     /// assignment publishes its value ID after checking the value, even on error,
     /// so later checks can continue; this map is not a proof of a valid producer.
+    /// Calls share generic and shape witnesses between arguments and result
+    /// destinations. An unresolved definition signature skips signature-dependent
+    /// checks, but arguments and any supplied destination are still validated.
     pub(crate) fn validate_stmt(
         &mut self,
         scope: &mut FunctionScope<'_, '_>,
@@ -150,6 +155,8 @@ impl Validator<'_, '_> {
                         self.error(value.span, "assigned value type does not match destination");
                     }
                 }
+                // Publish only after checking operands: a new value ID cannot
+                // justify a reference to itself inside its defining computation.
                 scope.values.insert(value.id, value.ty);
             }
             MirStatementKind::Call {
@@ -163,6 +170,8 @@ impl Validator<'_, '_> {
                 {
                     self.error(stmt.span, "ordinary call callee is failable; use try_call");
                 }
+                // One call is one instantiation: a destination must not choose
+                // generic witnesses that contradict those supplied by arguments.
                 let mut generic_bindings = GenericTypeBindings::default();
                 let mut shape_bindings = MirShapeBindings::default();
                 self.validate_call_args(
@@ -216,6 +225,10 @@ impl Validator<'_, '_> {
     /// No-value returns are allowed for unit-like results, generators, and async
     /// functions. `ReturnThread` is rejected because its lowering is pending.
     /// `previous` makes a final shape check available to `TryCall` argument checks.
+    /// Tensor returns can use `return_shape_relation_assignable` without an
+    /// adjacent runtime-check requirement here. Switches require a valid operand,
+    /// nonempty cases, and distinct case constants; this check does not compare
+    /// case types with the switched operand's type.
     pub(crate) fn validate_terminator(
         &mut self,
         scope: &mut FunctionScope<'_, '_>,
@@ -450,10 +463,9 @@ impl Validator<'_, '_> {
         let block_map: FxHashMap<MirBlockId, &MirBlock> =
             function.blocks.iter().map(|b| (b.id, b)).collect();
 
-        // Collect the set of all blocks that are referenced as successors
-        // by at least one terminator. Blocks not referenced by any terminator
-        // (e.g. join points sealed as Unreachable) are dead code created by
-        // the lowerer — they are not orphan bugs.
+        // Unreferenced blocks can arise when lowering seals an unused join as
+        // Unreachable. Do not diagnose those isolated blocks merely for existing;
+        // this check targets disconnected regions with explicit incoming edges.
         let mut successor_targets = FxHashSet::default();
         for block in &function.blocks {
             for succ in terminator_successors(&block.terminator.kind) {

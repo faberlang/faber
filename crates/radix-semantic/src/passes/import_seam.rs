@@ -7,12 +7,15 @@
 //! never probes package roots itself, so script and bare-file contexts with
 //! no package root classify as cross-package by default.
 //!
-//! This module is pure classification. The resolver (`Scope` in
-//! `scope.rs`, `namespace_member_rejection_issue`) and the typechecker's
-//! call and qualified-type paths call [`importability`] /
-//! [`violation_issue`] and then render the outcome with [`diagnostic`],
-//! which owns the structured shape (`SEM006`, `ImportAbsent`) every use
-//! site shares.
+//! This module classifies a caller-supplied optional visibility tier and seam;
+//! it does not discover packages, check member existence, or load files. `None`
+//! tier metadata is `Missing`, not a visibility violation and not permission to
+//! import. Callers must separately establish existence and any surface restrictions.
+//!
+//! `Resolver::namespace_member_rejection_issue` in `scope.rs` and typechecking's
+//! member/type paths share this policy through `importability` and `violation_issue`.
+//! `diagnostic` constructs their common SEM006 `ImportAbsent` payload but does not
+//! emit it. No compiler tables are mutated and no I/O or process execution occurs.
 
 use crate::passes::visibility_annotation::VisibilityTier;
 use crate::{SemanticError, SemanticErrorKind};
@@ -23,7 +26,8 @@ pub const ISSUE_IMPORT_INTERNA_CROSS_PACKAGE: &str = "import_interna_cross_packa
 /// Issue of an import of an unmarked or `@ privata` name from another file.
 pub const ISSUE_IMPORT_MODULE_PRIVATE: &str = "import_module_private";
 
-/// Package relationship between the importing file and the imported target.
+/// Caller-established package relationship between importing and imported files.
+/// This value carries policy input, not evidence obtained by probing package roots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportSeam {
     /// Both files share a `faber.toml` package root.
@@ -32,11 +36,9 @@ pub enum ImportSeam {
     CrossPackage,
 }
 
-/// Whether a named declaration may be referenced across `seam`.
-///
-/// `tier` is the declaration's visibility in the target module, or `None`
-/// when the resolver does not know the name as a declaration of that module;
-/// an unknown name is the caller's "missing" outcome, never a seam refusal.
+/// Visibility-only classification of an imported declaration at a package seam.
+/// `Allowed` presumes the supplied tier belongs to the requested declaration;
+/// neither it nor `Missing` proves that member lookup or surface admission succeeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Importability {
     /// The name may be referenced at this seam.
@@ -62,7 +64,12 @@ pub fn seam_from_flag(same_package: bool) -> ImportSeam {
     }
 }
 
-/// Classify a target declaration (if known) against the consumer's package seam.
+/// Classify a target declaration's visibility against the consumer's package seam.
+///
+/// `tier` must be the target declaration's tier; `None` means missing declaration
+/// metadata and returns `Missing`, not a refusal. Public names cross either seam,
+/// internal names require the same package, and private names cross neither.
+/// The result covers visibility only; no names, roots, or compiler state are queried.
 #[must_use]
 pub fn importability(tier: Option<VisibilityTier>, seam: ImportSeam) -> Importability {
     match tier {
@@ -76,7 +83,12 @@ pub fn importability(tier: Option<VisibilityTier>, seam: ImportSeam) -> Importab
     }
 }
 
-/// Structured issue slug when `tier` is not importable at `seam`.
+/// Return a stable issue slug only for a known visibility violation.
+///
+/// `None` means either admitted visibility or missing tier metadata. Callers must
+/// still handle missing members separately; absence of an issue is not an existence
+/// check. Use `importability` when that distinction matters, and `diagnostic` to
+/// attach a returned issue to a use-site span and member name.
 #[must_use]
 pub fn violation_issue(tier: Option<VisibilityTier>, seam: ImportSeam) -> Option<&'static str> {
     match importability(tier, seam) {
@@ -91,7 +103,9 @@ pub fn violation_issue(tier: Option<VisibilityTier>, seam: ImportSeam) -> Option
 ///
 /// `issue` is one of [`ISSUE_IMPORT_MODULE_PRIVATE`] or
 /// [`ISSUE_IMPORT_INTERNA_CROSS_PACKAGE`] (from [`violation_issue`]); `name`
-/// is the member as the user spelled it.
+/// is the member as the user spelled it. The span must identify that use site
+/// in the caller's source. The issue is not validated here: the function merely
+/// copies these arguments into an owned error and neither emits nor stores it.
 #[must_use]
 pub fn diagnostic(span: Span, issue: &'static str, name: &str) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::ImportAbsent, span)

@@ -16,10 +16,12 @@
 //!
 //! This is statement-order analysis, not a full control-flow proof. Loops are walked once without a
 //! zero-iteration join or fixed point, exits do not stop traversal, and handler bodies are visited
-//! in sequence. Closure analysis saves and replaces initialization state rather than importing
-//! captures. Reads of untracked definitions are ignored. These limits matter when interpreting
-//! success: it means no violation was found in this traversal model, not that arbitrary CFG paths
-//! were proved.
+//! in sequence. Match joins include the listed arms only, without an implicit unmatched path;
+//! exhaustiveness is checked separately. Default expression traversal also visits both operands of
+//! short-circuit forms. Closure analysis replaces initialization state rather than importing
+//! capture states, but keeps the enclosing write-policy sets. Reads of untracked definitions are
+//! ignored. These limits matter when interpreting success: it means no violation was found in this
+//! traversal model, not that arbitrary CFG paths were proved.
 //!
 //! Violations accumulate as structured semantic errors; no partial state table is exported. The
 //! coordinator appends them before exhaustiveness and return-path analysis. This pass does not read
@@ -63,6 +65,15 @@ const ISSUE_POSSIBLY_UNINITIALIZED: &str = "possibly_uninitialized";
 /// Returns accumulated `UseBeforeInit`, `ImmutableAssignment`, and `AssignToImmutableBorrow`
 /// diagnostics, with issue arguments distinguishing the rejected use or write. Ordinary tracked
 /// reads require `Assigned`; `sponte` slots and definitions absent from the state map are exempt.
+/// Findings do not stop the walk: even a refused store may mark a tracked root assigned, so a
+/// later read need not produce another initialization finding. Callers must reject the
+/// error-bearing result rather than infer that its eventual state was legal.
+///
+/// # Panics
+///
+/// Type and symbol handles inspected by the receiver-mutation scan and checker must belong to
+/// `types` and `interner`. Their arena lookups can panic for incoherent caller-provided state;
+/// recursive type-wrapper chains used by classification must terminate.
 pub fn analyze(
     hir: &HirModule,
     resolver: &Resolver,
@@ -95,7 +106,9 @@ struct DefiniteAssignmentChecker<'a> {
     errors: Vec<SemanticError>,
     /// Type table for tensor/matrix coordinate-bracket mutation classification.
     types: &'a TypeTable,
+    /// Definition metadata used to name an immutable receiver in a method-call diagnostic.
     resolver: &'a Resolver,
+    /// Same-run spelling table for method classification and diagnostic binding/method names.
     interner: &'a Interner,
     /// Class methods whose body changes the receiver in place.
     mutating_methods: MutatingMethods,
@@ -218,6 +231,8 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             }
             HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => self.op_assign(&inc_dec.target),
+            // Each guard body is optional for this analysis, even if it terminates at runtime.
+            // Later clauses inherit the join rather than only the paths that reached them.
             HirStatementKind::Custodi(custodi) => {
                 for clause in &custodi.clauses {
                     self.visit_expr(&clause.cond);
@@ -361,7 +376,8 @@ impl<'a> DefiniteAssignmentChecker<'a> {
 
     /// Validate a store target after its value has been read, then initialize the whole root unless
     /// it is a coordinate-bracket mutation. Indices are reads; projection bases are not read as
-    /// ordinary rvalues here.
+    /// ordinary rvalues here. Fields/elements do not have independent state: a non-tensor projected
+    /// store marks the root, and this walk does not prove that all of its components were written.
     fn assign_binding(&mut self, target: &HirExpression) {
         if let Some(def_id) = Self::root_def_id(target) {
             self.check_projection_inputs(target);
@@ -592,6 +608,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.visit_expr(scrutinee);
                 }
                 // Each arm starts after scrutinee evaluation, never after a previous arm's writes.
+                // No extra miss branch is added, even if coverage has not yet been established.
+                // A zero-arm match leaves the incoming map unchanged.
                 let incoming = std::mem::take(&mut self.states);
                 self.states = self.run_branches(arms.len(), incoming, |checker, index| {
                     checker.check_casu_arm(&arms[index]);
@@ -599,6 +617,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             }
             // Iteration bodies below are checked once. Their resulting state is not joined with
             // a skipped iteration, so this is not a proof of initialization after a zero-trip loop.
+            // These overrides register value binders, not the coordinate/filum IDs that the shared
+            // walker would report through visit_def; those IDs remain untracked by read_binding.
             HirExpressionKind::Itera {
                 binding,
                 iter,
@@ -721,6 +741,9 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 // Closure writes must not initialize outer slots when the closure is merely
                 // constructed. Captured IDs are untracked in this fresh state and their reads are
                 // ignored; only closure parameters and locals receive initialization checks.
+                // Only initialization and sponte state are saved. write_once/repointable retain
+                // the enclosing write classification for captured names; newly introduced IDs
+                // stay distinct even after the outer initialization map is restored.
                 let saved_states = std::mem::take(&mut self.states);
                 let saved_sponte = std::mem::take(&mut self.sponte_slots);
                 for param in params {
@@ -761,6 +784,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.check_mutating_method_call(receiver, *method, expr.span);
                 walk_expr(self, expr);
             }
+            // The shared walker supplies structural order only. In particular, short-circuit
+            // operands and optional recovery subtrees are not forked into independent paths here.
             _ => walk_expr(self, expr),
         }
     }

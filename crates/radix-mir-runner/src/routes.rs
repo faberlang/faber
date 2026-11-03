@@ -1,10 +1,12 @@
 //! Adapt raw conversation routes between runner values and native effect leaves.
 //!
-//! `sermo.rs` owns frame routing and terminal delivery; `host.rs` decides whether a host exposes
-//! these routes. This module accepts a route name and dynamic opener [`Value`], converts leaf
-//! arguments, dispatches through `faber-leaf`, and returns content values or error-terminal data.
-//! No HIR, MIR arenas, or type side tables cross this boundary. `None` leaves the route unanswered
-//! so the conversation router can fail closed; an empty successful vector means no content.
+//! `sermo.rs` owns frame routing, terminal delivery, and conversation resource leases; `host.rs`
+//! decides whether a host exposes these routes or intercepts them with host-local behavior. This
+//! module accepts an exact route name and dynamic opener [`Value`], converts leaf arguments,
+//! dispatches synchronously through `faber-leaf`, and returns content values or error-terminal
+//! data. No HIR, MIR arenas, or type side tables cross this boundary. `None` leaves the route
+//! unanswered so the conversation router can fail closed; an empty successful vector means no
+//! content, not an unserved route.
 //!
 //! Database routes use strict conversion before generic leaf dispatch to preserve SQL nulls and
 //! lists. Generic conversion is intentionally narrower and can omit unsupported values or map
@@ -15,7 +17,9 @@
 //! Except for `processus:exi`, which calls [`Host::exit`], effects run directly in native leaves:
 //! filesystem, console, process, time, entropy, network, machine, and database access can reach
 //! real resources even with a buffering host. This adapter neither sandboxes nor rolls back those
-//! effects. Errors are returned as values, not emitted as span-bearing diagnostics.
+//! effects. Leaf handles and execution state are shared independently of the host instance; this
+//! file neither resets them nor installs cleanup leases for direct calls. Errors are returned as
+//! values, not emitted as span-bearing diagnostics.
 
 use super::{Host, MapKey, Value};
 use faber_leaf::{self as leaf, Arg, Reply};
@@ -28,19 +32,28 @@ use std::rc::Rc;
 ///
 /// `opener` is a bare argument or an array of positional arguments. Generic routes also recognize
 /// a nonempty whole-opener unsigned-byte array as one byte argument; database routes instead
-/// preserve nested lists and reject unsupported values. `span` is currently unused and does not
-/// become part of a returned failure. Unrecognized routes return `None` without executing a leaf.
+/// preserve nested lists and reject unsupported values. The opener is borrowed, never mutated;
+/// native-leaf arguments are copied into owned carriers before dispatch. `span` is currently
+/// unused and does not become part of a returned failure. Unrecognized routes return `None`
+/// without converting the opener or executing a leaf; a leaf dispatcher decline also stays `None`.
 ///
 /// `Some(Ok(items))` supplies content items followed by the caller's `done` terminal. An empty
 /// vector is success without content. A top-level string-list reply expands into separate
-/// content items; other non-unit replies remain one value. The caller owns terminal delivery.
+/// content items; other non-unit replies remain one value. The caller owns terminal delivery,
+/// cancellation policy, and any resource cleanup: merely dropping a returned integer handle
+/// does not close its native resource. This function does not reset shared leaf state.
+///
+/// The `host` is used only for `processus:exi`. Other routes do not call its direct I/O methods
+/// or its `sermo_route` override, so calling this function directly bypasses any such overrides.
 ///
 /// # Errors
 ///
 /// `Some(Err(data))` supplies an `error` terminal's payload, not a [`crate::RunnerError`]. Most
-/// leaf failures carry a `kind`/`path` map; database conversion and execution failures retain the
-/// structured database fault record. A malformed `processus:exi` opener returns a string.
-/// Effects may already have occurred before a leaf reports failure and are not rolled back.
+/// leaf failures carry a `kind`/`path` map. Database argument-conversion failures become `Bind`
+/// faults; leaf failures with database facts retain that structured fault record, while generic
+/// failures still use `kind`/`path` even on a database route. A malformed `processus:exi` opener
+/// returns a string. Effects may already have occurred before a leaf reports failure and are
+/// not rolled back or retried.
 ///
 /// # Panics
 ///
@@ -116,7 +129,10 @@ fn opener_args(opener: &Value) -> Vec<Value> {
 ///
 /// Bare `Nil` and `Unit` mean no arguments, but the same values inside an array become `Arg::Nil`.
 /// Unsupported outer-array elements are omitted by `filter_map`, not rejected; an unsupported
-/// bare value similarly yields no arguments. Signed whole-opener arrays stay positional.
+/// bare value similarly yields no arguments. Signed whole-opener arrays stay positional, so a
+/// multi-argument call such as a file write must wrap byte data as a nested array or `Octeti`,
+/// alongside its path. An out-of-range whole-opener `UInt` array misses the byte shortcut and
+/// loses its elements during scalar conversion, because `UInt` has no generic scalar carrier.
 fn opener_leaf_args(opener: &Value) -> Vec<Arg> {
     if let Some(bytes) = unsigned_byte_list(opener) {
         return vec![Arg::Bytes(bytes)];
@@ -151,8 +167,10 @@ fn unsigned_byte_list(opener: &Value) -> Option<Vec<u8>> {
 ///
 /// Arrays prefer all-string lists, then byte-valued integer lists, then recursive lists. Thus an
 /// empty nested array is `Arg::Strs([])`, and one unsupported child rejects a recursive list as
-/// a whole. Maps and ledgers keep only string-key/string-value pairs; ledger iteration retains
-/// insertion order, while hash-map iteration has no ordering promise. No input cell is mutated.
+/// a whole. Top-level omission happens in `opener_leaf_args`, so that rejected list can itself
+/// disappear from the positional arguments rather than failing the request here. Maps and ledgers
+/// keep only string-key/string-value pairs; ledger iteration retains insertion order, while
+/// hash-map iteration has no ordering promise. No input cell is mutated.
 fn value_to_arg(value: &Value) -> Option<Arg> {
     match value {
         Value::Nil | Value::Unit => Some(Arg::Nil),
@@ -243,8 +261,8 @@ fn octeti_bytes(value: &Value) -> Option<Vec<u8>> {
 fn reply_to_values(reply: Reply) -> Vec<Value> {
     match reply {
         Reply::Unit => Vec::new(),
-        // `Strs` is the only terminal that expands to several content items;
-        // every other reply maps to at most one value.
+        // Only this top-level reply variant expands to several content items. A nested list
+        // remains one content value, and terminal framing is left to the conversation router.
         Reply::Strs(values) => values
             .into_iter()
             .map(|value| Value::Str(value.into()))
@@ -303,8 +321,10 @@ fn leaf_error_value(error: &leaf::LeafError) -> Value {
 
 /// Flatten the outer SQL argument array without dropping any value on conversion failure.
 ///
-/// Bare `Nil` supplies no arguments; `Nil` inside an array remains one SQL null. Unlike generic
-/// openers, `Unit` is unsupported and numeric arrays are never guessed to be blobs.
+/// Bare `Nil` supplies no arguments; use `[Nil]` to supply one SQL null. Unlike generic openers,
+/// `Unit` is unsupported and numeric arrays are never guessed to be blobs. Conversion is complete
+/// before dispatch, so an unsupported nested value prevents the database call rather than
+/// changing its positional argument count.
 fn db_opener_args(opener: &Value) -> Result<Vec<Arg>, &'static str> {
     match opener {
         Value::Array(items) => items.borrow().iter().map(db_value_to_arg).collect(),

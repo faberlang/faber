@@ -14,7 +14,10 @@
 //! A recognized row checks recovery against the target, or uses the text failure
 //! channel for a failable row. Diagnostics accumulate; the target type can still
 //! be returned after a handler error. An unsupported `Code` pair returns the
-//! error type rather than falling through. There is no I/O or runtime execution.
+//! error type rather than falling through, and does not check recovery here.
+//! Row selection produces no route side table or rewritten conversion node:
+//! `convert.rs` retains the HIR conversion for downstream consumers. There is
+//! no I/O or runtime execution.
 
 use super::{HirExpression, NumericWidth, Primitive, Symbol, Type, TypeChecker, TypeId};
 
@@ -41,7 +44,9 @@ impl TypeChecker<'_> {
     ///
     /// `recovery == None` requests propagation for failable rows, not a default
     /// value. Supplied recovery is typechecked even for infallible rows and may
-    /// update HIR and inference state through the ordinary store checker.
+    /// update HIR and inference state through the ordinary store checker. Missing
+    /// or incompatible propagation channels and incompatible defaults append
+    /// diagnostics; a returned target type is not evidence of successful admission.
     pub(super) fn check_littera_conversio(
         &mut self,
         source_ty: TypeId,
@@ -51,6 +56,8 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let source = self.resolve_inferred_type(source_ty);
+        // Once recognized, Code selects code-point semantics. Falling back to
+        // digit/text conversion on a bad pair would silently discard the hint.
         let row = if self.conversio_has_code_hint(params) {
             let Some(row) = self.littera_code_row(source, target_resolved) else {
                 self.invalid_conversion(ISSUE_CODE_HINT_PAIR_MISMATCH, span);
@@ -60,6 +67,8 @@ impl TypeChecker<'_> {
         } else {
             self.littera_text_row(source, target_resolved)?
         };
+        // Even an infallible row's authored default must be typed: downstream
+        // HIR consumers must not receive an unchecked recovery subtree.
         match (row, recovery) {
             (_, Some(recovery)) => self.note_conversio_recovery_checked(recovery, target_resolved),
             (LitteraRow::Failable, None) => {
@@ -96,7 +105,8 @@ impl TypeChecker<'_> {
     /// Classify code-point pairs; extraction requires exactly the `u32` target.
     ///
     /// Runtime scalar validity is not proven here, so integer construction stays
-    /// failable even when the source is a constant that could fit.
+    /// failable even when the source is a constant that could fit. `None` is a
+    /// terminal hint/pair mismatch for this gate, unlike text-row fallthrough.
     fn littera_code_row(&self, source: TypeId, target: TypeId) -> Option<LitteraRow> {
         if self.is_littera(source)
             && matches!(

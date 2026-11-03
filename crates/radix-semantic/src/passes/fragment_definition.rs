@@ -1,23 +1,30 @@
-//! Definition-level device-safety check for `@ nucleum fragment` bodies.
+//! Definition-level effect admission for `@ nucleum fragment` functions and methods.
 //!
-//! Each fragment is checked once against the device-safe effect subset. The
-//! check enforces device-safety of the body, not purity: explicit reads and
-//! writes of caller-provided device arguments are allowed and recorded as
-//! effects, so later consumers (MIR fragment instantiation, the analyzed
-//! package snapshot) can see what each fragment does without re-walking it.
+//! Fragments may read and write explicit parameters, call other fragments, and use approved
+//! device intrinsics. This is device-safety classification, not purity or a transitive effect
+//! proof. Parameter effects are recognized by definition ID and syntactic projections; this
+//! walk does not propagate aliases or inline callees. `kernel_legality` separately checks whole
+//! kernels, `air_purity` checks its narrower lane subset, and MIR fragment instantiation checks
+//! concrete call boundaries. Passing this check does not certify those other obligations.
 //!
-//! Boundary: typed HIR plus the resolver's symbol table, after typecheck and
-//! alongside the other post-typecheck analyses. Outputs are a
-//! `FragmentEffectTable` (one summary per fragment definition) and errors;
-//! every refusal is an `OperandTypesInvalid` diagnostic whose issue is
-//! `nucleum_fragment_effect` or `nucleum_fragment_context`. The pass mutates
-//! nothing outside its own tables.
+//! Input is lowered, typechecked HIR with the resolver, type arena, and interner from that same
+//! analysis. Local IDs must be unique within the module: the checker retains declared-local IDs
+//! across nested blocks and resets them only between fragments. The semantic coordinator also
+//! invokes this pass while accumulating other diagnostics, so recovery `Error` expressions are
+//! tolerated without a duplicate refusal. Missing symbol metadata is not diagnosed here;
+//! collection, resolution, and typechecking remain responsible for valid input identities.
 //!
-//! Neighbouring checks: `kernel_legality` owns whole-kernel host-freedom and
-//! treats fragments as callable kernels; `air_purity` owns the fail-closed
-//! AIR-lane subset. What survives here as a recorded effect (an argument
-//! write, a fragment call) may still be an error there — different gates,
-//! different questions.
+//! `check` returns a `FragmentDefinitionReport`: one summary per fragment definition, including
+//! declarations without bodies, plus accumulated `OperandTypesInvalid` diagnostics. Issues are
+//! `nucleum_fragment_effect` for refused effects and `nucleum_fragment_context` for disallowed
+//! callee roles. Summaries record admitted direct effects even around refusals; callers must
+//! examine `errors` rather than treating table presence as proof of admission. Calls are recorded
+//! once, not expanded into the callee's effects, and diagnostics do not stop the remaining walk.
+//!
+//! The semantic coordinator consumes diagnostics; MIR lowering and package metadata collection
+//! call the checker again for summaries of already-analyzed HIR. Inputs remain immutable; only
+//! report-local maps and vectors are populated. The shared intrinsic admission list is initialized
+//! lazily in memory. No source files are loaded and no host code or processes are executed.
 
 use std::sync::LazyLock;
 
@@ -36,16 +43,19 @@ const ISSUE_EFFECT: &str = "nucleum_fragment_effect";
 /// a fragment; the `site` arg marks this as a definition-level judgement.
 const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
 
-/// One visible device effect at a recorded source span.
+/// One admitted direct effect observed while checking a fragment definition.
+/// This record is not an admission token: it can occur in a report with errors,
+/// and it identifies neither an argument index nor a callee definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceEffect {
-    /// What kind of effect this is.
+    /// The syntactic effect category; not a transitive callee or alias summary.
     pub kind: DeviceEffectKind,
-    /// Where the effect occurs in the fragment body.
+    /// Source byte span of the parameter access or call that produced this record.
     pub span: Span,
 }
 
-/// Visible effect kinds recorded on a fragment definition.
+/// Direct effect categories retained for later fragment-boundary checks.
+/// Refused host effects appear as diagnostics, not additional variants here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceEffectKind {
     /// A read of a fragment parameter's value (an argument or a view of it).
@@ -55,36 +65,46 @@ pub enum DeviceEffectKind {
     ArgumentWrite,
     /// A call to another `@ nucleum fragment` definition.
     FragmentCall,
-    /// A call of an approved tensor intrinsic on a device value.
+    /// A resolver-recognized GPU builtin call, or an approved tensor-family
+    /// receiver intrinsic. This is not a general host-method admission.
     DeviceIntrinsic,
 }
 
-/// Device-effect summary for one fragment definition.
+/// Direct effects observed for one fragment definition in one HIR module.
+/// Empty effects can mean an effect-free body, a missing body, or a refused
+/// construct with no admitted effects; consult the accompanying report errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FragmentEffectSummary {
-    /// The fragment the effects belong to.
+    /// Module-local definition identity, equal to this summary's table key.
+    /// It is meaningful only with the originating HIR and resolver.
     pub def_id: DefId,
-    /// Every visible effect found in its body, in visit order.
+    /// Admitted direct effects in checker visit order, with duplicates retained.
+    /// A fragment call contributes one record rather than the callee's effects.
     pub effects: Vec<DeviceEffect>,
 }
 
 /// Per-definition device-effect summaries for every fragment in a module.
 ///
-/// Missing entries mean the module declares no fragment with that
-/// definition, not that the fragment has no effects.
+/// Keys are module-local definition IDs, not portable package identities.
+/// For a table returned by `check`, missing entries mean no fragment with that
+/// definition was visited, not that it has no effects. A default-constructed
+/// table is empty and conveys no checking result.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FragmentEffectTable {
     by_def: FxHashMap<DefId, FragmentEffectSummary>,
 }
 
 impl FragmentEffectTable {
-    /// The summary of one fragment definition, if this module declared it.
+    /// Borrow a summary by definition ID from the module that produced the table.
+    /// `None` means no entry; an entry with no effects still returns `Some` and
+    /// may belong to a refused fragment. Foreign-module ID collisions are not detected.
     #[must_use]
     pub fn get(&self, def_id: DefId) -> Option<&FragmentEffectSummary> {
         self.by_def.get(&def_id)
     }
 
-    /// Every summary, in unspecified order.
+    /// Borrow every summary with its matching definition key, in unspecified
+    /// hash-map order. Empty means no entries, not a successful checking certificate.
     pub fn iter(&self) -> impl Iterator<Item = (DefId, &FragmentEffectSummary)> {
         self.by_def.iter().map(|(id, summary)| (*id, summary))
     }
@@ -97,9 +117,12 @@ impl FragmentEffectTable {
 /// around the refusal.
 #[derive(Debug, Clone)]
 pub struct FragmentDefinitionReport {
-    /// Effects of every fragment definition, refusals included.
+    /// Direct effects of every visited fragment definition, refusals included.
+    /// An empty table is normal for a module with no fragments.
     pub summaries: FragmentEffectTable,
-    /// Device-safety refusals found in fragment bodies.
+    /// Definition/signature and body refusals, in checker visit order.
+    /// Empty means this checker found no refusal; upstream semantic validity and
+    /// downstream target or instantiation checks remain separate.
     pub errors: Vec<SemanticError>,
 }
 
@@ -121,9 +144,19 @@ enum CalleeKind {
 /// Check every `@ nucleum fragment` definition against the device-safe
 /// subset.
 ///
-/// Walks the module's function items and struct methods once; non-fragment
-/// definitions are skipped. Returns the per-definition effect summaries and
-/// the refusals. Pure inspection: no arena, table, or HIR node is written.
+/// HIR, resolver definitions, type IDs, and symbols must come from the same
+/// analysis. Function items and struct methods are indexed by role before their
+/// fragment bodies are visited, so a call may refer to a later definition.
+/// Non-fragment bodies and the module entry block are not checked here.
+///
+/// Returns direct-effect summaries even for refused fragments and accumulates
+/// all diagnostics without short-circuiting. Calls are classified by role, not
+/// recursively checked at each use; the caller must not ignore `errors` when
+/// deciding admission. No input arena, resolver metadata, or HIR node is written.
+///
+/// # Panics
+///
+/// May panic if a visited type or symbol ID is out of bounds in its arena.
 #[must_use]
 pub fn check(
     hir: &HirModule,
@@ -197,7 +230,8 @@ impl FragmentDefinitionChecker<'_> {
     }
 
     /// Check one definition if it is a fragment: reset the per-definition
-    /// scratch, walk the body, then file the effects as its summary.
+    /// scratch, walk the body, then file the effects as its summary. Errors
+    /// remain module-wide, so a later valid fragment cannot erase an earlier refusal.
     fn check_item(&mut self, def_id: DefId, function: &HirFunction, span: Span) {
         if function.nucleum_role() != Some(NucleumRole::Fragment) {
             return;
@@ -238,6 +272,9 @@ impl FragmentDefinitionChecker<'_> {
         self.check_block(body);
     }
 
+    /// Visit statements before the optional tail expression. Local IDs are not
+    /// popped at block exit: globally distinct definition IDs, rather than names,
+    /// distinguish bindings in disjoint lexical scopes.
     fn check_block(&mut self, block: &HirBlock) {
         for stmt in &block.statements {
             self.check_stmt(stmt);
@@ -247,6 +284,9 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// Check executable operands and mutation places without imposing general
+    /// control-flow validity. Typechecking and lane-exit passes own placement of
+    /// returns, breaks, and continues; a bare exit carries no effect operand here.
     fn check_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.check_local(local),
@@ -273,6 +313,8 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// Register a local's identity and inspect its initializer. An awaited local
+    /// is refused even if its initializer is otherwise device-compatible.
     fn check_local(&mut self, local: &HirLocal) {
         // A local joins the effect-free set before its initializer is
         // walked, so a self-referential path cannot poison it.
@@ -285,6 +327,9 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// Classify each supported HIR shape explicitly and keep inspecting operands
+    /// after a refusal. This is not a generic visitor: which children are walked
+    /// and whether a path is a value, place, or callee determine its effect.
     fn check_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path_value(*def_id, expr.span),
@@ -483,8 +528,8 @@ impl FragmentDefinitionChecker<'_> {
                     self.check_expr(element);
                 }
             }
-            // `scriptum`/`scribe`/`¶` build or consume text through the
-            // host console: host I/O in every spelling.
+            // Both formatting and console output are outside the admitted device
+            // subset; the shared host-I/O reason covers either representation.
             HirExpressionKind::Scriptum(_, elements) | HirExpressionKind::Scribe(_, elements) => {
                 self.effect(expr.span, "host_io");
                 for element in elements {
@@ -595,6 +640,9 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// Classify a direct path by callable role without also treating it as a
+    /// first-class function value. Computed callees are refused, but their
+    /// expressions and all arguments still contribute independent findings.
     fn check_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: Span) {
         match &callee.kind {
             HirExpressionKind::Path(def_id) => self.classify_path_callee(*def_id, span),
@@ -658,12 +706,16 @@ impl FragmentDefinitionChecker<'_> {
         }
     }
 
+    /// Inspect argument values in stored order; argument binding, spreads, and
+    /// names have already been checked by typechecking and are not resolved here.
     fn check_call_args(&mut self, args: &[HirCallArg]) {
         for arg in args {
             self.check_expr(&arg.expr);
         }
     }
 
+    /// Inspect runtime keys and present values in an object conversion entry;
+    /// literal keys and absent values introduce no extra expression to check.
     fn check_object_field(&mut self, field: &HirObjectField) {
         match &field.key {
             // Literal keys are compile-time names.
@@ -734,7 +786,9 @@ impl FragmentDefinitionChecker<'_> {
 
     /// A path used as a value: parameters read as argument effects, locals
     /// are free, function values are dynamic functions, and other host
-    /// symbols are captures (mutable ones refused).
+    /// symbols are captures (mutable ones refused). Immutable non-function
+    /// symbols and missing resolver symbols produce no additional record here;
+    /// this routine is not a replacement for resolution or capture lowering.
     fn check_path_value(&mut self, def_id: DefId, span: Span) {
         if self.param_ids.contains(&def_id) {
             self.record(DeviceEffectKind::ArgumentRead, span);
@@ -924,7 +978,7 @@ pub(crate) const DEVICE_EXCLUDED: &[&str] = &[
 ];
 
 /// Derived device-fragment admission set: every AIR-lane tensor intrinsic
-/// except [`DEVICE_EXCLUDED`]. Computed once from the shared tensor row set, so
+/// except `DEVICE_EXCLUDED`. Computed once from the shared tensor row set, so
 /// there is no second literal list to drift.
 static ALLOWED_DEVICE_METHODS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     super::air_tensor_intrinsics::allowed_tensor_intrinsics()
@@ -934,10 +988,13 @@ static ALLOWED_DEVICE_METHODS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The device-fragment method admission set. Test-support surface: the
-/// intrinsic bijection tests in `radix-module` derive their device-side
-/// candidate list from it, so it stays a published function rather than a
-/// private static.
+/// Borrow the lazily initialized device-fragment intrinsic-name admission set.
+///
+/// This public test-support surface lets intrinsic-bijection checks derive
+/// candidates from the same table as body checking. Names come from the shared
+/// AIR tensor list with `DEVICE_EXCLUDED` removed; ordering follows that list.
+/// Membership alone does not admit a call: the checker also requires a device
+/// receiver unless a module method resolved first. No typechecking or I/O occurs.
 #[doc(hidden)]
 #[must_use]
 pub fn allowed_device_methods() -> &'static [&'static str] {

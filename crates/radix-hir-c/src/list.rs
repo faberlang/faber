@@ -8,15 +8,20 @@
 //! genus-list families in `genus.rs`.
 //!
 //! A list operand is an arena-object pointer: ordinary binding aliases it. Empty lists still have
-//! an object, even when their item buffer is null. Bounded literals carry the runtime `fixed` flag
-//! unless an unbounded ascription is active. Element stores must preserve their class's checked
-//! or modular conversion rule; the element carrier alone does not encode that rule.
+//! an object, even when their item buffer is null; a null list pointer denotes optional absence,
+//! not an empty list. Non-spread bounded literals carry the runtime `fixed` flag unless an
+//! unbounded ascription is active; spread construction always uses growable storage. Element stores
+//! must preserve their class's checked or modular conversion rule; the element carrier alone does
+//! not encode that rule. A fresh copy is shallow for pointer elements unless a separate copy path
+//! explicitly provides deeper semantics.
 //!
 //! Unsupported types, argument forms, or operations return `CodegenError`; malformed byte-buffer
 //! payloads have a separate validation error. Emission only constructs text and emitter state, with
-//! no file or process I/O. Bounds, capacity, allocation, and arithmetic failures in generated calls
-//! are runtime traps, not compiler diagnostics. `lib.rs` assembles the output and uses recorded
-//! allocation requirements to decide whether to emit again with the hidden arena parameter.
+//! no file or process I/O. Helper requests and temporary counters are not rolled back on errors:
+//! the enclosing failed pass must be discarded. Bounds, capacity, allocation, and arithmetic
+//! failures in generated calls are runtime traps, not compiler diagnostics. `lib.rs` assembles the
+//! output and uses recorded allocation requirements to decide whether to emit again with the
+//! hidden arena parameter.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -147,7 +152,9 @@ impl Emitter<'_> {
     /// Non-spread elements are sequenced before a single runtime copy when their effects require
     /// it. Empty literals use `empty_list`; any spread selects growable push-based construction.
     /// Otherwise a bounded type selects fixed storage, using its literal capacity when known
-    /// and the element count when not.
+    /// and the element count when not. Analysis must ensure the live element count does not exceed
+    /// a known capacity: the runtime's fixed-capacity constructor copies without checking that
+    /// relation. Allocation alone does not set the returned operand's effect flag.
     ///
     /// # Errors
     /// Rejects missing/unsupported list types, inferred elements, incompatible element or spread
@@ -270,8 +277,10 @@ impl Emitter<'_> {
     /// Emit one collection element, key, or value with the required storage conversion.
     /// Exact integers pass through `fit`; sized, modular, and raw-bits classes use `settle`
     /// so a missing explicit store cannot silently truncate a checked value. Returns the
-    /// matching read-form `Operand`. Runtime range failures remain in generated checks;
-    /// this routine does not execute them.
+    /// matching read-form `Operand`, which may be wider than the physical cell (`u64` reads as
+    /// exact, for example). Read-form equality is not a complete store proof: width-specific
+    /// validation comes from `fit`/`settle` and any explicit store already present in HIR. Runtime
+    /// range failures remain in generated checks; this routine does not execute them.
     ///
     /// # Errors
     /// Propagates expression/store-conversion failures and rejects a remaining read-form mismatch.
@@ -292,6 +301,9 @@ impl Emitter<'_> {
             // as a scalar store does; a value that already carries the class
             // is left alone.
             Elem::Modular(width) => self.settle(operand, Ty::Modular(width))?,
+            // Optional integer elements store the optional struct, wrapping plain
+            // payloads and preserving already-optional values.
+            Elem::OptionalInt => self.settle(operand, Ty::Opt(Inner::Int))?,
             // A raw-bits literal may still be exact; settle it into the
             // unsigned carrier at its declared width before the list store.
             Elem::Bits(width) => self.settle(operand, Ty::Bits(width))?,
@@ -414,7 +426,10 @@ impl Emitter<'_> {
     /// The receiver needs a resolved list type and arguments must be positional, unspread, and
     /// unmarked. Genus lists permit only length, emptiness, and append. `result_ty` is the
     /// analyzed call-result type: higher-order mapping and reduction use it to choose output
-    /// storage. Effects and helper requirements are attached by the selected emission path.
+    /// storage. Length and emptiness preserve receiver effects; append currently carries only
+    /// receiver/argument effects, while in-place sort always marks mutation. No uniform mutation
+    /// guarantee follows from the method's result being void. Helper requirements are recorded by
+    /// the selected emission path.
     ///
     /// # Errors
     /// Rejects missing/unsupported receiver types, catalog misses, unsupported operations,
@@ -503,6 +518,9 @@ impl Emitter<'_> {
             // `ordina`: the in-place counterpart of `ordinata` (`Sort`), which
             // the catalog marks codegen-only (it has no MIR kind).
             _ if name == "ordina" && args.is_empty() => {
+                if elem == Elem::OptionalInt {
+                    return Err(unsupported("sorting a list of optionals"));
+                }
                 self.support.need(Helper::List(elem, ListOp::At));
                 Ok(Operand::new(
                     format!("faber_list_{}_sort({})", self.elem_suffix(elem)?, list.text),
@@ -522,8 +540,10 @@ impl Emitter<'_> {
     /// output classes, not full callback assignability. Missing required result classes reject.
     ///
     /// The source list is held once. `all`/`any` short-circuit (empty results are true/false);
-    /// filter/map return fresh lists. Reduce starts with the supplied accumulator even on an
-    /// empty list; cumulate returns each updated accumulator, excluding the initial value.
+    /// filter/map return fresh growable lists. Reduce starts with the supplied accumulator even on
+    /// an empty list; cumulate returns each updated accumulator, excluding the initial value.
+    /// Reducer initialization is settled to the accumulator class before the loop. Callback results
+    /// are assigned directly to C cells; this routine does not insert a per-call `element` store.
     /// Calls include the hidden arena when active, and every result is marked effectful.
     fn list_higher_order(
         &mut self,
@@ -704,6 +724,9 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("sorting a list of genus"));
         }
+        if elem == Elem::OptionalInt {
+            return Err(unsupported("sorting a list of optionals"));
+        }
         self.support.need(Helper::List(elem, ListOp::New));
         let sorted = format!(
             "faber_list_{}_sorted(faber_a, {list_text})",
@@ -737,6 +760,9 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("optional query on a list of genus"));
+        }
+        if elem == Elem::OptionalInt {
+            return Err(unsupported("list method outside the subset"));
         }
         // Only the optional reads (an end, an indexed element, a removed
         // end) need the element's optional form; a query that returns the
@@ -898,9 +924,12 @@ impl Emitter<'_> {
 
     /// Emit supported non-optional queries from a class-checked, prepared operand slice.
     /// Operand positions follow `list_query` (receiver first); missing positions panic. Copying
-    /// transforms allocate growable lists, while reverse-in-place returns void. Integer sums
-    /// produce exact intermediates, leaving narrowing to a later store. Unsupported operation/
-    /// element combinations return a named rejection; the caller supplies sequencing and effects.
+    /// transforms allocate growable lists, while reverse-in-place returns void. Slice bounds are
+    /// half-open: negative bounds trap, the upper bound clamps to length, and an empty/reversed
+    /// range yields an empty list. Integer sums use the runtime's capped exact intermediates,
+    /// checking each addition against `[-2^63, 2^64 - 1]`; destination-width narrowing is later.
+    /// Unsupported operation/element combinations return a named rejection; the caller supplies
+    /// sequencing and effects.
     fn list_query_transform(
         &mut self,
         elem: Elem,
@@ -982,8 +1011,8 @@ impl Emitter<'_> {
                 self.support.need(Helper::Add);
                 Operand::new(format!("faber_list_i64_sum({})", o(0)), Value::Exact)
             }
-            // Sized elements do not constrain the accumulated total: its width is checked
-            // only at a later store, not after each addition.
+            // Sized elements do not constrain the total to their own width. Each addition still
+            // enforces the runtime's exact window; a later store enforces the destination width.
             MirCollectionOp::Sum if matches!(elem, Elem::Sized(_)) => {
                 self.support.need(Helper::Types);
                 self.support.need(Helper::Add);
@@ -1001,8 +1030,9 @@ impl Emitter<'_> {
     /// temporary counter value but does not choose the name. The helper must leave the slot
     /// unchanged on failure and return presence. `inner` must be the optional form of `elem`.
     /// Scalar slots start at zero and carry the helper's flag; pointer slots start at null and
-    /// use null as absence, discarding the flag. No effect or support metadata is added here:
-    /// callers must register the helper/classes and attach effects to the wrapped result.
+    /// use null as absence, discarding the flag. A successful pointer payload must therefore be
+    /// nonnull (empty text uses its nonnull runtime empty string). No effect or support metadata is
+    /// added here: callers register the helper/classes and attach effects to the wrapped result.
     ///
     /// # Errors
     /// Propagates element C-type spelling errors.
@@ -1032,10 +1062,13 @@ impl Emitter<'_> {
     /// display string at runtime; it does not print itself.
     ///
     /// # Errors
-    /// Rejects genus lists and propagates element-spelling or display-token literal errors.
+    /// Rejects genus or optional-element lists and propagates element-spelling or display-token literal errors.
     pub(crate) fn show_list(&mut self, text: &str, elem: Elem) -> Result<String, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("display of a list of genus"));
+        }
+        if elem == Elem::OptionalInt {
+            return Err(unsupported("display of a list of optionals"));
         }
         self.support.need(Helper::List(elem, ListOp::Show));
         if elem != Elem::Bool {

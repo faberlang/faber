@@ -1,12 +1,16 @@
 //! Stable lexer/parser diagnostic codes and direct English message/help rendering.
 //!
-//! Inputs are typed `LexErrorKind` or `ParseErrorKind` values and named `DiagnosticArg` facts
-//! from the front end. Outputs are static code/default-help pairs or optional owned text.
-//! This module neither tokenizes nor parses source and needs no source buffer, interner, AST,
-//! HIR, or semantic side tables. It does not validate the producer's argument schema.
+//! A category selects a stable code; an `issue` fact can refine its English explanation without
+//! assigning another code. Inputs are typed `LexErrorKind` or `ParseErrorKind` values and named
+//! `DiagnosticArg` facts from the front end. Outputs are static code/default-help pairs or optional
+//! owned text. This module neither tokenizes nor parses source and needs no source buffer,
+//! interner, AST, HIR, or semantic side tables. It does not validate the producer's argument schema
+//! or decide whether a construct is accepted.
 //!
 //! Code assignments are explicit and independent of enum order. The inventories below feed
-//! [`crate::all_diagnostic_specs`] for locale-pack validation and must include new kinds.
+//! [`crate::all_diagnostic_specs`] for locale-pack validation: adding a kind requires both an
+//! inventory entry and a spec match arm. Exhaustive matches check dispatch coverage, but cannot
+//! detect an omitted inventory entry. Existing code meanings must remain stable.
 //! Direct rendering uses the first exact argument-name match, treats empty strings as present,
 //! and interpolates values without escaping. Missing required facts or unsupported issues
 //! generally yield `None`, not an error or diagnostic; documented generic fallbacks are local
@@ -33,6 +37,9 @@ use radix_parser::ParseErrorKind;
 ///
 /// Keep each `LexErrorKind` exactly once; order is catalog enumeration order, not code numbering
 /// or the order in which lexing discovers failures. This slice is not an error-recovery policy.
+/// Unlike `lex_spec`'s exhaustive match, the slice itself does not enforce completeness or
+/// uniqueness; catalog stability tests in `radix-module/src/diagnostics/catalog_test.rs` record
+/// the current assignments.
 pub(crate) const LEX_ERROR_KINDS: &[LexErrorKind] = &[
     LexErrorKind::UnterminatedString,
     LexErrorKind::NumberInvalid,
@@ -91,7 +98,8 @@ pub(crate) const PARSE_ERROR_KINDS: &[ParseErrorKind] = &[
 /// construct a diagnostic, render a message, or invoke [`lex_message`].
 ///
 /// Preserve existing assignments and gaps when extending the compact lexer range rather than
-/// deriving numbers from enum order or reusing a retired code's meaning.
+/// deriving numbers from enum order or reusing a retired code's meaning. Different `issue` values
+/// within one category share this spec; the lookup does not inspect their arguments.
 #[must_use]
 pub fn lex_spec(kind: LexErrorKind) -> DiagnosticSpec {
     match kind {
@@ -286,7 +294,8 @@ pub fn parse_spec(kind: ParseErrorKind) -> DiagnosticSpec {
 /// `Some` owns a message, not a complete diagnostic. `None` means the issue is missing or
 /// unrecognized, or a selected arm lacks a required fact. Empty values count as present and
 /// the first duplicate name wins; interpolation adds no escaping. There is no locale-pack
-/// lookup, diagnostic emission, or fallback to [`lex_spec`]'s generic help.
+/// lookup, diagnostic emission, or fallback to [`lex_spec`]'s generic help. Unused facts are
+/// ignored; callers displaying source-supplied values must apply their own terminal sanitization.
 #[must_use]
 pub fn lex_message(kind: LexErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue");
@@ -378,7 +387,27 @@ fn keyword_or_latin(args: &[DiagnosticArg], keyword: &str) -> String {
 /// The `Expected` category may fall back to an `expected` argument for absent or unrecognized
 /// issues; a recognized arm missing a required fact returns `None` directly. Statement and
 /// pattern categories use generic arguments only when `issue` is absent. This function does
-/// not construct a diagnostic, consult a locale pack, or invoke [`parse_help`].
+/// not construct a diagnostic, consult a locale pack, or invoke [`parse_help`]. Unused facts are
+/// ignored, including any pre-rendered `legacy_message`; callers must not use this lookup to
+/// validate a diagnostic's argument set.
+///
+/// # Category-level arguments
+///
+/// Alongside the issue-specific cases in the helpers below, these categories consume grammar
+/// descriptions or keyword spellings directly. Supply already chosen reader spellings: quoting
+/// here is presentation, not keyword translation or terminal sanitization.
+///
+/// | Category | Facts required for its category-level message |
+/// | --- | --- |
+/// | `Expected` | `expected`, only if no recognized issue arm returned first. |
+/// | `BlockAbsent` | `block` and `ergo`, both quoted. |
+/// | `CasuArmInvalid` | `casu` and `ceterum`, both quoted. |
+/// | `StatementInvalid` without `issue` | `statement`; `ad` receives special text. |
+/// | `PatternInvalid` without `issue` | Quoted `wildcard` and unquoted `identifier` description. |
+///
+/// The function/class name/body categories use their `functio` or `genus` fact when present and
+/// otherwise the corresponding Latin spelling. Other interpolation requirements belong to the
+/// selected issue, not merely to its broad category.
 #[must_use]
 pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     match kind {
@@ -409,6 +438,8 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
         )),
         ParseErrorKind::ParameterInvalid => invalid_parameter_message(args),
         ParseErrorKind::TypeParameterInvalid => invalid_type_parameter_message(args),
+        // These keyword facts already describe the reader's grammar. Replacing a missing fact
+        // with a guessed delimiter would hide an incomplete diagnostic from the producer.
         ParseErrorKind::BlockAbsent => quote_arg(args, "block").and_then(|block| {
             quote_arg(args, "ergo").map(|ergo| format!("expected {block} block or {ergo} body"))
         }),
@@ -454,6 +485,9 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
 /// This lookup does not merge [`parse_spec`]'s generic help, render a message, emit diagnostics,
 /// or consult a locale pack. In particular, message availability does not imply help
 /// availability, and an unknown statement/pattern issue does not use the issue-less fallback.
+/// For example, a function-body message can use its Latin keyword fallback, while its help
+/// requires a `block` fact. A caller wanting generic spec help after `None` must select it
+/// explicitly; this function never makes that policy decision.
 #[must_use]
 pub fn parse_help(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     match kind {

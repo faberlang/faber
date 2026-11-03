@@ -1,10 +1,13 @@
 //! MIR well-formedness boundary between lowering/linking and execution consumers.
 //!
-//! Callers supply a `MirProgram` and a coherent `MirValidationContext`: type and
-//! symbol IDs must belong to its arenas, and referenced declaration metadata must
-//! accompany the program. Borrowed checks return diagnostics; `ValidatedMir`
-//! consumes the parts and exposes them read-only only after successful validation.
-//! No check repairs MIR, performs I/O, launches tools, or executes the program.
+//! Callers supply a [`crate::MirProgram`] and a coherent [`MirValidationContext`]:
+//! type and symbol IDs must belong to its arenas, and referenced declaration
+//! metadata must accompany the program. [`validate_program`] borrows these parts
+//! and returns diagnostics; [`ValidatedMir`] consumes them and exposes a read-only
+//! snapshot only after successful validation. Borrowed checks do not rebuild
+//! context indexes; token constructors rebuild variant positions and derived
+//! execution summaries. Type queries may populate the type arena's memo caches,
+//! but no check repairs MIR, performs I/O, launches tools, or executes the program.
 //!
 //! `stmt` checks declarations, calls, returns, and CFG structure; `value` checks
 //! computations and operands; `type_checks` handles projections and type relations;
@@ -14,10 +17,12 @@
 //!
 //! Independent failures accumulate, but missing facts can stop an individual
 //! check. Unresolved definition callees may defer signature checks until linking
-//! or consumption. Arena bounds are assumed, not validated. Success is not a
-//! semantic-analysis, borrow-checking, runtime-safety, or target-support proof.
-//! HIR-to-MIR production lives in `radix-mir-lower`; the runner and native backend
-//! apply their own execution and capability policies after this boundary.
+//! or consumption. Arena bounds are assumed, not validated: invalid arena IDs can
+//! panic rather than produce diagnostics. Success is not a semantic-analysis,
+//! borrow-checking, runtime-safety, or target-support proof. Device-composition
+//! checks require the explicit role-aware entry points; ordinary validation does
+//! not infer roles. HIR-to-MIR production lives in `radix-mir-lower`; the runner
+//! and native backend apply their own policies after this boundary.
 
 mod aggregate;
 mod context;

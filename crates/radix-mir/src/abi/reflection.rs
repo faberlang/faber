@@ -7,6 +7,13 @@
 //! a supplied function matches a signature. Entry names are stored verbatim; target spelling and
 //! uniqueness are caller obligations.
 //!
+//! Compute reflection starts with signature-default geometry and generic fault messages. The
+//! body-aware constructor enriches fault slots before applying collection-family launch geometry;
+//! hosts must not interpret matmul tile coverage as an invocation count. Graphics constructors
+//! instead accept resolved interfaces and use all-one compute geometry only as a placeholder.
+//! Provenance distinguishes MIR-backed entries from source-only declarations whose legacy MIR
+//! function field is a sentinel; neither identity nor type arenas are owned by a launch plan.
+//!
 //! Fallible constructors return `MirAbiError` for the layout, size, workgroup, or interface checks
 //! they perform. Fault-site enrichment instead leaves existing metadata unchanged on a count
 //! mismatch. Launch-plan construction trusts reflected resources and orders them without checking
@@ -37,21 +44,31 @@ use super::{
 impl MirKernelReflection {
     /// Reflect a compute signature using its default workgroup and caller-supplied entry name.
     ///
-    /// Resources retain `signature.resources()` order, not binding order. Types and layouts must
-    /// belong to `validation`; builtin inputs must have scalar layouts. The result owns its names
-    /// and resource metadata, starts with no graphics interface or partition bindings, and has MIR
-    /// provenance from `signature.function`. Fault slots initially all describe fatal index errors.
+    /// Resources retain `signature.resources()` order: inputs, outputs, then accumulation buffers,
+    /// with an aliased primary input/output emitted once by that iterator. This is not binding
+    /// order. Types and layouts must belong to `validation`; builtin inputs must have scalar
+    /// layouts. The result owns its names and resource metadata, starts with no graphics interface
+    /// or partition bindings, and has MIR provenance from `signature.function`. Fault slots
+    /// initially all describe fatal index errors; absence of a fault record yields an empty list.
     ///
     /// Workgroup counts use componentwise ceiling division even for collection operations.
     /// [`Self::for_device_unit`] uses a function body and effective launch workgroup to refine
     /// fault sites and collection-operation geometry. Resource shapes and stage-I/O roles are not
-    /// inferred here; they begin as `None` and `Other`, respectively.
+    /// inferred here; they begin as `None` and `Other`, respectively. Runtime-shaped resources
+    /// preserve `RUNTIME_SHAPED_ELEMENT_COUNT` and report zero bytes as no static minimum, not as
+    /// an actual buffer size. Reflection owns no copy of the type/layout arenas.
     ///
     /// # Errors
     ///
     /// Returns [`MirAbiError`] for missing or unsupported resource layouts, invalid builtin
     /// layouts, byte-size overflow, or a zero signature workgroup component. This is not full MIR
-    /// or signature validation.
+    /// or signature validation; no partial reflection is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// Record elements inherit the arena-ID and packing-arithmetic preconditions of
+    /// [`crate::struct_layout::resolve_struct_layout`]. Missing layout-table rows instead return
+    /// errors.
     pub fn from_signature(
         entry_name: impl Into<String>,
         signature: &MirKernelSignature,
@@ -100,6 +117,13 @@ impl MirKernelReflection {
     /// An empty slot list or a total-count mismatch leaves `self` unchanged without an error.
     /// Unrecognized throw sites count as no throws. Without an interner, recognized throws receive
     /// empty text; with one, their symbols must belong to it. Slot IDs are never renumbered.
+    /// This is positional enrichment, not a body/signature identity check: matching counts alone
+    /// do not establish that the supplied function is the one that allocated these slots.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an inspected type/index ID or resolved throw symbol is out of range in the
+    /// supplied arenas. Use the function's own context and terminating type aliases.
     pub fn apply_fault_sites(
         &mut self,
         function: &MirFunction,
@@ -117,6 +141,8 @@ impl MirKernelReflection {
         let throws = super::throw_sites(function, &validation.types).unwrap_or_default();
         let d64 = usize::from(super::d64_fault_site(function, validation));
         // Do not relabel slots unless the body agrees with the signature's record allocation.
+        // A mismatch cannot identify the throw suffix safely; keep the existing descriptions
+        // rather than attach a recoverable message to an unrelated fatal slot.
         if indexes + throws.len() + d64 != self.fault_sites.len() {
             return;
         }
@@ -138,26 +164,24 @@ impl MirKernelReflection {
 
     /// Replace the workgroup and derive collection-operation-aware workgroup counts.
     ///
-    /// `from_signature` reflects the signature default: `workgroup_count` is
-    /// the naive `ceil(dispatch_size / workgroup)`. Fused-grid collection-op
-    /// kernels override `@workgroup_size` via the effective workgroup (the
-    /// caller's emitter policy — a target's tiled matmul tile or its
-    /// signature workgroup, …). This is the single shared correction every
-    /// reflection-producing consumer applies so the launch plan, chain
-    /// descriptor, and reflection JSON report the same dispatch contract:
-    /// - **matmul**: `dispatch_size` is the tile grid
-    ///   `(ceil(N/8), ceil(M/8), 1)` — one workgroup per output tile — so the
-    ///   workgroup count is `dispatch_size` verbatim, identical to the
-    ///   chain-descriptor path. Dividing by the tile would under-launch: a
-    ///   16×16 matmul would dispatch one (8,8) workgroup instead of four,
-    ///   silently leaving 3 of 4 output tiles zero (PRP-004).
-    /// - **everything else** (reduction, elementwise, non-collection):
-    ///   `dispatch_size` carries thread coverage, so the count is
-    ///   `ceil(dispatch_size / effective)`.
+    /// [`Self::from_signature`] divides dispatch coverage by the signature's default workgroup.
+    /// Before producing a launch plan, supply the effective workgroup used by emission and the
+    /// matching function body so [`collection_op_workgroup_count`] can apply the correct units:
+    ///
+    /// - Dense, quantized, or grouped matmul statements select tile-grid semantics: one workgroup
+    ///   per output tile, so `workgroup_count` is `dispatch_size` verbatim. Dividing a two-by-two
+    ///   tile grid by an eight-by-eight workgroup would reduce four required groups to one.
+    /// - All other bodies, including reduction and elementwise kernels, use componentwise
+    ///   `ceil(dispatch_size / effective)` because their dispatch stores invocation coverage.
+    ///
+    /// Classification examines stored statements, not callee bodies or stage identity. The caller
+    /// must supply coverage in the convention selected by that body; this method neither derives
+    /// tile dimensions nor checks that the function matches this reflection.
     ///
     /// The stored `dispatch_size` is unchanged. Zero workgroup components are stored as supplied
     /// but treated as one for division; this infallible method does not validate launch legality.
-    /// Repeating it with the same function and workgroup is idempotent.
+    /// Repeating it with the same function and workgroup is idempotent. Already-produced launch
+    /// plans and adapters are owned snapshots and must be rebuilt to observe this change.
     pub fn apply_effective_workgroup(
         &mut self,
         function: &MirFunction,
@@ -182,7 +206,12 @@ impl MirKernelReflection {
     /// # Errors
     ///
     /// Propagates resource-layout, builtin-layout, byte-size, and workgroup errors from
-    /// [`Self::from_signature`].
+    /// [`Self::from_signature`]. No later stage adds an error result or validates target limits.
+    ///
+    /// # Panics
+    ///
+    /// Inherits the arena and layout preconditions of [`Self::from_signature`] and
+    /// [`Self::apply_fault_sites`].
     pub fn for_device_unit(
         entry_name: impl Into<String>,
         function: &MirFunction,
@@ -202,7 +231,9 @@ impl MirKernelReflection {
     /// resource order is preserved. Empty inputs are accepted here, although
     /// [`Self::graphics_pipeline_reflection`] refuses them. Resources and vertex buffer layouts
     /// are not validated. Varyings, builtins, faults, and other interfaces start empty, and compute
-    /// geometry fields are all ones as neutral placeholders, not a draw size.
+    /// geometry fields are all ones as neutral placeholders, not a draw size. This constructor
+    /// does not look up `function` or establish that its body is a vertex entry. Producers with
+    /// resolved vertex outputs must attach them to `varyings` separately.
     ///
     /// # Errors
     ///
@@ -241,7 +272,9 @@ impl MirKernelReflection {
     /// render-target outputs. Each list retains caller order and may be empty. Resources are
     /// carried unchanged, without binding or type validation. Cross-stage compatibility is checked
     /// separately by [`Self::graphics_pipeline_reflection`]. Other interfaces start empty; compute
-    /// geometry fields are neutral all-one placeholders.
+    /// geometry fields are neutral all-one placeholders. `function` is stored with MIR provenance
+    /// without a program lookup; callers must already have established the entry's stage and
+    /// identity.
     ///
     /// # Errors
     ///
@@ -324,6 +357,7 @@ impl MirKernelReflection {
     /// Return the MIR function identity, or `None` for a source-only declaration.
     ///
     /// Consults provenance rather than the legacy `function` field, which can be a placeholder.
+    /// A returned ID still belongs to the originating program; no function lookup is performed.
     #[must_use]
     pub fn mir_function_provenance(&self) -> Option<MirFunctionId> {
         match self.provenance {
@@ -335,6 +369,8 @@ impl MirKernelReflection {
     /// Return the source definition identity for a source-only entry, otherwise `None`.
     ///
     /// A MIR-backed entry does not expose its original source identity through this accessor.
+    /// A returned ID belongs to the source definition namespace carried by provenance, not a MIR
+    /// program, and is not resolved here.
     #[must_use]
     pub fn source_function_provenance(&self) -> Option<DefId> {
         match self.provenance {
@@ -345,14 +381,20 @@ impl MirKernelReflection {
 
     /// Combine a vertex/fragment pair into owned host render-pipeline metadata.
     ///
+    /// The caller must supply stage interfaces with unique locations, including any vertex
+    /// varyings attached after construction. [`validate_varying_consistency`] compares location,
+    /// format, and interpolation, not roles or names. The result owns cloned resource lists and
+    /// color formats plus interface counts; retain the original stages for actual interface
+    /// records, entry names, and provenance. No native pipeline or resource handle is created.
+    ///
+    /// `color_target_formats` copies `color_targets` in order, permitting multiple render targets
+    /// with no single-target default. This method does not match fragment output locations/formats
+    /// to those targets, reconcile resources between stages, or require a positive `vertex_count`.
+    ///
     /// | Field | Default | Builder |
     /// |---|---|---|
     /// | `primitive_topology` | `TriangleList` | `with_topology` |
     /// | `depth_stencil` | `None` | `with_depth_stencil` + `with_stencil` |
-    ///
-    /// `color_target_formats` is set from the caller-supplied `color_targets`
-    /// slice directly — pass multiple targets for MRT; there is no single-target
-    /// default.
     ///
     /// # Errors
     ///
@@ -411,14 +453,21 @@ impl MirKernelReflection {
     ///
     /// Bindings cover the whole reflected buffer from byte offset zero, with no dynamic offsets.
     /// Reflected byte length also becomes the binding length and minimum size; zero therefore
-    /// preserves the runtime-shaped resource's lack of a static minimum. Shader access widens
-    /// write-only resources to read/write storage because the binding vocabulary has no write-only
-    /// case. Each binding is visible only to this reflection's stage.
+    /// preserves the runtime-shaped resource's lack of a static minimum. The host must supply
+    /// concrete argument sizes rather than bind zero-byte ranges for those resources. Shader
+    /// access widens write-only resources to read/write storage because the binding vocabulary has
+    /// no write-only case. Each binding is visible only to this reflection's stage.
     ///
     /// Empty resources produce no bind groups. Vertex inputs, builtins, entry name, and geometry
     /// are copied; required builtins merge explicit inputs and body calls. `bound_resources`, fault
     /// descriptions, lane-range bindings, and slab origins are not added as bindings by this
-    /// method. Host consumers needing those facts must retain the reflection separately.
+    /// method. A fault-record resource already present in `resources` is still included as an
+    /// ordinary binding; only its per-site descriptions are omitted. Host consumers needing those
+    /// facts must retain the reflection separately.
+    ///
+    /// The plan is a snapshot: later reflection edits do not update it. In particular, apply any
+    /// effective-workgroup correction before calling this method; it does not recalculate geometry
+    /// or resolve types, runtime extents, or device limits.
     #[must_use]
     pub fn launch_plan(&self) -> MirKernelLaunchPlan {
         // Declared slots may be sparse; keep their ABI numbers separate from dense plan indexes.
@@ -683,6 +732,9 @@ impl MirKernelReflection {
     }
 
     /// Merge explicit builtin parameters and body calls with first-occurrence deduplication.
+    ///
+    /// Parameter order precedes call order; empty means neither list records a requirement. This
+    /// does not inspect a function body or discover dependencies omitted by the signature.
     fn required_builtins(&self) -> Vec<MirKernelBuiltin> {
         combined_builtin_dependencies(
             self.builtin_inputs.iter().map(|input| input.builtin),

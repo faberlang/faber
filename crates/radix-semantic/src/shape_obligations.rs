@@ -8,7 +8,9 @@
 //! and index-arena references are local identities, not persistent source IDs. Runtime extent
 //! provenance lives in the referenced index terms, allowing lowering to query already-evaluated
 //! arguments or results rather than evaluate source expressions again. Equalities constrain
-//! extents; size bindings supply generic values and can exist without any equality row.
+//! extents; size bindings supply generic values and can exist without any equality row. Bounds
+//! proofs are a third, independent fact: they authorize omitting a check for one index access,
+//! not omitting shape checks for the containing tensor.
 //!
 //! Missing equality/witness rows mean no retained obligation, not a general shape proof.
 //! A missing bounds-proof row conservatively preserves the check. HIR rewrites must preserve
@@ -27,13 +29,16 @@ use radix_lexer::Span;
 ///
 /// Both IDs must belong to the accompanying type table's index arena. This is an obligation,
 /// not evidence that equality holds; `boundary` determines when lowering must check it.
+/// Operand order is retained as supplied, without algebraic normalization: `(a, b)` and
+/// `(b, a)` are distinct records even though they express the same mathematical equality.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShapeRelation {
     /// Left dimension in the shared semantic index arena.
     pub left: IndexId,
     /// Right dimension in the shared semantic index arena.
     pub right: IndexId,
-    /// Source byte span that introduced this boundary relation, used for a failed check.
+    /// Source byte span that introduced this boundary relation. MIR lowering groups relations
+    /// into a boundary check and uses the first retained relation's span for that check.
     pub span: Span,
     /// Boundary where this equation is checked.
     pub boundary: ShapeRelationBoundary,
@@ -42,6 +47,9 @@ pub struct ShapeRelation {
 /// Runtime source for one generic size parameter, kept separate from the
 /// generic instance key. The key uses the formal parameter identity; this row
 /// tells lowering where that parameter's value comes from for this invocation.
+/// For example, a formal size witnessed by a tensor argument's axis can be bound even when
+/// no second axis needs an equality check. The witness is an index expression, not a cached
+/// integer: consumers still have to lower its runtime provenance at the appropriate boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeSizeBinding {
     /// Zero-based ordinal in the complete generic descriptor list, including type parameters.
@@ -94,7 +102,9 @@ pub struct ShapeObligationTable {
     /// Per-call runtime witnesses for generic size parameters, keyed by call expression.
     /// The checker retains at most one witness per descriptor ordinal in each vector.
     pub call_size_bindings: FxHashMap<HirId, Vec<RuntimeSizeBinding>>,
-    /// Relations checked at function entry or before returning a value.
+    /// Relations checked at function entry or before returning a value, keyed by the owning
+    /// function definition. A single vector can contain both boundary kinds; consumers must
+    /// select the applicable kind rather than check every row at every exit.
     pub functions: FxHashMap<DefId, Vec<ShapeRelation>>,
     /// Relations checked when a declaration store pins opaque initializer
     /// axes to the annotation's size terms; keyed by initializer expression.

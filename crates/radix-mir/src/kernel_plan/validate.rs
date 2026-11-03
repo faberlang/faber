@@ -1,23 +1,25 @@
-//! Static structural checks for collection-kernel recipe data.
+//! Static structural checks and structured refusals for collection-kernel recipes.
 //!
-//! `CollectionKernelPlan::validate` in `build.rs` dispatches to these borrowed-plan checks; the
-//! same file handles grid-reduction and prefix-scan capacities directly. This module owns the
-//! shared `PlanValidationError` surface and its text rendering. It does not construct plans,
-//! inspect arbitrary MIR bodies, validate their type arenas, or decide whether a backend implements
-//! a recipe.
+//! `CollectionKernelPlan::validate` in `build.rs` dispatches to these borrowed-plan checks; that
+//! dispatcher handles grid-reduction and prefix-scan capacities directly. This module owns
+//! [`PlanValidationError`] and its human-readable rendering, not recipe construction, MIR body
+//! validation, type-arena validation, or backend admission. A successful check is not a
+//! `ValidatedMir` token and does not replace the ordinary MIR validation boundary.
 //!
-//! Checks stop at the first error in call order and leave the plan unchanged. Success establishes
-//! only the predicates implemented below: barrier schedules are checked by first phase and phase
-//! counts, not by control-flow analysis; shared-memory limits are per buffer, not aggregate device
-//! allocation. Shape/binder/resource coherence must come from construction with the matching MIR
-//! and signature. Runtime row extents are skipped by the dispatcher where no literal positive-size
-//! fact exists.
+//! Inputs are recipe records from `plan.rs`, with no arenas or signature passed to these helpers.
+//! Signature/resource/shape coherence must therefore come from the producer and the matching
+//! launch context. Checks stop at the first error in call order and leave the plan unchanged.
+//! Barrier checks examine the first phase and phase counts, not actual CFG dominance or uniform
+//! execution; the conservative memory ceiling applies to each buffer, not their combined size.
+//! The dispatcher skips RMS-normalization and causal-softmax literal extent checks for runtime
+//! plans. Passing static validation does not establish positive bound runtime dimensions.
 //!
-//! Failures return structured values without emitting diagnostics, reading files, or launching
-//! tools. The caller decides how to report or refuse a plan. `plan.rs` defines the payloads,
-//! `build.rs` derives and cross-checks them, and `device_program_plans/launch.rs` carries
-//! downstream launch facts. `kernel_plan_test.rs` contains focused acceptance and deliberately
-//! malformed-plan checks.
+//! Errors carry counts and logical buffer names, not source spans. No diagnostics, file access,
+//! external tools, or device launches occur; some errors allocate an owned buffer-name string.
+//! The caller decides how to report or refuse a plan. Continue at `build.rs` for construction
+//! and dispatch, `device_program_plans/launch.rs` for carried launch facts, and
+//! `device_program/launch_geometry.rs` for shape-dependent launch checks. Focused positive and
+//! malformed-plan cases live in `kernel_plan_test.rs`.
 
 use super::plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, CausalMaskedSoftmaxPlan, DistributedSumPlan,
@@ -33,7 +35,9 @@ use std::fmt;
 /// non-power-of-two workgroup is refused before dependent arithmetic. This does not verify one
 /// shared slot per lane, slot width, buffer identity, or emitted memory accesses.
 ///
-/// # Errors Returns [`PlanValidationError`] for invalid workgroup/barriers, mismatched partial
+/// # Errors
+///
+/// Returns [`PlanValidationError`] for invalid workgroup/barriers, mismatched partial
 /// count, an oversized shared buffer, or zero/uncovered source length. The plan is not mutated.
 pub(super) fn validate_reduction_plan(plan: &ReductionPlan) -> Result<(), PlanValidationError> {
     validate_barrier_dominance(plan)?;
@@ -49,7 +53,9 @@ pub(super) fn validate_reduction_plan(plan: &ReductionPlan) -> Result<(), PlanVa
 /// portable fallback has the same structural floor. Captured term-body locals and coordinate
 /// binders are not inspected here and must remain coherent from MIR construction.
 ///
-/// # Errors Returns the first floor error, a lane-width mismatch, or a zero source length. In
+/// # Errors
+///
+/// Returns the first floor error, a lane-width mismatch, or a zero source length. In
 /// current order the reduction floor already rejects zero length before the dedicated error is
 /// reached.
 pub(super) fn validate_distributed_sum_plan(
@@ -109,8 +115,8 @@ fn validate_barrier_dominance(plan: &ReductionPlan) -> Result<(), PlanValidation
             present_count: cross_recipe_barriers,
         });
     }
-    // The post-load barrier must dominate the first tree read: it is the first barrier in the
-    // schedule.
+    // This is a schedule-order approximation only. With the load barrier first, an emitter can
+    // publish partials before its first tree read; the actual CFG is not available here.
     if plan.barriers.first()
         != Some(&BarrierPoint {
             after: BarrierPhase::SharedMemoryLoad,
@@ -157,7 +163,8 @@ fn validate_output_write_exclusivity(plan: &ReductionPlan) -> Result<(), PlanVal
 ///
 /// Conversion/multiplication saturate instead of wrapping an oversized footprint into a small
 /// allocation. This is a per-buffer test; zero width/count and the sum of multiple buffers are not
-/// checked here.
+/// checked here. A zero-width or zero-slot buffer therefore has a zero computed footprint and
+/// succeeds, even though the consuming recipe may require real storage.
 fn validate_shared_memory_sizing(layout: &SharedMemoryLayout) -> Result<(), PlanValidationError> {
     let element_width = u64::try_from(layout.element_byte_width).unwrap_or(u64::MAX);
     let bytes = u64::from(layout.slot_count).saturating_mul(element_width);
@@ -202,7 +209,9 @@ fn validate_oob_padding_coverage(plan: &ReductionPlan) -> Result<(), PlanValidat
 /// validation. Duplicated `dims` literals, layouts, padding tags, and resource bindings are not
 /// cross-checked here.
 ///
-/// # Errors Returns the first workgroup, batch, shared-memory, barrier, or literal-dimension error.
+/// # Errors
+///
+/// Returns the first workgroup, batch, shared-memory, barrier, or literal-dimension error.
 pub(super) fn validate_matmul_plan(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
     validate_matmul_workgroup(plan)?;
     validate_matmul_batch_law(plan)?;
@@ -232,7 +241,9 @@ fn validate_matmul_batch_law(plan: &MatMulPlan) -> Result<(), PlanValidationErro
 /// With a mask, the row-by-width product uses saturation, so divisibility is tested on that value
 /// rather than proving a representable true product.
 ///
-/// # Errors Returns [`PlanValidationError::RowSoftmaxBatchLaw`] for zero rows/width, or a mask
+/// # Errors
+///
+/// Returns [`PlanValidationError::RowSoftmaxBatchLaw`] for zero rows/width, or a mask
 /// count that is zero or does not divide the saturated output count.
 pub(super) fn validate_row_softmax_plan(plan: &RowSoftmaxPlan) -> Result<(), PlanValidationError> {
     let Some(batch) = &plan.batched else {
@@ -266,7 +277,9 @@ pub(super) fn validate_row_softmax_plan(plan: &RowSoftmaxPlan) -> Result<(), Pla
 /// one rank-2 image; `Some(batch)` must be positive. Dispatch comparison uses saturated products,
 /// so success is not proof that the mathematical element count fits u64.
 ///
-/// # Errors Returns zero-dimension/workgroup, zero-batch, or dispatch-count errors, in that order.
+/// # Errors
+///
+/// Returns zero-dimension/workgroup, zero-batch, or dispatch-count errors, in that order.
 pub(super) fn validate_transpose_plan(plan: &TransposePlan) -> Result<(), PlanValidationError> {
     if plan.m == 0 || plan.n == 0 {
         return Err(PlanValidationError::TransposeZeroDimension {
@@ -311,7 +324,9 @@ pub(super) fn validate_transpose_plan(plan: &TransposePlan) -> Result<(), PlanVa
 /// only the resolved axis and projection survive in this record. These checks cannot rederive that
 /// mapping from an element count.
 ///
-/// # Errors Returns an unsupported-operator error unless the operation is sum, or a zero-projection
+/// # Errors
+///
+/// Returns an unsupported-operator error unless the operation is sum, or a zero-projection
 /// error for zero axis extent or inner stride. The numeric axis itself is not checked here.
 pub(super) fn validate_axis_reduction_plan(
     plan: &AxisReductionPlan,
@@ -333,7 +348,9 @@ pub(super) fn validate_axis_reduction_plan(
 /// Runtime axes are left for launch binding. This does not check token values, table/output shape
 /// coherence, or signature resources.
 ///
-/// # Errors Returns [`PlanValidationError::GatherZeroDimension`] if any extent is `Literal(0)`. In
+/// # Errors
+///
+/// Returns [`PlanValidationError::GatherZeroDimension`] if any extent is `Literal(0)`. In
 /// that error only, unavailable runtime extents are reported as zero too.
 pub(super) fn validate_gather_plan(plan: &GatherPlan) -> Result<(), PlanValidationError> {
     let table_rows_zero = matches!(plan.table_rows, PlanDim::Literal(0));
@@ -357,7 +374,9 @@ pub(super) fn validate_gather_plan(plan: &GatherPlan) -> Result<(), PlanValidati
 /// The dispatcher skips this helper for runtime plans. Axis, gamma shape/resource, and epsilon
 /// facts are checked during construction, not reconstructed here.
 ///
-/// # Errors Returns [`PlanValidationError::RmsNormalizationZeroWidth`] for zero width.
+/// # Errors
+///
+/// Returns [`PlanValidationError::RmsNormalizationZeroWidth`] for zero width.
 pub(super) fn validate_rms_normalization_plan(
     plan: &RmsNormalizationPlan,
 ) -> Result<(), PlanValidationError> {
@@ -372,7 +391,9 @@ pub(super) fn validate_rms_normalization_plan(
 /// Construction checks even `dim`, `dim <= width`, and the explicit angle-table shape. Those
 /// relations, the position, and pairing mode are not validated by this floor check.
 ///
-/// # Errors Returns [`PlanValidationError::RopeZeroDimension`] for a zero required extent.
+/// # Errors
+///
+/// Returns [`PlanValidationError::RopeZeroDimension`] for a zero required extent.
 /// `rows == 0` is accepted when the representable `per_row` flag is false.
 pub(super) fn validate_rope_plan(plan: &RopePlan) -> Result<(), PlanValidationError> {
     if plan.dim == 0 || plan.width == 0 || (plan.per_row && plan.rows == 0) {
@@ -391,7 +412,9 @@ pub(super) fn validate_rope_plan(plan: &RopePlan) -> Result<(), PlanValidationEr
 /// The dispatcher skips this helper for runtime plans; it does not check the duplicated extent
 /// record or inspect masking/softmax arithmetic.
 ///
-/// # Errors Returns [`PlanValidationError::CausalMaskedSoftmaxZeroDimension`] for either zero
+/// # Errors
+///
+/// Returns [`PlanValidationError::CausalMaskedSoftmaxZeroDimension`] for either zero
 /// extent.
 pub(super) fn validate_causal_masked_softmax_plan(
     plan: &CausalMaskedSoftmaxPlan,
@@ -410,7 +433,9 @@ pub(super) fn validate_causal_masked_softmax_plan(
 /// The packed layout is already a closed enum; this does not establish decoder support, block
 /// alignment, operand byte counts, or target execution capability.
 ///
-/// # Errors Returns zero-dimension, workgroup-mismatch, or F32-fallback errors, in that order. F32
+/// # Errors
+///
+/// Returns zero-dimension, workgroup-mismatch, or F32-fallback errors, in that order. F32
 /// must have been routed to the ordinary dense recipe during admission.
 pub(super) fn validate_quantized_matmul_plan(
     plan: &QuantizedMatMulPlan,
@@ -443,7 +468,9 @@ pub(super) fn validate_quantized_matmul_plan(
 /// stride formulas, kind/layout agreement, scale, and the tie between decode geometry and
 /// projection kind are construction facts, not established here.
 ///
-/// # Errors Returns [`PlanValidationError::BatchedAttentionInvalid`] for any failed predicate.
+/// # Errors
+///
+/// Returns [`PlanValidationError::BatchedAttentionInvalid`] for any failed predicate.
 pub(super) fn validate_batched_attention_plan(
     plan: &super::plan::BatchedAttentionPlan,
 ) -> Result<(), PlanValidationError> {
@@ -481,7 +508,9 @@ pub(super) fn validate_batched_attention_plan(
 /// Unlike the quantized-matmul helper, this does not exclude F32. Packed block alignment, operand
 /// storage, and the number or identity of expert resources are not checked here.
 ///
-/// # Errors Returns zero-dimension or workgroup-mismatch errors; no plan data is modified.
+/// # Errors
+///
+/// Returns zero-dimension or workgroup-mismatch errors; no plan data is modified.
 pub(super) fn validate_grouped_matmul_plan(
     plan: &GroupedMatMulPlan,
 ) -> Result<(), PlanValidationError> {
@@ -506,7 +535,9 @@ pub(super) fn validate_grouped_matmul_plan(
 
 /// Require positive convolution sequence length, channels, and kernel width.
 ///
-/// # Errors Returns [`PlanValidationError::SsmConv1dZeroDimension`] for a zero extent. Layout
+/// # Errors
+///
+/// Returns [`PlanValidationError::SsmConv1dZeroDimension`] for a zero extent. Layout
 /// support, state/resources, and convolution arithmetic are outside this check.
 pub(super) fn validate_ssm_conv1d_plan(plan: &SsmConv1dPlan) -> Result<(), PlanValidationError> {
     if plan.length == 0 || plan.channels == 0 || plan.kernel_width == 0 {
@@ -521,7 +552,9 @@ pub(super) fn validate_ssm_conv1d_plan(plan: &SsmConv1dPlan) -> Result<(), PlanV
 
 /// Require positive state-space recurrence length and state width.
 ///
-/// # Errors Returns [`PlanValidationError::SsmScanZeroDimension`] for a zero extent. This is not
+/// # Errors
+///
+/// Returns [`PlanValidationError::SsmScanZeroDimension`] for a zero extent. This is not
 /// the general prefix-scan validator and does not inspect recurrence state or layout support.
 pub(super) fn validate_ssm_scan_plan(plan: &SsmScanPlan) -> Result<(), PlanValidationError> {
     if plan.length == 0 || plan.state_dim == 0 {
@@ -539,7 +572,8 @@ pub(super) fn validate_ssm_scan_plan(plan: &SsmScanPlan) -> Result<(), PlanValid
 /// no y tile, so it may use `(w, 1)` where w is a tile multiple at most 64. Batch count one keeps
 /// this exception separate from the cooperative batched body. The predicate does not independently
 /// reject zero x lanes in that exception; callers still need valid launch geometry. A zero tile is
-/// rejected before any multiple test.
+/// rejected before any multiple test. Since the exception uses the separate `m` field, runtime
+/// construction's zero placeholder cannot establish a one-row specialization.
 fn validate_matmul_workgroup(plan: &MatMulPlan) -> Result<(), PlanValidationError> {
     if plan.tile == 0 {
         return Err(PlanValidationError::MatMulZeroDimension {
@@ -660,12 +694,14 @@ fn validate_matmul_zero_dimension(plan: &MatMulPlan) -> Result<(), PlanValidatio
 ///
 /// Variants preserve offending counts and logical buffer identities without a source span or target
 /// diagnostic code. Several capacity variants are produced directly by
-/// `CollectionKernelPlan::validate` in `build.rs`. Success or failure concerns recipe data, not
-/// arbitrary MIR well-formedness, device limits, or execution. Display text is human-readable;
-/// callers can match the variants and fields instead of parsing it.
+/// `CollectionKernelPlan::validate` in `build.rs`. These are recipe-data refusals, separate from
+/// `MirValidationError` and launch-time geometry errors; callers must not mistake them for proof
+/// that arbitrary MIR or a target is invalid. Display text is human-readable, not a stable message
+/// format. Match the variants and their fields instead of parsing that text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanValidationError {
-    /// The schedule has a wrong first phase, a missing required phase, or a cross-recipe phase.
+    /// Minimum required barrier phase coverage is missing, the first phase is wrong, or a phase
+    /// belongs to another recipe. This reports schedule data, not a demonstrated MIR CFG violation.
     BarrierDominance {
         /// Phase whose required or forbidden occurrence caused failure.
         phase: BarrierPhase,
@@ -677,7 +713,8 @@ pub enum PlanValidationError {
     /// A tree/grid/scan workgroup width is zero or not a power of two. `workgroup_x` is the
     /// offending lane count, not an element extent.
     NonPowerOfTwoWorkgroup { workgroup_x: u32 },
-    /// Reduction partial-slot count disagrees with the canonical number of workgroups.
+    /// Reduction partial-slot count disagrees with the canonical number of workgroups. It does
+    /// not identify conflicting store instructions; store exclusivity follows the recipe law.
     OutputWriteExclusivity {
         /// Carried output partial-record count.
         output_slots: u64,
@@ -840,6 +877,8 @@ pub enum PlanValidationError {
     /// A prefix scan assigns zero bytes to each output prefix value.
     ScanZeroElementBytes,
     /// A scan summary-record count exceeds u32 or its total summary-byte count exceeds u64.
+    /// The record-width accessor itself uses unchecked u32 arithmetic; this variant does not
+    /// catch overflow inside that accessor.
     ScanPartialSlotsOverflow,
 }
 

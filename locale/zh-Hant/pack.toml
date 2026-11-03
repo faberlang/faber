@@ -2045,6 +2045,10 @@ help = "使運算式型別符合預期型別"
 message = "索引形狀不相容"
 help = "使運算式型別符合預期型別"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "執行期 tensor extent 無法符合呼叫參數的固定 extent"
+help = "將被呼叫函式宣告為帶有 `<size N>` 泛型參數並使用 `tf32[N]`，或傳入具有字面 extent 的 tensor，例如 `tf32[4]`"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "無效轉型"
 help = "使運算式型別符合預期型別"
