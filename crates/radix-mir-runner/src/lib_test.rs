@@ -5095,6 +5095,29 @@ fn matrix_display_rows_split_on_column_count() {
 }
 
 // ---------------------------------------------------------------------------
+// Bounded byte-buffer display typing (`list<b8, N>` prints as bit tokens)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn bounded_byte_buffer_type_holds_b8_for_display() {
+    let mut types = TypeTable::new();
+    let capacity = types.intern_index(IndexExpr::Literal(8));
+    let bounded = types.bounded_octeti(capacity);
+    assert_eq!(
+        holds_bits(bounded, &types, 0),
+        Some(radix_types::BitsWidth::B8)
+    );
+    // The unbounded `octeti` byte carrier is not a bits list: it keeps the
+    // lossy text display.
+    let octeti = types.primitive(Primitive::Octeti);
+    assert_eq!(holds_bits(octeti, &types, 0), None);
+    // A bounded list of any other element type holds no bits width.
+    let element = types.primitive(Primitive::Numerus);
+    let bounded_ints = types.bounded_array(element, capacity);
+    assert_eq!(holds_bits(bounded_ints, &types, 0), None);
+}
+
+// ---------------------------------------------------------------------------
 // tensor_matmul correctness + measurement (perf-A F1)
 // ---------------------------------------------------------------------------
 
@@ -7855,22 +7878,22 @@ fn fault_text_channel_receives_text() {
     let fault = Some(("NotFound".into(), "/x".into()));
     let message = "NotFound /x".to_owned();
     assert_eq!(
-        failure_channel_value(&Primitive::Textus, fault.clone(), None, message.clone()),
+        failure_channel_value(Primitive::Textus, fault.clone(), None, message.clone()),
         Value::Str("NotFound /x".into()),
         "a textus channel receives the failure text, not the fault map"
     );
     assert_eq!(
-        failure_channel_value(&Primitive::Ignotum, fault.clone(), None, message.clone()),
+        failure_channel_value(Primitive::Ignotum, fault.clone(), None, message.clone()),
         routes::fault_record_value("NotFound", "/x"),
         "an ignotum channel receives the fault record map"
     );
     assert_eq!(
-        failure_channel_value(&Primitive::Valor, fault, None, message),
+        failure_channel_value(Primitive::Valor, fault, None, message),
         routes::fault_record_value("NotFound", "/x"),
         "a valor channel receives the fault record map"
     );
     assert_eq!(
-        failure_channel_value(&Primitive::Textus, None, None, "NotFound /x".into()),
+        failure_channel_value(Primitive::Textus, None, None, "NotFound /x".into()),
         Value::Str("NotFound /x".into()),
         "without fault facts, a textus channel still receives the text"
     );

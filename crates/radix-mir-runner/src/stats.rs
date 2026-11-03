@@ -6,11 +6,19 @@
 //! identical names share a row. `finish` consumes the collector and returns owned,
 //! deterministically sorted data; serialization and decisions based on it belong to callers.
 //!
-//! Function times include nested execution, while self time subtracts child function segments.
-//! Generator resumes contribute separate timed segments but do not add another logical call.
-//! Intrinsics retain inclusive dispatch time as a leaf approximation even when they invoke MIR.
-//! Counters and nanosecond conversions saturate instead of reporting overflow. Percentiles and
-//! maxima describe a bounded deterministic sample, not an exhaustive profile or CPU-time measure.
+//! Function times include nested execution, while self time subtracts child function segments,
+//! not intrinsic durations or host waits. Generator resumes contribute separate timed segments but
+//! do not add another logical call; time spent parked is excluded. Intrinsics retain inclusive
+//! dispatch time as a leaf approximation even when they invoke MIR, so function and intrinsic
+//! totals overlap and must not be added as disjoint costs. Counters and nanosecond conversions
+//! saturate instead of reporting overflow. Percentiles and maxima describe a bounded deterministic
+//! sample, not an exhaustive profile or CPU-time measure.
+//!
+//! Metering disables the pre-decoded fast plan in `lib.rs`, keeping ordinary runtime calls at the
+//! instrumented statement boundary. Rows cover recorded dispatches, not every represented MIR
+//! operation: eligibility/device-block handling returns before that boundary, and a storage-release
+//! failure can also return before recording. Kernel/host work without interpreted frames has no
+//! separate function row.
 //!
 //! Collection reads the monotonic clock and mutates only runner-owned state. It emits no
 //! diagnostics, files or processes. Function exits must match entries in stack order; a debug
@@ -40,13 +48,17 @@ pub const RESERVOIR_EXACT: bool = false;
 /// Times are saturating nanosecond totals. Percentiles use nearest rank over at most
 /// `RESERVOIR_SIZE` retained segment durations. Resumed generators add time and samples but not
 /// calls; those percentiles therefore describe execution segments, not whole generator lifetimes.
+/// Host waiting and intrinsic execution within a segment remain in self time unless accounted for
+/// by an interpreted child segment. Recursive invocations of the same name each contribute their
+/// inclusive duration, so total time can exceed the outermost call's elapsed time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionStats {
     /// Package module path joined with `::`, or `root` when no nonempty package path is known.
     pub module: String,
     /// External source name when available; otherwise the runner's MIR function spelling.
     pub name: String,
-    /// Logical calls observed, excluding resumed segments of an existing generator call.
+    /// Logical calls observed, excluding resumed segments of an existing generator call; saturates
+    /// at `u64::MAX`. A generator never resumed into execution contributes no activation here.
     pub calls: u64,
     /// Inclusive elapsed time across all observed activation segments, including child execution.
     pub total_ns: u64,
@@ -63,8 +75,10 @@ pub struct FunctionStats {
 /// One observed compiler-runtime intrinsic.
 ///
 /// Rows aggregate by the spelling returned by `intrinsic_name`, including operations that share a
-/// category name. Only the sampled 95th percentile is exposed; there is no median or maximum.
-/// `self_ns == total_ns` is an inclusive leaf approximation, not measured exclusion of child calls.
+/// category name. These labels describe diagnostic categories, not a unique intrinsic payload or
+/// source-level call site. Only the sampled 95th percentile is exposed; there is no median or
+/// maximum. `self_ns == total_ns` is an inclusive leaf approximation, not measured exclusion of
+/// child calls. Counted failures remain observations, not evidence of successful dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntrinsicStats {
     /// Diagnostic operation/category spelling, independent of localized source syntax.
@@ -81,6 +95,8 @@ pub struct IntrinsicStats {
 
 /// Owned snapshot of one collector's observations, including partial observations on failure.
 /// Default is empty, not evidence that execution succeeded. Only observed rows are included.
+/// Execution status is carried separately by `RunnerRunOutcome::result`; the snapshot itself has
+/// no completeness or success flag, and callers may freely copy or edit its owned rows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RunnerStats {
     /// Observed module/name aggregates sorted lexicographically by module, then name.
@@ -186,9 +202,10 @@ impl IntrinsicAccumulator {
 /// A deterministic fixed-size reservoir.
 ///
 /// The replacement decision is the standard reservoir decision with a deterministic `SplitMix64`
-/// draw derived from the observation number.  This preserves the bounded-reservoir shape without
-/// depending on process-global randomness, which keeps diagnostic artifacts reproducible for a
-/// fixed trace.
+/// draw derived from the observation number. This preserves the bounded-reservoir shape without
+/// depending on process-global randomness. The same ordered duration trace yields the same sample;
+/// real clock readings, even for identical program execution, need not repeat. Once `seen`
+/// saturates, subsequent observations reuse the same replacement decision.
 #[derive(Debug, Clone, Default)]
 struct Reservoir {
     samples: Vec<u64>,
@@ -258,7 +275,7 @@ struct ActiveCall {
     child_ns: u64,
 }
 
-/// Internal opt-in collector owned by one [`Runner`](crate::Runner).
+/// Internal opt-in collector owned by one `Runner`.
 pub(crate) struct StatsCollector {
     function_names: FxHashMap<MirFunctionId, FunctionKey>,
     functions: FxHashMap<FunctionKey, FunctionAccumulator>,
@@ -351,7 +368,9 @@ impl StatsCollector {
         Instant::now()
     }
 
-    /// Record elapsed time since `started` under the diagnostic operation name, including failures.
+    /// Record elapsed time since `started` under the diagnostic operation name. The caller must
+    /// record both successful and failed dispatch results before propagating the result; this
+    /// collector cannot observe a dispatch that exits without a matching recording call.
     pub(crate) fn record_intrinsic(&mut self, name: String, started: Instant) {
         self.intrinsics
             .entry(name)
