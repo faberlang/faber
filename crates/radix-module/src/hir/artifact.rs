@@ -8,9 +8,16 @@
 //! Numeric identities retain their unit-local meaning: the ordered string table, type snapshot,
 //! resolver snapshot, HIR, presentation, and analysis side tables must describe the same unit.
 //! Reconstruction restores cached lookups and carried facts without parsing, resolving, inferring,
-//! or reading provider source. Diagnostics are not persisted; annotation contracts, qualified
-//! identities, and graphics-source facts start at their defaults. Package import identities and
-//! embedded inputs are not restored here. Loading is not a fresh target-admission certificate.
+//! or reading provider source. Diagnostic vectors are not persisted; annotation contracts,
+//! qualified identities, and graphics-source facts start at their defaults. Package import
+//! identities and embedded inputs are not restored here. The resolver restores only its
+//! emission-facing snapshot, not lexical scopes, ordinary symbol metadata, or builtin
+//! registrations; it must not be reused for new source resolution or definition allocation.
+//!
+//! Codec acceptance is a structural boundary, not proof of successful semantic analysis: recovery
+//! expressions and missing optional expression types can pass it. Producers remain responsible
+//! for supplying analyzed state, and the persisted analysis stamp is a run label, not a proof or
+//! source-content hash. Loading is not a fresh target-admission certificate.
 //!
 //! Decode or snapshot failures return `HirArtifactError`, with no partially returned module.
 //! Work is in memory only: nested provider units receive new shared containers, but no file is
@@ -214,6 +221,7 @@ fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> Fu
     use radix_hir_fhir::{FunctionProvenanceWire, LastUseWire, RegionRelationshipWire, ReturnedBorrowWire};
     use radix_types::{RegionRelationship, ReturnedBorrowProvenance};
 
+    /// Restore one function's ordered provenance records without recomputing borrow analysis.
     fn map_row(row: FunctionProvenanceWire) -> crate::semantic::FunctionProvenanceSummary {
         crate::semantic::FunctionProvenanceSummary {
             function: row.function,
@@ -247,6 +255,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         CliCommandWire, CliDefaultWire, CliExitWire, CliModeWire, CliOperandWire, CliOptionWire, CliTypeWire,
     };
 
+    /// Preserve non-CLI, single-command, and subcommand modes as separate dispatch postures.
     fn map_cli_mode(w: &CliModeWire) -> crate::cli::CliMode {
         match w {
             CliModeWire::NotCli => crate::cli::CliMode::NotCli,
@@ -255,6 +264,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         }
     }
 
+    /// Retain the argument parser's stored category, including the explicit unknown category.
     fn map_cli_type(w: &CliTypeWire) -> crate::cli::CliType {
         match w {
             CliTypeWire::Textus => crate::cli::CliType::Textus,
@@ -268,6 +278,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         }
     }
 
+    /// Keep typed default values; do not parse their display spelling a second time.
     fn map_cli_default(w: CliDefaultWire) -> crate::cli::CliDefault {
         match w {
             CliDefaultWire::Text(s) => crate::cli::CliDefault::Text(s),
@@ -279,6 +290,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         }
     }
 
+    /// Preserve literal, binding, and field-based exit selections, including unsupported form.
     fn map_cli_exit(w: CliExitWire) -> crate::cli::CliExit {
         match w {
             CliExitWire::Fixed(i) => crate::cli::CliExit::Fixed(i),
@@ -288,6 +300,8 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         }
     }
 
+    /// Rebuild one option without manufacturing source coordinates absent from the wire.
+    /// Optional names, descriptions, and defaults retain their stored absence.
     fn map_cli_option(w: CliOptionWire) -> crate::cli::CliOption {
         crate::cli::CliOption {
             binding: w.binding,
@@ -303,6 +317,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         }
     }
 
+    /// Restore positional/rest argument posture and defaults with a sentinel default span.
     fn map_cli_operand(w: CliOperandWire) -> crate::cli::CliOperand {
         crate::cli::CliOperand {
             binding: w.binding,
@@ -316,6 +331,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
         }
     }
 
+    /// Retain command paths, aliases, binding identities, and argument order without discovery.
     fn map_cli_command(w: CliCommandWire) -> crate::cli::CliCommand {
         crate::cli::CliCommand {
             path: w.path,
@@ -363,18 +379,26 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
 /// The format decoder rejects unsupported schema versions and wire-shape hashes before accepting
 /// the payload, then validates references and trailing bytes. Ordered symbols, type/index IDs,
 /// resolver definitions, HIR, presentation, and carried facts retain their original relationships;
-/// type caches and resolved-use lookup maps are rebuilt. Builtin definitions come from the current
-/// compiler's resolver implementation rather than from arbitrary serialized builtin records.
+/// type caches and resolved-use lookup maps are rebuilt. Resolver import state is restored into
+/// an otherwise fresh resolver; builtin registrations and ordinary lexical symbol state are not
+/// recreated. The returned resolver is suitable for the carried emission lookups, not new source
+/// analysis or continued ID allocation.
 ///
 /// Original diagnostics and source identity are not returned on `AnalyzedModule`. Some metadata is
-/// initialized empty rather than recomputed; see the module header. Success establishes format and
-/// reconstruction acceptance, not that a particular output target can emit the unit. No filesystem
-/// access, diagnostic reporting, or tool execution occurs.
+/// initialized empty rather than recomputed; see the module header. Recovery nodes and missing
+/// optional expression types can survive decoding, so success establishes format and reconstruction
+/// acceptance, not semantic validity or permission to emit on a particular target. The caller must
+/// obtain bytes from a producer whose analysis it trusts; the stored source identity is not checked
+/// against source contents. No filesystem access, diagnostic reporting, or tool execution occurs.
+/// Resource bounds for arbitrarily large or deeply nested artifacts are not verified: decoding
+/// allocates owned data, and reconstruction recursively visits provider units and symbolic ranges.
 ///
 /// # Errors
 ///
 /// Returns `HirArtifactError` for truncated or malformed bytes, unsupported schema or wire shape,
-/// failed referential integrity, or an invalid type snapshot in the unit or a nested provider.
+/// trailing bytes, failed referential integrity, or an invalid type snapshot in the unit or a
+/// nested provider. Header rejection precedes payload integrity checks; the function returns no
+/// partially reconstructed module on any error.
 pub fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
     // Decode must precede reconstruction: the constructors below rely on validated arena indices.
     let artifact = radix_hir_fhir::decode(bytes)?;
@@ -386,7 +410,9 @@ pub fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
 /// Both standalone and package loaders use this adapter so their arenas and side tables are
 /// rebuilt consistently. This function does not repeat schema, wire-shape, or reference validation;
 /// callers must not pass an arbitrary deserialized artifact. It consumes the snapshot, including
-/// nested provider snapshots, and returns no partial unit on failure.
+/// nested provider snapshots, and returns no partial unit on failure. The caller must establish
+/// string-table uniqueness as well as index bounds: interner reconstruction deduplicates strings,
+/// so duplicates would compact symbols and invalidate the already-checked HIR references.
 ///
 /// # Errors
 ///
@@ -415,7 +441,8 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     // Preserve order: a symbol is an index into this exact string table, not a textual lookup key.
     let interner = Interner::from_string_table(artifact.interner);
 
-    // User definitions come from the snapshot; builtin identities are fixed by the compiler.
+    // The emission-facing import snapshot omits ordinary definitions, scopes, and builtin
+    // registrations. Do not resume source resolution against the resulting reset counters.
     let resolver = Resolver::from_snapshot(artifact.resolver);
 
     // Persisted use rows are authoritative; rebuild indexes without walking or resolving HIR.
@@ -458,7 +485,8 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
         }));
 
     // The kernel requirement wire carries no tier; the tier lives on the HIR
-    // annotations, so read it back from them before the HIR moves.
+    // annotations, so read it back from them before the HIR moves. This restores authored
+    // posture, not a fresh device-eligibility or numeric-requirement analysis.
     let kernel_tiers = crate::semantic::passes::kernel_requirements::declared_kernel_tiers(&artifact.hir, &interner);
 
     let provider_units = provider_units_live(artifact.provider_units)?;
@@ -665,7 +693,9 @@ fn map_kernel_requirement_failure(
 }
 
 /// Rebuild call, function, store, and size-binding lookups together with proven index sites.
-/// These are checked relations carried from analysis, not newly discharged shape obligations.
+/// Shape relations remain runtime obligations, not proofs of equality; only `proven_indexes`
+/// carries the producer's bounds proofs. No relation is discharged and no bounds proof is
+/// recomputed during loading. The consumer must retain the matching HIR and index arena.
 fn map_shape_obligations(wire: radix_hir_fhir::ShapeObligationTableWire) -> crate::semantic::ShapeObligationTable {
     let map_relations = |relations: Vec<radix_hir_fhir::ShapeRelationWire>| {
         relations
@@ -733,7 +763,9 @@ fn map_shape_obligations(wire: radix_hir_fhir::ShapeObligationTableWire) -> crat
 /// restore their own arenas and nested view; diagnostics start empty because diagnostic vectors
 /// are not carried by this format. Callers must have validated each provider's references already.
 /// Invalid provider type snapshots return `HirArtifactError::MalformedSnapshot` before any consumer
-/// unit is returned; earlier local allocations are dropped on failure.
+/// unit is returned; earlier local allocations are dropped on failure. Each provider's numeric
+/// IDs refer to its own reconstructed arenas, not the importing unit's. This restores a tree of
+/// carried snapshots rather than interning shared provider analyses across equal import paths.
 fn provider_units_live(
     wire: BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire>,
 ) -> Result<crate::driver::ProviderUnitView, HirArtifactError> {
@@ -774,6 +806,12 @@ fn provider_units_live(
 #[path = "artifact_test.rs"]
 mod tests;
 
+/// Restore the original typed-body eligibility report without rerunning its checker.
+///
+/// Proven, conditional, rejected, and unproven states remain distinct, with their dependency IDs
+/// and structured refusal facts unchanged. Missing rows remain absent; loading must not promote
+/// an unrecorded or conditional function into a proven helper. Codec consistency checks do not
+/// replace the producer's original analysis or establish launch permission.
 fn map_kernel_eligibility(
     wire: radix_hir_fhir::KernelEligibilityWire,
 ) -> crate::semantic::passes::kernel_eligibility::KernelEligibilityReport {
