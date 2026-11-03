@@ -4,7 +4,7 @@
 //! module paths, export/import tables, entry metadata, and dependency coordinates. It normalizes
 //! ordering and process-local analysis stamps but does not validate the whole envelope.
 //! Snapshotting locks carried provider units while copying them. The format crate `radix_hir_fhir`
-//! owns schemas, codecs, and decode-time integrity gates; the program layer owns discovery,
+//! owns schemas, codecs, and decode-time integrity gates; `radix_program` owns discovery,
 //! dependency acquisition, and file writes.
 //!
 //! Loading accepts the live MessagePack package format, rejects retired postcard envelopes, and
@@ -15,11 +15,13 @@
 //! links, and embedded-unit integrity before a loaded package is returned.
 //!
 //! Device metadata records roles, launch visibility, constraints, effects, and optional canonical
-//! MIR bytes. Collection creates empty body skeletons from HIR; attachment and body-integrity
-//! checks are separate operations. Its call graph covers recorded direct same-module device calls,
-//! not a complete import-resolved graph. Failures return structured package errors; these APIs
-//! report no diagnostics themselves and open no files or processes. Consumers then select codegen,
-//! MIR lowering/linking, or sidecar persistence under their own target and import gates.
+//! MIR bytes. Collection creates empty body skeletons from HIR; attachment, compilation-mode
+//! matching, and body-integrity checks are separate operations. The sidecar codec checks its own
+//! byte header but not compiler/ABI compatibility or body validity. Its call graph covers recorded
+//! direct same-module device calls, not a complete import-resolved graph. Failures return
+//! structured package errors; these APIs report no diagnostics themselves and open no files or
+//! processes. Consumers then select codegen, MIR lowering/linking, or sidecar persistence under
+//! their own target and import gates.
 
 use crate::driver::AnalyzedModule;
 use crate::file_interface::{
@@ -226,7 +228,8 @@ pub struct LoadedHirPackage {
     pub modules: Vec<LoadedHirModule>,
     /// Sorted unique dependency coordinates; empty means no dependencies were recorded.
     pub dependencies: Vec<PackageDependencyWire>,
-    /// Device metadata recollected from loaded HIR, with empty canonical body skeletons.
+    /// Role, visibility, HIR-body presence, constraints, effects, and empty MIR skeletons collected
+    /// from loaded HIR; compilation mode defaults to `Explicit`, not a restored sidecar mode.
     pub nucleum: NucleumProgramMetadata,
 }
 
@@ -290,12 +293,18 @@ pub fn load_package(bytes: &[u8]) -> Result<LoadedHirPackage, FhirPackageError> 
 pub enum NucleumPackageError {
     /// A compiled body belongs to a different compilation policy.
     IncompatibleBodyMode {
+        /// Source name of the rejected device function.
         name: String,
+        /// Caller-supplied module path key.
         module: String,
+        /// Compilation policy requested by the consumer.
         expected: DeviceMode,
+        /// Compilation policy recorded on the nonempty body artifact.
         found: DeviceMode,
     },
-    /// An importable device function has no body at all (signature-only).
+    /// An importable device function has neither a HIR body nor nonempty MIR bytes.
+    ///
+    /// `name` is its source spelling; `module` is the caller-supplied module path key.
     SignatureOnlyImport { name: String, module: String },
     /// A recorded call cycle was found. `cycle` lists source names separated by arrows,
     /// repeating the first at the end; it omits module paths and need not be uniquely chosen.
@@ -499,8 +508,11 @@ pub struct DeviceEffectRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceBodyArtifact {
     /// Compilation authority under which the canonical MIR was produced.
+    /// Collection starts skeletons at `Explicit`; attachment replaces this with the caller's mode.
+    /// An empty skeleton's mode is not evidence that a body was compiled under that policy.
     pub device_mode: DeviceMode,
-    /// Postcard-encoded [`crate::mir::MirFunction`] for the specialized body.
+    /// Postcard-encoded function selected by its source `DefId` from the supplied lowered MIR.
+    /// Empty means no body has been attached; these bytes are not a complete validated MIR program.
     pub mir: Vec<u8>,
     /// Generic type constraints followed by value-parameter types; empty if none were collected.
     pub type_constraints: Vec<DeviceBodyConstraint>,
@@ -714,13 +726,16 @@ impl NucleumProgramMetadata {
         Ok(())
     }
 
-    /// Require nonempty MIR bytes for every fragment, regardless of visibility.
+    /// Require the requested compilation policy on every attached nonempty device body.
     ///
-    /// Entries are skipped. This fragment-scoped presence check does not verify hashes or versions;
-    /// use [`Self::verify_importable_device_bodies`] for the broader import identity check.
+    /// Checks entries and fragments at either visibility. Missing artifacts and empty skeletons
+    /// are skipped, so success alone proves neither body presence nor byte integrity. Empty
+    /// metadata succeeds. Use the presence and canonical-template gates separately.
     ///
     /// # Errors
-    /// Returns an incompatible-mode error for a nonempty compiled body.
+    ///
+    /// Returns `NucleumPackageError::IncompatibleBodyMode` for the first nonempty body whose
+    /// `device_mode` differs from `expected`, in current item order.
     pub fn require_compilation_mode(&self, expected: DeviceMode) -> Result<(), NucleumPackageError> {
         for item in &self.items {
             let Some(body) = item.body.as_ref().filter(|body| !body.mir.is_empty()) else {
@@ -786,6 +801,7 @@ impl NucleumProgramMetadata {
     /// Reject cycles in the recorded same-module device call graph across both roles.
     ///
     /// Nodes are module-path/bare-name pairs, so equal names in distinct modules remain distinct.
+    /// Different functions or methods sharing a bare name within one module are merged by this key.
     /// Calls not collected into `device_callees` cannot be checked here; complete import-resolved
     /// acyclicity is not verified by this routine. Unknown callee names are treated as leaf nodes.
     ///
@@ -806,8 +822,9 @@ impl NucleumProgramMetadata {
     /// `relative_path` must exactly match collection's module key, and `program` must retain the
     /// same unit-local source `DefId`s. Callers supply suitably lowered/validated MIR; this API
     /// accepts a bare program and performs no validation. All matching roles are considered. For
-    /// each match, only `mir` and `body_hash` are replaced; constraints, effects, and versions stay
-    /// unchanged.
+    /// each match with an existing artifact, `device_mode`, `mir`, and `body_hash` are replaced;
+    /// constraints, effects, and compiler/ABI versions stay unchanged. `device_mode` is supplied
+    /// by the caller, not recovered or verified from the MIR program.
     ///
     /// Unmatched definitions, serialization failures, and items with `body == None` are silently
     /// left unchanged, including any previously attached bytes. This is not an admission gate:
@@ -886,13 +903,18 @@ pub fn device_body_cache_key(
     content_hash(&canonical)
 }
 
+/// Sidecar magic and encoding revision, independent of the compiler and device-body ABI versions.
 const NUCLEUM_METADATA_HEADER: &[u8] = b"FNMD\x01";
 
-/// Postcard-encode nucleum program metadata (sidecar next to `.fhirpkg`).
+/// Encode device metadata with its sidecar header and a postcard payload.
+///
+/// Preserves item order and empty skeletons; no version, mode, body, or call-graph check runs.
+/// The returned bytes are separate from the FHIR package envelope. Callers own sidecar placement
+/// and persistence; this function performs no I/O.
 ///
 /// # Errors
 ///
-/// Returns `postcard::Error` if serialization fails.
+/// Returns `postcard::Error` if serialization fails; no partial byte vector is returned.
 pub fn encode_nucleum_metadata(metadata: &NucleumProgramMetadata) -> Result<Vec<u8>, postcard::Error> {
     let mut bytes = NUCLEUM_METADATA_HEADER.to_vec();
     bytes.extend(postcard::to_allocvec(metadata)?);
@@ -907,7 +929,9 @@ pub fn encode_nucleum_metadata(metadata: &NucleumProgramMetadata) -> Result<Vec<
 ///
 /// # Errors
 ///
-/// Returns `postcard::Error` for payloads that cannot be deserialized as metadata.
+/// Returns `postcard::Error::DeserializeBadEncoding` when the sidecar header is absent or differs,
+/// including empty input and unversioned postcard payloads. Otherwise returns the postcard
+/// deserialization error for a malformed payload; semantic compatibility is not checked.
 pub fn decode_nucleum_metadata(bytes: &[u8]) -> Result<NucleumProgramMetadata, postcard::Error> {
     let payload = bytes
         .strip_prefix(NUCLEUM_METADATA_HEADER)
@@ -1172,7 +1196,9 @@ fn effect_kind_name(kind: DeviceEffectKind) -> &'static str {
 
 /// Per-unit definition lookup used only while collecting device call names.
 struct NucleumIndex {
+    /// Device roles only; membership determines whether a direct call contributes an edge.
     roles: FxHashMap<DefId, NucleumRole>,
+    /// Bare names of all indexed callables, interpreted only within this source module.
     names: FxHashMap<DefId, String>,
 }
 
