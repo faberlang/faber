@@ -106,7 +106,7 @@ pub(super) fn bind_fmir_text_runtime_cli<H: Host + ?Sized>(
         }
         let raw = &argumenta[argument_index];
         argument_index += 1;
-        let value = fmir_text_runtime_cli_operand(&operand.ty, raw, interner, path)?;
+        let value = fmir_text_runtime_cli_operand(operand.ty, raw, interner, path)?;
         bindings.push(FmirTextCliBinding::Scalar(MirNamedOperand { name, value }));
     }
     if patch_fmir_text_cli_record(program, cli, entry_function, interner, &bindings) {
@@ -130,7 +130,7 @@ pub(super) fn bind_fmir_text_runtime_cli<H: Host + ?Sized>(
 /// Returns a diagnostic naming the argument when it does not parse as the
 /// declared type, or when a list operand is bound as a scalar.
 pub(super) fn fmir_text_runtime_cli_operand(
-    ty: &FmirTextCliValueType,
+    ty: FmirTextCliValueType,
     raw: &str,
     interner: &mut Interner,
     path: &Path,

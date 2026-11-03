@@ -7,7 +7,10 @@
 //!
 //! The scena manifest is a line-oriented record, not a parsed execution image. Admission checks
 //! only required metadata markers. `routes::run_package_mir_artifact` then recompiles the stored
-//! entry path; it does not execute MIR from this manifest or verify its source list.
+//! entry path; it does not execute MIR from this manifest or verify its source list. The prepared
+//! package supplies entry/source identities and collected runtime names, not hashes or a validation
+//! token. FMIR builders share the path and escaping helpers but own their schemas in `image` and
+//! `radix-mir-fmir`. Relative path display is lexical, not a filesystem containment policy.
 
 use super::{
     Diagnostic, PACKAGE_MIR_ARTIFACT_DIR, PACKAGE_MIR_ARTIFACT_VERSION, PACKAGE_MIR_TARGET_NAME,
@@ -16,7 +19,12 @@ use super::{
 
 /// Discover the package root using the same input interpretation as other build routes.
 ///
-/// Reads package layout metadata through discovery; returns its diagnostic on failure.
+/// Accepts a source file, package directory, or manifest path. Discovery may read the nearest
+/// manifest for layout naming, but does not analyze source or create an output directory.
+/// Absolute inputs are the product convention; relative paths remain relative.
+///
+/// # Errors
+/// Returns the discovery diagnostic for a missing input or unreadable/malformed manifest.
 pub(super) fn package_artifact_root(input: &Path) -> Result<PathBuf, Vec<Diagnostic>> {
     crate::discovery::discover_build_layout(input)
         .map(|layout| layout.package_root)
@@ -27,7 +35,10 @@ pub(super) fn package_artifact_root(input: &Path) -> Result<PathBuf, Vec<Diagnos
 ///
 /// An empty `subdir` selects the common artifact directory. Callers supply a trusted relative
 /// subdirectory: this helper neither sanitizes it nor enforces containment within the root.
-/// Directory-creation failures are reported against `diagnostic_path`.
+/// Existing directories are reused; creation is recursive and not rolled back on failure.
+///
+/// # Errors
+/// Returns directory-creation diagnostics against `diagnostic_path`, not the output path.
 pub(super) fn package_artifact_dir(
     package_root: &Path,
     diagnostic_path: &Path,
@@ -45,8 +56,11 @@ pub(super) fn package_artifact_dir(
 /// Replace `artifact_root.join(file)` with the supplied bytes and return that path.
 ///
 /// Also used for the scena manifest, not just FMIR images. The directory must already exist;
-/// callers supply a trusted filename. Write failures become diagnostics at `diagnostic_path`;
-/// a failed write can leave a partial file.
+/// callers supply a trusted filename. An empty byte slice creates or truncates to an empty file.
+/// No encoding, admission, or content validation is performed.
+///
+/// # Errors
+/// Returns write diagnostics at `diagnostic_path`; a failed write can leave a partial file.
 pub(super) fn write_package_image(
     artifact_root: &Path,
     diagnostic_path: &Path,
@@ -62,8 +76,10 @@ pub(super) fn write_package_image(
 /// Render scena metadata without performing I/O or validating the prepared package again.
 ///
 /// Uses a fixed `run_entry` name, preserves requirement order, and sorts displayed source paths
-/// for stable output. Repeated `requirement` and `file` lines are records, not TOML arrays;
-/// consumers here only test metadata markers rather than parsing this as a TOML document.
+/// for stable output without deduplicating them. Empty vectors produce empty sections. Repeated
+/// `requirement` and `file` lines are records, not TOML arrays; consumers here only test metadata
+/// markers rather than parsing this as a TOML document. `package_root` controls lexical path
+/// display and need not contain every source path.
 pub(super) fn package_mir_manifest(
     prepared: &PreparedPackageMir<'_>,
     package_root: &Path,
@@ -124,7 +140,10 @@ pub(super) fn escape_manifest_value(value: &str) -> String {
 ///
 /// Requires exact trimmed version and target lines, an entry-line prefix, and `[runtime]`.
 /// Does not parse quoted values, enforce section placement, or verify entry/source contents.
-/// Missing markers return `package_mir_artifact_manifest_metadata_missing` at `path`.
+/// A matching marker may coexist with contradictory lines; this is not a trust or integrity gate.
+///
+/// # Errors
+/// Returns `package_mir_artifact_manifest_metadata_missing` at `path` when any marker is absent.
 pub(super) fn validate_package_mir_manifest(
     manifest: &str,
     path: &Path,

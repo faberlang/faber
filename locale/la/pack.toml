@@ -5795,3 +5795,7 @@ help = "circulum solve, ut unumquodque constans post ea quae legit initietur"
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "formae fontium tensorum pari passu aequales non probantur"
+help = "Utere fontibus tensorum eiusdem ordinis noti et extensionis aequalis probatae in omni axe; numeri elementorum aequales non sufficiunt."

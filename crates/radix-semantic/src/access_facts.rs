@@ -1,35 +1,27 @@
-//! Target-neutral derived access facts for binding initializers and dead sources.
+//! Storage-origin classifications and event-local source deaths derived from HIR.
 //!
-//! Ownership: two fact families are derived here and nothing else. Storage
-//! origin — which binding initializers construct fresh aggregate storage at
-//! their own evaluation site, with every other shape conservatively unknown.
-//! Dead sources — where a transferable source binding provably dies, either by
-//! an own-transfer into an `own` destination or by reaching its lexical scope
-//! end without a use. The passes that turn these facts into decisions —
-//! region inference, borrow analysis, capability queries, code generation —
-//! live elsewhere and never re-derive them.
+//! This module supplies facts, not borrow legality or target policy. The initializer visitor
+//! classifies newly constructed aggregate storage; the typed walk tracks transfers into `own`
+//! destinations and unused bindings at lexical scope ends in named functions, struct methods,
+//! and the module entry. Region inference and capability queries consume these facts rather
+//! than deriving their own storage-origin rules.
 //!
-//! Boundary: input is one [`HirModule`] plus, for the dead-source half, the
-//! shared [`TypeTable`] that typecheck already populated. Output is an
-//! [`AccessFactTable`]. HIR and types are read only; nothing is mutated and
-//! no diagnostic is emitted.
+//! Inputs are one module and, for source deaths, its populated `TypeTable`. Definition and HIR
+//! IDs in the returned `AccessFactTable` belong to that module; type IDs must address the supplied
+//! arena. The typeless entry point supplies initializer rows only. Neither entry point validates
+//! HIR or types, and neither changes its inputs.
 //!
-//! Invariants: storage-origin queries default to [`AccessFact::Unknown`] for
-//! identities without a row, so consumers stay conservative without re-walking
-//! HIR. Dead-source facts are events, not global death flags: a source can be
-//! dead on one control-flow path and live on another, so callers must query
-//! the recorded transfer or scope-end site rather than treating a definition
-//! as dead everywhere. The typeless entry point derives storage-origin rows
-//! only, because deciding death needs the access markers and call signatures
-//! that only a type table carries.
+//! Missing initializer rows mean `Unknown`, not a negative freshness proof. Death rows describe
+//! particular transfer or block-end sites, never a binding that is dead everywhere. The flow walk
+//! withholds rows in unknown branches and loops, unions observed uses across alternatives, and
+//! delays freshness-only transfer candidates until later uses can no longer invalidate them.
+//! This is a structural HIR walk, not a replacement for the CFG in `passes::borrow_region` or for
+//! the access-mode checks in `passes::borrow`.
 //!
-//! Failure policy: pure construction — no diagnostics, no I/O, no deliberate
-//! panics on valid input.
-//!
-//! Navigation: `passes::borrow_region` turns transfer events into CFG kill
-//! points, `capability` answers per-source liveness queries from them, and the
-//! driver carries the finished table into the analyzed application
-//! (`analyzed_application`).
+//! Construction emits no diagnostics and performs no file or process I/O. Missing type information
+//! withholds the corresponding proof; invalid arena IDs can panic through type-table accessors.
+//! The semantic coordinator derives this table after HIR rewrites, lends it to region inference,
+//! and carries it through `analyzed_application` for later consumers.
 
 use crate::{AccessMarker, Type, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
@@ -40,11 +32,15 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
-/// Conservative storage-origin classification for one expression or binding.
+/// Conservative storage-origin classification for a binding initializer.
+///
+/// Describes the outer aggregate's storage, not the aliasing of all values stored inside it.
+/// It is a shape classification, not a type, allocation-layout, or borrow-legality proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccessFact {
     /// The expression constructs aggregate storage at its evaluation site: an
-    /// all-expression array, a struct, tuple, or populated `verte` literal.
+    /// all-expression array, a struct, tuple, or `verte` literal with an entries list.
+    /// Empty arrays and empty entries lists also qualify.
     /// A consumer may treat binding such an initializer as taking storage
     /// that no other place aliases.
     Fresh,
@@ -57,11 +53,11 @@ pub enum AccessFact {
 /// Why a source binding is known to be dead at a recorded site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeadSourceReason {
-    /// An exclusive source was transferred into an `own` destination: a local
+    /// An exclusive or fresh source was transferred into an `own` destination: a local
     /// own-bind, an argument flowing into an `own` parameter, or an
     /// assignment to an `own` place.
     OwnTransfer,
-    /// An exclusive source's lexical scope ended without an observed use.
+    /// An unused exclusive or fresh source reached a recorded lexical block end.
     ScopeEnd,
 }
 
@@ -74,10 +70,10 @@ pub enum DeadSourceReason {
 /// diagnostics without making this provider emit any diagnostics today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeadSourceFact {
-    /// The dead source binding.
+    /// Source binding in the analyzed module's definition namespace, not a global death flag.
     pub source: DefId,
-    /// Span of the source binding's declaration site (its initializer when
-    /// one exists, else the declaration statement).
+    /// Source anchor: a local's initializer when present, otherwise its declaration statement;
+    /// parameters use their declaration span. Byte offsets belong to the analyzed source unit.
     pub source_span: Span,
     /// HIR identity of the own-transfer expression when one exists; scope-end
     /// facts use `None` because a structural block end is a presentation
@@ -96,7 +92,9 @@ pub struct DeadSourceFact {
 /// local [`DefId`]. Queries default to [`AccessFact::Unknown`] when an identity
 /// has no row, so downstream consumers do not need to re-walk HIR to stay
 /// conservative. Dead-source facts are kept as a separate, ordered event list
-/// because branch-local death must not be widened into global death.
+/// because branch-local death must not be widened into global death. Rows cover local
+/// initializers, not every expression; an explicit `Unknown` row still contributes to the counts.
+/// The default table has no rows or events and does not prove that a module was analyzed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessFactTable {
     by_expression: FxHashMap<HirId, AccessFact>,
@@ -105,7 +103,9 @@ pub struct AccessFactTable {
 }
 
 impl AccessFactTable {
-    /// Return the fact for an expression, conservatively defaulting to unknown.
+    /// Return an initializer's fact, or `Unknown` for an unrecorded expression ID.
+    ///
+    /// Supply an ID from this table's HIR; numeric IDs from another module are not detected.
     #[must_use]
     pub fn expression(&self, id: HirId) -> AccessFact {
         self.by_expression
@@ -114,7 +114,9 @@ impl AccessFactTable {
             .unwrap_or(AccessFact::Unknown)
     }
 
-    /// Return the fact for a local binding, conservatively defaulting to unknown.
+    /// Return a local initializer's fact, or `Unknown` for an uninitialized or absent binding.
+    ///
+    /// Supply a definition ID from the HIR used to derive this table.
     #[must_use]
     pub fn binding(&self, def_id: DefId) -> AccessFact {
         self.by_binding
@@ -202,7 +204,8 @@ impl AccessFactTable {
 /// events, because deciding a transfer or a scope-end death needs the access
 /// markers and call signatures that only a populated [`TypeTable`] carries.
 /// Callers holding typed HIR should use [`analyze_access_facts_with_types`]
-/// so the region and capability consumers get the full table.
+/// so the region and capability consumers get the full table. Resolution and typechecking
+/// are not required for this shape-only walk; HIR identities must still be module-local.
 #[must_use]
 pub fn analyze_access_facts(hir: &HirModule) -> AccessFactTable {
     analyze_access_facts_impl(hir, None)
@@ -214,7 +217,14 @@ pub fn analyze_access_facts(hir: &HirModule) -> AccessFactTable {
 /// conservative at joins: transfer and scope-end facts are suppressed inside
 /// unknown branches and loops, and a source is only recorded while its
 /// tracked liveness state is live on the analyzed path. Read-only on both
-/// inputs; the returned table is the only output.
+/// inputs; the returned table is the only output. Supply the type arena used to typecheck
+/// this HIR. Missing optional types can prevent transfer detection; an empty death list is
+/// not proof that every source remains live. Scope-end facts also require a `HirBlock::end`
+/// anchor, and parameters receive no synthetic scope-end event.
+///
+/// # Panics
+///
+/// Panics if a visited type ID is outside `types`; this function does not validate arena IDs.
 #[must_use]
 pub fn analyze_access_facts_with_types(hir: &HirModule, types: &TypeTable) -> AccessFactTable {
     analyze_access_facts_impl(hir, Some(types))
@@ -237,6 +247,7 @@ fn analyze_access_facts_impl(hir: &HirModule, types: Option<&TypeTable>) -> Acce
     facts
 }
 
+/// Standard recursive HIR visitor: only local initializers contribute storage-origin rows.
 struct AccessFactCollector<'a> {
     facts: &'a mut AccessFactTable,
 }
@@ -250,9 +261,9 @@ impl HirVisitor for AccessFactCollector<'_> {
 
 fn classify_initializer(expr: &HirExpression) -> AccessFact {
     // Only shapes that allocate all of their storage at this site are fresh:
-    // an array qualifies only when every element is a plain expression (a
-    // spread or range element can alias other storage), and a `verte` literal
-    // only when it carries entries. Paths, calls, and conversions may alias a
+    // an array qualifies only when every element is a plain expression; spread
+    // and range construction are outside this proof. A `verte` literal qualifies
+    // only when its entries list is present. Paths, calls, and conversions may alias a
     // pre-existing place, so they stay unknown.
     match &expr.kind {
         HirExpressionKind::Array(elements)
@@ -307,6 +318,11 @@ struct PendingDeadSource {
     valid: bool,
 }
 
+/// Per-body structural flow state; the shared output table and signature index survive resets.
+///
+/// This walk recognizes direct path transfers, not arbitrary equivalent expressions or
+/// interprocedural aliases. Suppression at uncertain control flow avoids exporting local kills
+/// as unconditional events; access legality remains the responsibility of other passes.
 struct DeadSourceAnalyzer<'a> {
     /// Shared type table, read-only: access markers and call signatures.
     types: &'a TypeTable,
@@ -325,9 +341,8 @@ struct DeadSourceAnalyzer<'a> {
     /// Stack of lexically nested block scopes; a scope-end fact fires for the
     /// innermost pop.
     scopes: Vec<Vec<DefId>>,
-    /// Parameter signatures of HIR-declared functions, consulted when a call
-    /// expression carries no interred function type, so own-destination
-    /// argument detection also works on HIR whose expression types are absent.
+    /// Parameter signatures of HIR-declared functions, consulted only when a callee has no
+    /// type ID. A present but non-function type does not fall back to this index.
     function_params: FxHashMap<DefId, Vec<radix_types::ParamType>>,
     /// Depth of conditional/iterative contexts. Facts are recorded only at
     /// depth zero; deeper contexts still update liveness for the join.
@@ -412,6 +427,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         }
     }
 
+    /// Isolate function/entry liveness without discarding module-wide signatures or output rows.
     fn reset_flow(&mut self) {
         self.states.clear();
         self.bindings.clear();
@@ -421,6 +437,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         self.branch_depth = 0;
     }
 
+    /// Start a binding lifetime and attach locals, but not function parameters, to a block scope.
     fn declare(&mut self, def_id: DefId, span: Span, exclusive: bool, fresh: bool) {
         self.states.insert(def_id, Liveness::Live);
         self.bindings.insert(
@@ -436,6 +453,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         }
     }
 
+    /// Accept only a whole-binding path; projections and computed values have no tracked root here.
     fn source_path(expr: &HirExpression) -> Option<DefId> {
         match expr.kind {
             HirExpressionKind::Path(def_id) => Some(def_id),
@@ -458,6 +476,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         (live && (exclusive || fresh)).then_some((source, exclusive))
     }
 
+    /// Prefer the tracked declaration anchor, retaining a source-expression fallback for callers.
     fn source_span(&self, source: DefId, fallback: Span) -> Span {
         self.bindings
             .get(&source)
@@ -510,8 +529,8 @@ impl<'a> DeadSourceAnalyzer<'a> {
 
     fn record_scope_end(&mut self, block: &HirBlock, scope: &[DefId]) {
         // A scope-end death is only provable outside conditional contexts:
-        // inside a branch the binding may still be used on the other path, so
-        // the fact is suppressed (the join will report MaybeDead instead).
+        // the table carries no branch predicate with which a consumer could qualify the event.
+        // Also require an authored block-end anchor rather than inventing a source location.
         let Some(end) = &block.end else {
             return;
         };
@@ -552,10 +571,9 @@ impl<'a> DeadSourceAnalyzer<'a> {
         }
     }
 
-    /// Parameter signature of a callee: the interred function type when the
-    /// expression carries one (peeling one alias level), otherwise the HIR
-    /// declaration recorded during the signature pass above. `None` leaves
-    /// the argument to the ordinary use walk.
+    /// Parameter signature from a callee type, peeling at most one alias, or from the HIR
+    /// declaration when the type ID is absent. Other present types return `None` rather than
+    /// falling back to the declaration. `None` leaves arguments to the ordinary use walk.
     fn call_params(&self, callee: &HirExpression) -> Option<Vec<radix_types::ParamType>> {
         if let Some(ty) = callee.ty {
             return match self.types.get(ty) {
@@ -647,6 +665,8 @@ impl<'a> DeadSourceAnalyzer<'a> {
         }
     }
 
+    /// Prune literal boolean alternatives; otherwise suppress events while joining both arms.
+    /// The optional handler is visited only by the unknown-condition arm of this implementation.
     fn visit_if(
         &mut self,
         cond: &HirExpression,
@@ -683,7 +703,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
 
 /// Translate one HIR function's parameter list into the semantic signature
 /// shape used for own-destination argument detection, so callers without an
-/// interred callee type see the same parameter modes typecheck would build.
+/// interned callee type see the parameter modes recorded on the declaration.
 /// `axis` parameters are owned values in signature presentation only, so they
 /// map to the owned mode; `de`/`in`/`ex` map onto the reference,
 /// mutable-reference, and move modes.
@@ -710,7 +730,8 @@ fn function_params(function: &HirFunction) -> Vec<radix_types::ParamType> {
 impl HirVisitor for DeadSourceAnalyzer<'_> {
     fn visit_block(&mut self, block: &HirBlock) {
         // Each block owns one lexical scope; popping it is the scope-end
-        // event, anchored at the block's closing expression or terminator.
+        // event when a structural `end` anchor exists. The walk is lexical: it does not stop
+        // visiting later statements after a return or other control-flow transfer.
         self.scopes.push(Vec::new());
         for statement in &block.statements {
             self.visit_stmt(statement);
@@ -828,9 +849,10 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 scrutinees, arms, ..
             } => self.visit_discerne(scrutinees, arms),
             HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
-                // A loop body may run zero times and re-run indefinitely, so
-                // it joins like an unknown branch. A plain block executes
-                // exactly once and keeps recording facts.
+                // Model loops against an empty alternative to withhold unconditional events
+                // from a possibly repeated body. This is a conservative structural join, not
+                // an assertion that every loop can execute zero times. Plain blocks retain
+                // the surrounding recording context.
                 if matches!(expr.kind, HirExpressionKind::Loop(_)) {
                     self.with_unknown_branch(|this| this.visit_block(block), |_| {});
                 } else {

@@ -255,6 +255,47 @@ fn a_same_width_list_view_copies_into_the_other_family() {
     );
 }
 
+/// Same-width raw-bits/float list views use the scalar representation-copy helpers per element,
+/// in both directions and at both IEEE widths.
+#[test]
+fn bits_float_list_views_copy_each_element_at_its_width() {
+    let code = emitted(
+        "main {\n    let list<b32> single_bits ← [0x3f800000]\n    let list<f32> singles ← single_bits ↦ list<f32>\n    let list<b32> single_back ← singles ↦ list<b32>\n    let list<b64> double_bits ← [0x3ff0000000000000]\n    let list<float> doubles ← double_bits ↦ list<float>\n    let list<b64> double_back ← doubles ↦ list<b64>\n}",
+    );
+    assert!(
+        code.contains("faber_f32_of_bits((faber_bits_src)->items[faber_bits_i])"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_bits_of_f32((faber_bits_src)->items[faber_bits_i])"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_f64_of_bits((faber_bits_src)->items[faber_bits_i])"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_bits_of_f64((faber_bits_src)->items[faber_bits_i])"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_list_f32_push(faber_a, faber_bits_out,"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_list_b32_push(faber_a, faber_bits_out,"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_list_f64_push(faber_a, faber_bits_out,"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_list_b64_push(faber_a, faber_bits_out,"),
+        "{code}"
+    );
+}
+
 /// A width-changing decode lands in the sized family its target names, so the
 /// result binds to a `list<u16>` local.
 #[test]

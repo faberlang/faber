@@ -1,10 +1,11 @@
 //! Bit-list width regrouping and UTF code-unit codecs for runtime conversion.
 //!
-//! The parent dispatcher passes array carriers with source/target element types from the
-//! runner's matching type table. Alias chains must be acyclic and cells must be available for
-//! immutable borrowing. Width regrouping requires different widths, at least one bits element
-//! type, and an interned Le/Be hint. Numeric-only and equal-width pairs remain with ordinary
-//! conversion. Supported cells are raw bits and bounded 8/16/32/64-bit integers or binary floats.
+//! The parent dispatcher supplies array or primitive-octeti carriers with source/target types
+//! from the runner's matching type table. Alias chains must be acyclic and cells must be available
+//! for immutable borrowing; a conflicting mutable borrow panics through `RefCell`. Width regrouping
+//! requires different widths, at least one bits list or primitive byte buffer, and an interned
+//! Le/Be hint. Numeric-only and equal-width pairs remain with ordinary conversion. Supported cells
+//! are raw bits and bounded 8/16/32/64-bit integers or binary floats.
 //!
 //! Regrouping writes each source pattern as bytes, then reads complete target-width groups in
 //! the same byte order. It does not convert numeric magnitudes. Text conversion instead reads
@@ -12,8 +13,9 @@
 //! owned strings; source cells are not mutated. Empty lists and text are valid empty results.
 //!
 //! Nondivisible byte counts and invalid Unicode recover through the parent runner or return
-//! conversion errors. Wrong runtime carriers return internal errors directly. `None` from the
-//! width dispatcher means the row does not apply, not that conversion succeeded. The codecs do
+//! conversion errors. Once a row is selected, element carriers incompatible with its codec return
+//! internal errors directly. An incompatible source carrier leaves the width row unselected. `None`
+//! from that dispatcher means the row does not apply, not that conversion succeeded. The codecs do
 //! not perform I/O; invoking a recovery operand may execute MIR with host effects. Scalar bit
 //! reinterpretation and half/bfloat pattern helpers live in the parent `conversio` module.
 
@@ -30,9 +32,10 @@ use std::rc::Rc;
 /// Interpretation of a cell's pattern, with widths measured in bits rather than bytes.
 #[derive(Clone, Copy)]
 enum Cell {
-    /// An uninterpreted b8/b16/b32/b64 pattern, carried as an unsigned integer.
+    /// An uninterpreted b8/b16/b32/b64 pattern, decoded into an unsigned integer carrier.
     Raw(u32),
-    /// A bounded unsigned magnitude; the 64-bit case requires the `UInt` carrier.
+    /// A bounded unsigned magnitude, decoded as `UInt` at 64 bits and `Int` at narrower widths.
+    /// Encoding accepts either integer carrier and masks to the declared width.
     Unsigned(u32),
     /// A bounded signed integer, sign-extended into `Int` when decoded.
     Signed(u32),
@@ -104,12 +107,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Regroup a bits/numeric list through bytes when widths differ and Le/Be is supplied.
+    /// Regroup bits/numeric lists or primitive byte buffers when widths differ and Le/Be is supplied.
     ///
     /// `target` must already be the resolved target type; source and element aliases are peeled
-    /// here. At least one side must contain raw bits. `None` leaves ordinary dispatch in charge
-    /// for all other type/carrier/hint combinations. `Some(Ok(_))` owns a new array, including
-    /// an empty array for empty input; it never changes the source cell.
+    /// here. At least one side must contain raw bits or be primitive `octeti`. `None` leaves
+    /// ordinary dispatch in charge for all other type/carrier/hint combinations. `Some(Ok(_))`
+    /// owns a new array or byte buffer, including an empty result for empty input; it never changes
+    /// the source cell. The first recognized
+    /// `Le`/`le` or `Be`/`be` parameter wins; absent hints leave the row unselected. Conflicting
+    /// later hints are not diagnosed here.
+    ///
+    /// For example, raw b8 cells `[0x12, 0x34]` become one b16 pattern `0x1234` with `Be`, or
+    /// `0x3412` with `Le`. Output length is source count times source byte width divided by target
+    /// byte width; incomplete groups fail rather than being padded or truncated.
     ///
     /// # Errors
     ///
@@ -125,23 +135,17 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Option<Result<Value, RunnerError>> {
-        let Type::Array(target_elem) = target else {
-            return None;
+        let to = match target {
+            Type::Array(element) => self.bits_list_cell(*element)?,
+            Type::Primitive(Primitive::Octeti) => Cell::Raw(8),
+            _ => return None,
         };
-        let Value::Array(cell) = value else {
-            return None;
+        let source = self.types.get(self.resolve_conversion_target(source_ty));
+        let from = match source {
+            Type::Array(element) => self.bits_list_cell(*element)?,
+            Type::Primitive(Primitive::Octeti) => Cell::Raw(8),
+            _ => return None,
         };
-        let mut source_ty = source_ty;
-        while let Type::Alias(_, inner) = self.types.get(source_ty) {
-            source_ty = *inner;
-        }
-        let Type::Array(source_elem) = self.types.get(source_ty) else {
-            return None;
-        };
-        let (from, to) = (
-            self.bits_list_cell(*source_elem)?,
-            self.bits_list_cell(*target_elem)?,
-        );
         let raw = |cell: Cell| matches!(cell, Cell::Raw(_));
         if from.bits() == to.bits() || !(raw(from) || raw(to)) {
             return None;
@@ -151,19 +155,37 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         })?;
         // Flatten once so a target group may straddle source cells without losing byte order.
         let (from_bytes, to_bytes) = ((from.bits() / 8) as usize, (to.bits() / 8) as usize);
-        let mut bytes = Vec::with_capacity(cell.borrow().len() * from_bytes);
-        for item in cell.borrow().iter() {
-            let Some(pattern) = encode_pattern(item, from) else {
-                return Some(Err(RunnerError::internal(
-                    span,
-                    "bits list conversio met an element that is not a bit pattern",
-                )));
-            };
-            match endian {
-                EndianHint::Le => bytes.extend_from_slice(&pattern.to_le_bytes()[..from_bytes]),
-                EndianHint::Be => bytes.extend_from_slice(&pattern.to_be_bytes()[8 - from_bytes..]),
+        let bytes = match value {
+            Value::Octeti(bytes) if matches!(source, Type::Primitive(Primitive::Octeti)) => {
+                bytes.clone()
             }
+            Value::Array(cell) => {
+                let mut bytes = Vec::with_capacity(cell.borrow().len() * from_bytes);
+                for item in cell.borrow().iter() {
+                    let Some(pattern) = encode_pattern(item, from) else {
+                        return Some(Err(RunnerError::internal(
+                            span,
+                            "bits list conversio met an element that is not a bit pattern",
+                        )));
+                    };
+                    match endian {
+                        EndianHint::Le => {
+                            bytes.extend_from_slice(&pattern.to_le_bytes()[..from_bytes]);
+                        }
+                        EndianHint::Be => {
+                            bytes.extend_from_slice(&pattern.to_be_bytes()[8 - from_bytes..]);
+                        }
+                    }
+                }
+                bytes
+            }
+            _ => return None,
+        };
+        if matches!(target, Type::Primitive(Primitive::Octeti)) {
+            return Some(Ok(Value::Octeti(bytes)));
         }
+        // Require whole groups before decoding: otherwise chunks_exact would silently discard
+        // a trailing partial element, violating the pattern-preserving conversion contract.
         if bytes.len() % to_bytes != 0 {
             return Some(self.recover_or_fail(recovery, span, "bits list length mismatch"));
         }
@@ -195,8 +217,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 }
 
 impl<H: Host + ?Sized> Runner<'_, H> {
-    /// The `bN` width (8, 16 or 32) of a bits list's element, looking
-    /// through aliases. `None` for every other source.
+    /// Return the raw code-unit width (8/16/32) of an array after resolving its aliases.
+    ///
+    /// Element aliases are also resolved. `None` means a nonarray, b64, or non-bits element;
+    /// numeric u8/u16/u32 lists do not select this text codec merely because their widths match.
     pub(super) fn bits_text_width(&self, ty: TypeId) -> Option<u32> {
         let mut ty = ty;
         while let Type::Alias(_, inner) = self.types.get(ty) {
@@ -222,7 +246,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// Callers select `width` through `bits_text_width` (8/16/32). Patterns are masked to that
     /// width before decoding. Empty input becomes an empty string; malformed sequences are not
-    /// replaced with replacement characters. The source is borrowed immutably and left intact.
+    /// replaced with replacement characters. UTF-16 accepts surrogate pairs but rejects unpaired
+    /// surrogates; UTF-32 rejects surrogate code points and values beyond the Unicode range.
+    /// A b16 element is already a code unit, not two bytes needing an endian hint. The source
+    /// is borrowed immutably and left intact.
     ///
     /// # Errors
     ///
@@ -309,12 +336,12 @@ fn widen_f32_pattern(bits: u32) -> f64 {
     f64::from_bits(sign | 0x7ff0_0000_0000_0000 | payload)
 }
 
-/// Inverse of [`widen_f32_pattern`]. A NaN whose payload shifts to nothing
+/// Inverse of `widen_f32_pattern`. A NaN whose payload shifts to nothing
 /// keeps a quiet bit, as the hardware narrow does, and never reads as infinity.
 fn narrow_f32_pattern(value: f64) -> u32 {
     if !value.is_nan() {
-        // cast: binary32 round-to-nearest is required to recover the stored f32 pattern.
-        return (value as f32).to_bits();
+        // The binary32 conversion recovers the stored IEEE pattern using round-to-nearest.
+        return crate::round_f64_to_f32(value).to_bits();
     }
     let bits = value.to_bits();
     let sign = ((bits >> 63) as u32) << 31;
@@ -324,8 +351,9 @@ fn narrow_f32_pattern(value: f64) -> u32 {
 
 /// Encode an element to its low-width pattern; `None` means a carrier/codec mismatch.
 ///
-/// Integer cells mask rather than range-check because typing/storage already establish width.
-/// The f32-specific path avoids hardware NaN payload changes during narrowing.
+/// Integer cells mask rather than range-check because typing/storage already establish width;
+/// either `Int` or `UInt` is accepted even for signed and unsigned codecs. The f32-specific path
+/// avoids hardware NaN payload changes during narrowing; other float widths use the parent codec.
 fn encode_pattern(value: &Value, cell: Cell) -> Option<u64> {
     match cell {
         Cell::Raw(bits) | Cell::Unsigned(bits) | Cell::Signed(bits) => {

@@ -9,14 +9,16 @@
 //! Operations access real files without sandboxing or rollback. Most I/O errors propagate;
 //! predicates deliberately collapse lookup/open failures to `false`, and path resolution has a
 //! best-effort fallback. Text file reads require UTF-8; returned host paths use lossy conversion.
-//! Range reads have a separate allocation ceiling. Memory mapping and file digests are not routes
-//! here. See `crate::serve` for dispatch and `fs_test.rs` for focused filesystem contracts.
+//! Range reads have a separate allocation ceiling. Whole-file digesting reads fixed-size blocks;
+//! memory mapping is not routed here. See `crate::serve` for dispatch and `fs_test.rs` for focused
+//! filesystem contracts.
 
 #[cfg(test)]
 #[path = "fs_test.rs"]
 mod tests;
 
 use crate::error::FsError;
+use crate::sha256::{Sha256, hex};
 use crate::value::{Arg, Reply};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -36,6 +38,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "solum:lege",
     "solum:hauri",
     "solum:hauriet",
+    "solum:digere",
     "solum:partem",
     "solum:inveni",
     "solum:carpe",
@@ -103,6 +106,7 @@ pub fn is_route(route: &str) -> bool {
 /// length bounded by [`MAX_RANGE_READ_BYTES`]. Short range reads, including beyond EOF, succeed.
 /// `inveni(path, pattern, offset, length)` searches UTF-8 pattern bytes within that range and
 /// returns an absolute byte offset or `-1`; an empty pattern returns the supplied offset.
+/// `digere(path)` streams the file through SHA-256 and returns lowercase hexadecimal text.
 /// `carpe` returns lines without line endings. `funde` requires bytes; `conde` accepts text or
 /// bytes and stages a replacement before renaming it over the destination.
 ///
@@ -133,6 +137,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, FsError>> {
     let result = match route {
         "solum:lege" => read_text(args).map(Reply::Str),
         "solum:hauri" | "solum:hauriet" => read_bytes(args),
+        "solum:digere" => digest_file(args),
         "solum:partem" => read_range(args),
         "solum:inveni" => find(args),
         "solum:carpe" | "solum:carpiet" => read_lines(args),
@@ -271,6 +276,28 @@ fn read_bytes(args: &[Arg]) -> Result<Reply, FsError> {
     fs::read(path)
         .map(Reply::Bytes)
         .map_err(|err| FsError::from_io(ROUTE, path, &err))
+}
+
+/// Stream a file through the fixed-state SHA-256 engine without materializing its contents.
+fn digest_file(args: &[Arg]) -> Result<Reply, FsError> {
+    const ROUTE: &str = "solum:digere";
+    const BLOCK_BYTES: usize = 64 * 1024;
+    let path = expect_str(ROUTE, args, 0, "path")?;
+    let mut file = File::open(path).map_err(|err| FsError::from_io(ROUTE, path, &err))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; BLOCK_BYTES];
+    loop {
+        let count = match file.read(&mut buffer) {
+            Ok(count) => count,
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) => return Err(FsError::from_io(ROUTE, path, &err)),
+        };
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(Reply::Str(hex(&hasher.finalize())))
 }
 
 /// Wrap the shared range reader in the binary reply used by `solum:partem`.

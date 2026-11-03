@@ -46,19 +46,42 @@ use radix_types::{Magnus, NumericWidth, Primitive, Type, TypeId, TypeTable};
 /// allows folding (source-preserving targets keep the author's expression
 /// text; see `PassConfig::folds_literal_floats`). Diagnostics are never
 /// produced: an expression that does not fold is simply left as written.
+/// The exact-rational tree reader behind `rounded_tree` is shared with
+/// the static-constant evaluator (`statica`), so module constants hold the
+/// same exactly rounded value on targets that never run this whole-module
+/// fold.
 pub fn fold(hir: &mut HirModule, types: &TypeTable, interner: &Interner) {
-    let mut pass = Fold { types, interner };
+    let mut pass = Fold {
+        reader: ExactReader { types, interner },
+    };
     pass.visit_program_mut(hir);
 }
 
-/// The fold visitor: the type table names each slot's float width, the
-/// interner resolves decimal literal text into an exact rational.
-struct Fold<'a> {
+/// The maximal literal-only float tree rooted at `expr`, rounded once at the
+/// tree's own float width, with slot widths from `types` and literal spellings
+/// from `interner`.
+///
+/// `None` when `expr` is not such a tree, carries no operator (a lone
+/// literal, or a negation around one, is the parser's own shape and keeps its
+/// authored parse, including the sign of an authored `-0.0`), or does not
+/// round to a finite float.
+pub(crate) fn rounded_tree(
+    expr: &HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Option<f64> {
+    ExactReader { types, interner }.rounded(expr)
+}
+
+/// Exact-rational reader for literal-only float trees: the type table names
+/// each slot's float width, the interner resolves decimal literal text into
+/// an exact rational.
+struct ExactReader<'a> {
     types: &'a TypeTable,
     interner: &'a Interner,
 }
 
-impl Fold<'_> {
+impl ExactReader<'_> {
     /// The float width of `ty`, `None` for any other type. Aliases are
     /// peeled, and the unadorned `fractus` is `f64`.
     fn float_width(&self, mut ty: TypeId) -> Option<NumericWidth> {
@@ -116,6 +139,27 @@ impl Fold<'_> {
         }
     }
 
+    /// The maximal literal-only float tree rooted at `expr`, rounded once at
+    /// the tree's own float width. `None` under the conditions documented on
+    /// `rounded_tree`.
+    fn rounded(&self, expr: &HirExpression) -> Option<f64> {
+        let width = self.float_width(expr.ty?)?;
+        let mut operators = 0;
+        let exact = self.exact(expr, &mut operators)?;
+        if operators == 0 {
+            return None;
+        }
+        let rounded = exact.round_to_width(width)?;
+        rounded.is_finite().then_some(rounded)
+    }
+}
+
+/// The fold visitor: rewrites whole trees through [`ExactReader`].
+struct Fold<'a> {
+    reader: ExactReader<'a>,
+}
+
+impl Fold<'_> {
     /// The literal `expr` folds to, or `None` when it does not fold.
     ///
     /// Only a binary expression or a negation is a fold candidate: a lone
@@ -129,9 +173,9 @@ impl Fold<'_> {
         else {
             return None;
         };
-        let width = self.float_width(expr.ty?)?;
+        let width = self.reader.float_width(expr.ty?)?;
         let mut operators = 0;
-        let rounded = if let Some(exact) = self.exact(expr, &mut operators) {
+        let rounded = if let Some(exact) = self.reader.exact(expr, &mut operators) {
             if operators == 0 {
                 // A negation around one literal is the parser's own shape
                 // for a negative literal, not a fold.

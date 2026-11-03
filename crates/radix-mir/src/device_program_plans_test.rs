@@ -2701,21 +2701,14 @@ fn elementwise_only_multi_op_body_is_elementwise() {
 // -----------------------------------------------------------------------
 
 #[test]
-fn layer_norm_workgroup_descriptor_accounts_for_the_shared_reduction() {
+fn layer_norm_descriptor_reserves_no_shared_reduction_memory() {
     let plan =
         CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
             dims: crate::kernel_plan::RowOpDims::Literal { rows: 3, width: 37 },
             axis: 1,
             epsilon_bits: 1e-5_f32.to_bits(),
         });
-    assert_eq!(
-        plan_shared_memory_bytes(&plan, MirWorkgroupSize { x: 32, y: 1, z: 1 }),
-        32 * 4
-    );
-    assert_eq!(
-        plan_shared_memory_bytes(&plan, MirWorkgroupSize { x: 1, y: 1, z: 1 }),
-        0
-    );
+    assert_eq!(plan_shared_memory_bytes(&plan), 0);
 }
 
 #[test]
@@ -4354,6 +4347,40 @@ fn valid_program_with_covered_outputs_validates() {
 }
 
 #[test]
+fn layer_norm_output_coverage_uses_flat_dispatch_lanes() {
+    let mut program = dual_output_kernel_program();
+    let kernel = &mut program.kernels[0];
+    kernel.plan =
+        CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
+            dims: crate::kernel_plan::RowOpDims::Literal {
+                rows: 1,
+                width: 512,
+            },
+            axis: 1,
+            epsilon_bits: 1e-5_f32.to_bits(),
+        });
+    for output in &mut kernel.resources {
+        output.version.element_count = 512;
+    }
+    kernel.launch = KernelLaunchPlan {
+        workgroup: MirWorkgroupSize { x: 32, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 32, y: 1, z: 1 },
+        workgroup_count: MirKernelWorkgroupCount { x: 1, y: 1, z: 1 },
+    };
+
+    assert!(matches!(
+        validate_per_output_domains(&program),
+        Err(DeviceProgramError::OutputExtentUnderfilled {
+            kernel: 0,
+            group: 0,
+            binding: 1,
+            element_count: 512,
+            dispatched: 32,
+        })
+    ));
+}
+
+#[test]
 fn underfilled_output_fails_closed() {
     // Contract §Per-output bounds rules 2/3: no shared dispatch extent may
     // under-fill an output — an output larger than the dispatched lanes
@@ -5110,19 +5137,9 @@ fn distributed_sum_floor_is_the_tree_reduction_recipe() {
         RecipeKind::from_plan(&declared),
         RecipeKind::from_plan(&recognized)
     );
-    let declared_workgroup = MirWorkgroupSize {
-        x: declared_plan.workgroup_x,
-        y: 1,
-        z: 1,
-    };
-    let recognized_workgroup = MirWorkgroupSize {
-        x: tree.workgroup_x,
-        y: 1,
-        z: 1,
-    };
     assert_eq!(
-        plan_shared_memory_bytes(&declared, declared_workgroup),
-        plan_shared_memory_bytes(&recognized, recognized_workgroup)
+        plan_shared_memory_bytes(&declared),
+        plan_shared_memory_bytes(&recognized)
     );
     let _ = validation;
 }
@@ -5800,4 +5817,34 @@ fn matmul_runtime_batched_signature_extents_follow_the_operands() {
     )
     .expect("only-K run-time batched matmul signature resolves");
     assert_eq!(signature.output.element_count, 105);
+}
+
+/// Tensor trigonometry is pointwise; unsupported math must still name its refusal.
+#[test]
+fn tensor_sin_cos_have_elementwise_kernel_plans() {
+    use radix_types::MirMathFunction;
+    for math in [MirMathFunction::Sin, MirMathFunction::Cos] {
+        let mut types = TypeTable::new();
+        let function = tensor_kernel_function(
+            &mut types,
+            4,
+            1,
+            &[(MirCollectionOp::TensorMath(math), vec![0], 1)],
+        );
+        let validation = MirValidationContext::new(&types);
+        let plan = kernel_plan_for_function(&function, &transformer_signature(4, 4), &validation)
+            .expect("tensor trigonometry has an elementwise plan");
+        assert!(plan.is_none(), "pointwise math needs no recipe: {math:?}");
+    }
+    let mut types = TypeTable::new();
+    let function = tensor_kernel_function(
+        &mut types,
+        4,
+        1,
+        &[(MirCollectionOp::TensorMath(MirMathFunction::Ln), vec![0], 1)],
+    );
+    let validation = MirValidationContext::new(&types);
+    let error = kernel_plan_for_function(&function, &transformer_signature(4, 4), &validation)
+        .expect_err("unimplemented tensor math remains unplannable");
+    assert!(error.message.contains("TensorMath(Ln)"), "{error}");
 }
