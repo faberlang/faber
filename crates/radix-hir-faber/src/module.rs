@@ -8,8 +8,9 @@
 //!
 //! Generation installs presentation indexes, gathers names, then writes region, declarations,
 //! entry, and program-end trivia in that order. Builtin declarations are not authored output;
-//! test suite paths are reconstructed around consecutive test items. Rendering details live
-//! in `decl`, `expr`, `stmt`, and `types`, with locale spelling supplied by `surface`.
+//! test suite paths are reconstructed around consecutive test items, with retained hooks
+//! restored at each opened suite. Rendering details live in `decl`, `expr`, `stmt`, and
+//! `types`, with locale spelling supplied by `surface`.
 //!
 //! Recovery expressions and legacy context-dependent `Cede` nodes fail before rendering.
 //! Authored-type errors are deferred during rendering but prevent returning any output.
@@ -315,6 +316,7 @@ pub fn empty_presentation() -> HirPresentation {
         insere_exprs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         kernel_head_defs: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     }
 }
@@ -358,7 +360,7 @@ impl FaberCodegen<'_> {
         self.install_presentation(presentation);
 
         let mut writer = CodeWriter::new();
-        let names = self.collect_names(hir);
+        let names = self.collect_names(hir, presentation);
         (*self.runtime_value_names.borrow_mut()).clone_from(&names);
         self.runtime_parameter_names.borrow_mut().clear();
         self.self_def_ids = hir
@@ -547,8 +549,29 @@ impl FaberCodegen<'_> {
                 writer.writeln(" {");
                 writer.indent();
                 open_suites.push(*suite);
+                self.write_test_suite_hooks(presentation, &open_suites, names, surface, writer);
             }
-            self.generate_item(item, names, surface, writer);
+            if let HirItemKind::Function(function) = &item.kind
+                && let Some(boundary) = function.test.as_ref().and_then(|test| test.case_body)
+                && let Some(body) = function.body.as_ref()
+                && let (Ok(start), Ok(end)) = (
+                    usize::try_from(boundary.start),
+                    usize::try_from(boundary.end),
+                )
+                && let Some(case_statements) = body.statements.get(start..end)
+            {
+                let mut authored_item = item.clone();
+                if let HirItemKind::Function(authored_function) = &mut authored_item.kind
+                    && let Some(authored_body) = &mut authored_function.body
+                {
+                    authored_body.statements = case_statements.to_vec();
+                    self.generate_item(&authored_item, names, surface, writer);
+                } else {
+                    self.generate_item(item, names, surface, writer);
+                }
+            } else {
+                self.generate_item(item, names, surface, writer);
+            }
             // Canonical blank separator between items. When the following slot
             // carries leading trivia, the trivia run owns the boundary: this
             // separator would otherwise double the line break the run already
@@ -749,6 +772,39 @@ impl FaberCodegen<'_> {
             return self.trivia.for_hir(next.id).is_some();
         }
         self.trivia.entry_trivia().is_some() || self.trivia.program_end_trivia().is_some()
+    }
+
+    /// Emit hooks belonging to a suite immediately after its opening brace.
+    fn write_test_suite_hooks(
+        &self,
+        presentation: &HirPresentation,
+        suite_path: &[Symbol],
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        for hook in presentation
+            .test_hooks
+            .iter()
+            .filter(|hook| hook.suite_path.as_slice() == suite_path)
+        {
+            writer.write(surface.keyword(match hook.kind {
+                radix_hir::HirTestHookKind::Praepara => TokenKind::Praepara,
+                radix_hir::HirTestHookKind::Praeparabit => TokenKind::Praeparabit,
+                radix_hir::HirTestHookKind::Postpara => TokenKind::Postpara,
+                radix_hir::HirTestHookKind::Postparabit => TokenKind::Postparabit,
+            }));
+            if hook.all {
+                writer.write(" ");
+                writer.write(surface.keyword(TokenKind::Omnia));
+            }
+            writer.writeln(" {");
+            writer.indented(|writer| {
+                self.write_block(&hook.body, names, surface, writer);
+                self.write_block_end_trivia(&hook.body, writer);
+            });
+            writer.writeln("}");
+        }
     }
 
     /// Close open `describe` blocks down to `keep`, innermost first.

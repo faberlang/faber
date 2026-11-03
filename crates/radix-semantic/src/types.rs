@@ -12,7 +12,10 @@
 //! posture, not carrier legality. Neither helper diagnoses or performs I/O: lowering,
 //! typechecking, borrow, and definite-assignment passes own enforcement and recovery. Issue
 //! constants identify diagnostic arguments, not translated prose or standalone diagnostics;
-//! obtaining one here does not run its associated check.
+//! obtaining one here does not run its associated check. The same issue can be attached by
+//! different phases, so its spelling does not encode a diagnostic code, severity, or span.
+//! Access markers likewise describe declared discipline; they are not a runtime pointer
+//! representation or evidence that borrow/ownership checks have completed.
 
 /// Canonical arena/type identities, carrier catalogs, generic descriptors, and admissibility
 /// predicates from `radix-types`; their defining crate owns construction and lookup contracts.
@@ -38,6 +41,10 @@ pub use radix_types::{SchemaColumnDef, SchemaDef};
 /// checking is done, and a malformed non-suffix default list is not detected here. An omitted
 /// suffix is only permitted by this length test; the binder must still obtain and validate
 /// each default. A fully explicit list is accepted even when every parameter has a default.
+/// For example, descriptors `[required, defaulted, defaulted]` accept lengths 1, 2, and 3,
+/// but not 0 or 4. The predicate examines only whether each leading default is absent; it
+/// neither evaluates defaults nor considers parameter sorts or argument contents. It does
+/// not mutate descriptors or allocate entries in a type/index arena.
 #[must_use]
 pub fn generic_explicit_prefix_len_in_range(
     params: &[radix_types::GenericParamDescriptor],
@@ -65,6 +72,8 @@ pub const ISSUE_ASSIGN_TO_DE_PARAMETER: &str = "assign_to_de_parameter";
 pub const ISSUE_REF_TO_MUT_OR_OWN_POSITION: &str = "ref_to_mut_or_own_position";
 
 /// Call argument lacks the marker its `mut`/`own`/`copy` parameter declares.
+/// The diagnostic producer supplies call-site context; this token does not identify which
+/// parameter was missing its marker.
 pub const ISSUE_CALL_MARKER_MISSING: &str = "call_marker_missing";
 
 /// Call argument marker disagrees with the parameter's declared marker.
@@ -89,6 +98,8 @@ pub const ISSUE_REF_INTO_OWN: &str = "ref_into_own";
 pub const ISSUE_MUT_INTO_OWN: &str = "mut_into_own";
 
 /// Lint issue for a local declared with a `mut` access marker, which the grammar permits.
+/// This is distinct from an illegal write through a read-only root; it identifies a warning
+/// about the local declaration rather than a failed projection assignment.
 pub const ISSUE_MUT_LOCAL: &str = "mut_local";
 
 /// Own-bind from a field projection; the diagnostic suggests explicit `copy` acquisition.
@@ -122,6 +133,9 @@ pub const ISSUE_COPY_NONDUPLICABLE_MEMBER: &str = "copy_nonduplicable_member";
 /// This total mapping does not determine whether that marker is legal on a carrier or at
 /// a binding site; the caller still has to enforce those constraints. No wrapper is interned,
 /// and this type-position mapping is separate from value-argument mode validation.
+/// No resolver, interner, or type table is needed: every `TypeMode` has exactly one access
+/// fact, with no `None` or error sentinel for an omitted marker. Omission must be represented
+/// by the caller before invoking this conversion.
 #[must_use]
 pub fn access_marker_from_type_mode(mode: radix_syntax::TypeMode) -> AccessMarker {
     match mode {

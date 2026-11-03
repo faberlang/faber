@@ -1,57 +1,28 @@
-//! Carried semantic facts of a device program: stable value identity,
-//! explicit generations, the dependency graph, the primal/companion
-//! relation, and the independent resource axes.
+//! Logical value, write-generation, dependency, and observation facts beside a device program.
 //!
-//! A [`crate::device_program::DeviceProgram`] names kernels, launches,
-//! buffers, and results; its shape is frozen and the emitter crates
-//! construct it field for field. The semantics that shape deliberately
-//! omits — which buffer holds which logical value, which launch performed
-//! which logical write, what may run when, which gradients belong to which
-//! parameters, and how storage becomes defined and observable — lives here,
-//! alongside the program in [`DeviceSemantics`], validated fail-closed by
-//! [`DeviceSemantics::validate`]. Every fact is **carried**, never
-//! reconstructed from names, shapes, binding positions, or declaration
-//! order.
+//! `device_program` owns kernels, launches, storage resources, and result rows; this module owns
+//! their logical interpretation in [`DeviceSemantics`], primal/derivative selection records,
+//! caller-supplied effect refusals, and prepared-region formation. It does not lower MIR, inspect
+//! kernel bodies, allocate device storage, or execute a schedule.
 //!
-//! Boundary: the device-program constructor (`crate::device_program`)
-//! materializes the facts from the lowered MIR; the product device pipeline
-//! derives the prepared submission regions from them
-//! ([`DeviceSemantics::derive_prepared_regions`]) before launch; the
-//! serialized mirror of these facts rides `radix-mir-fmir`
-//! (`WireDeviceProgram` sections), which runs the same rules at the decode
-//! boundary before host construction or launch. The lossless
-//! primal/companion relation rows ([`LosslessMirCompanionEntry`]) are stored
-//! with fail-closed insertion in [`crate::device::MirCompanionMap`]. Hosts
-//! schedule from the declared roots and carried dependency edges, never
-//! from kernel declaration order.
+//! The device-program constructor builds semantic facts from carried MIR identities. Callers
+//! must keep function/local, definition/type, buffer, and launch namespaces coherent with that
+//! program and its arenas. [`DeviceSemantics::validate`] checks internal facts against a supplied
+//! launch universe; `DeviceProgram::validate_with_semantics` couples them to actual resources,
+//! versions, result declarations, and output domains. FMIR mirrors these records for admission.
+//! Semantic validation alone does not establish source completeness or runtime feasibility.
 //!
-//! # Resource axes, explicit observations, per-output domains
+//! Logical values, storage bindings, write generations, initialization policy, and observations
+//! are separate declarations. A writable resource is not implicitly observable; observations
+//! explicitly end prepared regions. Generation zero is unset, but the semantic gate does not
+//! enforce monotonic numbering or equate generations with buffer schema versions. Region
+//! derivation uses graph connectivity and deterministic launch-ID tie-breaking, not declaration
+//! adjacency, and assumes the caller has already checked the graph.
 //!
-//! The five resource axes are **separate** facts — initialization, access
-//! mode, allocation lifetime, mutation generation, and observation/readback
-//! are declared and validated independently, never collapsed into a single
-//! buffer flag. Persistent parameters, optimizer state, model state, and
-//! logical-cache state are **never automatically results**: a value becomes
-//! a result only through an explicit declared output (an observation/
-//! readback fact); results are never inferred from writable buffers. Every
-//! output has its **own** bounds/index domain; the per-output extents are
-//! derived with the launch plans (`crate::device_program_plans`), so a
-//! shared dispatch extent never overruns or under-fills heterogeneous
-//! outputs.
-//!
-//! # Device legality and CPU host-`ad` preservation
-//!
-//! Device functions (every launch of a device program) must not carry `ad`,
-//! Sermo conversation, cancellation, or unresolved host effect operations.
-//! The materializer records the effect-boundary facts
-//! ([`DeviceLegalityFacts`]/[`DeviceEffectFact`]) from each kernel
-//! function's MIR body; [`DeviceLegalityFacts::validate`] rejects any of
-//! them with stable named diagnostics — deterministic rejection, never an
-//! ad-hoc error. Ordinary CPU host `ad` through Sermo is untouched: a CPU
-//! function is outside the device launch universe and records no device
-//! effect fact. Because the gate rejects these facts before region
-//! formation, no prepared submission region of a legal program can cross
-//! such a boundary.
+//! [`DeviceLegalityFacts`] rejects every supplied hostile-effect row; an empty record does not
+//! prove a body was inspected. Region validation and effect validation are separate gates.
+//! Operations here allocate host memory and return typed errors without diagnostics, files,
+//! processes, or device effects; callers must stop on errors and revalidate edited records.
 
 use crate::device::MirCompanionDerivativeKind;
 use crate::device_program::{BufferId, DeviceProgramError, LaunchId, PreparedRegion, RegionId};
@@ -68,7 +39,8 @@ use std::fmt;
 /// Identity is an opaque program fact minted by the materializer from carried
 /// MIR/value facts — never from a name, shape, binding position, or
 /// declaration coincidence. Two unrelated same-name/same-shape values have
-/// distinct ids and never alias.
+/// distinct ids and never alias. The public `u32` payload is scoped to one program; zero is
+/// valid, unlike the zero sentinel used for write-generation numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SemanticValueId(pub u32);
 
@@ -82,18 +54,20 @@ impl fmt::Display for SemanticValueId {
 ///
 /// Two values with the same origin are the same value — minting two distinct
 /// ids from one origin would silently alias, so the validator rejects it. A
-/// rename changes only the diagnostic `name`, never the origin-derived
-/// identity.
+/// rename changes only the diagnostic `name`, never the origin-derived identity. The semantic
+/// gate compares origins as data; it does not resolve their MIR functions or local slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SemanticValueOrigin {
     /// The value flows from a specific MIR local of a specific function.
     MirLocal {
         /// The MIR function that defines the local.
         function: MirFunctionId,
-        /// The local storage slot (0 is the return slot).
+        /// Function-local MIR storage-slot ID. Zero is an ordinary slot, not a return sentinel.
         local: u32,
     },
-    /// A host-provided input value, uploaded at program start.
+    /// A host-provided input without a more specific MIR origin.
+    /// This variant has no per-input key: two distinct value IDs with this origin are rejected
+    /// as aliases. It is not a general namespace for multiple unrelated host inputs.
     HostInput,
     /// A synthetic value minted by the materializer (e.g. a gradient slot);
     /// the label discriminates distinct synthetic values.
@@ -118,7 +92,9 @@ impl SemanticValueOrigin {
 }
 
 /// One semantic value: the stable identity plus the carried facts that
-/// define it.
+/// define it. The element count may be zero; semantic validation does not compute byte sizes
+/// or resolve the type. Repeated identical rows are accepted, but rows sharing an ID must agree
+/// on name, shape, and origin, and different IDs must not share an origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticValue {
     /// Program-unique stable identity.
@@ -133,8 +109,11 @@ pub struct SemanticValue {
     pub origin: SemanticValueOrigin,
 }
 
-/// One value → buffer binding: a semantic value lives in exactly one
-/// device buffer, and every buffer reference carries the value identity.
+/// Association of one logical value with one program-local buffer.
+///
+/// Semantic validation rejects conflicting value/buffer associations and unknown value IDs,
+/// but accepts identical repeated bindings and does not require every value to be bound.
+/// Buffer existence must be established against the accompanying device program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValueBinding {
     /// The semantic value held by the buffer.
@@ -147,13 +126,15 @@ pub struct ValueBinding {
 ///
 /// A generation is distinct from the shape/layout snapshot version on a
 /// [`crate::device_program::BufferVersion`]; every logical write produces a
-/// NEW generation, never a second producer of an existing one. Generation 0
-/// is reserved as the unset sentinel.
+/// new generation, never a second producer of an existing one. Generation zero is reserved as
+/// the unset sentinel. The semantic gate requires nonzero, unique `(value, generation)` pairs;
+/// monotonic numbering and correspondence to actual writes are producer obligations. Full
+/// resource coupling belongs to `DeviceProgram::validate_with_semantics`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValueGeneration {
     /// The value written.
     pub value: SemanticValueId,
-    /// Monotonic generation number of the value (≥ 1).
+    /// Producer-assigned write counter, starting at one. Monotonicity is not checked here.
     pub generation: u32,
     /// Element type of this generation's shape.
     pub element_ty: MirType,
@@ -166,7 +147,10 @@ pub struct ValueGeneration {
 /// A carried producer/consumer dependency edge.
 ///
 /// Hosts schedule the validated graph from these edges and from the declared
-/// roots — never from kernel declaration order.
+/// roots — never from kernel declaration order. Both endpoints must be real, distinct launches;
+/// cycles and exact duplicate edges fail semantic validation. The edge's buffer must bind a
+/// value with some generation written by the producer. Its version and resource access require
+/// the coupled device-program check, not just this graph check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DependencyEdge {
     /// The launch that produces the value consumed downstream.
@@ -180,7 +164,8 @@ pub struct DependencyEdge {
 }
 
 /// Independent initialization axis: how a buffer's storage is brought to
-/// its first defined state. Never derived from the buffer role or lifetime.
+/// its first defined state. This is a declaration independent of access mode and lifetime,
+/// not evidence that initialization has happened or that a first write precedes a read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitializationPolicy {
     /// Storage is zero-filled at allocation.
@@ -203,7 +188,11 @@ impl InitializationPolicy {
     }
 }
 
-/// One buffer's initialization fact.
+/// One buffer's declared initialization policy.
+///
+/// Different policies for the same buffer conflict. Identical repetitions, missing declarations,
+/// and references to buffers outside the semantic binding list are not rejected by this module;
+/// read-initialization presence is checked by the coupled device-program validator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InitializationFact {
     /// The buffer being initialized.
@@ -215,7 +204,10 @@ pub struct InitializationFact {
 /// An explicit observation fact: the buffer is read back at a declared
 /// completion boundary. A writable intermediate or persistent state is
 /// observable **only** through such a fact — never because it is writable
-/// and never because its role or lifetime happens to say so.
+/// and never because its role or lifetime happens to say so. Semantic validation checks only
+/// launch existence and buffer binding. Matching the version/launch triple to a result row is
+/// the responsibility of `DeviceProgram::validate_with_semantics`; duplicate observations are
+/// accepted here and still create just one split at the observed launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObservationFact {
     /// The observed buffer.
@@ -227,10 +219,9 @@ pub struct ObservationFact {
 }
 
 /// The device-hostile effect kinds the device legality gate rejects inside
-/// device functions. The materializer records which of these a device
-/// kernel's function body carries; the gate rejects any of them with a
-/// stable named diagnostic — deterministic rejection, never an ad-hoc
-/// error.
+/// device functions. Callers record the effects they detect; the legality gate rejects supplied
+/// rows with typed errors but performs no kernel-body scan. Completeness of effect collection
+/// must be established by the producer.
 ///
 /// The enum is serializable so a wire section can carry this typed surface
 /// directly — there is deliberately no mirror enum to keep in step.
@@ -265,10 +256,9 @@ impl DeviceEffectBoundaryKind {
 }
 
 /// One carried effect-boundary fact: the kernel of `launch` contains a
-/// device-hostile effect. These are the host/device partition facts that
-/// record effect boundaries explicitly. The legality gate rejects a fact on
-/// any device launch, so a legal program carries none of them and no
-/// prepared submission region can cross such a boundary.
+/// device-hostile effect. The caller, not this record, establishes that the body contains it.
+/// The legality gate accepts only an empty fact list, rather than splitting around such an
+/// effect and permitting part of an illegal device body to execute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceEffectFact {
     /// The launch whose kernel carries the effect.
@@ -279,39 +269,28 @@ pub struct DeviceEffectFact {
 
 /// The carried host/device partition effect-boundary record.
 ///
-/// The materializer builds this record from each kernel function's MIR body
-/// (a device function containing `ad`, Sermo, cancellation, or an
-/// unresolved host effect is recorded here) and hands it to
-/// [`Self::validate`]. The record is the explicit effect-boundary accounting
-/// the device side needs: it is the ONLY Sermo/effect surface in the
-/// carrier, and a legal device program carries no facts.
+/// The producer supplies rows detected in device bodies, then calls [`Self::validate`]. This
+/// module neither discovers effects nor proves collection complete. An empty/default record
+/// passes for any launch universe; host-only functions outside that universe need no rows here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceLegalityFacts {
-    /// The recorded device-effect boundary facts, one per offending launch.
+    /// Recorded hostile effects; multiple rows may name the same launch.
+    /// Any nonempty vector is rejected, and validation reports only its first row.
     pub device_effects: Vec<DeviceEffectFact>,
 }
 
 impl DeviceLegalityFacts {
-    /// The device-function legality gate.
+    /// Reject caller-recorded hostile effects against the device launch universe.
     ///
-    /// Rejects `ad`, Sermo, cancellation, and unresolved host effect facts
-    /// recorded on device-function launches with stable structured
-    /// diagnostics ([`DeviceProgramError::DeviceFunctionHostileEffect`]) —
-    /// deterministic, named rejection, never an ad-hoc error. A fact naming
-    /// a launch outside the device program is a malformed record and fails
-    /// closed ([`DeviceProgramError::AbsentDeviceEffectLaunch`]).
-    ///
-    /// Ordinary CPU host `ad` through Sermo is untouched: a CPU function is
-    /// outside the device launch universe and records no device effect fact,
-    /// so preserving host `ad` and rejecting device `ad` never trade against
-    /// each other. Because this gate runs before prepared-region formation,
-    /// a legal program carries no device-hostile fact and no prepared
-    /// submission region can cross an `ad`/Sermo/cancellation/CPU-effect
-    /// boundary.
+    /// Empty facts return `Ok(())` without inspecting any body. Only the first row is examined:
+    /// a known launch yields `DeviceFunctionHostileEffect`, while an unknown launch yields
+    /// `AbsentDeviceEffectLaunch`. No facts are removed, and no diagnostic is emitted here.
+    /// Host-only effects outside device bodies are not represented or altered by this gate.
     ///
     /// # Errors
     ///
-    /// Returns the first [`DeviceProgramError`] the record violates.
+    /// Returns [`DeviceProgramError::AbsentDeviceEffectLaunch`] or
+    /// [`DeviceProgramError::DeviceFunctionHostileEffect`] for the first supplied row.
     pub fn validate(&self, launches: &[LaunchId]) -> Result<(), DeviceProgramError> {
         if let Some(fact) = self.device_effects.first() {
             if !launches.contains(&fact.launch) {
@@ -330,8 +309,8 @@ impl DeviceLegalityFacts {
 
 /// The result of effect-boundary-aware region derivation: the re-derived
 /// prepared submission regions plus the explicit effect-boundary rows the
-/// derivation consumed. Additive to the [`DeviceLegalityFacts`] surface — no
-/// legality type is renamed or reshaped.
+/// derivation consumed. This is a result record, not a validation token: its public fields can
+/// be changed independently of the facts from which it was derived.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PreparedRegionDerivation {
     /// The re-derived prepared submission regions (same derivation rules as
@@ -346,52 +325,52 @@ pub struct PreparedRegionDerivation {
     pub effect_boundaries: Vec<DeviceEffectFact>,
 }
 
-/// One selected differentiable input of the primal: the gradient-to-primal
-/// identity — which companion result-tuple slot carries this parameter's
-/// gradient.
+/// One selected differentiable input of the primal, identifying its companion gradient slot.
+///
+/// `param` belongs to the primal's definition namespace and `ty` to the accompanying type arena.
+/// Semantic validation rejects repeated parameter positions within a relation but does not
+/// resolve the parameter, compare its type with a signature, or check the gradient slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirCompanionSelectedInput {
     /// The primal parameter this input is.
     pub param: DefId,
-    /// Parameter position in the primal signature.
+    /// Zero-based parameter position in the primal signature; bounds are not checked here.
     pub position: u32,
     /// The primal parameter's type.
     pub ty: TypeId,
-    /// The companion result-tuple slot carrying this input's gradient.
+    /// Zero-based companion result-tuple slot carrying this input's gradient.
+    /// Slot uniqueness and bounds are producer obligations, not checked by semantic validation.
     pub gradient_slot: u32,
 }
 
-/// One selected output of the primal.
+/// One selected primal output and the type of the gradient supplied for it.
+///
+/// Type IDs must use the same arena; the semantic gate compares them for equality without
+/// resolving them. Output positions must be unique within a relation, but bounds are unchecked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirCompanionSelectedOutput {
-    /// Output position in the primal result tuple.
+    /// Zero-based primal result-tuple position; scalar selection conventions are producer-owned.
     pub position: u32,
     /// The output's type.
     pub ty: TypeId,
-    /// The upstream gradient's type.
+    /// Upstream gradient type in the same type arena; semantic validation requires equality
+    /// with `ty` by `TypeId`, without resolving either type.
     pub upstream_gradient_ty: TypeId,
 }
 
-/// The lossless primal/companion relation row: selected inputs, selected
-/// outputs, and the gradient-to-primal identity survive from the
-/// differentiation producer through MIR, device materialization, and the
-/// serialized package. Duplicate or contradictory rows fail closed at the
-/// carrier's insertion boundary ([`crate::device::MirCompanionMap`]) and at
-/// the wire admission boundary.
+/// Carried primal/derivative relation with selected inputs, outputs, and gradient-slot identity.
 ///
-/// # Companion identity
+/// Definition and type IDs must use the accompanying MIR/semantic namespaces. This record
+/// neither generates a derivative nor proves either function has a body. The semantic gate
+/// requires distinct primal/companion IDs, unique positions within each selection list, equal
+/// primal-output and upstream-gradient type IDs, and at least one selected input or output.
 ///
-/// A generated backward companion's **identity is derived from its primal
-/// kernel identity plus the typed companion relation**: [`Self::identity_key`]
-/// returns the (primal, differentiation point) pair — never a name, symbol,
-/// or position. Duplicate companion facts for one identity key fail closed;
-/// contradictory companion facts (incompatible shapes vs the primal's
-/// recorded facts) fail closed; a stale companion (consuming a superseded
-/// primal write generation) fails closed; a missing companion (a declared
-/// companion whose outputs are not materialized) fails closed — while a
-/// forward-only program declares no companions and needs none (the missing
-/// rule applies only where the dependency graph or declared observations
-/// actually reference companion outputs).
+/// [`Self::identity_key`] is `(primal, derivative kind)`, not a hash of all relation contents.
+/// Duplicate keys are rejected even for equal rows; differing rows report their first conflicting
+/// field. The producer's [`crate::device::MirCompanionMap`] is stricter: it permits only one row
+/// per primal. An empty relation list is valid for forward-only programs. Actual signature
+/// bounds, gradient-slot uniqueness, and graph references to undeclared companions are not
+/// established by this record or the semantic relation check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LosslessMirCompanionEntry {
     /// The differentiable primal function.
@@ -409,10 +388,10 @@ pub struct LosslessMirCompanionEntry {
 }
 
 impl LosslessMirCompanionEntry {
-    /// The companion's stable identity key: the **primal kernel identity plus
-    /// the typed companion relation** — exactly the (primal, differentiation
-    /// point) pair duplicate/contradictory detection is keyed on. Identity is
-    /// never recovered from names, symbols, or positions.
+    /// Return the semantic gate's duplicate-detection key: primal definition and derivative kind.
+    ///
+    /// Selections, residency, and companion ID are compared only after keys match; equal keys
+    /// therefore do not imply equal relation rows. No name or symbol lookup is involved.
     #[must_use]
     pub fn identity_key(&self) -> (DefId, MirCompanionDerivativeKind) {
         (self.primal, self.derivative)
@@ -421,26 +400,30 @@ impl LosslessMirCompanionEntry {
 
 /// The carried semantic facts of a device program.
 ///
-/// This accompanies the frozen [`crate::device_program::DeviceProgram`]; it
-/// is not stored inside it, so the four-field program shape (and every
-/// emitter constructor) stays intact. [`DeviceSemantics::validate`] enforces
-/// the fail-closed rules; hosts and the serialized wire consume the same
-/// facts.
+/// This accompanies, rather than embeds, a [`crate::device_program::DeviceProgram`] and shares
+/// its ID namespaces and type arena. Public fields allow partial or inconsistent records;
+/// [`Self::validate`] checks internal coherence, and coupled device-program validation checks
+/// resource correspondence. No validation token protects later edits. `Default` supplies empty
+/// lists, suitable for an empty launch universe but not automatically for a nonempty program.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceSemantics {
-    /// All semantic values.
+    /// Logical values; identical repeats are accepted, conflicting IDs/origins are not.
     pub values: Vec<SemanticValue>,
-    /// One storage binding per value.
+    /// Declared value-to-buffer associations. Missing bindings and identical repeats are allowed
+    /// unless another fact requires a binding; conflicting associations are rejected.
     pub bindings: Vec<ValueBinding>,
-    /// Explicit value generations, in program order.
+    /// Explicit writes, emitted in execution order by the constructor. Validation treats these
+    /// as a set of unique nonzero `(value, generation)` pairs, without enforcing numeric order.
     pub generations: Vec<ValueGeneration>,
-    /// Declared legal execution roots.
+    /// Unique launch IDs from which graph reachability is established. Empty roots cannot
+    /// justify any generation producer; a root may also have incoming dependencies.
     pub roots: Vec<LaunchId>,
-    /// Carried producer/consumer dependency edges.
+    /// Directed producer/consumer edges. Empty is valid when every launch is a root and no
+    /// fact requires a producer path; declaration order is not scheduling order.
     pub dependencies: Vec<DependencyEdge>,
-    /// Lossless primal/companion relation rows.
+    /// Primal/derivative selections; empty means no companion relation is declared here.
     pub relations: Vec<LosslessMirCompanionEntry>,
-    /// Independent initialization facts.
+    /// Independent buffer initialization policies; equal duplicates are accepted.
     pub initializations: Vec<InitializationFact>,
     /// Explicit observation facts (a value becomes a result only through
     /// one).
@@ -448,20 +431,26 @@ pub struct DeviceSemantics {
 }
 
 impl DeviceSemantics {
-    /// Validate the carried semantic facts fail-closed.
+    /// Check internal semantic consistency against the accompanying program's launch IDs.
     ///
-    /// `launches` is the program's launch-id universe: roots, dependency
-    /// endpoints, generation producers, and observation boundaries must all
-    /// name a real launch, and every generation producer must be reachable
-    /// from a root through the dependency graph (a missing dependency fails
-    /// before launch). Validation is order-independent: declaration order of
-    /// kernels, dependencies, or generations never changes the verdict.
+    /// The caller supplies the complete launch universe. Roots, dependency endpoints, and
+    /// observation boundaries must be members. Generation producers must be root-reachable;
+    /// every non-root launch needs an incoming edge. Edges must bind a known value with some
+    /// generation written by their producer. Declaration reordering preserves acceptance, but
+    /// may change which error is reported first.
+    ///
+    /// Success does not resolve MIR/type IDs, validate buffer existence or access, compare edge
+    /// versions with generations, enforce monotone counters, prove initialization timing, or
+    /// establish completeness of bindings/relations/observations. Use
+    /// `DeviceProgram::validate_with_semantics` for resource and result cross-checks. No region
+    /// or effect validation is run here, and all inputs remain unchanged.
     ///
     /// # Errors
     ///
-    /// Returns the first [`DeviceProgramError`] the facts violate. Duplicate
-    /// and contradictory relation rows, identity aliasing, unset/duplicate
-    /// generations, graph cycles, and illegal roots all fail closed.
+    /// Returns the first [`DeviceProgramError`] in check order: values, bindings, generations,
+    /// roots/dependencies, relations, then initialization/observation facts. Conflicting IDs or
+    /// bindings, unset/repeated generations, invalid or cyclic dependencies, malformed relations,
+    /// conflicting initialization policies, and invalid observation references are rejected.
     pub fn validate(&self, launches: &[LaunchId]) -> Result<(), DeviceProgramError> {
         self.validate_values()?;
         self.validate_bindings()?;
@@ -472,8 +461,8 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Unique identities; never two origins for one id, never two ids for one
-    /// origin (that would alias).
+    /// Compare repeated IDs for agreement and reject distinct IDs with an equal origin.
+    /// Exact repeated rows are accepted; names are compared for consistency, not used as keys.
     fn validate_values(&self) -> Result<(), DeviceProgramError> {
         let mut seen: Vec<&SemanticValue> = Vec::new();
         for value in &self.values {
@@ -532,8 +521,9 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// One value lives in exactly one buffer; one buffer holds exactly one
-    /// value.
+    /// Reject conflicting associations in either direction and unknown value IDs.
+    /// This is a consistency check on supplied bindings, not a completeness check for values
+    /// or a lookup in the device program's buffer registry.
     fn validate_bindings(&self) -> Result<(), DeviceProgramError> {
         for binding in &self.bindings {
             if !self.values.iter().any(|value| value.id == binding.value) {
@@ -562,21 +552,10 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Every logical write produces an explicit generation; zero/unset
-    /// generations are rejected; a (value, generation) pair has exactly one
-    /// producer — a second producer of an existing generation is rejected
-    /// (each write is a NEW generation, the per-storage-location monotone
-    /// counter). Declaration order never changes the verdict.
-    ///
-    /// Generation numbers start at 1 (0 is the rejected unset sentinel), but
-    /// this schema does NOT enforce numeric generation monotonicity — a sole
-    /// generation-2 write is schema-valid by design. The materializer that
-    /// mints generations numbers them monotonically in execution order (see
-    /// the device-program constructor); deviations are a producer bug caught
-    /// on the producer side, deliberately not pre-empted here. Consumer
-    /// comparability is completed by the producer-binding cross-check in
-    /// [`Self::validate_roots_and_dependencies`] (an edge's producer must
-    /// actually write the bound value).
+    /// Require known values and unique nonzero `(value, generation)` pairs.
+    /// Numeric monotonicity, type/count agreement, and correspondence to actual resource writes
+    /// are not checked. Even an identical duplicate row is rejected, unlike value/binding rows,
+    /// because each logical write must have its own generation identity.
     fn validate_generations(&self) -> Result<(), DeviceProgramError> {
         for generation in &self.generations {
             if generation.generation == 0 {
@@ -773,12 +752,9 @@ impl DeviceSemantics {
         None
     }
 
-    /// Relation rows are unique per companion identity and internally
-    /// well-formed; duplicate, contradictory, and missing companion facts
-    /// fail closed. Duplicate detection is keyed on the companion identity
-    /// ([`LosslessMirCompanionEntry::identity_key`] — the primal plus the
-    /// typed differentiation point); a forward-only program declares no
-    /// companions and needs none.
+    /// Check supplied selections and uniqueness per `(primal, derivative kind)`.
+    /// No signature or graph lookup occurs: empty selection pairs are refused, but missing
+    /// undeclared relations and out-of-range positions/gradient slots cannot be detected here.
     fn validate_relations(&self) -> Result<(), DeviceProgramError> {
         for relation in &self.relations {
             if relation.primal == relation.companion {
@@ -821,15 +797,10 @@ impl DeviceSemantics {
                     });
                 }
             }
-            // Missing companion fact, reference-scoped: a declared companion
-            // must reference its companion facts — a relation with neither
-            // selected inputs nor selected outputs declares a companion with
-            // no outputs. A forward-only program declares no companions and
-            // needs none. Graph-direction references (a launch consuming a
-            // companion output with no declared relation) are not visible
-            // here: this validator sees only the carried rows, so that
-            // direction is checked by whoever constructs the graph
-            // (not verified in this crate).
+            // A declared relation needs at least one selection. Absence of a relation is
+            // different: forward-only programs need none, and this row-only check cannot see
+            // graph uses of undeclared companion outputs. Producer coverage of that direction
+            // is not verified here; inspect graph construction for that obligation.
             if relation.selected_inputs.is_empty() && relation.selected_outputs.is_empty() {
                 return Err(DeviceProgramError::AbsentCompanionFact {
                     primal: relation.primal,
@@ -866,8 +837,9 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Initialization facts are unique per buffer; observation facts name
-    /// real launches and bound buffers.
+    /// Reject conflicting policies for one buffer, and resolve observation launches/bindings.
+    /// Equal initialization repeats and observation repeats are allowed. Initialization buffer
+    /// existence and observation versions are left to the coupled program checks.
     fn validate_axes(&self, launches: &[LaunchId]) -> Result<(), DeviceProgramError> {
         for left in &self.initializations {
             for right in &self.initializations {
@@ -899,37 +871,31 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Derive the compiler-visible prepared submission regions from the
-    /// carried dependency graph.
+    /// Derive prepared regions from dependency connectivity and declared readback points.
     ///
-    /// A prepared submission region is an ordered group of member launches
-    /// encodable/enqueuable as a single host call (one host call → one
-    /// prepared submission region) without CPU observation between members.
-    /// Boundaries arise ONLY from real sources, exhaustively:
+    /// A region is an ordered launch group intended for submission through one host call without
+    /// CPU observation between members. This computes logical groups, not executor command buffers.
     ///
-    /// - **Real dependencies**: members of one region are path-connected
-    ///   through the carried dependency edges — each connected component is
-    ///   its own candidate; disconnected launches are separate regions.
-    /// - **Declared observations**: a launch carrying a declared observation
-    ///   fact is a CPU readback point; a prepared submission region **cannot
-    ///   cross** an observation boundary, so the candidate group is **split
-    ///   at that point** — the observed launch is the last member of its
-    ///   region and the following members start a new region. A one-member
-    ///   region is the minimal prepared region, not a separate ABI shape.
-    /// - **Host control**: declared roots are host submit-entry points and
-    ///   host-provided initialization is a host-upload point — both constrain
-    ///   submission between host calls, never inside a region.
+    /// Supply the complete launch universe and previously validated semantic facts. The graph
+    /// is partitioned into undirected components, ordered by smallest launch ID. Within each
+    /// component a topological order places producers first, breaking ties by launch ID.
+    /// Every observed launch ends its current group, then each resulting part is split again
+    /// into induced connected components while preserving member order. This prevents an
+    /// observation split from leaving disconnected branches in one submission region.
     ///
-    /// No boundary is ever invented by a generic runtime wrapper, a
-    /// scheduling policy outside the compiler, or to "match" a runtime
-    /// interface. `ad`/Sermo, cancellation, and unresolved CPU-effect
-    /// boundaries are not carried facts of this schema; the device legality
-    /// surface rejects programs carrying them before region formation — a
-    /// legal program's regions can never cross them. Region identity is
-    /// compiler-owned and static at compile time: ids are minted
-    /// deterministically from the launch-id universe and the carried
-    /// edge/observation sets, independent of declaration order and emitted
-    /// symbol order.
+    /// Region IDs start at zero in emission order. Launch inputs are sorted/deduplicated, so
+    /// declaration order does not determine identity; an empty universe produces no regions.
+    /// The input is unchanged and no device work is encoded or submitted by this function.
+    ///
+    /// This method does not validate semantics or effects. Edges outside the launch universe
+    /// are ignored during connectivity; cyclic residue is appended in launch-ID order rather
+    /// than rejected. Such output is not evidence of a legal schedule. Callers separately run
+    /// semantic, effect, and region checks before using regions for submission.
+    ///
+    /// # Panics
+    ///
+    /// In overflow-checking builds, the region counter panics on overflow. Callers must keep
+    /// the number of derived regions within the `u32` identity space.
     #[must_use]
     pub fn derive_prepared_regions(&self, launches: &[LaunchId]) -> Vec<PreparedRegion> {
         let mut next_id = 0u32;
@@ -997,40 +963,26 @@ impl DeviceSemantics {
         components
     }
 
-    /// Re-derive region formation over the recorded [`DeviceLegalityFacts`]/
-    /// [`DeviceEffectFact`] surface (additive: the base
-    /// [`Self::derive_prepared_regions`] and the legality surface are
-    /// untouched). The result carries the re-derived regions plus the
-    /// explicit effect-boundary rows the derivation consumed.
+    /// Derive regions, then reject any caller-recorded device-hostile effects.
     ///
-    /// Candidates form exactly as the base derivation (dependency components
-    /// → topological order → observation splits). Each candidate region's
-    /// member launches are then cross-checked against the recorded
-    /// device-effect facts:
+    /// Inherits the semantic preconditions of [`Self::derive_prepared_regions`]; this is not a
+    /// semantic or region-partition validator. It first scans candidate regions in derived
+    /// order, reporting the first member launch with an effect row. It then calls
+    /// [`DeviceLegalityFacts::validate`] to catch malformed/out-of-universe facts. Hostile
+    /// effects are rejected, not treated as safe places to split an illegal device function.
     ///
-    /// - an **observation** boundary splits the region at that point (the
-    ///   base rule — a prepared submission region cannot cross a CPU
-    ///   readback point);
-    /// - an `ad`/Sermo/cancellation/unresolved-host-effect fact on a member
-    ///   launch **fails closed with the named rule**
-    ///   ([`DeviceProgramError::DeviceFunctionHostileEffect`] — the legality
-    ///   gate): a device function carrying such an effect is illegal on the
-    ///   device side, so a candidate region can never cross that boundary.
-    ///   This is a rejection, not a split — legality semantics are not
-    ///   re-decided here, and a genuinely ambiguous case is recorded and
-    ///   escalated, never gate-weakened.
-    ///
-    /// The consumed effect-boundary rows are returned in
-    /// [`PreparedRegionDerivation::effect_boundaries`] so a partition record
-    /// can carry them explicitly (empty for a legal program).
+    /// Success returns owned regions and an empty `effect_boundaries` vector. Inputs are not
+    /// mutated, no partial result escapes on failure, and no kernel body is inspected.
     ///
     /// # Errors
     ///
-    /// Returns the first [`DeviceProgramError`] a candidate region violates:
-    /// a hostile effect on a member launch
-    /// ([`DeviceFunctionHostileEffect`](DeviceProgramError::DeviceFunctionHostileEffect)),
-    /// or a malformed legality record naming a launch outside the program
-    /// ([`UnknownDeviceEffectLaunch`](DeviceProgramError::AbsentDeviceEffectLaunch)).
+    /// Returns [`DeviceProgramError::DeviceFunctionHostileEffect`] for a candidate member with
+    /// a recorded effect, or [`DeviceProgramError::AbsentDeviceEffectLaunch`] for a malformed
+    /// legality row. Candidate-member errors precede out-of-universe checks.
+    ///
+    /// # Panics
+    ///
+    /// Inherits the region-counter overflow condition of [`Self::derive_prepared_regions`].
     pub fn derive_prepared_regions_with_effect_boundaries(
         &self,
         launches: &[LaunchId],
@@ -1149,29 +1101,22 @@ impl DeviceSemantics {
         order
     }
 
-    /// Validate a prepared-submission-region partition fail-closed.
+    /// Check coverage, observation boundaries, and connectivity of supplied region members.
     ///
-    /// A prepared submission region **cannot cross** an observation boundary,
-    /// a cancellation boundary, or any other CPU-effect/host-control point;
-    /// any candidate group containing one is split at that point or the
-    /// program fails closed. Over the compiler-derived surface this
-    /// cross-check proves:
+    /// Every supplied launch must occur in some region, and no member ID may occur twice across
+    /// all regions. Within each region only the final launch may carry an observation; members
+    /// must form an undirected connected group using dependencies restricted to that group.
     ///
-    /// - **Totality**: every launch is a member of exactly one region — an
-    ///   unassigned or duplicated launch fails closed.
-    /// - **No-crossing**: an observation point in a region's interior (any
-    ///   member except the last) forces a CPU readback between members — the
-    ///   region fails closed.
-    /// - **Connectivity**: the members of one region are path-connected
-    ///   through the carried dependency edges.
-    ///
-    /// `ad`/Sermo, cancellation, and unresolved CPU-effect boundaries are
-    /// rejected by the device legality surface before region formation — the
-    /// regions of a legal program cannot cross them.
+    /// The caller must already establish semantic/effect legality and that region members come
+    /// from `launches`. This method does not reject foreign member IDs, empty regions, repeated
+    /// region IDs, non-topological order, or cycles. Empty/singleton member lists are connected
+    /// by definition. It returns no proof token and does not mutate or execute the regions.
     ///
     /// # Errors
     ///
-    /// Returns the first [`DeviceProgramError`] the partition violates.
+    /// Returns [`DeviceProgramError::RegionUnassignedLaunch`] for either repeated membership or
+    /// a missing launch (membership checks first), then `RegionCrossesBoundary` for an interior
+    /// observation or `RegionMembersDisconnected` for a disconnected region in supplied order.
     pub fn validate_regions(
         &self,
         launches: &[LaunchId],
@@ -1287,7 +1232,9 @@ fn split_at_observation_points(
     parts
 }
 
-/// The first differing fact between two relation rows for the same primal.
+/// First differing relation field in diagnostic priority order, or `None` if compared fields agree.
+/// Selection vectors are compared in stored order, not as sets. Primal IDs are not compared:
+/// the caller groups by identity key first.
 fn relation_conflict_field(
     left: &LosslessMirCompanionEntry,
     right: &LosslessMirCompanionEntry,

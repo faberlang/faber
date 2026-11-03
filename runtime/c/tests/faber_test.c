@@ -98,6 +98,32 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* Optional list cells store presence and payload as one value. */
+    {
+        faber_list_opt_i64 *options = faber_list_opt_i64_of(
+            &arena, 2, (faber_opt_i64[]){{0}, {1, INT64_C(3)}});
+        faber_opt_i64 read;
+        check_int("optional list length", options->len, 2);
+        read = faber_list_opt_i64_at(options, 0);
+        if (read.has || read.value != 0) {
+            fprintf(stderr, "FAIL optional list absent element\n");
+            failures++;
+        }
+        read = faber_list_opt_i64_at(options, 1);
+        if (!read.has || read.value != 3) {
+            fprintf(stderr, "FAIL optional list present element\n");
+            failures++;
+        }
+        faber_list_opt_i64_push(&arena, options, (faber_opt_i64){0});
+        check_int("optional list push length", options->len, 3);
+        faber_list_opt_i64_set(options, 0, (faber_opt_i64){1, INT64_C(7)});
+        read = faber_list_opt_i64_at(options, 0);
+        if (!read.has || read.value != 7) {
+            fprintf(stderr, "FAIL optional list replacement\n");
+            failures++;
+        }
+    }
+
     /* Lists grow past their first chunk and show as the runner does. */
     ints = faber_list_i64_new(&arena, 0);
     for (index = 0; index < 100000; index++) {

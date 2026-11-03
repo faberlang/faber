@@ -3,14 +3,17 @@
 //! The index data model is owned by `radix-types`; this module re-exports it
 //! without introducing another ID namespace. HIR type lowering calls the local
 //! helpers to substitute an alias's type parameters and to give supported
-//! bounded-capacity holes a fresh identity at each use. Index constraint solving
-//! belongs to `index_infer` and `index_unify`, not to these rebuilding walks.
+//! bounded-capacity holes a fresh identity at each use. Resolution also uses
+//! freshening before HIR exists. Index constraint solving belongs to `index_infer`
+//! and `index_unify`, not to these rebuilding walks.
 //!
 //! Inputs are type/index IDs and symbols from the supplied `TypeTable` and its
 //! interner. Rebuilt carriers are interned in that same mutable table; existing
 //! nodes are not edited. These walks assume valid, acyclic type structure and
 //! report no diagnostics. Unsupported carriers are left unchanged, so neither
 //! helper promises a general substitution over every type or index expression.
+//! `lower/types.rs` owns alias argument validation and dispatch to these walks;
+//! they do not check argument counts or prove that every parameter was replaced.
 //! There is no file access or process execution here.
 
 /// Canonical index terms, arena handles, inference variables, and runtime origins
@@ -31,8 +34,11 @@ use radix_lexer::Symbol;
 /// declared arguments; size-parameter applications take a different path.
 ///
 /// Rebuilding may intern new carriers and preserves alias definition identity.
-/// Unhandled carriers return their original ID. The interval arm uses the
-/// default-step constructor rather than preserving the original step.
+/// A mapped parameter returns its replacement directly, without recursively
+/// substituting within that replacement; `vars` therefore describes simultaneous
+/// substitution, not a sequence of rewrite rules. Unhandled carriers return
+/// their original ID. The interval arm uses the default-step constructor rather
+/// than preserving the original step.
 ///
 /// # Panics
 ///
@@ -211,6 +217,9 @@ pub(crate) fn substitute_alias_params(
 /// must be freshened so solving one use of an alias such as `ascii<_>` does not
 /// constrain every other use. Each visited capacity occurrence gets its own
 /// variable and index entry in `types`; non-hole capacities retain their IDs.
+/// There is deliberately no old-to-new variable map: repeated occurrences of
+/// one stored hole become independent holes, not a shared new constraint.
+/// Solved substitutions are not consulted; freshening tests the stored node.
 ///
 /// The walk handles bounded ASCII, text, bytes, and arrays, plus element types
 /// of ranged arrays and alias bodies. Ranged-array bounds are retained. All

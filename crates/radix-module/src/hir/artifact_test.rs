@@ -204,6 +204,7 @@ fn empty_presentation() -> radix_hir::HirPresentation {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     }
 }
@@ -1662,6 +1663,7 @@ fn presentation_dangling_attachment_anchor() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -1708,6 +1710,7 @@ fn presentation_dangling_entry_anchor() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -1756,6 +1759,7 @@ fn presentation_duplicate_owner_anchor() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -1804,6 +1808,7 @@ fn presentation_duplicate_attachment_owner() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -1855,6 +1860,7 @@ fn presentation_dangling_comment_symbol() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -1906,6 +1912,7 @@ fn presentation_dangling_def_backref() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);

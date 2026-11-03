@@ -1,19 +1,17 @@
-//! Shared semantic policy for `lista ↦ tensor` conversio.
+//! MIR-side admission and shape facts for list-to-tensor conversions.
 //!
-//! `↦` may construct a tensor from a flat list when the target type witnesses
-//! the tensor element type and, when available, a literal `Figura`. Runtime
-//! routes still own element-count checking through the same `structa` /
-//! `TensorFromFlat` path used by explicit tensor construction.
+//! Queries take IDs from the supplied `TypeTable` and, for rectangular literals, borrowed HIR
+//! whose leaf types use that same arena. Only alias wrappers are peeled; callers must supply
+//! valid IDs and acyclic alias/index graphs. Results are shape facts, borrowed leaves, or typed
+//! refusals, not diagnostics or evaluated buffers. Element equality uses `TypeTable::equals`,
+//! which can update its comparison cache; only `ensure_lista_numerus_type` adds arena entries.
+//! Invalid visited IDs can panic, and alias normalization has no cycle guard. There is no I/O.
 //!
-//! Boundary: everything here is a pure query over a `TypeTable` (and, for the
-//! rectangular-literal walk, a borrowed HIR expression). Nothing allocates in
-//! a type arena except `ensure_lista_numerus_type`, no diagnostics are
-//! reported, and every refusal is a typed `Option`/`Result` value the caller
-//! turns into its own diagnostic. Two consumers share this copy: the MIR
-//! runner (conversio and `TensorFromFlat` execution) and MIR validation.
-//! HIR→MIR lowering uses the equivalent policy copy in `radix-semantic`,
-//! which additionally resolves symbolic shapes; see the note above
-//! `validate_lista_to_tensor_source`.
+//! [`crate::validate`] uses source admission to require the `TensorFromFlat` route. The MIR runner
+//! uses concrete target dimensions and the count-failure sentinel below; runtime construction
+//! still checks buffer length. HIR-to-MIR lowering in `radix-mir-lower` uses the separate
+//! `radix-semantic::lista_tensor_conversio` policy, which can also carry symbolic target shapes.
+//! This module does not solve those shapes or prove runtime element counts.
 
 use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind};
 
@@ -27,14 +25,19 @@ use radix_types::{IndexId, Primitive, Type, TypeId, TypeTable};
 pub const LISTA_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
     "tensor structa element count does not match shape";
 
-/// The shape a `lista ↦ tensor` conversion can witness for its target.
+/// Shape evidence available from a tensor target, independent of its source list.
+///
+/// A concrete shape is not proof that a buffer has the required number of elements. These
+/// queries neither solve inference variables nor preserve a separate symbolic-shape result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListaToTensorShape {
-    /// Every axis of the target `Figura` is a compile-time literal.
+    /// Concrete, nonnegative dimensions in axis order, each representable as `i64`.
+    /// Includes evaluable affine/exact-division terms. Empty means rank zero, not unknown;
+    /// zero extents are preserved rather than rejected.
     Literal(Vec<i64>),
-    /// No literal shape is available; the only provable fact is that the
-    /// result is a flat, one-dimensional row of the list (its length becomes
-    /// the extent at runtime).
+    /// Concrete dimensions could not be extracted; the flat-list route uses its length as
+    /// one runtime extent. Also covers symbolic, invalid-arithmetic, or oversized dimensions,
+    /// so this classification alone does not prove that the fallback is executable.
     InferOneD,
 }
 
@@ -44,63 +47,70 @@ pub enum ListaToTensorError {
     /// The pair is not a list-to-tensor conversion at all (source not a list
     /// or bounded list, target not a tensor).
     NotListaToTensor,
-    /// The source is a list of lists; only a flat list may convert.
+    /// The normalized source element is an unbounded array. This check does not classify
+    /// bounded or ranged element arrays as nested lists.
     NestedLista,
-    /// The list's element type differs from the tensor's element type.
+    /// Source and target element types are unequal under `TypeTable::equals`.
     ElementMismatch,
-    /// A bounded-list padded snapshot admits numeric element types only:
-    /// every padded slot must be a real fill value (zero), never
-    /// uninitialized memory, which only a numeric zero can promise.
+    /// The bounded source element is neither primitive nor sized `numerus`/`fractus`.
+    /// This route restricts elements to that set for its numeric-zero padding contract.
     NonNumericElement,
-    /// A bounded-list padded snapshot requires the bounded capacity to equal
-    /// the rank-1 literal dim, so the padding fills exactly the declared
-    /// extent.
+    /// Bounded capacity and target shape are not equal rank-one concrete extents fitting
+    /// `i64`; symbolic, higher-rank, and unrepresentable extents also reach this refusal.
     CapacityMismatch,
 }
 
-/// A walked rectangular rank-2 list literal: the leaf element type, the
-/// literal dims it must fill, and the leaves in row-major order.
+/// Borrowed, nonempty rank-two literal analyzed against a concrete tensor target.
+///
+/// The analyzer establishes the field contracts without evaluating or cloning leaves. Public
+/// fields allow caller construction too; the guarantees apply to analyzer-produced values.
+/// Type IDs remain local to its `TypeTable`, and references cannot outlive the input HIR.
 #[derive(Debug)]
 pub struct RectangularListaLiteral<'a> {
-    /// The target tensor's element type every leaf must already have.
+    /// Target element type, semantically equal to each leaf's recorded type but not
+    /// necessarily the same numeric `TypeId`.
     pub leaf_elem: TypeId,
-    /// The literal `[rows, cols]` dims of the target.
+    /// Exactly two target dimensions, `[rows, columns]`, both positive on analyzer success.
     pub dims: Vec<i64>,
-    /// The literal leaf expressions, row-major; `rows * cols` of them.
+    /// Literal leaf expressions in source row order, then column order; never empty on
+    /// analyzer success and exactly enough to fill `dims`.
     pub flat_leaves: Vec<&'a HirExpression>,
 }
 
 /// Why a list expression is not a rectangular rank-2 literal for a target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RectangularListaLiteralError {
-    /// The expression is not a nested list literal (or the target is not a
-    /// tensor).
+    /// The source or a row is not an array literal, or the target is not a tensor.
     NonNestedLiteral,
-    /// The target tensor has no literal rank-2 shape.
+    /// The tensor target lacks exactly two concrete dimensions representable as `i64`.
     NonLiteralTarget,
-    /// An empty row or column list: no extent can be inferred.
+    /// The outer literal or one of its rows is empty. Unequal nonempty rows instead use
+    /// `RowLengthMismatch`.
     Ragged,
     /// A row's length differs from the target's column count.
     RowLengthMismatch,
-    /// The row count differs from the target's literal row count.
+    /// Row count differs from the target, or a concrete extent cannot fit `usize`.
     ShapeMismatch,
-    /// A spread element appears where a literal cell is required.
+    /// A row or cell is a spread or inference placeholder rather than an expression.
     Spread,
-    /// A cell is not a literal expression.
+    /// A cell is not a HIR literal expression; deeper array nesting also fails here.
     NonLiteralLeaf,
     /// A leaf carries no type annotation, so its element type cannot be
     /// checked.
     AbsentLeafType,
-    /// A leaf's type differs from the target element type.
+    /// A leaf's recorded type is unequal to the target element under `TypeTable::equals`.
     ElementMismatch,
 }
 
-/// The shape a `lista ↦ tensor` conversion can witness for `target`.
+/// Classify a target's shape without checking source type or buffer length.
 ///
-/// `Some(Literal(dims))` when the target tensor's `Figura` is a compile-time
-/// literal (rank-1 `[n]` and rank-2 `[r, c]` alike); `Some(InferOneD)` for a
-/// tensor target whose shape is not literal; `None` when `target` is not a
-/// tensor type at all.
+/// After alias peeling, non-tensors return `None`. A tensor returns `Literal` when every axis
+/// resolves to a nonnegative `i64`, including concrete arithmetic and rank-zero `[]`;
+/// otherwise it returns `InferOneD`. No positivity or rank restriction is imposed here.
+///
+/// # Panics
+/// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic and
+/// belong to `types`, as described in the module input contract.
 #[must_use]
 pub fn resolve_lista_to_tensor_shape(
     target: TypeId,
@@ -115,11 +125,15 @@ pub fn resolve_lista_to_tensor_shape(
     })
 }
 
-/// Literal dims of a tensor type, when every axis is compile-time known.
+/// Return concrete tensor dimensions, or `None` for a non-tensor or unresolved shape.
 ///
-/// Runners use this to recover the authoritative shape from a substituted
-/// static type when the lowered shape operand was built before generic
-/// instantiation (the `InferOneD` fallback for parametric targets).
+/// Alias wrappers are transparent; dimensions include evaluable arithmetic, zero extents, and
+/// empty rank-zero shapes. Invalid arithmetic and dimensions outside `i64` also yield `None`.
+/// The runner uses a substituted static type's dimensions in preference to a shape operand
+/// created before generic instantiation, so an earlier one-dimensional fallback is not final.
+///
+/// # Panics
+/// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic.
 #[must_use]
 pub fn literal_tensor_dims(target: TypeId, types: &TypeTable) -> Option<Vec<i64>> {
     let Type::Tensor(_, shape_id) = normalized_type(target, types) else {
@@ -128,26 +142,25 @@ pub fn literal_tensor_dims(target: TypeId, types: &TypeTable) -> Option<Vec<i64>
     i64s_from_literal_index(*shape_id, types)
 }
 
-// Divergence from the radix-semantic policy copy: the semantic resolver
-// additionally carries declared symbolic targets (`[T, D]`, every dim a
-// literal or `magnitudo` param) as a symbolic shape that lowering bakes
-// into the `TensorFromFlat` shape operand. This runner copy keeps the
-// two-arm ladder because runner resolution happens on post-finalization
-// (concrete) types — a symbolic target reaching here has no executable
-// shape, so the one-dimensional flat-length fallback stays its answer.
+// The semantic policy can retain declared symbolic dimensions for lowering to place in a
+// `TensorFromFlat` shape operand. This policy exposes only concrete dimensions or a flat-length
+// fallback; it does not reconstruct a runtime symbolic shape from type parameters.
 
 /// Whether a `lista ↦ tensor` conversion applies to this source/target pair,
 /// and why not when it does not.
 ///
-/// Two source shapes are admitted: a flat `lista<T>` whose element type
-/// equals the tensor element type, and a bounded `lista<T, magnitudo N>`
-/// whose numeric element type matches and whose capacity equals the target's
-/// rank-1 literal dim (the padded-snapshot route; see
-/// [`resolve_bounded_lista_padded_shape`]).
+/// Admits an unbounded array with an equal tensor element type, or a bounded numeric array
+/// with an equal element type and capacity matching the target's single concrete dimension.
+/// The nested-list test rejects only normalized `Type::Array` elements, not every array form.
+/// For unbounded arrays the target's rank and element count are deliberately unchecked;
+/// construction must still verify runtime length. No element conversion is performed.
 ///
 /// # Errors
-/// Returns the first failing rule as a [`ListaToTensorError`]; see the
-/// variants for the exact refusal.
+/// Returns the first failing rule as a `ListaToTensorError`. Within the bounded route, nesting
+/// and element equality are checked before numeric eligibility and capacity equality.
+///
+/// # Panics
+/// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic.
 pub fn validate_lista_to_tensor_source(
     source: TypeId,
     target: TypeId,
@@ -180,8 +193,9 @@ pub fn validate_lista_to_tensor_source(
     }
 }
 
-/// The single literal extent of a rank-1 index; `None` for any other rank, so a
-/// `[N, M]` target never passes for its leading dim alone.
+/// Extract one concrete extent, whether from a scalar index or a one-element tuple.
+/// Other ranks and unresolved/oversized dimensions yield `None`, so a higher-rank target
+/// cannot pass merely because its leading dimension matches a bounded capacity.
 fn rank_one_literal_dim(index: IndexId, types: &TypeTable) -> Option<i64> {
     match i64s_from_literal_index(index, types)?.as_slice() {
         [dim] => Some(*dim),
@@ -189,8 +203,8 @@ fn rank_one_literal_dim(index: IndexId, types: &TypeTable) -> Option<i64> {
     }
 }
 
-/// The flat-list rule shared by both routes: the element type must be the
-/// tensor's, and the list must be flat (no list of lists).
+/// Apply the shared element rule before bounded numeric/capacity restrictions.
+/// Only an unbounded-array element triggers `NestedLista`; other element forms reach equality.
 fn validate_flat_source(
     source_elem: TypeId,
     target_elem: TypeId,
@@ -207,8 +221,13 @@ fn validate_flat_source(
     Ok(())
 }
 
-/// Whether a type is a numeric scalar eligible as a padded-tensor element
-/// (fill contract: zero is a real value, not uninitialized memory).
+/// Whether alias peeling yields an integer or float primitive/sized numeric type.
+///
+/// These elements support numeric-zero fill for a padded snapshot. Other scalar forms,
+/// including modular words and booleans, return `false`; this is not a general numeric trait.
+///
+/// # Panics
+/// Panics on out-of-range visited type IDs. Alias chains must be acyclic.
 #[must_use]
 pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     matches!(
@@ -218,10 +237,15 @@ pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     )
 }
 
-/// Padded-snapshot facts for a bounded list: the element type and the literal
-/// bound `N`, when `source` is a numeric bounded lista whose capacity matches
-/// the rank-1 literal dim of the tensor `target`. `None` for any other pair;
-/// use [`validate_lista_to_tensor_source`] when the refusal reason matters.
+/// Extract a bounded numeric source's element type and matching rank-one target extent.
+///
+/// Both capacity and tensor shape must resolve to the same single `i64` dimension; zero is
+/// allowed. Returns the source's element ID and that extent, or `None` for any failed shape,
+/// source-kind, or numeric check. This helper does not compare the tensor's element type:
+/// call `validate_lista_to_tensor_source` as well when full source admission is required.
+///
+/// # Panics
+/// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic.
 #[must_use]
 pub fn resolve_bounded_lista_padded_shape(
     source: TypeId,
@@ -247,15 +271,21 @@ pub fn resolve_bounded_lista_padded_shape(
 
 /// Walk a rank-2 list literal against a literal `[rows, cols]` tensor target.
 ///
-/// On success the leaves are returned in row-major order with their types
-/// checked against the target element. The walk itself proves shape and
-/// element compatibility; it does not fold or evaluate the leaves.
+/// Returns nonempty borrowed leaves in row-major order, with each recorded type equal to
+/// the target element under `TypeTable::equals`. Outer/row expression type annotations are
+/// not consulted; only structural array nodes and each leaf's type are needed. This proves
+/// rectangular shape and recorded element compatibility, not literal payload correctness.
+/// The walk neither folds nor evaluates leaves. Its leaf buffer grows from walked input,
+/// never from the product of the declared extents.
 ///
 /// # Errors
-/// Returns the first failing rule as a [`RectangularListaLiteralError`]:
-/// non-list or non-literal input, a non-literal or non-rank-2 target, a row
-/// count or row length that disagrees with the target, a spread, a
-/// non-literal or untyped leaf, or an element mismatch.
+/// Returns the first `RectangularListaLiteralError`. Target shape is checked before source
+/// structure; then rows/cells are checked in source order. Empty arrays, shape disagreement,
+/// spreads/inference placeholders, nonliteral or untyped leaves, and unequal leaf types fail.
+///
+/// # Panics
+/// Panics on out-of-range visited type/index IDs, including leaf type IDs used for equality.
+/// Alias/index graphs must be acyclic and all type IDs must belong to `types`.
 pub fn analyze_rectangular_lista_literal<'a>(
     expr: &'a HirExpression,
     target: TypeId,
@@ -292,8 +322,8 @@ pub fn analyze_rectangular_lista_literal<'a>(
     })
 }
 
-/// A tensor target with a literal rank-2 shape: element type plus `rows` and
-/// `cols` as `usize`.
+/// A tensor target with two concrete dimensions representable as host lengths.
+/// Zero is still allowed here; the nonempty source walk is what excludes it on success.
 struct RankTwoLiteralTarget {
     elem: TypeId,
     rows: usize,
@@ -301,8 +331,8 @@ struct RankTwoLiteralTarget {
     dims: Vec<i64>,
 }
 
-/// Resolve `target` to a literal rank-2 shape, refusing anything less
-/// literal (non-tensor, non-literal shape, or a rank other than 2).
+/// Require a tensor with two concrete `i64` dimensions also fitting `usize`.
+/// Target checking precedes source walking so shape failures need not inspect the HIR.
 fn rank_two_literal_target(
     target: TypeId,
     types: &TypeTable,
@@ -370,27 +400,33 @@ fn collect_literal_row_leaves<'a>(
     Ok(())
 }
 
-/// A dim as `usize`; a negative dim can never size a row or column.
+/// Convert a dimension without truncation; even a valid `i64` extent may exceed host `usize`.
+/// Zero passes here but cannot produce a successful nonempty rectangular literal.
 fn dim_to_usize(dim: i64) -> Result<usize, RectangularListaLiteralError> {
     usize::try_from(dim).map_err(|_| RectangularListaLiteralError::ShapeMismatch)
 }
 
-/// The `lista<numerus>` type used as the shape-list carrier of shape
-/// construction, when the arena already holds it.
+/// Find the already-interned unbounded `lista<numerus>` shape-operand carrier.
+///
+/// Returns a table-local ID, or `None` if that exact array entry is absent; no arena entry is
+/// added and alias-equivalent array entries are not searched. `ensure_lista_numerus_type`
+/// establishes the carrier when mutable access is available.
 #[must_use]
 pub fn lista_numerus_type(types: &TypeTable) -> Option<TypeId> {
     types.find_array(types.primitive(Primitive::Numerus))
 }
 
-/// The `lista<numerus>` shape-list type, inserted into the arena when absent.
-/// Lowering calls this before building a shape operand that must name it.
+/// Return the table-local `lista<numerus>` shape carrier, interning it if absent.
+///
+/// Existing IDs stay unchanged; repeated calls reuse the same array entry. This is the only
+/// helper here that extends the type arena, for callers preparing typed shape-list operands.
 pub fn ensure_lista_numerus_type(types: &mut TypeTable) -> TypeId {
     let numerus = types.primitive(Primitive::Numerus);
     types.ensure_array(numerus)
 }
 
-/// Peel alias chains to the underlying type. Aliases are transparent for
-/// every rule in this module.
+/// Peel only aliases, not access wrappers or inference solutions, for the policy queries.
+/// No cycle detection is performed: valid, acyclic alias chains are an input obligation.
 fn normalized_type(mut ty: TypeId, types: &TypeTable) -> &Type {
     loop {
         match types.get(ty) {

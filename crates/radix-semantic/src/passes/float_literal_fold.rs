@@ -1,37 +1,31 @@
-//! Literal-only float expressions fold to one literal, rounded once.
+//! Post-typecheck folding of literal-only binary-float arithmetic in HIR.
 //!
-//! The language treats an expression made only of literals, `+ - * / % ÷`,
-//! unary `-` and parentheses as an exact rational, whatever the literals'
-//! spelling. It is rounded to nearest-even once, at the float width of the
-//! slot it lands in, never per operation: `0.1 + 0.2` is 0.3, and `0.1 + 0.2`
-//! into an `f32` slot is the `f32` nearest the exact 3/10 (not the `f32`
-//! nearest an `f64` sum). Typed operands are not constants and stay IEEE per
-//! operation; a method call on a literal is not a constant expression, so
-//! `(0.1 + 0.2).power(2)` folds the parenthesised receiver and calls at run
-//! time.
+//! This pass owns the execution-oriented rewrite, not type inference, module-constant evaluation,
+//! or source preservation. Callers supply HIR with its matching `TypeTable` and `Interner` after
+//! successful typechecking; aliases and final expression types determine the rounding width.
+//! The semantic coordinator gates the rewrite with `PassConfig::folds_literal_floats`, and the
+//! module driver's qualification path can apply it to an analyzed artifact before execution.
+//! Those callers, not `fold` itself, exclude source-preserving targets and honor their opt-outs.
 //!
-//! The fold rewrites the expression to one `Float` literal (the variant static
-//! folding also produces; only decimal widths need literal text), so the runner
-//! and every backend read the same number and none relies on its own constant
-//! folding (Go's untyped constants are not the authority). It runs after
-//! typecheck because only finished types name the slot width, and it does not
-//! run for source-preserving targets (Faber re-emit, FHIR): `faber format` and
-//! `faber convert` keep the author's expression text.
+//! Float-typed trees of literals, binary `+ - * / % ÷`, and unary negation are read as exact
+//! rationals and rounded once, nearest-even, to `f16`, `bf16`, `f32`, or `f64`. `FloatText` uses
+//! its decimal payload; an existing `Float` contributes its stored binary value exactly. At
+//! least one binary operator is required, so a lone or simply negated literal is left alone.
+//! A separate checked `i128` evaluator handles integer-literal arithmetic under a float-typed
+//! root, preserving integer division/remainder before converting once. Decimal slots are not
+//! folded here. `rounded_tree`, used by `statica`, exposes only the rational-tree path.
 //!
-//! What folds: a tree whose every node is float-typed, whose leaves are
-//! integer or float literals and whose interior nodes are the operators above,
-//! with at least one operator. An integer constant expression stored into a
-//! float slot (`let f64 c ← 200 + 100`) folds too: typecheck leaves
-//! its integer literals integer-typed under a float-typed root, so it is the
-//! integer constant, computed exactly with integer operators (`/` and `%`
-//! floor, shifts and bit operations on the exact value), converted to the float
-//! once. Without the fold the runner would keep the integer in the float slot
-//! and print `300`, not `300.0`. What does not: anything with a path, call,
-//! conversion, comparison or integer-typed node (integer `/` is a floor
-//! division, a different operation); a zero divisor (the run-time NaN or ∞
-//! stays); a result that overflows the slot (the run-time ∞ stays); a value
-//! past the exact-rational size cap. Exact zero carries no sign, so
-//! `0.0 * -1.0` is `0.0`.
+//! Successful rewrites produce a `Float` literal, or negation of a positive-magnitude literal,
+//! retaining the root's ID, type, and span. A synthesized negative operand reuses a removed
+//! child's ID. Exact zero loses its arithmetic sign; negative nonzero values that underflow
+//! can still produce negative zero. The interner and type arena remain unchanged; no new
+//! presentation facts or semantic side tables are produced.
+//!
+//! Unsupported trees, zero divisors, exact-arithmetic limits, and non-finite rounded results
+//! silently decline. A declined root is still walked, so eligible child trees can fold; this
+//! is not a guarantee that the entire declined subtree retains its original shape. No
+//! diagnostics, files, or processes are involved. `statica` owns named constant evaluation;
+//! later HIR/MIR consumers read the resulting literal rather than repeating this fold.
 
 use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirLiteral, HirModule, HirUnOp};
@@ -42,14 +36,19 @@ use radix_types::{Magnus, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 /// Fold every literal-only float expression in `hir` to one literal.
 ///
-/// Runs only on typecheck's success path and only when the configuration
-/// allows folding (source-preserving targets keep the author's expression
-/// text; see `PassConfig::folds_literal_floats`). Diagnostics are never
-/// produced: an expression that does not fold is simply left as written.
-/// The exact-rational tree reader behind `rounded_tree` is shared with
-/// the static-constant evaluator (`statica`), so module constants hold the
-/// same exactly rounded value on targets that never run this whole-module
-/// fold.
+/// The caller must supply successfully typechecked HIR with its own arenas and
+/// decide whether execution-oriented rewriting is allowed. This function does
+/// not consult configuration: source-preserving callers must omit it themselves.
+/// Only expression kinds change; root identities, types, and spans are preserved,
+/// and no symbols are interned. Unsupported roots are walked for foldable children.
+/// No diagnostics are returned; a second call can simply revisit the result.
+///
+/// The rational reader behind `rounded_tree` is also used by `statica`; the
+/// whole-module visitor additionally has the integer-expression fallback.
+///
+/// # Panics
+///
+/// May panic if a visited type or literal symbol is out of bounds in its arena.
 pub fn fold(hir: &mut HirModule, types: &TypeTable, interner: &Interner) {
     let mut pass = Fold {
         reader: ExactReader { types, interner },
@@ -61,10 +60,13 @@ pub fn fold(hir: &mut HirModule, types: &TypeTable, interner: &Interner) {
 /// tree's own float width, with slot widths from `types` and literal spellings
 /// from `interner`.
 ///
-/// `None` when `expr` is not such a tree, carries no operator (a lone
-/// literal, or a negation around one, is the parser's own shape and keeps its
-/// authored parse, including the sign of an authored `-0.0`), or does not
-/// round to a finite float.
+/// Requires the expression's own type/symbol arenas. Unlike `fold`, this helper
+/// does not try the integer evaluator and never descends to fold smaller trees.
+/// Returns a finite result widened exactly to `f64`, or `None` for a missing or
+/// non-float type, unsupported form, zero divisor, arithmetic cap, non-finite
+/// rounding, or a tree with no binary operator. In particular, a lone literal
+/// or its negation retains its authored parse, including an authored `-0.0`.
+/// Neither the expression nor any companion table is changed.
 pub(crate) fn rounded_tree(
     expr: &HirExpression,
     types: &TypeTable,
@@ -99,9 +101,11 @@ impl ExactReader<'_> {
 
     /// Exact value of a literal-only float tree; `operators` counts the
     /// operators met, so the caller can refuse a lone literal. `None` when
-    /// any node is not foldable. Every leaf enters the exact-rational domain
-    /// through its authored spelling — `FloatText` is parsed as decimal
-    /// text, never through a narrower float first.
+    /// any node is not foldable. Each visited node must be float-typed, even an
+    /// integer literal leaf. `FloatText` uses authored decimal text without an
+    /// intermediate float rounding; `Float` has only its stored `f64` value.
+    /// Only binary nodes increment the count, and a failed read may leave a
+    /// partial count; callers inspect it only after a successful read.
     fn exact(&self, expr: &HirExpression, operators: &mut usize) -> Option<ExactRational> {
         self.float_width(expr.ty?)?;
         match &expr.kind {
@@ -154,7 +158,9 @@ impl ExactReader<'_> {
     }
 }
 
-/// The fold visitor: rewrites whole trees through [`ExactReader`].
+/// Tries a whole tree before its children so intermediate nodes do not round
+/// before the maximal eligible expression. Uses the rational reader first,
+/// then the bounded integer evaluator when rational reading fails.
 struct Fold<'a> {
     reader: ExactReader<'a>,
 }
@@ -215,10 +221,13 @@ impl Fold<'_> {
 }
 
 /// The exact value of an integer constant expression: integer literals
-/// joined by the integer operators, `/` and `%` flooring. `None` for
-/// anything else, a zero divisor, a bad shift count, or a value past `i128`;
-/// those stay run-time. Every operation is checked: a fold that wrapped
-/// would change the program's meaning instead of its spelling.
+/// joined by the integer operators, `/` and `%` flooring. This reader uses
+/// expression shape rather than consulting node types; the caller first checks
+/// the root's float width. It accepts `Int`, not `BigInt` or floating leaves.
+/// Returns `None` for unsupported shapes, zero divisors, checked overflow, or
+/// rejected shifts. Left shifts require a count below 127 and a reversible
+/// result; right counts must fit `u32` and are clamped to 127 for sign extension.
+/// No intermediate narrowing to an authored integer width occurs.
 fn integer_constant(expr: &HirExpression) -> Option<i128> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(i128::from(*value)),
@@ -272,8 +281,8 @@ fn integer_constant(expr: &HirExpression) -> Option<i128> {
 impl HirVisitorMut for Fold<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         if let Some(kind) = self.folded(expr) {
-            // A folded tree is one literal (or its negation): no children
-            // remain, and visiting the mutated kind would misfire.
+            // Stop at the maximal successful fold: revisiting synthesized children
+            // would lose the distinction between authored and folded literal shape.
             expr.kind = kind;
             return;
         }

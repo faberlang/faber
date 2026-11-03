@@ -1,35 +1,29 @@
-//! Compile-time refusal of `copy` over a value that holds something with
-//! identity.
+//! Deep-copy eligibility checks over semantic types, not runtime values.
 //!
-//! `copy` stays deep: duplicating a value duplicates every member, so a value
-//! containing something that cannot be duplicated is refused here at compile
-//! time, never silently shared. The walk looks through fields, collection
-//! elements, wrapper payloads, unions and tuple members, and refuses when it
-//! reaches a member with identity — the conversation family (`sermo` and its
-//! directional views `meus`, `tuus`; a file or other host resource enters the
-//! type system as one of these through `ad`) or a genus that declares
-//! `implet Closable` (a closable type owns a resource, so it has identity).
-//! The refusal names the offending member's path, e.g. `Pocket.s`.
+//! This module searches for identity-bearing members: builtin conversations
+//! (`sermo`, `meus`, `tuus`), structs declaring the registered closing contract,
+//! and that contract's bare interface type. Access-marker validity belongs to
+//! lowering and store checking; closing-contract registration belongs to
+//! `closing`, and builtin identities come from `builtins::frame_types`.
 //!
-//! Ownership: this file owns the deep walk and its diagnostic. The `copy`
-//! access marker lives in `radix_types`; the closable-contract facts live in
-//! `closing`; the conversation-family builtin definitions live in
-//! `builtins::frame_types`. The callers decide which positions acquire a
-//! copy: locals and parameters (`stmt`, `item`), the value-side `copy` rebind
-//! (`expr`), and generic parameters, which defer the decision to each call's
-//! concrete argument (`call`).
+//! Callers supply a same-analysis `TypeId` and acquisition span after declaration
+//! collection has populated struct fields, enum payloads, generic parameters,
+//! and implemented contracts. `stmt` and `item` check declared `copy` slots;
+//! `expr` checks value-side `copy`; `call` checks concrete arguments when a
+//! declared parameter contains a generic carrier. Alias and substitution chains
+//! must satisfy the inference resolver's acyclicity assumptions.
 //!
-//! Boundary and failure: the input is one `TypeId` in the checker's shared
-//! type table plus the span of the acquisition; the output is at most one
-//! structured error (`CopyNonduplicable`, issue
-//! `copy_nonduplicable_member`, args `head` and, for a nested member,
-//! `path`). Success reports nothing; no HIR is rewritten and no other state
-//! changes.
+//! A refusal appends one `CopyNonduplicable` diagnostic with issue
+//! `copy_nonduplicable_member`, a `head` spelling, and a `path` for a nested
+//! member. HIR is not rewritten. Applied fields may intern substituted types
+//! and fresh holes, and inference resolution may compress substitutions; there
+//! is no file or process I/O and no rollback of those in-memory effects.
 //!
-//! Generic carriers (`Type::Param`, an unsolved hole) stay unchecked: a
-//! declaration cannot decide duplicability for a type it does not know, so
-//! `type_is_generic_carrier` marks the payload and the call site decides per
-//! instantiation.
+//! Silence is not a proof for every possible type: unresolved carriers, missing
+//! declaration metadata, unhandled type forms, active nominal cycles, and paths
+//! past `MAX_DEPTH` yield no refusal. The generic-carrier query likewise returns
+//! false at its depth limit. The callers, rather than this walk, own the timing
+//! of deferred checks and the decision to continue after diagnostics.
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -57,6 +51,10 @@ impl TypeChecker<'_> {
     /// marker; the refusal fires only for the `copy` marker (`own` takes the
     /// resource over, it never duplicates). A slot that already carries the
     /// error type is skipped: an earlier diagnostic owns that failure.
+    ///
+    /// Uses the checker's declaration tables and may append one diagnostic at
+    /// `span`. Other access markers are ignored, not validated by this helper;
+    /// an unresolved payload remains subject to the walk's deferred-check limits.
     pub(super) fn refuse_copy_slot_of_nonduplicable(&mut self, slot_ty: TypeId, span: Span) {
         if slot_ty == self.error_type {
             return;
@@ -75,6 +73,11 @@ impl TypeChecker<'_> {
     /// `head` arg names the offending member's locale surface; the `path` arg
     /// is its member path rooted at the copied value's nominal name
     /// (`Pocket.s`) and is omitted when the value itself is the member.
+    ///
+    /// Reports only the first member found; it does not return an eligibility
+    /// token or deduplicate diagnostics across calls. Nominal traversal uses
+    /// field spans and variant IDs for ordering; other composites use their
+    /// stored child order. Missing names can produce empty path segments.
     pub(super) fn refuse_copy_of_nonduplicable(&mut self, payload: TypeId, span: Span) {
         let root = self.root_path_segment(payload);
         let Some((path, head)) =
@@ -83,8 +86,8 @@ impl TypeChecker<'_> {
             return;
         };
         let mut args: Vec<(&'static str, String)> = vec![("head", head)];
-        // A nominal root repeats the carrier's name in every field segment;
-        // drop it so the path reads `Pocket.s`, not `Pocket.Pocket.s`.
+        // An empty root or a direct nominal offender needs no member path;
+        // retain the full rooted path only when the search descended.
         let reported = if path == root { String::new() } else { path };
         if !reported.is_empty() {
             args.push(("path", reported));
@@ -98,7 +101,9 @@ impl TypeChecker<'_> {
     }
 
     /// The path root for one copied value: its nominal name when the value
-    /// is a genus or enum, empty for every other shape.
+    /// is a genus or enum, empty for every other shape. Applied
+    /// nominal types use their base's name, without printing type arguments.
+    /// Callers normally pass a payload with its access marker already peeled.
     fn root_path_segment(&self, payload: TypeId) -> String {
         match self.types.get(self.resolve_inferred_type(payload)).clone() {
             Type::Struct(def) | Type::Enum(def) => self.def_surface_name(def),
@@ -114,14 +119,22 @@ impl TypeChecker<'_> {
     /// decide duplicability for. The call site uses this on the callee's
     /// *declared* parameter payload: a declared concrete payload was refused
     /// at its declaration, a declared generic one decides at the argument.
+    ///
+    /// This recognizes unresolved type parameters and holes through the
+    /// supported structural children and applied type arguments. It does not
+    /// open nominal field declarations or inspect size arguments. A false
+    /// result can also mean that the depth bound stopped the search; it does
+    /// not certify that all inference has finished. No diagnostic is emitted.
     pub(super) fn type_is_generic_carrier(&self, ty: TypeId) -> bool {
         self.type_contains_generic_carrier(ty, &mut FxHashSet::default(), 0)
     }
 
-    /// Search `ty` for an unsolved generic carrier anywhere inside it:
-    /// through aliases, wrappers, collection elements, union and tuple
-    /// members. `seen` is a global visited set here — the question is
-    /// containment, so each type needs inspecting once.
+    /// Containment query using resolved type IDs as a global visited set.
+    ///
+    /// Aliases and access markers are transparent, but nominal declarations
+    /// are not expanded. Unlike the diagnostic walk, no member path needs to
+    /// be preserved, so revisiting a type can stop immediately. Resolution may
+    /// path-compress inference substitutions despite this method taking `&self`.
     fn type_contains_generic_carrier(
         &self,
         ty: TypeId,
@@ -152,14 +165,19 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Depth-first search, in declaration order, for the first member with
-    /// identity. Returns that member's path (equal to the root segment when
-    /// the value itself is the member) and its locale surface name, or `None`
-    /// when every member is duplicable. `seen` is the active search path, not
-    /// a global visited set: entries are removed on the way out, so a genus
-    /// reached through two different members is still walked, while a cycle
-    /// back onto the current path stops. Past `MAX_DEPTH` the walk gives up
-    /// and admits.
+    /// Find the first identity-bearing member in depth-first traversal order.
+    ///
+    /// Returns its path (equal to the root for a direct offender) and locale
+    /// head spelling. `None` means no offender was found in the supported,
+    /// bounded traversal, including error types and unresolved leaves; it is
+    /// not an exhaustive duplicability proof. Struct fields use span order,
+    /// enum variants use numeric ID order, and structural children retain
+    /// their stored order.
+    ///
+    /// `seen` contains active nominal `DefId`s, not instantiated `TypeId`s:
+    /// a second application of the same declaration on a path also stops.
+    /// Entries are removed on exit so sibling fields remain independent.
+    /// `depth` counts descent edges; values above `MAX_DEPTH` admit silently.
     fn nonduplicable_member(
         &mut self,
         ty: TypeId,
@@ -257,7 +275,10 @@ impl TypeChecker<'_> {
     /// not stored per instance, so a deep duplicate does not copy it. With
     /// `applied_args`, each field type is re-substituted through the genus's
     /// type parameters, so a generic field is judged at the instantiated
-    /// member, not as an unresolved parameter.
+    /// member, not as an unresolved parameter. Size witnesses are substituted
+    /// alongside type witnesses, but only stored value types are searched.
+    /// Missing struct metadata returns `None`; missing interner access leaves
+    /// field-name segments empty. Substitution may allocate types and holes.
     fn search_struct_fields(
         &mut self,
         def: DefId,
@@ -314,8 +335,13 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Walk one enum's variants (declaration order: variant `DefId`s are
-    /// allocated in declaration order) with their payload fields.
+    /// Walk enum payloads by ascending variant ID, then payload-vector order.
+    ///
+    /// Collection supplies parent/type/name tables, including shared fields
+    /// before variant-specific fields. `applied_args = None` leaves declared
+    /// field types unchanged; `Some` substitutes both type and size witnesses.
+    /// Missing payload tables are skipped and missing field names use `[…]`.
+    /// The first found offender is returned, or `None` if none is found.
     fn search_enum_variants(
         &mut self,
         def: DefId,
@@ -387,7 +413,11 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Walk every child under one anonymous segment.
+    /// Search children in iterator order under one shared anonymous segment.
+    ///
+    /// The path deliberately omits tuple positions and union-arm identities;
+    /// it locates a nested value member rather than a unique runtime address.
+    /// An empty iterator or a walk with no found offender returns `None`.
     fn search_children(
         &mut self,
         children: impl Iterator<Item = TypeId>,
@@ -406,7 +436,10 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// The locale surface of a conversation-family def, `None` for others.
+    /// Locale spelling for a resolver-recognized conversation-family definition.
+    ///
+    /// Returns `None` for all other definitions, including ordinary structs
+    /// with similar names. Without a locale pack, uses the kind's Latin name.
     fn conversation_head(&self, def: DefId) -> Option<String> {
         let kind = if Some(def) == frame_types::sermo_def_id(self.resolver) {
             FrameTypeKind::Sermo
@@ -423,10 +456,11 @@ impl TypeChecker<'_> {
         Some(surface.to_owned())
     }
 
-    /// A def's source name. Falls back to the Latin `sermo` spelling when no
-    /// display name is available (a builtin def in a session without a
-    /// locale pack); the fallback only surfaces for conversation-family
-    /// heads, whose Latin name is `sermo`.
+    /// Resolver/interner display name, with the literal fallback `sermo`.
+    ///
+    /// The fallback is used for any definition lacking a display name, not
+    /// just a conversation: diagnostics remain printable without an interner,
+    /// but the fallback need not identify the actual nominal declaration.
     fn def_surface_name(&self, def: DefId) -> String {
         self.function_display_name(def)
             .unwrap_or_else(|| "sermo".to_owned())
@@ -453,8 +487,13 @@ fn join_anonymous(path: &str, segment: &str) -> String {
     joined
 }
 
-/// The value-member children of a composite type. Function types are skipped:
-/// a parameter is not a stored member, so `fn(sermo)` holds no conversation.
+/// Append the structural children inspected by both walks, leaving `out`'s prefix intact.
+///
+/// Function signatures are skipped: parameter types are not stored members.
+/// Record values are anonymous children in the record map's iteration order;
+/// applied size arguments are not value children. Nominal fields, aliases,
+/// unions, tuples, and intersections are handled by the callers. Any form not
+/// matched here contributes no children; this is not a general type visitor.
 fn collect_member_children(ty: &Type, out: &mut Vec<TypeId>) {
     match ty {
         Type::Array(inner)

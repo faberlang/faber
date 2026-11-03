@@ -17,6 +17,12 @@
       "phase": "build",
       "diagnostic_contains": "code generation failed: unsupported-mir-shape:duplicate of this value shape (copy marker)",
       "reason": "MIR code generation fails before any LLVM is emitted: unsupported-mir-shape:duplicate of this value shape (copy marker)."
+    },
+    "ts": {
+      "outcome": "known-fail",
+      "phase": "build",
+      "diagnostic_contains": "the fs leaf is not supported on the ts target",
+      "reason": "The crypto digest route `solum:digere` crosses the ts leaf gate: the fs leaf has no ts port, so the package is refused before code generation."
     }
   }
 }

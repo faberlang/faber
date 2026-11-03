@@ -1,17 +1,21 @@
-//! Validate import path specifiers for forbidden forms before resolution.
+//! Lexical validation of ordinary import specifiers in the parsed AST.
 //!
-//! Runs unconditionally on the parsed AST (all modes), ahead of `resolve`,
-//! so a malformed specifier never reaches name resolution or the file
-//! system. Each specifier is checked in a fixed order and reports at most
-//! one error (the first that applies); unknown-but-well-formed specifiers
-//! are resolution's problem, not this pass's. Rejects:
-//! - `..` segments (parent traversal)
-//! - Absolute paths (`/` or Windows drive letter)
-//! - Unknown schemes (not `provider:module`, `./rel`, or `§name/rest`)
-//! - Unknown `§name` (not in templates map)
-//! - Bare `§/…` (glyph without template name)
-//! - Multiple `§` holes
-//! - `§N` / `§0` positional holes
+//! `validate_import_paths` inspects top-level `Import` statements using the program's interner
+//! and optional package-template names. Target-native imports are deliberately skipped: their
+//! specifiers belong to the target's module namespace. This pass neither resolves providers nor
+//! expands template values, canonicalizes paths, verifies existence, or enforces symlink
+//! containment. Those responsibilities belong to the driver and resolution boundary, not this
+//! string check.
+//!
+//! The semantic coordinator invokes this before `resolve` for every analysis mode and accumulates
+//! its errors; resolution still runs to collect further diagnostics. Each ordinary import gets at
+//! most one `ImportAbsent` error, in statement order: slash-delimited parent traversal first,
+//! absolute-path spelling second, then template or scheme checks. A successful result certifies
+//! only these lexical rules, not that an import exists or may be loaded.
+//!
+//! With no template map every leading `§` form is rejected. With a map, template keys and the
+//! built-in `src` name are accepted after structural checks; map values are never inspected.
+//! Inputs remain immutable and no files or processes are accessed.
 
 use std::collections::BTreeMap;
 
@@ -22,23 +26,34 @@ use radix_syntax::{Program, StmtKind};
 /// Byte length of the `§` character in UTF-8.
 const GLYPH_BYTE_LEN: usize = 2;
 
-/// Validate every `importa ex "…"` specifier in the program.
+/// Validate ordinary import specifiers in `program.statements` without resolving them.
 ///
-/// `templates` is `None` in script/bare-file mode: `§`-related checks are
-/// skipped (only absolute, traversal, and scheme forms are validated).
+/// Path symbols must belong to `interner`. Only top-level imports with no target
+/// word are examined; the AST is not recursively walked. `templates = None`
+/// rejects all leading `§` paths. `Some`, even an empty map, enables template
+/// validation and the implicit `src` name; only keys matter, never expansion values.
+/// This routine does not mutate the AST, load modules, or stop later resolution.
 ///
 /// # Errors
 ///
-/// Returns [`SemanticError`]s for each forbidden import form found.
+/// Returns a nonempty vector of `ImportAbsent` errors for forbidden forms, at most
+/// one per ordinary import, in statement order. The first applicable check wins;
+/// template-specific priority is bare glyph, positional name, repeated glyph, then
+/// unknown name. `Ok(())` includes programs with no ordinary imports and proves
+/// no provider existence, file containment, or visibility property.
+///
+/// # Panics
+///
+/// Panics if an examined path symbol is out of bounds in `interner`.
 pub fn validate_import_paths(
     program: &Program,
     interner: &Interner,
     templates: Option<&BTreeMap<String, String>>,
 ) -> Result<(), Vec<SemanticError>> {
     // Default set of known template names, accepted even when the manifest's
-    // template map does not spell them: `§src` is always backed by a
-    // package's `[paths].source`. These apply only in template mode, since
-    // no-template modes reject every `§` form above.
+    // template map does not spell them. Expansion of `§src` belongs to the
+    // package's source-path policy, not this name check. These defaults apply
+    // only when a template map is present; bare-file mode has no expansion context.
     let default_template_names: [&str; 1] = ["src"];
     let mut errors = Vec::new();
 
@@ -83,8 +98,8 @@ pub fn validate_import_paths(
             if templates.is_none() {
                 // In no-template modes (script/bare files) there is no
                 // package manifest to expand a template against, so every
-                // `§` form is rejected — including default names like `§src`,
-                // which exist only as manifest entries.
+                // `§` form is rejected — including `§src`, whose implicit
+                // admission also requires a package template context.
                 errors.push(
                     SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
                         .with_arg("issue", "import_unknown_template")
@@ -129,6 +144,8 @@ pub fn validate_import_paths(
 /// Order matters for the reported issue: a bare glyph, then a positional
 /// hole, then a duplicate `§`, then the name's existence — the earlier a
 /// specifier is structurally broken, the less useful name knowledge is.
+/// The caller must have established a leading `§`: byte slicing relies on that
+/// UTF-8 prefix. Template values are irrelevant until a later expansion phase.
 fn validate_template_specifier(
     path: &str,
     templates: &BTreeMap<String, String>,
@@ -195,7 +212,9 @@ fn validate_template_specifier(
 
 /// Extract the template name from a `§name/rest` specifier.
 ///
-/// Returns `""` if the glyph is not followed by a name.
+/// Requires a leading `§`, supplied by the template-validation branch. The name
+/// extends to the first `/` or end of input; an absent name returns `""`.
+/// The suffix is not validated or expanded by this helper.
 fn strip_template_name(path: &str) -> &str {
     let after_glyph = &path[GLYPH_BYTE_LEN..];
     if let Some(slash) = after_glyph.find('/') {
@@ -207,21 +226,26 @@ fn strip_template_name(path: &str) -> &str {
 
 /// Returns `true` if the path contains a `..` segment.
 ///
-/// Single split over `/` components (one pass) instead of four substring scans.
+/// Uses exact slash-separated components: `...` and `name..` are not traversal.
+/// Backslashes and encoded separators are not normalized here, so this is not
+/// a substitute for containment checks on a resolved filesystem path.
 fn contains_parent_traversal(path: &str) -> bool {
     path.split('/').any(|component| component == "..")
 }
 
-/// Returns `true` if the path is absolute (Unix or Windows).
+/// Recognize a leading `/` or a colon in the second character position.
+/// The latter is a drive-like spelling test, not a Windows path parser: it
+/// checks neither the first character nor a slash after the colon.
 fn is_absolute_path(path: &str) -> bool {
     path.starts_with('/') || path.chars().nth(1) == Some(':')
 }
 
 /// Returns `true` if the path is a valid `provider:module` form.
 ///
-/// A valid provider import has the form `name:module` where `name` is a
-/// non-empty alphanumeric identifier and `module` is a non-empty identifier
-/// without `//` (which would indicate a URL scheme like `https://…`).
+/// Accept a nonempty Unicode-alphanumeric provider followed by `:` and a
+/// nonempty module payload without `//`. Only the first colon separates the
+/// parts; the payload is not restricted to an identifier or checked for existence.
+/// Earlier traversal and absolute-spelling checks still take precedence.
 fn is_valid_provider_import(path: &str) -> bool {
     let Some((provider, module)) = path.split_once(':') else {
         return false;

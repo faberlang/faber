@@ -170,10 +170,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     };
                     match endian {
                         EndianHint::Le => {
-                            bytes.extend_from_slice(&pattern.to_le_bytes()[..from_bytes])
+                            bytes.extend_from_slice(&pattern.to_le_bytes()[..from_bytes]);
                         }
                         EndianHint::Be => {
-                            bytes.extend_from_slice(&pattern.to_be_bytes()[8 - from_bytes..])
+                            bytes.extend_from_slice(&pattern.to_be_bytes()[8 - from_bytes..]);
                         }
                     }
                 }

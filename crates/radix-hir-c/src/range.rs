@@ -5,10 +5,11 @@
 //! installs integer binder locals, and updates indentation, loop depth, temporaries, and runtime
 //! requirements. Range membership expressions belong to `expr.rs`, not this loop path.
 //!
-//! All axes' bounds are evaluated once before any loop, axis by axis: start, end, then written
-//! stride. Direction follows the bounds (`start <= end` ascends); a written stride is a positive
-//! magnitude, with zero/negative values aborting in generated code. The default stride is one.
-//! The first axis is outermost, so ordinary C break/continue target the innermost axis.
+//! Bounds are held once before any loop, axis by axis: start, end, then written stride. Each
+//! written stride is checked before preparing the next axis, even if the eventual nest is empty.
+//! Direction follows the bounds (`start <= end` ascends); a written stride is a positive magnitude,
+//! with zero/negative values aborting in generated code. The default stride is one. The first
+//! axis is outermost, so ordinary C break/continue target the innermost axis, not the entire nest.
 //!
 //! General counters use exact `faber_i128` runtime arithmetic. A conservative constant-bound proof
 //! permits `int64_t` arithmetic only when the post-body step also stays in range. Each visible
@@ -58,12 +59,13 @@ struct Axis {
     step: String,
     /// Include the far bound when true; otherwise stop before it in either direction.
     inclusive: bool,
-    /// Both bounds are `int64_t` values, so visited counter values fit the visible binder.
-    /// This does not prove the post-body update fits; `narrow` carries that stronger proof.
+    /// Both bounds have an `int64_t` read form, so condition-satisfying counter values fit the
+    /// visible binder. This does not prove the post-body update fits; `narrow` carries that
+    /// stronger proof. It is safe to cast only inside the loop body, after the condition.
     fits: bool,
-    /// Bounds and stride are compile-time constants in `int64_t` and the one
-    /// step past the last visited value stays in range, so the walk provably
-    /// never leaves `int64_t` and runs in one, ascending when true.
+    /// Compile-time proof of an `int64_t` walk, including its final post-body step.
+    /// `Some(true)` means ascending, `Some(false)` descending, and `None` requires exact
+    /// arithmetic with runtime direction selection; it does not mean the axis is invalid.
     narrow: Option<bool>,
 }
 
@@ -169,9 +171,10 @@ impl Emitter<'_> {
     /// loop nest; the body runs only in the innermost loop. Registers exact arithmetic support
     /// and installs each visible binder as an integer local, mutable only when requested.
     ///
-    /// Success restores indentation/loop depth but retains local-map entries. Shape, type,
-    /// binder, or body failures can leave partial output/state. Nonpositive strides and numeric
-    /// failures abort/trap at runtime.
+    /// Success restores indentation/loop depth but retains local-map entries. The entire nest
+    /// installs one loop context for statement emission; C's innermost loop receives jumps from
+    /// the body. Shape, type, binder, or body failures can leave partial output/state. Nonpositive
+    /// strides and numeric failures abort/trap at runtime, not as Rust emission errors.
     ///
     /// # Errors
     /// Rejects empty/unequal slices, non-range axes, noninteger bounds/strides, or missing binder
@@ -197,6 +200,8 @@ impl Emitter<'_> {
         self.line(out, "{");
         self.depth = base + 1;
         let mut axes = Vec::with_capacity(ranges.len());
+        // Prepare every axis outside the nest: an inner bound must not be reevaluated once per
+        // outer iteration, and setup must still run when an earlier axis has no iterations.
         for range in ranges {
             axes.push(self.range_axis(out, range)?);
         }
@@ -223,8 +228,9 @@ impl Emitter<'_> {
 
     /// Emit one axis's held start/end/stride and choose a proved narrow or runtime direction.
     /// Rejects non-range HIR or noninteger bound expressions. Written strides receive a runtime
-    /// positivity check even when known constants; omitted strides use literal one. Each axis
-    /// consumes one temporary-number group. Returned names refer to declarations already in `out`.
+    /// positivity check even when known constants; omitted strides use literal one. Reserves one
+    /// temporary-number group before lowering bounds, which may themselves allocate more names.
+    /// Returned names refer to declarations already in `out`; folding never skips their evaluation.
     fn range_axis(
         &mut self,
         out: &mut String,
@@ -336,6 +342,8 @@ impl Emitter<'_> {
             // A bounded walk's counter is an `int64_t` already.
             axis.counter.clone()
         } else if axis.fits {
+            // Between two i64 bounds, every value admitted by the loop condition fits the binder,
+            // even though the counter's final update may need the wider representation.
             format!("(int64_t){}", axis.counter)
         } else {
             self.support.need(Helper::StoreI64);

@@ -4,14 +4,21 @@
 //! lowering and interpreter execution from rank-one device views, import probes, and dumps.
 //! `tensor_operation_floor` reuses this category in its broader operation taxonomy. These
 //! rows do not validate calls, enforce rank restrictions, or select an available backend.
+//! The family groups reads and writes together; it does not encode separate status for each
+//! operation, element layout, bounds case, or runtime failure. Consult `crate::validate` for
+//! call checking and `crate::literal_indexed_access` for literal-coordinate device proofs.
 //!
 //! Accessors borrow immutable static data without diagnostics or I/O. Evidence strings are
-//! not resolved or executed here; several retain historical source paths whose current
-//! destinations are not verified. An absent family/target row establishes no capability.
+//! not resolved or executed here; several name paths absent from the current source tree.
+//! Execution parity is not verified by reading the rows. An absent family/target row establishes
+//! no capability, and a support row does not establish cross-target numerical equivalence.
 
 use super::MirCollectionOp;
 
-/// Stable target/status row for one tensor operation family.
+/// Declared target/status row for one tensor operation family.
+///
+/// This is a descriptive record, with no constructor-time consistency checks between its
+/// target, status, and evidence. Interpret it at the named consumer boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TensorOperationParityRow {
     /// Operation category; currently only indexed reads and writes are tracked.
@@ -87,7 +94,7 @@ impl TensorParityTarget {
     }
 }
 
-/// Capability status for a tensor operation family on one target.
+/// Recorded coverage level for a tensor operation family at one consumer boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TensorParityStatus {
     /// The row records support at the named consumer boundary, not universal target parity.
@@ -116,7 +123,8 @@ impl TensorParityStatus {
 /// Indexed-access claims in presentation order.
 ///
 /// Rows describe different boundaries; `Support` for MIR lowering is not an execution proof,
-/// and rank-one device-view support does not admit arbitrary shapes or layouts.
+/// and rank-one device-view support does not admit arbitrary shapes or layouts. The array
+/// order is for presentation, not a preference order for choosing an execution target.
 pub const INDEXED_ACCESS_PARITY: &[TensorOperationParityRow] = &[
     TensorOperationParityRow {
         family: TensorOperationFamily::IndexedAccess,

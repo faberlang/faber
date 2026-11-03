@@ -1061,6 +1061,7 @@ fn emits_synthetic_proba_functions_as_proba_cases() {
             name,
             suite_path: vec![suite],
             modifiers: vec![HirTestModifier::Omitte(blocked)],
+            case_body: None,
             span: span(),
         }),
     };

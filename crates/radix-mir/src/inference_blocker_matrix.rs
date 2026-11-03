@@ -1,14 +1,20 @@
-//! Static inventory of inference blockers and capabilities this compiler does not claim.
+//! Static inventory separating inference building blocks from end-to-end support claims.
 //!
-//! These immutable rows are descriptive data, not target admission checks or a model/session
-//! runtime. Accessors return the compiled-in slices unchanged; there are no MIR inputs, arena
-//! identities, validation failures, I/O, or runtime probes. Enum labels support human-readable
-//! reporting, while callers should match variants for category identity.
+//! This module owns descriptive blocker categories, support postures, and explicit non-claims.
+//! The two compiled-in slices are its complete inputs and outputs: accessors borrow them without
+//! allocation, target filtering, feature detection, or MIR/arena state. Labels are fixed English
+//! display text; callers should match enum variants rather than parse labels or row prose.
 //!
-//! The row text and evidence strings are maintained separately from implementation. Evidence
-//! paths are not resolved here, and their continued accuracy is not verified. For executable
-//! capability policy, follow `tensor_systems_target`, `tensor_placement`, and the target services
-//! in `radix-module`, rather than treating a status row as permission to emit or run work.
+//! These records are not target admission checks, structured diagnostics, or a model/session
+//! runtime. Reading a row cannot enable a target, validate a program, load a model, or launch
+//! work. There are no fallible operations, I/O, environment probes, or mutable side tables here.
+//!
+//! Row text and evidence strings are maintained separately from implementation. Evidence is
+//! opaque display text: this module does not resolve paths, check symbols, or establish that a
+//! cited proof still applies. Its continued accuracy is not verified. Use `tensor_systems_target`
+//! for operation/target classifications, `tensor_placement` for placement policy, and target
+//! services in `radix-module` for product command capabilities. A row's presence or absence is
+//! never permission to emit or execute a program.
 
 /// One descriptive blocker category, its posture, and explanatory source pointers.
 ///
@@ -27,6 +33,10 @@ pub struct InferenceBlockerRow {
 }
 
 /// Subsystem categories used to identify blocker rows independently of display labels.
+///
+/// Equality identifies a category within this API; declaration order is not a priority or a
+/// dependency sequence. The inventory does not calculate categories from a program's tensor
+/// operations or from an installed runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceBlockerKind {
     /// Model-format parsing and materialization, distinct from compiler tensor support.
@@ -57,7 +67,9 @@ impl InferenceBlockerKind {
 
 /// Descriptive postures used by the static blocker inventory.
 ///
-/// Variants are not ordered progress states and do not enable or disable compiler routes.
+/// Variants are not ordered progress states and do not enable or disable compiler routes. In
+/// particular, delegated ownership is not evidence that the delegate implements the capability,
+/// and checked debt does not mean every operation in that category has been exercised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceBlockerStatus {
     /// Work explicitly left outside the current support claim.
@@ -99,6 +111,9 @@ pub struct InferenceNonClaim {
 }
 
 /// End-to-end inference capabilities not established by compiler building blocks alone.
+///
+/// Each variant names the scope of a non-claim, not a hard-coded rejection reason. A supported
+/// lower-level operation does not contradict an unclaimed complete runtime or model workflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceNonClaimKind {
     /// Parity with a complete llama.cpp-style model inference stack.
@@ -134,6 +149,7 @@ impl InferenceNonClaimKind {
 ///
 /// The table currently contains one row per category. Its prose and evidence are descriptive, not
 /// dynamically checked support facts; prefer [`inference_blocker_rows`] for borrowed access.
+/// Consumers needing one category should search by `category`, not rely on a fixed numeric slot.
 pub const INFERENCE_BLOCKER_ROWS: &[InferenceBlockerRow] = &[
     InferenceBlockerRow {
         category: InferenceBlockerKind::ModelLoading,
@@ -210,7 +226,8 @@ pub fn inference_blocker_rows() -> &'static [InferenceBlockerRow] {
 /// Borrow all compiled-in non-claims without allocation or capability probing.
 ///
 /// Returns [`INFERENCE_NON_CLAIMS`] unchanged, in its declared order. A missing row would not
-/// establish support for the omitted capability.
+/// establish support for the omitted capability. This is the non-claim list, not a projection of
+/// [`inference_blocker_rows`]; the two inventories have distinct categories and no index pairing.
 #[must_use]
 pub fn inference_non_claims() -> &'static [InferenceNonClaim] {
     INFERENCE_NON_CLAIMS
