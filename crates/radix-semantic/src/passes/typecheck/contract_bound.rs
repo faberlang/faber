@@ -3,24 +3,30 @@
 //! `collect.rs` supplies interface methods, ordered owner type parameters, and
 //! struct method rows. Every definition, type handle, and symbol must belong to
 //! the same resolver/type-table/interner context as the checker. Kind and arity
-//! validation filters malformed references before they enter a function's bound
-//! scope or a struct's declared-contract table; method conformance errors are
-//! diagnosed separately and do not erase declared membership.
+//! validation filters malformed references before they enter an active bound
+//! scope or a local struct's declared-contract table; it does not validate the
+//! supplied argument types or their constraints. Method conformance is checked
+//! separately, and its diagnostics do not erase declared membership.
 //!
-//! `item.rs` installs each callable's validated bounds while checking its body
-//! and restores the previous scope afterwards. `call.rs` resolves methods on a
-//! bounded parameter by substituting a contract's arguments into its signature.
+//! `item.rs` installs a callable's bounds while checking defaults and its body,
+//! then restores the previous scope on normal return. `call.rs` looks up a bounded
+//! parameter's method here, substituting contract arguments into its signature.
+//! This lookup returns a `FuncSig`, not the interface's axis/availability metadata.
 //! `generic.rs` supplies inferred or explicit witnesses after call inference;
-//! this module checks nominal membership with equal contract arguments, plus
-//! the built-in exceptions dispatched by `ordering.rs` (including closing).
-//! Structural resemblance alone is not membership, and this module does not
-//! infer witnesses or perform runtime dispatch.
+//! membership requires the declared contract identity and equal arguments, or a
+//! built-in exception dispatched by `ordering.rs` (including closing). Matching
+//! method shapes alone are insufficient. Witness inference and runtime dispatch
+//! belong elsewhere; this module neither emits dispatch code nor executes calls.
 //!
 //! Failures accumulate diagnostics rather than returning a phase-level error.
-//! Invalid references are excluded, unrecognized member lookup returns `None`,
-//! and bound failures leave known call result types available for recovery.
-//! Substitution and diagnostic formatting may intern types; recognized method
-//! calls check and annotate argument HIR. There is no file or process I/O.
+//! Invalid references are excluded from the lists built here, unrecognized member
+//! lookup returns `None`, and failed witness bounds do not poison known call result
+//! types. Substitution/formatting may intern types or fresh inference holes, and
+//! recognized method calls annotate argument HIR. Mutations are not rolled back;
+//! the diagnostic stream, not a populated table or returned type, records refusal.
+//! There is no file or process I/O. Arena handles and alias/reference chains must
+//! be valid and acyclic; invalid indices can panic, and wrapper walks have no
+//! independent cycle diagnostic.
 
 use handroll::FxHashMap;
 use radix_hir::{HirCallArg, HirTypeParam, HirTypeParamConstraint};
@@ -42,7 +48,7 @@ const ISSUE_IMPLET_MISSING_METHOD: &str = "implet_missing_method";
 /// A genus's method for an `implet` contract does not match its signature.
 const ISSUE_IMPLET_METHOD_SIGNATURE_MISMATCH: &str = "implet_method_signature_mismatch";
 
-/// A call's witness does not declare a bound contract of its parameter.
+/// A solved witness satisfies neither a declared bound nor a built-in exception.
 const ISSUE_GENERIC_TYPE_ARG_BOUND: &str = "generic_type_arg_bound";
 
 impl TypeChecker<'_> {
@@ -126,6 +132,9 @@ impl TypeChecker<'_> {
     /// A refused failable call returns `Some(error_type)`; other argument or sink
     /// diagnostics can coexist with `Some` of the resolved return type. `Some`
     /// therefore means the lookup handled this call, not that checking succeeded.
+    /// This path has no explicit generic-argument input and does not run the
+    /// general generic-call instantiator or consult interface axis/availability
+    /// metadata. Its argument checks also do not enforce explicit access markers.
     pub(super) fn check_bound_method_call(
         &mut self,
         receiver_ty: TypeId,
@@ -144,14 +153,17 @@ impl TypeChecker<'_> {
     /// Find a method through active bounds and substitute the contract's type arguments.
     ///
     /// Resolves the receiver's inference state and follows access markers and
-    /// references to a parameter in `current_generic_bounds`. The first bound in
-    /// stored order whose interface declares `name` wins; competing declarations
-    /// are not compared for ambiguity. Owner parameter names are zipped with the
-    /// bound arguments, so callers must have validated contract arity first.
+    /// references to a parameter in `current_generic_bounds`; outer aliases are
+    /// resolved too. The first bound in stored order whose interface declares
+    /// `name` wins; competing declarations are not compared for ambiguity. Owner
+    /// parameter names are zipped with the bound arguments, so callers must have
+    /// validated contract arity first. An empty bound row contributes no methods.
     ///
     /// Returns `None` on no applicable parameter, bound, or method without a
     /// diagnostic. Substitution may intern types or fresh inference variables;
-    /// it does not check arguments, visibility, or method availability.
+    /// it does not check arguments, visibility, or method availability. A missing
+    /// owner-parameter row is not diagnosed: any unbound symbol reached by
+    /// substitution can become a fresh hole instead of remaining rigid.
     pub(super) fn bound_method_signature(
         &mut self,
         receiver_ty: TypeId,
@@ -190,6 +202,7 @@ impl TypeChecker<'_> {
     /// have its struct method row collected. Missing interface rows are skipped
     /// defensively. Contract owner parameters are substituted before comparing
     /// signatures; methods are sorted by source span for local diagnostic order.
+    /// Equal or synthetic spans retain the underlying map's unspecified order.
     /// Each missing or mismatched method emits its own type-mismatch diagnostic
     /// at the owner's `span`, with genus, contract, and method names.
     ///
@@ -228,6 +241,9 @@ impl TypeChecker<'_> {
                 .unwrap_or_default();
             let contract_name = self.contract_display(contract);
             for (name, info) in rows {
+                // Keep fresh substitutions local to one method. Symbols absent
+                // from the owner's argument map must not share newly allocated
+                // inference holes across otherwise independent method checks.
                 let expected = self.substitute_func_sig(&info.sig, &mut vars.clone(), None);
                 let method = self.interner.map_or_else(
                     || "?".to_owned(),
@@ -280,9 +296,11 @@ impl TypeChecker<'_> {
     /// Requires equal value/generic parameter counts, async/generator flags,
     /// alternate-exit presence, and parameter mode/optionality/`sponte`. All
     /// parameter and result types are compared by semantic equality after
-    /// inference resolution, not by assignability or variance. Generic descriptor
-    /// contents are not compared beyond their count. Axis flags, receivers, and
-    /// visibility are not carried by `FuncSig` and are not checked here.
+    /// inference resolution, not by assignability or variance. In particular,
+    /// parameter/result types are not widened as they can be at a call boundary.
+    /// Generic descriptor contents are not compared beyond their count. Axis
+    /// flags, receivers, and visibility are not carried by `FuncSig` and are not
+    /// checked here.
     /// Keeping this separate from general call-signature compatibility preserves
     /// the additional `sponte` and generic-parameter-count checks.
     fn impled_signatures_match(&self, expected: &FuncSig, found: &FuncSig) -> bool {
@@ -371,6 +389,8 @@ impl TypeChecker<'_> {
             };
             let witness = self.resolve_inferred_type(witness);
             if self.is_infer(witness) || self.infer_union_var_of(witness).is_some() {
+                // No nominal identity is known yet. Do not turn an unresolved
+                // witness into a misleading missing-conformance diagnostic.
                 continue;
             }
             for bound in bounds {
@@ -413,12 +433,13 @@ impl TypeChecker<'_> {
 
     /// Test nominal membership in a struct's declarations or an active parameter's bounds.
     ///
-    /// Peels access markers, then looks up an enclosing parameter's bound row or
-    /// the underlying struct definition (including through references/applied
-    /// receivers). Contract identity, argument count, and inference-resolved
-    /// argument types must match exactly. Matching methods alone are insufficient.
-    /// Missing rows return false without a diagnostic; builtin exceptions are
-    /// handled by the caller.
+    /// Peels aliases and at most one access wrapper, then looks up an enclosing
+    /// parameter's bound row or the underlying struct definition (including
+    /// through further references/applied receivers). Interface-typed values do
+    /// not supply a declaration row here. Contract identity, argument count, and
+    /// inference-resolved argument types must match exactly; matching methods
+    /// alone are insufficient. Missing rows return false without a diagnostic;
+    /// built-in exceptions are handled by the caller.
     ///
     /// Struct contract arguments are compared as stored: this helper does not
     /// substitute an applied struct witness's own type arguments into them.
