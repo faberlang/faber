@@ -11,8 +11,12 @@
 //! intrinsic rows through receiver normalization in `intrinsics.rs`.
 //! Nested loops retain outer registrations; normal return restores their depth.
 //! Refusals append operand-type diagnostics and do not rewrite calls or stop
-//! body checking. There is no I/O; general mutation legality lives in `access.rs`
-//! and intrinsic admission in `intrinsics.rs`.
+//! body checking. Absence of a diagnostic proves only that this shallow rule
+//! found no forbidden call, not that the collection cannot change by another
+//! route. There is no I/O; general mutation legality lives in `access.rs` and
+//! intrinsic admission in `intrinsics.rs`. Body typing and flow changes follow
+//! `control.rs`'s loop policy; only the iteration-root registrations are scoped
+//! by this module.
 
 use super::TypeChecker;
 use crate::SemanticErrorKind;
@@ -63,7 +67,8 @@ fn changes_shape(entry: &MethodIntrinsic) -> bool {
 /// Extract a bare resolved path, also accepting the value non-null assertion wrapper.
 ///
 /// `None` means the source is outside this rule's visible-root subset; no alias
-/// or projection analysis is attempted. The path is not reclassified by kind here.
+/// or projection analysis is attempted. Only one value-assertion layer is
+/// removed; the path is not reclassified by kind or type here.
 fn iterated_def(source: &HirExpression) -> Option<DefId> {
     match &TypeChecker::method_receiver_place(source).kind {
         HirExpressionKind::Path(def_id) => Some(*def_id),
@@ -78,11 +83,15 @@ impl TypeChecker<'_> {
     /// typechecked here. Non-path sources are ignored. The saved vector depth
     /// preserves outer-loop roots, including duplicates, and is restored after
     /// `check_loop_block` returns. That helper owns flow invalidation and typing.
+    /// An empty iterator still checks the body under any enclosing loop roots;
+    /// this helper does not admit or reject the source carriers themselves.
     pub(super) fn check_loop_block_over<'s>(
         &mut self,
         sources: impl IntoIterator<Item = &'s HirExpression>,
         block: &mut HirBlock,
     ) {
+        // Keep the outer prefix so an inner loop cannot hide mutation of an
+        // outer source. Restoring by depth also preserves repeated source IDs.
         let depth = self.loop_iterated.len();
         self.loop_iterated
             .extend(sources.into_iter().filter_map(iterated_def));
@@ -97,6 +106,8 @@ impl TypeChecker<'_> {
     /// display spelling for the diagnostic. Non-path receivers and unlisted
     /// methods are ignored. A match appends one error at `span` and leaves HIR
     /// unchanged; missing name/interner metadata uses the label `value`.
+    /// Duplicate registrations do not duplicate diagnostics: membership is a
+    /// single containment test. The resolved entry, not `method`, decides refusal.
     pub(super) fn check_loop_shape_method(
         &mut self,
         place: &HirExpression,

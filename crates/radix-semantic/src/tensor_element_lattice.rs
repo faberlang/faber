@@ -12,6 +12,9 @@
 //! Helpers may extend that table and its equality caches. They do not run the generated
 //! source, emit target code, or report diagnostics. `tensor_element_lattice_test` pins pair
 //! counts; an emission-class count alone does not prove a backend accepts or executes a pair.
+//! This distinction matters for narrowing: admission describes a conversion path, not a proof
+//! that every source value fits the destination. Value checks belong to conversion lowering
+//! and the selected runtime.
 
 use super::numeric_width;
 use super::{NumericWidth, Primitive, TypeId, TypeTable};
@@ -41,8 +44,10 @@ pub struct TensorElementSpec {
 /// Ordered canonical numeric element catalog: bare `numerus`/`fractus` and non-default widths.
 ///
 /// Bare entries stand for `i64` and `f64`; their sized aliases are intentionally absent.
-/// Enumeration uses the slice order and includes identity pairs. This is not a catalog of
-/// every legal nonnumeric tensor element.
+/// Enumeration uses the slice order and includes identity pairs. It covers signed/unsigned
+/// fixed integers and binary floats other than `bf16`; decimal, unbounded, and nonnumeric
+/// elements are outside this fixture catalog, not necessarily outside the language's tensor
+/// element rules.
 pub const SPECS: &[TensorElementSpec] = &[
     TensorElementSpec {
         label: "numerus",
@@ -132,6 +137,9 @@ pub fn element_type_id(types: &mut TypeTable, spec: &TensorElementSpec) -> TypeI
 ///
 /// Interns both element types into `types` and delegates to the shared numeric-width policy.
 /// `true` establishes element compatibility only, not shape compatibility or backend support.
+/// Source and destination are ordered even when both directions happen to be allowed; do not
+/// use this as an assignability test or a value-range proof. The spec's public string fields
+/// have no effect on this query.
 pub fn conversio_allowed(
     types: &mut TypeTable,
     from: &TensorElementSpec,
@@ -177,6 +185,8 @@ pub fn conversio_source(from: &TensorElementSpec, to: &TensorElementSpec) -> Str
 /// Returns `(allowed, rejected, converts)`, where `allowed + rejected == SPECS.len().pow(2)`
 /// and `converts` counts allowed pairs with unequal element types. Populates `types` as the
 /// pair queries require; no parsing, emission, or runtime acceptance is tested here.
+/// `converts` is a subset of `allowed`, not a third disjoint outcome. All counters start at
+/// zero for each call, independently of any element types already present in `types`.
 pub fn lattice_pair_counts(types: &mut TypeTable) -> (usize, usize, usize) {
     let mut allowed = 0usize;
     let mut rejected = 0usize;

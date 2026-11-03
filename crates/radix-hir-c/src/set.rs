@@ -1,9 +1,10 @@
 //! HIR set construction and receiver-intrinsic emission for C output.
 //!
 //! `expr.rs` dispatches analyzed set receivers here with their matching type table and name
-//! catalog; `ty.rs` determines supported element classes. These routines return C operands,
+//! catalog; `ty.rs` determines admitted element classes. These routines return C operands,
 //! allocate temporary names through shared sequencing, and record runtime requirements.
-//! List/set conversions live in `conversio.rs`, iteration in `stmt.rs`, and display in `list.rs`.
+//! List/set conversions live in `conversio.rs` and display reuses `list.rs`. Direct set iteration
+//! is not implemented by the list/map statement walkers in `stmt.rs`.
 //!
 //! Sets use arena-allocated `faber_list_<elem>` objects, so ordinary binding aliases them, but
 //! mutation must use the runtime set helpers to maintain uniqueness and the membership index.
@@ -13,9 +14,11 @@
 //! receiver, and containment predicates do not mutate it.
 //!
 //! Missing types, invalid argument forms/classes, and unsupported methods return `CodegenError`.
+//! Errors do not roll back names or support requests: the enclosing emission pass is discarded.
 //! Emission only mutates emitter state and constructs text, with no file/process I/O. Generated
 //! allocation/capacity failures trap in the runtime. `lib.rs` assembles output and uses recorded
 //! allocating helpers to decide whether function signatures need the hidden arena parameter.
+//! Admission by type classification alone does not check that a runtime helper family exists.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -49,8 +52,10 @@ impl Emitter<'_> {
     /// Requires a resolved set receiver and positional, unspread, unmarked arguments.
     /// Length/emptiness carry receiver effects; helper paths sequence arguments and mark the
     /// result effectful, including pure membership/containment calls. Add returns void even
-    /// though its runtime helper reports insertion; has/delete return truth, and algebra returns
-    /// a fresh set. Deleting an absent element is false, not a trap.
+    /// though its runtime helper reports insertion; an already-present element is left alone
+    /// according to the runtime equality rule. Has/delete return truth, and algebra returns
+    /// a fresh set. Deleting an absent element is false, not a trap. Empty argument slices are
+    /// valid only for the catalogued length/emptiness operations.
     ///
     /// # Errors
     /// Rejects missing types, catalog misses, non-set receivers, unsupported operations,
@@ -77,6 +82,8 @@ impl Emitter<'_> {
         let Value::Set(elem) = set.value else {
             return Err(unsupported("method call on a value that is not a set"));
         };
+        // Arity selects a catalog entry, but is not permission to discard argument names,
+        // spreads, or access markers: these helper signatures accept only positional values.
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
@@ -144,6 +151,8 @@ impl Emitter<'_> {
         set: Operand,
         item: Operand,
     ) -> Result<String, CodegenError> {
+        // There is no separate set-helper support row. Request the list allocation facility
+        // even for has/delete so the shared runtime and arena-capable ABI are selected.
         self.support.need(Helper::List(elem, ListOp::New));
         let mut operands = [set, item];
         let prelude = self.sequence(&mut operands)?;
@@ -177,6 +186,8 @@ impl Emitter<'_> {
     /// Emit union, intersection, difference, or symmetric difference as a fresh set.
     /// The receiver must be a set of `elem`; requires exactly one other set of the same class.
     /// Operands are sequenced before the allocating helper call and the result is effectful.
+    /// This path records the set storage class, not an allocating helper requirement; allocation
+    /// discovery must therefore obtain that requirement elsewhere in the enclosing pass.
     /// Wrong arity/classes, unsupported algebra operations, and spelling errors reject.
     fn set_algebra(
         &mut self,
@@ -227,7 +238,8 @@ impl Emitter<'_> {
         let mut operands = [set, other];
         let prelude = self.sequence(&mut operands)?;
         let [set, other] = operands;
-        // `is_superset(a, b)` is `is_subset(b, a)`.
+        // Reuse subset with reversed arguments, but only after source-order sequencing: reversing
+        // the original expressions would also reverse effects in the receiver and argument.
         let (left, right) = if op == MirCollectionOp::IsSubset {
             (set.text, other.text)
         } else {

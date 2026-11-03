@@ -2005,6 +2005,10 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 message = "index shapes غير متوافقة"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "لا يمكن لامتداد موتر وقت التشغيل أن يطابق امتدادًا ثابتًا لمعلمة استدعاء"
+help = "صرّح عن الدالة المستدعاة بمعلمة عامة `<size N>` واستخدم `tf32[N]`، أو مرّر موترًا بامتداد حرفي مثل `tf32[4]`"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "cast غير صالح"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"

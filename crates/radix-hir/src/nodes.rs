@@ -533,7 +533,55 @@ pub struct HirTestMetadata {
     /// Source modifiers that affect scheduling or selection.
     pub modifiers: Vec<HirTestModifier>,
 
+    /// Half-open statement range of the authored case body within the semantic
+    /// function body. Hooks remain spliced around this range for test semantics,
+    /// while source emission writes the hooks at suite scope. `None` is for
+    /// hand-built test HIR that has no recorded hook boundary.
+    pub case_body: Option<HirTestBodyBoundary>,
+
     /// Source span of the authored test case declaration.
+    pub span: Span,
+}
+
+/// Authored test-body statement boundary in a hook-expanded test function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirTestBodyBoundary {
+    /// Inclusive index of the first authored test-body statement.
+    pub start: u32,
+
+    /// Exclusive index after the last authored test-body statement.
+    pub end: u32,
+}
+
+/// Kind of authored setup/teardown hook retained for source re-emission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirTestHookKind {
+    /// Synchronous setup hook.
+    Praepara,
+    /// Asynchronous setup hook.
+    Praeparabit,
+    /// Synchronous teardown hook.
+    Postpara,
+    /// Asynchronous teardown hook.
+    Postparabit,
+}
+
+/// Suite-scoped authored hook retained alongside semantic hook expansion.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirTestHook {
+    /// Suite nesting path that owns this hook.
+    pub suite_path: Vec<Symbol>,
+
+    /// Hook kind, including its synchronous/asynchronous distinction.
+    pub kind: HirTestHookKind,
+
+    /// Whether the source used the `omnia` marker.
+    pub all: bool,
+
+    /// Hook body used by source re-emission.
+    pub body: HirBlock,
+
+    /// Source span of the hook declaration.
     pub span: Span,
 }
 
@@ -2967,7 +3015,7 @@ pub struct HirTriviaAttachment {
 /// here shifts every later byte and no field may carry `#[serde(default)]` to
 /// suggest compatibility. A layout change is caught by the derived wire-shape
 /// hash in `radix-hir-fhir` and must ship with a `SCHEMA_VERSION` bump.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirPresentation {
     /// Every presentation owner of the unit, each keyed by its own anchor.
     pub owners: Vec<HirTriviaOwner>,
@@ -3074,6 +3122,11 @@ pub struct HirPresentation {
     /// re-sugars exactly these with the `ordo` vocabulary and member
     /// discriminants; authored `discretio` unions are unaffected.
     pub ordo_enums: Vec<HirOrdoEnum>,
+
+    /// Authored test-suite hooks, in suite and source order. The test-function
+    /// bodies retain expanded hook statements for semantic analysis; this
+    /// sidecar copy lets source emission place each hook back in its suite.
+    pub test_hooks: Vec<HirTestHook>,
 
     /// Authored qualified variant paths (`module.Union.VARIANT`) carried
     /// through lowering when the HIR retains only the resolved variant id.

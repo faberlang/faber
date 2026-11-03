@@ -10,8 +10,14 @@
 //! point back into the originating reflection. Count fields mirror their named vectors, except
 //! distinct-mode counts and the adapter's fixed three dispatch dimensions. Public fields permit
 //! manual construction, so callers must preserve these relationships; the adapter does not repair
-//! stale counts, validate byte ranges, or check device limits. Semantic type IDs still require the
-//! originating validation context, even though presentation names are owned strings.
+//! stale counts, validate byte ranges, or check device limits. Semantic type IDs and source-local
+//! IDs retain their original arena/function scope, even though presentation names are owned.
+//!
+//! Runtime-shaped counts remain sentinel values, with zero reflected bytes meaning no static
+//! minimum rather than an empty allocation. Hosts must resolve actual sizes from launch arguments
+//! and translate sparse ABI group numbers to their native API's slots; descriptor-vector indexes
+//! alone are not native binding identities. Graphics checks compare location/format/interpolation,
+//! not the full shader body, render-target compatibility, or attachment capabilities.
 //!
 //! All operations are in-memory. Fallible checks return `MirAbiError` rather than emitting a
 //! diagnostic; conversions simply copy/clone the supplied facts. No buffers, GPU objects, files, or
@@ -37,8 +43,10 @@ use super::{
 ///
 /// Groups are ordered by ABI group number, vertex inputs retain reflection order, and count fields
 /// mirror their vectors. Workgroup size, dispatch coverage, and native workgroup count are distinct
-/// facts copied from reflection, not recomputed by [`Self::webgpu_adapter`]. No device handles are
-/// owned here. Manually built plans must keep counts, indexes, and byte ranges coherent.
+/// facts copied from reflection, not recomputed by [`Self::webgpu_adapter`]. Graphics entries use
+/// neutral all-one geometry; it does not describe a draw. No device handles are owned here.
+/// Manually built plans must keep counts, indexes, and byte ranges coherent; retain the reflection
+/// for fault descriptions, opaque stage resources, and partition metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelLaunchPlan {
     /// Logical entry name copied from reflection; this is not a source-definition identity.
@@ -72,7 +80,8 @@ pub struct MirKernelLaunchPlan {
 /// Ordered bind-group layout summaries for a launch plan.
 ///
 /// Compact indexes refer to the plan's `bind_groups` vector; sparse ABI group numbers are
-/// preserved.
+/// preserved. For example, ABI groups 0 and 2 occupy compact positions 0 and 1. A native host must
+/// still use the declared group numbers, supplying any API-required gaps itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelLaunchPipelineLayout {
     /// Number of entries in `bind_group_layouts`.
@@ -200,7 +209,7 @@ pub struct MirKernelLaunchBindGroup {
     pub layout_entry_indexes: Vec<usize>,
     /// Number of entries in `layout_entry_indexes`.
     pub layout_entry_index_count: usize,
-    /// Available parameter locals in binding order, omitting `None`; not parallel to all bindings.
+    /// Available source locals in binding order, omitting `None`; not parallel to all bindings.
     pub source_locals: Vec<MirLocalId>,
     /// Number of entries in `source_locals`.
     pub source_local_count: usize,
@@ -232,7 +241,8 @@ pub struct MirKernelLaunchBindGroupLayoutEntry {
     pub resource_index: usize,
     /// ABI binding number within the group; it may differ from the compact binding index.
     pub binding: u32,
-    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
+    /// Static backing-buffer length in bytes; zero can mean no runtime-shaped ABI minimum.
+    /// Concrete allocation and binding sizes must come from host arguments in that case.
     pub buffer_byte_len: u64,
     /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
@@ -243,10 +253,11 @@ pub struct MirKernelLaunchBindGroupLayoutEntry {
     /// Storage or read-only-storage descriptor kind derived from shader access.
     pub buffer_binding_type: MirKernelBufferBindingKind,
     /// Minimum bound byte length advertised in the layout; standard plans use the full length.
+    /// Zero for runtime-shaped reflection means no static minimum, not an empty host buffer.
     pub min_binding_size: u64,
     /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
-    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
+    /// Originating function-local ID, or `None` when the resource carries no source local.
     pub source_local: Option<MirLocalId>,
     /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
@@ -370,7 +381,9 @@ impl MirPrimitiveTopology {
 
 /// Comparison predicate shared by depth and stencil tests.
 ///
-/// This is a requested host pipeline setting; no comparison is evaluated by this module.
+/// This is a requested host pipeline setting; no comparison is evaluated by this module. Depth
+/// compares incoming fragment depth with stored depth; stencil uses the host's reference and masked
+/// attachment values. Attachment format, reference values, and mask application belong to the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDepthCompareFunction {
     /// The comparison always fails.
@@ -463,7 +476,10 @@ pub struct MirStencilFaceState {
 }
 
 impl MirStencilFaceState {
-    /// Disabled stencil state: always passes, no modification.
+    /// Always-pass, keep-value stencil settings for either face.
+    ///
+    /// This does not remove a stencil attachment or choose masks; it only prevents these face
+    /// operations from rejecting fragments or modifying stored stencil values.
     pub const DISABLED: Self = Self {
         compare: MirDepthCompareFunction::Always,
         fail_op: MirStencilOp::Keep,
@@ -497,7 +513,9 @@ pub struct MirDepthStencilState {
 /// Produced by [`MirKernelReflection::graphics_pipeline_reflection`], which checks stage kinds,
 /// nonempty vertex inputs/color targets, and varying agreement. It copies per-stage resources,
 /// defaults to triangle-list topology and no depth/stencil state, and does not allocate a pipeline.
-/// Counts must remain consistent with the copied vectors when public fields are changed.
+/// Counts must remain consistent with the copied vectors when public fields are changed. Input
+/// layouts, varying records, output records, entry names, and provenance remain on the original
+/// reflections; hosts must retain them when assembling the actual pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirGraphicsPipelineReflection {
     /// Color attachment formats in target order; the constructor requires a nonempty list.
@@ -592,7 +610,9 @@ impl MirGraphicsPipelineReflection {
 /// `binding_index` is compact within a group, `resource_index` addresses reflection resources, and
 /// `binding` is the ABI number. Type IDs require the originating validation arena. Construction via
 /// `MirKernelReflection::launch_plan` uses the reflected byte length for allocation/binding/minimum
-/// sizes, sets offset zero, and disables dynamic offsets; no host buffer is allocated.
+/// sizes, sets offset zero, and disables dynamic offsets; no host buffer is allocated. A
+/// runtime-shaped resource retains its count sentinel and zero static byte length: the host must
+/// replace that size description with launch-time facts before binding a concrete buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelLaunchBinding {
     /// Zero-based position within this group's binding vector, not the ABI binding number.
@@ -619,19 +639,22 @@ pub struct MirKernelLaunchBinding {
     pub element_layout: MirScalarLayout,
     /// ABI byte width per reflected element, including packed vector/record widths.
     pub element_byte_width: u16,
-    /// Number of reflected elements in the resource; not a byte length or thread count.
+    /// Cell count, or `RUNTIME_SHAPED_ELEMENT_COUNT` for a launch-time extent.
+    /// Test for the sentinel before arithmetic; this is not a byte length or thread count.
     pub element_count: u64,
-    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
+    /// Static backing-buffer length in bytes; zero can mean no runtime-shaped ABI minimum.
+    /// Concrete allocation and binding sizes must come from host arguments in that case.
     pub buffer_byte_len: u64,
     /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
     /// Length in bytes of the bound range; standard plans use the full reflected byte length.
     pub binding_byte_len: u64,
     /// Minimum bound byte length advertised in the layout; standard plans use the full length.
+    /// Zero for runtime-shaped reflection means no static minimum, not an empty host buffer.
     pub min_binding_size: u64,
     /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
-    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
+    /// Originating function-local ID, or `None` when the resource carries no source local.
     pub source_local: Option<MirLocalId>,
     /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
@@ -640,9 +663,10 @@ pub struct MirKernelLaunchBinding {
 /// WebGPU-shaped, handle-free descriptors projected from a launch plan.
 ///
 /// Vectors follow plan group and vertex-input order. Index lists identify matching descriptors;
-/// counts copied from the plan are not revalidated. Dispatch always has three dimensions, including
-/// unit or zero dimensions. This data is suitable for serialization/adaptation, not itself a WebGPU
-/// pipeline, resource allocation, or device-support guarantee.
+/// counts copied from the plan are not revalidated. Dispatch always retains three dimensions,
+/// including unit or zero dimensions. This is an ordinary Rust data model with no serialization
+/// implementation here; a consumer can encode or adapt it. It is not itself a WebGPU pipeline,
+/// resource allocation, or device-support guarantee.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirWebGpuLaunchAdapter {
     /// Compact bind-group layout references projected from the plan's pipeline layout.
@@ -715,7 +739,8 @@ pub struct MirWebGpuBindGroupLayoutEntryDescriptor {
     pub binding: u32,
     /// Zero-based position within this group's binding vector, not the ABI binding number.
     pub binding_index: usize,
-    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
+    /// Static backing-buffer length in bytes; zero can mean no runtime-shaped ABI minimum.
+    /// Concrete allocation and binding sizes must come from host arguments in that case.
     pub buffer_byte_len: u64,
     /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
@@ -728,12 +753,13 @@ pub struct MirWebGpuBindGroupLayoutEntryDescriptor {
     /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
     /// Minimum bound byte length advertised in the layout; standard plans use the full length.
+    /// Zero for runtime-shaped reflection means no static minimum, not an empty host buffer.
     pub min_binding_size: u64,
     /// Zero-based index into the originating `MirKernelReflection::resources` vector.
     pub resource_index: usize,
     /// Zero-based entry position within this group's layout vector.
     pub layout_entry_index: usize,
-    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
+    /// Originating function-local ID, or `None` when the resource carries no source local.
     pub source_local: Option<MirLocalId>,
     /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
@@ -779,7 +805,8 @@ pub struct MirWebGpuBindGroupEntryDescriptor {
     pub element_layout: MirScalarLayout,
     /// ABI byte width per reflected element, including packed vector/record widths.
     pub element_byte_width: u16,
-    /// Number of reflected elements in the resource; not a byte length or thread count.
+    /// Cell count, or `RUNTIME_SHAPED_ELEMENT_COUNT` for a launch-time extent.
+    /// Test for the sentinel before arithmetic; this is not a byte length or thread count.
     pub element_count: u64,
     /// Zero-based index into the originating `MirKernelReflection::resources` vector.
     pub resource_index: usize,
@@ -787,17 +814,19 @@ pub struct MirWebGpuBindGroupEntryDescriptor {
     pub binding_index: usize,
     /// Storage or read-only-storage kind copied from the launch binding/layout entry.
     pub buffer_type: MirKernelBufferBindingKind,
-    /// Backing-buffer length in bytes from resource reflection; not an allocation handle.
+    /// Static backing-buffer length in bytes; zero can mean no runtime-shaped ABI minimum.
+    /// Concrete allocation and binding sizes must come from host arguments in that case.
     pub buffer_byte_len: u64,
     /// Fixed byte offset into the backing buffer; standard launch plans use zero.
     pub buffer_byte_offset: u64,
     /// Length in bytes of the bound range; standard plans use the full reflected byte length.
     pub binding_byte_len: u64,
     /// Minimum bound byte length advertised in the layout; standard plans use the full length.
+    /// Zero for runtime-shaped reflection means no static minimum, not an empty host buffer.
     pub min_binding_size: u64,
     /// Whether the layout requests a host-supplied dynamic offset; no value is stored here.
     pub has_dynamic_offset: bool,
-    /// Parameter local in the declaring function, or `None` for a resource without a parameter.
+    /// Originating function-local ID, or `None` when the resource carries no source local.
     pub source_local: Option<MirLocalId>,
     /// Owned source name if available; `None` when no name was supplied, even for a real parameter.
     pub source_name: Option<String>,
@@ -936,8 +965,9 @@ pub(crate) fn validate_fragment_output_locations(
 /// Require both stages to expose the same varying locations, formats, and interpolation modes.
 ///
 /// The caller must provide vertex/fragment reflections with unique varying locations; this function
-/// checks neither stage tags nor duplicates. Two empty lists are consistent. No type resolution or
-/// resource comparison is performed, and neither reflection is mutated.
+/// checks neither stage tags nor duplicates. Two empty lists are consistent. Roles and source names
+/// are not compared, and list order may differ between stages. No type resolution or resource
+/// comparison is performed, and neither reflection is mutated.
 ///
 /// # Errors
 ///
@@ -949,6 +979,8 @@ pub fn validate_varying_consistency(
     vertex: &MirKernelReflection,
     fragment: &MirKernelReflection,
 ) -> Result<(), MirAbiError> {
+    // A matching location alone cannot justify a connection: format and interpolation must agree
+    // so the host does not link incompatible vertex outputs and fragment inputs.
     for fragment_varying in &fragment.varyings {
         let Some(vertex_varying) = vertex
             .varyings
@@ -1020,6 +1052,10 @@ impl MirKernelLaunchPlan {
     /// vectors. The caller must keep the public plan internally consistent, since this conversion
     /// neither validates nor repairs mismatched counts/indexes or unsupported device features.
     /// Strings and vectors are cloned/allocated; no GPU objects, files, or processes are created.
+    /// Empty plan vectors stay empty, and sparse group numbers do not cause placeholder layouts
+    /// to be inserted. Entry name, top-level stage, effective workgroup size, and builtin
+    /// dependencies are not included in the adapter; retain the plan for those facts. Zero
+    /// runtime-shaped byte lengths are copied verbatim, not replaced with host argument sizes.
     pub fn webgpu_adapter(&self) -> MirWebGpuLaunchAdapter {
         let bind_group_indexes = self
             .bind_groups
@@ -1255,8 +1291,9 @@ pub(crate) fn layout_entry_for_launch_binding(
 /// Delegates to [`collection_op_workgroup_count`]: a body containing dense, quantized, or grouped
 /// matmul treats `dispatch_size` as a tile/workgroup grid and returns it unchanged. All other
 /// bodies use componentwise `ceil(dispatch_size / effective)`, including reductions whose dispatch
-/// stores element coverage. An elementwise launch with effective size one therefore keeps its
-/// thread count as its workgroup count.
+/// stores element coverage. Classification scans stored statements, including unreachable blocks,
+/// but not callee bodies; a matmul call only inside a callee does not select tile-grid semantics.
+/// An elementwise launch with effective size one keeps its thread count as its workgroup count.
 ///
 /// Callers must supply dispatch units consistent with the function family. Zero effective
 /// dimensions are defensively treated as one by the delegate, not rejected; zero dispatch

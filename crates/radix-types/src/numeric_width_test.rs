@@ -90,6 +90,31 @@ fn lista_sugar_width_marker_strips_l_prefix() {
 }
 
 #[test]
+fn lista_sugar_accepts_bits_without_extending_other_prefixes() {
+    for marker in ["b8", "b16", "b32", "b64"] {
+        let short = format!("l{marker}");
+        assert_eq!(lista_sugar_width_marker(&short), Some(marker));
+        assert!(is_numeric_width_type_sugar(&short));
+        assert!(is_numeric_width_type_sugar(marker));
+        assert!(standalone_width_type(marker).is_none());
+        for (prefix, recognize) in [
+            ('t', tensor_sugar_width_marker as fn(&str) -> Option<&str>),
+            ('s', sparsa_sugar_width_marker),
+            ('v', vector_sugar_width_marker),
+            ('m', matrix_sugar_width_marker),
+        ] {
+            let other = format!("{prefix}{marker}");
+            assert_eq!(recognize(&other), None, "{other}");
+            assert!(!is_numeric_width_type_sugar(&other), "{other}");
+        }
+    }
+    for unknown in ["lb7", "lb128", "lB8", "llb8", "linf"] {
+        assert_eq!(lista_sugar_width_marker(unknown), None);
+        assert!(!is_numeric_width_type_sugar(unknown));
+    }
+}
+
+#[test]
 fn parses_signed_and_unsigned_numerus_widths() {
     for (marker, expected) in [
         ("i8", NumericWidth::I8),

@@ -7,16 +7,21 @@
 //! so it does not certify the source graph or validate all manifest policy.
 //!
 //! Callers should supply absolute paths resolved at the product boundary. This
-//! module normalizes lexically, but does not enforce absoluteness or choose a
-//! resolution base. The diagnostic `base` argument explains an earlier product
-//! resolution; it is not used to join the input. Relative filesystem probes use
-//! process CWD. Manifest source/entry members use `member_path` containment
-//! checks; template paths deliberately may escape the package root.
+//! module normalizes lexically (discarding leading `..` components), but does
+//! not enforce absoluteness or choose a resolution base. The diagnostic `base`
+//! argument explains an earlier product resolution; it is not used to join the
+//! input. Relative filesystem probes use process CWD. Declared members normally
+//! use `member_path` containment checks that canonicalize existing ancestors;
+//! the `"."` source root is returned directly. Paths retain the root's
+//! lexical spelling. Explicit file overrides are not containment-checked here,
+//! and template paths deliberately may escape the package root.
 //!
 //! Missing inputs and invalid compiler metadata return diagnostics. Discovery
 //! neither creates build directories nor verifies that the selected entry exists;
 //! a library without an entry uses its source directory as the graph anchor.
-//! Product-specific policy enters later through `AnalysisSeams` in `analyze`.
+//! Source loading in `analyze` checks the chosen entry; import resolution uses
+//! the retained roots/templates. Product-specific policy enters later through
+//! `AnalysisSeams` in `analyze`. No source is parsed and no tools are launched here.
 
 use std::path::{Path, PathBuf};
 
@@ -33,19 +38,25 @@ use crate::paths::normalize_path;
 ///
 /// The compiler keeps package discovery separate from build layout discovery:
 /// this type describes the Faber source graph only, not the generated Cargo
-/// crate that may later be emitted under `target/faber/`.
+/// crate that may later be emitted under `target/faber/`. Paths are lexical,
+/// not canonical filesystem identities. Public fields also allow construction
+/// without discovery; such a value carries no manifest-validation proof.
 #[derive(Clone, Debug)]
 pub struct PackageSpec {
     /// Directory containing `faber.toml`, or the legacy package root.
+    /// Discovery normalizes its spelling without resolving symlinks.
     pub package_root: PathBuf,
     /// Root used for default module segments; frontmatter groups can override them.
     /// Discovery does not require this directory to exist.
     pub source_root: PathBuf,
     /// Selected source file, or `source_root` for a manifest library without an entry.
-    /// Explicit file input overrides the manifest entry; existence is checked by loading.
+    /// Explicit file input overrides the manifest entry without checking source-root
+    /// membership; declared entries must stay inside the package, not necessarily
+    /// inside `source_root`. Existence is checked by loading.
     pub entry: PathBuf,
-    /// Import templates (`§name/rest`) resolved relative to `package_root`.
-    /// Empty means no templates; values may name missing paths or escape the root.
+    /// Import templates (`§name/rest`) joined to `package_root` and normalized.
+    /// Keys are retained as authored without validation here. Empty means no
+    /// templates; values may name missing paths or escape the root.
     pub templates: std::collections::BTreeMap<String, PathBuf>,
     /// Whether discovery read and compiler-validated `package_root/faber.toml`.
     /// This does not imply product-policy validation. Only legacy manifestless
@@ -195,9 +206,12 @@ fn missing_package_path_diagnostic(path: &Path, base: &Path) -> Box<Diagnostic> 
 /// Decide whether an input has package-shaped routing before full discovery.
 ///
 /// Returns true for any path named `faber.toml` (even missing), existing
-/// directories, and existing files with an ancestor manifest. This performs
-/// filesystem probes, not manifest parsing or source validation. False does not
-/// mean invalid source: a standalone file is still accepted by `discover_package`.
+/// directories, and existing files with an ancestor manifest. A directory probe
+/// does not search ancestors: a directory without its own manifest still takes
+/// legacy directory routing. File lookup takes the nearest existing manifest,
+/// without testing its readability. This performs filesystem probes, not
+/// manifest parsing or source validation. False does not mean invalid source:
+/// a standalone file is still accepted by `discover_package`.
 #[must_use]
 pub fn is_manifest_backed_or_directory_package_input(input: &Path) -> bool {
     let input = normalize_path(input);
@@ -239,7 +253,10 @@ pub fn discover_package(input: &Path) -> PackageDiscoveryResult {
 /// Without a manifest, a directory uses `<directory>/main.fab`; a file uses
 /// itself and its parent as both roots. These fallback specs have no templates.
 /// Entry existence and membership under the source root are not checked here for
-/// explicit files. No source text is parsed, and no directories are created.
+/// explicit files. No source extension is required; any existing non-directory
+/// input other than `faber.toml` takes file routing. A missing entry in a directory
+/// fallback is left for source loading. No source text is parsed, and no
+/// directories are created.
 ///
 /// # Errors
 /// Returns the first missing-input, manifest read/parse/validation, containment,
@@ -344,9 +361,11 @@ fn read_validated_manifest(
 /// Compiler-view manifest validation for discovery.
 ///
 /// Check identity/provider spelling, the supported source-root set, entry/build
-/// posture, and target tables before resolving member paths. Returns the first
-/// failure without reading source files. Product-only device, formatting,
-/// dispatch, and locale policy belongs to the caller's manifest validator.
+/// posture, and target tables before resolving member paths. Versions and
+/// editions are checked for nonemptiness, not interpreted as version ranges or
+/// supported-edition sets. Returns the first failure without reading source
+/// files. Product-only device, formatting, dispatch, and locale policy belongs
+/// to the caller's manifest validator.
 fn validate_compiler_manifest(
     manifest: &FaberManifest,
     path: &Path,
@@ -472,7 +491,9 @@ fn validate_binary_build(manifest: &FaberManifest, path: &Path) -> Result<(), Bo
 }
 
 /// Libraries require provider metadata and a nonempty list of recognized targets.
-/// This validates declaration shape, not that every listed target can build the graph.
+/// This validates declaration shape, not that every listed target can build the
+/// graph. An optional entry and a singular `build.target` are not rejected here;
+/// only library targets in `build.targets` are checked by this helper.
 fn validate_library_build(manifest: &FaberManifest, path: &Path) -> Result<(), Box<Diagnostic>> {
     if manifest.library.is_none() {
         return Err(Box::new(
@@ -518,6 +539,8 @@ fn is_valid_provider_segment(segment: &str) -> bool {
 
 /// Resolve named import mounts without the source-member containment restriction.
 /// Values must be nonempty relative paths; targets need not exist at discovery time.
+/// Names and raw nonempty path strings are retained without trimming. No symlink
+/// containment proof is attempted for these deliberately external-capable mounts.
 fn resolve_path_templates(
     package_root: &Path,
     templates: &std::collections::BTreeMap<String, String>,
@@ -554,14 +577,24 @@ fn resolve_path_templates(
 
 /// Resolve `[paths].source` to a source root inside the package.
 ///
-/// The supported set is `"src"` (default) and `"."` (the package root). `"."`
-/// is the package root itself, so it short-circuits the member-path machinery
-/// (a bare `CurDir` normalizes to an empty path, which `resolve_package_member`
-/// correctly rejects as naming nothing). All other values are rejected earlier
-/// by `validate_compiler_manifest`.
+/// Normal discovery first restricts the manifest value to `"src"` (default) or
+/// `"."` in `validate_compiler_manifest`. This public helper does not enforce that
+/// set: direct callers can resolve any path accepted by `resolve_package_member`.
+/// Except for the trimmed `"."` case, the path string is passed through untrimmed.
+/// `manifest_path` locates member-shape diagnostics; I/O diagnostics can instead
+/// name the root or failing ancestor.
+///
+/// `"."` returns `package_root` unchanged without probing or canonicalizing it.
+/// A bare current-directory member would otherwise normalize to an empty path
+/// and be rejected as naming nothing. Other values use the canonical containment
+/// check but return paths spelled under the supplied root. The source root need
+/// not exist, and no directory is created.
+///
 /// # Errors
-/// Returns member-path diagnostics for empty/escaping paths, failed root or
-/// ancestor canonicalization, or symlink escape. Does not create the source root.
+///
+/// For non-`.` values, returns member-path diagnostics for empty, absolute, or
+/// escaping paths, failed root/ancestor canonicalization, or symlink escape.
+/// The `"."` shortcut itself cannot return a diagnostic.
 pub fn resolve_source_root(
     package_root: &Path,
     source: &str,
@@ -576,6 +609,8 @@ pub fn resolve_source_root(
 /// Resolve entry relative to the declared source root, not the package root alone.
 /// Absolute entries deliberately reach member validation so they receive its
 /// absolute-path diagnostic instead of bypassing containment via `Path::join`.
+/// Containment applies to the joined package-relative path: `src/../other.fab`
+/// may leave the source root while still remaining a valid package member.
 fn manifest_entry_path(
     package_root: &Path,
     source: &str,

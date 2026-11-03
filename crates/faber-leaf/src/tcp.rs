@@ -3,7 +3,9 @@
 //! Positional `Arg` values open resources or address this module's process-global integer handle
 //! table. Norma socket/listener values carry only ids; the table owns the OS resources and TLS
 //! state. Replies contain ids, bytes, endpoint records, or unit; host failures become
-//! [`LeafError`]. Handle ids are opaque, not file descriptors, and have no ownership behavior when
+//! [`LeafError`]. No compiler arenas or runtime response frames enter this module: host adapters
+//! supply/consume the value carriers, and the Norma wrappers interpret records and EOF.
+//! Handle ids are opaque, not file descriptors, and have no ownership behavior when
 //! copied or dropped. Callers must supply an id from the correct leaf and close it explicitly or
 //! arrange a quiescent reset. TLS setup constructs state but does not finish a handshake.
 //!
@@ -61,6 +63,8 @@ enum Handle {
 }
 
 /// Lazily initialize the table and recover poisoned ownership state for subsequent callers.
+/// This lock protects table membership only, not the duration of an operation on a removed
+/// stream. Callbacks must not re-enter the table; most blocking I/O uses owned state outside it.
 fn with_handles<T>(f: impl FnOnce(&mut HashMap<i64, Handle>) -> T) -> T {
     let mut guard = match HANDLES.lock() {
         Ok(guard) => guard,
@@ -84,6 +88,8 @@ fn insert_handle(handle: Handle) -> i64 {
 /// failures. It does not cancel an accept using a cloned listener or I/O using a removed stream;
 /// those operations may publish handles afterward. Call only where users are quiescent. Already
 /// closed ids remain absent; callers must not reuse an old id as if reset opened a new resource.
+/// Reset drops stored TLS state directly, unlike `claude`'s best-effort flush; neither path sends
+/// an explicit TLS close-notify or restores an execution's prior network effects.
 pub fn reset_handles() {
     with_handles(HashMap::clear);
 }
@@ -106,7 +112,9 @@ pub(crate) const ROUTES: &[&str] = &[
     "caelum:locus",
 ];
 
-/// Whether `route` belongs to this leaf. Pure name lookup; opens no socket.
+/// Whether `route` is an exact, case-sensitive registered TCP name; opens no socket.
+///
+/// This does not validate an opener, check handle membership, or establish TLS availability.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
@@ -118,9 +126,13 @@ pub fn is_route(route: &str) -> bool {
 /// requests an ephemeral port. Both optional text paths enable TLS, neither selects plaintext,
 /// and only one is invalid. Non-text optional slots count as absent. `necte(host, port, secure?)`
 /// opens a stream, requiring port 1 through 65535; boolean true or a nonzero integer enables TLS.
-/// Other secure-slot values select plaintext. `accipe(listener_id)` returns a new stream id,
-/// leaving the listener open. Plain streams carry bytes without message boundaries; a read may
-/// split one write or combine several writes. TLS does not change this byte-stream contract.
+/// Other secure-slot values select plaintext, so callers requiring TLS must supply a correctly
+/// typed true/nonzero value rather than rely on a malformed slot being rejected.
+/// `accipe(listener_id)` returns a new stream id, leaving the listener open. Plain streams carry
+/// bytes without message boundaries; a read may split one write or combine several writes.
+/// TLS does not change this byte-stream contract. A secure connect/accept result proves only
+/// TCP establishment and TLS-state construction; the handshake is deferred to stream I/O.
+/// Clients therefore verify the server later; servers do not authenticate client certificates.
 ///
 /// `hauri(id, limit?)` returns a single possibly short byte read, with empty bytes for EOF.
 /// Missing, non-integer, or nonpositive limits select 65536 bytes; positive limits have no policy
@@ -137,8 +149,10 @@ pub fn is_route(route: &str) -> bool {
 ///
 /// Known routes return `Some(Err(_))` for missing/wrong required arguments, invalid ports,
 /// resource-kind mismatches, unknown ids except on close, malformed PEM/TLS setup, or OS I/O
-/// failures. TLS authentication errors can surface on first read/write. A failed write can have
-/// emitted a prefix; read/write errors restore the handle. Close suppresses shutdown/flush errors.
+/// failures. TLS authentication errors can surface on first read/write; they do not trigger a
+/// plaintext retry. A failed write can have emitted a prefix; read/write errors restore the handle.
+/// Close suppresses shutdown/flush errors. Socket timeout classification follows the host I/O
+/// kind: `TimedOut` is preserved, while `WouldBlock` becomes the generic `Io` category.
 ///
 /// # Panics
 ///
@@ -221,6 +235,8 @@ fn optional_bool(args: &[Arg], index: usize) -> bool {
 
 /// Bind first, then build optional TLS configuration; later errors drop the unregistered socket.
 /// Port zero is accepted here so callers can query an OS-selected port through `portus`.
+/// A successful TLS listener retains parsed credentials, not file paths to be reread on accept;
+/// changing the PEM files afterward does not rotate that listener's configuration.
 fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:ausculta";
     let port = expect_int(ROUTE, args, 0, "port")?;
@@ -369,8 +385,9 @@ fn read_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Remove a stream for the duration of one blocking call. A listener goes back
-/// into the table and is reported as such. The caller must restore a successful result with
-/// `put_handle`; while absent, other routes cannot distinguish in-flight I/O from a closed id.
+/// into the table and is reported as such. A caller receiving `Ok(handle)` must restore it with
+/// `put_handle` on both ordinary success and error; while absent, other routes cannot distinguish
+/// in-flight I/O from a closed id.
 fn take_stream(id: i64, route: &'static str) -> Result<Handle, LeafError> {
     with_handles(|map| match map.remove(&id) {
         Some(handle @ (Handle::Stream(_) | Handle::TlsClient(_) | Handle::TlsServer(_))) => {
@@ -474,6 +491,8 @@ fn local(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Inspect the underlying TCP socket for both plain and TLS streams; listeners are invalid.
+/// Address queries do not drive a TLS handshake or establish that the peer has authenticated.
+/// The map's `host` is a numeric address without IPv6 brackets, separate from the integer `port`.
 fn endpoint_of(args: &[Arg], route: &'static str, remote: bool) -> Result<Reply, LeafError> {
     let id = expect_int(route, args, 0, "id")?;
     with_handles(|map| {
@@ -534,6 +553,8 @@ fn client_config() -> Arc<ClientConfig> {
 /// Read PEM credentials and construct a server config without client authentication.
 /// File errors preserve the relevant path; PEM errors are invalid arguments, while rustls config
 /// rejection is unavailable. The config owns parsed bytes and does not keep either file open.
+/// Certificates retain PEM order for the leaf-plus-chain input to rustls; the first private key
+/// found by `rustls_pemfile` is used. No trust roots for authenticating clients are installed.
 fn server_config(cert_path: &str, key_path: &str) -> Result<Arc<ServerConfig>, LeafError> {
     const ROUTE: &str = "caelum:ausculta";
     install_ring();

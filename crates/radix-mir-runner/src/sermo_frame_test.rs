@@ -216,7 +216,7 @@ fn database_fault_args_reconstruct_complete_dynamic_record() {
     let facts = crate::sermo::database_error_facts(&Value::Map(Rc::new(RefCell::new(fields))))
         .expect("database fault record");
     let value = crate::failure_channel_value(
-        &Primitive::Valor,
+        Primitive::Valor,
         None,
         Some(facts),
         "database failure".to_owned(),

@@ -1,35 +1,40 @@
 //! Eligibility and dependency analysis for `praefixum { … }` build-time initializers.
 //!
-//! This pass discovers module constants, genus field defaults and block-local sites, checks
-//! forbidden effects and dependence on enclosing bindings or type parameters, and orders sites by
-//! their static reads. Lowering owns legal placement and body construction; typechecking owns the
-//! result type. Execution and literal substitution live in
-//! `crates/radix-module/src/driver/praefixum.rs`; its `praefixum_run.rs` companion owns MIR
-//! lowering and runner invocation.
+//! This pass discovers module constants, genus field defaults and local sites, checks forbidden
+//! effects and dependence on enclosing bindings or type parameters, and orders sites by their
+//! static reads. `lower/insere.rs` owns legal placement and construction of `Praefixum(Block)`;
+//! typechecking owns the result type. Execution and literal substitution live in
+//! `crates/radix-module/src/driver/praefixum.rs`; its `praefixum_run.rs` companion invokes
+//! HIR-to-MIR lowering, validation and the runner.
 //!
 //! The semantic coordinator calls [`check`] after typechecking and ordinary constant folding in
 //! [`crate::passes::statica`]. Queries borrow resolved HIR and its matching `TypeTable`;
 //! diagnostics and spelled call chains also require the matching `Interner`. Definition IDs must
 //! be unique within the module, and type IDs and symbols must address those companion arenas.
-//! These queries do not validate arena membership or repair missing type information.
+//! Receiver aliases must terminate. These queries do not validate arena membership, repair missing
+//! type information or return a persistent admission token; results describe the supplied HIR.
 //!
 //! [`check`] returns SEM064 issues for effects, local captures and enclosing type parameters, plus
 //! SEM007 `constant_cycle` for cyclic static dependencies reachable from a site. It accumulates
 //! diagnostics rather than stopping analysis. [`evaluation_order`] returns only `praefixum` sites,
 //! with their dependencies first, while following ordinary static initializers as intermediate
 //! nodes. A containing function depends on each local site even if it never reads the local's name.
+//! Call recursion alone is not a static cycle, nor does an acyclic static graph prove termination.
 //!
 //! The effect walk rejects `ad`, await forms, async functions, bodyless functions, input and output
-//! in the bodies it inspects. It follows local named function references conservatively, including
-//! function values, and recognizes nominal-struct methods through receiver types and aliases. It
-//! does not resolve arbitrary dynamic-call targets. Imports are outside the local check:
-//! [`imported_references`] exposes namespace members and foreign methods, and [`function_effect`]
-//! incorporates answers from [`ImportedEffects`]. An unavailable answer stays unproven, never pure;
-//! callers must supply cross-module admission before evaluating an imported dependency.
+//! in the bodies it inspects. It follows module-defined function references conservatively,
+//! including function values, and recognizes nominal-struct methods through receiver types and
+//! aliases. It does not resolve arbitrary dynamic-call targets. Imports are outside the local
+//! check: [`imported_references`] exposes namespace members and foreign methods, and
+//! [`function_effect`] incorporates answers from [`ImportedEffects`]. An unavailable answer stays
+//! unproven, never pure; callers must supply cross-module admission before evaluating an imported
+//! dependency. Static reads order separate initializers; they do not inline their effects into the
+//! referring body's effect search.
 //!
-//! All HIR, type and symbol inputs remain unchanged. Graphs, cloned local initializers and caches
-//! are temporary to each query; errors are returned as data. This module performs no file I/O,
-//! launches no processes and executes no initializer. Import callbacks may have their own effects.
+//! All HIR, type and symbol inputs remain unchanged; no output side table must accompany them.
+//! Graphs, cloned local initializers and caches are temporary to each query; errors are returned as
+//! data. This module performs no file I/O, launches no processes and executes no initializer.
+//! Import callbacks may have their own effects.
 
 use crate::{SemanticError, SemanticErrorKind, Type, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
@@ -46,8 +51,7 @@ use std::collections::VecDeque;
 const ISSUE_FORBIDDEN: &str = "praefixum_forbidden";
 const ISSUE_CYCLE: &str = "constant_cycle";
 const ISSUE_CAPTURES_LOCAL: &str = "praefixum_captures_local";
-/// Canonical spelling of the receiver in a capture issue, as other fixed
-/// keyword arguments here (`effect`) are canonical.
+/// Canonical receiver spelling used in capture diagnostics, independent of the reader's locale.
 const RECEIVER_NAME: &str = "ego";
 const ISSUE_TYPE_PARAMETER: &str = "praefixum_type_parameter";
 
@@ -60,6 +64,7 @@ pub enum PraefixumSiteKind {
     /// A module constant: `fixum T X = praefixum { … }`.
     Constant,
     /// A genus field default (`fixum` constant, `sit` or `varia`).
+    /// The site identifies the field declaration, not an individual instance of the genus.
     Field,
     /// A block-level constant inside a function, method, closure or entry block.
     /// Its initializer must stand alone because evaluation supplies no enclosing stack frame.
@@ -70,10 +75,12 @@ pub enum PraefixumSiteKind {
 ///
 /// This is a descriptor, not an owned initializer or an admission result. Keep the source module
 /// and its interner with it: definition IDs and name symbols are not cross-module identities.
+/// The descriptor is a snapshot; rediscover sites after changing initializer ownership or shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PraefixumSite {
     /// The site's binding definition: the constant item, genus field or block-local binding.
-    /// Later evaluation uses this ID, not the spelling, to find the initializer to replace.
+    /// Later evaluation uses this ID, not the spelling or the expression's `HirId`, to find the
+    /// initializer to replace.
     pub def_id: DefId,
     /// Binding name in the source module's interner, used for diagnostics.
     pub name: Symbol,
@@ -84,6 +91,10 @@ pub struct PraefixumSite {
 }
 
 /// Discover every initializer with an outer `Praefixum` node, without checking eligibility.
+///
+/// Supply lowered HIR whose definition IDs distinguish all bindings. No type table or interner is
+/// needed because discovery neither inspects types nor resolves names. Placement legality belongs
+/// to lowering: this query recognizes the wrapper, not the binding's source syntax.
 ///
 /// Module constants and genus field defaults come first in item/field order, followed by local
 /// sites from declaration-body walks and then the entry block. Within a body, nested sites precede
@@ -154,6 +165,7 @@ struct Root {
 
 /// A local site's descriptor and owned initializer, paired with its enclosing binding inventory.
 struct LocalSite {
+    /// Binding identity and span retained independently of the cloned expression.
     site: PraefixumSite,
     /// The `Praefixum` initializer expression (cloned out of the module).
     init: HirExpression,
@@ -164,13 +176,20 @@ struct LocalSite {
 /// Shared capture context and post-order local sites; roots without sites are not retained.
 #[derive(Default)]
 struct LocalScan {
+    /// Capture inventories shared by sites of the same enclosing declaration or entry body.
     roots: Vec<Root>,
+    /// Sites in discovery order; each `root` index addresses this scan's `roots` vector.
     sites: Vec<LocalSite>,
 }
 
 /// Collects the bindings of one root and its local sites, innermost first.
+///
+/// Unlike effect collection, discovery must enter a nested site: it is independently evaluated and
+/// needs the enclosing root's complete binding inventory for its own capture check.
 struct RootWalk {
+    /// Introduced definitions across the whole walk, not just those preceding a site in source.
     bindings: FxHashMap<DefId, Symbol>,
+    /// Post-order site descriptors paired with initializer snapshots.
     found: Vec<(PraefixumSite, HirExpression)>,
 }
 
@@ -231,6 +250,7 @@ impl LocalScan {
 ///
 /// Methods inherit both genus and method type parameters, while fields inherit only the genus's.
 /// Closures remain in the enclosing root so their parameters are also visible to capture checks.
+/// Function walks include parameter defaults; other item kinds and item annotations are not roots.
 fn scan_locals(hir: &HirModule) -> LocalScan {
     let mut scan = LocalScan::default();
     for item in &hir.items {
@@ -288,8 +308,11 @@ fn is_praefixum(expr: &HirExpression) -> bool {
 /// a direct violation keeps its expression span. `praefixum_captures_local` and
 /// `praefixum_type_parameter` issues follow, at most one of each per checked body, then at most one
 /// `constant_cycle` issue. Captures include earlier compile-time locals and the method receiver;
-/// type checks also cover `praefixum` field defaults in generic genera. Diagnostics are returned,
-/// not emitted.
+/// type checks also cover `praefixum` field defaults in generic genera. Capture issues carry
+/// `name` and `captured`; type-parameter issues carry `name` and `param`. Both use the
+/// initializer's span. A cycle carries the outer site's `name` and span, not a reconstructed path.
+/// Diagnostics are returned, not emitted, and later checks still run after an effect is found.
+/// All body walks are structural: unreachable branches and closure bodies can contribute issues.
 ///
 /// # Panics
 ///
@@ -337,8 +360,10 @@ pub fn check(hir: &HirModule, types: &TypeTable, interner: &Interner) -> Vec<Sem
 /// Collect definitions, value paths and enclosing type-parameter dependence within one initializer.
 ///
 /// The full subtree is visited before comparing bindings, so its own declarations are not treated
-/// as captures even when nested inside closures or other local sites.
+/// as captures even when nested inside closures or other local sites. This walk does not chase
+/// callees: it compares resolved paths and inspected types with the enclosing root's inventory.
 struct BodyWalk<'a> {
+    /// Matching arena for local annotations, expression types and explicit call type arguments.
     types: &'a TypeTable,
     /// Named function definitions whose signatures carry their own, not enclosing, parameters.
     functions: &'a FxHashSet<DefId>,
@@ -354,6 +379,7 @@ struct BodyWalk<'a> {
 
 impl BodyWalk<'_> {
     /// Keep the first enclosing parameter discovered; absent type annotations supply no evidence.
+    /// Parameter matching uses interned names, not type-parameter definition IDs.
     fn note_type(&mut self, ty: Option<TypeId>) {
         if self.param.is_none()
             && let Some(ty) = ty
@@ -457,7 +483,8 @@ fn standalone_errors(
         let root = &scan.roots[local.root];
         check_body(&local.site, &local.init, Some(root), &root.type_params);
     }
-    // A generic genus's field default runs once per genus, not per instance.
+    // A field default is evaluated for the declaration, without a particular generic instance's
+    // substitutions, so it must not require the genus's type parameters.
     for item in &hir.items {
         let HirItemKind::Struct(strukt) = &item.kind else {
             continue;
@@ -503,10 +530,13 @@ fn captured_name(walk: &BodyWalk<'_>, root: &Root, interner: &Interner) -> Optio
 
 /// Find the first matching enclosing parameter in the structural traversal of `ty`.
 ///
-/// `params` restricts which parameter names count; it does not set search priority. Aliases,
-/// containers, signatures (including `OneOf` constraints) and applied type arguments are searched;
-/// size arguments and nominal declaration bodies are not. `seen` prevents revisiting shared or
-/// recursive type nodes. `None` means no match in the inspected shapes.
+/// `params` restricts which parameter names count; it does not set search priority. The explicit
+/// arms below expand aliases, supported containers, signatures (including `OneOf` constraints)
+/// and applied type arguments. Size arguments and nominal declaration bodies are not searched;
+/// unhandled type variants are leaves even if they contain type IDs. `seen` prevents revisiting
+/// shared or recursive type nodes. `None` means no match in the inspected shapes, not proof that
+/// every possible form of generic dependence was excluded. Record fields follow map iteration
+/// order, so the choice among multiple matching parameters is not a source-order guarantee.
 fn type_param_in(
     types: &TypeTable,
     ty: TypeId,
@@ -590,8 +620,11 @@ pub struct StaticCycle {
 /// result, each once; no sites produces an empty vector. Inputs remain unchanged.
 ///
 /// The traversal starts in [`sites`] order and sorts each body's static dependencies by `DefId`.
-/// This is a module-local order: imports are not ordered here. Success proves only absence of
-/// cycles in the visited static graph, not effect or standalone eligibility; run [`check`] too.
+/// Repeated reads are deduplicated; definitions with no dependency relationship retain the order
+/// induced by this traversal, not necessarily source order. This is a module-local order: imports
+/// are not ordered here. Success proves only absence of cycles in the visited static graph, not
+/// effect or standalone eligibility; run [`check`] too. Recursive calls are permitted by this
+/// query unless they lead back to an active static initializer.
 ///
 /// # Errors
 ///
@@ -615,9 +648,10 @@ pub fn evaluation_order(
 ///
 /// `static_def` should identify a module constant, field initializer or local `praefixum` site in
 /// `hir`; `types` must be that module's table. Named function references count even when used as
-/// values, and local method calls are followed transitively. The unordered set contains only
-/// synchronous functions with bodies: async and bodyless targets are classified as effects instead.
-/// No input is modified.
+/// values, and module-defined method calls are followed transitively. The unordered set contains
+/// only synchronous functions with bodies: async and bodyless targets are classified as effects
+/// instead. No input is modified. Consumers use these IDs to retain function and method definitions
+/// when building the temporary HIR view for MIR lowering; this is not an execution trace.
 ///
 /// Other static initializers and nested local sites are not traversed; dependency ordering and
 /// substitution handle them separately. Imports and unresolved dynamic-call targets are excluded.
@@ -650,6 +684,8 @@ pub fn reached_functions(
 ///
 /// This determines whether `ImportedReference::namespace` names an import binding or a receiver's
 /// struct definition; neither the kind nor discovery alone proves the member is available.
+/// Calls through a function-valued local and receivers with unrecognized type shapes have no
+/// separate kind: this enum describes recognized uses, not every possible cross-module call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportedReferenceKind {
     /// A call through an import namespace, such as `ns.f()`, including namespace method-call HIR.
@@ -664,7 +700,8 @@ pub enum ImportedReferenceKind {
 /// One recognized cross-module use, ready for a caller-owned import resolver.
 ///
 /// IDs and symbols belong to the referring module, not the imported module. Resolving the target
-/// and switching to its HIR, type table and interner are the resolver's responsibility.
+/// and switching to its HIR, type table and interner are the resolver's responsibility. A reference
+/// reached through a local helper retains that helper's source span, not the root site's span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImportedReference {
     /// Local import binding for `Call`/`Value`, or receiver struct definition for `Method`.
@@ -686,6 +723,7 @@ pub struct ImportedReference {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportedCallee {
     /// No forbidden effect was found within the analysis and references that were resolved.
+    /// This is relative to the recognized graph, not a proof about unknown dynamic-call targets.
     Pure,
     /// A known forbidden effect, with an owned, already-spelled diagnostic call chain.
     Effect {
@@ -706,14 +744,17 @@ pub enum ImportedCallee {
 /// Implementations interpret references in the current referring module's identity and symbol
 /// context, then resolve the target in its own context. Missing bodies or unsupported lookups must
 /// return `ImportedCallee::Unavailable`, not a guessed `Pure`. Queries may repeat, so any memo must
-/// remain valid for the same analyzed inputs. This pass neither loads modules nor validates
-/// answers.
+/// remain valid for the same analyzed inputs. A resolver that re-enters effect analysis in another
+/// module must provide its own cross-module recursion guard: this pass guards only its current
+/// module walk. This pass neither loads modules nor validates answers.
 pub trait ImportedEffects {
     /// Classify one namespace call, member value or foreign method reference.
     ///
     /// An effect chain begins at the target member, not at the referring function. Returned strings
     /// are owned because the target may use a different interner. The mutable receiver permits
-    /// resolver caches or recursion guards. Callback effects and panics belong to the provider.
+    /// resolver caches or recursion guards. `Pure` admits only the effect classification;
+    /// `Unavailable` preserves an unresolved obligation for the caller to reject. Callback effects
+    /// and panics belong to the provider.
     fn callee(&mut self, reference: &ImportedReference) -> ImportedCallee;
 }
 
@@ -728,6 +769,7 @@ pub trait ImportedEffects {
 /// remain separate entries, even if they resolve to the same member. An empty vector means no
 /// recognized references were found, also the result for an unknown definition; it is not a general
 /// proof that arbitrary dynamic calls stay in the module. Selective imports are not namespace uses.
+/// No local call chain is included: each entry identifies the cross-module expression itself.
 ///
 /// # Panics
 ///
@@ -767,8 +809,11 @@ pub fn imported_references(
 /// sites are not followed. An unknown root has empty facts and returns `Pure`, not `Unavailable`:
 /// the caller must resolve definitions before using this query as an admission check.
 ///
-/// HIR and arenas are unchanged; the resolver may mutate its own state. `Pure` only classifies the
-/// recognized effect graph, not termination, dynamic-call targets or successful MIR evaluation.
+/// HIR and arenas are unchanged; the resolver may mutate its own state. Each invocation creates
+/// fresh local caches, so answers are not shared across calls or retained after HIR replacement.
+/// `Pure` only classifies the recognized effect graph, not termination, dynamic-call targets or
+/// successful MIR evaluation. Direct effects on async or bodyless roots are classified even when
+/// the function is not referenced by another definition.
 ///
 /// # Panics
 ///
@@ -793,13 +838,17 @@ pub fn function_effect(
 
 /// Per-query effect traversal with caller-owned import resolution and local definition memoization.
 struct EffectSearch<'i> {
+    /// Referring module's spellings; import callbacks return already-spelled foreign hops.
     interner: &'i Interner,
+    /// Resolver scoped to that same referring module, with any cross-module guard it needs.
     imports: &'i mut dyn ImportedEffects,
+    /// Answers retained only for this query, including unavailable results.
     memo: FxHashMap<DefId, ImportedCallee>,
 }
 
 impl EffectSearch<'_> {
-    /// Reuse completed answers and cut active recursion without treating recursion as an effect.
+    /// Reuse memoized answers and cut active recursion without treating recursion as an effect.
+    /// A back edge returns `Pure` provisionally; the active outer frame still inspects its edges.
     fn run(
         &mut self,
         graph: &mut Graph<'_>,
@@ -903,19 +952,28 @@ struct Facts {
 /// Ordinary statics are indexed too: dependency traversal must cross their initializers even though
 /// evaluation returns only `praefixum` sites. Locals borrow no `LocalScan` storage; their cloned
 /// initializers keep the graph independent of the temporary discovery scan.
+///
+/// The graph keeps three edge classes because its consumers have different boundaries. Effect
+/// searches follow `callees`, static ordering follows `statics` gathered through those callees,
+/// and import queries expose `imports` for a resolver in another identity context. Merging these
+/// edges would confuse a recursive call with an initialization cycle or require imports during a
+/// purely module-local query. A graph is discarded before any caller substitutes initializer HIR.
 struct Graph<'a> {
     /// Type arena paired with the borrowed HIR, used only to recognize receiver structs.
+    /// Arena-local type IDs are never compared with definition IDs.
     types: &'a TypeTable,
     /// Free functions and struct methods, keyed by definition rather than spelling.
     functions: FxHashMap<DefId, &'a HirFunction>,
     /// Nominal local struct and member name to method definition.
     methods: FxHashMap<(DefId, Symbol), DefId>,
-    /// Static definitions (top-level constants, genus fields, local
-    /// `praefixum` constants) → initializer.
+    /// Initializers of module constants, genus fields and local `praefixum` bindings, by `DefId`.
+    /// Missing field defaults and ordinary local initializers have no entry. Module-owned
+    /// expressions are borrowed; discovered local sites carry owned snapshots.
     statics: FxHashMap<DefId, (Symbol, Cow<'a, HirExpression>)>,
     /// Definitions collected so far; an absent entry has not yet been walked.
     facts: FxHashMap<DefId, Facts>,
-    /// Local-effect query results; a stored `None` is reused as no violation found.
+    /// Local-effect results shared across sites during `check`; a stored `None` is reused as no
+    /// violation found by that traversal. This cache is separate from direct body `facts`.
     violations: FxHashMap<DefId, Option<Violation>>,
     /// Namespace import bindings → the local name (alias, else exported name).
     namespaces: FxHashMap<DefId, Symbol>,
@@ -925,7 +983,8 @@ struct Graph<'a> {
 
 impl<'a> Graph<'a> {
     /// Index declarations without traversing bodies; only non-selective imports are namespaces.
-    /// The supplied scan must have been collected from the same HIR.
+    /// The supplied scan must have been collected from the same HIR. All maps rely on unique
+    /// definition IDs: insertion replaces an existing entry rather than diagnosing duplicate IDs.
     fn new(hir: &'a HirModule, types: &'a TypeTable, scan: &LocalScan) -> Self {
         let mut graph = Self {
             types,
@@ -1001,7 +1060,8 @@ impl<'a> Graph<'a> {
     }
 
     /// Collect a function body or static initializer once and return its direct observations.
-    /// Unknown IDs receive empty facts rather than an unavailable/error classification.
+    /// Unknown IDs receive empty facts rather than an unavailable/error classification. Looking up
+    /// a known function classifies its async/bodyless status as well as inspecting any body.
     fn facts(&mut self, def_id: DefId) -> &Facts {
         if !self.facts.contains_key(&def_id) {
             let mut collector = Collector {
@@ -1099,6 +1159,7 @@ impl<'a> Graph<'a> {
     /// Depth-first post-order over static dependencies, including ordinary static intermediates.
     /// In `state`, absence means unvisited, `false` means active and `true` means complete. An
     /// edge back to an active static fails, whereas recursive calls alone do not form this cycle.
+    /// Ordinary statics enter `state` but not `order`, so cycles through them are still caught.
     fn visit_static(
         &mut self,
         def_id: DefId,
@@ -1135,7 +1196,9 @@ impl<'a> Graph<'a> {
 /// local sites form separate static dependencies instead of contributing their bodies to these
 /// facts.
 struct Collector<'g, 'a> {
+    /// Immutable definition indexes and receiver types; collection does not recurse into callees.
     graph: &'g Graph<'a>,
+    /// Direct observations of this body, later cached and traversed by the graph queries.
     facts: Facts,
     /// Namespace callees already reported as a `Call`, so the walk into the callee does not report
     /// the same member again as a `Value`. Pointers identify nodes only during this immutable body
@@ -1146,6 +1209,7 @@ struct Collector<'g, 'a> {
 impl Collector<'_, '_> {
     /// Classify function-level restrictions before inspecting its body. Async/bodyless roots lack
     /// a call-site span here; callers that reach them supply their own reference span instead.
+    /// Only the body is walked, not parameter defaults or declaration annotations.
     fn function(&mut self, function: &HirFunction) {
         if function.is_async {
             self.effect("async", Span::default());
@@ -1206,6 +1270,8 @@ impl Collector<'_, '_> {
     /// Recognize namespace calls first, then nominal struct methods after stripping type aliases.
     /// Local structs use the method index; a nonlocal struct emits an import reference. Missing
     /// receiver types, other type shapes and absent methods on local structs contribute no edge.
+    /// In particular, this loop peels aliases only, not reference or applied-type wrappers; unknown
+    /// shapes are ignored, not converted to an `Unavailable` import answer.
     fn method(&mut self, receiver: &HirExpression, name: Symbol, span: Span) {
         if let Some(namespace) = self.namespace_of(receiver) {
             self.import(namespace, name, ImportedReferenceKind::Call, span);
@@ -1269,6 +1335,8 @@ impl HirVisitor for Collector<'_, '_> {
                 self.method(receiver, *name, expr.span);
             }
             HirExpressionKind::Call(callee, ..) => {
+                // Direct named calls are recorded when the visitor reaches their Path node, just
+                // like named function values. This arm handles namespace-member syntax instead.
                 if let HirExpressionKind::Field(object, member) = &callee.kind
                     && let Some(namespace) = self.namespace_of(object)
                 {

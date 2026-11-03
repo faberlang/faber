@@ -5,10 +5,11 @@
 //! type metadata: consumers still need the original function and its validation context.
 //! This is structural analysis, not MIR type validation or target capability selection.
 //!
-//! The first block is the entry. Block IDs must be unique but need not equal vector positions.
-//! Only reachable blocks are inspected; unreachable blocks are omitted. Reachable `Goto`,
-//! `Branch`, `Return`, and `ReturnError` terminators are supported. Other terminators, missing
-//! edge targets, irreducible loops, and jumps that require labelled outer-loop exits return
+//! The first block is the entry. Block IDs must be unique but need not equal vector positions;
+//! uniqueness is a caller obligation, not checked here. Only reachable blocks are inspected;
+//! unreachable blocks are omitted. Reachable `Goto`, `Branch`, `Return`, and `ReturnError`
+//! terminators are supported. Other terminators, missing edge targets, irreducible loops,
+//! and jumps that require labelled outer-loop exits return
 //! `StructurizeError`. Neither the input function nor shared state is mutated; no diagnostics,
 //! files, or processes are produced.
 //!
@@ -38,16 +39,21 @@ use crate::{MirBlockId, MirFunction, MirOperand, MirTerminatorKind};
 ///
 /// Only trees returned by the structurizer carry its shape guarantees. A consumer executes
 /// the referenced block's statements once per visit, not its original terminator as well.
+/// All IDs and operands retain their original function-local meaning; the tree does not
+/// renumber blocks or carry declarations. Keep the function snapshot coherent with the tree.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Region {
-    /// Ordered regions executed one after another.
+    /// Ordered regions executed one after another; an empty sequence does nothing.
+    /// A terminating child prevents execution of the remaining children.
     Seq(Vec<Region>),
     /// The straight-line statements of one MIR block (not its terminator).
+    /// Even an otherwise empty return/branch block has a `Block` node before its control node.
     Block(MirBlockId),
     /// Two-way conditional; only the selected arm executes. Following regions are reached
     /// only if that arm completes without a return, fault, break, or continue.
     If {
         /// Original branch condition, interpreted in the function's operand namespace.
+        /// It is read after the preceding `Block` has executed its statements.
         cond: MirOperand,
         /// Taken arm when `cond` is true; a possibly empty `Seq` in generated trees.
         then_region: Box<Region>,
@@ -71,7 +77,10 @@ pub enum Region {
     Continue,
 }
 
-/// Why a CFG cannot be structurized (yet).
+/// Structural refusal, with function-local block IDs for a caller's diagnostic context.
+///
+/// No source span or diagnostic is attached here. Unsupported shapes are returned as errors
+/// rather than represented with unstructured jumps; callers decide how to report them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructurizeError {
     /// The function has no blocks.
@@ -112,9 +121,10 @@ const NOT_FOUND: usize = usize::MAX;
 
 /// Build a structured tree without duplicating any reachable MIR block.
 ///
-/// `function.blocks[0]` is the entry and block IDs must be unique. Unreachable blocks are
-/// ignored. Success returns an owned `Seq` tree referring to this function's IDs and cloned
-/// operands; it does not validate statement types or prove device execution support.
+/// `function.blocks[0]` is the entry and block IDs must be unique; duplicates are not checked.
+/// Unreachable blocks are ignored. Success returns an owned `Seq` tree referring to this
+/// function's IDs and cloned operands; it does not validate statement types or prove device
+/// execution support. The borrowed function is left unchanged.
 ///
 /// # Errors
 /// Returns [`StructurizeError`] for an empty function, a missing reachable edge target,
@@ -171,7 +181,12 @@ fn structurize_with(
     Ok(Region::Seq(walker.emit(start, None)?))
 }
 
-/// Reachable subgraph over block positions.
+/// Reachable subgraph over block positions, keeping full and forward-only edges separate.
+///
+/// Block IDs can be sparse, so only `ids` contains IDs; all other tables use vector positions.
+/// Forward-only reachability and must-pass matrices take quadratic space in the function's
+/// block count, including empty rows for unreachable blocks. DFS postorder permits computing
+/// each row after its successors without a fixed-point iteration.
 struct Graph {
     /// Forward edges without back edges (a DAG), for reachability.
     successors: Vec<Vec<usize>>,
@@ -185,7 +200,8 @@ struct Graph {
     ids: Vec<MirBlockId>,
 }
 
-/// A natural loop: its header and member blocks.
+/// A natural loop: the union of predecessor walks for all back edges to one header.
+/// The header is marked before walking so its incoming non-loop edges are not absorbed.
 struct NaturalLoop {
     /// Membership by block position, including the header.
     body: Vec<bool>,
@@ -362,20 +378,28 @@ fn terminator_name(kind: &MirTerminatorKind) -> &'static str {
 
 /// A loop being emitted: where `Continue` and `Break` go.
 struct ActiveLoop {
+    /// Block position re-entered by an unlabelled continue.
     header: usize,
+    /// Chosen continuation position, or `None` for a loop with no outgoing CFG edges.
     exit: Option<usize>,
 }
 
 /// Stateful emission over graph positions. `emitted` prevents same-path duplication and
 /// `active` interprets edges relative to nested loops; neither table changes the input CFG.
 struct Walker<'a> {
+    /// Original statement and terminator snapshot addressed by graph positions.
     function: &'a MirFunction,
+    /// Edge classification and position-to-ID translation for that snapshot.
     graph: &'a Graph,
+    /// Forward-DAG reachability, including each reachable block itself.
     reach: Vec<Vec<bool>>,
     /// Must-pass table (tail-duplication mode only).
     must: Vec<Vec<bool>>,
+    /// Emission marks; global in default mode, saved/restored across exclusive arms otherwise.
     emitted: Vec<bool>,
+    /// Natural-loop membership indexed by header position; non-headers contain `None`.
     loops: Vec<Option<NaturalLoop>>,
+    /// Innermost loop last, so unlabelled jumps cannot accidentally target an outer loop.
     active: Vec<ActiveLoop>,
     /// The header whose first emission is the loop body itself, not a new loop.
     entering: Option<usize>,
@@ -414,10 +438,9 @@ impl Walker<'_> {
                 .filter(|&x| !self.is_jump(x))
         };
         if self.duplicate_tails {
-            // The immediate post-dominator of the branch: every path of both
-            // arms passes it. Without one the arms are emitted whole, tails
-            // duplicated; the weaker reachability join serves only the shapes
-            // (loop exits) where a path ends in a jump instead of a block.
+            // Prefer a must-pass join in the forward DAG, not a post-dominator of the full
+            // cyclic CFG. If neither this nor the whole-arm fallback works, emit the arms
+            // separately and duplicate their shared tails. Loop jumps remain explicit.
             return earliest(&|x| self.must[then_at][x] && self.must[else_at][x])
                 .or_else(|| earliest(&|x| self.joins_a_whole_arm(then_at, else_at, x)));
         }
@@ -487,8 +510,9 @@ impl Walker<'_> {
         }
     }
 
-    /// With no block every exit reaches (the others return on their own), the
-    /// exit with the longest continuation; ties go to the header's own exit.
+    /// Choose the exit with the longest forward continuation when no block is reachable
+    /// from every exit. This is a placement heuristic, not proof that the other exits return;
+    /// emission still checks whether their paths can be placed. Ties prefer a header edge.
     fn main_exit(&self, header: usize, exits: &[usize]) -> Option<usize> {
         let size = |exit: usize| self.reach[exit].iter().filter(|r| **r).count();
         let longest = exits.iter().map(|&exit| size(exit)).max()?;

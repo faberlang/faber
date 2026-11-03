@@ -7,11 +7,17 @@
 //! the program or remap identities: `validate_program` and `ValidatedMir` own that boundary.
 //!
 //! Enum queries derive representation descriptors from the supplied schemas, layouts, and optional
-//! producer-proven scalar domains. Missing or unsuitable metadata generally returns `None`, without
-//! diagnostics; domain claims and schema coherence remain producer obligations. Arena IDs must be
-//! valid, and recursive type wrappers must terminate. Selection reads metadata only, performs no
-//! I/O, and neither executes MIR nor proves that a particular backend supports the selected form.
-//! Aggregate checks live in `aggregate`; layout classification lives in `crate::layout`.
+//! producer-proven scalar domains. Declaration queries preserve raw payload types; direct applied
+//! type queries substitute only types already interned in the arena. Returned descriptors own
+//! their vectors but retain IDs into this context, not portable or target-specific byte layouts.
+//! Missing or unsuitable metadata generally returns `None`, without diagnostics; failed compact
+//! encoding probes instead fall back to an explicit tag. Domain claims and schema coherence remain
+//! producer obligations. Arena IDs must be valid, and recursive type wrappers must terminate.
+//!
+//! Constructors derive layouts and queries read metadata in memory: no I/O, tool execution, or MIR
+//! execution occurs. Neither construction nor representation selection proves backend support.
+//! Aggregate checks live in `aggregate`; layout classification lives in `crate::layout`, and
+//! `ValidatedMir` retains the program/context pair for execution consumers after validation.
 
 use super::error::MirFunctionSignature;
 use crate::{
@@ -34,7 +40,8 @@ pub struct MirEnumPayloadField {
     pub variant: DefId,
     /// Field name in the context's symbol namespace.
     pub field: Symbol,
-    /// Payload type, instantiated when returned by a concrete applied-type query.
+    /// Payload type in the query's context. Declaration queries preserve the schema's layout
+    /// annotation; a direct applied-type query substitutes to semantic-only identity.
     pub ty: MirType,
 }
 
@@ -42,13 +49,16 @@ pub struct MirEnumPayloadField {
 ///
 /// Representation selection trusts these facts to reserve otherwise usable scalar values for
 /// a unit variant; it does not inspect assignments or insert runtime guards. Producers must
-/// establish the restriction before attaching it to a `TypeId`.
+/// establish the restriction before attaching it to a `TypeId`. The claim covers all uses of
+/// that exact arena ID, not just one value or one enum field; alias IDs do not inherit it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirScalarValueDomain {
     /// Inclusive integer range: `min` is the least permitted value and `max` the greatest.
     ///
     /// A same-width sentinel is selected only if `min <= max`, both endpoints fit the payload
-    /// layout, and the range leaves at least one representable integer unused.
+    /// layout, and the range leaves at least one representable integer unused. An invalid or
+    /// full-width range declines this optimization rather than reporting a validation error.
+    /// `min` and `max` describe permitted payload values, not the enum carrier's bounds.
     IntegerRange { min: i128, max: i128 },
     /// Floating-point values exclude NaNs, but may include infinities.
     FloatNonNan,
@@ -61,8 +71,10 @@ pub enum MirScalarValueDomain {
 /// Tags are zero-based positions in `enum_variants`, not definition IDs. Explicit-tag payload
 /// vectors follow variant-list order, with each variant's fields sorted by numeric `Symbol`,
 /// not declaration order. Niche forms require exactly two variants and one total payload field;
-/// the other variant is the unit case. This descriptor does not itself allocate storage or
-/// establish support in any execution engine.
+/// the other variant is the unit case. Selection tries unit tags, pointer, boolean, integer,
+/// float, a common-type tagged union, then a tagged product, in that order. Failure to find a
+/// compact encoding does not reject an otherwise usable schema. The descriptor does not itself
+/// allocate storage, assign payload offsets, or establish support in any execution engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirEnumRepresentation {
     /// All variants are payload-free; the tag alone identifies the value.
@@ -89,6 +101,10 @@ pub enum MirEnumRepresentation {
         payload: MirEnumPayloadField,
     },
     /// An integer carrier holds either the payload or an out-of-domain unit sentinel.
+    ///
+    /// Unrestricted fixed integers through 64 bits use a wider carrier; a recorded restricted
+    /// range may instead leave a sentinel in the original width. The sentinel belongs to the
+    /// carrier domain only and must not be interpreted as an ordinary payload value.
     IntegerPayload {
         /// Payload-free alternative represented by `sentinel`.
         unit_variant: DefId,
@@ -123,6 +139,9 @@ pub enum MirEnumRepresentation {
         payload_ty: MirType,
     },
     /// General explicit-tag fallback when specialized payload forms do not apply.
+    ///
+    /// Fields retain variant ownership; their flattened order does not require all variants'
+    /// payloads to be live at once or prescribe a physical struct layout.
     TaggedProduct {
         /// Unsigned layout for the zero-based variant tag.
         tag_layout: MirScalarLayout,
@@ -164,6 +183,7 @@ impl MirTypeTable<'_> {
 }
 
 impl std::ops::Deref for MirTypeTable<'_> {
+    /// The same semantic arena exposed by `as_table`, with no mutable dereference API.
     type Target = TypeTable;
 
     fn deref(&self) -> &TypeTable {
@@ -216,13 +236,16 @@ pub struct MirValidationContext<'a> {
     /// Arena interpreting every semantic `TypeId` in the program and these side tables.
     pub types: MirTypeTable<'a>,
     /// Physical classifications built against `types`; rebuild when replacing the arena.
+    /// A `MirType`'s explicit layout ID takes precedence over the semantic-type lookup and
+    /// must therefore refer to this table. Missing rows do not imply an opaque fallback.
     pub layouts: MirLayoutTable,
     /// Symbol resolver, or `Absent` when the caller supplies no interner.
     pub interner: MirInterner<'a>,
     /// Callable contracts keyed by source definition, used for definition-based calls.
     ///
     /// A missing entry can fall back to a matching function in the program; it is not an
-    /// automatically synthesized external signature.
+    /// automatically synthesized external signature. If neither exists, definition-call
+    /// validation leaves arity/result contracts unknown rather than inventing a signature.
     pub functions: FxHashMap<DefId, MirFunctionSignature>,
     /// Grid-reduction helper summaries rebuilt when a validated token is assembled.
     ///
@@ -248,13 +271,16 @@ pub struct MirValidationContext<'a> {
     /// Struct instance-field schemas; static fields are excluded by lowering.
     /// An empty inner map describes a fieldless struct; no entry means missing metadata.
     pub struct_fields: FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
-    /// Declaration order of each struct's instance fields (`struct_fields` is
-    /// unordered); display paths render fields in this order.
+    /// Declaration order of each struct's instance fields (`struct_fields` is unordered).
+    /// Display paths render fields in this order. Producers must keep the list and schema
+    /// consistent; storing an order here does not validate completeness or uniqueness.
     pub struct_field_order: FxHashMap<DefId, Vec<Symbol>>,
     /// Declaration order of each variant's payload fields, with common fields first.
     ///
     /// Positional aggregate validation and display use this order; enum representation queries
     /// instead sort field symbols numerically. Entries must list each schema field exactly once.
+    /// Positional validation falls back to numeric-symbol order if the entry is absent, but
+    /// trusts a present list's completeness and uniqueness, including a present empty list.
     pub variant_field_order: FxHashMap<DefId, Vec<Symbol>>,
     /// Resolved construction names for structs and enum variants, such as `Pulsus` and
     /// `Nuntius.Pulsus`, used by value display. Owned text needs no symbol remap during linking.
@@ -269,21 +295,28 @@ pub struct MirValidationContext<'a> {
     /// establishes no such conformance.
     pub struct_contracts: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Enum generic parameter names in argument order for payload-type substitution.
+    /// A present empty vector describes zero recorded parameters. Without an entry, aggregate
+    /// validation keeps raw field types, while a direct applied-type representation query fails.
     pub enum_type_params: FxHashMap<DefId, Vec<Symbol>>,
     /// Struct fields that may be omitted, or supplied as a literal `Nil`, in named construction.
     /// Lowering records fields with defaults or `sponte`; absent sets grant no omission rights.
     pub optional_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     /// Struct fields with nullable storage posture, distinct from default-based omission.
     /// Lowering records `sponte` fields here, not every field in `optional_struct_fields`.
+    /// An absent or empty set records no nullable-storage fields; default expressions alone
+    /// do not establish nullable storage.
     pub nullable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     /// Runtime-managed struct definitions whose payload is not ordinary aggregate storage.
+    /// An empty set classifies no structs as opaque; it is not a request to infer opacity.
     pub opaque_structs: FxHashSet<DefId>,
-    /// Canonical conversation handle definitions used to validate sermo intrinsic receivers.
-    /// Missing entries mean a receiver cannot be proven to belong to that handle family.
+    /// Canonical conversation handle definition used to validate sermo intrinsic receivers.
+    /// `None` means that this context cannot prove membership in that handle family.
     pub sermo_def: Option<DefId>,
     /// Canonical outbound-view definition used by sermo send/flush/finish operations.
+    /// `None` means no outbound-view identity was supplied, not an arbitrary struct match.
     pub meus_def: Option<DefId>,
     /// Canonical inbound-view definition used by sermo receive/cursor/finish operations.
+    /// `None` means no inbound-view identity was supplied, not an arbitrary struct match.
     pub tuus_def: Option<DefId>,
     /// JSON field-key text for annotated structs, including resolved name overrides.
     /// No entry means no JSON schema was recorded; an empty schema has no instance fields.
@@ -291,14 +324,18 @@ pub struct MirValidationContext<'a> {
     /// Variant definition to owning enum definition; must agree with `enum_variants`.
     pub variant_parents: FxHashMap<DefId, DefId>,
     /// Enum definitions to variants in declaration/tag order; positions define numeric tags.
-    /// Empty lists have no inhabitable variant and are refused by `enum_representation`.
+    /// Each variant must occur once and have a matching entry in `variant_parents`. Empty lists
+    /// have no inhabitable variant and are refused by the declaration representation query;
+    /// the direct applied-type query trusts producers to exclude them.
     pub enum_variants: FxHashMap<DefId, Vec<DefId>>,
     /// Cached variant-to-tag positions derived by [`Self::rebuild_variant_positions`].
     /// Keep this synchronized after changing `enum_variants`; tag lookup trusts a cached value
     /// after checking the parent and scans the variant list only when that variant has no entry.
     pub variant_positions: FxHashMap<DefId, usize>,
     /// Variant payload schemas, including common fields; empty maps describe unit variants.
-    /// No entry means metadata is absent, not that the variant has no fields.
+    /// No entry means metadata is absent, not that the variant has no fields. Named aggregate
+    /// validation and representation selection refuse this absence; positional aggregate
+    /// validation currently checks operands without establishing payload arity or field types.
     pub variant_fields: FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
     /// Proven value restrictions keyed by exact semantic type ID, used for sentinel selection.
     /// Missing entries make no domain claim; selection does not infer restrictions from MIR.
@@ -360,8 +397,11 @@ impl<'a> MirValidationContext<'a> {
 
     /// Rebuild cached zero-based tags from every variant list, discarding the old cache.
     ///
-    /// Call after bulk inserts into `enum_variants` (lowerers populate that map
-    /// directly). `ValidatedMir::new` runs this automatically.
+    /// Call after bulk inserts into `enum_variants` (lowerers populate that map directly).
+    /// `ValidatedMir::new` runs this automatically; borrowed `validate_program` does not.
+    /// This does not check parentage, uniqueness, or field schemas. Duplicate variant IDs
+    /// overwrite earlier positions; invalid input shared by different enum lists has no
+    /// guaranteed winner because map iteration does not define declaration order.
     pub fn rebuild_variant_positions(&mut self) {
         self.variant_positions.clear();
         for variants in self.enum_variants.values() {
@@ -376,8 +416,10 @@ impl<'a> MirValidationContext<'a> {
     /// `types` must preserve every existing type and index ID referenced by the context, as
     /// when cloning an arena and interning additional types. This does not remap IDs or check
     /// equivalence. All other facts are cloned unchanged, including cached variant positions
-    /// and interner storage; custom entries in the old layout table are not copied. The caller
-    /// must keep `types` alive for the returned context's lifetime.
+    /// and interner storage; custom entries in the old layout table are not copied. Explicit
+    /// layout IDs in retained `MirType` values are not remapped, so callers must ensure they
+    /// still denote the intended rebuilt rows. The caller must keep `types` alive for the
+    /// returned context's lifetime. Derived caches other than layouts are not rebuilt here.
     ///
     /// # Panics
     /// Panics if layout derivation dereferences an out-of-range type or index ID in `types`.
@@ -444,9 +486,10 @@ impl<'a> MirValidationContext<'a> {
     ///
     /// As with [`Self::with_types`], the replacement must preserve all referenced type/index
     /// identities; this method neither remaps nor validates them. Other fields move without
-    /// cloning, while the old arena storage and layout table are dropped. Ownership keeps the
-    /// new arena alive independently of its producer, but any borrowed interner still limits
-    /// the context's lifetime.
+    /// cloning, while the old arena storage and layout table are dropped. Explicit layout IDs
+    /// in moved metadata must still be valid in the rebuilt table; they are not remapped.
+    /// Ownership keeps the new arena alive independently of its producer, but any borrowed
+    /// interner still limits the context's lifetime.
     ///
     /// # Panics
     /// Panics if layout derivation dereferences an out-of-range type or index ID in `types`.
@@ -524,6 +567,9 @@ impl<'a> MirValidationContext<'a> {
     /// variant without a field schema. Empty field schemas are valid unit variants. Field
     /// order is variant-list order followed by ascending numeric symbol within each variant;
     /// `variant_field_order` is deliberately not consulted. Selection emits no diagnostics.
+    /// This checks each listed variant's parent/schema, but not duplicate variant IDs or
+    /// unlisted variants. A descriptor can retain generic parameters from raw field schemas;
+    /// use the applied-type query when concrete argument substitution is required.
     ///
     /// # Panics
     /// Panics if representation probing dereferences an out-of-range payload type ID.
@@ -535,6 +581,8 @@ impl<'a> MirValidationContext<'a> {
         }
         let tag_layout = compact_enum_tag_layout(variants.len());
 
+        // Hash-map iteration must not choose a backend's payload order. Sort by symbol ID,
+        // independently of the declaration-order table used to bind positional operands.
         let mut payload_fields = Vec::new();
         for variant in variants {
             if self.variant_parents.get(variant).copied() != Some(enum_def) {
@@ -563,6 +611,10 @@ impl<'a> MirValidationContext<'a> {
     /// arena. Missing facts or substitution failure return `None`, without diagnostics or new
     /// types. Other forms peel aliases, references, and applications to find a declaration and
     /// use [`Self::enum_representation`]; wrappers around an application do not retain its args.
+    /// Direct applied substitution drops schema layout annotations, so encoding probes use
+    /// the instantiated semantic types' layout rows. This differs from the declaration query,
+    /// which can retain explicit field layouts. Neither path interns types or updates caches
+    /// in the context's public metadata maps.
     ///
     /// Callers must supply coherent, nonempty variant lists and parent maps: the direct applied
     /// path does not repeat the declaration query's empty-list and parent checks. All referenced

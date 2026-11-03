@@ -106,6 +106,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let types = TypeTable::new();

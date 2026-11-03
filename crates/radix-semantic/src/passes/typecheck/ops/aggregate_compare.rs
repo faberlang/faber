@@ -1,39 +1,31 @@
-//! Comparisons, logic and masks over aggregate operands.
+//! Whole-value aggregate equality, register comparisons, and condition-mask classification.
 //!
-//! Ownership: the whole-value equality rule for aggregates (`≡`/`≢`), the
-//! per-element lifting of the ordering and value-equality glyphs and of
-//! `et`/`aut`/`non` over register `vector`/`matrix` operands, and the
-//! truth-value policy for bool aggregates. Elementwise arithmetic lives in
-//! `tensor_lift.rs` (tensors, registers) and `lista_lift.rs` (lists); the
-//! scalar operator rules and the dispatcher that reaches these helpers live
-//! in `ops.rs`; `control.rs` asks `is_aggregate_mask_type` whether a
-//! condition is a select mask and calls `report_mask_not_truth_value`
-//! when one is used as a truth value.
+//! `ops.rs` reaches these rules through `tensor_lift.rs`; list comparisons live in
+//! `lista_lift.rs`, and scalar equality and ordering remain in `ops.rs`. `control.rs` uses
+//! the mask queries to distinguish an elementwise select from a scalar condition. This
+//! module classifies tensors, sparse tensors, registers, and ordinary/bounded lists; it
+//! does not execute comparisons or reductions.
 //!
-//! One rule for an author: `≡`/`≢` compare WHOLE values on every type, and
-//! the numeric comparison glyphs `< > ≤ ≥ ≅ ≇` lift PER ELEMENT on numeric
-//! aggregates exactly like `+`.
+//! Operands have already been checked. Type and index IDs must belong to the checker's
+//! arenas, and expression spans supply diagnostic locations. Tensor/register discovery
+//! expands value carriers and peels access markers; list discovery uses the narrower
+//! classifier in `lista_lift.rs`. Shape and element checks can bind inference variables,
+//! intern result types, and append diagnostics. There is no file I/O or process execution.
 //!
-//! - `a ≡ b` over two tensors is one `bivalens`: the same element type, the
-//!   same shape and every element pair `≡`. A shape that is part of the type
-//!   and differs is a check-time error naming both types; a shape known only
-//!   at run time makes the comparison `falsum`, never a run-time error. A
-//!   bool-or-numeric scalar against an aggregate is rejected and the
-//!   diagnostic points at `≅`.
-//! - A register `vector` or `matrix` takes `< > ≤ ≥ ≅ ≇` against a scalar
-//!   (either side) or a same-shape peer and gives a bool register of the same
-//!   shape — the same lifting rule as a tensor. `et`/`aut`/`non` lift over a
-//!   bool register the same way, both sides always evaluated.
-//! - A bool aggregate is never a truth value: a mask used as a condition is
-//!   the mask of the `✓ ✗` elementwise select (`tensor_lift.rs`), and a plain
-//!   condition names `reduce via all` and `reduce via any`.
+//! Whole-value tensor equality rejects known rank/literal-extent conflicts, but leaves
+//! unresolved shape differences to value comparison. Sparse tensors and lists bypass that
+//! static shape test. Matching register pairs fall back to exact-type equality after the
+//! shape test. Numeric register comparisons produce a same-frame boolean register;
+//! boolean register logic uses that frame too. A mask classification is structural, not
+//! proof that its elements are boolean: the select checker validates those separately.
 //!
-//! Failure policy: every refusal is a named diagnostic (`ISSUE_*` below).
-//! Helpers return `None` when the operand pair is not theirs so the caller
-//! keeps its own rule, and `Some` once decided — including deliberate
-//! rejections. A rejected whole-value equality still types as `bivalens` so
-//! one bad operand does not cascade into the surrounding expression; a
-//! rejected lifted comparison yields the checker error type.
+//! `None` from an operator helper delegates to the caller's remaining rules; `Some` owns
+//! the decision, including rejection. Whole-value equality normally recovers as
+//! `bivalens`, except that erroneous elements propagate `error_type`. Register numeric
+//! admission and shape failures return `error_type`; boolean inference can instead leave
+//! diagnostics alongside a boolean register result. Diagnostics remain fatal to analysis
+//! even when a recovery type is usable. The typed HIR continues through semantic
+//! finalization to HIR consumers or MIR lowering; target support is not established here.
 
 use super::tensor_lift::{LiftSide, RegisterKind, RegisterOperand};
 use super::{
@@ -43,7 +35,8 @@ use super::{
 use crate::{IndexConstraint, IndexId};
 use radix_types::IndexExpr;
 
-/// `a ≡ 2.0`: a whole-value comparison never takes a scalar.
+/// Diagnostic issue for whole-value equality between an aggregate and a numeric/bool scalar.
+/// Non-scalar peers and null tests are left to ordinary equality checking.
 pub(in crate::passes::typecheck) const ISSUE_AGGREGATE_EQUALITY_SCALAR_OPERAND: &str =
     "aggregate_equality_scalar_operand";
 /// `a ≡ b` over aggregates whose shapes (part of the type) differ.
@@ -53,24 +46,24 @@ pub(in crate::passes::typecheck) const ISSUE_AGGREGATE_EQUALITY_SHAPE_MISMATCH: 
 pub(in crate::passes::typecheck) const ISSUE_AGGREGATE_MASK_NOT_TRUTH_VALUE: &str =
     "aggregate_mask_not_truth_value";
 
-/// Which aggregate a comparison operand is.
+/// Aggregate families recognized by equality and mask policy, not a backend capability list.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AggregateKind {
-    /// A `tensor<T, S>`: `≡` compares elementwise, glyphs lift per element.
+    /// A tensor: whole-value equality gives one boolean; numeric glyphs can lift to masks.
     Tensor,
     /// A register `vector<T, N>`: lifted glyphs give `vector<bivalens, N>`.
     Vector,
     /// A register `matrix<T, S>`: lifted glyphs give `matrix<bivalens, S>`.
     Matrix,
-    /// Compares as its mathematical tensor (a differing shape is `falsum`) and
-    /// has no lifted operators yet, so only the scalar and `≈` rejections apply.
+    /// A sparse tensor: exempt from static shape conflicts in whole-value equality.
+    /// Fuzzy-comparison rejection also recognizes this kind; numeric lifting is elsewhere.
     Sparsa,
-    /// A `lista`, bounded or not: it compares as itself (`≡` is the scalar
-    /// rule), so only the scalar-operand, mask and `≈` rejections apply.
+    /// An ordinary or bounded list; same-kind pairs keep the ordinary equality rule.
     List,
 }
 
 impl AggregateKind {
+    /// Stable kind argument for named operand diagnostics, independent of reader spelling.
     fn name(self) -> &'static str {
         match self {
             Self::Tensor => "tensor",
@@ -82,8 +75,8 @@ impl AggregateKind {
     }
 }
 
-/// A tensor, vector or matrix operand: its kind, element and shape (the width
-/// of a vector).
+/// Comparison operand metadata in the checker's type/index arenas.
+/// Extent describes the type, not necessarily a statically known live shape.
 struct AggregateOperand {
     /// Which aggregate the operand is; every rule below dispatches on it.
     kind: AggregateKind,
@@ -96,10 +89,12 @@ struct AggregateOperand {
 }
 
 impl TypeChecker<'_> {
-    /// Classify one operand of an aggregate comparison: tensor, sparsa,
-    /// register, or list, looking through inferred types, value carriers and
-    /// access markers. `None` when the type is none of the aggregate kinds,
-    /// so the caller applies its scalar rule.
+    /// Classify a tensor, sparse tensor, register, or ordinary/bounded list.
+    ///
+    /// Tensor/sparse/register discovery uses value carriers and access-marker peeling;
+    /// list fallback uses `lista_arithmetic_shape` and its narrower alias/inference rules.
+    /// `None` leaves non-aggregate operands to the scalar rule. Carrier expansion can
+    /// intern types; no operand expression is checked here.
     fn aggregate_operand(&mut self, ty: TypeId) -> Option<AggregateOperand> {
         if let LiftSide::Tensor { elem, shape } = self.lift_side(ty) {
             return Some(AggregateOperand {
@@ -152,8 +147,9 @@ impl TypeChecker<'_> {
             .map(|aggregate| aggregate.kind.name())
     }
 
-    /// The kind name for a diagnostic that names the aggregate of an operand
-    /// pair (the first operand that is one).
+    /// Diagnostic kind of the first recognized operand, including `sparsa` and `list`.
+    /// Returns the sentinel `"tensor"` if neither is recognized; callers normally reach
+    /// this helper only after establishing an aggregate operand.
     pub(super) fn aggregate_kind_of_pair(
         &mut self,
         lhs_ty: TypeId,
@@ -171,9 +167,9 @@ impl TypeChecker<'_> {
             .is_some_and(|aggregate| self.is_bool(aggregate.elem))
     }
 
-    /// The element and shape of a `sparsa` operand; `None` for any other
-    /// type. A sparsa compares as its mathematical tensor, so a shape that
-    /// differs is a run-time `falsum` and never a static conflict.
+    /// The resolved element and mathematical shape of a sparse tensor value carrier.
+    /// `None` means another carrier. Equality deliberately skips static shape conflicts
+    /// for this kind; this query neither compares shapes nor executes that equality.
     fn sparsa_operand(&mut self, ty: TypeId) -> Option<(TypeId, IndexId)> {
         let resolved = self.value_carrier_type(ty);
         let (_, payload) = self.types.peel_access_marker(resolved);
@@ -190,9 +186,14 @@ impl TypeChecker<'_> {
         self.sparsa_operand(ty).is_some()
     }
 
-    /// `≡ ≢` where an operand is a tensor, vector, matrix or sparsa. `None` means the
-    /// pair keeps the scalar equality rule: no aggregate, an aggregate of
-    /// another kind, a vector or matrix pair that agrees, or a `nihil` test.
+    /// Check whole-value equality when at least one operand is a recognized aggregate.
+    ///
+    /// Call only for whole-value equality variants after checking both expressions.
+    /// `None` retains ordinary equality: neither aggregate, different aggregate kinds,
+    /// accepted non-tensor pairs, or a peer not classified as a numeric/bool scalar
+    /// (including `nihil`). Handled pairs return a boolean recovery type after diagnostics,
+    /// except that erroneous elements return `error_type`. Uses the left expression's span
+    /// even when the right operand is the aggregate; `rhs` is also used to detect literals.
     pub(super) fn check_aggregate_equality(
         &mut self,
         lhs: &HirExpression,
@@ -218,9 +219,13 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Two aggregates of one kind. A tensor pair is checked here (shape, then
-    /// exact element types) and gives `bivalens`; a vector or matrix pair keeps
-    /// the exact-type rule and is only intercepted to name a differing shape.
+    /// Inspect two operands already known to have one aggregate kind.
+    ///
+    /// A tensor pair checks known shape conflicts, attempts shape unification, then
+    /// checks exact element equality. Failed unification alone is not diagnosed here:
+    /// unresolved extents remain a value-comparison question. Other kinds return `None`
+    /// after the applicable shape test, preserving the caller's exact-type rule. Existing
+    /// element errors propagate; new equality refusals recover as `bivalens`.
     fn check_aggregate_equality_pair(
         &mut self,
         left: &AggregateOperand,
@@ -264,9 +269,9 @@ impl TypeChecker<'_> {
         Some(self.bool_type())
     }
 
-    /// Whether two shapes differ in the type itself: a different rank, or two
-    /// literal extents that differ on one axis. Run-time extents, size
-    /// parameters and inference holes never conflict statically.
+    /// Whether projected shapes prove a rank or literal-axis mismatch.
+    /// A whole-shape hole/parameter/unspecified term prevents the test. Within known
+    /// ranks, non-literal axes are ignored rather than required to unify here.
     fn static_shape_conflict(&mut self, left: IndexId, right: IndexId) -> bool {
         let (Some(left), Some(right)) = (self.shape_dims(left), self.shape_dims(right)) else {
             return false;
@@ -279,8 +284,11 @@ impl TypeChecker<'_> {
             .any(|(l, r)| matches!((l, r), (Some(l), Some(r)) if l != r))
     }
 
-    /// The axes of a shape, each `Some(extent)` when a literal. `None` when
-    /// the rank itself is not known yet (a hole standing for a whole shape).
+    /// Project resolved shape syntax to optional literal extents.
+    ///
+    /// Outer `None` means a whole-shape hole, unspecified shape, or parameter. A tuple
+    /// contributes its axes; any other term is treated as one axis. Inner `None` means
+    /// that axis is not literal. An empty tuple yields a known zero-axis shape.
     fn shape_dims(&mut self, shape: IndexId) -> Option<Vec<Option<u64>>> {
         let shape = self.resolve_index(shape);
         let resolved_axes = match self.types.get_index(shape).clone() {
@@ -329,9 +337,13 @@ impl TypeChecker<'_> {
         Some(self.bool_type())
     }
 
-    /// The register operand of an operator and the other side, when exactly
-    /// one side is a register and the other a scalar, or both are registers of
-    /// one kind. `None` leaves the pair to its own rule.
+    /// Pair same-kind registers or one register with a non-tensor/non-register peer.
+    ///
+    /// Returns `(register, peer_register, other_type)`. The first register is the left
+    /// one when both exist. `peer_register == None` means scalar-style broadcast;
+    /// `other_type` is that scalar's original type, or the original left type for a pair
+    /// (unused by paired callers). `None` delegates mixed register kinds or other shapes.
+    /// `LiftSide::Scalar` is only a structural fallback, not numeric/bool admission.
     fn register_lift_pairing(
         &mut self,
         lhs_ty: TypeId,
@@ -352,9 +364,14 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `< > ≤ ≥ ≅ ≇` over a register: lifted per element against a scalar
-    /// (either side) or a same-shape register, giving a bool register of the
-    /// same kind and shape. The element rule is the scalar rule for the glyph.
+    /// Lift `< > ≤ ≥ ≅ ≇` over a register/scalar or same-kind register pair.
+    ///
+    /// Call after operand checking and only for those operators. Strictly constrain peer
+    /// extents and admit numeric, non-decimal register elements before invoking the
+    /// scalar ordering/value-equality rule in source order. The result is a boolean
+    /// register of the same kind/extent. `None` delegates an unpaired carrier; admission,
+    /// shape, or new scalar-comparison diagnostics return `Some(error_type)`. Inference
+    /// may be bound even when the operation is rejected.
     pub(super) fn check_register_lift_compare(
         &mut self,
         op: HirBinOp,
@@ -413,7 +430,9 @@ impl TypeChecker<'_> {
         Some(self.register_result(&register, bivalens))
     }
 
-    /// `non` over a bool register.
+    /// `non` over a bool register, retaining kind and extent.
+    /// `None` means no register; a non-bool element reports at the operand and returns
+    /// `Some(error_type)`. This does not infer an unknown element as boolean.
     pub(super) fn check_register_lift_not(
         &mut self,
         operand: &HirExpression,
@@ -428,8 +447,13 @@ impl TypeChecker<'_> {
         Some(self.register_result(&register, bivalens))
     }
 
-    /// `et` and `aut` over bool registers and scalars; both operands are
-    /// always evaluated.
+    /// Type elementwise `et`/`aut` for checked register/scalar or register/register pairs.
+    ///
+    /// Register elements must already be boolean; a scalar hole can bind to boolean.
+    /// Paired registers need equal extents. `None` delegates an unpaired carrier; concrete
+    /// boolean/shape refusals yield `Some(error_type)` with a diagnostic. A scalar
+    /// unification diagnostic can coexist with a retained boolean register result.
+    /// This helper does not introduce scalar short-circuit control flow.
     pub(super) fn check_register_lift_logic(
         &mut self,
         lhs: &HirExpression,
@@ -465,18 +489,21 @@ impl TypeChecker<'_> {
         Some(self.register_result(&register, bivalens))
     }
 
-    /// Whether a condition type is an aggregate that may be the mask of a
-    /// `✓ ✗` select: a tensor or a register vector/matrix. A sparsa and a
-    /// list are excluded — a sparsa has no lifted forms yet, and a bool list
-    /// is refused as a truth value instead of becoming a select mask.
+    /// Whether `ty` has a tensor/vector/matrix frame eligible for select checking.
+    ///
+    /// This does not require boolean elements; `check_tensor_select` enforces that later.
+    /// Sparse tensors and lists are excluded. A boolean list is diagnosed as a non-scalar
+    /// truth value rather than being routed into select checking.
     pub(in crate::passes::typecheck) fn is_aggregate_mask_type(&mut self, ty: TypeId) -> bool {
         self.aggregate_operand(ty).is_some_and(|aggregate| {
             !matches!(aggregate.kind, AggregateKind::Sparsa | AggregateKind::List)
         })
     }
 
-    /// Report a bool aggregate used where a truth value is required, naming the
-    /// reductions; any other type is the plain `condition_must_be_bivalens`.
+    /// Append the non-scalar-truth-value diagnostic for a recognized boolean aggregate.
+    /// A non-aggregate or non-boolean element instead uses `condition_must_be_bivalens`.
+    /// Uses the caller's span and a kind argument for the reduction-oriented diagnostic;
+    /// does not insert a reduction, coerce the value, or restrict checking to select masks.
     pub(in crate::passes::typecheck) fn report_mask_not_truth_value(
         &mut self,
         ty: TypeId,

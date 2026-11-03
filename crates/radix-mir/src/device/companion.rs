@@ -6,9 +6,15 @@
 //! Definition and type IDs must stay coherent with the accompanying program and semantic tables.
 //!
 //! Each primal has at most one row. Insertion rejects even identical repeats, preserves the first
-//! row on error, and never infers routing from names. Recoverable callers use `try_insert`;
-//! `insert` panics on either rejection. Lookup and deterministic iteration only borrow stored
-//! facts. There is no I/O or diagnostic emission here; downstream semantic validation lives in
+//! row on error, and never infers routing from names. The key is the primal alone, not the pair of
+//! primal and derivative kind. Different primals can name the same companion; reverse uniqueness,
+//! self-relations, and cycles are not checked. Recoverable callers use `try_insert`; `insert`
+//! panics on either rejection.
+//!
+//! Lookup and deterministic iteration only borrow stored facts. Device-program construction uses
+//! device-resident rows to select companion bodies by source definition, then copies all relations
+//! to its semantic sidecar. This map does not choose launch order or allocate MIR identities. There
+//! is no I/O or diagnostic emission here; downstream semantic validation lives in
 //! `crate::device_semantics`.
 
 use crate::device_semantics::LosslessMirCompanionEntry;
@@ -20,10 +26,14 @@ use radix_hir::DefId;
 /// Stores full [`LosslessMirCompanionEntry`] rows, including selected inputs, selected outputs, and
 /// gradient-to-primal identities. Default construction is an empty table, not a missing-analysis
 /// marker. The map checks uniqueness and equality only: callers supply valid definitions and facts,
-/// and an accepted insertion does not establish that either function has a MIR body. Cloning owns
-/// an independent copy; names are never routing keys.
+/// and an accepted insertion does not establish that either function has a MIR body. The key does
+/// not include derivative kind or the selected differentiation positions: two rows for one primal
+/// cannot coexist even if those details differ. Different primal keys need not have different
+/// companion values. Cloning owns an independent copy; names are never routing keys.
 #[derive(Debug, Clone, Default)]
 pub struct MirCompanionMap {
+    // Source-definition identity survives replacement of MIR bodies or allocation of new function
+    // IDs. The table does not perform the remapping needed when definition namespaces are merged.
     by_primal: FxHashMap<DefId, LosslessMirCompanionEntry>,
 }
 
@@ -48,20 +58,26 @@ impl MirCompanionMap {
     ///
     /// A duplicate row (the same primal already carried) or a contradictory row (the same primal
     /// with different facts) is rejected with a focused error — the map never silently overwrites
-    /// an existing relation.
+    /// an existing relation. A new key stores the converted, owned row unchanged, including empty
+    /// selections. Acceptance checks no type IDs, position bounds, body availability, or derivative
+    /// correctness. There is no replacement or merge operation.
     ///
     /// # Errors
     ///
     /// Returns [`MirCompanionInsertError::DuplicatePrimal`] for an identical repeat and
     /// [`MirCompanionInsertError::ContradictoryEntry`] when the new row disagrees with the carried
-    /// one on any fact. Both errors leave the original row unchanged; conversion through `Into`
-    /// happens before lookup. Equality includes the order of selections.
+    /// one on any fact. Both errors leave the original row unchanged and consume the rejected row;
+    /// conversion through `Into` happens before lookup. Equality includes the order of selections,
+    /// so reordered vectors are contradictory even when they contain the same elements.
     pub fn try_insert(
         &mut self,
         entry: impl Into<LosslessMirCompanionEntry>,
     ) -> Result<(), MirCompanionInsertError> {
         let entry = entry.into();
         if let Some(existing) = self.by_primal.get(&entry.primal) {
+            // Check equality before extracting one conflict so identical repeats remain distinct
+            // from disagreements. Retaining the first row prevents insertion order from silently
+            // replacing the routing facts used by later device-program construction.
             if existing == &entry {
                 return Err(MirCompanionInsertError::DuplicatePrimal {
                     primal: entry.primal,
@@ -92,6 +108,7 @@ impl MirCompanionMap {
     ///
     /// Allocates and sorts a temporary vector of references on each call; does not reorder the map.
     /// An empty map produces an empty iterator, and the borrow prevents mutation while it is live.
+    /// This order is for reproducible consumption, not primal/companion dependency or launch order.
     pub fn iter(&self) -> impl Iterator<Item = &LosslessMirCompanionEntry> {
         let mut entries: Vec<&LosslessMirCompanionEntry> = self.by_primal.values().collect();
         entries.sort_by_key(|entry| entry.primal.0);
@@ -111,6 +128,8 @@ impl MirCompanionMap {
 /// Conversion into [`LosslessMirCompanionEntry`] preserves these four facts and supplies empty
 /// selected-input and selected-output vectors. Empty selections here mean none were supplied by
 /// this compact representation, not that their correctness was checked or can be reconstructed.
+/// Inserting a compact row after a lossless row for the same primal therefore fails if that stored
+/// row has any selections, even when the four compact facts agree.
 #[derive(Debug, Clone)]
 pub struct MirCompanionEntry {
     /// Primal semantic definition; interpreted in the same namespace as `companion`.
@@ -143,7 +162,9 @@ impl From<MirCompanionEntry> for LosslessMirCompanionEntry {
 /// Rejection of a second row for one primal; the original relation remains stored.
 ///
 /// Contradictions report the first unequal fact in the fixed comparison order, not every
-/// difference.
+/// difference. These errors concern carried-row consistency only; they do not diagnose invalid
+/// types, missing function bodies, or incorrect derivatives. Display text contains numeric
+/// definition identities, not resolved function names or source locations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirCompanionInsertError {
     /// The primal already has an identical carried row.
@@ -237,6 +258,9 @@ fn companion_conflict(
 }
 
 /// The derivative kind a companion computes.
+///
+/// This is carried relation metadata, not an instruction to generate or execute a derivative.
+/// The map permits only one row per primal regardless of this field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirCompanionDerivativeKind {
     /// Reverse-mode vector-Jacobian product.
