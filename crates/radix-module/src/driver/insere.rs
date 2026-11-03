@@ -17,6 +17,10 @@
 //! `AnalyzedModule::embedded_inputs`. Discovery and reads are filesystem effects;
 //! no file is written and no process is launched. Reads are neither deduplicated
 //! nor an atomic filesystem snapshot; containment is checked before opening.
+//! The source anchor is checked, not reread: the AST may come from an editor's
+//! supplied text while the existing file establishes its directory. Collection
+//! follows the shared `radix-syntax` visitor's selected children, not every field
+//! in the AST; omissions are described at `authored_insere_paths`.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -47,8 +51,10 @@ pub(crate) struct ResolvedInsere {
 /// Path and read failures remain per-path answers, not immediate diagnostics.
 ///
 /// Repeated spellings are read repeatedly and the last answer wins in `files`;
-/// each successful read still appends to `inputs`. The collector does not decide
-/// whether an embed is in a legal or executable position.
+/// each successful read still appends to `inputs`. Different spellings of the
+/// same canonical file remain distinct table keys and are also read separately.
+/// The collector does not decide whether an embed is in a legal or executable
+/// position, so even an occurrence rejected later can cause a read now.
 ///
 /// # Panics
 ///
@@ -75,6 +81,9 @@ pub(crate) fn resolve_insere_files(program: &Program, interner: &Interner, sourc
 ///
 /// The syntax visitor bounds recursion. A depth-pruned subtree is not collected;
 /// any later semantic lookup without an answer fails closed as `NoSourceRoot`.
+/// Its walkers also omit fields such as computed object keys and portions of
+/// nested test suites. Coverage of all legal embed positions is not verified;
+/// consult `radix-syntax`'s statement/expression walkers when extending a site.
 /// This is syntactic collection, not control-flow reachability or position checking.
 fn authored_insere_paths(program: &Program, interner: &Interner) -> Vec<String> {
     let mut collector = InserePaths { interner, paths: Vec::new() };
@@ -84,18 +93,21 @@ fn authored_insere_paths(program: &Program, interner: &Interner) -> Vec<String> 
 
 /// Syntax-only collector; path symbols must belong to the borrowed interner.
 struct InserePaths<'a> {
+    /// Owns the path symbols; resolution does not decode or normalize the spelling.
     interner: &'a Interner,
+    /// Collected occurrences, not unique paths or canonical file identities.
     paths: Vec<String>,
 }
 
 impl Visitor for InserePaths<'_> {
+    /// Observe embed expressions reached by the shared visitor, then keep its child traversal.
     fn visit_expr(&mut self, expr: &Expr) {
         if let ExprKind::Insere(insere) = &expr.kind {
             self.paths
                 .push(self.interner.resolve(insere.path).to_owned());
         }
-        // Continue below all expression forms so nested defaults and compile-time
-        // bodies receive the same path policy as top-level initializers.
+        // Continuing through supported children is necessary to reach embeds in
+        // function defaults and compile-time bodies, not just outer initializers.
         walk_expr(self, expr);
     }
 }
@@ -106,6 +118,8 @@ impl Visitor for InserePaths<'_> {
 /// canonicalized, including ordinary stdin/in-memory labels. Manifest presence
 /// alone selects an ancestor; malformed manifest contents do not affect this
 /// lookup. A relative filename with an empty parent uses the current directory.
+/// Only the parent is canonicalized: a symlink used as the source filename
+/// anchors discovery at the link's directory, not at the target file's parent.
 fn embed_root(source: &Path) -> Option<PathBuf> {
     if !source.is_file() {
         return None;
@@ -127,10 +141,15 @@ fn embed_root(source: &Path) -> Option<PathBuf> {
 /// Resolve and read one authored spelling beneath an already canonical `root`.
 ///
 /// Lexical policy runs before filesystem lookup; canonical containment runs
-/// before reading. A nonexistent target is `Missing`, other canonicalization or
-/// read errors are `Unreadable`, and an outside canonical target is
-/// `EscapesPackage`. Only a complete successful read appends its canonical path
-/// to `inputs`; empty bytes are a valid success. No text decoding happens here.
+/// before reading. `NotFound` during canonicalization is `Missing`; other
+/// canonicalization failures and all read errors are `Unreadable`. An outside
+/// canonical target is `EscapesPackage`. Only a complete successful read appends
+/// its canonical path to `inputs`; empty bytes are a valid success. No text decoding
+/// or file-size limit is applied here.
+///
+/// The check and read are separate filesystem operations, so concurrent symlink
+/// or directory replacement can invalidate the containment observation. This is
+/// not a race-free sandbox against an adversarially changing filesystem.
 fn read_embed(root: &Path, authored: &str, inputs: &mut Vec<PathBuf>) -> InsereSource {
     let relative = match package_relative(authored) {
         Ok(relative) => relative,

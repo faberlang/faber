@@ -11,10 +11,12 @@
 //! the driver's default (`en`) once, then retains that pack across both passes.
 //! Reparse-only helpers without a pack load the default through a fresh config.
 //!
-//! Errors are test-facing strings rather than compiler diagnostic carriers, and
-//! functions return failures rather than asserting or panicking. Locale loading
-//! and format analysis may read files, including imports and embeds; these
-//! helpers do not write formatted files or launch processes.
+//! Errors are test-facing strings rather than compiler diagnostic carriers.
+//! These helpers express check failures as `Err`, not assertions, and do not
+//! catch panics from their dependencies. Format warnings are omitted from the
+//! returned string; successful formatting requires output and no error severity.
+//! Locale loading and format analysis may read files, including imports and
+//! embeds; these helpers do not write formatted files or launch processes.
 
 use super::reemit_faber;
 use crate::driver::Session;
@@ -41,7 +43,9 @@ pub fn lex_parse(code: &str) -> Result<(), String> {
 /// `Some(pack)` uses that pack directly; `None` loads the driver's default (`en`)
 /// using a fresh default config, not a Latin fallback. Use the pack that produced
 /// localized output so a different keyword surface cannot invalidate the check.
-/// No frontmatter peeling or semantic analysis occurs.
+/// No frontmatter peeling or semantic analysis occurs. Parsing uses default
+/// parser options even when the pack was taken from a session that permits
+/// bodyless declarations; a pack carries spelling rules, not parser policy.
 ///
 /// # Errors
 ///
@@ -92,7 +96,9 @@ pub fn canonical_format_once(name: &str, source: &str) -> Result<String, String>
 /// still follows driver precedence, including the pack's explicit-selection
 /// flag; storing a pack alone need not override source frontmatter. `name` is
 /// both a diagnostic label and a possible filesystem anchor. Returns only the
-/// emitted Faber body; no formatted file is written.
+/// emitted Faber body; no formatted file is written. The checked driver's
+/// authored-constant/Faber-target overrides apply here too, regardless of the
+/// session's target. Warnings from a successful result are discarded.
 ///
 /// # Errors
 ///
@@ -151,6 +157,9 @@ pub fn assert_canonical_idempotent(name: &str, source: &str) -> Result<String, S
 /// both output bodies must also lex and parse under it. Input locale precedence
 /// is the same as in `canonical_format_once_with_session`. Returns the first
 /// body's exact bytes on success, even when the original source was different.
+/// Frontmatter is absent from both returned bodies and from the second input.
+/// These are separate analyses and may reread imports or embeds between passes;
+/// callers needing a reproducible test must keep those inputs unchanged.
 ///
 /// # Errors
 ///
@@ -198,7 +207,8 @@ pub fn assert_canonical_reparses_with(code: &str, label: &str, pack: Option<&Loc
 ///
 /// Unlike session-based format gates, this permits an absent pack and then loads
 /// the default (`en`) with a fresh config. Other session settings, including its
-/// locale root and loader, are not passed to that fallback. `label` only provides
+/// locale root and loader, are not passed to that fallback. No session parser
+/// options are forwarded, with or without a stored pack. `label` only provides
 /// error context; no source file is opened by that name.
 ///
 /// # Errors
@@ -216,7 +226,9 @@ pub fn assert_canonical_reparses_with_session(session: &Session, code: &str, lab
 /// Normal resolution chooses frontmatter or `en`; a resolver result of `None`
 /// uses the built-in Latin pack. Peeling and locale failures become strings.
 /// The resulting pack is marked explicit so frontmatter cannot change the reader
-/// between passes after the original declaration has been peeled away.
+/// between passes after the original declaration has been peeled away. Both
+/// branches install `Some(pack)`; the Latin branch does not leave the session
+/// pack-free or allow subsequent default-English resolution.
 fn source_locale_session(name: &str, source: &str) -> Result<Session, String> {
     use crate::driver::Config;
     use crate::driver::peel_raw_source;
