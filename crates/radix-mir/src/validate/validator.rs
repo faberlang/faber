@@ -2,9 +2,10 @@
 //!
 //! Borrowed entry points check a `MirProgram` against its coherent type/layout,
 //! signature, field, closure, and optional symbol metadata. They collect errors
-//! without mutating either input. The category modules implement the checks;
-//! this file owns error aggregation and optional device-composition checks.
-//! Arena IDs must already be in bounds; validation is not a hostile-input decoder.
+//! without rewriting MIR or declaration metadata; underlying type queries can
+//! populate memo caches. The category modules implement the checks; this file
+//! owns error aggregation and optional device-composition checks. Arena IDs must
+//! already be in bounds; validation is not a hostile-input decoder.
 //!
 //! `ValidatedMir` consumes successfully checked parts, rebuilding function lookup
 //! and grid-reduction helper summaries for execution consumers. Its read-only
@@ -13,8 +14,9 @@
 //! `DetachedMir` transfers a cloned snapshot to another thread through unique
 //! ownership of its otherwise non-`Send` type-table handle.
 //!
-//! Rejection returns diagnostics, never a token for the rejected program. These
-//! APIs do no I/O, launch no processes, and do not render diagnostics. Lowering and
+//! Rejection returns diagnostics, never a token for the rejected program. Checks
+//! do no I/O, launch no processes, and do not render diagnostics; caller-supplied
+//! patch and error-adapter callbacks control their own effects. Lowering and
 //! linking supply the parts; runner/native-backend admission remains a separate
 //! boundary and can refuse structurally valid MIR.
 
@@ -39,8 +41,10 @@ use radix_types::FuncSig;
 /// Execution consumers use this token rather than accepting unchecked parts.
 /// [`Self::new`] runs [`validate_program`] even for a caller's known-good context;
 /// an empty context is sufficient only when the program validates against it.
-/// This proves the implemented structural/type checks, not complete call
-/// resolution, runtime safety, or support by any particular target.
+/// IDs must refer to that context's arenas; an in-range ID from another arena
+/// cannot be recognized as foreign merely from its numeric value. This proves
+/// the implemented structural/type checks, not complete call resolution, runtime
+/// safety, or support by any particular target.
 ///
 /// No unrestricted mutable accessor exists. [`Self::into_parts`] forfeits the
 /// proof, and [`Self::patch_program`] returns a replacement only after validation.
@@ -193,7 +197,10 @@ impl<E> PatchProgramError<E> {
     ///
     /// Exactly one callback runs, receiving the owned error payload and producing
     /// the common result type. Neither callback can recover the discarded program,
-    /// context, or token from this error. Callback panics propagate unchanged.
+    /// context, or token from this error. Callback effects are not rolled back.
+    ///
+    /// # Panics
+    /// Propagates a panic from the selected callback.
     pub fn fold<T>(
         self,
         patch: impl FnOnce(E) -> T,
@@ -215,6 +222,8 @@ impl std::fmt::Debug for ValidatedMir<'_> {
 }
 
 impl Clone for ValidatedMir<'_> {
+    // Clone the program, its lookup index, and its proving metadata together;
+    // sharing immutable arenas preserves their ID namespace without revalidation.
     fn clone(&self) -> Self {
         Self {
             program: self.program.clone(),
@@ -238,9 +247,9 @@ impl<'a> ValidatedMir<'a> {
     /// when metadata is missing, so the list is not necessarily exhaustive.
     ///
     /// # Panics
-    /// Can panic if a traversed type/index ID or resolved symbol is out of bounds
-    /// in the supplied arenas. Those bounds are a caller precondition, not a
-    /// recoverable validation check.
+    /// Has the panic conditions of [`validate_program`]: out-of-bounds arena
+    /// references and malformed nullable unions are not reliably diagnostic
+    /// failures. Construction is not a replacement for wire-format validation.
     pub fn new(
         program: MirProgram,
         mut context: MirValidationContext<'a>,
@@ -262,7 +271,7 @@ impl<'a> ValidatedMir<'a> {
     /// [`crate::NUCLEUM_FRAGMENT_SURVIVED`] errors; consumed inputs are discarded.
     ///
     /// # Panics
-    /// Has the same arena-bounds panic conditions as [`Self::new`].
+    /// Has the same panic conditions as [`Self::new`].
     pub fn with_device_roles(
         program: MirProgram,
         context: MirValidationContext<'a>,
@@ -289,7 +298,7 @@ impl<'a> ValidatedMir<'a> {
     /// the consumed program and context.
     ///
     /// # Panics
-    /// Has the same arena-bounds panic conditions as [`Self::new`].
+    /// Has the same panic conditions as [`Self::new`].
     pub fn with_device_roles_and_metadata(
         program: MirProgram,
         mut context: MirValidationContext<'a>,
@@ -302,9 +311,10 @@ impl<'a> ValidatedMir<'a> {
     }
 
     /// Assemble a token only from validated parts or an unmodified detached clone.
-    /// The caller must establish validation; this private constructor deliberately
-    /// performs no checks. It rebuilds derived summaries rather than trusting
-    /// cached indexes copied through transformations or thread transfer.
+    /// Performs no checks; the caller must establish validation. Only the owning
+    /// constructors and `DetachedMir::attach` use this path. Rebuilds derived
+    /// summaries rather than trusting cached indexes copied through transformations
+    /// or thread transfer; variant positions must already describe the program.
     fn from_validated(program: MirProgram, mut context: MirValidationContext<'a>) -> Self {
         // Rebuild, rather than carry stale summaries through patches, linking
         // or specialization. This is derived metadata, not a serialized proof.
@@ -348,6 +358,9 @@ impl<'a> ValidatedMir<'a> {
             }) {
                 continue;
             }
+            // Summary values are parameter positions, not local IDs. Keep an
+            // empty row when no unproven tensor indexes are found: consumers can
+            // distinguish it from an absent row's conservative capture fallback.
             let indexes = crate::LaneIndexProof::for_helper(helper, &context)
                 .unproven()
                 .iter()
@@ -449,6 +462,10 @@ impl<'a> ValidatedMir<'a> {
     /// preserved. On callback success, [`Self::new`] rechecks the program and
     /// rebuilds derived indexes. Role maps from role-aware construction are not
     /// retained, so this transition does not repeat their additional checks.
+    /// The callback may mutate only the program through this API, not its context;
+    /// transformations needing new arena entries or metadata must use
+    /// [`Self::into_parts`] and construct a new token. Callback side effects are
+    /// not rolled back if patching or validation fails.
     ///
     /// # Errors
     /// Returns [`PatchProgramError::Patch`] if the callback fails, otherwise
@@ -470,15 +487,27 @@ impl<'a> ValidatedMir<'a> {
 
 /// Check borrowed MIR against its companion semantic and representation metadata.
 ///
-/// Inputs are not modified. IDs and symbols must belong to the supplied arenas;
-/// function/field/closure maps must describe the same lowered or linked program.
+/// MIR and declaration metadata are not rewritten; type queries may fill memo
+/// caches. IDs and symbols must belong to the supplied arenas; function, field,
+/// and closure maps must describe the same lowered or linked program. Unlike
+/// [`ValidatedMir::new`], this borrowed check does not rebuild variant positions
+/// or derived execution summaries. Cached context facts must already be coherent.
+///
 /// An empty program succeeds. Ordinary validation does not inspect device-role
 /// maps, prove runtime bounds, or require every definition callee to resolve.
 /// This function returns diagnostics in memory and does not construct a token;
 /// use [`ValidatedMir::new`] to carry successful validation into a consumer.
 ///
 /// # Errors
-/// Returns an error when validation or type resolution fails. See `Vec<MirValidationError`.
+/// Returns a nonempty vector of [`MirValidationError`] values when a check fails.
+/// Independent failures accumulate; a check with missing inputs may stop locally,
+/// so the vector is not necessarily exhaustive. No partial success token is issued.
+///
+/// # Panics
+/// Can panic if a traversed type/index ID or resolved symbol is out of bounds in
+/// the supplied arenas. Numeric bounds and arena provenance are caller obligations,
+/// not checks performed by this entry point. Nullable-payload lookup can also
+/// panic on a union containing null arms but no non-null arm in the type table.
 pub fn validate_program(
     program: &MirProgram,
     context: &MirValidationContext<'_>,
@@ -502,14 +531,16 @@ pub fn validate_program(
 /// Equivalent to [`validate_program_with_device_roles_and_metadata`] with empty
 /// explicit function metadata. `roles` maps source `DefId`s to device roles; an
 /// empty map disables the survivor checks rather than inferring roles from MIR.
-/// Inputs remain unchanged, and no proof token or persistent role state is built.
+/// MIR and declaration metadata remain unchanged, and no proof token or persistent
+/// role state is built. Type-query memoization and arena preconditions are the
+/// same as for [`validate_program`].
 ///
 /// # Errors
 /// Returns structural errors followed by any [`crate::NUCLEUM_FRAGMENT_SURVIVED`]
 /// errors for device-to-device calls or standalone fragment functions.
 ///
 /// # Panics
-/// Has the same arena-bounds panic conditions as [`validate_program`].
+/// Has the same panic conditions as [`validate_program`].
 #[expect(
     clippy::implicit_hasher,
     reason = "FxHashMap is the crate-wide map type for device roles"
@@ -532,12 +563,14 @@ pub fn validate_program_with_device_roles(
 /// `roles` uses source definition IDs; `metadata` uses this program's function IDs
 /// and supplies roles even for source-less functions. Explicit facts override
 /// source-derived roles. Empty maps do not infer roles from names or shader stage.
-/// Neither input nor context is mutated; temporary device state is discarded.
+/// Neither MIR nor declaration metadata is rewritten; temporary device state is
+/// discarded. Type queries have the same memo-cache effects as [`validate_program`].
 ///
 /// Structural checking runs first, then the survivor scan runs even if structural
 /// errors were found. The scan rejects direct device-to-device `Call`/`TryCall`
 /// edges and standalone fragment functions. Host launch callers and kernel symbols
-/// themselves are permitted; this is not general target-capability validation.
+/// themselves are permitted; closures, value callees, and runtime intrinsics are
+/// outside the survivor scan. This is not general target-capability validation.
 ///
 /// # Errors
 /// Returns structural errors followed by any [`crate::NUCLEUM_FRAGMENT_SURVIVED`]
@@ -545,7 +578,7 @@ pub fn validate_program_with_device_roles(
 /// maps exhaustively classify every function.
 ///
 /// # Panics
-/// Has the same arena-bounds panic conditions as [`validate_program`].
+/// Has the same panic conditions as [`validate_program`].
 #[expect(
     clippy::implicit_hasher,
     reason = "FxHashMap is the crate-wide map type for device roles"
@@ -627,6 +660,8 @@ impl DuplicateFunctionFinder {
 }
 
 impl MirVisitor for DuplicateFunctionFinder {
+    // Stop at the declaration: descending into bodies cannot discover another
+    // program-level function and would add work unrelated to ID collisions.
     fn visit_function(&mut self, function: &MirFunction) {
         if !self.ids.insert(function.id) {
             self.duplicates.push((function.id, function.span));
@@ -683,6 +718,8 @@ impl FunctionShape {
 }
 
 impl MirVisitor for FunctionShape {
+    /// Keep the first parameter declaration for a slot, recording repeats for reporting.
+    /// A later ordinary local can describe that same slot, checked separately.
     fn visit_param(&mut self, param: &MirParam) {
         if !self.param_locals.insert(param.local) {
             self.duplicate_param_locals.push((param.local, param.span));
@@ -691,6 +728,8 @@ impl MirVisitor for FunctionShape {
         self.locals.insert(param.local, param.ty);
     }
 
+    /// Retain the last local type for recovery, comparing semantic IDs only.
+    /// Layout-only differences are not classified as conflicting declarations.
     fn visit_local(&mut self, local: &MirLocal) {
         if !self.declared_locals.insert(local.id) {
             self.duplicate_locals.push((local.id, local.span));
@@ -703,12 +742,15 @@ impl MirVisitor for FunctionShape {
         }
     }
 
+    /// Record repeats even when their types agree; temp IDs name unique slots.
     fn visit_temp(&mut self, temp: &MirTemp) {
         if self.temps.insert(temp.id, temp.ty).is_some() {
             self.duplicate_temps.push((temp.id, temp.span));
         }
     }
 
+    /// Stop before statements: declaration collection must not publish values or
+    /// perform use checks before all of the function's lookup maps are complete.
     fn visit_block(&mut self, block: &MirBlock) {
         if !self.blocks.insert(block.id) {
             self.duplicate_blocks.push((block.id, block.span));

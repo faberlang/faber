@@ -1,33 +1,17 @@
-//! Value-type legality for device code: which types a kernel body may name.
+//! Recursive value-family classification for typed-HIR device legality.
 //!
-//! A pure classification over the shared type table plus the module-local
-//! member facts: given a type, decide whether the value it describes can live
-//! in a kernel (a `@ nucleum` function, a fragment, or a device region) or
-//! needs the host runtime. The answer is a family label — the user-visible
-//! name of the first host-only type found inside the queried type — so the
-//! caller's diagnostic can name what to remove instead of only that something
-//! is wrong.
+//! Given a type ID, its matching type/index arena, and the local nominal-member facts collected
+//! by `kernel_legality`, return the first refused family label or `None`. Labels distinguish
+//! host-owned values, unsupported numeric policies/list bounds, and compiler-internal atomic
+//! state. `kernel_legality_body` maps them to diagnostic issues; this file emits no diagnostics,
+//! changes no arenas, performs no I/O, and decides neither target widths nor MIR representation.
 //!
-//! The line this file draws:
-//!
-//! - Heap-backed and dynamically shaped values (unbounded text and lists,
-//!   dynamic values, host handles, promises, cursors) have no device storage,
-//!   so naming one is a language refusal independent of target.
-//! - Numeric widths are deliberately not decided here: every bounded numeric
-//!   is admitted, and which widths a given target can lower belongs to the
-//!   per-target requirement inference and the device-safe MIR gate behind it.
-//! - Three families are named refusals whose device lowering is planned but
-//!   not built (`saturating<float>`, ranged integers, lists with no upper
-//!   size): each keeps its own issue, so the diagnostic can say the language
-//!   admits the type and the device does not yet.
-//! - `atomic` cells are device workgroup state, not host-only values, but they
-//!   are compiler-internal: user source may not name them, so they report
-//!   under the workgroup issue rather than the host-type one.
-//!
-//! Boundary: read-only. This file produces no diagnostics and mutates no
-//! arena; the body walk in `super::kernel_legality_body` maps each family to
-//! its issue, and `super::kernel_legality` owns the pass boundary and the
-//! module facts the nominal walk reads.
+//! Visited type and nominal-definition sets bound recursive expansion. A repeated node adds no
+//! new refusal; a nominal with no local member row also yields none. Inference placeholders,
+//! function types, and error types are not refused here. Consequently `None` means no family
+//! was found in the available facts, not that an arbitrary or partially typed value is proven
+//! device-safe. Entry handles must belong to the supplied arena; malformed IDs may panic.
+//! Requirement inference and the later device-safe MIR gate remain independent boundaries.
 
 use super::kernel_legality::ModuleFacts;
 use crate::{Primitive, Type, TypeId, TypeTable};
@@ -63,19 +47,19 @@ pub(super) const FAMILY_RANGED_INT: &str = "ranged policy";
 /// unrolls every slot up to the maximum, so it needs a finite constant one.
 pub(super) const FAMILY_UNBOUNDED_LIST_SIZE: &str = "list size …∞";
 
-/// First host-only family found inside `ty`, or `None` when the whole type is
-/// legal in a kernel.
+/// Return the first refused family reachable from `ty`, or `None` if none is found.
 ///
-/// "First" is the walk's structural order: a type is inspected before its
-/// parts, and composite members are inspected in declaration order, so the
-/// label names the outermost (then earliest) host-only member — the first
-/// thing a reader of the source would remove. Each `TypeId` and each nominal
-/// definition is expanded once; a re-entry (a recursive type, a mutually
-/// recursive nominal) contributes no family at that point, which cannot hide
-/// a host-only leaf, because every member of the re-entered type is reachable
-/// through its first, still-in-progress expansion.
+/// Outer families take precedence over their contents. Ordered composites and local nominal
+/// member vectors retain their stored order; record fields use hash-map iteration order, not
+/// declaration order. Each type ID and nominal definition expands once. A repeated node can be
+/// skipped because its first expansion already explores the same reachable members.
 ///
-/// Never fails and has no effects: this is a read over `types` and `facts`.
+/// Missing nominal facts and inference/error/function types yield no label, so `None` alone is
+/// not a complete device-safety proof. No diagnostics are emitted or input state mutated.
+///
+/// # Panics
+///
+/// `ty` and all reachable type handles must belong to `types`; arena access panics for invalid IDs.
 pub(super) fn host_only_family(
     ty: TypeId,
     types: &TypeTable,
@@ -162,11 +146,10 @@ impl Walk<'_> {
                 members.iter().find_map(|member| self.family(*member))
             }
             Type::Record(fields) => fields.values().find_map(|field| self.family(*field)),
-            // Bounded buffers have a static capacity, so the element is the
-            // only question; closures are the compiler's inlining question,
-            // not a value family; inference placeholders, parameters and the
-            // poison `Error` type carry no host value to report (the error is
-            // already diagnosed where it was produced).
+            // Fixed-capacity text/byte buffers are not the unbounded host families above.
+            // Function values need separate closure/composition checks, while placeholders,
+            // parameters, and poison carry no concrete host family to report here. Returning
+            // no label for these is not a proof that inference or earlier diagnostics succeeded.
             Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedOcteti { .. }
@@ -184,13 +167,12 @@ impl Walk<'_> {
         }
     }
 
-    /// A nominal type is legal when every member is legal.
+    /// Return the first refused family in the available member list for a nominal definition.
     ///
-    /// The member list comes from `facts`, which covers only definitions of
-    /// this module; an imported nominal has no local member table and stays
-    /// admitted — the exporting module checked it where it is declared.
-    /// `seen_defs` breaks mutual recursion between nominal definitions the
-    /// same way `seen_types` breaks type cycles.
+    /// The member list comes from `facts`, which covers only local declarations. An imported
+    /// or otherwise absent nominal yields no family; whether every such definition has an
+    /// equivalent exporting-module check is not verified here. `seen_defs` breaks nominal
+    /// cycles independently of the type-ID traversal.
     fn nominal(&mut self, def: DefId, is_enum: bool) -> Option<&'static str> {
         if !self.seen_defs.insert(def) {
             return None;

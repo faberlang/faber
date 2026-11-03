@@ -4,19 +4,24 @@
 //! lowers units, and validates the merged result before lending it to a consumer. Per-module
 //! lowering lives in `radix-mir-lower`; node definitions and validation live in `radix-mir`.
 //! Unit-local definition/type/symbol identities must travel with their matching arenas and
-//! side tables: `link`, `lower`, `sources`, and `remap` establish the merged namespaces.
+//! side tables: `link`, `lower`, `sources`, and `remap` establish the merged namespaces. The
+//! callback-scoped `PreparedPackageMir` and `LoweredMirUnit` describe the same preparation;
+//! a bare `MirProgram` cannot replace the validation context or lowering metadata.
 //!
 //! This module owns the public carriers and explicit product callbacks in `MirSeams`, not
 //! product device sessions or external target toolchains. `image` constructs/loads FMIR data;
 //! `routes` reads and writes artifacts and invokes the supplied runner host. A scena artifact
 //! retains a source entry for recompilation, whereas FMIR carries program/type/symbol snapshots.
 //! Neither a decoded image nor a known requirement name is itself proof of executable support.
+//! The `package-mir` feature exposes this module; `runner` additionally enables deferred
+//! import-linked compile-time evaluation, and `device` enables AIR backward-companion generation.
 //!
 //! Unsupported package, CLI, image, and runner shapes return diagnostics rather than fallback
 //! output. Filesystem access occurs in analysis, image, manifest, and route helpers; callbacks
-//! and the supplied `Host` can add product effects. Compiler composition does not launch target
-//! toolchains. See `mir_canonicalize` for the shared post-merge call rewrite and `routes` for
-//! admission, selection precedence, and runtime-error/statistics transport.
+//! and the supplied `Host` can add product effects, including tool execution or process exit.
+//! The compiler's artifact writers do not launch target toolchains themselves. See
+//! `mir_canonicalize` for the shared post-merge call rewrite and `routes` for admission,
+//! selection precedence, and runtime-error/statistics transport.
 #![allow(dead_code)] // Binary and library targets exercise different package runner surfaces.
 
 #[cfg(feature = "device")]
@@ -116,6 +121,8 @@ pub type DeviceSectionBuilder = fn(
 /// Function pointers keep compiler composition independent of product caches, locale loaders,
 /// and device-session implementations. Supply mutually consistent target and library policies;
 /// these callbacks are not a promise that any selected backend is compiled in or runnable.
+/// Constructing or copying the bundle invokes none of them. Invocation may perform I/O or build
+/// device artifacts; callback panics propagate through the preparation and route wrappers.
 #[derive(Clone, Copy)]
 pub struct MirSeams {
     /// Package-analysis policy, including the library resolver used to build import contracts.
@@ -251,7 +258,7 @@ pub enum DeviceSelection {
     /// Explicit sequential host reference execution, never an implicit fallback from a GPU.
     Reference,
     /// Explicit CPU request. A product device session may use workers; these package runner
-    /// routes use sequential host-form kernels, just as the reference request does.
+    /// routes execute sequentially and request host-form kernels when lowering source.
     Cpu,
     /// Explicit Metal request; runner-only routes reject it rather than silently use the CPU.
     Metal,
@@ -288,9 +295,11 @@ impl DeviceSelection {
         }
     }
 
-    /// How kernels lower under this selection: `reference` and `cpu` lower
-    /// them as ordinary host functions, every other selection keeps the
-    /// device form.
+    /// Return the source-lowering posture associated with this request.
+    ///
+    /// Reference/CPU requests select ordinary host functions; other requests select device form.
+    /// This does not mutate config or MIR. Source selection-aware routes apply the host override;
+    /// image routes cannot re-lower, and other callers must apply it themselves.
     #[must_use]
     pub const fn kernel_lowering(self) -> radix_types::KernelLowering {
         match self {
@@ -313,10 +322,16 @@ impl DeviceSelection {
 /// Prepared package metadata lent alongside a matching validated `LoweredMirUnit` by the driver.
 ///
 /// Produced only after qualification, CLI planning, merging, and validation succeed. The lifetime
-/// marker keeps this callback carrier tied to preparation; it is not an owned executable image.
-/// Device fields are the product's manifest projection, not proof of a built device payload.
+/// marker ties this carrier to preparation without borrowing the lowered program's arenas. The
+/// public fields are owned metadata, so retaining a cloned path does not retain the validated
+/// program or its context. Device fields are the product's manifest projection, not proof of a
+/// built device payload.
 pub struct PreparedPackageMir<'a> {
+    /// Compilation authority from the effective config: explicit device declarations only, or
+    /// additionally proved eligible functions. Independent of the requested execution backend.
     pub device_mode: radix_types::DeviceMode,
+    /// Selected analyzed entry node's path, used for diagnostics and source-backed execution.
+    /// Uses the package graph's spelling; it is not a portable artifact-relative identity.
     pub entry_path: PathBuf,
     /// Paths of analyzed package nodes, not linked library sources. Builders sort their displayed
     /// identities when serializing; this vector itself is not a portable ordering contract.
@@ -333,12 +348,13 @@ pub struct PreparedPackageMir<'a> {
     pub device_inputs: BTreeMap<String, Vec<f32>>,
     /// Declared device request, if any; `None` leaves selection to the consuming route's default.
     pub device_selection: Option<DeviceSelection>,
-    /// S5-U5b declared training step count (`[device] steps`), if declared.
-    /// Absent selects the portable default `DEFAULT_TRAINING_STEPS`.
+    /// Optional training step count projected from `[device] steps`. `None` delegates the
+    /// default and its validation to the product payload builder; no default is applied here.
     pub device_steps: Option<u32>,
     /// Whether the product saw an explicit device surface, even if optional values are absent.
     /// The payload builder uses this as opt-in; it differs from `device_selection.is_some()`.
     pub device_declared: bool,
+    /// Tie the carrier to the driver's callback lifetime without borrowing a specific arena.
     _marker: std::marker::PhantomData<&'a ()>,
 }
 
@@ -365,19 +381,29 @@ pub struct DeviceManifestConfig {
 /// same assembly. `image` reconstructs arenas, binds runtime arguments, and obtains a fresh
 /// validation token before running. Public construction alone establishes no validation proof.
 pub struct FmirPackageImage {
+    /// Explicit role, visibility, origin, and safety facts keyed by this program's function IDs.
+    /// Source assembly drops rows for removed functions; wire loaders preserve admitted rows.
+    /// Missing rows do not prove host-only code. Keep this table coherent when rewriting MIR;
+    /// the image runner currently neither applies these facts to validation nor dispatches them.
     pub device_function_metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
+    /// Compilation authority retained from preparation or the wire toolchain section, not an
+    /// execution-backend selection. The image runner does not redo eligibility analysis.
     pub device_mode: radix_types::DeviceMode,
+    /// Attribution path for reconstruction, admission, and runtime errors. In-memory images use
+    /// the entry source path; file routes use the image path, without requiring source access.
     pub diagnostic_path: PathBuf,
     /// Origin/format label for diagnostics, not an execution capability.
     pub format: FmirPackageImageFormat,
-    /// Function name used for runtime CLI binding; builders currently record `run_entry`.
+    /// Function name used only for runtime CLI patching; builders currently record `run_entry`.
+    /// Runner entry discovery is independent and does not treat this field as a function ID.
     pub entry_function: String,
     /// Declared runtime names checked against the catalog before execution; empty is permitted.
     pub runtime_requirements: Vec<String>,
     /// Optional runtime CLI operand schema; `None` skips that schema's binding step.
     pub cli: Option<FmirTextCliSection>,
-    /// Optional constant CLI status applied after success. The metered path uses an integer
-    /// entry return first and this field as fallback; the unmetered path applies it after running.
+    /// Optional constant CLI status applied only after success with no integer entry result.
+    /// Both runner paths give an integer return priority, truncating it to `i32` for `host.exit`.
+    /// `None` requests no fallback exit; a requested exit does not return to the route caller.
     pub exit_code: Option<i32>,
     /// Serialized semantic type arena whose slots give meaning to the program's `TypeIds`.
     pub types: TypeTableSnapshot,
@@ -500,19 +526,24 @@ struct CliDispatchPlan {
 
 /// Explicit source-to-target record type pairs; IDs are meaningful only in the planning arenas.
 struct CliRecordTypeRewrite {
+    /// Command-local source types paired with entry-local replacements; empty needs no rewrite.
     types: Vec<(TypeId, TypeId)>,
 }
 
 /// Borrowed option declaration plus its resolved binding spelling for record construction.
 struct PlannedCliOption<'a> {
+    /// Original option declaration; its binding symbol belongs to the declaring unit's interner.
     option: &'a CliOption,
+    /// Resolved field spelling, to be interned in the CLI record's owning arena.
     binding_name: String,
 }
 
 /// Borrowed positional operand plus its resolved binding spelling, kept in declaration order.
 #[derive(Clone)]
 struct PlannedCliOperand<'a> {
+    /// Original operand declaration, including its scalar/rest cardinality and value type.
     operand: &'a CliOperand,
+    /// Resolved field spelling, not a symbol that can be reused across arenas.
     binding_name: String,
 }
 
@@ -588,7 +619,8 @@ impl FmirPackageImage {
     ///
     /// AMD and unknown wire selections return diagnostics because this route has no matching
     /// product backend. Representability in the format must not silently broaden execution
-    /// support. This resolution does not itself check runner admission or backend availability.
+    /// support. Resolves the stored request only: an explicit route override bypasses this
+    /// lookup, but not outer image decoding or runner admission.
     fn route_selection(&self) -> Result<DeviceSelection, Vec<Diagnostic>> {
         let Some(device) = &self.device else {
             return Ok(DeviceSelection::Auto);

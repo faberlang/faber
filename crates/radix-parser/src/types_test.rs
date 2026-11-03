@@ -785,6 +785,63 @@ fn parses_lista_sugar_float_width() {
 }
 
 #[test]
+fn parses_lista_sugar_bits_widths() {
+    for marker in ["b8", "b16", "b32", "b64"] {
+        let result = parse_ok_la(&format!("functio f(l{marker} rows) → vacuum {{}}"));
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected function");
+        };
+        let ty = &func.params[0].ty;
+        assert_eq!(ty.form, radix_syntax::TypeFormLevel::SHORT);
+        let TypeExprKind::Named(lista, params) = &ty.kind else {
+            panic!("expected lista sugar desugar");
+        };
+        assert_eq!(result.interner.resolve(lista.name), "lista");
+        assert_eq!(params.len(), 1);
+        let child = generic_arg_type(&params[0]);
+        assert_eq!(child.form, radix_syntax::TypeFormLevel::SHORT);
+        let TypeExprKind::Named(elem, elem_params) = &child.kind else {
+            panic!("expected bits element");
+        };
+        assert_eq!(result.interner.resolve(elem.name), marker);
+        assert!(elem_params.is_empty());
+    }
+}
+
+#[test]
+fn bits_sugar_other_prefixes_remain_ordinary_type_names() {
+    for name in ["tb8", "sb8", "vb8", "mb8"] {
+        let result = parse_ok_la(&format!("functio f({name} rows) → vacuum {{}}"));
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected function");
+        };
+        let TypeExprKind::Named(ty, params) = &func.params[0].ty.kind else {
+            panic!("expected an ordinary type name");
+        };
+        assert_eq!(result.interner.resolve(ty.name), name);
+        assert!(params.is_empty());
+    }
+}
+
+#[test]
+fn rejects_lista_bits_sugar_arguments_and_shape() {
+    for name in ["lb8", "lb16", "lb32", "lb64"] {
+        parse_errors_include_issue(
+            &format!("functio f({name}<b8> rows) → vacuum {{}}"),
+            ParseErrorKind::TypeInvalid,
+            "lista_sugar_angle_bracket_form",
+        );
+        parse_errors_include_issue(
+            &format!("functio f({name}[] rows) → vacuum {{}}"),
+            ParseErrorKind::TypeInvalid,
+            "lista_sugar_bracket_form",
+        );
+    }
+}
+
+#[test]
 fn rejects_lista_sugar_angle_bracket_form() {
     parse_errors_include_issue(
         "functio f(lu32<u32> rows) → vacuum {}",

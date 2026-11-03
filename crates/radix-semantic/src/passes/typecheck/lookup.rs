@@ -12,6 +12,8 @@
 //! substitutions even through shared checker references. Lookup misses return
 //! `None` without diagnosing; dedicated diagnostic helpers append structured
 //! errors, leaving callers responsible for recovery and eventual rejection.
+//! A field type or method signature proves only that metadata was found, not
+//! that access is permitted, a call is valid, or the target supports it.
 //!
 //! Literal typing validates payloads, uses available expected types, and returns
 //! either a semantic type or the error type. JSON map/ledger failures instead
@@ -23,7 +25,9 @@
 //! Ordinary struct/interface extraction does not unwrap options: optional and
 //! non-null access must normalize receivers in `access.rs` or `call.rs` first.
 //! Enum extraction and union expansion have different, documented option rules.
-//! `infer.rs` owns substitution, and `finalize.rs` writes solved types back to HIR.
+//! `member_privacy.rs` owns visibility; `json_genus.rs` validates JSON declarations
+//! separately from the literal checks here. `infer.rs` owns substitution, and
+//! `finalize.rs` writes solved types back to HIR.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -264,7 +268,9 @@ impl TypeChecker<'_> {
     /// `scalar_text` records a proven one-scalar text/ASCII value; `mutable`
     /// records permission to mutate the binding. An existing entry for this ID
     /// in the same scope is replaced. Without an active scope, nothing is added;
-    /// callers must push a scope before introducing names.
+    /// callers must push a scope before introducing names. Inserting an existing
+    /// outer ID creates a scoped override, used for flow refinement; `pop_scope`
+    /// restores the outer facts. Diagnostic names and range facts are separate.
     pub fn insert_binding_with_scalar(
         &mut self,
         def_id: DefId,
@@ -464,7 +470,7 @@ impl TypeChecker<'_> {
         self.types.primitive(Primitive::Ascii)
     }
 
-    /// Intern and return `ascii<1>`, the one-byte ASCII carrier used by scalar indexing.
+    /// Intern and return `ascii<1>` for a one-byte ASCII value, not a Unicode scalar.
     ///
     /// Also interns its literal capacity in the index arena; this is distinct
     /// from the `littera` Unicode scalar primitive.
@@ -558,11 +564,12 @@ impl TypeChecker<'_> {
     ///
     /// Method-call checking uses this probe only after declared method lookup
     /// misses, so a callable field can act as the callee while an explicit
-    /// method with the same name keeps precedence. Applied generic receivers
-    /// project their type parameters before the call checker inspects the
-    /// resulting field type. `None` means no underlying struct or no recorded
-    /// field, not an access denial. Projection may intern substituted types;
-    /// visibility and callability remain the caller's responsibility.
+    /// method with the same name keeps precedence. A directly applied generic
+    /// receiver projects its type parameters before the call checker inspects the
+    /// result; projection itself does not peel reference wrappers, even though
+    /// struct identity lookup does. `None` means no underlying struct or no
+    /// recorded field, not an access denial. Projection may intern substituted
+    /// types; visibility and callability remain the caller's responsibility.
     pub fn lookup_field_type(&mut self, receiver_ty: TypeId, name: Symbol) -> Option<TypeId> {
         let struct_def = self.struct_def_from_type(receiver_ty)?;
         let field = self.structs.get(&struct_def)?.fields.get(&name).copied()?;
@@ -580,8 +587,10 @@ impl TypeChecker<'_> {
     /// `None` means a non-union-like leaf or exhaustion of this call's eight-step
     /// wrapper walk, not an empty union. `Some(vec![])` is possible for an enum
     /// with no recorded variants or an empty stored union. Optional members are
-    /// not deduplicated here. Ordinary nominal field lookup intentionally has a
-    /// stricter option boundary than this refinement/union helper.
+    /// not deduplicated here, and stored unions are not recursively flattened.
+    /// Applied bases are not expanded. The eight-step bound limits each wrapper
+    /// walk, not recursion through nested options. Ordinary nominal field lookup
+    /// intentionally has a stricter option boundary than this refinement helper.
     pub(crate) fn union_members_of(&mut self, ty: TypeId) -> Option<Vec<TypeId>> {
         let mut current = self.resolve_inferred_type(ty);
         for _ in 0..8 {
@@ -634,8 +643,9 @@ impl TypeChecker<'_> {
 
     /// Borrow the first unavailability row applying to the current target.
     ///
-    /// Unqualified rows always match. Qualified rows use the target's accepted
-    /// availability spellings and cannot match without an interner. Empty input
+    /// Unqualified rows always match, even with backend checking deferred.
+    /// Qualified rows require backend checking, use the target's accepted
+    /// availability spellings, and cannot match without an interner. Empty input
     /// or no match returns `None`; no refusal diagnostic is generated here.
     pub fn nondum_for_target<'b>(
         &self,
@@ -1170,6 +1180,8 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         use radix_syntax::JsonValue;
 
+        // Duplicate-key rejection is independent of the destination carrier:
+        // falling back to json must not suppress an error inside a nested value.
         self.reject_duplicate_json_keys(value);
 
         let Some(expected) = expected else {
@@ -1197,6 +1209,8 @@ impl TypeChecker<'_> {
             return self.json_type();
         }
 
+        // A declared scalar value type is not a schema for a nested JSON tree.
+        // Only valor admits composites; do not infer a recursive map value type.
         let accepts_nested = matches!(
             self.types.get(self.resolve_inferred_type(value_ty)),
             Type::Primitive(Primitive::Valor)

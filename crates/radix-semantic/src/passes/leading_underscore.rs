@@ -1,20 +1,20 @@
-//! Warn on declared identifiers that start with `_` (DECISIONS D5.6).
+//! Declaration-spelling warnings on parsed syntax, independent of HIR rewrites.
 //!
-//! A leading underscore is not Faber style: unmarked top-level declarations
-//! are already module-private (D5.1), so `_name` carries no meaning the
-//! language does not already give. The finding is a warning (WARN030,
-//! `leading_underscore`); strict builds reject it through the ordinary
-//! `deny_warnings` policy, never through a separate switch.
+//! `check` reads the source AST and its interner, returning warning-kind
+//! `leading_underscore` findings at declared identifiers, never at uses. The
+//! semantic coordinator enables it under `PassConfig::lint` alongside HIR
+//! linting. Warning promotion belongs to the caller's diagnostic policy.
+//! Unmarked top-level declarations are already module-private; an underscore
+//! grants no additional visibility protection or exemption from unused warnings.
 //!
-//! INVARIANTS
-//! ==========
-//! - Only the identifier as declared is checked, never each use: function and
-//!   method names, type names, fields, locals, parameters, constants, and
-//!   `ordo` members.
-//! - A bare `_` is the hole/wildcard and never warns.
-//! - AST-only and source-shaped, so desugared HIR names cannot trip it.
-//! - The walk is warn-only. A depth-limited subtree simply goes unlinted; it
-//!   cannot change what compiles.
+//! Function/method, type, field, binding, parameter, and constant declarations
+//! are classified here; name resolution and visibility enforcement live
+//! elsewhere. A bare `_` is a hole or wildcard and does not warn. Syntax walkers
+//! provide nested-body traversal, while this module identifies binding sites
+//! explicitly so labels and referenced names are not mistaken for declarations.
+//! The default depth-limit hook silently prunes excessive walker descent; an
+//! empty result is not a completeness proof for arbitrarily deep syntax. The
+//! AST is unchanged, and the pass performs no I/O or process execution.
 
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
 use radix_lexer::Interner;
@@ -26,19 +26,32 @@ use radix_syntax::{
 
 const ISSUE_LEADING_UNDERSCORE: &str = "leading_underscore";
 
-/// Declaration kind named in the `kind` argument of each finding.
+/// Declaration category carried by the structured warning's `kind` argument.
+///
+/// Categories describe source binding sites rather than resolver symbol kinds;
+/// methods share `Function`, union variants share `Type`, and enum members share
+/// `Static`. Use `spelling` for stable diagnostic argument values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclarationKind {
+    /// A named function, class method, or interface method.
     Function,
+    /// A type declaration or named union variant.
     Type,
+    /// A class field or shared/variant field in a union.
     Field,
+    /// A local, destructuring, loop, pattern, or catch binding.
     Local,
+    /// A function, method, or closure parameter.
     Parameter,
+    /// A top-level compile-time constant or enum member.
     Static,
 }
 
 impl DeclarationKind {
-    /// Stable argument value; renderers and tests read this, not prose.
+    /// Return the canonical diagnostic argument, not localized display prose.
+    ///
+    /// Every category has a nonempty static spelling; `Static` renders as
+    /// `constant`, and callers need no interner or locale pack.
     #[must_use]
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -52,7 +65,17 @@ impl DeclarationKind {
     }
 }
 
-/// Report every declared identifier in `program` that begins with `_`.
+/// Warn on visited declarations with a leading `_`, excluding the bare hole.
+///
+/// `interner` must own the AST's identifier symbols. Findings follow traversal
+/// order and carry `issue`, `name`, and `kind` arguments at the identifier span.
+/// Binding aliases are checked instead of the names they select. The AST and
+/// interner are read-only. An empty vector means no visited binding warned;
+/// unhandled declaration forms and depth-pruned descendants produce no finding.
+///
+/// # Panics
+///
+/// Panics if a checked identifier symbol is outside `interner`.
 #[must_use]
 pub fn check(program: &Program, interner: &Interner) -> Vec<SemanticError> {
     let mut checker = Checker {
@@ -72,6 +95,7 @@ fn has_leading_underscore(name: &str) -> bool {
     name.len() > 1 && name.starts_with('_')
 }
 
+/// Source-site classification state; ordinary identifier visits intentionally do nothing.
 struct Checker<'a> {
     interner: &'a Interner,
     warnings: Vec<SemanticError>,
@@ -81,6 +105,7 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
+    /// Emit one warning at the declaration, retaining structured arguments for renderers.
     fn ident(&mut self, ident: &Ident, kind: DeclarationKind) {
         let name = self.interner.resolve(ident.name);
         if has_leading_underscore(name) {
@@ -96,17 +121,20 @@ impl Checker<'_> {
         }
     }
 
+    /// Check the signature here; the statement walker owns defaults and the body.
     fn function(&mut self, decl: &FuncDecl) {
         self.ident(&decl.name, DeclarationKind::Function);
         self.params(&decl.params);
     }
 
+    /// Parameter names are declarations even for signatures without bodies.
     fn params(&mut self, params: &[Param]) {
         for param in params {
             self.ident(&param.name, DeclarationKind::Parameter);
         }
     }
 
+    /// Check only the field name; initializer names are uses or nested declarations.
     fn field(&mut self, field: &FieldDecl) {
         self.ident(&field.name, DeclarationKind::Field);
     }
@@ -119,6 +147,7 @@ impl Checker<'_> {
         );
     }
 
+    /// Follow introduced names through destructuring, excluding wildcard slots.
     fn binding(&mut self, pattern: &BindingPattern, kind: DeclarationKind) {
         match pattern {
             BindingPattern::Ident(ident) => self.ident(ident, kind),
@@ -146,6 +175,7 @@ impl Checker<'_> {
         }
     }
 
+    /// Classify only the bindings attached to a matched constructor or path.
     fn pattern_bind(&mut self, bind: &PatternBind) {
         match bind {
             PatternBind::Alias(ident) => self.ident(ident, DeclarationKind::Local),
@@ -157,6 +187,7 @@ impl Checker<'_> {
         }
     }
 
+    /// Pattern heads are references; only attached aliases and destructuring bind names.
     fn pattern(&mut self, pattern: &Pattern) {
         let bind = match pattern {
             Pattern::Ident(_, bind) | Pattern::Type(_, bind) => bind.as_ref(),
@@ -174,6 +205,7 @@ impl Checker<'_> {
         }
     }
 
+    /// A missing catch clause introduces no binding to inspect.
     fn catch_binding(&mut self, catch: Option<&radix_syntax::CapeClause>) {
         if let Some(catch) = catch {
             self.ident(&catch.binding, DeclarationKind::Local);
@@ -266,6 +298,8 @@ impl Visitor for Checker<'_> {
         walk_stmt(self, stmt);
     }
 
+    // Closure signatures have no statement declaration hook, so classify their
+    // parameters and expression-form catch binding before walking the body.
     fn visit_expr(&mut self, expr: &Expr) {
         if let ExprKind::Clausura(closure) = &expr.kind {
             for param in &closure.params {

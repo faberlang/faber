@@ -1,25 +1,24 @@
-//! Lowering for compile-time initializers and build-time file embeds
-//! (`insere "path"`).
+//! Admission of compile-time initializer trees and authored file embeds.
 //!
-//! Two surfaces live here because one legality rule joins them: an
-//! `insere "path"` embed is admitted only inside a compile-time initializer
-//! tree, and a `praefixum { … }` build-time block only as the whole of one.
-//! The initializer surface itself is shared by every `=` position — a
-//! module-level constant, a block `=` local, and a genus field default —
-//! which is why declaration lowering (`lower/decl.rs`) and statement
-//! lowering (`lower/stmt.rs`) both route initializers through
-//! `lower_compile_time_initializer` instead of the plain expression path.
+//! Declaration and statement lowering call `lower_compile_time_initializer` for module
+//! constants, compile-time locals, and genus field defaults. Its nesting counter admits
+//! `insere "path"` throughout the initializer tree; only an initializer whose root is
+//! `ExprKind::Praefixum` takes the build-time-block path. Ordinary expression lowering
+//! rejects `praefixum` in every other position. This is a context check, not a check that
+//! the initializer can actually be evaluated at compile time.
 //!
-//! An embed outside that context is a recoverable diagnostic
-//! (`insere_outside_constant`) plus an `Error` node, never an abort: the rest
-//! of the tree keeps lowering so later passes can report more. A legal embed
-//! lowers to a typeless `Insere` node carrying only the authored path symbol;
-//! typecheck types it from the slot it fills (`passes/typecheck/insere.rs`),
-//! and the `insere_fold` pass then replaces it with the file's literal, so no
-//! `Insere` node survives into backends. The node id is also recorded in the
-//! presentation sidecar (`insere_exprs`) with the same path: that record is
-//! how Faber re-emission prints the authored embed instead of the folded
-//! bytes.
+//! The input AST and path symbols must belong to the lowerer's interner. An admitted
+//! embed produces an untyped `Insere` expression kind and an `insere_exprs` presentation
+//! record keyed by the caller's `HirId`. Outside an initializer it instead records
+//! `InsereInvalid` / `insere_outside_constant` and returns `Error`, with no path witness.
+//! Lowering continues so other syntax can be diagnosed; the semantic coordinator stops
+//! before typecheck if lowering reported errors.
+//!
+//! No file is opened and no build-time code is executed here. Expected-type admission
+//! lives in `passes/typecheck/insere.rs`; after successful typecheck, `passes/insere_fold.rs`
+//! consumes driver-supplied file contents and replaces embeds with literals or error
+//! nodes. It preserves the expression ID so Faber re-emission can recover the authored
+//! path from the sidecar rather than print the folded contents.
 
 use super::Lowerer;
 use crate::SemanticErrorKind;
@@ -41,11 +40,21 @@ impl Lowerer<'_> {
     /// ordinary expression path: it is legal only as the whole initializer and
     /// lowers to `Praefixum(Block)` for the driver's build-time evaluation.
     /// Every other occurrence of `praefixum` reaches expression lowering,
-    /// which rejects it there.
+    /// which rejects it there. The returned expression has `ty: None`; its span
+    /// is the initializer's span, and its IDs come from this lowering run.
+    /// Depth is restored on normal return, including diagnostic recovery.
+    ///
+    /// # Errors
+    ///
+    /// Nested lowering appends diagnostics to the lowerer and may return recovery
+    /// expressions. This function does not prove constant evaluability or perform
+    /// file access; it only establishes the initializer context.
     pub(super) fn lower_compile_time_initializer(&mut self, init: &Expr) -> HirExpression {
         self.compile_time_depth += 1;
         let lowered = match &init.kind {
             ExprKind::Praefixum(praefixum) => {
+                // Bypass ordinary expression rejection only at the initializer root;
+                // the block's children still use normal expression lowering.
                 self.current_span = init.span;
                 let id = self.next_hir_id();
                 let kind = self.lower_praefixum(praefixum, init.span);
@@ -72,7 +81,15 @@ impl Lowerer<'_> {
     /// is recorded in the presentation `insere_exprs` table against `id` —
     /// the re-emitter's anchor for the authored spelling — and the node
     /// carries the same symbol untyped; the slot's type and the file's bytes
-    /// belong to typecheck and the fold pass.
+    /// belong to typecheck and the fold pass. The caller must wrap this kind in
+    /// an expression with the same `id` and `span`, and `insere.path` must belong
+    /// to the shared interner. Neither existence nor safety of that path is
+    /// checked here.
+    ///
+    /// # Errors
+    ///
+    /// At depth zero, appends `InsereInvalid` with issue `insere_outside_constant`
+    /// and returns `Error`. Otherwise returns `Insere`, without reading a file.
     pub(super) fn lower_insere(
         &mut self,
         insere: &InsereExpr,

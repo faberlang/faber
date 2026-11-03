@@ -1,15 +1,18 @@
-//! Refusal of every ledger operation that has not landed yet
-//! (need, units L1, L2a, L2b and L2e).
+//! Named refusals for ledger operations outside the implemented HIR subset.
 //!
-//! The ledger type `tabulae<K, V>` (en `ledger<K, V>`) is a built-in
-//! insertion-ordered map. The type is admitted in every type slot a map
-//! accepts; a brace literal, `empty`, or a declaration/assignment from
-//! one at a ledger cell typechecks like its map twin, and so do the index
-//! read/store, the map methods, membership, the three loop forms, the
-//! exact equality test (`≡`/`≢`) and print/format (`nota`).
-//! Conversions, sort, the remaining wrapper operations and every
-//! non-equality binary are still refused by one named issue,
-//! `ledger_operation_not_implemented`, so nothing half-works.
+//! `check` reads HIR and its matching type arena after typechecking, including
+//! the recovery path. It identifies selected operations on `Type::Ledger`
+//! through aliases and access wrappers, returning `TypeMismatch` diagnostics
+//! with issue `ledger_operation_not_implemented`. It neither validates all
+//! ledger uses nor implements their typing: accepted indexing, methods,
+//! membership, equality, iteration, and formatting belong to typecheck.
+//!
+//! The coordinator passes these refusals to `replace_cascades`, which replaces
+//! contained hard diagnostics while preserving warnings. A rejected expression
+//! or local initializer prunes its subtree so nested refusals do not multiply.
+//! Missing type facts are nonmatches, not evidence of an implemented operation;
+//! existing typecheck diagnostics remain necessary. HIR and types are unchanged,
+//! there is no output side table, and neither operation performs I/O.
 
 use crate::{SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_program};
@@ -17,14 +20,26 @@ use radix_hir::{
     HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral, HirLocal, HirModule,
 };
 
+/// Shared issue identity for every operation refused by this gate.
 const ISSUE: &str = "ledger_operation_not_implemented";
 
-/// Report every operation on a ledger value in `hir`.
+/// Find unsupported ledger operations in typed or partially typed `hir`.
 ///
-/// Runs on the typed HIR even when typecheck failed: an operation typecheck
-/// cannot type on a ledger (an index, a method, a loop) fails there with a
-/// generic mismatch, and the gate replaces that cascade with the one named
-/// refusal. See [`replace_cascades`].
+/// Supply the same `TypeTable` used to typecheck this tree, with valid IDs and
+/// acyclic alias/reference chains. Checks non-membership/non-equality binary
+/// operations, selected unary/wrapper forms, conversions, sort, and unsupported
+/// in-place constructors at ledger cells. Brace JSON literals and `Vacua` are
+/// not refused as ledger initializers. Named values, calls, and field reads are
+/// not classified as constructors here.
+///
+/// Results follow structural visitation order, with at most one refusal per
+/// rejected subtree. An empty vector means no recognized operation was refused,
+/// not that typechecking succeeded. No input is mutated. Use `replace_cascades`
+/// to integrate findings with earlier diagnostics.
+///
+/// # Panics
+///
+/// Panics if an inspected type ID is outside `types`.
 #[must_use]
 pub fn check(hir: &HirModule, types: &TypeTable) -> Vec<SemanticError> {
     let mut gate = Gate {
@@ -35,8 +50,14 @@ pub fn check(hir: &HirModule, types: &TypeTable) -> Vec<SemanticError> {
     gate.errors
 }
 
-/// Drop every error in `diagnostics` that lies inside the span of a gated
-/// operation (the typecheck cascade of the refusal), then append the refusals.
+/// Replace hard diagnostics contained by refused spans, then append `refusals`.
+///
+/// Both vectors must describe the same source coordinate space; callers normally
+/// obtain `refusals` from `check`. Containment includes equal boundaries and does
+/// not inspect diagnostic kind, issue, or causal relationship. Warnings and hard
+/// errors only partially overlapping a refusal survive. Retained diagnostics and
+/// appended refusals each keep their original relative order; the combined list
+/// is not sorted or deduplicated. Empty refusals leave `diagnostics` unchanged.
 pub fn replace_cascades(diagnostics: &mut Vec<SemanticError>, refusals: Vec<SemanticError>) {
     if refusals.is_empty() {
         return;
@@ -51,12 +72,14 @@ pub fn replace_cascades(diagnostics: &mut Vec<SemanticError>, refusals: Vec<Sema
     diagnostics.extend(refusals);
 }
 
+/// Read-only type access plus refusals accumulated by the pruning visitor.
 struct Gate<'a> {
     types: &'a TypeTable,
     errors: Vec<SemanticError>,
 }
 
 impl Gate<'_> {
+    /// Missing types and wrappers other than aliases/references are nonmatches.
     fn is_ledger(&self, ty: Option<TypeId>) -> bool {
         let mut current = ty;
         while let Some(id) = current {
@@ -84,9 +107,8 @@ impl Gate<'_> {
         )
     }
 
-    /// A brace literal or the empty collection: the constructors this unit
-    /// admits at a ledger cell. Every other [`Self::constructs`] shape stays
-    /// refused until the matching ledger operations land.
+    /// The two constructor shapes not refused at a ledger cell: a brace JSON
+    /// literal and the empty-collection marker. Typing still checks their contents.
     fn literal_or_empty(expr: &HirExpression) -> bool {
         matches!(
             expr.kind,
@@ -94,17 +116,17 @@ impl Gate<'_> {
         )
     }
 
+    /// Test the operand's own type; a ledger nested in an aggregate does not match.
     fn operand(&self, expr: &HirExpression) -> bool {
         self.is_ledger(expr.ty)
     }
 
+    /// Select refusals without claiming that every other HIR form is supported.
     fn operates_on_ledger(&self, expr: &HirExpression) -> bool {
         match &expr.kind {
-            // Index reads/stores, method calls, membership, the loop forms,
-            // exact equality and print/format typecheck on a ledger now
-            // (units L2b and L2e), so only the operations that stay refused
-            // are named here: every non-equality `Binary`, conversions, sort
-            // and the remaining wrappers.
+            // Typecheck owns the implemented ledger operations. Membership and
+            // equality are excluded so this gate does not overwrite their own
+            // operand-compatibility diagnostics with an implementation refusal.
             HirExpressionKind::Binary(op, left, right)
                 if !matches!(
                     op,
@@ -151,6 +173,8 @@ impl HirVisitor for Gate<'_> {
                 SemanticError::structured(SemanticErrorKind::TypeMismatch, init.span)
                     .with_arg("issue", ISSUE),
             );
+            // This initializer already has a named refusal; descending would
+            // add less useful nested findings inside the same rejected value.
             return;
         }
         walk_local(self, local);

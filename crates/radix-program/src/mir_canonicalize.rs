@@ -1,14 +1,18 @@
-//! Direct-call normalization at the package MIR boundary.
+//! Convert unambiguous definition calls to direct MIR function calls before package emission.
 //!
-//! Consumes a lowered unit whose program and validation context already agree, replaces eligible
-//! statement-level definition calls with program-local function IDs, and rebuilds `ValidatedMir`.
-//! Source IDs shared by multiple functions are deliberately not resolved. This is not generic
-//! instantiation, call-graph discovery, or a rewrite of every nested/terminator call shape.
+//! Input is a `LoweredMirUnit` with a validated program/context and matching lowering sidecars.
+//! The program's own source-to-function relation selects replacements; no name resolution or
+//! library loading occurs. Only ordinary call statements with empty type arguments are eligible.
+//! Ambiguous sources, terminator calls, and nested callee positions remain for later consumers.
 //!
-//! Kept outside `mir` so target-only package emission can use the same normalization without
-//! depending on runner or FMIR routes. The package driver invokes it after merging units and
-//! before its final validation/consumer callback. No files are read or tools launched; validation
-//! errors become MIR-phase diagnostics labelled with the caller's path, and no token is returned.
+//! This file is separate from `mir` so target-only emission can normalize a lowered unit without
+//! depending on runner or FMIR routes. The package MIR driver uses it after merging; the LLVM
+//! package builder also uses it on its lowered entry unit. In either case identities must already
+//! belong to that input program, whether or not it contains a merged package.
+//!
+//! Mutation consumes the old proof, synchronizes closure-environment metadata from the sidecar,
+//! and revalidates before returning a carrier. Failures return MIR-phase package diagnostics and
+//! no token. No files are read or written, no diagnostics printed, and no target tools launched.
 
 use radix_mir::{MirCallee, MirStatementKind};
 use radix_mir_lower::lower::LoweredMirUnit;
@@ -16,19 +20,24 @@ use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Resolve untyped statement `Call` definition edges with exactly one source match.
+/// Resolve statement `Call` definition edges with no type arguments and exactly one source match.
 ///
-/// `type_args` must be empty for a rewrite. Missing sources, duplicate sources, typed calls,
-/// `TryCall` terminators, and calls nested inside intrinsic payloads remain untouched; later
-/// consumers decide whether those remaining shapes are supported. Function IDs and source
-/// mappings must already belong to the merged program.
+/// `type_args` must be empty for a rewrite. Missing sources, duplicate sources, type-argument
+/// calls, `TryCall` terminators, and calls nested inside intrinsic payloads remain untouched;
+/// later consumers decide whether those remaining shapes are supported. Functions with no
+/// source ID cannot be candidates. Function IDs and source mappings must already use the input
+/// program's namespace; this pass neither allocates IDs nor changes signatures, arguments, or
+/// destinations.
 ///
 /// Replaces the validation context's closure-environment rows with the lowering carrier's rows
 /// before revalidation, so the returned token covers both the rewritten calls and that metadata.
-/// All other lowering sidecars are preserved. `diagnostic_path` is a label, not an input file.
+/// All other lowering sidecars are preserved. Revalidation still runs when no calls change, since
+/// synchronizing the closure rows can itself change validation input. `diagnostic_path` is a label,
+/// not an input file; retained spans are not rebased to that path or given source excerpts.
 ///
 /// # Errors
-/// Returns revalidation failures with MIR phase, span, and nonempty issue identifiers preserved.
+/// Returns revalidation failures as `PKG001` diagnostics with MIR phase, span, and nonempty issue
+/// identifiers preserved. Leaving an edge unchanged adds no separate resolution diagnostic.
 /// Failure consumes the input unit; it does not return an old validation token.
 pub(crate) fn canonicalize_direct_definition_callees(
     mut lowered: LoweredMirUnit<'_>,

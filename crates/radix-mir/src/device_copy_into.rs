@@ -11,9 +11,12 @@
 //! only an unprojected local destination with a known parameter or local type. Other forms remain
 //! unchanged for later validation or the shared device gate to reject.
 //!
-//! Replacements preserve statement positions, source spans, and operand evaluation order, with
-//! fresh value IDs above the function's existing assignments. The pass mutates only the supplied
-//! function, emits no diagnostics, and performs no file access or tool execution.
+//! Replacements preserve statement positions and source spans, and clone the already lowered
+//! source operand without re-evaluating its producer. Fresh value IDs start above the function's
+//! existing assignments when enough ID space remains. The caller must not rely on a runtime call
+//! result destination: that field is ignored by the match and absent from the replacement. The pass
+//! mutates only the supplied function, emits no diagnostics, and performs no file access or tool
+//! execution. Final validation and target planning own acceptance of the resulting assignments.
 
 use crate::local_ty::local_ty;
 use crate::{
@@ -30,15 +33,22 @@ use crate::{
 ///
 /// Call only for device functions whose tensor sizes and types have already been checked. This
 /// function does not check a device role, parameter mode, tensor type, or the runtime call's result
-/// destination. Host bodies must retain the storage-preserving intrinsic. Validate the resulting
-/// program before handing it to a consumer that requires `ValidatedMir`.
+/// destination. Require that result destination to be absent or otherwise unobservable, since the
+/// replacement drops it. Host bodies must retain the storage-preserving intrinsic. Validate the
+/// resulting program before handing it to a consumer that requires `ValidatedMir`. This is a MIR
+/// shape rewrite, not a physical buffer copy or an alias analysis.
+///
+/// Replacements are collected before mutation, so an overflow panic during discovery leaves the
+/// function unchanged. With sufficient ID space, repeating the pass finds no further eligible
+/// calls and returns zero.
 ///
 /// # Panics
 ///
 /// Value-ID arithmetic uses unchecked `u32` additions. With overflow checks enabled, an existing
-/// maximum ID of `u32::MAX` or exhaustion while reserving replacements panics. Callers must leave
-/// enough ID space for every replacement and its next-ID increment; wrapping is not a supported
-/// allocation policy when overflow checks are disabled.
+/// maximum ID of `u32::MAX` or exhaustion while reserving replacements panics. The initial scan
+/// happens even when there are no copy-into calls. Callers must leave enough ID space for every
+/// replacement and its next-ID increment; wrapping is not a supported allocation policy when
+/// overflow checks are disabled.
 pub fn lower_device_copy_into(function: &mut MirFunction) -> usize {
     let mut next_value = next_value_id(function);
     let mut rewrites = Vec::new();
@@ -60,7 +70,9 @@ pub fn lower_device_copy_into(function: &mut MirFunction) -> usize {
 
 /// Build a replacement without mutating the function; `None` leaves the original call intact.
 /// Refuse projected and temporary destinations rather than treating a partial storage update as
-/// whole-buffer forwarding. A successful match reserves one ID from the caller's counter.
+/// whole-buffer forwarding. A successful match reserves one ID from the caller's counter. The
+/// intrinsic's return type and optional result destination are deliberately not used to type the
+/// forwarding value; only the destination tensor local supplies that type.
 fn forwarding_assign(
     function: &MirFunction,
     statement: &MirStatement,

@@ -1,99 +1,159 @@
-//! Semantic pass registry and execution-order map.
+//! Semantic pass entry points and navigation, not an execution scheduler.
 //!
-//! This module is the index for the compiler phases that run after parsing and
-//! before backend code generation. The first two passes, `collect` and
-//! `resolve`, operate directly on the parsed AST: they establish the symbol
-//! universe, lexical scope tree, and type-alias entries needed before HIR
-//! lowering can attach stable semantic identities. The later passes consume HIR
-//! and progressively add type information, target-sensitive analysis, and
-//! non-fatal diagnostics.
+//! `crate::analyze_with_cli` owns sequencing and `PassConfig` policy. These
+//! modules supply AST checks, HIR rewrites, analyses, and diagnostic helpers;
+//! calling one directly does not establish the prerequisites of later passes.
+//! Parsing lives in `radix-parser`, AST-to-HIR construction in `crate::lower`,
+//! analyzed-module packaging in `radix-module`, and HIR-to-MIR lowering in
+//! `radix-mir-lower`. HIR alone is not proof of completed semantic analysis.
 //!
-//! PASS ORDER
-//! ==========
-//! 1. `collect` registers top-level AST declarations and imported module
-//!    bindings in the global resolver scope.
-//! 2. `resolve` walks AST bodies, checks lexical name/type availability, and
-//!    lowers type aliases into the shared type table.
-//! 3. HIR lowering happens outside this module, after collect/resolve errors
-//!    have been reported.
-//! 4. `typecheck` assigns and verifies expression/statement types on HIR.
-//!    `filum_independence` then admits independent iteration on every target.
-//! 5. `air_unroll` rewrites eligible AIR-lane concrete-`N` `itera ab` range
-//!    loops into straight-line bindings before purity admission.
-//! 6. `air_purity` is the fail-closed AIR-lane subset gate.
-//! 7. `borrow_region` builds the HIR CFG and computes conservative
-//!    flow-sensitive region facts from the shared access-fact table.
-//! 8. `borrow` runs target-gated ownership checks where required, currently
-//!    for Rust output.
-//! 9. `definite_assignment` rejects reads of uninitialized non-`sponte`
-//!    bindings with conservative branch precision.
-//! 10. `exhaustive` reports pattern coverage issues.
-//! 11. `return_path` rejects value-returning functions whose bodies can fall
-//!     through without returning.
-//! 12. `fragment_definition` checks `@ nucleum fragment` bodies against the
-//!     device-safe effect subset and records a per-definition effect summary.
-//! 13. `kernel_legality` decides `@ nucleum` body legality (gpu-reset
-//!     rule 12) and call legality between kernels and host code.
-//! 14. `lint` reports quality diagnostics that may be warnings rather than
-//!     hard semantic errors.
+//! # Pipeline boundaries
 //!
-//! ERROR POLICY
-//! ============
-//! Collect and resolve return accumulated hard errors; callers stop before HIR
-//! lowering when those errors exist because unresolved names would make later
-//! phase identities unreliable. HIR-phase passes can contribute warnings as
-//! well as errors, and the driver decides success from the final diagnostic
-//! severities rather than from pass execution alone.
+//! - Collection, companion predeclaration, import checks, and resolution prepare
+//!   definition identities and types on the AST. Imported interfaces are
+//!   caller-supplied resolver state, not files loaded by this registry.
+//! - Lowering builds HIR and its presentation sidecar. Default-tier rewriting
+//!   happens here when requested, before typed kernel consumers inspect tiers.
+//!   Companion signatures are attached before HIR typechecking.
+//! - Typechecking fills types and may normalize expressions. On its successful
+//!   path, embed/decimal and optional float folds repair or fold literals.
+//!   The ledger gate also runs on the recovery path and replaces contained
+//!   diagnostic cascades with named refusals.
+//! - With no preceding hard errors, eligibility/independence, module and local
+//!   constants, build-time-initializer eligibility, kernel legality, and kernel
+//!   requirements establish their respective facts. Kernel roles inferred for
+//!   helper proofs use a separate HIR view rather than changing authored roles.
+//! - Eligible routes specialize concrete AIR calls before loop expansion and
+//!   purity admission. The Faber source route probes disposable clones for AIR
+//!   diagnostics so authored structure and presentation remain together.
+//! - Access facts are built from the retained tree before borrow-region
+//!   inference. Fragment, borrow/mode, initialization, coverage, return-path,
+//!   and cursor checks then accumulate findings. Coverage and the combined
+//!   borrow path are configurable; declared-mode checks still run without the
+//!   latter. Route validation is independent of lint, while AST style/visibility,
+//!   HIR lint, and complexity diagnostics share the lint switch.
+//!
+//! Pass arguments must carry coherent module-local `DefId`/`HirId` identities,
+//! type/index arenas, symbols, and any required side tables from the same
+//! analysis. Rewrites must preserve or update those companion facts. Individual
+//! modules document their mutation and recovery contracts; this registry itself
+//! performs no I/O, mutation, scheduling, or diagnostic emission.
+//!
+//! # Failure policy
+//!
+//! The coordinator stops before lowering on definition-coherence errors, but
+//! permits use-site-only resolution misses to reach lowering for more findings.
+//! Any hard error remaining after lowering stops before typecheck. Later passes
+//! can run on retained partial HIR and accumulate diagnostics; selected transforms
+//! and proof-producing checks require a clean diagnostic state first. Pass
+//! completion or a nonempty HIR is not admission. Consumers must use
+//! `SemanticResult::success` and the driver's warning/target qualification policy
+//! before source emission or MIR lowering; warning-only findings are not semantic
+//! failure unless an outer policy promotes them.
 
+/// Validate parsed route handlers and extract portable HIR route exports.
 pub mod ad_routes;
+/// Lift admitted capture-free AIR callbacks into synthetic HIR functions.
 pub mod air_closure_lift;
+/// Admit concrete AIR functions to the pure HIR subset after AIR rewrites.
 pub mod air_purity;
+/// Materialize concrete generic AIR instances from typed call witnesses.
 pub mod air_specialize;
+/// Share canonical method-name admission for the AIR tensor subset.
 pub mod air_tensor_intrinsics;
+/// Expand eligible bounded AIR iterations while updating presentation and lane facts.
 pub mod air_unroll;
+/// Check declared access modes, ownership transfers, and approximate storage borrows.
 pub mod borrow;
+/// Infer HIR borrow regions from shared access facts for borrow checking.
 pub mod borrow_region;
+/// Construct HIR control-flow locations and edges for region inference, not MIR.
 pub mod borrow_region_cfg;
+/// Register top-level AST declarations in the resolver before body resolution.
 pub mod collect;
+/// Reserve generated backward-companion names and identities before resolution.
 pub mod companion_predeclare;
+/// Attach typed backward-companion signatures after HIR lowering.
 pub mod companion_signature;
+/// Measure structural HIR complexity against advisory per-function budgets.
 pub mod complexity;
+/// Compute shared typed pattern-matrix coverage without emitting diagnostics.
 pub(crate) mod coverage;
+/// Respell decimal-typed integer literals after successful typechecking.
 pub mod decimal_integer_literal;
+/// Enforce binding initialization and write discipline on retained HIR.
 pub mod definite_assignment;
+/// Discover and validate device regions and summarize their boundary requirements.
 pub mod device_region;
+/// Check typed match coverage and provide coverage queries for return analysis.
 pub mod exhaustive;
+/// Require storage/coordinate evidence for independent iteration lanes.
 pub(crate) mod filum_independence;
+/// Fold literal-only float trees with one exact rounding at the selected width.
 pub mod float_literal_fold;
+/// Validate fragment bodies against device-safe effects and summarize those effects.
 pub mod fragment_definition;
+/// Reject malformed parsed import specifiers using caller-supplied path templates.
 pub mod import_path;
+/// Classify declaration importability across caller-described package boundaries.
 pub mod import_seam;
+/// Qualify target-native HIR imports against a selected compilation target.
 pub mod import_target;
+/// Replace typed embeds with driver-supplied contents rather than reading files.
 pub mod insere_fold;
+/// Infer device-eligibility evidence for helpers without changing authored kernel roles.
 pub mod kernel_eligibility;
+/// Check host-free kernel bodies and kernel/host calls, independently of target support.
 pub mod kernel_legality;
+/// Implement the shared recursive host-free body checks used by kernel admission.
 mod kernel_legality_body;
+/// Implement type classification for the shared host-free kernel checks.
 mod kernel_legality_types;
+/// Reject unsupported parsed kernel-namespace imports before name resolution.
 pub mod kernel_namespace;
+/// Infer typed kernel/device-region requirements and per-target capability verdicts.
 pub mod kernel_requirements;
+/// Apply default-tier policy to lowered function and method annotations.
 pub mod kernel_tier;
+/// Warn at source declaration spellings rather than synthesized HIR names.
 pub mod leading_underscore;
+/// Refuse unsupported ledger operations and replace contained diagnostic cascades.
 pub mod ledger_gate;
+/// Diagnose HIR uses, mutation, lexical shadowing, reachability, and style heuristics.
 pub mod lint;
+/// Restrict context-sensitive uses of directly recognized live cursors.
 pub mod live_tuus_cursor_escape;
+/// Validate marked local constant initializers through a disposable module fold.
 pub mod local_constants;
+/// Infer local receiver-writing methods for initialization checks and lint advice.
 mod method_receiver_mutation;
+/// Check build-time-initializer eligibility and dependencies without executing bodies.
 pub mod praefixum;
+/// Resolve AST names, scopes, transfer placement, and declaration types before lowering.
 pub mod resolve;
+/// Reject fallthrough in value-returning HIR functions, methods, and typed closures.
 pub mod return_path;
+/// Validate and fold module constants with optional imported constant values.
 pub mod statica;
+/// Infer and verify HIR types, normalize eligible forms, and record typed obligations.
 pub(crate) mod typecheck;
+/// Integer-constant probes from `typecheck::integer_range`, exposed without the
+/// private checker module. `const_int_exact` returns an owned exact fold,
+/// `const_int_value` additionally requires an `i128` result, and `is_const_int`
+/// performs that exact-fold query as a boolean. Unsupported/declined folds are
+/// `None` or `false`, not diagnostics or proof of a runtime-dependent value.
 pub use typecheck::integer_range::{const_int_exact, const_int_value, is_const_int};
+/// Canonical numeric-twin spellings from `typecheck::numeric_twin` for source
+/// re-emission. Results are static Latin method names, or `None` when the
+/// operator has no corresponding row. These lookups do not check receiver types
+/// or prove authored method syntax; re-emission also needs presentation evidence.
 pub use typecheck::{
     binary_twin_name, in_place_binary_twin_name, in_place_unary_twin_name, unary_twin_name,
 };
+/// Validate source visibility annotations and extract declaration visibility tiers.
 pub mod visibility_annotation;
 
+/// Shared semantic vocabulary for this module's tests; contracts live at the crate root.
 #[cfg(test)]
 pub use crate::{
     DefId, Primitive, Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeId,

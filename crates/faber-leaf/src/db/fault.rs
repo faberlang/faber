@@ -5,6 +5,9 @@
 //! schema validation, or diagnostics. Missing optional facts encode as `Reply::Nil`, never as
 //! omitted fields. Host text is supplemental; kind, operation, and structured context remain
 //! separate. Callers may construct public fields directly, so field consistency is not enforced.
+//! `crate::LeafError::database` retains this record without flattening it into generic I/O facts;
+//! runtime adapters consume `to_reply` when forwarding database failures. Construction and
+//! serialization have no provider effects and do not decide whether a transaction must roll back.
 
 use crate::error::LeafError;
 use crate::value::Reply;
@@ -18,6 +21,8 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DbFault {
     /// Failure identity such as `Bind`, `Prepare`, `Busy`, `Closed`, `Transport`, or `Admission`.
+    /// Provider classifications also include `Constraint`, `Open`, and the fallback `Execute`.
+    /// This is not restricted to a Rust enum; direct construction can supply other strings.
     pub kind: String,
     /// Operation/route that failed; retained verbatim, normally a `db:*` name.
     pub operation: String,
@@ -27,7 +32,8 @@ pub struct DbFault {
     pub row: Option<i64>,
     /// Offending column label, or `RETURNING` for returned-value admission; absent if unspecified.
     pub column: Option<String>,
-    /// Required shape or value category for admission; `None` outside such a check.
+    /// Required shape or value category when recorded; may be `None` even for admission failures
+    /// constructed elsewhere. Constructors in this module set it for `admission`.
     pub expected: Option<String>,
     /// Observed shape or value category paired with `expected`; absent if unspecified.
     pub observed: Option<String>,
@@ -36,6 +42,7 @@ pub struct DbFault {
     /// Complete SQLite result code, including extension bits; absent without an engine code.
     pub extended_code: Option<i64>,
     /// Supplemental human-readable provider/local text; `None` encodes a nil message.
+    /// Empty text is preserved as a string and is distinct from absence; do not match host prose.
     pub message: Option<String>,
 }
 
@@ -185,6 +192,9 @@ fn optional_int(value: Option<i64>) -> Reply {
 }
 
 /// Prefer binding/preparation wrappers, then recognized SQLite codes; default to `Execute`.
+///
+/// This classification is intentionally independent of the route name. A caller that knows it
+/// was compiling, rather than stepping, uses `DbFault::prepare` to override the category.
 fn sqlite_kind(error: &rusqlite::Error) -> &'static str {
     match error {
         rusqlite::Error::InvalidParameterName(_) | rusqlite::Error::InvalidParameterCount(..) => {

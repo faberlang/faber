@@ -18,8 +18,8 @@
 //! model. Completed results occupy fresh storage. Operands are lowered eagerly, including both
 //! branches of a masked select; selection controls the chosen lanes, not branch evaluation.
 //!
-//! Dispatch methods returning nested options distinguish not applicable (`None`), success
-//! (`Some(Some(value))`), and applicable but failed (`Some(None)`). Failures can record
+//! Specialization probes distinguish not applicable (`None`), success (`Some(Ok(value))`), and
+//! applicable but failed (`Some(Err(_))`). Failures can record
 //! `MirError`s, but missing assumed metadata sometimes fails without a diagnostic. Emission is not
 //! transactional: callers must abandon a failed lowering, not try another route after an inner
 //! failure. An open emission frontier is required. These routines mutate the current function's
@@ -183,17 +183,16 @@ impl FunctionBuilder<'_> {
     /// # Errors
     ///
     /// Outer `None` means an unmapped operator or unmatched operand pair, so the caller may
-    /// continue dispatch. `Some(None)` means a recognized lift failed and must not fall through;
-    /// errors can include missing result/operand metadata or unsupported matrix shape. Some missing
-    /// assumed types return failure without recording another diagnostic. An unmatched pair is
-    /// rejected before either operand is lowered, so that outer `None` is safe for fallback.
+    /// continue dispatch. `Some(Err(_))` means a recognized lift failed and must not fall through;
+    /// `Some(Ok(value))` is the lowered result. Errors can include missing result/operand metadata
+    /// or unsupported matrix shape; an unmatched pair is rejected before either operand is lowered.
     pub(super) fn lower_register_lift_binary(
         &mut self,
         op: HirBinOp,
         lhs: &HirExpression,
         rhs: &HirExpression,
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         // Register comparisons produce a boolean mask, not one aggregate equality result. Keep
         // equality in the lane dispatcher rather than falling through to whole-value comparison.
         let lane = match op {
@@ -215,13 +214,26 @@ impl FunctionBuilder<'_> {
         };
         let pairs = pairs_registers(lane);
         match (self.lift_operand(lhs), self.lift_operand(rhs)) {
-            (LiftOperand::Vector, LiftOperand::Scalar) => Some(self.lower_vector_lift(lane, (lhs, rhs), false, expr)),
-            (LiftOperand::Scalar, LiftOperand::Vector) => Some(self.lower_vector_lift(lane, (rhs, lhs), true, expr)),
-            (LiftOperand::Vector, LiftOperand::Vector) if pairs => Some(self.lower_vector_pair(lane, lhs, rhs, expr)),
-            (LiftOperand::Matrix, LiftOperand::Scalar) | (LiftOperand::Scalar, LiftOperand::Matrix) => {
-                Some(self.lower_matrix_lift(lane, lhs, rhs, expr))
-            }
-            (LiftOperand::Matrix, LiftOperand::Matrix) if pairs => Some(self.lower_matrix_lift(lane, lhs, rhs, expr)),
+            (LiftOperand::Vector, LiftOperand::Scalar) => Some(
+                self.lower_vector_lift(lane, (lhs, rhs), false, expr)
+                    .ok_or(LoweringFailure),
+            ),
+            (LiftOperand::Scalar, LiftOperand::Vector) => Some(
+                self.lower_vector_lift(lane, (rhs, lhs), true, expr)
+                    .ok_or(LoweringFailure),
+            ),
+            (LiftOperand::Vector, LiftOperand::Vector) if pairs => Some(
+                self.lower_vector_pair(lane, lhs, rhs, expr)
+                    .ok_or(LoweringFailure),
+            ),
+            (LiftOperand::Matrix, LiftOperand::Scalar) | (LiftOperand::Scalar, LiftOperand::Matrix) => Some(
+                self.lower_matrix_lift(lane, lhs, rhs, expr)
+                    .ok_or(LoweringFailure),
+            ),
+            (LiftOperand::Matrix, LiftOperand::Matrix) if pairs => Some(
+                self.lower_matrix_lift(lane, lhs, rhs, expr)
+                    .ok_or(LoweringFailure),
+            ),
             _ => None,
         }
     }
@@ -235,7 +247,7 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     ///
-    /// `Some(None)` stops dispatch after an applicable lift fails to lower operands, types, or
+    /// `Some(Err(_))` stops dispatch after an applicable lift fails to lower operands, types, or
     /// matrix shape; it does not guarantee that a new diagnostic was recorded.
     pub(super) fn lower_register_extremum(
         &mut self,
@@ -243,7 +255,7 @@ impl FunctionBuilder<'_> {
         method_name: &str,
         arg: &HirExpression,
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         let lane = match method_name {
             "maximus" => MirLaneOp::Max,
             "minimus" => MirLaneOp::Min,
@@ -252,13 +264,18 @@ impl FunctionBuilder<'_> {
         let receiver_kind = self.lift_operand(receiver);
         let arg_kind = self.lift_operand(arg);
         match (receiver_kind, arg_kind) {
-            (LiftOperand::Vector, LiftOperand::Scalar) => {
-                Some(self.lower_vector_lift(lane, (receiver, arg), false, expr))
-            }
-            (LiftOperand::Vector, LiftOperand::Vector) => Some(self.lower_vector_pair(lane, receiver, arg, expr)),
-            (LiftOperand::Matrix, LiftOperand::Scalar | LiftOperand::Matrix) => {
-                Some(self.lower_matrix_lift(lane, receiver, arg, expr))
-            }
+            (LiftOperand::Vector, LiftOperand::Scalar) => Some(
+                self.lower_vector_lift(lane, (receiver, arg), false, expr)
+                    .ok_or(LoweringFailure),
+            ),
+            (LiftOperand::Vector, LiftOperand::Vector) => Some(
+                self.lower_vector_pair(lane, receiver, arg, expr)
+                    .ok_or(LoweringFailure),
+            ),
+            (LiftOperand::Matrix, LiftOperand::Scalar | LiftOperand::Matrix) => Some(
+                self.lower_matrix_lift(lane, receiver, arg, expr)
+                    .ok_or(LoweringFailure),
+            ),
             _ => None,
         }
     }
@@ -270,22 +287,28 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     ///
-    /// Outer `None` means a non-register operand. `Some(None)` means a recognized register failed
+    /// Outer `None` means a non-register operand. `Some(Err(_))` means a recognized register failed
     /// operand, result-type, or matrix-shape lowering; the caller must not use a scalar fallback.
     pub(super) fn lower_register_negate(
         &mut self,
         operand: &HirExpression,
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         match self.lift_operand(operand) {
             LiftOperand::Vector => {
                 let Some(value) = self.lower_expr_value(operand) else {
-                    return Some(None);
+                    return Some(Err(LoweringFailure));
                 };
                 let checked = self.register_lanes_are_checked(expr);
-                Some(self.vector_lift_call(MirVectorOp::Negate { checked }, vec![(value, operand)], expr))
+                Some(
+                    self.vector_lift_call(MirVectorOp::Negate { checked }, vec![(value, operand)], expr)
+                        .ok_or(LoweringFailure),
+                )
             }
-            LiftOperand::Matrix => Some(self.lower_matrix_unary(MirUnOp::Neg, operand, expr)),
+            LiftOperand::Matrix => Some(
+                self.lower_matrix_unary(MirUnOp::Neg, operand, expr)
+                    .ok_or(LoweringFailure),
+            ),
             _ => None,
         }
     }
@@ -298,21 +321,27 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     ///
-    /// Outer `None` means a non-register operand. `Some(None)` means an applicable lift failed
+    /// Outer `None` means a non-register operand. `Some(Err(_))` means an applicable lift failed
     /// during operand, result-type, or matrix-shape lowering and must stop dispatch.
     pub(super) fn lower_register_not(
         &mut self,
         operand: &HirExpression,
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         match self.lift_operand(operand) {
             LiftOperand::Vector => {
                 let Some(value) = self.lower_expr_value(operand) else {
-                    return Some(None);
+                    return Some(Err(LoweringFailure));
                 };
-                Some(self.vector_lift_call(MirVectorOp::Not, vec![(value, operand)], expr))
+                Some(
+                    self.vector_lift_call(MirVectorOp::Not, vec![(value, operand)], expr)
+                        .ok_or(LoweringFailure),
+                )
             }
-            LiftOperand::Matrix => Some(self.lower_matrix_unary(MirUnOp::Not, operand, expr)),
+            LiftOperand::Matrix => Some(
+                self.lower_matrix_unary(MirUnOp::Not, operand, expr)
+                    .ok_or(LoweringFailure),
+            ),
             _ => None,
         }
     }

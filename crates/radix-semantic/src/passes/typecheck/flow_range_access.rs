@@ -14,7 +14,10 @@
 //!
 //! Window ordering uses literal endpoints, offsets of the same binding, or an upper bound
 //! matching the end's exact key. There is no general relation graph between two bindings.
-//! IDs, symbols, and mutation versions must come from this checker run. No I/O is performed.
+//! Store-wrapper peeling only exposes expression shape; range queries remain responsible for
+//! conversion policy and value bounds. Offset accumulation uses unchecked `i128` arithmetic
+//! and assumes representable offsets. IDs, symbols, and mutation versions must come from this
+//! checker run. No I/O is performed.
 
 use radix_hir::{HirBinOp, HirCallArg, HirConversioTarget, HirExpression, HirExpressionKind};
 use radix_intrinsics::{IntrinsicReceiver, MethodIntrinsic};
@@ -43,6 +46,13 @@ fn through_store(expr: &HirExpression) -> &HirExpression {
 /// `None` means an unsupported shape, not an unknown binding value. The resulting offset is
 /// used only to compare two reads of the same binding; it is not an interval on its own.
 /// Offsets use ordinary `i128` addition/subtraction, so they must remain representable.
+/// This recognizes syntax only; callers must establish checked integer operands and evaluate
+/// its result together with the independent range bounds, never as a standalone safety proof.
+///
+/// # Panics
+///
+/// With overflow checks enabled, panics when accumulated offsets overflow `i128`; otherwise
+/// they wrap. The arithmetic does not return `None` on overflow.
 fn binding_offset(expr: &HirExpression) -> Option<(DefId, i128)> {
     let expr = through_store(expr);
     let literal = super::integer_range::const_int_value;
@@ -68,6 +78,9 @@ impl TypeChecker<'_> {
     /// after argument effects and before any call invalidation. `false` means no discharge,
     /// including provably out-of-range input; this query does not issue an out-of-range error.
     /// `true` relaxes the handler requirement only, and does not override an authored local sink.
+    /// It does not certify other failures of the method or bypass ordinary argument typing.
+    /// List/text offsets and lengths use the matched intrinsic's indexing convention, not a
+    /// separate byte-size or tensor-axis measure.
     pub(super) fn list_text_access_proven(
         &self,
         entry: &MethodIntrinsic,
@@ -111,6 +124,8 @@ impl TypeChecker<'_> {
 
     /// Test the limited ordering relations representable here for already-checked arguments.
     /// A strict upper bound also suffices for the final non-strict comparison.
+    /// Together with the caller's nonnegative start and length-bounded end, this proves both
+    /// remaining inequalities; a separate nonnegative-end test would add no requirement.
     fn window_ordered(
         &self,
         start: &HirExpression,
@@ -143,6 +158,8 @@ impl TypeChecker<'_> {
 
     /// Identify a literal, immutable path, or named pure-length read after wrapper peeling.
     /// Returns `None` for other shapes; it does not search general interval facts for equality.
+    /// A named length read includes its current mutation version. An immutable binding key
+    /// instead names the captured value, which need not equal a later read of a live length.
     fn exact_bound(&self, expr: &HirExpression) -> Option<BoundKey> {
         let expr = through_store(expr);
         if let Some(value) = super::integer_range::const_int_value(expr) {
