@@ -2739,7 +2739,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let [receiver] = args else {
-            return Err(RunnerError::internal(span, "tensor limes arity"));
+            return Err(RunnerError::internal(span, "tensor edge resolution arity"));
         };
         let tensor = self.tensor_arg(receiver, span)?;
         let mut view = tensor.borrow().clone();
@@ -2762,7 +2762,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         if !view.resolve_edge_shift(resolution) {
             return Err(RunnerError::internal(
                 span,
-                "tensor limes requires an unresolved edge descriptor",
+                "tensor edge resolution requires an unresolved edge descriptor",
             ));
         }
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))

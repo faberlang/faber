@@ -1,21 +1,25 @@
-//! Declaration collection and file-scope C emission for functions and constants.
+//! Declaration collection, constant initialization ordering, and file-scope C function emission.
 //!
-//! Receives analyzed HIR through one `Emitter` with its matching type arena and name catalog.
-//! Collection first records class/enum layouts, then all callable signatures, then constants and
-//! function bodies. This permits forward calls, recursion, and constructors with method hooks.
-//! Layout text is delayed until `lib.rs` knows which concrete genus list families are needed.
+//! Receives analyzed HIR through an `Emitter` with the matching type arena, interner-backed name
+//! catalog, and caller-supplied package facts. Class/enum layouts are collected first, callable
+//! signatures next, dependency-ordered constants next, and function bodies last. This admits
+//! forward calls, recursion, and constructors with method hooks without re-resolving names.
+//! `genus.rs` and `enumeration.rs` own layout details; `expr.rs` and `stmt.rs` emit body contents.
 //!
-//! The result separates declarations, entry-time constant assignments, and function text without
-//! storage prefixes. `lib.rs` emits entry code and synthesized helpers before choosing final
-//! prototypes/linkage, because later calls can make an earlier function used. Definition-keyed
-//! tables share the module's ID namespace; signature parameter arrays must remain aligned.
+//! Constant ordering sees direct HIR references among this module's module/class constants, not
+//! dependencies hidden inside called functions. Definition IDs must be unique and tables must
+//! share the module's identity namespace. Signature parameter arrays remain parallel. Outputs
+//! separate declarations, entry-time assignments, and function text without linkage prefixes.
+//! `lib.rs` writes entry code and synthesized helpers before finalizing linkage, because later
+//! calls can make an earlier function used. Layout emission also waits for genus-list discovery.
 //!
-//! Names are prefixed and claimed within C scopes. Package exports use a fixed shared spelling
-//! and reject local collisions; reached imports get prototypes, not definitions. This module does
-//! not resolve import paths or link files: relative imports require caller-supplied package facts.
-//! Unsupported declarations, missing semantic facts, and unsupported signatures return structured
-//! `CodegenError` values. Partial state is discarded by the enclosing emission pass; no files are
-//! written, diagnostics rendered, or initializers executed by the compiler here.
+//! C names are prefixed and claimed within scopes. Package exports require a fixed shared symbol
+//! and reject local collisions; reached imports get prototypes rather than definitions. Import
+//! paths are not opened or linked here: relative imports require caller-supplied package facts.
+//! Unsupported declarations, missing semantic facts, and invalid signatures return `CodegenError`;
+//! direct constant cycles return a named cycle error. Out-of-range types or symbols can panic
+//! in arena lookup. The enclosing pass discards partial mutations on failure. No files are written,
+//! diagnostics rendered, processes launched, or generated initializers executed during emission.
 
 use crate::error::{constant_cycle, unsupported};
 use crate::expr::{Operand, Value};
@@ -34,11 +38,12 @@ use radix_hir::{
 use radix_lexer::Symbol;
 use std::fmt::Write as _;
 
-/// Checked C call surface of a same-module function or genus method.
+/// Checked direct-call surface of a same-module function or genus method.
 ///
-/// Stored by function `DefId` before any body is written. Source parameters, `pointee`, and
-/// `omissions` have equal lengths and declaration order; hidden arena/receiver/channel slots are
-/// not entries in these arrays. The chosen arena ABI is held on `Emitter`, not this record.
+/// Stored by function `DefId` before any body is written. `params`, `pointee`, and `omissions`
+/// have equal lengths and declaration order; hidden arena/receiver/channel slots are not entries
+/// in these arrays. The chosen arena ABI is held on `Emitter`, not this record. This does not
+/// describe a first-class function pointer's type; that spelling comes from `Ty::Func`.
 pub(crate) struct Function {
     /// Claimed C function symbol, without return type or linkage prefix.
     pub(crate) name: String,
@@ -80,7 +85,8 @@ pub(crate) enum Returns {
     Main,
     /// A function with no C result; return emission must not provide a value.
     Void,
-    /// A function whose returns must settle to this storage class.
+    /// A function whose returns must settle to this storage class, including checked stores.
+    /// This is the normal result only; the alternate-exit channel is tracked separately.
     Value(Ty),
 }
 
@@ -99,29 +105,49 @@ pub(crate) struct FunctionText {
     exported: bool,
 }
 
-/// A constant and its source location in HIR, retained while initialization
-/// dependencies are ordered.
+/// A borrowed declaration or collected class-constant key used after dependency ordering.
+///
+/// Module initializers retain their original item for storage qualifiers and definition identity;
+/// class initializers use the already collected `Genus` record instead.
 #[derive(Clone, Copy)]
 enum ConstantSource<'a> {
+    /// Original module item and its constant payload; both borrow the input HIR.
     Module(&'a HirItem, &'a HirConst),
+    /// `(genus_definition, constant_field_definition)` in this module's ID namespace.
     Class(DefId, DefId),
 }
 
+/// One vertex in the module-wide constant graph, before any initializer is emitted.
+///
+/// Its vector position supplies deterministic traversal order, not a semantic identity.
 struct ConstantNode<'a> {
+    /// Unique constant definition ID, shared by the inventory and dependency indices.
     def_id: DefId,
+    /// Source spelling, qualified by class name when applicable, for cycle diagnostics.
     label: String,
+    /// Analyzed initializer whose direct constant references form outgoing dependency edges.
     value: &'a HirExpression,
+    /// Class/member lookup key for a field read; `None` denotes a module constant.
     class_key: Option<(DefId, Symbol)>,
+    /// How to find storage and emit this initializer after its dependencies.
     source: ConstantSource<'a>,
 }
 
+/// HIR-only dependency collector; it does not follow call targets or consult effect facts.
+///
+/// Walking all children includes syntactic references in conditional or nested expressions,
+/// even if a particular execution would not evaluate them. Repeated references collapse.
 struct ConstantDependencies<'a> {
+    /// Definitions recognized when an initializer contains a resolved `Path`.
     module_constants: &'a handroll::FxHashSet<DefId>,
+    /// Resolved type/member pairs recognized in `Field(Path(genus), name)` expressions.
     class_constants: &'a handroll::FxHashMap<(DefId, Symbol), DefId>,
+    /// Borrowed result set for one initializer, containing only known constant definitions.
     found: &'a mut handroll::FxHashSet<DefId>,
 }
 
 impl HirVisitor for ConstantDependencies<'_> {
+    /// Record recognized references, then continue into children without resolving names again.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(def_id) if self.module_constants.contains(def_id) => {
@@ -140,7 +166,6 @@ impl HirVisitor for ConstantDependencies<'_> {
     }
 }
 
-/// The file-scope text, in the order the translation unit needs it.
 /// File-scope fragments retained until entry emission finishes discovering calls and helpers.
 ///
 /// Empty strings/vectors mean no declarations of that category, not failure. Function linkage is
@@ -153,9 +178,9 @@ pub(crate) struct Items {
     pub(crate) genus_order: Vec<DefId>,
     /// Module and class constant storage declarations, preceding function text.
     pub(crate) constants: String,
-    /// Assignments to module and class constants that cannot be initialized
-    /// at file scope (they allocate in the arena `main` owns); they run before
-    /// the entry block, in dependency order.
+    /// Assignments to module and class constants that cannot be initialized at file scope.
+    /// They run in dependency order before entry, using its arena when allocation is required.
+    /// Even non-allocating nonliteral expressions can take this path; module-only mode rejects it.
     pub(crate) initializers: String,
     /// Bodies and unnamed prototypes in collected function/method order.
     functions: Vec<FunctionText>,
@@ -184,7 +209,21 @@ impl Items {
     }
 }
 
+/// Order inventory indices so each directly referenced constant precedes its consumer.
+///
+/// Definition IDs must be unique. Roots and each dependency list follow inventory order; hash
+/// iteration cannot change the result or diagnostic path. Empty input returns an empty order.
+/// This is a syntactic HIR dependency graph, not interprocedural initialization analysis: a call's
+/// arguments are walked but its callee body is not. Both declarations and run-time assignments
+/// use the resulting order, keeping dependencies available while later initializers are emitted.
+///
+/// # Errors
+/// Returns `c_constant_initialization_cycle` with a closed source-name path when DFS reaches an
+/// active vertex, including a self-reference. There is no partial successful order on failure.
 fn constant_initialization_order(nodes: &[ConstantNode<'_>]) -> Result<Vec<usize>, CodegenError> {
+    /// Postorder DFS: 0 is unseen, 1 is active on `stack`, and 2 is fully ordered.
+    /// Every edge index must be valid for all parallel slices; construction below establishes it.
+    /// The active stack also supplies the smallest closed suffix for this detected back edge.
     fn visit(
         index: usize,
         nodes: &[ConstantNode<'_>],
@@ -208,6 +247,8 @@ fn constant_initialization_order(nodes: &[ConstantNode<'_>]) -> Result<Vec<usize
             names.push(nodes[index].label.as_str());
             return Err(constant_cycle(&names.join(" -> ")));
         }
+        // An initializer can only be emitted after the cells it reads have been registered.
+        // Marking it complete after its dependencies gives that order without reversing edges.
         state[index] = 1;
         stack.push(index);
         for dependency in &edges[index] {
@@ -245,6 +286,7 @@ fn constant_initialization_order(nodes: &[ConstantNode<'_>]) -> Result<Vec<usize
             .into_iter()
             .filter_map(|def_id| indices.get(&def_id).copied())
             .collect();
+        // Hash iteration is arbitrary; inventory order keeps emission and cycle paths repeatable.
         dependencies.sort_unstable();
         edges[index] = dependencies;
     }
@@ -309,12 +351,19 @@ impl Emitter<'_> {
     ///
     /// Genus layouts precede signature lookup; all signatures precede constants and bodies.
     /// Test functions are skipped, generic top-level functions are recorded only for call-site
-    /// refusal, and supported non-runtime declarations produce no text. Constants retain source
-    /// order, followed by class constants; function/method order is preserved in returned text.
+    /// refusal, and supported non-runtime declarations produce no text. Module constants and
+    /// class constants share a dependency graph: inventory follows source item/field order, then
+    /// each dependency precedes its consumer. Function/method order is preserved in returned text.
     ///
+    /// # Errors
     /// Returns unsupported errors for non-ignorable annotations, imports without package
     /// admission, unsupported declarations/signatures, or failures in initializer/body emission.
+    /// A direct constant cycle returns a named cycle error before any initializer is emitted.
     /// Mutations before an error are not rolled back; the enclosing pass must discard its state.
+    ///
+    /// # Panics
+    /// Panics if classification, name lookup, or body emission visits an out-of-range type ID
+    /// or symbol. In-range identities from unrelated arenas are not detected here.
     pub(crate) fn items(&mut self, hir: &HirModule) -> Result<Items, CodegenError> {
         let mut order = Vec::new();
         for item in &hir.items {
@@ -401,6 +450,9 @@ impl Emitter<'_> {
                 }
             }
         }
+        // Class names have been claimed, but module constant cells do not yet exist. Sorting
+        // both kinds together lets forward references register their storage before consumers;
+        // sorting only the entry assignments would leave expression emission missing those cells.
         let constant_nodes = self.constant_nodes(hir);
         let init_order = constant_initialization_order(&constant_nodes)?;
         for index in init_order {
@@ -432,6 +484,12 @@ impl Emitter<'_> {
         Ok(items)
     }
 
+    /// Inventory module constants and initialized static class fields in source item/field order.
+    ///
+    /// Borrows initializer expressions from `hir`, not the clones in collected layouts. IDs and
+    /// field symbols must match that HIR's existing collection. Missing class initializers are
+    /// skipped here because `collect_genus` rejects them before this method is called. Inventory
+    /// does not emit expressions or mutate storage; no eligible declarations means an empty list.
     fn constant_nodes<'a>(&self, hir: &'a HirModule) -> Vec<ConstantNode<'a>> {
         let mut nodes = Vec::new();
         for item in &hir.items {
@@ -486,8 +544,14 @@ impl Emitter<'_> {
 
     /// Emit external-linkage prototypes for imports reached by generated calls, in first-use order.
     /// The caller has already deduplicated by C symbol in `used_imports`. Hidden arena parameters
-    /// follow this pass's ABI, no-source-argument signatures use `void`, and storage-spelling
-    /// errors propagate. Definitions belong to exporting translation units, not this result.
+    /// follow this pass's ABI, and signatures with no slots use `void`. Definitions belong to
+    /// exporting translation units, not this result. Empty reached-import facts yield empty text.
+    ///
+    /// # Errors
+    /// Propagates storage-spelling failures for imported parameter and result classes.
+    ///
+    /// # Panics
+    /// Panics if a function-valued parameter/result references an invalid type-arena ID.
     pub(crate) fn import_prototypes(&self) -> Result<String, CodegenError> {
         let mut out = String::new();
         for import in &self.used_imports {
@@ -520,11 +584,15 @@ impl Emitter<'_> {
     /// type. The value must match that storage class; integer constants additionally require a
     /// recorded fold. File-scope initializers use immutable storage; other values use mutable
     /// statics assigned before entry execution. Registers storage under the item's `DefId` so
-    /// later reads, including integer folding, can find it. Earlier constants are available in
-    /// source order; this method does not topologically sort constant dependencies.
+    /// later reads, including integer folding, can find it. `items` supplies dependency order;
+    /// this method neither discovers dependencies nor supports reads of unregistered module cells.
     ///
+    /// # Errors
     /// Returns unsupported errors for those precondition checks or initializer failures. An empty
     /// second string means no run-time assignment; it is not an uninitialized source constant.
+    ///
+    /// # Panics
+    /// Panics if classification or name lookup visits a type ID or symbol outside its arena.
     fn constant(
         &mut self,
         item: &HirItem,
@@ -573,11 +641,19 @@ impl Emitter<'_> {
 
     /// Validate a function's implemented C call surface and record it by definition ID.
     ///
-    /// `receiver` is a previously collected genus for methods, otherwise `None`. Rejects generic,
-    /// async/generator/device/command/test functions, missing bodies or return types, unsupported
-    /// parameter classes/modes, and nonpointer or void-like error payloads. Records header needs
-    /// for signature-only types. Exported top-level names must claim their exact shared C symbol;
-    /// private names can be suffixed. Partial claims/requirements survive errors within this pass.
+    /// `receiver` is a previously collected genus for methods, otherwise `None`. Records header
+    /// needs for signature-only types. Exported top-level names must claim their exact shared C
+    /// symbol; private names can be suffixed. Success records arrays with one row per source
+    /// parameter, including omissions and scalar-pointer posture.
+    ///
+    /// # Errors
+    /// Rejects generic, async/generator/device/command/test functions, missing bodies or return
+    /// types, unsupported parameter classes/modes, nonpointer or void-like error payloads, and
+    /// export-name collisions. Partial claims/requirements survive errors within this pass.
+    ///
+    /// # Panics
+    /// Panics if a parameter, return, or error type references an invalid type-arena ID, or a
+    /// function name lies outside the catalog's interner.
     fn signature(
         &mut self,
         def_id: DefId,
@@ -680,8 +756,16 @@ impl Emitter<'_> {
     ///
     /// A bare optional marker wraps storage; a defaulted optional keeps its payload class
     /// because the caller evaluates the default. Scalar reference storage is classified separately
-    /// from already-shared list/genus/text pointers. Rejects unsupported optional payloads, types,
-    /// or access modes and records signature header needs; it does not emit a parameter name.
+    /// from already-shared list/genus/text pointers. Records signature header needs; it does not
+    /// emit a parameter name. Optional/default flags are consumed as supplied, without checking
+    /// default dependencies or rewriting their definition identities for the caller.
+    ///
+    /// # Errors
+    /// Rejects unsupported optional payloads, types, or access modes. Default expressions are
+    /// cloned but not emitted here, so their emission errors occur at reached call sites.
+    ///
+    /// # Panics
+    /// Panics if classification visits a type ID outside the matching arena.
     fn signature_parameter(
         &mut self,
         param: &radix_hir::HirParam,
@@ -692,10 +776,8 @@ impl Emitter<'_> {
             Some(class) => class,
             None => classify(self.types, param.ty)?,
         };
-        // A bare `optional` slot is the optional of its declared type: a
-        // call that omits it passes none. `optional coalesce <expr>` is
-        // the declared type alone, because the call site fills the
-        // default (the runner does this in `lower_direct_call_args`).
+        // Bare `optional` needs none-capable storage; a defaulted slot keeps payload storage
+        // because emit_call fills it in the caller before the callee receives the argument.
         let class = match (param.optional, param.default.is_some()) {
             (true, false) => {
                 // The C storage is the optional of the declared type; the
@@ -740,8 +822,14 @@ impl Emitter<'_> {
     /// Format an unnamed prototype without linkage prefix or terminator.
     ///
     /// Hidden slots are arena first, method receiver next, error channel last. Empty signatures
-    /// use `void`; source parameter names are claimed only for definitions. Requires a recorded
-    /// signature and collected types, returning unsupported errors rather than inventing them.
+    /// use `void`; source parameter names are claimed only for definitions. The stored signature
+    /// must have aligned parameter/pointee arrays, or the zip would silently truncate.
+    ///
+    /// # Errors
+    /// Rejects a missing recorded signature and propagates unsupported type spellings.
+    ///
+    /// # Panics
+    /// Panics if a nested function-value signature references an invalid type-arena ID.
     fn prototype(&self, def_id: DefId) -> Result<String, CodegenError> {
         let Some(function) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
@@ -779,7 +867,13 @@ impl Emitter<'_> {
     /// are module-unique, so parameter/receiver entries join shared local tables rather than a
     /// text-name scope stack. Adds unused-parameter markers, a defensive missing-return trap,
     /// and channel failure epilogue as needed. Body and type errors abort the enclosing pass;
-    /// this method does not restore the previous active-function context on failure.
+    /// this method does not restore the previous active-function context on failure. For a
+    /// failable function the epilogue returns a placeholder; callers inspect its error channel
+    /// before treating the normal result as a source value.
+    ///
+    /// # Errors
+    /// Rejects a missing signature or body and propagates parameter, body, and result-spelling
+    /// errors. A defensive missing-return trap is emitted text, not an emit-time diagnostic.
     fn definition(
         &mut self,
         def_id: DefId,
@@ -867,8 +961,10 @@ impl Emitter<'_> {
     /// The class and pointee arrays must describe `function.params` in order, as constructed by
     /// `signature`; the zip would otherwise truncate and missing pointee rows default to false.
     /// Registers module-local parameter IDs, scalar-reference IDs, and a method receiver under
-    /// the genus ID. Returns errors for unclassified binding names or unsupported type spellings.
-    /// The trailing error channel is added by `definition`, not this helper.
+    /// the genus ID. The trailing error channel is added by `definition`, not this helper.
+    ///
+    /// # Errors
+    /// Rejects binding IDs absent from the name catalog; propagates unsupported type spellings.
     fn definition_parameters(
         &mut self,
         function: &HirFunction,
@@ -932,6 +1028,7 @@ impl Emitter<'_> {
 
 /// Follow aliases to reject void, none, and never as error-channel payloads.
 /// This check precedes ordinary classification so a void-like channel gets a specific refusal.
+/// Assumes an acyclic alias chain from analysis; an out-of-arena type ID panics during lookup.
 fn is_void_or_none(types: &radix_types::TypeTable, ty: radix_types::TypeId) -> bool {
     match types.get(ty) {
         radix_types::Type::Alias(_, inner) => is_void_or_none(types, *inner),

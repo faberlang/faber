@@ -10,10 +10,12 @@
 //! Function snapshots preserve parameter order. Runtime classification depends only
 //! on the intrinsic variant, not its argument types or a target's implementation.
 //! Kernel signatures separate resource roles from invocation builtins; reflection
-//! adds host-readable layouts, stage interfaces, and launch facts. Resource binding
-//! numbers, rather than vector positions, identify slots. Constructing/classifying
-//! these values only allocates local data; errors are produced by the neighbouring
-//! ABI checks, and this file performs no file I/O, tool execution, or device work.
+//! adds host-readable layouts, stage interfaces, and launch facts. The primary input
+//! and output may alias one read-write binding in a mut-only kernel; the signature's
+//! resource iterator emits that physical slot once. Resource binding numbers, rather
+//! than vector positions, identify slots. Constructing/classifying these values only
+//! allocates local data; errors are produced by the neighbouring ABI checks, and this
+//! file performs no file I/O, tool execution, or device work.
 
 use crate::{
     MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirRuntimeCall, MirType,
@@ -137,7 +139,9 @@ pub enum MirRuntimeAbiFamily {
     RuntimeCede,
     /// Device error-delivery block markers.
     RuntimeDeviceBlock,
+    /// Execution-local entry/exit markers permitting selection of proved device variants.
     RuntimeEligibilityScope,
+    /// Scalar or vector invocation builtin reads inside a device function.
     RuntimeGpuBuiltin,
     /// Cursor-call materialization for iteration.
     RuntimeCursorStream,
@@ -176,8 +180,10 @@ pub struct MirRuntimeAbi {
     pub family: MirRuntimeAbiFamily,
     /// Whether the helper implements semantics or integrates with a host service.
     pub category: MirRuntimeAbiKind,
-    /// Whether this classification has no normal result. `false` does not prove a
-    /// particular result type or require every call to retain its result.
+    /// Whether this coarse ABI classification uses a void result representation.
+    /// This is not a control-flow verdict: panic is also marked void despite never
+    /// returning. `false` is not proof of a value-producing semantic result; marker
+    /// families are currently recorded as non-void too.
     pub returns_void: bool,
 }
 
@@ -195,6 +201,9 @@ impl MirRuntimeAbi {
     /// Only atomic store is void within the atomic family; diagnostics, assertions,
     /// panic, and tensor shape checks are also void. Other families are recorded as
     /// non-void here, even when finer operation-specific behavior needs another check.
+    /// In particular, device-block and eligibility-scope markers receive `false`;
+    /// their use without a result destination must not be inferred from this flag.
+    /// Intrinsic validation, not this classification, owns argument/result typing.
     #[must_use]
     pub fn from_intrinsic(intrinsic: &MirIntrinsic) -> Self {
         let (family, category, returns_void) = match intrinsic {
@@ -345,8 +354,10 @@ impl MirRuntimeAbi {
 ///
 /// ABI synthesis in `abi/signature.rs` checks supported MIR entry shapes. Inputs,
 /// outputs, and accumulation state are separated by role; `resources()` visits role
-/// order, while `resources_by_binding()` visits binding order. Public construction
-/// does not enforce distinct slots, valid counts, or storage-buffer capacity.
+/// order, while `resources_by_binding()` visits binding order. A mut-only kernel can
+/// use the same read-write slot for `input` and `output`; `resources()` suppresses
+/// that primary-output alias. Public construction does not enforce distinct slots,
+/// valid counts, or storage-buffer capacity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirKernelSignature {
     /// Kernel identity in the originating MIR program.
@@ -573,7 +584,9 @@ pub struct MirKernelReflection {
     pub workgroup: MirWorkgroupSize,
     /// Per-axis operation-dependent dispatch extent, not always a thread count.
     pub dispatch_size: MirKernelDispatchSize,
-    /// Per-axis workgroup grid after applying the operation-aware launch contract.
+    /// Per-axis workgroup grid as computed by the producer. `from_signature` uses
+    /// generic ceiling division; `for_device_unit` applies the collection-operation
+    /// correction. Do not infer operation-aware geometry from this field alone.
     pub workgroup_count: MirKernelWorkgroupCount,
     /// Per-launch fault-record slots, with IDs dense from zero. Index/group/helper
     /// faults precede recoverable throws; decimal arithmetic may add a final fatal

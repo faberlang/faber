@@ -9,9 +9,12 @@
 //!
 //! Resolution follows outer aliases and substitutions only. Compound children remain
 //! partial until `finalize.rs` canonicalizes checked HIR and diagnoses unsolved holes.
-//! Union holes deliberately remain open during checking: a snapshot of their members
-//! would lose later constraints. All IDs and side tables must come from the same analysis;
-//! the bind paths use occurs checks to reject recursive type references they can reach.
+//! Union holes deliberately remain open during checking: resolving one to a concrete
+//! member snapshot would lose later constraints. Copying members between two union holes,
+//! however, copies only the current snapshot; it does not install a dependency edge.
+//! All IDs and side tables must come from the same analysis. Alias/substitution chains
+//! and structural type children must be acyclic: occurs checks guard new bindings over
+//! the arena children they traverse, not arbitrary mutations of the public side tables.
 //!
 //! Assignment is directional, joins accept either assignability direction, and most
 //! container arguments are invariant. Nominal conformance is checked at the assignment
@@ -22,8 +25,9 @@
 //! recursive reconstruction can instead retain error-typed children, and some index
 //! failures recover with the actual index. There is no rollback of prior constraints.
 //! Callers must consult diagnostics rather than treat a non-error outer type as proof of
-//! success. Resolution path-compresses substitutions even through `&self`. No file or
-//! process I/O is performed here.
+//! success. Resolution path-compresses substitutions even through `&self`. Invalid visited
+//! arena IDs panic rather than produce source diagnostics; recursive walks assume the
+//! acyclic inputs above. No file or process I/O is performed here.
 
 use super::index_infer::ISSUE_INCOMPATIBLE_TENSOR_INDEX;
 #[allow(clippy::wildcard_imports)]
@@ -31,11 +35,16 @@ use super::index_infer::ISSUE_INCOMPATIBLE_TENSOR_INDEX;
 use super::*;
 
 /// Compatibility policy for outer types and recursive structural positions.
+///
+/// These policies select the primitive numeric join and fallback comparison, not a
+/// blanket predicate over the whole type tree. Each compound arm explicitly chooses
+/// its child policy, and inference-hole binding happens before fallback comparison.
 #[derive(Copy, Clone)]
 enum UnifyPolicy {
-    /// Accept widening in either direction (`is_assignable(a, b) || is_assignable(b, a)`).
+    /// Accept either assignability direction at the fallback comparison.
+    /// The primitive integer/float join also selects the float type under this policy.
     Join,
-    /// Enforce source-to-destination flow (`is_assignable(left, right)` only).
+    /// Accept source-to-destination assignability at the fallback comparison only.
     Assign,
     /// A type-argument position: the two sides must be the same type, with
     /// only inference holes free to bind. A container of one element type is
@@ -55,7 +64,13 @@ impl TypeChecker<'_> {
     /// The result is memoized by `(var, resolved type)`. Successful substitution binds
     /// clear that cache so a formerly absent occurrence can be found after binding.
     /// This query emits no diagnostics and does not bind a variable, although resolving
-    /// substitutions can path-compress the map.
+    /// substitutions can path-compress the map. This is not a transitive query through
+    /// `union_members`: a `false` answer cannot certify that the separate accumulation
+    /// graph has no cycle. Existing arena-child cycles are also outside this contract.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any inspected type ID is outside this checker's type arena.
     pub fn occurs_in(&mut self, var: InferVar, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         if let Some(&cached) = self.occurs_cache.get(&(var, resolved)) {
@@ -246,6 +261,11 @@ impl TypeChecker<'_> {
     /// A mismatch or occurs cycle appends `TypeMismatch` with `issue` at `span` and
     /// leaves the binding unchanged. There is no result flag: callers needing one must
     /// inspect diagnostics. Successful new bindings invalidate the occurs cache.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a visited type ID is outside the arena. Alias/substitution chains
+    /// and structural children must satisfy the module's acyclicity requirements.
     pub fn bind_infer_exact_issue(
         &mut self,
         var: InferVar,
@@ -283,6 +303,11 @@ impl TypeChecker<'_> {
     /// Incompatibility appends a diagnostic using `issue` and `span`. The result may be
     /// the error type or a compound containing error children; earlier constraints are
     /// not rolled back. Inputs and the result belong to this checker's type arena.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an out-of-arena visited type ID; inputs must satisfy the module's
+    /// acyclic type/substitution invariant.
     pub fn unify_join(
         &mut self,
         a: TypeId,
@@ -305,6 +330,11 @@ impl TypeChecker<'_> {
     /// recovery type on failure. Diagnostics are authoritative: compound results can
     /// contain error children. Constraints already recorded are not rolled back, and
     /// no expression, store, or runtime conversion is inserted here.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an out-of-arena visited type ID; inputs and nominal metadata must
+    /// satisfy the module's same-analysis and acyclicity requirements.
     pub fn unify_assign_issue(
         &mut self,
         a: TypeId,
@@ -422,6 +452,12 @@ impl TypeChecker<'_> {
     /// payload compatibility and diagnostic recovery. This checks payload shape only:
     /// ownership, binding, and borrow legality must be checked at their respective sites.
     /// It may bind holes, intern types, or append diagnostics, but does not rewrite HIR.
+    /// Peeling removes aliases and at most one access marker on each side, not nested
+    /// optionals or arbitrary layers of access markers.
+    ///
+    /// # Panics
+    ///
+    /// Has the arena-ID and acyclicity requirements of `unify_assign_issue`.
     pub fn unify_carrier_assign(
         &mut self,
         a: TypeId,
@@ -470,6 +506,8 @@ impl TypeChecker<'_> {
     /// cases explicitly choose their child policy; index/shape relations are delegated
     /// to their own solver and may record boundary obligations. Failure is diagnostic,
     /// not transactional: a later rejected child does not undo earlier successful binds.
+    /// Equal normalized IDs return immediately, without inspecting structural children;
+    /// this operation relates partial types, it is not a whole-type validity walk.
     fn unify_with_policy(
         &mut self,
         a: TypeId,
@@ -619,6 +657,8 @@ impl TypeChecker<'_> {
                         self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                         return self.error_type;
                     };
+                    // Preserve the field path while relating tensor children so a
+                    // retained equation reads this field, not the outer record's axes.
                     self.current_shape_fields.push(name);
                     let unified = self.unify_with_policy(from_ty, to_ty, span, issue, policy);
                     self.current_shape_fields.pop();
@@ -1067,6 +1107,10 @@ impl TypeChecker<'_> {
     /// This does not resolve aliases or substitutions: callers wanting the current
     /// representative must call `resolve_inferred_type` first. Union and marker holes
     /// return `false`, so they cannot enter a monomorphic-only path accidentally.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `ty` is outside this checker's type arena.
     pub fn is_infer(&self, ty: TypeId) -> bool {
         self.infer_var_of(ty).is_some()
     }
@@ -1075,6 +1119,10 @@ impl TypeChecker<'_> {
     ///
     /// `None` means a different outer type, not necessarily a fully solved type. No
     /// aliases/substitutions are followed; the token is meaningful only in this run.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `ty` is outside this checker's type arena.
     pub fn infer_var_of(&self, ty: TypeId) -> Option<InferVar> {
         match self.types.get(ty) {
             Type::Infer(var) => Some(*var),
@@ -1087,6 +1135,10 @@ impl TypeChecker<'_> {
     /// Does not resolve aliases/substitutions. `None` includes monomorphic and marker
     /// holes as well as concrete types. The returned token indexes `union_members`, not
     /// the monomorphic substitution map, and is local to this analysis.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `ty` is outside this checker's type arena.
     pub fn infer_union_var_of(&self, ty: TypeId) -> Option<InferVar> {
         match self.types.get(ty) {
             Type::InferUnion(var) => Some(*var),
@@ -1105,6 +1157,12 @@ impl TypeChecker<'_> {
     /// finalization. Callers must not mistake this outer resolution for canonicalization
     /// of a fully checked type. The loop assumes acyclic alias/substitution chains;
     /// it has no independent cycle diagnostic or iteration limit.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the input or a followed alias/substitution references a type ID
+    /// outside this arena. Existing `RefCell` borrows must permit substitution reads
+    /// and, when a bound-hole path is compressed, a mutable borrow of the map.
     pub fn resolve_inferred_type(&self, ty: TypeId) -> TypeId {
         let mut current = ty;
         let mut path: Vec<InferVar> = Vec::new();
@@ -1275,7 +1333,12 @@ impl TypeChecker<'_> {
     /// use the ID immediately, but later constraints must bind it or finalization can
     /// diagnose a missing annotation. The caller must keep `next_infer` collision-free
     /// and below exhaustion; the counter uses ordinary `u32` increment, not a checked
-    /// allocation/error protocol.
+    /// allocation/error protocol. No substitution is installed by allocation alone.
+    ///
+    /// # Panics
+    ///
+    /// Debug builds panic if incrementing `next_infer` overflows. Exhaustion must be
+    /// prevented even without overflow checks, since wrapping would reuse a token.
     pub fn fresh_infer(&mut self) -> TypeId {
         let var = InferVar(self.next_infer);
         self.next_infer += 1;
@@ -1299,6 +1362,10 @@ impl TypeChecker<'_> {
     /// or record `infer_ids` or members. Call `union_hole_type_id` to obtain its type.
     /// The caller must maintain the counter's collision-free allocation range and avoid
     /// `u32` exhaustion; no checked overflow diagnostic is provided here.
+    ///
+    /// # Panics
+    ///
+    /// Debug builds panic if incrementing `next_infer` overflows.
     pub(crate) fn fresh_union_hole(&mut self) -> InferVar {
         let var = InferVar(self.next_infer);
         self.next_infer += 1;
@@ -1400,7 +1467,9 @@ impl TypeChecker<'_> {
     /// A detected occurs cycle reports `issue` at `span` and also returns the error type;
     /// previous contributions are not rolled back. Copying an empty source hole succeeds
     /// without adding members and does not close either hole. Finalization decides the
-    /// meaning of an empty or single-member accumulated set.
+    /// meaning of an empty or single-member accumulated set: no surviving members
+    /// leave the hole unresolved; one surviving canonical member collapses to that
+    /// member, and multiple survivors form a union. That decision is not made here.
     pub(crate) fn accumulate_into_union_hole(
         &mut self,
         var: InferVar,

@@ -81,6 +81,18 @@ fn shifted_optional_view_cannot_be_re_shifted_or_flattened_before_resolution() {
 }
 
 #[test]
+fn english_rejects_the_retired_limes_spelling() {
+    let result = analyze_english(&format!(
+        "main {{\n{}\nlet tf32[3] invalid ← base.shift([1]).limes<clamp>()\n}}",
+        tensor_seed()
+    ));
+    assert!(
+        !result.is_ok(),
+        "English must not accept `.limes` as an alias for `.edge`"
+    );
+}
+
+#[test]
 fn limes_requires_a_shifted_view() {
     rejects_with_issue(
         &format!(

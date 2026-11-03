@@ -9,7 +9,13 @@
 //! For selected functions, this visitor accumulates ABI, layout, and policy gaps instead of
 //! stopping at the first refusal. It recognizes supported structured CFGs, tensor recipes, and
 //! narrowly identified lowering artifacts. Per-function analyses run before declaration/body
-//! traversal so an artifact's declaration and its producer receive consistent treatment.
+//! traversal so an artifact's declaration and its producer receive consistent treatment. The walk
+//! covers stored blocks, including unreachable ones; it does not perform dead-code elimination.
+//!
+//! The name denotes a shared lowering subset, not Rust memory safety or a kernel safety-tier
+//! analysis. Roles choose bodies; visibility, effective tier, and backend-refusal bits are not
+//! consulted here. Most computations receive type and operand checks rather than an operation-level
+//! target-capability check. Callers must carry all selected helper roles and enforce target policy.
 //!
 //! `Capable` means only that this shared gate found no gap, not that a target exists, can launch
 //! the function, or implements every admitted recipe. Target-specific planning, ABI resolution, and
@@ -263,6 +269,8 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
 ///
 /// `device` must describe the same program and ID namespaces as `validated`; the context is not
 /// validated here. All functions with any role, including composition fragments, are checked.
+/// With no matching roles, returns `Lowerability::Capable` without inspecting body lowerability;
+/// this does not establish that the role table is complete. Function walks do not follow calls.
 /// Returns `Lowerability::Capable` if no shared gap is found, otherwise `Lowerability::Rejected`
 /// with gaps in visitor discovery order. Gaps are not deduplicated and have no source-span payload.
 /// This is an in-memory query, not an emission or execution proof; target-specific checks remain.
@@ -283,7 +291,9 @@ pub fn classify_device_safe(
 /// view with host-owned storage and host locus bypasses the normal density, rank, and element
 /// checks. This relaxation applies to every such layout checked in selected bodies, not just
 /// parameters; it neither transfers storage nor proves a launch ABI. Sparse views are still refused
-/// first. Callers must enforce the target's entry contract and device materialization requirements.
+/// first. Despite the entry-oriented layout policy, selection still uses any carried role, not
+/// visibility or `entry_role`. Callers must enforce the target's entry contract and device
+/// materialization requirements.
 #[must_use]
 pub fn classify_device_safe_for_target_entry(
     validated: &ValidatedMir<'_>,
@@ -303,7 +313,9 @@ pub fn classify_device_safe_for_target_entry(
 struct DeviceSafeClassifier<'a> {
     /// Validation context and arenas from the same proof token being classified.
     validation: &'a MirValidationContext<'a>,
+    /// Semantic arena borrowed from `validation`; IDs are never resolved in a fresh arena.
     types: &'a TypeTable,
+    /// Physical facts from the same context, including explicit vector and view representations.
     layouts: &'a MirLayoutTable,
     /// Caller-supplied selection and metadata; not inferred from shader stage or source presence.
     device: &'a MirDeviceContext,
@@ -325,6 +337,7 @@ struct DeviceSafeClassifier<'a> {
     /// Declared `f16`, `i8`, and `u8` slots, used to refuse unary/binary arithmetic on narrow
     /// values. This tracks slots and field operands, not a value-ID def-use graph.
     narrow_locals: handroll::FxHashSet<MirLocalId>,
+    /// Temporary-namespace counterpart of `narrow_locals`, rebuilt for each selected function.
     narrow_temps: handroll::FxHashSet<crate::MirTempId>,
     // These whole-function shape recognizers authorize specific edge kinds below. Recomputing all
     // of them per body prevents one function's structured-CFG allowance leaking into another.
@@ -589,11 +602,13 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// Check an already admitted semantic type against the carried physical representation. Wide
-    /// scalars require a structurizable lane or single-lane form. Narrow scalars require a lane
-    /// body with resolved struct/record-view parameters. Register vectors, matrices, and device
-    /// views have separate bounds; atomic values, aggregates, and opaque layouts remain explicit
-    /// gaps.
+    /// Check an already admitted semantic type against the carried physical representation.
+    /// `bf16`, `f32`, `f64`, `i32`, `u32`, and `bool` scalars pass without a CFG allowance, as do
+    /// void and never layouts. `i64`, `u64`, and `d64` additionally require a structurizable lane
+    /// or single-lane form. `f16`, `i8`, and `u8` require lane form with at least one resolved
+    /// struct/record-view parameter. Other scalars remain layout gaps. Register vectors, matrices,
+    /// and device views have separate bounds; atomic values, aggregates, and opaque layouts remain
+    /// explicit gaps. None of these checks asserts native target support.
     fn check_device_layout(&mut self, ty: MirType) {
         match self.layouts.layout_for_type(ty) {
             Ok(layout) => match layout.kind {
@@ -1398,6 +1413,8 @@ fn classify_assign_statement(
 ) {
     // Fold artifacts include the temp-to-local copies left after shape folding. Avoid classifying
     // an unread artifact as a runtime aggregate, while retaining the destination projection check.
+    // The MIR producer remains in place: only its classification traversal changes. Target planning
+    // still has to recognize the artifact in the unchanged body.
     if is_fold_artifact_type(classifier.types, value.ty)
         && classifier.dead_fold_artifact_slots.contains(&place.base)
     {
@@ -1585,6 +1602,8 @@ fn classify_device_function_slots(
     classifier: &mut DeviceSafeClassifier<'_>,
     function: &MirFunction,
 ) {
+    // ReturnError operands are skipped only after all throws fit the constant-text fault ABI.
+    // Some(empty) is meaningful for a text-error function with no throws; it is not a failed scan.
     classifier.throw_slots = crate::abi::throw_sites(function, classifier.types).map(|sites| {
         sites
             .into_iter()

@@ -7,9 +7,9 @@
 //!
 //! 1. the post-emit meaning re-validation (`hir_meaning_diverged`) holds;
 //! 2. the multiset of string literals, comment lines, and annotation heads
-//!    survives — a construct the HIR cannot carry (a hook body, a named hole,
-//!    top-level statements lowering drops) is invisible to the meaning
-//!    fingerprint, so its strings and comments are the witness.
+//!    survives — constructs the HIR cannot carry (a named hole or top-level
+//!    statements lowering drops) are invisible to the meaning fingerprint,
+//!    so their strings and comments are the witness.
 //!
 //! Files that cannot analyze (the negative exempla) are skipped: `format`
 //! refuses error documents by design. Known gaps are listed with their cause
@@ -33,15 +33,7 @@ const KNOWN_MEANING_GAPS: &[(&str, &str)] = &[];
 
 /// Files the structure check refuses (`CODEGEN006` / `ast_construct_dropped`): HIR keeps no
 /// representation for the construct, so a re-emit would silently delete it.
-const EXPECTED_STRUCTURE_REFUSALS: &[(&str, &str)] = &[
-    (
-        "postpara/postpara.fab",
-        "`teardown`/`setup` hook blocks are not represented in HIR (lowering keeps only `omnia` hooks, spliced into test bodies)",
-    ),
-    ("postparabit/postparabit.fab", "async hook blocks: see postpara/postpara.fab"),
-    ("praepara/praepara.fab", "hook blocks: see postpara/postpara.fab"),
-    ("praeparabit/praeparabit.fab", "async hook blocks: see postpara/postpara.fab"),
-];
+const EXPECTED_STRUCTURE_REFUSALS: &[(&str, &str)] = &[];
 
 /// Witness losses (strings, comments, annotation heads) the meaning fingerprint cannot see.
 const KNOWN_STRING_LOSS: &[(&str, &str)] = &[];
