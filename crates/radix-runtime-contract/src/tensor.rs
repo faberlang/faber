@@ -70,9 +70,10 @@ pub const ERR_BROADCAST_SHAPE: &str = "tensor broadcast shape mismatch";
 /// the reshape refuses rather than guessing.
 pub const ERR_TENSOR_SHAPE_HOLE_UNDERDETERMINED: &str =
     "tensor shape hole cannot be inferred uniquely from the available element count";
-/// `limes` resolves edges; applying it to a tensor with no unresolved
-/// shifted view is a request to resolve what is already resolved.
-pub const ERR_TENSOR_EDGE_NOT_SHIFTED: &str = "tensor limes requires an unresolved shifted view";
+/// Edge resolution requires a pending shifted view; applying it to a tensor
+/// without one is a request to resolve what is already resolved.
+pub const ERR_TENSOR_EDGE_NOT_SHIFTED: &str =
+    "tensor edge resolution requires an unresolved shifted view";
 /// A read crossed an unresolved shifted optional element, which has no
 /// value yet to read; `planata` (flatten), materialization, and scalar reads
 /// raise it.
