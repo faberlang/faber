@@ -200,6 +200,17 @@ fn packs_without_intrinsics_section_load_unchanged() {
 }
 
 #[test]
+fn english_tensor_edge_method_has_no_limes_alias_and_latin_keeps_it() {
+    let en = owned_installed_pack("en");
+    assert_eq!(en.intrinsic_surface("limes"), "edge");
+    assert_eq!(en.intrinsic_canonical(IntrinsicReceiver::Tensor, "edge"), Some("limes"));
+    assert_eq!(en.intrinsic_canonical(IntrinsicReceiver::Tensor, "limes"), None);
+
+    let latin = latin_locale_pack();
+    assert_eq!(latin.intrinsic_surface("limes"), "limes");
+}
+
+#[test]
 fn inherited_pack_merges_intrinsic_rows() {
     let dir = crate::test_support::test_temp_dir("intrinsic-inherit");
     let root = dir.path().to_path_buf();

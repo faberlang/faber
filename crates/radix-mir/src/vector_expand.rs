@@ -1,29 +1,31 @@
-//! Expansion of deferred vector operations into per-lane MIR.
+//! Expansion of deferred vector operations into scalar-lane MIR after shape substitution.
 //!
-//! [`MirIntrinsic::VectorOp`] defers a vector method until the receiver width
-//! is a literal. [`expand_vector_ops`] rewrites each one, in place, into the
-//! unrolled lane statements the lowerer used to emit directly: lane-wise
-//! binary values, a `construct vector` for vector results, a mul/add chain for
-//! `dot`, and a branch/join split for `normalized`. This module is the single
-//! home of those rules; backends and the runner never see a `VectorOp`.
+//! The producer in `radix-mir-lower` calls [`expand_vector_ops`] with a concrete function and
+//! its matching type arena. This module rewrites runtime-call statements carrying
+//! [`MirIntrinsic::VectorOp`], adding temporaries and, for `select` and `normalized`, CFG
+//! blocks. Scalar operator/conversion rules are shared with matrix lowering through
+//! `lane_op`; type substitution and semantic checking belong to the producer, not this pass.
 //!
-//! INVARIANTS
-//! ==========
-//! - Every lane statement is built from `self`-contained rules here; nothing
-//!   in the pass calls back into HIR lowering.
-//! - A site that cannot expand (non-literal width, cross at width != 3, bad
-//!   swizzle lane, unresolvable operand) is left untouched and reported, so
-//!   [`crate::DEFERRED_VECTOR_OP_SURVIVED`] still rejects it at validation.
-//! - The result is delivered with one final `destination = result` assignment,
-//!   after every lane read, so a destination that aliases an operand is safe.
+//! Entry requires resolvable same-arena types, acyclic aliases/index expressions, dense
+//! temporary IDs allocated in vector order, and room in the `u32` ID spaces. The receiver
+//! width must evaluate to `1..=4`. Every operand must be a declared temp, an unprojected
+//! parameter/local/temp place, or an assignment-defined value. The producer must first copy
+//! constants and projected operands into storage and supply compatible peer/result types.
+//! This pass looks up value types across the function; it does not prove block-local use
+//! ordering or repair value-ID references when a split moves the call's suffix to a join.
 //!
-//! OPERAND CONTRACT
-//! ================
-//! Lane reads need the receiver as a place and its type. An operand must be a
-//! temp, an unprojected local/temp place, or a statement-defined value. A
-//! place carrying projections has no resolvable type here and is reported as
-//! [`VECTOR_OP_OPERAND_UNRESOLVED`]; the producer copies such a receiver into
-//! a temp first.
+//! Successful sites become lane computations, vector constructors, and ordinary branches.
+//! A destination sharing a source's storage base is written only after the source reads;
+//! otherwise the final producer may write the destination directly to avoid a copy. Added
+//! nodes inherit the call statement's span. The original suffix and terminator move to the
+//! last join on a split, and appended blocks are scanned for further deferred calls.
+//!
+//! Refused sites remain intact with span-bearing issue diagnostics, while successful sites
+//! stay rewritten: there is no function-wide rollback. No validation token is produced.
+//! The caller must reject errors and run validation before handing MIR to execution;
+//! `validate/intrinsic.rs` rejects any survivor as [`crate::DEFERRED_VECTOR_OP_SURVIVED`].
+//! Only the supplied function is changed; the type arena is read, with no files, processes,
+//! diagnostic rendering, or program execution involved.
 
 use crate::lane_op::{LaneOp, LaneSink, lane_conversion, stored_lane};
 use crate::local_ty::operand_ty;
@@ -40,26 +42,54 @@ use radix_hir::HirStoreSite;
 use radix_lexer::Span;
 use radix_types::{Primitive, Type, TypeId, TypeTable};
 
-/// The receiver width is not a literal in `1..=4`, or no operand type resolves.
+/// Issue code for a receiver that is not a vector of evaluable width `1..=4`, or for
+/// a vector-producing operation whose declared result is not a vector.
+///
+/// An operand with no resolvable type uses [`VECTOR_OP_OPERAND_UNRESOLVED`] instead.
+/// The refused call remains deferred; this code does not describe a runtime trap.
 pub const VECTOR_OP_WIDTH_UNSUPPORTED: &str = "vector_op_width_unsupported";
-/// `cross` needs width 3.
+/// Issue code for `cross` at a receiver width other than three; the call is not rewritten.
 pub const VECTOR_CROSS_WIDTH: &str = "vector_cross_width";
-/// A swizzle pattern length differs from the receiver width.
+/// Issue code for a swizzle pattern whose length differs from the receiver width.
+/// Expansion requires a width-preserving swizzle, even if all named lanes exist.
 pub const VECTOR_SWIZZLE_WIDTH: &str = "vector_swizzle_width";
-/// A swizzle lane index is not below the receiver width.
+/// Issue code for a swizzle lane outside the zero-based receiver range.
+/// This is checked only after the pattern length matches the receiver width.
 pub const VECTOR_SWIZZLE_LANE: &str = "vector_swizzle_lane";
-/// An operand is a projected place, a constant, or untyped.
+/// Issue code for any operand that is constant, projected, or missing a type lookup.
+/// Expansion needs storage that can be read lane-wise, or a typed value it can copy there.
 pub const VECTOR_OP_OPERAND_UNRESOLVED: &str = "vector_op_operand_unresolved";
-/// The operand count differs from the op's arity.
+/// Issue code for a deferred call whose operand count differs from `MirVectorOp::arity`.
+/// Arity is checked before operand lookup so later positional accesses are valid.
 pub const VECTOR_OP_ARITY: &str = "vector_op_arity";
 
-/// Near-zero length (at or below this) normalizes to the zero vector.
+/// Strictly greater lengths take the scaling branch; all other lengths take the zero branch.
+/// Branching before lane division avoids dividing a near-zero vector by its length.
 const NORMALIZE_EPSILON: f64 = 0.000_001;
 
-/// Expand every [`MirIntrinsic::VectorOp`] in `function` into lane statements.
+/// Expand runtime-call [`MirIntrinsic::VectorOp`] sites in one function, in place.
 ///
-/// Call once the function has concrete types (all shape sizes literal). Sites
-/// that cannot expand stay in place and are returned as errors.
+/// `types` must resolve the function's semantic/index IDs after shape substitution. Operand
+/// and result types must already obey the operation's semantic contract; this pass checks
+/// arity, storage resolvability, receiver width, and cross/swizzle restrictions, not every
+/// peer type or result-width relation. Temporary IDs must be dense in allocation order;
+/// value IDs must identify unique assignments, and all generated IDs must fit `u32`.
+///
+/// Inline rewrites preserve the block's terminator. `select` and `normalized` append blocks
+/// and move the remaining statements/terminator to a final join. Cross-block data must use
+/// locals or temps: the pass does not repair value-ID uses in the moved suffix. A missing
+/// destination discards the result but still emits the operation's computations. Newly
+/// generated nodes carry the original statement span; no companion type metadata is added.
+///
+/// # Errors
+/// Returns one [`MirValidationError`] per refused site, in traversal order, with the issue
+/// codes defined in this module. Empty means every encountered site expanded, not that the
+/// resulting function passed validation. Refused sites are untouched; successful sites,
+/// appended temps, and block splits are not rolled back. Validate before consuming output.
+///
+/// # Panics
+/// Can panic on out-of-range type/index IDs or, with overflow checks enabled, exhausted
+/// value/block ID arithmetic. Cyclic alias or index graphs are not detected.
 #[must_use]
 pub fn expand_vector_ops(types: &TypeTable, function: &mut MirFunction) -> Vec<MirValidationError> {
     let mut errors = Vec::new();
@@ -90,8 +120,8 @@ pub fn expand_vector_ops(types: &TypeTable, function: &mut MirFunction) -> Vec<M
     errors
 }
 
-/// One deferred call site, copied out of its statement before rewriting
-/// begins: the op, its operands, destination, result type, and span.
+/// One deferred call site, copied out before mutation so block rewrites cannot invalidate
+/// its inputs. `destination == None` means the operation's result is discarded.
 struct Site {
     op: MirVectorOp,
     args: Vec<MirOperand>,
@@ -101,7 +131,8 @@ struct Site {
 }
 
 impl Site {
-    /// Recognize a runtime-call statement that carries a `VectorOp`.
+    /// Recognize a runtime-call statement that carries a `VectorOp`; all other statements
+    /// return `None` without modification. Copying the site releases the block's borrow.
     fn of(statement: &MirStatement) -> Option<Self> {
         let MirStatementKind::RuntimeCall { destination, call } = &statement.kind else {
             return None;
@@ -159,12 +190,11 @@ fn unresolved(site: &Site) -> MirValidationError {
 
 /// Rewrite one site in place.
 ///
-/// Phases: resolve every operand to lane-readable storage (an unresolvable
-/// operand refuses the site), take the receiver type from the first operand,
-/// resolve the literal width and result element, run the op-specific
-/// refusals (cross width, swizzle shape), then build the lane statements and
-/// either splice them into the block or split the block (`select`,
-/// `normalized`).
+/// Phases: reject wrong arity, resolve every operand to lane-readable storage, then take
+/// the receiver type from the first operand and resolve width/result element. Cross and
+/// swizzle restrictions are checked before allocating anything, so every error leaves the
+/// site and function untouched. Only then build the lane statements and splice them in or
+/// split the block (`select`, `normalized`). Other semantic type relations are assumed.
 fn expand_site(
     types: &TypeTable,
     function: &mut MirFunction,
@@ -215,8 +245,9 @@ fn expand_site(
         })
         .collect();
     let lhs = &places[0];
-    // The final lane write may target the destination directly unless a lane
-    // read could still see it: the destination base is also a source base.
+    // Comparing storage bases is deliberately conservative: even disjoint projections of
+    // one base must finish their reads first. A different base allows the final producer
+    // to target the destination without a redundant aggregate copy.
     let direct = site
         .destination
         .as_ref()
@@ -327,7 +358,8 @@ fn expand_site(
 /// Temps and unprojected places are read directly; a statement-defined value
 /// is marked for a copy into a temp. A projected place or a constant has no
 /// lane-readable storage here (`None`): the producer is expected to have
-/// copied such a receiver into a temp first.
+/// copied each such operand into a temp first. Value-type lookup scans the function's
+/// assignments; visibility and definition ordering must be checked separately by validation.
 fn resolve_source(function: &MirFunction, arg: &MirOperand) -> Option<(Source, MirType)> {
     match arg {
         MirOperand::Place(place) if place.projections.is_empty() => {
@@ -346,7 +378,8 @@ fn resolve_source(function: &MirFunction, arg: &MirOperand) -> Option<(Source, M
     }
 }
 
-/// Peel aliases to the underlying type row.
+/// Peel same-table aliases to the underlying type row; alias chains must be acyclic.
+/// Access wrappers are not removed by this helper.
 fn unalias(types: &TypeTable, mut ty: TypeId) -> &Type {
     loop {
         match types.get(ty) {
@@ -362,7 +395,9 @@ fn unalias(types: &TypeTable, mut ty: TypeId) -> &Type {
 /// The element comes from the result type when the op returns a vector - the
 /// result element is not always the receiver's (a comparison lane is
 /// `bivalens`) - and is the result type itself for the scalar results of
-/// `dot`, `norm`, and `count`.
+/// `dot`, `norm`, and `count`. A non-vector receiver or non-vector vector result also uses
+/// the width-unsupported diagnostic. The result vector's width is not compared with the
+/// receiver here; compatible peer/result widths are a producer obligation.
 fn resolve_shape(
     types: &TypeTable,
     site: &Site,
@@ -412,7 +447,9 @@ fn check_swizzle(site: &Site, lanes: &[u8], width: u8) -> Result<(), MirValidati
     Ok(())
 }
 
-/// One past the largest value id the function defines.
+/// One past the largest assignment-defined value ID, or zero for no assignments.
+/// This reserves one counter across all generated blocks so later rewrites cannot reuse
+/// a newly minted value ID. The caller must leave room for unchecked `u32` increments.
 fn next_value_id(function: &MirFunction) -> u32 {
     function
         .blocks
@@ -426,7 +463,8 @@ fn next_value_id(function: &MirFunction) -> u32 {
         .unwrap_or(0)
 }
 
-/// Statement builder over a function's temp table and value-id counter.
+/// Statement builder sharing a function's temp table and a function-wide value-ID counter.
+/// Each builder owns only its pending statements; forks share allocation but not output.
 struct Lanes<'a> {
     temps: &'a mut Vec<MirTemp>,
     next_value: &'a mut u32,
@@ -435,6 +473,7 @@ struct Lanes<'a> {
 }
 
 impl<'a> Lanes<'a> {
+    /// Start a statement buffer whose synthesized nodes inherit one source site's span.
     fn new(temps: &'a mut Vec<MirTemp>, next_value: &'a mut u32, span: Span) -> Self {
         Self {
             temps,
@@ -454,7 +493,9 @@ impl<'a> Lanes<'a> {
         }
     }
 
-    /// Append a fresh temp to the function's temp table and return its id.
+    /// Append a fresh temp, using the pre-append table length as its ID.
+    /// Existing temps must use dense allocation-order IDs. A length outside `u32` maps to
+    /// `u32::MAX` rather than reporting exhaustion; callers must stay below that limit.
     fn temp(&mut self, ty: MirType) -> MirTempId {
         let id = MirTempId(u32::try_from(self.temps.len()).unwrap_or(u32::MAX));
         self.temps.push(MirTemp {
@@ -465,7 +506,8 @@ impl<'a> Lanes<'a> {
         id
     }
 
-    /// Allocate the next value id for one computed value.
+    /// Allocate a value ID shared by all builders, including forks for distinct CFG blocks.
+    /// The counter must not overflow; no exhaustion diagnostic is generated.
     fn value(&mut self, kind: MirValueKind, ty: MirType) -> MirValue {
         let id = MirValueId(*self.next_value);
         *self.next_value += 1;
@@ -511,9 +553,10 @@ impl<'a> Lanes<'a> {
         self.assign_temp(MirValueKind::Binary { op, lhs, rhs }, ty)
     }
 
-    /// Redirect the statement that defined fresh temp `result` to write
-    /// `destination` instead, dropping the temp. `false` when `result` is not
-    /// the last statement's fresh temp.
+    /// Redirect the last producer of fresh temp `result` to `destination` and remove that
+    /// temp's declaration. Only a trailing assignment/constructor of the last allocated temp
+    /// can be retargeted; otherwise return `false` without changing either buffer. The caller
+    /// must rule out overlap with pending source reads before attempting this optimization.
     fn retarget(&mut self, result: &MirOperand, destination: &MirPlace) -> bool {
         let MirOperand::Temp(fresh) = result else {
             return false;
@@ -556,6 +599,8 @@ impl<'a> Lanes<'a> {
     }
 }
 
+// Keep scalar operator policy in `lane_op`; this implementation only chooses how scalar
+// values, conversions, and runtime calls get stored in the expansion's pending statements.
 impl LaneSink for Lanes<'_> {
     fn lane_binary(
         &mut self,
@@ -622,7 +667,8 @@ fn lane(place: &MirPlace, lane: u8) -> MirOperand {
 }
 
 /// The type of one lane of an operand: the element of a vector, the type of
-/// a scalar.
+/// a scalar. Aliases and at most one access marker are peeled for classification;
+/// scalar fallback preserves the original `MirType`, while a vector lane is semantic-only.
 fn lane_ty(types: &TypeTable, ty: MirType) -> MirType {
     match types.get(types.peel_access_marker(ty.semantic_id()).1) {
         Type::Vector(element, _) => MirType::semantic(*element),
@@ -669,7 +715,8 @@ fn elementwise_scalar(
     b.construct_vector(fields, result)
 }
 
-/// Each lane negated, as a new vector; `checked` as for [`elementwise_scalar`].
+/// Each lane negated into fresh storage; `checked` applies the same element-store conversion
+/// as `elementwise_scalar`, so the range check follows computation rather than narrowing it.
 fn negate(
     b: &mut Lanes<'_>,
     vector: &MirPlace,
@@ -715,7 +762,8 @@ fn cross(
     b.construct_vector(fields, vector)
 }
 
-/// The inner product as a mul/add chain in lane order.
+/// The inner product: emit all lane multiplications in increasing lane order, then a
+/// left-associated addition chain. No reassociation or widened accumulation is performed.
 fn dot(
     b: &mut Lanes<'_>,
     lhs: &MirPlace,
@@ -771,10 +819,16 @@ fn crea(
     b.construct_vector(fields, vector)
 }
 
-/// Numeric zero of an element type: `0.0` for floats, `0` otherwise.
+/// Numeric zero for the element's literal category: `0.0` for bare/sized `fractus`, `0` otherwise.
 ///
-/// Also the lowerer's dead-slot fill for padded tensor conversions, so the
-/// rule exists once.
+/// Follows aliases in `types`; the caller must provide a valid same-table `element` with an
+/// acyclic alias chain. This returns an untyped [`MirConstant`], not a typed assignment or
+/// conversion. Non-floating and even non-numeric types select integer zero, so callers must
+/// ensure that zero is a valid fill for their destination. The lowerer also uses this rule
+/// for padded tensor-conversion slots; no arena nodes are allocated or diagnostics emitted.
+///
+/// # Panics
+/// Panics if a visited type ID is out of bounds for `types`.
 #[must_use]
 pub fn numeric_zero_constant(element: TypeId, types: &TypeTable) -> MirConstant {
     match unalias(types, element) {
@@ -819,8 +873,9 @@ fn is_vector_ty(types: &TypeTable, ty: MirType) -> bool {
     matches!(unalias(types, ty.semantic_id()), Type::Vector(..))
 }
 
-/// One past the largest existing block id, the base for the blocks a split
-/// appends. Ids only need to be fresh, not contiguous.
+/// One past the largest existing block ID, or zero for no blocks. Splits allocate starting
+/// at this base rather than using vector length because incoming block IDs may be sparse.
+/// The whole appended range must fit `u32`; exhaustion is not diagnosed.
 fn fresh_block_base(blocks: &[MirBlock]) -> u32 {
     blocks
         .iter()
@@ -829,12 +884,15 @@ fn fresh_block_base(blocks: &[MirBlock]) -> u32 {
         .unwrap_or(0)
 }
 
+/// Context for a per-lane selection split; borrows the site while the block vector changes.
 struct SelectSplit<'a> {
     /// Block index of the call being split.
     block: usize,
     /// Statement index of the call within its block.
     index: usize,
+    /// Concrete receiver width and result element used for all selected lane temps.
     shape: &'a Shape,
+    /// Original call, including the optional output place and inherited source span.
     site: &'a Site,
     /// Whether the then and else operands are vectors (else one shared scalar).
     picks: [bool; 2],
@@ -875,7 +933,8 @@ fn select(
     let (width, element, vector_ty, span) = (shape.width, shape.element, site.return_ty, site.span);
     let results: Vec<MirTempId> = (0..width).map(|_| head.temp(element)).collect();
 
-    // Per lane: the mask read (with the condition it defines) and the two arms.
+    // Branch arms communicate through declared temps, not value IDs: value definitions are
+    // block-local to the validator. Only the selected source is read in each lane's arm.
     let mut reads: Vec<(Vec<MirStatement>, MirOperand)> = Vec::new();
     let mut arms: Vec<[Vec<MirStatement>; 2]> = Vec::new();
     for i in 0..width {
@@ -972,21 +1031,25 @@ fn select(
     }
 }
 
+/// Context for normalization's scale/zero split after the receiver width is known.
 struct NormalizedSplit<'a> {
     /// Block index of the call being split.
     block: usize,
     /// Statement index of the call within its block.
     index: usize,
+    /// Receiver width and the floating-point result element used for length arithmetic.
     shape: &'a Shape,
+    /// Original call and optional output place.
     site: &'a Site,
+    /// Same arena as the function, used for the boolean condition and element zero.
     types: &'a TypeTable,
 }
 
-/// Unit vector; a length at or below [`NORMALIZE_EPSILON`] yields the zero
-/// vector. The call's block splits: the head keeps everything before the call
-/// and branches to a scale block or a zero block, and a join block takes the
-/// result assignment plus everything that followed the call, including the
-/// original terminator.
+/// Build a unit vector only when its length is strictly greater than `NORMALIZE_EPSILON`;
+/// the other branch yields zero. The condition is emitted before any lane division, so
+/// small lengths do not evaluate the scaling arm. The head retains the prefix and branches
+/// to scale/zero blocks; a join takes any required output copy, the original suffix, and
+/// the original terminator. Length and result travel through temps across those edges.
 fn normalized(
     blocks: &mut Vec<MirBlock>,
     mut head: Lanes<'_>,

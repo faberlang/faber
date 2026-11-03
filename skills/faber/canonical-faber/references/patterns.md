@@ -631,9 +631,9 @@ main {
 
 ## numeric-type-sugar-by-context
 
-**Width markers are bare everywhere (`list<u8>`, `i32`, `f32`, `inf`); the wrapped `list<int<u8>>` / `int<i32>` forms (la `numerus<i32>`) are `PARSE040 numeric_wrapper_retired`, not a style choice. Collection sugar (`lf32`, `tf32[2, 3]`, `mf32[4, 4]`, `lu32`) only in numeric-primary modules, chosen per module rather than per repository, with one `# STYLE:` line at the top of the file.**
+**Width markers are bare everywhere (`list<u8>`, `i32`, `f32`, `inf`); the wrapped `list<int<u8>>` / `int<i32>` forms (la `numerus<i32>`) are `PARSE040 numeric_wrapper_retired`, not a style choice. Collection sugar (`lf32`, `tf32[2, 3]`, `mf32[4, 4]`, `lu32`, `lb8`) only in numeric-primary modules, chosen per module rather than per repository, with one `# STYLE:` line at the top of the file.**
 
-non-preferred · Evidence: the policy is chosen per module, not per repository (long collection head for general Faber, sugar for numeric/tensor-primary modules; wrapped forms are retired and rejected by the compiler); exemplar `corpus/tensor/index-width.fab` (`let list<u32> origin ← [r, c]`). The policy words keep their `<W>` argument (`trapping<u8>`, `wrapping<u8>`, `saturating<u8>`; la `exactus`, `modulus`, `saturatus`) — those are not retired wrappers.
+non-preferred · The raw-bits list spellings `lb8`, `lb16`, `lb32`, `lb64` mean `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`; no other collection prefix takes bits widths. Evidence: the policy is chosen per module, not per repository (long collection head for general Faber, sugar for numeric/tensor-primary modules; wrapped forms are retired and rejected by the compiler); exemplar `corpus/tensor/index-width.fab` (`let list<u32> origin ← [r, c]`). The policy words keep their `<W>` argument (`trapping<u8>`, `wrapping<u8>`, `saturating<u8>`; la `exactus`, `modulus`, `saturatus`) — those are not retired wrappers.
 
 ```text
 # ✗ rejected (PARSE040 numeric_wrapper_retired): retired wrapped width

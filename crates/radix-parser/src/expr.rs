@@ -2010,6 +2010,13 @@ impl Parser {
             .reader_type_latin_keys
             .get(name)
             .map_or(name, String::as_str);
+        // Raw-bits list sugar has no extent constructor: `lb8[0]` must
+        // remain indexing of an ordinary value identifier named `lb8`.
+        if radix_types::numeric_width::lista_sugar_width_marker(latin)
+            .is_some_and(|marker| radix_types::BitsWidth::from_marker(marker).is_some())
+        {
+            return false;
+        }
         radix_types::numeric_width::is_numeric_width_type_sugar(latin)
             || radix_types::numeric_width::vector_sugar_width_marker(latin).is_some()
     }

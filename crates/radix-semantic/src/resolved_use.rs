@@ -1,25 +1,28 @@
 //! Target-neutral definition references and import-binding facts collected from HIR.
 //!
 //! `analyze_resolved_uses` borrows typed HIR, its `TypeTable`, and qualified identities from
-//! the same analysis. Definition and type IDs are local to that analysis; a qualified identity
-//! supplies a portable display key without replacing the use site's local binding ID. The
-//! result owns an ordered record vector and local/portable lookup maps; snapshots carry only
-//! the vector and rebuild the maps on load. Import declarations are recorded before traversal
-//! but do not count as local references merely because they introduce a binding.
+//! the same analysis. Definition and type IDs are local to that analysis; a qualified display
+//! key does not replace a use site's local binding ID. The result owns an insertion-ordered
+//! record vector and local/portable lookup maps. Snapshots carry only the vector and rebuild
+//! those maps on load. Import members are recorded first as declarations, not local references.
 //!
-//! This is a reference inventory, not a complete call graph or a validation pass. Expression
-//! records can repeat, while type-arena traversal is deduplicated across the entire module;
-//! a type's recorded owner is therefore the first declaration or body that reaches it. Method
-//! calls contribute nested expression uses but no resolved method identity. Tuple type children
-//! are currently not traversed. Missing optional types are skipped, and missing qualified
-//! identities fall back to local keys; neither case produces diagnostics. Out-of-range type
-//! IDs panic through `TypeTable::get`. Inputs are not mutated; no files or processes are used.
+//! This is a reference inventory, not a complete call graph, liveness analysis, or validator.
+//! Expression records can repeat, while type-arena expansion is deduplicated module-wide:
+//! a type reference's owner is the first declaration or body to reach that type. Method calls
+//! expose expression children but no resolved method identity. Tuple children, explicit call
+//! type arguments, and some declaration metadata are not traversed; coverage details belong
+//! to `analyze_resolved_uses` and its visitor rather than being implied by a nonempty index.
 //!
-//! `analyzed_application::AnalyzedApplication::build` carries these facts into the analyzed
-//! snapshot. Package and emission consumers use them to find referenced bindings, while
-//! `def_id_closure` compares those bindings with the definitions an emitter can name. The
-//! index is a snapshot, not a live HIR view: after rewriting or remapping definitions/types,
-//! callers must rebuild or coherently remap these records rather than reuse old lookups.
+//! Missing optional types are skipped and absent qualified rows select local keys, without
+//! diagnostics. Out-of-range type IDs panic through `TypeTable::get`; definition IDs are not
+//! validated. Inputs are not mutated, no symbols are resolved through an interner, and no
+//! files or processes are used. Qualified keys are copied, not checked for uniqueness.
+//!
+//! `analyzed_application::AnalyzedApplication::build` carries the index into its snapshot.
+//! `def_id_closure` and emission consumers compare the recorded locals with definitions an
+//! emitter can name; they must not equate an absent record with proof of no dependency.
+//! Rewriting HIR or remapping definitions/types requires rebuilding or coherently remapping
+//! the records and lookup maps: the index is not a live view of HIR.
 
 use crate::qualified_identity::QualifiedIdentityTable;
 use crate::{Type, TypeId, TypeTable};
@@ -66,8 +69,9 @@ pub enum ResolvedUseKind {
     /// Type traversal is deduplicated by `TypeId` module-wide; explicit constructors can
     /// add further records for the same definition.
     TypeRef,
-    /// One declared import member, even if never referenced by an expression or type.
+    /// One member in `HirImport::items`, even if never referenced by an expression or type.
     ///
+    /// Namespace bindings outside that member list do not produce a separate record here.
     /// Direct analysis leaves `local` unset so declaring an import does not mark it used.
     ImportBinding,
 }
@@ -133,7 +137,8 @@ impl ResolvedUseIndex {
     ///
     /// The ID must belong to this module. Both local-keyed and portable-keyed references
     /// can match; import declarations from direct analysis do not. An unknown ID yields
-    /// an empty iterator rather than an error.
+    /// an empty iterator rather than an error. Absence is relative to the collector's traversal
+    /// coverage; it is not a proof that the HIR never mentions the definition.
     pub fn uses_of_local(&self, def_id: DefId) -> impl Iterator<Item = &ResolvedUse> {
         self.by_local
             .get(&def_id)
@@ -265,6 +270,10 @@ impl ResolvedUseIndex {
 /// Imports are recorded first, then item signatures, defaults, initializers, bodies, and
 /// module entry are traversed. Unset optional type fields are skipped without diagnostics,
 /// so a result does not certify that typechecking ran or that every dependency was found.
+/// The generic HIR walker visits executable children, not arbitrary type metadata. Explicit
+/// call/method type arguments, pattern type-test targets, generic bounds, enum common-field
+/// declarations, and raw annotation payloads are not independently inventoried. A type named
+/// only there is not guaranteed a record, though another visited occurrence can expose it.
 ///
 /// Direct path calls record both `Call` and `Path`; registered conversion functions record
 /// `Call`. Method identities are not resolved here. Nominal and alias types are followed
@@ -343,6 +352,8 @@ pub fn analyze_resolved_uses(
                 }
             }
             HirItemKind::Enum(enum_item) => {
+                // Common-field declarations are not inventoried here. A use found in a variant
+                // cannot be taken as exhaustive dependency coverage for the enclosing enum.
                 visitor.enclosing = Some(item.def_id);
                 for variant in &enum_item.variants {
                     for field in &variant.fields {
@@ -394,6 +405,10 @@ pub fn analyze_resolved_uses(
 }
 
 /// Traverse HIR children and separately expand type-arena edges using one shared type-visit set.
+///
+/// The two traversals have different multiplicity: every expression occurrence is visited,
+/// but a shared `TypeId` expands under only its first owner. Resetting the set per function
+/// would change both record counts and the meaning of `enclosing` in stored snapshots.
 struct UseVisitor<'a> {
     /// Output accumulator; all insertion paths keep its lookup maps synchronized.
     index: &'a mut ResolvedUseIndex,
@@ -564,7 +579,9 @@ impl HirVisitor for UseVisitor<'_> {
     /// Collect attached types and explicit semantic operands before walking expression children.
     ///
     /// The generic walker cannot follow semantic side tables, so these hooks supplement it
-    /// rather than replace recursive traversal of executable subexpressions.
+    /// rather than replace recursive traversal of executable subexpressions. Explicit call
+    /// type arguments are metadata ignored by `walk_expr`, so they do not gain type records
+    /// merely because this hook continues walking the call.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let Some(ty) = expr.ty {
             self.record_type(ty);

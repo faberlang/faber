@@ -1,29 +1,39 @@
-//! Compile-time loop expansion for functions assigned to the AIR lane.
+//! Compile-time loop expansion within HIR for functions assigned to the AIR lane.
 //!
 //! This pass rewrites eligible single-source `Itera` statements and block tails: literal ranges,
-//! bounded collections whose inferred length matches capacity, and tensors with literal shapes.
+//! bounded collections with a statically known full length, and tensors with literal shapes.
 //! Tensor coordinates enumerate in row-major order. Accumulator writes become immutable binding
-//! chains; per-lane conditionals can remain. General loop lowering and the final AIR subset check
-//! belong elsewhere. The static-source prerequisite for first-reduction admission is also here.
+//! chains; per-iteration conditionals can remain. The output is still HIR, not AIR or MIR.
+//! General loop lowering and final AIR subset admission belong to later consumers. The
+//! static-source prerequisite used by `air_purity` for first-match reductions also lives here.
 //!
-//! Input is successfully typechecked HIR with its matching type table, interner, presentation,
-//! and lane metadata. `air_specialize` prepares concrete generic instances before this pass on
-//! executable routes. Generic templates, non-AIR functions, and the module entry are not rewritten.
+//! Input is typechecked HIR with its matching type table, interner, presentation sidecar, and
+//! function-lane metadata. The semantic coordinator skips this pass after prior errors and runs
+//! `air_specialize` first on executable routes. Generic templates, non-AIR functions, methods,
+//! and the module entry are not rewritten. Generated node and definition IDs are module-local;
+//! allocation assumes valid, acyclic arena references and available synthetic ID space.
+//!
 //! Output is mutated HIR and presentation, plus any structured `AirPurityViolation` diagnostics
-//! (`SEM059`, issue `itera_loop`, lane `air`, and a `causa`). Synthesized literals can lack types;
-//! this pass does not re-typecheck the result or update resolver tables.
+//! (`SEM059`, issue `itera_loop`, lane `air`, and a `causa`). Existing types and source spans are
+//! retained on copied expressions; synthesized literal/index nodes can lack types. This pass
+//! neither re-typechecks the result nor updates resolver or other semantic side tables. The
+//! coordinator builds access and region facts from the retained tree after the AIR passes.
 //!
-//! A shared per-function budget charges nested expansion by its enclosing copy count. Rejected
-//! statement-loop nests keep their source HIR, while independent successful rewrites remain even
-//! on error. Presentation records for removed nodes are pruned and authored types on copied
-//! top-level locals are carried to their replacements. Generated IDs assume available ID space.
+//! A shared per-function budget charges nested expansion by its enclosing copy count; it is
+//! not a bound on temporary allocation. Statement-loop nests are rewritten speculatively and
+//! keep their source HIR on refusal, but independent successful rewrites are not rolled back.
+//! Block-tail traversal has a different ordering, described in `rewrite_block`. Presentation
+//! records for removed nodes are pruned; authored type forms on copied direct body locals are
+//! carried to their replacements, not consulted to decide admission.
+//!
 //! Mask admission is structural: it checks selected uses and reductions, not that operands
 //! actually contain only zeroes and ones. No files are read, no processes are started, and no
 //! source program is executed; generated names are interned in the caller's interner.
 //!
-//! The semantic coordinator in `crate` runs `air_purity` only if this pass succeeds. See
-//! `air_tensor_intrinsics` for their shared tensor-method policy and `air_unroll_test` for focused
-//! shape and diagnostic coverage.
+//! `run_air_passes` in `crate` runs `air_purity` only if unrolling succeeds; other callers can
+//! collect both sets of diagnostics. See `air_tensor_intrinsics` for their shared method-name
+//! policy and `air_unroll_test` for focused HIR-shape and diagnostic coverage. Successful
+//! unrolling alone proves neither final AIR admission nor backend or derivative support.
 
 use super::air_tensor_intrinsics::is_allowed_tensor_intrinsic;
 use crate::tensor_type_directed::is_tensor_type;
@@ -47,9 +57,14 @@ use radix_types::HIR_SYNTHETIC_DEF_ID_BASE;
 
 /// Maximum cumulative expansion charge for one concrete AIR function.
 ///
-/// Each admitted loop charges its lane count times its enclosing copy count, including the
-/// outer loop's own charge. Sequential loops share the limit; coordinate and element bindings
-/// do not add separate charges. This is not a limit on total statements or allocated bytes.
+/// Each admitted loop charges its iteration count times its enclosing copy count, including
+/// the outer loop's own charge. For example, four outer iterations containing five inner
+/// iterations charge `4 + 4 * 5`, not just `4 * 5`. Sequential loops share the limit; coordinate
+/// and element bindings do not add separate charges. Here a "lane" is one expanded iteration,
+/// not another function's semantic lane assignment.
+///
+/// This limits neither total statements nor allocated bytes. In particular, tensor coordinate
+/// tuples are currently constructed before the tensor recipe's budget check.
 pub const UNROLL_BUDGET: usize = 64;
 
 // Diagnostic cause values are shared by classification and nested-error propagation. Keep the
@@ -65,11 +80,13 @@ const CAUSA_DEFER_COORDINATES: &str = "defer_coordinates";
 
 /// Expand eligible loops in concrete, top-level AIR functions in place.
 ///
-/// The caller must provide successfully typechecked HIR and companion state from the same
-/// analysis, with available space above the module's observed IDs for synthesized identities.
-/// `lanes` selects functions by module-local `DefId`; absent entries, non-AIR entries,
-/// generic templates, and declarations without bodies are skipped. Module entry code and
-/// methods nested in other items are not visited for rewriting.
+/// The caller must provide typechecked HIR without prior semantic errors and companion state
+/// from the same analysis. Type/index references must be valid and acyclic; symbols must belong
+/// to `interner`. There must be room above observed node IDs and within the synthetic definition
+/// namespace for generated identities. The allocator scans HIR declarations, not resolver or
+/// presentation tables. `lanes` selects functions by module-local `DefId`; absent entries,
+/// non-AIR entries, generic templates, and declarations without bodies are skipped. Module entry
+/// code and methods nested in other items are not visited for rewriting.
 ///
 /// Mutates `hir`, carries copied local type spellings in `presentation`, removes presentation
 /// records owned by deleted nodes, and interns synthetic local names. `types` and `lanes` are
@@ -81,10 +98,18 @@ const CAUSA_DEFER_COORDINATES: &str = "defer_coordinates";
 ///
 /// Returns [`SemanticError`]s with kind `AirPurityViolation`, issue `itera_loop`, lane `air`,
 /// and a `causa` identifying a budget, source, control-flow, body, or mask refusal. Successful
-/// independent rewrites are not rolled back. A failed statement-loop nest retains its original
-/// HIR and presentation; speculative ID allocation and interning are not undone. Callers must
-/// not pass error-bearing output to later executable phases. Forms with no recipe, such as
-/// `IteraRange` and `IteraLockstep`, are left for `air_purity` to reject, not diagnosed here.
+/// independent rewrites are not rolled back. A failed speculative statement-loop nest retains
+/// its original HIR and presentation; speculative ID allocation and interning are not undone.
+/// Tail-loop children are visited before tail classification, so that rollback guarantee does
+/// not extend to the entire tail subtree. Callers must not pass error-bearing output to later
+/// executable phases. Forms with no recipe, such as `IteraRange` and `IteraLockstep`, are left
+/// for `air_purity` to reject, not diagnosed here.
+///
+/// # Panics
+///
+/// Arena and interner access can panic if traversed type, index, or symbol IDs do not belong to
+/// the supplied companion state. Such malformed inputs are not converted into loop diagnostics.
+/// The expansion budget is not an allocation-failure guard.
 pub fn unroll(
     hir: &mut HirModule,
     presentation: &mut HirPresentation,
@@ -154,7 +179,10 @@ impl LiveNodes {
         nodes
     }
 
-    /// The ids `self` holds that `after` no longer does.
+    /// Return identities present before rewriting but absent from the retained tree.
+    ///
+    /// Cloned expressions receive new IDs; sharing a source span does not make an old
+    /// presentation witness valid for a generated node.
     fn removed_by(&self, after: &Self) -> Self {
         Self {
             hirs: self.hirs.difference(&after.hirs).copied().collect(),
@@ -194,7 +222,9 @@ impl HirVisitor for LiveNodes {
 /// Drop every presentation record keyed by a node the pass removed.
 ///
 /// A trivia owner whose statement was unrolled away goes with its attachment:
-/// the lanes that replace the loop are synthesized, not authored.
+/// the lanes that replace the loop are synthesized, not authored. Trivia payloads themselves
+/// are not rewritten or replicated. Owners must be filtered before attachments, since the
+/// remaining owner anchors determine which attachments can still be resolved.
 fn forget_removed_nodes(presentation: &mut HirPresentation, removed: &LiveNodes) {
     let gone = |id: &HirId| removed.hirs.contains(id);
     presentation.guard_si_ids.retain(|id| !gone(id));
@@ -260,6 +290,9 @@ fn forget_removed_nodes(presentation: &mut HirPresentation, removed: &LiveNodes)
 ///
 /// Fullness and mask facts describe the original body. They are not recomputed after each
 /// splice; accumulator remapping, rather than a second fact analysis, connects generated lanes.
+/// Root locals are captured once because multiply copied inner loops defer their accumulator
+/// conversion to the outer recipe, whose permitted writes must still target the function body.
+/// A missing body is a declaration, not an admission error.
 fn unroll_function(
     function: &mut HirFunction,
     presentation: &mut HirPresentation,
@@ -296,7 +329,9 @@ fn unroll_function(
 ///
 /// `multiplicity` is the number of copies enclosing expansions will emit. `emitted_lanes` is
 /// shared across the whole function; only a failed speculative nest restores its earlier charge.
-/// Classification owns the initial charge and recursive rewriting works on a cloned loop body.
+/// Statement-loop classification precedes descent, so nested recipes are validated on a clone
+/// at their multiplied cost. Tail handling first descends through the live tail expression, then
+/// classifies it; earlier tail-subtree changes and charges are outside the subsequent snapshot.
 fn rewrite_block(
     presentation: &mut HirPresentation,
     block: &mut HirBlock,
@@ -315,7 +350,7 @@ fn rewrite_block(
     while index < block.statements.len() {
         // Classify `itera` before walking into it so a nested range loop is
         // still visible to the outer decline check. The counter snapshot
-        // backs the whole-nest rollback when a nested unit fails.
+        // backs the whole-nest rollback when a nested recipe fails.
         let lanes_before = *emitted_lanes;
         let plan = classify_itera_stmt(
             &block.statements[index],
@@ -923,6 +958,8 @@ fn rewrite_nested_expr(
 /// A bounded carrier's capacity alone is not an iteration count. This table records syntactic
 /// literal/conversion lengths for immutable locals and aliases; parameters, mutable locals, and
 /// spread arrays stay unknown. Bounded-source admission separately requires length == capacity.
+/// The shared visitor reaches nested declarations too, but this is a definition-keyed syntax
+/// scan, not a control-flow proof or a measurement of a value's runtime live prefix.
 fn fullness_facts(
     block: &HirBlock,
     interner: &Interner,
@@ -940,8 +977,11 @@ fn fullness_facts(
 
 /// Visit initializers in HIR order so an immutable alias can use an earlier local's length.
 struct Collector<'a> {
+    /// Known lengths keyed by the original immutable local definition.
     facts: &'a mut FxHashMap<DefId, usize>,
+    /// Matching symbol table for literal payloads; no new spellings are interned here.
     interner: &'a Interner,
+    /// Read-only arena used to compare a conversion target's capacity with source length.
     types: &'a TypeTable,
 }
 
@@ -1115,6 +1155,8 @@ fn classify_itera_stmt(
 ///
 /// `Some(Ready)` has already charged the shared budget. `Some(Decline)` has not. In particular,
 /// `None` is not proof of admissibility: product and lockstep iteration have no recipe here.
+/// `De` is a recognized but unsupported source mode and returns `not_concrete`, rather than
+/// being mistaken for an element or integer-range traversal.
 fn classify_itera_expr(
     expr: &HirExpression,
     block: &HirBlock,
@@ -1252,6 +1294,8 @@ fn classify_ab_loop(
 /// Access markers are peeled before inspection. Coordinate-free tensors must be rank one;
 /// coordinate-bearing tensors must match rank exactly. Dimension-product overflow is a budget
 /// refusal. The source expression is retained for per-lane gathers, not evaluated by this pass.
+/// It is cloned rather than hoisted into a single temporary, and is not screened by `body_decline`;
+/// final AIR purity must still check the expressions that emission introduces.
 fn classify_ex_loop(
     span: Span,
     index_def: DefId,
@@ -1472,8 +1516,10 @@ fn classify_ex_loop(
         );
     }
 
-    // First-bound = outer axis: the first coordinate varies slowest across
-    // lanes (row-major lane order).
+    // Flat positions enumerate the Cartesian grid; decomposing from the final axis makes
+    // the first coordinate vary slowest. A zero extent makes lane_count zero, so the
+    // remainder/division operations are never reached with a zero divisor. This table is
+    // materialized before classify_ex_tensor_ready checks the expansion budget.
     let coordinate_defs = coordinates.iter().map(|(def, _)| *def).collect();
     let mut lane_coordinates = Vec::with_capacity(lane_count);
     for lane in 0..lane_count {
@@ -1583,12 +1629,20 @@ fn classify_ex_tensor_ready(
 
 /// Test the static-shape prerequisite for AIR admission of a `reducta via prima` source.
 ///
-/// `source.ty` must refer to the supplied type table. Access markers are peeled; tensors use
-/// `complete_tensor_type`, while matrices require a nonempty vector from
-/// `i64s_from_literal_index`. Missing types, symbolic/incomplete dimensions, and other source
-/// types return `false`. Zero extents are allowed. This check does not apply the unroll budget,
-/// inspect the predicate, or prove reverse-differentiation support: `air_purity` checks the
-/// remaining expression and leaves forward traversal to later lowering.
+/// `source.ty` must refer to the supplied type table, with valid, acyclic type/index references.
+/// Access markers are peeled; tensors use `complete_tensor_type`, while matrices require a
+/// nonempty vector from `i64s_from_literal_index`. Unlike loop shape classification, those
+/// helpers can evaluate fully concrete index arithmetic, not just direct literals. Missing
+/// types, unevaluable dimensions, and other source types return `false` without diagnostics.
+/// Zero extents are allowed; an empty tensor shape is accepted but an empty matrix shape is not.
+///
+/// This check does not apply the unroll budget, inspect the predicate, or prove
+/// reverse-differentiation support: `air_purity` checks the remaining expression and leaves
+/// forward traversal to later lowering. Neither the HIR nor the arena is changed.
+///
+/// # Panics
+///
+/// Panics if a type or index ID reached through `source.ty` is outside the supplied arena.
 pub(crate) fn first_source_is_bounded(source: &HirExpression, types: &TypeTable) -> bool {
     let Some(ty) = source.ty else {
         return false;
@@ -1608,9 +1662,10 @@ pub(crate) fn first_source_is_bounded(source: &HirExpression, types: &TypeTable)
 /// Enumerate a literal signed range with a positive stride and direction selected by its bounds.
 ///
 /// `None` covers unsupported syntax, nonpositive strides, unrepresentable literals, and checked
-/// stepping overflow. An empty vector is a valid empty interval. Oversized intervals return a
-/// bounded over-budget prefix (at most `UNROLL_BUDGET + 2` values), enough for classification
-/// to decline without allocating in proportion to an arbitrary source range.
+/// stepping overflow, including the step after an inclusive endpoint. An empty vector is a
+/// valid empty interval. Oversized intervals return a bounded over-budget prefix (at most
+/// `UNROLL_BUDGET + 2` values), enough for classification to decline without allocating in
+/// proportion to an arbitrary source range. No general constant folder is consulted.
 fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
     let HirExpressionKind::Intervallum {
         start,
@@ -1749,14 +1804,20 @@ fn collect_straight_assigns(block: &HirBlock, assigned: &mut FxHashSet<DefId>) {
 
 /// Context-sensitive body check for effects and writes that expansion cannot represent.
 ///
-/// Only direct body-root writes to the supplied enclosing locals can form accumulator chains.
-/// Assignments under control flow would need a merge of old and new values and are refused.
+/// Root-block assignment context permits writes only to the supplied enclosing locals. Branch
+/// blocks clear that context: their writes would need a merge of old and new accumulator values.
+/// This is a syntactic screen, not an effect summary of callees or a full AIR allowlist.
 struct BodyDecline<'a> {
+    /// Iteration binder, which must never be treated as a writable accumulator.
     index_def: DefId,
+    /// Allowed assignment targets: immediate-block or function-root locals, chosen by the caller.
     same_block_locals: &'a FxHashSet<DefId>,
+    /// Lane assignments used for direct named-call permission, not callee-body inspection.
     lanes: &'a RadixLaneMetadata,
+    /// Canonical method names must be resolved with this function's symbol table.
     interner: &'a Interner,
-    /// True only while scanning a direct statement of the candidate loop body.
+    /// Root-block context, reset at explicit nested blocks and before a body tail.
+    /// Descending through an expression does not by itself clear this flag.
     at_loop_body_root: bool,
     /// First refusal wins; `None` means this scan has not rejected the body.
     causa: Option<&'static str>,
@@ -1811,10 +1872,12 @@ impl BodyDecline<'_> {
         }
     }
 
-    /// Check calls and effects, preserving root-statement context only where explicitly allowed.
+    /// Check calls and effects with separate block-root and expression-statement contexts.
     ///
-    /// Unlisted expression kinds recurse with the shared walker; this is not the final AIR
-    /// allowlist. Explicit terminal panic/throw forms also recurse rather than being refused here.
+    /// `as_statement` distinguishes an effect-only expression from a value used by a parent;
+    /// it does not govern `scan_assign`. Unlisted expression kinds recurse with the shared
+    /// walker; this is not the final AIR allowlist. Explicit terminal panic/throw forms also
+    /// recurse rather than being refused here, preserving their order within emitted copies.
     fn scan_expr(&mut self, expr: &HirExpression, as_statement: bool) {
         match &expr.kind {
             HirExpressionKind::Assign(lhs, rhs) => self.scan_assign(lhs, rhs),
@@ -1912,7 +1975,11 @@ impl BodyDecline<'_> {
         }
     }
 
-    /// Allow only root writes to permitted locals, never the iteration binder or projections.
+    /// Require a permitted path target in root-block context, never a binder or projection.
+    ///
+    /// This checks neither declaration mutability nor the target's semantic type: typechecking
+    /// must already have checked the authored assignment. The right-hand side is still inspected
+    /// after a target refusal so traversal retains its normal ordering and first-cause policy.
     fn scan_assign(&mut self, lhs: &HirExpression, rhs: &HirExpression) {
         match &lhs.kind {
             HirExpressionKind::Path(def) => {
@@ -1947,6 +2014,9 @@ impl HirVisitor for BodyDecline<'_> {
 /// Returns replacement statements and a map from original accumulators to their final bindings.
 /// A zero-lane recipe emits nothing and maps each accumulator to itself. Collection sources are
 /// copied into each lane's gather expression, with coordinates emitted before the element binding.
+/// Each iteration has a fresh direct-local substitution map, but inherits the preceding
+/// accumulator map; reversing that lifetime choice would either leak locals between copies or
+/// discard the accumulated value. No runtime loop or accumulator merge is synthesized.
 fn emit_unrolled_lanes(
     presentation: &mut HirPresentation,
     ready: &ReadyUnroll,
@@ -2040,7 +2110,14 @@ fn emit_unrolled_lanes(
 /// Append immutable coordinate locals and return original-to-generated binder substitutions.
 ///
 /// Coordinate-free recipes return an empty map. Coordinate recipes must contain the requested
-/// lane tuple, in axis order, before this helper is called.
+/// lane tuple, in axis order, before this helper is called. These locals give coordinate reads a
+/// definition identity even when repeated within an expression; the element gather separately
+/// embeds the same coordinate values. Neither local nor literal types are inferred here.
+///
+/// # Panics
+///
+/// Panics if coordinates are requested for a lane absent from `ready.lane_coordinates`.
+/// Tuple arity is assumed rather than checked: `zip` would silently omit unmatched entries.
 fn emit_coordinate_bindings(
     ready: &ReadyUnroll,
     lane_index: usize,
@@ -2087,6 +2164,9 @@ fn emit_coordinate_bindings(
 /// read the preceding binding. Direct local declarations receive new definitions and names;
 /// their authored type spelling is copied independently of semantic type information. A body
 /// tail becomes a statement because a loop iteration does not contribute a block result.
+/// Fresh definition allocation is limited to direct locals and accumulator versions. Declarations
+/// inside copied expression subtrees keep their definitions; `FreshRemap` only freshens node IDs.
+/// Other presentation witnesses are not duplicated onto generated expression IDs.
 fn emit_iteration(
     presentation: &mut HirPresentation,
     body: &HirBlock,
@@ -2132,10 +2212,9 @@ fn emit_iteration(
                     remap_fresh_expr(init, remap, ids);
                 }
                 if let Some(form) = authored_form {
-                    // Narrow rewrite-carrier exception: presentation is read
-                    // here only to carry an authored local form onto the fresh
-                    // unrolled binding; it never participates in type or AIR
-                    // decisions.
+                    // Authored spelling must follow the new definition independently of its
+                    // semantic TypeId. Presentation is only a rewrite carrier here: it never
+                    // participates in type or AIR admission decisions.
                     presentation.authored_types.push(HirAuthoredTypeUse {
                         site: HirTypeSite {
                             owner: HirOwnerRef::Def(new_def),
@@ -2253,6 +2332,8 @@ fn remap_fresh_expr(expr: &mut HirExpression, remap: &Remap, ids: &mut IdGen) {
 ///
 /// Binder definitions are not freshened by this visitor; direct local declarations are handled
 /// by `emit_iteration`. Substituted paths return immediately to avoid remapping them a second time.
+/// Coordinate binders take precedence over the iteration binder, then direct-local and accumulator
+/// maps are consulted. `HirBlock` source-end anchors and spans are not regenerated by this visitor.
 struct FreshRemap<'a> {
     remap: &'a Remap,
     ids: &'a mut IdGen,
@@ -2303,6 +2384,9 @@ fn remap_acc_paths_in_expr(expr: &mut HirExpression, acc_final: &FxHashMap<DefId
 }
 
 /// Path-only rewrite for already-live HIR; unlike cloned nodes, these nodes keep their IDs.
+///
+/// The shared walker reaches both reads and assignment targets. It does not distinguish lvalues:
+/// subsequent accumulator updates must follow the same version that later reads observe.
 struct AccRemap<'a> {
     acc_final: &'a FxHashMap<DefId, DefId>,
 }
@@ -2320,6 +2404,9 @@ impl HirVisitorMut for AccRemap<'_> {
 }
 
 /// Mark direct accumulator declarations immutable once their loop updates become new bindings.
+///
+/// Membership, not a changed mapping value, controls freezing: even a zero-lane loop retains
+/// an identity entry for each tracked accumulator. Definitions in other blocks are not searched.
 fn freeze_accumulators(block: &mut HirBlock, acc_final: &FxHashMap<DefId, DefId>) {
     for stmt in &mut block.statements {
         if let HirStatementKind::Local(local) = &mut stmt.kind
@@ -2443,8 +2530,12 @@ impl MaskAnalysis {
 ///
 /// Alias and initializer maps are syntactic facts, not a flow-sensitive value analysis. The
 /// custom traversal intentionally spells out which operations participate in this policy.
+/// Assignments are inspected for uses but never revise initializer/alias facts. Loop sources,
+/// unlisted expression variants, and catch bodies are not implicitly traversed by a shared walker.
 struct MaskCollector<'a> {
+    /// Symbol table for the canonical method spellings inspected by this scan.
     interner: &'a Interner,
+    /// Function parameter definitions whose types normalize to tensor carriers.
     tensor_params: FxHashSet<DefId>,
     /// Direct local aliases flattened to their known origin at initialization.
     aliases: FxHashMap<DefId, DefId>,
@@ -2456,7 +2547,9 @@ struct MaskCollector<'a> {
     data_use: FxHashSet<DefId>,
     /// Receiver expressions of the selected reduction methods, not a list of actual return sites.
     reductions: Vec<HirExpression>,
+    /// Sticky evidence of fill/comparison-based mask construction anywhere the scan reaches.
     in_region_mask: bool,
+    /// Sticky evidence of selected division by a denominator not recognized as a nonzero literal.
     nan_unsafe: bool,
 }
 
@@ -2543,6 +2636,9 @@ impl MaskCollector<'_> {
     ///
     /// Multiplication leaves direct tensor operands eligible as masks. Other selected uses mark
     /// them as data; reductions retain their receiver for the later masked-operand check.
+    /// Detection is name-based, not receiver-type-based. Tensor parameters have already been
+    /// identified from types, but an unrelated receiver using a recognized spelling is still
+    /// inspected by these syntactic rules.
     fn scan_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::MethodCall(recv, method, _, args, _) => {
@@ -2797,7 +2893,9 @@ fn has_runtime_len_guard(body: &HirBlock, index_def: DefId) -> bool {
 
 /// Read-only syntactic guard search; `hit` remains set once any inspected condition matches.
 struct RuntimeLenGuard {
+    /// Only path definition considered constant after per-iteration substitution.
     index_def: DefId,
+    /// Once found, later traversal cannot clear the refusal evidence.
     hit: bool,
 }
 
@@ -2881,7 +2979,9 @@ fn foldable_after_index(expr: &HirExpression, index_def: DefId) -> bool {
 /// Initialization scans declarations, not external side tables or path references. Allocation
 /// saturates rather than returning an exhaustion error, so uniqueness relies on available space.
 struct IdGen {
+    /// Next node identity above the largest item, statement, or expression ID observed.
     next_hir: u32,
+    /// Next definition identity, starting no lower than `HIR_SYNTHETIC_DEF_ID_BASE`.
     next_def: u32,
 }
 
@@ -2924,7 +3024,9 @@ impl IdGen {
 /// The shared walker supplies declaration hooks; spans and presentation anchor IDs do not
 /// participate in these two allocation namespaces.
 struct IdCensus {
+    /// Largest observed annotatable-node number, or zero when no node hook was reached.
     max_hir: u32,
+    /// Largest observed non-companion declaration number, or zero when none was reached.
     max_def: u32,
 }
 

@@ -1,20 +1,23 @@
-//! Apply target-dependent qualification to coherent analyzed package modules.
+//! Requalify analyzed package modules for a consumer's target and device compilation policy.
 //!
-//! Analysis and FHIR loading can retain authored float expressions and unevaluated compile-time
-//! sites. `qualify_program` applies the module driver's target-native import checks, float folding,
-//! and local compile-time evaluation, then, with the `runner` feature, resolves deferred imported
-//! sites over linked MIR. Parsing, typechecking, and artifact emission belong elsewhere.
+//! Analysis and FHIR loading provide coherent HIR, type/symbol arenas, resolver metadata, and
+//! semantic side tables. `qualify_program` delegates each node to the module driver's
+//! `qualify_for_target`: device-body mode compatibility and kernel legality are checked even for
+//! preservation targets. Other checks, float folding, and local compile-time evaluation follow
+//! the driver's target policy. Parsing, typechecking, and backend construct support live elsewhere.
 //!
-//! The input HIR must retain its matching arenas, resolver, and analysis side tables; local graph
-//! edges must describe the same nodes. Successful qualification is a prerequisite for emission, not
-//! proof that a backend supports the resulting program. Source-preserving targets follow the module
-//! driver's no-fold/no-evaluation policy. Contract-environment checks are separate helpers used by
-//! execution and artifact consumers.
+//! With this crate's `runner` feature, the first pass defers modules whose compile-time sites
+//! reach imports. If every node qualifies, `evaluate_deferred_sites` visits local dependencies
+//! first and evaluates deferred modules over linked MIR. Source-preserving targets skip that
+//! second pass. Without `runner`, there is no package-wide evaluation pass; a successful return
+//! must not be interpreted as proof that every compile-time body was evaluated.
 //!
-//! Diagnostics accumulate across modules and must stop codegen. Mutation is not transactional:
-//! per-unit changes and successful deferred evaluations can survive another module's failure.
-//! Qualification can lower and interpret compile-time sites and load library analysis through the
-//! package resolver, but does not emit files, invoke target toolchains, or launch the entry program.
+//! Diagnostics accumulate across modules and must stop emission. Qualification mutates in place,
+//! without package-wide rollback; successful deferred module clones are installed immediately.
+//! Linked evaluation may load library analysis, execute bounded compile-time MIR, and temporarily
+//! replace the process panic hook through the module evaluator. This layer writes no artifacts,
+//! launches no target tools, and never runs the program's entry. Contract-target admission is a
+//! separate boundary, exposed here for execution and artifact consumers.
 
 use crate::analyze::AnalyzedProgram;
 use radix_module::diagnostics::Diagnostic;
@@ -22,10 +25,14 @@ use radix_module::driver::{Config, qualify_for_target};
 
 /// Enforce annotated contract environments before a package executes or emits
 /// an executable artifact. Source analysis, FHIR preservation and inspection
-/// keep their existing target-neutral qualification path.
+/// keep their existing target-neutral qualification path. The analyses must already have passed
+/// semantic marker/profile checks. Unannotated modules accept any target; annotated modules accept
+/// the EVM target and the Faber/FHIR preservation targets. This gate checks policy, not whether a
+/// backend feature is available or whether the contract's body can be emitted.
 ///
 /// # Errors
-/// Returns a named mismatch for every unit requiring another environment, attributed to its path.
+/// Returns one `PKG001` / `contract_target_mismatch` per rejecting unit, in node-map order,
+/// preserving the selected class span and attributing it to that unit's path.
 /// No program state is changed; an empty set of mismatches returns `Ok(())`.
 pub(crate) fn require_contract_execution_targets(
     program: &AnalyzedProgram,
@@ -51,11 +58,13 @@ pub(crate) fn require_contract_execution_targets(
 /// honor any contract target: the package Wasm, LLVM and Rust graph builders
 /// sit below target dispatch and own no target choice of their own, so they
 /// never spell a concrete build target here. `consumer` is the builder's
-/// target spelling, carried by the diagnostics.
+/// target spelling, carried by the diagnostics rather than parsed as a `Target`. The analyses
+/// must already have passed semantic marker/profile validation. This helper does no I/O.
 ///
 /// # Errors
-/// Returns a named mismatch for every unit requiring a contract environment, attributed to its
-/// path. No program state is changed; unannotated packages return `Ok(())`.
+/// Returns one `PKG001` / `contract_target_mismatch` per annotated unit, in node-map order,
+/// preserving the selected class span and attributing it to that unit's path. No program state
+/// is changed; unannotated packages return `Ok(())`.
 pub(crate) fn forbid_contract_environments(
     program: &AnalyzedProgram,
     consumer: &str,
@@ -76,27 +85,30 @@ pub(crate) fn forbid_contract_environments(
     }
 }
 
-/// Qualify every unit of a package in the neutral form for the build
-/// target in `config`.
+/// Apply the module driver's target and device-policy qualification to every package node.
 ///
 /// Visits nodes in map order, applying `qualify_for_target` with each node's path and empty source
 /// text. Thus diagnostics have no source excerpt even when the caller started from source files.
-/// The module driver checks target-native imports, folds eligible literal float expressions unless
-/// `config.keep_authored_constants` is set, and evaluates local compile-time sites. FHIR preserves
-/// the neutral form; Faber re-emission checks imports but preserves authored constants.
+/// The module driver first checks imported device-body modes and current kernel legality. FHIR
+/// then preserves the neutral form; other targets check target-native imports. Faber re-emission
+/// preserves authored constants, while other targets fold eligible literal float expressions
+/// unless `config.keep_authored_constants` is set, then request local compile-time evaluation.
+/// That evaluator is a no-op when the module driver was built without its runner feature.
 ///
 /// With the `runner` feature, imported sites are deferred during that first pass. Only if every
 /// module qualifies does a second pass evaluate them, dependencies first, over the linked import
 /// closure. Without that feature, the supplied configuration controls per-unit deferral and no
-/// package-wide evaluation pass runs. Callers must supply a consistent, already-analyzed graph;
-/// this function does not rebuild export interfaces or perform typechecking.
+/// package-wide evaluation pass runs. Deferral applies to the whole module when any site reaches
+/// an import, not only to that individual site. Callers must supply a consistent, already-analyzed
+/// graph with local cycles rejected. This function does not rebuild export interfaces, refresh
+/// route snapshots, or perform typechecking, and does not drain existing package diagnostics.
 ///
 /// # Errors
 ///
 /// Returns accumulated per-unit refusals or deferred-evaluation failures. Changes already applied
 /// are not rolled back, so callers must discard or otherwise withhold the package from codegen on
 /// `Err`. A package with no nodes succeeds. Success does not assert target feature availability or
-/// backend construct support.
+/// backend construct support. Existing diagnostics must be checked independently by the caller.
 pub fn qualify_program(
     program: &mut AnalyzedProgram,
     config: &Config,
@@ -125,6 +137,8 @@ pub fn qualify_program(
 /// the result and are skipped by the evaluation pass.
 #[cfg(feature = "runner")]
 fn dependency_order(program: &AnalyzedProgram) -> Vec<crate::analyze::ModuleId> {
+    // Append after successors so a deferred importer sees dependencies' installed replacements.
+    // The seen set also bounds traversal on a malformed cycle, without certifying its ordering.
     fn visit(
         program: &AnalyzedProgram,
         id: &crate::analyze::ModuleId,
@@ -151,6 +165,9 @@ fn dependency_order(program: &AnalyzedProgram) -> Vec<crate::analyze::ModuleId> 
 ///
 /// A module is cloned so a failed evaluation cannot install its partial rewrites. Successful
 /// modules are committed immediately for later importers; this is not a package-wide transaction.
+/// A failed module contributes diagnostics but does not stop unrelated later modules. One library
+/// cache is reused across the pass; it can read library sources through the package resolver.
+/// Authored-form targets return before allocating that cache or walking dependencies.
 #[cfg(feature = "runner")]
 fn evaluate_deferred_sites(
     program: &mut AnalyzedProgram,

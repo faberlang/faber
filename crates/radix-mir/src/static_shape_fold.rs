@@ -1,42 +1,30 @@
-//! Static-shape folding for the device path.
+//! Lower static tensor-shape construction before device signature and kernel planning.
 //!
-//! The device path folds the Gradus dynamic-shape construction on
-//! statically-shaped tensors so a device-resident training step lowers to
-//! elementwise kernels with literal shape facts:
+//! This pass borrows one lowered `MirFunction` and its coherent `MirValidationContext`, then
+//! returns an owned rewritten body plus local-keyed shape facts. It first folds recognized
+//! expansion witnesses (`tensor_expansion`), then resolves shift views (`kernel_shift_view`),
+//! before replacing `TensorShape` with constant dimensions and `TensorCreate` with `TensorFill`.
+//! `TensorFromFlat` retains its data movement and only gains a fact. General operation admission
+//! belongs to `device_program_plans`, not to this rewrite.
 //!
-//! - [`MirCollectionOp::TensorShape`] (`magnitudines()`) on a static tensor
-//!   folds to a constant `lista<numerus>` construct of the literal dims;
-//! - [`MirCollectionOp::TensorExpand`] on a static `TensorShape` witness
-//!   uses the source tensor as a checked shape carrier; its consumed shape
-//!   list is erased and the explicit expansion's index map remains live;
-//! - [`MirCollectionOp::TensorCreate`] (`crea(lr, shape)`) on a static
-//!   destination folds to a scalar-broadcast [`MirCollectionOp::TensorFill`]
-//!   whose receiver is the **shape-source tensor** (the tensor whose
-//!   `magnitudines()` supplied the shape). The destination's literal tensor
-//!   type carries the shape, so the fill is device-expressible and the
-//!   materializer attaches it as a version-keyed buffer shape (new shape ⇒
-//!   new version — [`crate::device_program::BufferVersion`]);
-//! - [`MirCollectionOp::TensorFromFlat`] on a static destination keeps its
-//!   data movement and records the folded shape fact.
+//! Tensor queries require direct `Type::Tensor` types with dimensions resolvable to `i64`;
+//! aliases are not unwrapped here. Receivers must be local-based operands whose base type is
+//! the tensor type. Temp results may be identified through lowered `Local <- Temp` copies.
+//! That map is whole-function and last-copy-wins: callers must provide unambiguous copies and
+//! stable shape-source locals, not rely on a dominance or mutation proof from this pass.
 //!
-//! The fold is **fail-closed**: an unfoldable shape — a `magnitudines()` on a
-//! non-static receiver, or a create/from-flat with a non-static destination —
-//! is a typed [`ShapeFoldError`], never a silent host-side shape.
+//! Shape sources are collected before rewriting so creates can reuse a matching source tensor
+//! as a shape-only fill receiver; otherwise the original seed remains the receiver. A final,
+//! single read-set pass removes unread local-destination array/tensor constructs. It is not a
+//! general dead-code pass, does not iterate to a fixed point, and leaves declarations in place.
 //!
-//! The fold is **semantics-preserving**: `TensorShape(t)` becomes the constant
-//! dims of `t`; `crea(lr, t.magnitudines())` becomes `TensorFill(t, lr)` (the
-//! fill broadcasts the scalar over `t`'s shape, exactly the create's source
-//! meaning); dead fold artifacts (folded shape lists and vacua seed templates
-//! that only fed folded creates) are dropped, so the folded body carries only
-//! device-expressible elementwise ops plus the multi-output tuple tail.
-//!
-//! # Device materialization admission
-//!
-//! [`admit_device_shape_materialization`] folds a device-resident function and
-//! verifies the folded body still lowers through the shared plan surface
-//! ([`crate::device_program_plans::kernel_plan_for_function`]) before
-//! admitting it, returning the folded shape facts the constructor attaches to
-//! output buffers.
+//! Missing static facts and unsupported recognized forms return `ShapeFoldError`, never an
+//! implicit host execution path. Raw folding does not validate the result or prove device
+//! support; `admit_device_shape_materialization` additionally derives a signature and plan,
+//! while `fold_validated_device_program` revalidates changed programs. Inputs are not mutated;
+//! helper type-equality queries may populate arena memoization. No files, tools, launches, or
+//! emitted diagnostics are involved. Device-program construction consumes the rewritten bodies;
+//! this module reports facts but does not attach buffer versions or allocate device storage.
 
 use crate::abi::MirKernelSignature;
 use crate::device_program_plans::kernel_plan_for_function;
@@ -52,19 +40,23 @@ use radix_types::Type;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Stable category of a shape-fold failure.
+/// Machine-matchable category of a static-shape rewrite or subsequent admission failure.
+/// The category is separate from the explanatory message and does not itself emit a diagnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeFoldKind {
-    /// `magnitudines()` on a tensor with no literal shape (dynamic shape).
+    /// A `TensorShape` receiver is absent, has no resolvable local type, or lacks concrete dims.
     UnfoldableMagnitudines,
-    /// A shape-construction destination with no literal tensor shape.
+    /// A create/from-flat lacks a traced local, direct static tensor result, or required scalar;
+    /// also used when extracting a tensor element type or dimension count fails.
     NonStaticShapeDestination,
-    /// The folded body does not lower through the shared plan surface.
+    /// Expansion/shift rewriting, kernel signature/plan derivation, or whole-program
+    /// revalidation refused the candidate body.
     NotDeviceMaterializable,
 }
 
 impl ShapeFoldKind {
-    /// Short diagnostic spelling.
+    /// Fixed English category label used by `ShapeFoldError`'s `Display` implementation.
+    /// This is not a localized message or the detailed cause of a particular failure.
     #[must_use]
     pub fn spelling(self) -> &'static str {
         match self {
@@ -75,17 +67,21 @@ impl ShapeFoldKind {
     }
 }
 
-/// A typed fail-closed diagnostic for an unfoldable or non-device-expressible
-/// shape.
+/// Owned refusal returned by shape rewriting, validation, or device-plan admission.
+///
+/// `Display` combines the category label and detail. Returning this value leaves the borrowed
+/// input untouched; callers decide how to convert it into a user-facing diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeFoldError {
     /// Stable failure category.
     pub kind: ShapeFoldKind,
-    /// Human-readable detail.
+    /// Human-readable cause, possibly including a downstream validation/ABI/plan message.
+    /// Not a structured issue code or source span.
     pub message: String,
 }
 
 impl ShapeFoldError {
+    /// Pair a category with owned detail; diagnostic presentation remains the caller's job.
     fn new(kind: ShapeFoldKind, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -102,86 +98,111 @@ impl fmt::Display for ShapeFoldError {
 
 impl std::error::Error for ShapeFoldError {}
 
-/// Which shape construction produced a folded shape fact.
+/// Originating operation for a reported local shape, not the final rewritten statement kind.
+/// Expansion-witness and shift-view rewrites do not add variants or facts here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeFactSource {
     /// `magnitudines()` on a static tensor folded to its literal dims.
     Magnitudines,
     /// `crea(lr, shape)` folded to a scalar-broadcast fill.
     Crea,
-    /// `TensorFromFlat` with a foldable shape.
+    /// `TensorFromFlat` whose direct result type has concrete dimensions; the call is retained.
     FromFlat,
 }
 
-/// One folded literal shape: the local whose value carries the shape, the
-/// literal dims, and the flat device-view facts the materializer attaches to
-/// a version-keyed buffer (new shape ⇒ new version).
+/// Concrete tensor-shape metadata associated with one local in the input function.
+///
+/// `Magnitudines` facts name a dimension-list local but describe its source tensor; `Crea` and
+/// `FromFlat` facts describe their tensor destination. Facts are collected before dead-artifact
+/// filtering and may therefore name a local whose defining construct is later removed. Public
+/// construction does not enforce dimension/type/count agreement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoldedShapeFact {
-    /// The local whose value carries this shape.
+    /// Function-local identity, possibly traced from a temp result through a bare copy.
+    /// This is not a program-wide buffer identity or an array position in the local table.
     pub local: MirLocalId,
-    /// Literal dims (rank = `dims.len()`).
+    /// Concrete extents in axis order; rank is `dims.len()`. Empty means rank zero, not an
+    /// unknown shape, and zero extents are allowed by this module.
     pub dims: Vec<i64>,
-    /// Element type of the shape's tensor.
+    /// Semantic tensor-cell type in the supplied validation arena, without a layout hint.
+    /// For `Magnitudines`, this is not the element type of the constructed dimension list.
     pub element_ty: MirType,
-    /// Flat element count (product of the literal dims).
+    /// Product of extents, saturating at `u64::MAX` on overflow. An empty shape counts as one;
+    /// a zero extent makes the count zero. This is not an exact allocation-size proof.
     pub element_count: u64,
     /// Which shape construction folded.
     pub source: ShapeFactSource,
 }
 
-/// The folded shape facts of one function.
+/// Shape facts recorded while rewriting one function, without a function-ID wrapper.
+/// Keep the report paired with its function and validation arena; it is not a global side table.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShapeFoldReport {
-    /// The folded shape facts in statement order.
+    /// Facts in stored block/statement order, not CFG execution order. May contain repeated
+    /// locals; empty means no reportable shape construction, not that the body is device-ready.
     pub facts: Vec<FoldedShapeFact>,
 }
 
-/// The result of folding one function: the folded function plus the folded
-/// shape facts.
+/// Owned output of raw shape rewriting; not a validation or device-admission token.
+/// The input function and context remain available to the caller on either success or error.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapeFoldOutcome {
-    /// The folded function (all shape ops folded; dead fold artifacts dropped).
+    /// Rewritten clone with original identity and surviving statement spans. Unread artifact
+    /// constructs may be removed; unsupported non-shape operations can still remain.
     pub function: MirFunction,
-    /// The folded shape facts.
+    /// Local-keyed facts recorded before artifact filtering; no buffer metadata is changed.
     pub report: ShapeFoldReport,
 }
 
-/// The device-materialization admission decision for a shape-folded
-/// function.
+/// Folded function with a successfully derived storage-buffer signature and shared kernel plan.
+/// This describes planner admission, not target compilation, execution, or device allocation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapeFoldedAdmission {
     /// The folded function (the body the constructor plans).
     pub function: MirFunction,
-    /// The kernel plan the folded body resolves to (elementwise when no
-    /// recipe op remains).
+    /// Shared plan for this exact rewritten body. A successful planner result with no recipe
+    /// is represented explicitly as `CollectionKernelPlan::Elementwise`.
     pub plan: CollectionKernelPlan,
-    /// The folded shape facts (attached as version-keyed buffer shapes).
+    /// Facts for the caller to carry into materialization; admission does not attach them to
+    /// any buffer or allocate a version.
     pub facts: Vec<FoldedShapeFact>,
 }
 
-/// A traced `magnitudines()` result: the local, its literal dims, and the
-/// tensor local it was taken from (the fill receiver source).
+/// Dimensions of a traced `TensorShape` result, keyed externally by its result local.
+/// `source_receiver` is `None` when no local-based receiver can be named; dimensions alone do
+/// not supply an operand suitable for replacing a create's seed receiver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ShapeSource {
     dims: Vec<i64>,
     source_receiver: Option<MirLocalId>,
 }
 
-/// Fold the shape-construction ops of one device-resident function.
+/// Rewrite concrete shape construction in a lowered function without mutating the input.
 ///
-/// `TensorShape` on a static tensor folds to a constant dims construct;
-/// `TensorCreate` with a static destination folds to a scalar-broadcast
-/// `TensorFill` whose receiver is the shape-source tensor; `TensorFromFlat`
-/// with a static destination keeps its data movement and records a folded
-/// shape fact. Folded shape lists and vacua seed templates that no longer
-/// carry a live value are dropped from the body.
+/// `validation` must own all type/index IDs. The caller supplies well-formed runtime calls and
+/// lowered temp-to-local copies with unambiguous identities: copies and shape-source locals are
+/// gathered globally without ordering or reassignment checks. `TensorShape` receivers need a
+/// resolvable local tensor type; create/from-flat results need a direct concrete tensor type and
+/// a local destination or a temp copied to a local. Projections are not validated here.
+///
+/// Expansion witnesses and shift views are resolved first. Stored shape results become constant
+/// arrays; destination-free shape calls remain after receiver checking. Creates become fills,
+/// using a matching traced shape-source tensor when available and the original receiver otherwise.
+/// From-flat calls remain unchanged. Unread local array/tensor
+/// constructs are filtered once using the rewritten body's read set; temps and forwarding
+/// assignments are not removed by that final filter. The result still needs validation and
+/// device planning. Facts retain stored order and may describe removed constructs.
 ///
 /// # Errors
-/// Returns [`ShapeFoldError`] when a shape op cannot fold: a `magnitudines()`
-/// whose receiver has no literal shape (`UnfoldableMagnitudines`) or a
-/// shape-construction destination with no literal tensor shape
-/// (`NonStaticShapeDestination`). Fail-closed: never a silent host-side shape.
+/// Returns the first [`ShapeFoldError`] from witness/view resolution or a selected shape
+/// operation: missing receiver/type/dimensions, an untraceable create/from-flat destination,
+/// missing fill scalar, or a non-tensor result. No partial body is returned and no host fallback
+/// is chosen; unrelated unsupported operations can survive for later admission to refuse.
+///
+/// # Panics
+/// Out-of-arena type/index IDs may panic in type queries. Index graphs must be acyclic, and
+/// shift-view rewriting requires room for fresh `u32` temp/value IDs; its unchecked ID increments
+/// may overflow when checks are enabled. This pass does not validate arbitrarily constructed MIR.
 pub fn fold_static_shapes(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -190,11 +211,10 @@ pub fn fold_static_shapes(
     let views_resolved =
         crate::kernel_shift_view::resolve_kernel_shift_views(&expansion_folded, validation)?;
     let function = views_resolved.as_ref().unwrap_or(&expansion_folded);
-    // The lowered body's call-result copies: a runtime call lands in a temp
-    // and the next statement copies it into a local (`Local(l) ← Temp(t)`).
-    // Shape construction is no exception (`shape_w ← weight.magnitudines()`,
-    // `lr_fill ← seed.crea(...)`), so the fold traces a temp destination
-    // through the copy to the local that carries the value.
+    // Lowering commonly writes call results into a temp followed by a local copy. Facts need
+    // the source-level local, while rewritten calls must keep their original temp destination.
+    // This global map assumes unambiguous copies; insertion keeps the last target encountered
+    // and deliberately does not establish adjacency, dominance, or single assignment.
     let mut temp_to_local: BTreeMap<MirTempId, MirLocalId> = BTreeMap::new();
     for block in &function.blocks {
         for statement in &block.statements {
@@ -214,12 +234,12 @@ pub fn fold_static_shapes(
         }
     }
 
-    // Pass 1: resolve every shape op's literal shape and trace
-    // `magnitudines()` results to their shape-source tensor. Any unfoldable
-    // shape stops the fold with a typed diagnostic.
+    // Collect source dimensions before rewriting: replacing a shape call with an array would
+    // otherwise lose the receiver that can replace a create's shape-only seed operand.
     let shape_sources = resolve_shape_sources(function, validation, &temp_to_local)?;
 
-    // Pass 2: rewrite the statements, collecting the folded shape facts.
+    // Build owned blocks so any refusal discards the candidate rather than exposing a
+    // partially rewritten function or a report for a failed fold.
     let mut facts: Vec<FoldedShapeFact> = Vec::new();
     let mut blocks = Vec::with_capacity(function.blocks.len());
     for block in &function.blocks {
@@ -241,11 +261,9 @@ pub fn fold_static_shapes(
         blocks.push(folded_block);
     }
 
-    // Pass 3: drop the fold artifacts that no longer carry a live value
-    // (folded shape lists and vacua seed templates whose only consumers were
-    // the folded creates). Reads resolve against the whole folded body, so a
-    // shape list consumed outside the folded creates stays in the body (and
-    // the device pipeline fails closed on it there).
+    // Compute reads after rewriting: creates no longer consume dimension lists and fills do
+    // not consume the seed's value. Escaping shape lists must remain for later admission to
+    // reject rather than being silently erased. This is one snapshot, not fixed-point DCE.
     let mut folded = function.clone();
     folded.blocks = blocks;
     let read_set = crate::read_analysis::function_read_locals(&folded);
@@ -270,8 +288,9 @@ pub fn fold_static_shapes(
     })
 }
 
-/// Resolve every shape op's literal shape and trace `magnitudines()` results
-/// to their shape-source tensor. Any unfoldable shape is a typed diagnostic.
+/// Gather shape-result locals before rewriting, validating traced create/from-flat result dims.
+/// Untraceable destinations are skipped here and handled by the rewrite; repeated shape-result
+/// locals overwrite earlier sources. This map supplies identities, not a data-flow proof.
 fn resolve_shape_sources(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -332,12 +351,19 @@ fn resolve_shape_sources(
 /// The caller supplies the complete device-kernel identity set because some
 /// device kernels are ordinary compute functions while others are generated
 /// companions or training-step functions. Every selected function is visited
-/// exactly once; functions without shape-construction operations pass through
-/// unchanged. The returned token is revalidated whenever a body changes.
+/// in program-vector order; IDs absent from the program are ignored. Expansion/shift rewrites
+/// can change functions even without shape-construction calls. Shape reports are discarded.
+/// If no body changes, a clone of the original token is returned; otherwise the entire cloned
+/// program is validated with `ValidatedMir::new` against a clone of its original context.
 ///
 /// # Errors
 /// Returns the first fail-closed [`ShapeFoldError`] from a selected function,
-/// or when the resulting folded program no longer validates.
+/// or when the resulting folded program no longer validates. Revalidation messages are joined
+/// into a `NotDeviceMaterializable` error. This does not derive a kernel plan or prove support
+/// for a particular backend; the original validated token remains unchanged.
+///
+/// # Panics
+/// Inherits [`fold_static_shapes`]'s arena and fresh-ID preconditions for helper rewrites.
 pub fn fold_validated_device_program<'a>(
     validated: &ValidatedMir<'a>,
     device_function_ids: &BTreeSet<MirFunctionId>,
@@ -375,14 +401,19 @@ pub fn fold_validated_device_program<'a>(
 /// plan surface.
 ///
 /// Returns the folded function, the kernel plan it resolves to, and the
-/// folded shape facts the constructor attaches to version-keyed output
-/// buffers (new shape ⇒ new version).
+/// shape facts for later materialization. A planner result of `None` means no collection recipe
+/// and becomes `CollectionKernelPlan::Elementwise`, not an admission failure. No buffers or
+/// versions are allocated here, and no validated-program token is constructed.
 ///
 /// # Errors
 /// Returns [`ShapeFoldError`] when a shape op cannot fold
 /// (`UnfoldableMagnitudines` / `NonStaticShapeDestination`) or the folded
-/// body does not derive a kernel signature / plan (`NotDeviceMaterializable`;
-/// the plan pass's typed diagnostic is preserved in the message).
+/// body does not derive a kernel signature / plan (`NotDeviceMaterializable`). Expansion and
+/// shift refusals also propagate. Downstream messages are retained as text, not as their original
+/// structured issue fields. The context must include the device layouts needed for the signature.
+///
+/// # Panics
+/// Inherits [`fold_static_shapes`]'s arena and fresh-ID preconditions.
 pub fn admit_device_shape_materialization(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -624,6 +655,8 @@ fn fill_receiver_for_create(
                 None
             }
         });
+    // The caller already found argument one (the scalar), so argument zero exists even if
+    // tracing cannot supply a replacement. Retaining it preserves the original shape carrier.
     traced.unwrap_or_else(|| call.args[0].clone())
 }
 
@@ -641,7 +674,8 @@ fn shape_lista_construct(ty: MirType, dims: &[i64]) -> MirAggregate {
     }
 }
 
-/// The literal dims of a tensor type, or `None` for a dynamic shape.
+/// Concrete dimensions of a direct tensor type; `None` also covers aliases, non-tensors,
+/// unsupported index forms, and dimensions outside `i64`, not just dynamic shapes.
 fn tensor_literal_dims(ty: MirType, validation: &MirValidationContext<'_>) -> Option<Vec<i64>> {
     let Type::Tensor(_, shape) = validation.types.get(ty.semantic_id()) else {
         return None;
@@ -663,7 +697,9 @@ fn tensor_element_ty(
     }
 }
 
-/// The flat element count of a literal dims list (product of the dims).
+/// Saturating extent product: rank zero has one element and zero extents are accepted.
+/// Negative dimensions return a typed refusal; overflow clamps to `u64::MAX` rather than
+/// proving a representable device allocation size.
 fn element_count_for_dims(dims: &[i64]) -> Result<u64, ShapeFoldError> {
     let mut product: u64 = 1;
     for &dim in dims {
@@ -680,8 +716,9 @@ fn element_count_for_dims(dims: &[i64]) -> Result<u64, ShapeFoldError> {
     Ok(product)
 }
 
-/// Whether a statement is a fold artifact eligible for dead-artifact removal:
-/// a folded shape-lista construct or a vacua seed template construct.
+/// Candidate for the final dead-artifact filter: any array or tensor construct.
+/// There is no provenance marker restricting this to a folded shape list or seed; actual
+/// deletion additionally requires a destination local absent from the collected read set.
 fn is_fold_artifact(statement: &MirStatement) -> bool {
     let MirStatementKind::Construct { aggregate, .. } = &statement.kind else {
         return false;
@@ -692,12 +729,9 @@ fn is_fold_artifact(statement: &MirStatement) -> bool {
     )
 }
 
-/// The destination local of a place, traced through the lowered body's
-/// temp→local copy: a runtime call's result lands in a temp and the next
-/// statement copies it into a local (`Local(l) ← Temp(t)`). The fold treats
-/// the copied local as the value's identity — shape construction is lowered
-/// the same way, so a temp destination with a traced copy is equivalent to a
-/// direct local destination.
+/// Base local of a destination, or the globally recorded local copy target of a temp base.
+/// `None` means no destination or no mapped temp. Projections are ignored, and the map does
+/// not establish that the copy follows this particular definition; callers supply that invariant.
 fn destination_local_traced(
     destination: Option<&MirPlace>,
     temp_to_local: &BTreeMap<MirTempId, MirLocalId>,

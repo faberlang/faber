@@ -704,8 +704,9 @@ impl super::FaberCodegen<'_> {
 
     /// Render bare width markers and fused `l/t/v/m/s` roots without localizing their tokens.
     ///
-    /// Scalar widths reject arguments. Fused roots require a SHORT sized-numeric child; tensor
-    /// roots also require a retained size whose rendered spelling matches the witness shape.
+    /// Scalar widths reject arguments. Fused roots require a SHORT sized-numeric child (or
+    /// raw-bits child for lists); tensor roots also require a retained size whose rendered
+    /// spelling matches the witness shape.
     /// Vector, matrix, and sparse shapes come only from the witness. Unsupported constructors or
     /// checked shape/arity mismatches return malformed-form errors; error witnesses stay `<error>`.
     fn semantic_short_form_to_faber(
@@ -1338,7 +1339,8 @@ impl super::FaberCodegen<'_> {
 
     /// Extract the width marker for a fused short root (`lu32`).
     ///
-    /// Requires exactly one type argument, then checks its SHORT head and sized-numeric witness.
+    /// Requires exactly one type argument, then checks its SHORT head and width witness.
+    /// Raw-bits witnesses are admitted for lists only.
     /// Wrong argument arity/kind or an unsuitable child returns a malformed-form error.
     fn fused_width_marker(&self, form: &HirTypeForm) -> Result<String, CodegenError> {
         let [HirTypeFormArg::Type(child)] = form.args.as_slice() else {
@@ -1347,6 +1349,12 @@ impl super::FaberCodegen<'_> {
                 form.args.len()
             )));
         };
+        if matches!(self.types.get(form.ty), Type::Array(_))
+            && child.head == HirTypeFormHead::Semantic(TypeFormLevel::SHORT)
+            && let Type::Bits(width) = self.types.get(child.ty)
+        {
+            return Ok(width.faber_marker().to_owned());
+        }
         self.fused_child_marker(child)
     }
 

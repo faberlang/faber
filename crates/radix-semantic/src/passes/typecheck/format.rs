@@ -3,13 +3,16 @@
 //! The parser enforces a string-literal specification; HIR lowering carries its interned
 //! `Symbol` alongside the value expression. This module checks that value, resolves its type,
 //! and delegates subject classification, parsing, and compatibility to
-//! `radix_types::format_spec`. Rendering and target lowering live elsewhere.
+//! `radix_types::format_spec`. Rendering and target lowering live elsewhere. HIR retains the
+//! literal symbol rather than a parsed specification; this checker does not cache a layout.
 //!
 //! Invalid subjects/specifications append structured operand diagnostics, but the expression
 //! still receives `textus` so surrounding checks can continue. An existing error type suppresses
 //! a second diagnostic. Without an interner, subject checking still runs but specification
 //! validation is skipped. Symbols and types must belong to the checker's companion arenas.
-//! No formatted value is computed, no error sink is required here, and no I/O is performed.
+//! Subject classification precedes parsing, so an unsupported type wins over malformed spec
+//! text. The helper adds no failable-call/error-sink requirement of its own, but checking the
+//! value still applies ordinary effect and error rules. No value is rendered and no I/O occurs.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -37,6 +40,13 @@ const ISSUE_FORMAT_TYPE_UNSUPPORTED: &str = "format_type_unsupported";
 /// subjects and parser/validator failures append named operand errors, including the rejected
 /// `part` when applicable. An error-typed value or absent interner skips spec validation;
 /// returning a type alone therefore does not prove a valid specification.
+///
+/// # Errors
+///
+/// Specification failures are appended to the checker, not returned as `Result`. At most one
+/// format-specific error is added per call; checking `value` may independently add diagnostics.
+/// The diagnostic uses `span` rather than the literal's own span, which this HIR form does not
+/// retain separately.
 pub(super) fn check_format_expr(
     checker: &mut TypeChecker<'_>,
     value: &mut HirExpression,

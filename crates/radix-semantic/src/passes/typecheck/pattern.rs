@@ -1,32 +1,22 @@
-//! Pattern typing and binding for `discerne` arms.
+//! Pattern compatibility, type-test target selection, and arm-local bindings for `discerne`.
 //!
-//! Patterns sit on the boundary between value typing and lexical binding. They
-//! do not synthesize an independent type; instead, every pattern is checked
-//! against the scrutinee or enum-field type supplied by the caller, and any
-//! bindings introduced by the pattern inherit that expected type. This keeps
-//! match arm bindings aligned with the value being destructured instead of
-//! creating a second inference problem inside the pattern tree.
+//! `control.rs` checks the scrutinees, opens each arm scope, settles direct type-test targets
+//! with `resolve_type_test_target`, and calls `check_pattern` with the matching scrutinee type.
+//! This module consumes resolved HIR patterns and the checker's variant-parent, variant-field,
+//! and generic-parameter tables; all definition, type, and symbol identities must come from
+//! that analysis. Patterns constrain the supplied type rather than synthesize a separate result.
 //!
-//! The caller owns scope setup: `control.rs` pushes the arm scope, checks the
-//! scrutinees, settles type-test targets (`resolve_type_test_target`, whose
-//! result also feeds its flow refinement), and then calls `check_pattern`;
-//! only the bindings a pattern introduces are inserted here, into the current
-//! scope.
+//! Successful checks install immutable bindings in the current scope. Payload types substitute
+//! the applied enum's type arguments; aliases retain the whole matched value. `Or` alternatives
+//! use temporary scopes and expose the first alternative's bindings only if their ordered names
+//! and types agree. Candidate selection can rewrite a type-test pattern and intern a type;
+//! compatibility checking can also update inference state and allocate substituted field types.
 //!
-//! INVARIANTS
-//! ==========
-//! - Pattern bindings are immutable and scoped by the enclosing match arm.
-//! - Literal patterns must unify with the scrutinee type.
-//! - Variant patterns validate the enum parent when the scrutinee type is known
-//!   and validate arity against the collected variant field table.
-//! - Alias patterns bind the whole matched value before checking the nested
-//!   pattern, so `name @ Variant(...)`-style forms preserve both views.
-//! - An `aut` pattern exposes a binding set only when every alternative binds
-//!   the same names at the same types.
-//!
-//! Failure policy: mismatches are named diagnostics and checking continues
-//! where a bad arm can still expose further type or arity errors; unknown
-//! variant metadata is an error, never a silent skip.
+//! Mismatches append structured diagnostics, without rolling back bindings or inference changes.
+//! Missing variant metadata stops that pattern's descent; arity errors still check paired fields.
+//! The caller must not treat a recovered binding environment as successful analysis. No files are
+//! read and no processes are launched. Arm result merging and scrutinee refinement live in
+//! `control.rs`; exhaustiveness is checked later by `passes::exhaustive`, not here.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -41,16 +31,19 @@ const ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET: &str = "discerne_pattern_not_in_
 /// A variant pattern whose enum parent differs from the scrutinee's.
 const ISSUE_VARIANT_PATTERN_SCRUTINEE_MISMATCH: &str = "variant_pattern_scrutinee_mismatch";
 
-/// Select the effective member for a type-test pattern.
+/// Select the effective member for a direct type-test pattern, returning its narrowing type.
 ///
-/// The parser preserves a same-spelled variant candidate. The scrutinee owns
-/// the final decision: a candidate that is a member of this scrutinee wins;
-/// otherwise the ordinary named type remains the predicate target and the
-/// candidate is cleared, so every emitter sees one settled HIR representation.
-/// The pattern is settled in place, and the returned winning target lets the
-/// caller narrow the scrutinee binding for the arm body. `Or` alternatives
-/// are settled recursively and yield no single narrowing type; any other
-/// pattern yields `None`.
+/// Lowering preserves a same-spelled variant candidate alongside the named type. If that
+/// candidate belongs to the expected scrutinee's union-like set (including enum variants and
+/// option members), this replaces the pattern's `ty` with its nominal struct type and retains
+/// the candidate. Otherwise the named type wins and the candidate is cleared. With no candidate,
+/// returns the resolved named type unchanged.
+///
+/// `expected` and the pattern's IDs must belong to the checker's arenas and resolver. `Or`
+/// alternatives are settled recursively but return `None`, because they do not identify one
+/// narrowing type. All other patterns, including aliases, return `None` without descent.
+/// This selection can intern a type but does not diagnose compatibility; `check_pattern` must
+/// still run. `control.rs` uses a returned type to refine a bare-path scrutinee in the arm body.
 pub fn resolve_type_test_target(
     checker: &mut TypeChecker<'_>,
     pattern: &mut HirPattern,
@@ -101,8 +94,10 @@ impl TypeChecker<'_> {
     /// `fields` are the definition's field types, which may mention the
     /// parent's `Type::Param` slots. When `expected` is an application of the
     /// same parent, each param is replaced by the corresponding applied
-    /// argument. Any other scrutinee shape returns the fields as they
-    /// were declared.
+    /// argument. A non-applied scrutinee, a different parent, missing parameter metadata, or
+    /// no type-argument witnesses returns the fields unchanged. Index arguments are not
+    /// substituted here; once a type substitution map exists, unmatched type parameters
+    /// become shared fresh inference holes through `substitute_type_params`. May intern types.
     fn applied_variant_field_types(
         &mut self,
         parent: DefId,
@@ -150,12 +145,20 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check a pattern against an expected scrutinee or field type.
+    /// Check a pattern against a scrutinee or payload type and install its immutable bindings.
     ///
-    /// The caller owns scope setup. This function only inserts the bindings
-    /// introduced by the pattern and reports mismatches. Unknown variant metadata
-    /// is treated as a semantic error and checking continues where possible so a
-    /// bad arm can still expose additional type or arity diagnostics.
+    /// The caller must open the destination scope and supply IDs and variant metadata from
+    /// this analysis. Settle direct type-test candidates with `resolve_type_test_target` first.
+    /// Ordinary bindings and aliases receive `expected`; a type-test binding receives its
+    /// resolved target even after a mismatch. Generic variant payloads use the applied parent's
+    /// type witnesses. Literal compatibility can constrain the checker's inference state.
+    ///
+    /// # Diagnostics
+    ///
+    /// Appends type, closed-set, unknown-variant, and arity diagnostics. Missing parent or field
+    /// metadata stops descent into that variant. An arity mismatch still checks the paired
+    /// prefix of patterns and fields, so excess patterns introduce no bindings here. Other
+    /// recovery bindings and inference changes persist; this method returns no success token.
     pub fn check_pattern(
         &mut self,
         pattern: &HirPattern,
@@ -259,11 +262,8 @@ impl TypeChecker<'_> {
                 if fields.len() != patterns.len() {
                     self.wrong_arity("variant_pattern_arity_mismatch", span);
                 }
-                // An applied scrutinee substitutes its witnesses into the
-                // declared payload fields, so each binding gets the field's
-                // type at this application — never the raw `Type::Param`
-                // (builtin generic variants like `trapped<R, T>` and a user
-                // `discretio Cista<T>` ride the same rail).
+                // Substitute before descending so payload bindings carry the application's
+                // field types, rather than rigid parameters from the enum definition.
                 let fields = self.applied_variant_field_types(parent, expected, fields);
                 for (sub, field_ty) in patterns.iter().zip(fields.iter()) {
                     self.check_pattern(sub, *field_ty, span);
@@ -271,8 +271,13 @@ impl TypeChecker<'_> {
             }
         }
     }
-    /// Check every `aut` alternative in an isolated scope, then expose the
-    /// common binding environment to the arm body.
+    /// Check `aut` alternatives in temporary scopes and publish their common binding sequence.
+    ///
+    /// Agreement is positional: equal symbol names and `TypeTable::equals` types, not matching
+    /// definition IDs or unifiable types. Lowering canonicalizes shared binding IDs before this
+    /// check. Empty alternatives diagnose a mismatch; alternatives with no bindings can agree.
+    /// On disagreement no bindings are copied into the enclosing scope. Temporary scopes do
+    /// not roll back inference changes or diagnostics produced while checking alternatives.
     fn check_or_pattern(
         &mut self,
         alternatives: &[HirPattern],
@@ -326,8 +331,10 @@ impl TypeChecker<'_> {
     }
 }
 
-/// The bindings a pattern introduces, in source order: the set whose
-/// agreement an `aut` pattern requires across its alternatives.
+/// Return the source-ordered binding sequence used to compare `aut` alternatives.
+///
+/// This is not a set: order and duplicates are preserved. Nested `Or` nodes contribute no
+/// entries, so this helper does not merge their alternatives' environments.
 fn or_pattern_bindings(pattern: &HirPattern) -> Vec<(DefId, radix_lexer::Symbol)> {
     let mut bindings = Vec::new();
     collect_or_pattern_bindings(pattern, &mut bindings);

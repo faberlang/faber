@@ -1,7 +1,8 @@
 //! Dense model-fact ingress into the static device-plan compiler.
 //!
 //! Callers supply [`ModelGraphFacts`] with GGUF-style architecture/dimension facts and a chosen
-//! sequence regime. This module does not parse GGUF, inspect weights, or run source/HIR analysis.
+//! sequence regime. This module does not parse GGUF, inspect weights, or run source/HIR analysis;
+//! "analyzed" ingress means caller-supplied model facts, not the compiler's analyzed-HIR carrier.
 //! [`ModelGraphFacts::new`] checks positive dimensions and grouped-query attention (GQA)
 //! consistency, fixes batch to one, and derives the score scale. Public field mutation can bypass
 //! those checks; materialization does not repeat all of them.
@@ -9,15 +10,18 @@
 //! [`materialize_typed_graph`] creates the same dense attention/FFN topology for every architecture
 //! spelling, with graph-local IDs and facts embedded in its nodes; no type arena or interner is
 //! required. Each layer is an independent graph fragment, not linked to the previous layer's
-//! output. [`compile_analyzed_ingress`] then delegates recognition and executor-section validation
+//! output. Regime labels do not introduce a KV cache or a separate single-token decode graph.
+//! [`compile_analyzed_ingress`] then delegates recognition and static executor-section validation
 //! to [`PlanCompiler`] in [`crate::device_plan_compiler`]. Neither operation constructs kernel
 //! bodies, binds weights, or returns a MIR validation token.
 //!
 //! Invalid dimensions, graph structure, or recognized patterns return [`GraphError`], not rendered
-//! diagnostics or a partial plan. Identity and debug helpers only build strings: there is no cache
-//! storage, filesystem/process I/O, or device execution here. [`emit_debug_faber`] is descriptive
-//! output, not source consumed by this ingress. Backend availability and numerical execution are
-//! not verified here; static planning is separate from executable device-program construction.
+//! diagnostics or a partial plan. Unchecked facts can also violate the divisor and node-ID limits
+//! documented on [`materialize_typed_graph`]. Identity and debug helpers only build strings: there
+//! is no cache storage, filesystem/process I/O, or device execution here. [`emit_debug_faber`] is
+//! descriptive output, not source consumed by this ingress. Backend availability and numerical
+//! execution are not verified here; static planning is separate from executable device-program
+//! construction in [`crate::device_program`].
 
 use crate::device_plan_compiler::{
     AttentionFacts, CompiledDevicePlan, GraphError, GraphNodeId, LibraryOperation,
@@ -38,9 +42,10 @@ pub const BACKEND_ARTIFACT_KEY_CLASS: &str = "backend-artifact";
 
 /// Caller-supplied prefill or first-continuation label for semantic-plan identity and debug output.
 ///
-/// The label and `ModelGraphFacts::seq` are independent inputs: this enum neither derives nor
-/// validates sequence length and does not change graph topology. Different regimes produce different
-/// semantic identities even when all dimensions are equal.
+/// The label and `ModelGraphFacts::seq` are independent inputs: this enum does not derive or
+/// validate sequence length and does not change graph topology. Different regimes produce different
+/// semantic identities even when all dimensions are equal. In particular, `Decode` does not imply
+/// one projection row: graph construction uses the supplied sequence extent for all token rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanRegime {
     /// Prompt-end prefill.
@@ -66,14 +71,16 @@ impl PlanRegime {
 /// [`Self::new`] establishes positive extents, an integral GQA ratio, matching hidden width, a
 /// finite nonzero derived scale, and batch one. Public fields permit unchecked construction or
 /// mutation; callers must preserve these facts before invoking graph/attention helpers. The struct
-/// carries neither the header hash nor weights and does not prove support for the named architecture.
-/// Batch, vocabulary, architecture, and regime affect identity/debug output, not dense node topology.
+/// carries neither the header hash nor weights and does not prove support for the named
+/// architecture. Batch, vocabulary, architecture, and regime affect identity/debug output, not
+/// dense node topology.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelGraphFacts {
     /// Nonempty architecture label, conventionally GGUF's `general.architecture`.
     /// No supported-name allowlist, normalization, or identity-string escaping is applied.
     pub architecture: String,
     /// Number of independent dense layer fragments to materialize; positive after construction.
+    /// Each fragment needs 20 graph IDs, but construction does not check the total ID budget.
     pub layers: u32,
     /// Hidden feature width, required by construction to equal `heads * head_dim`.
     pub hidden: u64,
@@ -104,15 +111,16 @@ pub struct ModelGraphFacts {
 impl ModelGraphFacts {
     /// Construct batch-one facts, deriving the frozen attention scale from the head width.
     ///
-    /// All dimensions must be positive, query heads must divide evenly into key/value groups, and
-    /// `hidden` must equal their checked product with `head_dim`. The architecture need only be
-    /// nonempty; it does not select a model-specific topology. `seq` and `regime` are accepted as
-    /// supplied, without a prompt-length relationship check. This does not bound node counts or
-    /// check packed attention strides; graph validation checks the strides during materialization.
+    /// All dimensions must be positive, query-head count must be divisible by key/value-head count,
+    /// and `hidden` must equal `heads * head_dim`, evaluated with checked multiplication. The
+    /// architecture need only be nonempty; it does not select a model-specific topology. `seq` and
+    /// `regime` are accepted as supplied, without a prompt-length relationship check. This does not
+    /// bound node counts or check packed attention strides; graph validation checks the strides
+    /// during materialization.
     ///
     /// # Errors
     /// Returns [`GraphError::PatternMismatch`] with layer zero for an empty architecture, invalid
-    /// dimensions/GQA ratio, an overflowing or mismatched hidden-width product, or an invalid scale.
+    /// dimensions/GQA ratio, an overflowing or mismatched hidden-width product, or invalid scale.
     #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
     pub fn new(
         architecture: impl Into<String>,
@@ -189,7 +197,7 @@ impl ModelGraphFacts {
     }
 
     /// Copy shared GQA dimensions and scale into the plan compiler's attention-fact representation.
-    /// Does not revalidate extents or check packed-stride products; graph validation does that later.
+    /// Does not revalidate extents or packed-stride products; graph validation does that later.
     ///
     /// # Panics
     /// Panics through [`Self::q_per_kv`] if `kv_heads` has been made zero.
@@ -205,12 +213,14 @@ impl ModelGraphFacts {
         }
     }
 
-    /// Format the semantic-plan identity from model dimensions, regime, and compiler/ingress revisions.
+    /// Format model dimensions, regime, and compiler/ingress revisions as a semantic-plan identity.
     ///
-    /// This is a descriptive string, not a digest or cache lookup. It contains neither header/weight
-    /// hashes nor backend facts. The scale is assumed derived from `head_dim` and is not encoded
+    /// This is a descriptive string, not a digest or cache lookup. It omits header hashes, weight
+    /// hashes, and backend facts. The scale is assumed derived from `head_dim` and is not encoded
     /// separately, so callers must preserve that invariant. Architecture text is inserted verbatim,
-    /// without escaping delimiters; this method does not validate mutated fields.
+    /// without escaping delimiters; this method does not validate mutated fields. Two values with
+    /// different manually assigned scales can therefore share an identity while producing different
+    /// attention uniforms. Do not use this string alone as content authentication for a plan.
     #[must_use]
     pub fn semantic_plan_identity(&self) -> String {
         format!(
@@ -237,7 +247,9 @@ impl ModelGraphFacts {
 ///
 /// This separates semantic identity from backend/device/ABI/library policy. It is not a key for
 /// packed weights or a prepared execution session and neither probes hardware nor validates that
-/// an artifact exists. Public fields may be customized before formatting.
+/// an artifact exists. Public fields may be customized before formatting. Default ABI and library
+/// revisions are literals, not values queried from a serializer or backend; callers must establish
+/// agreement with the artifact they actually store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendArtifactKey {
     /// Semantic-plan identity the artifact is associated with; typically
@@ -248,8 +260,9 @@ pub struct BackendArtifactKey {
     /// Device/capability-class label, fixed to `macos-arm64` by [`Self::metal`].
     /// This is declared key policy, not runtime capability detection.
     pub device_class: String,
-    /// Artifact ABI number, set to device-program wire version 8 by [`Self::metal`].
-    /// It is distinct from the executor extension's independently versioned ABI.
+    /// Artifact ABI identity label, set to the literal 8 by [`Self::metal`].
+    /// It is not synchronized with the current FMIR wire version and is distinct from the
+    /// executor extension's separately versioned ABI; formatting performs no compatibility check.
     pub artifact_abi: u32,
     /// Kernel-library revision policy, set to one by [`Self::metal`].
     pub kernel_library_revision: u32,
@@ -258,8 +271,9 @@ pub struct BackendArtifactKey {
 impl BackendArtifactKey {
     /// Construct a Metal artifact key with fixed `macos-arm64`, ABI 8, and library revision 1.
     ///
-    /// Takes any semantic-identity string, including empty text, without validation. These constants
-    /// are identity policy only: no device is queried, backend loaded, or artifact compiled.
+    /// Takes any semantic-identity string, including empty text, without validation. These
+    /// constants are identity policy only: no device is queried, backend loaded, or artifact built.
+    /// In particular, ABI 8 is not read from `radix-mir-fmir`'s `WIRE_DEVICE_PROGRAM_VERSION`.
     #[must_use]
     pub fn metal(semantic_identity: impl Into<String>) -> Self {
         Self {
@@ -293,8 +307,9 @@ impl BackendArtifactKey {
 ///
 /// Calls are comma-separated and source IDs slash-separated; an empty schedule returns an empty
 /// string. This is not a complete semantic or artifact digest: it omits shapes, binding metadata,
-/// dependency lists, uniforms, backend requirements, and generated-operation labels. Equal strings
-/// alone do not prove that two plans execute equivalently. The plan is neither mutated nor validated.
+/// dependency lists, uniforms, backend requirements, and the text labels of `TypedOp::Other` nodes.
+/// Equal strings alone do not prove that two plans execute equivalently. The plan is neither
+/// mutated nor validated, and stored call indices are ignored in favor of vector order.
 #[must_use]
 pub fn schedule_identity(plan: &CompiledDevicePlan) -> String {
     plan.schedule
@@ -324,9 +339,13 @@ fn operation_spelling(operation: LibraryOperation) -> &'static str {
 ///
 /// Callers must preserve [`ModelGraphFacts::new`]'s invariants and provide a feasible layer count.
 /// Layers receive consecutive graph-local IDs from zero and independent input nodes; no edge links
-/// one layer to the next. Every architecture spelling and regime uses this same topology. Batch
-/// and vocabulary do not introduce axes or nodes. The returned graph has passed structural/fact
-/// validation, not source analysis, backend admission, or execution validation.
+/// one layer to the next. Each fragment represents input normalization, Q/K/V projections, causal
+/// attention, output projection and residual normalization, then a gate/up FFN and final residual.
+/// Unrecognized output/down projections and output/observation nodes remain ordinary graph nodes;
+/// weight tensors, rotary embeddings, and persistent attention state are not represented.
+/// Every architecture spelling and regime uses this same topology. Batch and vocabulary do not
+/// introduce axes or nodes. The returned graph has passed structural/fact validation, not source
+/// analysis, backend admission, or execution validation.
 ///
 /// # Errors
 /// Returns [`GraphError`] for invalid constructed shapes, invalid attention facts (including packed
@@ -335,7 +354,9 @@ fn operation_spelling(operation: LibraryOperation) -> &'static str {
 ///
 /// # Panics
 /// Panics if `kv_heads` is zero. Node-ID increment overflow can panic when overflow checks are
-/// enabled; there is no checked allocation for a layer count requiring more than `u32` IDs.
+/// enabled; there is no checked allocation for a layer count requiring more than `u32` IDs. The
+/// current allocator increments after every node, so callers must keep `20 * layers <= u32::MAX`
+/// in addition to providing enough host memory for the graph.
 pub fn materialize_typed_graph(facts: &ModelGraphFacts) -> Result<TypedModelGraph, GraphError> {
     let attention = facts.attention_facts();
     let mut nodes = Vec::new();
@@ -356,6 +377,10 @@ pub fn materialize_typed_graph(facts: &ModelGraphFacts) -> Result<TypedModelGrap
 /// The facts are borrowed unchanged. Success returns only static schedule/binding/evidence data,
 /// not generated kernel bodies or a device program. Preconditions are those of
 /// [`materialize_typed_graph`]; no source front end or weight loader is invoked.
+///
+/// It does not accept or validate an `AnalyzedModule` or analyzed HIR despite its name. Projection
+/// and FFN row extents come from `facts.seq`, not the regime label; a decode-labelled plan with a
+/// longer sequence is not automatically a single-row GEMV plan.
 ///
 /// # Errors
 /// Propagates [`GraphError`] from graph materialization or pattern/executor-section admission.
@@ -423,6 +448,9 @@ fn canonical_layer_nodes(
         *next_id += 1;
         GraphNodeId(id)
     };
+    // This graph records logical work for recognition, not weight ownership. Keeping projections
+    // as semantic tags lets the compiler recognize shared Q/K/V and gate/up subgraphs without
+    // fabricating buffer handles or a particular packed-weight representation.
     let input = alloc();
     let rms_attn = alloc();
     let proj_q = alloc();

@@ -1570,6 +1570,32 @@ fn kernel_abi_admits_f64_for_pure_scalar_kernel() {
     );
 }
 
+#[test]
+fn kernel_abi_admits_f64_device_tensor_cells() {
+    let mut types = TypeTable::new();
+    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f64, shape));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let function = scalar_kernel_function(tensor_ty);
+
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("the shared ABI transports f64 tensor cells");
+    assert_eq!(signature.input.element_ty, MirType::semantic(f64));
+    assert_eq!(signature.input.element_count, 4);
+    assert_eq!(signature.output.element_ty, MirType::semantic(f64));
+    assert_eq!(signature.output.element_count, 4);
+
+    let reflection = MirKernelReflection::from_signature("f64_tensor", &signature, &validation)
+        .expect("f64 tensor buffers reflect their native cell layout");
+    assert_eq!(reflection.resources.len(), 2);
+    for resource in &reflection.resources {
+        assert_eq!(resource.element_layout, MirScalarLayout::F64);
+        assert_eq!(resource.element_byte_width, 8);
+        assert_eq!(resource.buffer_byte_len, 32);
+    }
+}
+
 /// Build a tensor-tensor `TensorAdd` kernel: `out = add(left, right)` with
 /// the given left/right/result tensor types.
 fn tensor_add_kernel(
