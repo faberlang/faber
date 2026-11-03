@@ -252,6 +252,7 @@ abi_string_family! {
         // change the signature or error policy of an ordinary conversion.
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
+        SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
         SYMBOL_TEXT_PARSE_FLOAT_OR = "__faber_rt_v1_text_parse_float_or",
         SYMBOL_TEXT_TRUTHY = "__faber_rt_v1_text_truthy",
@@ -742,8 +743,8 @@ pub const STATUS_CODES: &[(&str, i32)] = &[
     // payload when the failable channel fires (`iace` throw / `⇥` propagation / `fac`/`cape`
     // recovery).
     ("STATUS_FALLIBLE", 5),
-    // A well-formed value that does not fit the target width (a text integer parse past the cell's
-    // range). `STATUS_INVALID_ARGUMENT` stays the malformed-input status.
+    // A well-formed numeric value past the cell's range is its own failure,
+    // worded separately from malformed text by the host's status code.
     ("STATUS_OUT_OF_RANGE", 6),
 ];
 
